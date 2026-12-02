@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: pr-tests-${{ github.event.pull_request.number }}
@@ -27,72 +26,12 @@ jobs:
         id: changes
         shell: bash
         env:
-          EVENT_ACTION: ${{ github.event.action }}
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Default to running checks when a comparison or previous run is unavailable.
-          {
-            echo "run=true"
-            echo "workflows=true"
-            echo "dependencies=true"
-          } >> "$GITHUB_OUTPUT"
-
-          if [[ "$(git rev-parse HEAD^1)" == "$BASE_SHA" ]] &&
-            [[ "$(git rev-parse HEAD^2)" == "$AFTER_SHA" ]]; then
-            if git diff --quiet "$BASE_SHA" HEAD -- .github/workflows .github/actions .github/actionlint.yaml; then
-              echo "workflows=false" >> "$GITHUB_OUTPUT"
-            fi
-            # Frozen install verifies manifests against the lockfile; script-only edits
-            # do not change the audited dependency graph.
-            if git diff --quiet "$BASE_SHA" HEAD -- bun.lock bunfig.toml; then
-              echo "dependencies=false" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] ||
-            [[ "$(git rev-parse HEAD^1)" != "$BASE_SHA" ]] ||
-            [[ "$(git rev-parse HEAD^2)" != "$AFTER_SHA" ]]; then
-            exit 0
-          fi
-
-          only_non_runtime_changes() {
-            git diff --quiet --no-renames "$1" "$2" -- . \
-              ':(exclude,glob)docs/**' \
-              ':(exclude)README.md' \
-              ':(exclude)AGENTS.md' \
-              ':(exclude,glob).agents/**/*.md' \
-              ':(exclude,glob).serena/**' \
-              ':(exclude,glob).vscode/**'
-          }
-
-          if [[ "$EVENT_ACTION" != synchronize ]]; then
-            if only_non_runtime_changes "$BASE_SHA" HEAD; then
-              echo "run=false" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-
-          if [[ -z "$BEFORE_SHA" ]] ||
-            ! git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA" ||
-            ! only_non_runtime_changes "$BEFORE_SHA" "$AFTER_SHA"; then
-            exit 0
-          fi
-
-          # A cancelled, failed or missing prior run must not be treated as success.
-          if runs=$(gh api --method GET \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/pr-tests.yml/runs" \
-            -f event=pull_request -f head_sha="$BEFORE_SHA" -f per_page=100) &&
-            jq -e --argjson pr "$PR_NUMBER" --arg base "$BASE_SHA" --arg before "$BEFORE_SHA" '
-              [.workflow_runs[] | select(any(.pull_requests[]?;
-                .number == $pr and .base.sha == $base and .head.sha == $before))]
-              | sort_by(.id) | last | .conclusion == "success"
-            ' <<< "$runs" >/dev/null; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Verify CI path selection
+        if: steps.changes.outputs.workflows == 'true'
+        run: bash .github/ci/check-paths.test.sh
       - uses: oven-sh/setup-bun@v2
         id: bun
         with:
@@ -100,16 +39,16 @@ jobs:
       - run: bun install --frozen-lockfile
         id: install
       - run: bun run check:structure
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - run: bun run format:check
         id: format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run lint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - run: bun run lint:types
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - run: bun run typecheck
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.run == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
       - name: Validate GitHub Actions workflows
         if: ${{ !cancelled() && steps.changes.outcome == 'success' && steps.changes.outputs.workflows == 'true' }}
         shell: bash
@@ -142,14 +81,22 @@ jobs:
         if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
         run: bun audit
       - run: bun run test:mutation:runner
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.runtime == 'true'
+      - run: bun run test:deploy
+        if: steps.changes.outputs.deploy == 'true'
+      - run: bun run test:cloudflare
+        if: steps.changes.outputs.runtime == 'true'
+      - run: bun run test:security-audit
+        if: steps.changes.outputs.runtime == 'true'
+      - run: bun run test:performance:report
+        if: steps.changes.outputs.performance == 'true'
       - name: Install Chromium headless shell
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: bun --bun node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
       - run: bun run test
-        if: steps.changes.outputs.run == 'true'
+        if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
 

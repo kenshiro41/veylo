@@ -6,10 +6,13 @@ import { pageSocketMessageSchema } from "../packages/shared/src/index";
 import { afterAll, beforeAll, expect } from "bun:test";
 import { Miniflare } from "miniflare";
 import { tokenHash } from "../packages/auth/src/index";
+import { database } from "../packages/db/src/index";
+import { passkeys } from "../packages/db/src/schema";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import { humanCookie } from "../tests/fixtures/human";
 export const origin = "https://vault.example.org";
 export const pageId = crypto.randomUUID();
+export const ownerCredentialId = "d29ya2VyLXJ1bnRpbWUtb3duZXI";
 export let runtime: Miniflare | undefined;
 export let db: D1Database;
 export let peerDevice: string;
@@ -134,21 +137,21 @@ async function seedOwnerAndPeer() {
       .bind(legacy.bundle.id, JSON.stringify(legacy.bundle), now),
     db
       .prepare(
-        "INSERT INTO passkeys (id, user_id, public_key, counter, transports, created_at) VALUES (?, ?, ?, 0, ?, ?)",
-      )
-      .bind(
-        "runtime-test-credential",
-        legacy.bundle.id,
-        "runtime-test-public-key",
-        '["internal"]',
-        now,
-      ),
-    db
-      .prepare(
         "INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES (?, ?, 'notes', 1, ?)",
       )
       .bind(legacy.bundle.vaults[0].id, legacy.bundle.id, now),
   ]);
+  // A registered P-256 COSE public key for the authenticated account.
+  // These challenge tests never sign with its private key.
+  await database(db).insert(passkeys).values({
+    id: ownerCredentialId,
+    userId: legacy.bundle.id,
+    publicKey:
+      "pQECAyYgASFYIIDp-hGl-FUg35tK8JNvm2kmu0x3qyRerBRP6MqM7sUDIlggclvQHSqayvqvXXQbXQdehTAJxscWXbr06V-6EEITPzQ",
+    counter: 0,
+    transports: ["internal"],
+    createdAt: now,
+  });
   for (const token of ["owner-token", "peer-token"]) {
     const deviceId = crypto.randomUUID();
     peerDevice = deviceId;
