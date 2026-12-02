@@ -4,7 +4,7 @@ import { test, expect } from "@playwright/test";
 import { verifyBackup } from "../../packages/crypto/src/index";
 import legacyBackup from "../fixtures/legacy-backup.json";
 import { requireValue } from "../fixtures/required";
-import { registerFixtureHooks, createVault, passkey, unlockPasskey } from "./veylo.fixture";
+import { registerFixtureHooks, createVault, passkey, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 const LEGACY_RECOVERY_KEY = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 registerFixtureHooks();
 test("旧保管庫はメモだけを表示し、旧暗号文をバックアップに保持してパスキーへ移行できる", async ({

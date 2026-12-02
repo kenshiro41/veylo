@@ -26,7 +26,7 @@ import {
   register,
   registerFixtureHooks,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 async function copyPasskey(
   source: { cdp: CDPSession; authenticatorId: string },

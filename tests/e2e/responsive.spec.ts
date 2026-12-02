@@ -1,6 +1,6 @@
 import { type Page, type Locator, test, expect } from "@playwright/test";
 import { requireValue } from "../fixtures/required";
-import { createVault, chooseLocalVault, passkey } from "./veylo.fixture";
+import { createVault, chooseLocalVault, passkey } from "../fixtures/browser/veylo.fixture";
 async function expectContentFits(locator: Locator) {
   const metrics = await locator.evaluate((element) => ({
     width: element.clientWidth,

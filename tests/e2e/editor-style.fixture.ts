@@ -1,6 +1,6 @@
 import { type Page, expect } from "@playwright/test";
 import type * as VaultClient from "@/application/vault.client";
-import { createVault } from "./veylo.fixture";
+import { createVault } from "../fixtures/browser/veylo.fixture";
 const sampleBlocks = [
   {
     type: "heading",

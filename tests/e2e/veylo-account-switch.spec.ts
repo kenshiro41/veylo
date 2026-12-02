@@ -6,7 +6,7 @@ import {
   passkey,
   register,
   registerFixtureHooks,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 
 registerFixtureHooks();
 

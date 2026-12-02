@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from "@playwright/test";
 import { openSample, selectSampleText } from "./editor-style.fixture";
-import { unlockPasskey } from "./veylo.fixture";
+import { unlockPasskey } from "../fixtures/browser/veylo.fixture";
 
 test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });

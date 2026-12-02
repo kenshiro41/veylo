@@ -6,7 +6,7 @@ import {
   passkey,
   register,
   unlockPasskey,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 test("ページURLを履歴に積み、戻る・進む・再読込で本文とロックを維持する", async ({ page }) => {
   await createVault(page);

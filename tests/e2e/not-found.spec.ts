@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createVaultOnPage, unlockPasskey } from "./veylo.fixture";
+import { createVaultOnPage, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 
 test("存在しない URL からホームへ戻れる", async ({ page }) => {
   await page.goto("/missing-route");

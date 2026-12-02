@@ -11,7 +11,7 @@ import {
   passkey,
   register,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
   page,

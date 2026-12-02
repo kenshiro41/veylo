@@ -10,7 +10,7 @@ import {
   register,
   registerFixtureHooks,
   runSyncStatusAction,
-} from "./veylo.fixture";
+} from "../fixtures/browser/veylo.fixture";
 
 registerFixtureHooks();
 
