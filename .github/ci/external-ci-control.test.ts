@@ -35,6 +35,9 @@ function fixture() {
   let failCircleResponse = false;
   let failCircleIdWrite = false;
   let failIntent = false;
+  let loseIntentResponse = false;
+  let failUnsentRestore = false;
+  let intentResponseLost = false;
   let failRunList = false;
   let selection = new Set(["e2e", "coverage"]);
   let selectionAdvance = 0;
@@ -87,8 +90,15 @@ function fixture() {
       }
       if (path.startsWith("statuses/") && body) {
         if (body.context === externalCircle && ((failCircleIdWrite && String(body.description).startsWith("circle:")) || (failIntent && body.description === "Dispatching"))) throw new Error("Write failed");
+        if (body.context === externalCircle && failUnsentRestore && intentResponseLost && String(body.description).startsWith("Awaiting dispatch ")) throw new Error("Restore failed");
         const status = setStatus(path.slice(9), String(body.context), String(body.state), String(body.description), "github-actions[bot]", clock, String(body.target_url));
-        if (body.description === "Dispatching") onIntent?.(String(body.context).endsWith("-circleci") ? "circleci" : "semaphore");
+        if (body.description === "Dispatching") {
+          onIntent?.(String(body.context).endsWith("-circleci") ? "circleci" : "semaphore");
+          if (body.context === externalCircle && loseIntentResponse) {
+            intentResponseLost = true;
+            throw new Error("Intent response lost");
+          }
+        }
         return status;
       }
       if (path.includes("/jobs?")) return { jobs: [{ name: "unit-tests", conclusion: jobConclusion }, { name: "release-github", conclusion: jobConclusion }] };
@@ -216,6 +226,8 @@ function fixture() {
     loseResponse: () => { failCircleResponse = true; },
     loseId: () => { failCircleIdWrite = true; },
     loseIntent: () => { failIntent = true; },
+    setLoseIntentResponse: (value: boolean) => { loseIntentResponse = value; },
+    setFailUnsentRestore: (value: boolean) => { failUnsentRestore = value; },
     failRunList: () => { failRunList = true; },
     run: (event = "workflow_dispatch", payload: JsonObject = {}, argument = "1") => runController(api, project, argument, event, payload),
   };
@@ -695,5 +707,31 @@ test("native rerun during intent save defers execution without losing original d
   f.onIntent();
   f.setRuns(f.makeRun("external", 10, 2));
   await f.run();
+  assert.equal(f.launches.length, 1);
+});
+
+test("lost intent response is known-unsent and can recover without extending its deadline", async () => {
+  const f = fixture();
+  f.setLoseIntentResponse(true);
+  await assert.rejects(f.run());
+  assert.deepEqual(f.launches.map((entry) => entry.provider), ["semaphore"]);
+  assert.equal(f.status(externalCircle)?.description, "Awaiting dispatch " + (epoch + 7200));
+  f.setLoseIntentResponse(false);
+  await f.run();
+  assert.deepEqual(f.launches.map((entry) => entry.provider), ["semaphore", "circleci"]);
+  assert.equal(f.status(externalCircle)?.state, "success");
+});
+
+test("failed restoration after lost intent response remains fail-closed", async () => {
+  const f = fixture();
+  f.setLoseIntentResponse(true);
+  f.setFailUnsentRestore(true);
+  await assert.rejects(f.run());
+  assert.deepEqual(f.launches.map((entry) => entry.provider), ["semaphore"]);
+  assert.equal(f.status(externalCircle)?.state, "failure");
+  assert.match(String(f.status(externalCircle)?.description), /Dispatch outcome unknown/);
+  f.setLoseIntentResponse(false);
+  f.setFailUnsentRestore(false);
+  await assert.rejects(f.run());
   assert.equal(f.launches.length, 1);
 });

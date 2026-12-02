@@ -214,17 +214,21 @@ async function plan(api: Api, candidate: Candidate, profile: Profile, provider: 
 
 // Only a completed launch attempt can be ambiguous. A known-unsent attempt
 // retains its original deadline on retryable preflight errors.
-type LaunchReadiness = "ready" | "expired" | "superseded" | "native-changed";
+type LaunchReadiness = "ready" | "expired" | "superseded" | "native-changed" | "read-unavailable";
 
 async function launchReadiness(api: Api, candidate: Candidate, deadline: number, native?: Run): Promise<LaunchReadiness> {
   if (api.now() > deadline) return "expired";
+  let nativeCurrent = true;
   if (native) {
     const newest = await latestRun(api, candidate, native.profile);
-    if (!newest || !sameRun(newest, native) || newest.status !== "completed" || newest.conclusion !== "success" || newest.title !== native.title) return api.now() > deadline ? "expired" : "native-changed";
+    nativeCurrent = !!newest && sameRun(newest, native) && newest.status === "completed" && newest.conclusion === "success" && newest.title === native.title;
   }
+  // Candidate read is the last awaited operation before dispatch. Even if
+  // the native run disappeared, distinguish a superseded candidate.
   const unchanged = await isCurrent(api, candidate);
   if (api.now() > deadline) return "expired";
-  return unchanged ? "ready" : "superseded";
+  if (!unchanged) return "superseded";
+  return nativeCurrent ? "ready" : "native-changed";
 }
 
 async function rejectUnsent(api: Api, candidate: Candidate, name: string, deadline: number, reason: Exclude<LaunchReadiness, "ready">): Promise<never> {
@@ -239,7 +243,7 @@ async function rejectUnsent(api: Api, candidate: Candidate, name: string, deadli
   // Native rerun or transient read failure: the POST was not sent, so this
   // provider may recover on the next successful native notification.
   await publish(api, candidate.merge, name, "pending", "Awaiting dispatch " + deadline);
-  throw new Error("Dispatch not sent; recheck native and candidate evidence");
+  throw new Error("Dispatch not sent; recheck intent and candidate evidence");
 }
 
 async function dispatch(api: Api, project: string, candidate: Candidate, native: Run, provider: Provider, deadline: number, selection: Set<string>): Promise<void> {
@@ -265,14 +269,15 @@ async function dispatch(api: Api, project: string, candidate: Candidate, native:
   if (prepared !== "ready") await rejectUnsent(api, candidate, name, deadline, prepared);
 
   // No execution POST is allowed until the intent write succeeds.
-  await publish(api, candidate.merge, name, "pending", "Dispatching");
   let readiness: LaunchReadiness;
   try {
+    await publish(api, candidate.merge, name, "pending", "Dispatching");
     readiness = await launchReadiness(api, candidate, deadline, native);
   } catch {
-    // The intent is ours, but no execution request has been made.
-    await rejectUnsent(api, candidate, name, deadline, "native-changed");
-    return;
+    // Even if the intent write committed before its response was lost,
+    // this invocation has not invoked the execution POST. Restore the
+    // original deadline; if restoration also fails, stop conservatively.
+    return rejectUnsent(api, candidate, name, deadline, "read-unavailable");
   }
   if (readiness !== "ready") await rejectUnsent(api, candidate, name, deadline, readiness);
   // Check again after the last awaited operation. launch() immediately invokes
