@@ -75,7 +75,7 @@ cancel_one() {
 cancel_candidate() {
   local sha=$1 context record
   [[ "$sha" =~ $sha_pattern ]] || return 0
-  for context in veylo/external-circleci veylo/external-semaphore veylo/release-circleci veylo/release-semaphore; do
+  for context in veylo/candidate-v1-external-circleci veylo/candidate-v1-external-semaphore veylo/candidate-v1-release-circleci veylo/candidate-v1-release-semaphore; do
     record=$(latest "$sha" "$context") || return 1
     if [[ "$(jq -r '.state' <<< "$record")" == pending ]]; then
       cancel_one "$record" || echo "::warning::Could not cancel previous $context"
@@ -91,8 +91,9 @@ trigger_circle() {
   [[ -z "$browser_checks" ]] || { browser=true; mask=b; }
   if [[ ",$checks," == *,storybook,* ]]; then storybook=true; mask="${mask}s"; fi
   [[ -n "$mask" ]] || return 1
-  executor=${EXTERNAL_CIRCLE_BROWSER_EXECUTOR:-vm-arm-gen2}
-  story_executor=${EXTERNAL_CIRCLE_STORYBOOK_EXECUTOR:-vm-arm-gen2}
+  # Executor policy belongs to the versioned validation contract.
+  executor=vm-arm-gen2
+  story_executor=vm-arm-gen2
   if [[ ",$checks," == *,visual,* ]]; then executor=vm-x64; fi
   for value in "$executor" "$story_executor"; do
     case "$value" in vm-x64|vm-x64-gen2|vm-arm-gen2|docker-x64-small|docker-x64-medium) ;; *) return 1 ;; esac
@@ -229,6 +230,9 @@ record_state() {
   deadline=$(record_deadline "$record") || return 1
   now=$(date +%s) || return 1
   description=$(jq -r '.description // ""' <<< "$record")
+  if [[ "$description" =~ ^Awaiting\ dispatch\ ([0-9]+)$ ]]; then
+    deadline=${BASH_REMATCH[1]}
+  fi
 
   # A weekly check is not a PR merge gate. Even after its deadline,
   # recover a verified result that actually completed on time.
@@ -260,25 +264,6 @@ record_state() {
   echo "$state"
 }
 
-prepare_generation() {
-  local prefix=$1 generation=$2 context record prior
-  record=$(latest "$merge" "veylo/$prefix-generation") || return 1
-  prior=$(jq -r '.description // ""' <<< "$record") || return 1
-  if [[ "$prior" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    if [[ "$prior" == "$generation" ]]; then
-      [[ "$(jq -r '.state' <<< "$record")" == success ]] && return 0
-      return 1
-    fi
-    if [[ "$(printf '%s\n' "$prior" "$generation" | sort -V | tail -1)" == "$prior" ]]; then return 2; fi
-  fi
-  for context in "veylo/$prefix-circleci" "veylo/$prefix-semaphore"; do
-    record=$(latest "$merge" "$context") || return 1
-    cancel_one "$record" || echo "::warning::Could not cancel previous attempt"
-    publish "$merge" "$context" pending "Awaiting GitHub $generation" || return 1
-  done
-  publish "$merge" "veylo/$prefix-generation" success "$generation"
-}
-
 latest_candidate_run() {
   local workflow=$1
   github --paginate "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" |
@@ -293,47 +278,38 @@ run_is_latest() {
     '(.id|tostring) == $id and (.run_attempt|tostring) == $attempt and (.run_number|tostring) == $sequence' <<< "$candidate"
 }
 
-generation_current() {
-  local prefix=$1 generation=$2 run_id run attempt sequence workflow
-  [[ "$generation" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  IFS=. read -r sequence attempt run_id <<< "$generation"
-  run=$(github "$repo/actions/runs/$run_id") || return 1
-  [[ "$(jq -r '.run_number' <<< "$run")" == "$sequence" &&
-     "$(jq -r '.run_attempt' <<< "$run")" == "$attempt" ]] || return 1
-  if [[ "$prefix" == external ]]; then workflow=pr-tests.yml; else workflow=release-candidate.yml; fi
-  [[ "$(jq -r '.path' <<< "$run")" == ".github/workflows/$workflow" ]] || return 1
-  [[ "$(jq -r '.status' <<< "$run")" == completed && "$(jq -r '.conclusion' <<< "$run")" == success ]] || return 1
-  run_is_latest "$workflow" "$run_id" "$attempt" "$sequence"
+candidate_current() {
+  local current
+  current=$(github "$repo/pulls/$number") || return 1
+  jq -e --arg head "$head" --arg base "$base" --arg merge "$merge" '
+    .state == "open" and .head.sha == $head and .base.sha == $base and .merge_commit_sha == $merge
+  ' <<< "$current" >/dev/null
 }
 
 reconcile() {
   local context failed=0
-  for context in veylo/external-circleci veylo/external-semaphore veylo/release-circleci veylo/release-semaphore; do
+  for context in veylo/candidate-v1-external-circleci veylo/candidate-v1-external-semaphore veylo/candidate-v1-release-circleci veylo/candidate-v1-release-semaphore; do
     reconcile_provider "$context" || failed=1
   done
   return "$failed"
 }
 
 reconcile_provider() {
-  local context=$1 record description state current prefix generation newest
+  local context=$1 record description state newest provider
   record=$(latest "$merge" "$context") || return 1
   [[ "$(jq -r '.state' <<< "$record")" == pending ]] || return 0
   description=$(jq -r '.description // ""' <<< "$record") || return 1
   state=$(record_state "$record" "$merge" external-pr.yml) || return 1
   [[ "$state" != pending ]] || return 0
-  current=$(github "$repo/pulls/$number") || return 1
-  [[ "$(jq -r '.state' <<< "$current")" == open && "$(jq -r '.merge_commit_sha' <<< "$current")" == "$merge" ]] || return 0
-  prefix=${context#veylo/}
-  prefix=${prefix%-*}
-  generation=$(latest "$merge" "veylo/$prefix-generation" | jq -r '.description // ""') || return 1
-  if [[ "$state" == success ]] && ! generation_current "$prefix" "$generation" >/dev/null; then
-    echo "::warning::Current GitHub generation could not be verified"
+  candidate_current || return 1
+  provider=${context##*-}
+  if [[ "$state" == success ]] && ! provider_record_valid "$provider" "$description"; then
     return 1
   fi
   newest=$(latest "$merge" "$context") || return 1
   [[ "$(jq -r '.id' <<< "$newest")" == "$(jq -r '.id' <<< "$record")" ]] || return 0
-  if [[ "$state" == failure && "$description" == "Awaiting GitHub "* ]]; then
-    publish_awaiting_timeout "$context" "$description"
+  if [[ "$state" == failure && "$description" == "Awaiting dispatch "* ]]; then
+    publish_awaiting_timeout "$context"
   else
     publish "$merge" "$context" "$state" "$description"
   fi
@@ -377,7 +353,7 @@ select_checks() {
   directory=$(mktemp -d) || return 1
   # No candidate files are checked out, and no PR code or hooks are run.
   git -c core.hooksPath=/dev/null worktree add --no-checkout --detach "$directory" "$merge" || { rmdir "$directory"; return 1; }
-  selection=$(cd "$directory" && GITHUB_RUN_ATTEMPT="$attempt" bash "$root/.github/ci/check-paths.sh" "$base" "$head") || {
+  selection=$(cd "$directory" && GITHUB_RUN_ATTEMPT=1 bash "$root/.github/ci/check-paths.sh" "$base" "$head") || {
     git worktree remove --force "$directory"
     return 1
   }
@@ -388,8 +364,7 @@ select_checks() {
   printf '%s\n' "$selection"
 }
 
-# Each provider's required status is its durable dispatch record. The
-# generation marker is published only after both records are invalidated.
+# Each versioned provider context is both the candidate gate and durable dispatch record.
 provider_record_valid() {
   local provider=$1 description=$2 kind provider_id detail
   IFS=: read -r kind provider_id detail <<< "$description"
@@ -402,52 +377,51 @@ provider_record_valid() {
 }
 
 publish_awaiting_timeout() {
-  local context=$1 description=$2
-  echo "::error::$context expired before dispatch; prepare the next GitHub attempt" >&2
-  publish "$merge" "$context" failure "Timed out: $description; prepare retry"
+  local context=$1
+  echo "::error::$context expired before dispatch; use an explicit external retry" >&2
+  publish "$merge" "$context" failure "Timed out: Awaiting dispatch"
 }
 
 dispatch_plan() {
-  local prefix=$1 generation=$2 provider context record state description deadline now failed=0
+  local prefix=$1 initial_deadline=$2 provider context record state description deadline now failed=0
   for provider in circleci semaphore; do
-    context="veylo/$prefix-$provider"
+    context="veylo/candidate-v1-$prefix-$provider"
     if ! record=$(latest "$merge" "$context"); then
       failed=1
       continue
     fi
     state=$(jq -r '.state // ""' <<< "$record") || return 1
     description=$(jq -r '.description // ""' <<< "$record") || return 1
-    if [[ "$state" == pending && "$description" == "Awaiting GitHub $generation" ]]; then
-      deadline=$(record_deadline "$record") || { failed=1; continue; }
-      now=$(date +%s) || { failed=1; continue; }
-      if (( now > deadline )); then
-        publish_awaiting_timeout "$context" "$description" || failed=1
+    if [[ "$record" == '{}' ]]; then
+      now=$(date +%s) || return 1
+      if (( now > initial_deadline )); then
+        publish_awaiting_timeout "$context" || failed=1
         failed=1
         continue
       fi
-      # Carry the original deadline through candidate selection; never renew
-      # it merely because the controller is handling a later event.
+      candidate_current && publish "$merge" "$context" pending "Awaiting dispatch $initial_deadline" || { failed=1; continue; }
+      printf '%s:%s\n' "$provider" "$initial_deadline"
+    elif [[ "$state" == pending && "$description" =~ ^Awaiting\ dispatch\ ([0-9]+)$ ]]; then
+      deadline=${BASH_REMATCH[1]}
+      now=$(date +%s) || { failed=1; continue; }
+      if (( now > deadline )); then
+        publish_awaiting_timeout "$context" || failed=1
+        failed=1
+        continue
+      fi
       printf '%s:%s\n' "$provider" "$deadline"
-    elif [[ "$state" == pending && "$description" == "Dispatching $generation" ]]; then
-      # A POST may already have reached the provider. Never repeat it merely
-      # because its response or the subsequent status write was lost.
+    elif [[ "$state" == pending && "$description" == "Dispatching" ]]; then
       echo "::error::$context dispatch outcome unknown; inspect the provider before retry" >&2
-      publish "$merge" "$context" failure "Dispatch outcome unknown $generation; verify provider before retry" || failed=1
+      publish "$merge" "$context" failure "Dispatch outcome unknown; verify provider before retry" || failed=1
       failed=1
     elif [[ "$state" == failure || "$state" == error ]]; then
-      if [[ "$description" == "Dispatch outcome unknown $generation; verify provider before retry" ||
-            "$description" == "Dispatching $generation" ||
-            "$description" == "Timed out: Awaiting GitHub $generation; prepare retry" ||
-            "$description" == "Awaiting GitHub $generation" ]]; then failed=1; fi
+      failed=1
     elif [[ "$state" == success && "$description" == "No applicable checks" ]] ||
          { [[ "$state" == pending || "$state" == success ]] && provider_record_valid "$provider" "$description"; }; then
       continue
     else
-      echo "::error::Invalid $context dispatch record for $generation" >&2
-      # Missing or unrecognizable records cannot authorize a launch.
-      if [[ "$state" == success ]]; then
-        publish "$merge" "$context" failure "Invalid dispatch record $generation" || failed=1
-      fi
+      echo "::error::Invalid $context dispatch record" >&2
+      publish "$merge" "$context" failure "Invalid dispatch record" || failed=1
       failed=1
     fi
   done
@@ -455,8 +429,8 @@ dispatch_plan() {
 }
 
 dispatch_one() {
-  local prefix=$1 generation=$2 selection=$3 provider=$4 deadline=$5 context key record requested now
-  context="veylo/$prefix-$provider"
+  local prefix=$1 selection=$2 provider=$3 deadline=$4 context key record requested now
+  context="veylo/candidate-v1-$prefix-$provider"
   case "$provider" in
     circleci) key=$circle_keys ;;
     semaphore) key=$semaphore_keys ;;
@@ -468,9 +442,10 @@ dispatch_one() {
   [[ "$deadline" =~ ^[0-9]+$ ]] || return 1
   now=$(date +%s) || return 1
   if (( now > deadline )); then
-    publish_awaiting_timeout "$context" "Awaiting GitHub $generation" || return 1
+    publish_awaiting_timeout "$context" || return 1
     return 1
   fi
+  candidate_current || return 1
   if [[ -z "$requested" ]]; then
     publish "$merge" "$context" success "No applicable checks"
     return
@@ -481,7 +456,7 @@ dispatch_one() {
   fi
   # Persist intent before the non-idempotent provider request. If persisting
   # the returned ID fails, recovery will observe either that ID or the intent.
-  publish "$merge" "$context" pending "Dispatching $generation" || return 1
+  publish "$merge" "$context" pending "Dispatching" || return 1
   if [[ "$provider" == circleci ]]; then
     if record=$(trigger_circle "pull/$number/merge" "$merge" "$requested" "$base" "$head"); then
       publish "$merge" "$context" pending "$record"
@@ -491,16 +466,16 @@ dispatch_one() {
     publish "$merge" "$context" pending "$record"
     return
   fi
-  publish "$merge" "$context" failure "Dispatch outcome unknown $generation; verify provider before retry" || return 1
+  publish "$merge" "$context" failure "Dispatch outcome unknown; verify provider before retry" || return 1
   return 1
 }
 
 dispatch() {
-  local prefix=$1 generation=$2 selection=$3 entry provider deadline failed=0
-  shift 3
+  local prefix=$1 selection=$2 entry provider deadline failed=0
+  shift 2
   for entry in "$@"; do
     IFS=: read -r provider deadline <<< "$entry"
-    dispatch_one "$prefix" "$generation" "$selection" "$provider" "$deadline" || failed=1
+    dispatch_one "$prefix" "$selection" "$provider" "$deadline" || failed=1
   done
   return "$failed"
 }
@@ -540,10 +515,17 @@ main() {
   [[ "$merge" =~ $sha_pattern ]] || { echo "::warning::No merge candidate"; return 1; }
   if [[ "$event" == workflow_dispatch ]]; then
     local retry
-    retry=$(jq -r '.inputs.prepare_retry // ""' "$payload") || return 1
+    retry=$(jq -r '.inputs.retry_external // ""' "$payload") || return 1
     if [[ -n "$retry" ]]; then
-      prepare_retry "$retry"
-      return
+      retry_external "$retry" || return 1
+      local retry_failed=0
+      if [[ "$retry" == external-* ]]; then
+        recover_run pr-tests.yml || retry_failed=1
+      else
+        recover_run release-candidate.yml || retry_failed=1
+      fi
+      reconcile || retry_failed=1
+      return "$retry_failed"
     fi
     # Recover both prefixes independently, including after an API or dispatch
     # failure. Run the final provider reconciliation even if either failed.
@@ -566,38 +548,23 @@ main() {
   return "$failed"
 }
 
-# A trusted operator can invalidate the old results *before* requesting a
-# native rerun. No Actions write token or extra provider dispatch is needed.
-# The expected current run ID and attempt prevent preparing a moving target.
-prepare_retry() {
-  local request=$1 id attempt run sequence prefix workflow generation current
-  [[ "$request" =~ ^[1-9][0-9]*\.[1-9][0-9]*$ ]] || return 1
-  IFS=. read -r id attempt <<< "$request"
-  run=$(github "$repo/actions/runs/$id") || return 1
-  jq -e --arg id "$id" --arg attempt "$attempt" --argjson number "$number" --arg head "$head" --arg base "$base" --arg merge "$merge" '
-    (.id|tostring) == $id and (.run_attempt|tostring) == $attempt and
-    .event == "pull_request" and .status == "completed" and
-    (.head_sha == $head or .head_sha == $merge) and
-    (.pull_requests | length == 1 and .[0].number == $number and .[0].head.sha == $head and .[0].base.sha == $base)
-  ' <<< "$run" >/dev/null || return 1
-  case "$(jq -r '.path' <<< "$run")" in
-    .github/workflows/pr-tests.yml) prefix=external; workflow=pr-tests.yml ;;
-    .github/workflows/release-candidate.yml)
-      jq -e '.labels | any(.name == "release-candidate")' <<< "$pr" >/dev/null || return 1
-      prefix=release; workflow=release-candidate.yml
-      ;;
-    *) return 1 ;;
-  esac
-  sequence=$(jq -er '.run_number' <<< "$run") || return 1
-  [[ "$sequence" =~ ^[1-9][0-9]*$ && ${#attempt} -le 8 ]] || return 1
-  run_is_latest "$workflow" "$id" "$attempt" "$sequence" >/dev/null || return 1
-  current=$(github "$repo/pulls/$number") || return 1
-  jq -e --arg head "$head" --arg base "$base" --arg merge "$merge" '
-    .state == "open" and .head.sha == $head and .base.sha == $base and .merge_commit_sha == $merge
-  ' <<< "$current" >/dev/null || return 1
-  generation="$sequence.$((attempt + 1)).$id"
-  prepare_generation "$prefix" "$generation" || return 1
-  echo "::notice::Prepared $prefix generation $generation. Rerun GitHub run $id only after this controller succeeds."
+# An explicit operator retry targets one terminal record, not a GitHub run.
+# A duplicate request cannot invalidate a newer pending/result record.
+retry_external() {
+  local request=$1 profile sha status_id context record now
+  IFS=: read -r profile sha status_id <<< "$request"
+  [[ "$profile" =~ ^(external|release)-(circleci|semaphore)$ &&
+     "$sha" == "$merge" && "$status_id" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ "$profile" == release-* ]]; then
+    jq -e '.labels | any(.name == "release-candidate")' <<< "$pr" >/dev/null || return 1
+  fi
+  context="veylo/candidate-v1-$profile"
+  record=$(latest "$merge" "$context") || return 1
+  jq -e --arg id "$status_id" '(.id|tostring) == $id and (.state == "success" or .state == "failure" or .state == "error")' <<< "$record" >/dev/null || return 1
+  candidate_current || return 1
+  # Operator confirms any possibly started provider execution has ended.
+  now=$(date +%s) || return 1
+  publish "$merge" "$context" pending "Awaiting dispatch $((now + 7200))"
 }
 
 recover_run() {
@@ -608,7 +575,7 @@ recover_run() {
 }
 
 handle_run() {
-  local run=$1 live attempt run_number id trusted prefix generation workflow previous result context provider record selection providers
+  local run=$1 live attempt run_number id trusted prefix workflow previous result selection providers initial_deadline job
   local -a ready_providers
   [[ "$(jq -r '.event' <<< "$run")" == pull_request ]] || return 1
   [[ "$(jq -r '.head_sha' <<< "$run")" == "$head" || "$(jq -r '.head_sha' <<< "$run")" == "$merge" ]] || return 0
@@ -631,14 +598,10 @@ handle_run() {
       ;;
     *) return 1 ;;
   esac
-  generation="$run_number.$attempt.$id"
   workflow=$(jq -er '.path | split("/") | last' <<< "$run") || return 1
-  # Out-of-order events must not invalidate the latest run's statuses, even
-  # when its preparation has not yet published a generation marker.
-  run_is_latest "$workflow" "$id" "$attempt" "$run_number" >/dev/null || {
-    echo "::warning::Workflow run is stale or could not be verified"
-    return 1
-  }
+  # Reject out-of-order runs; GitHub's native required job is independent.
+  run_is_latest "$workflow" "$id" "$attempt" "$run_number" >/dev/null || return 1
+  candidate_current || return 1
   if [[ "$trusted" == true ]]; then
     previous=$(latest "$head" "$tracker" | jq -r '.description // ""') || return 1
     if [[ "$previous" != "$merge" ]]; then
@@ -646,40 +609,28 @@ handle_run() {
       publish "$head" "$tracker" success "$merge" || return 1
     fi
   fi
-  result=0
-  prepare_generation "$prefix" "$generation" || result=$?
-  if [[ "$result" == 2 ]]; then return 0; fi
-  [[ "$result" == 0 ]] || return 1
   [[ "$(jq -r '.status' <<< "$live")" == completed ]] || return 0
-  if [[ "$(jq -r '.conclusion' <<< "$live")" != success ]]; then
-    for provider in circleci semaphore; do
-      context="veylo/$prefix-$provider"
-      if record=$(latest "$merge" "$context"); then
-        cancel_one "$record" || echo "::warning::Could not cancel failed generation"
-      else
-        echo "::warning::Could not read $context"
-      fi
-      publish "$merge" "$context" failure "GitHub generation failed or cancelled" || echo "::warning::Could not invalidate $context"
-    done
-    return 1
-  fi
-  # Only providers with a durable, current-generation unstarted record are
-  # eligible. This also recovers legacy partial dispatches with a success
-  # marker written before either provider was launched.
+  [[ "$(jq -r '.conclusion' <<< "$live")" == success ]] || return 0
+  # Missing records may be initialized only after a verified successful run.
+  # Native reruns never invalidate an existing candidate result.
+  initial_deadline=$(record_deadline "$(jq -ce '{created_at:.updated_at}' <<< "$live")") || return 1
   result=0
-  providers=$(dispatch_plan "$prefix" "$generation") || result=1
+  providers=$(dispatch_plan "$prefix" "$initial_deadline") || result=1
   [[ -n "$providers" ]] || return "$result"
   mapfile -t ready_providers <<< "$providers"
+  job=unit-tests
+  if [[ "$prefix" == release ]]; then job=release-github; fi
+  github "$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" |
+    jq -e --arg job "$job" '.jobs | any(.name == $job and .conclusion == "success")' >/dev/null || return 1
   if [[ "$prefix" == release ]]; then
-    github "$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" |
-      jq -e '.jobs | any(.name == "release-github" and .conclusion == "success")' >/dev/null || return 1
     select_checks >/dev/null || return 1
     selection=$(printf '%s=true\n' e2e a11y visual storybook pwa preview coverage mutation perf code_analysis) || return 1
   else
     selection=$(select_checks) || return 1
   fi
-  generation_current "$prefix" "$generation" >/dev/null || return 1
-  dispatch "$prefix" "$generation" "$selection" "${ready_providers[@]}" || result=1
+  candidate_current || return 1
+  run_is_latest "$workflow" "$id" "$attempt" "$run_number" >/dev/null || return 1
+  dispatch "$prefix" "$selection" "${ready_providers[@]}" || result=1
   return "$result"
 }
 

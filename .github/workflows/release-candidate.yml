@@ -34,8 +34,3 @@ jobs:
       - run: bun audit
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
       - run: bun run test
-      - name: Require prepared external CI generation
-        if: vars.EXTERNAL_CI_PILOT_ENABLED == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/ci/require-external-generation.sh release
