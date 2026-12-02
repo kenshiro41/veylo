@@ -74,6 +74,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await drawer.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
       const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
       await expect(settings).toBeVisible();
+      await expect(settings).toHaveAttribute("aria-modal", "true");
       await expect(sidebar).toBeHidden();
       const focused = page.locator(":focus");
       await expect(settings.or(settings.locator(":focus")).and(focused)).toHaveCount(1);
