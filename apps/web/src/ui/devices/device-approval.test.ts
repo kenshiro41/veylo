@@ -252,7 +252,7 @@ it("renders deviceType badges and lets unlocked synced users revoke any passkey 
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
-  await expect.element(page.getByText("MacBook · 保管庫を開けます · 同期型")).toBeVisible();
+  await expect.element(page.getByText("MacBook · オフライン解除に対応 · 同期型")).toBeVisible();
   await expect.element(page.getByText("SecurityKey · ログイン用 · 端末固有")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "パスキーを失効" }).nth(0)).toBeEnabled();
 });

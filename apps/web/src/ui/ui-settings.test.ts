@@ -142,14 +142,14 @@ it("isolates rotation and backup secret inputs and discards secrets when leaving
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await page.getByText("詳細設定", { exact: true }).click();
+  await page.getByText("暗号鍵の更新", { exact: true }).click();
   await expect.element(page.getByLabelText("復旧キー", { exact: true })).toHaveValue("");
   await page.getByLabelText("復旧キー", { exact: true }).fill("rotation recovery secret");
   await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
   await expect.element(page.getByLabelText("復旧キーで確認", { exact: true })).toHaveValue("");
   await page.getByLabelText("復旧キーで確認", { exact: true }).fill("backup recovery secret");
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
-  await page.getByText("詳細設定", { exact: true }).click();
+  await page.getByText("暗号鍵の更新", { exact: true }).click();
   await expect.element(page.getByLabelText("復旧キー", { exact: true })).toHaveValue("");
   await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
   await expect.element(page.getByLabelText("復旧キーで確認", { exact: true })).toHaveValue("");

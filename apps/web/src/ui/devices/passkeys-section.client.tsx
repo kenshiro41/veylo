@@ -8,7 +8,6 @@ import {
   revokePasskey,
   useVault,
 } from "@/application/vault.client";
-import { AccountDisplayNameForm } from "@/ui/devices/account-display-name-form.client";
 import { run, useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -57,7 +56,7 @@ function RecoveryConfirmation({
 
 function formatPasskeyLabel(entry: PasskeySummary) {
   const name = entry.name?.trim() || entry.id.slice(-8);
-  const access = entry.unlocks ? "保管庫を開けます" : "ログイン用";
+  const access = entry.unlocks ? "オフライン解除に対応" : "ログイン用";
   const kind =
     entry.deviceType === "multiDevice"
       ? " · 同期型"
@@ -107,20 +106,23 @@ type PasskeyRow = {
 
 function PasskeyList({ rows, busy }: { rows: PasskeyRow[]; busy: boolean }) {
   return (
-    <ul className={deviceStyles.list}>
-      {rows.map(({ id, label, revoke, disabled }) => (
-        <li key={id} className={deviceStyles.row}>
-          <span className={deviceStyles.body}>{label}</span>
-          <Button
-            label="パスキーを失効"
-            size="sm"
-            onClick={revoke}
-            busy={busy}
-            disabled={disabled}
-          />
-        </li>
-      ))}
-    </ul>
+    <>
+      {rows.length === 1 && <p>最後のパスキーは失効できません。</p>}
+      <ul className={deviceStyles.list}>
+        {rows.map(({ id, label, revoke, disabled }) => (
+          <li key={id} className={deviceStyles.row}>
+            <span className={deviceStyles.body}>{label}</span>
+            <Button
+              label="パスキーを失効"
+              size="sm"
+              onClick={revoke}
+              busy={busy}
+              disabled={disabled}
+            />
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -162,70 +164,60 @@ function SparePasskeyForm({ disabled }: { disabled: boolean }) {
   const { name, busy, message, changeName, submit } = useSparePasskeyForm();
   return (
     <form onSubmit={submit}>
-      <Field label="パスキー名（任意）">
-        <input
-          value={name}
-          onChange={changeName}
-          placeholder="例: 会社のノートPC"
-          maxLength={100}
-          disabled={busy || disabled}
-        />
-      </Field>
+      <Disclosure summary="パスキーに名前を付ける（任意）">
+        <Field label="パスキー名（任意）">
+          <input
+            value={name}
+            onChange={changeName}
+            placeholder="例: 会社のノートPC"
+            maxLength={100}
+            disabled={busy || disabled}
+          />
+        </Field>
+      </Disclosure>
       <Button label="予備のパスキーを登録" type="submit" busy={busy} disabled={disabled} />
       {message && <Notice variant="success">{message}</Notice>}
     </form>
   );
 }
 
-export function PasskeySettings({
-  registerSpare,
-  busy,
-}: {
-  registerSpare: () => Promise<void>;
-  busy: boolean;
-}) {
+export function PasskeySettings({ busy }: { busy: boolean }) {
   const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
-  const hasRecoveryKey = useVault((state) => state.session?.hasRecoveryKey);
   return (
     <Disclosure summary="パスキーを管理">
-      <AccountDisplayNameForm disabled={busy} />
-      {hasAccess ? (
-        <>
-          <SparePasskeyForm disabled={busy} />
-          {hasRecoveryKey === false && (
-            <Disclosure summary="全端末喪失時の復旧を有効化">
-              <RecoveryConfirmation
-                label="復旧用認証鍵を登録"
-                action={registerRecoveryKey}
-                success="復旧用認証鍵を登録しました"
-              />
-            </Disclosure>
-          )}
-          <Disclosure summary="登録済みのパスキーに保管庫の解除を追加">
-            <RecoveryConfirmation
-              label="このパスキーで解除できるようにする"
-              action={migrateToPasskey}
-              success="パスキーで保管庫を解除できるようになりました"
-            />
-          </Disclosure>
-        </>
-      ) : (
-        <Button label="予備のパスキーを登録" busy={busy} onClick={registerSpare} />
-      )}
+      <SparePasskeyForm disabled={busy} />
       <RegisteredPasskeys />
+      <Disclosure
+        summary={hasAccess ? "オフライン解除を追加" : "パスキーで保管庫を開けるようにする"}
+      >
+        <RecoveryConfirmation
+          label="このパスキーで解除できるようにする"
+          action={migrateToPasskey}
+          success="パスキーで保管庫を解除できるようになりました"
+          disabled={busy}
+        />
+      </Disclosure>
     </Disclosure>
   );
 }
 
-export function PasskeyMigration() {
-  const hasAccess = useVault((state) => !!state.bundle?.passkeyAccess);
-  if (hasAccess) return <p>パスキーでログインすると、保管庫も開きます。</p>;
+export function RecoverySettings() {
+  const available = useVault(
+    (state) =>
+      state.session?.approved &&
+      !state.approvalRequest &&
+      state.session.hasRecoveryKey === false &&
+      !!state.bundle?.passkeyAccess,
+  );
+  if (!available) return null;
   return (
-    <RecoveryConfirmation
-      label="パスキーだけで開けるようにする"
-      action={migrateToPasskey}
-      success="パスキーで保管庫を解除できるようになりました"
-    />
+    <Disclosure summary="全端末喪失時の復旧を有効化">
+      <RecoveryConfirmation
+        label="復旧用認証鍵を登録"
+        action={registerRecoveryKey}
+        success="復旧用認証鍵を登録しました"
+      />
+    </Disclosure>
   );
 }
 
@@ -294,15 +286,17 @@ export function LocalPasskeySettings({ busy }: { busy: boolean }) {
   return (
     <Disclosure summary="この端末のパスキーを管理">
       <form onSubmit={model.submit}>
-        <Field label="パスキー名（任意）">
-          <input
-            value={model.name}
-            onChange={model.changeName}
-            placeholder="例: 予備のセキュリティキー"
-            maxLength={100}
-            disabled={isBusy}
-          />
-        </Field>
+        <Disclosure summary="パスキーに名前を付ける（任意）">
+          <Field label="パスキー名（任意）">
+            <input
+              value={model.name}
+              onChange={model.changeName}
+              placeholder="例: 予備のセキュリティキー"
+              maxLength={100}
+              disabled={isBusy}
+            />
+          </Field>
+        </Disclosure>
         <RecoveryKeyField
           label="復旧キー（パスキー紛失後の再登録時のみ）"
           value={model.recoveryKey}
