@@ -412,7 +412,11 @@ export async function runController(api: Api, project: string, argument: string,
   }
   requireCondition(/^[1-9]\d*$/.test(argument), "Invalid PR number");
   const candidate = await readCandidate(api, integer(Number(argument)));
-  if (!candidate) return;
+  if (!candidate) {
+    const inputs = event === "workflow_dispatch" ? object(payload.inputs ?? {}) : {};
+    requireCondition(inputs.verify_only !== true && inputs.verify_only !== "true", "Cannot verify a closed PR");
+    return;
+  }
   const tasks: (() => Promise<void>)[] = [];
   if (event === "workflow_dispatch") {
     const inputs = object(payload.inputs ?? {});

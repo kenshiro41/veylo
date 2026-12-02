@@ -40,11 +40,16 @@ function fixture() {
   let selectionAdvance = 0;
   let selectCount = 0;
   let jobConclusion = "success";
+  let jobsMissing = false;
+  let jobsDuplicate = false;
   let nativeRuns: JsonObject[] = [];
   const statuses = new Map<string, JsonObject[]>();
   const launches: { provider: Provider; body: JsonObject }[] = [];
   const cancellations: string[] = [];
   const circleRuns = new Map<string, JsonObject>();
+  const circleJobs = new Map<string, { name: string; pipeline: string }>();
+  const circleOutcomes = new Map<string, typeof outcome>();
+  const semaphoreOutcomes = new Map<string, typeof outcome>();
   const semaphoreRuns = new Map<string, { workflow: string; body: JsonObject }>();
   const idFor = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
   function setStatus(candidateSha: string, name: string, state: string, description: string, creator = "github-actions[bot]", created = clock, targetUrl = api.targetUrl) {
@@ -84,7 +89,10 @@ function fixture() {
     },
     pages: async (path) => {
       if (path.startsWith("commits/")) return [statuses.get(path.split("/")[1]) ?? []];
-      if (path.includes("/jobs?")) return [{ jobs: [{ name: "unit-tests", conclusion: jobConclusion }, { name: "release-github", conclusion: jobConclusion }] }];
+      if (path.includes("/jobs?")) {
+        const jobs = jobsMissing ? [] : [{ name: "unit-tests", conclusion: jobConclusion }, { name: "release-github", conclusion: jobConclusion }];
+        return [{ jobs: jobsDuplicate ? [...jobs, ...jobs] : jobs }];
+      }
       if (path.includes("/runs?")) {
         if (failRunList && path.includes("pr-tests.yml")) throw new Error("List unavailable");
         return [{ workflow_runs: nativeRuns.filter((run) => path.includes(String(run.path).split("/").at(-1) ?? "")) }];
@@ -112,13 +120,22 @@ function fixture() {
         const body = circleRuns.get(pipeline);
         if (!body && pipeline !== circleId) throw new Error("Unknown Circle pipeline");
         const params = body?.parameters as JsonObject | undefined;
-        const items = [
-          ...(params?.run_browser !== false ? [{ id: circleId, name: "external-browser", status: outcome === "pending" ? "running" : outcome }] : []),
-          ...(params?.run_storybook === true ? [{ id: workflowId, name: "external-storybook", status: outcome === "pending" ? "running" : outcome }] : []),
-        ];
+        const result = circleOutcomes.get(pipeline) ?? outcome;
+        const names = [...(params?.run_browser !== false ? ["external-browser"] : []), ...(params?.run_storybook === true ? ["external-storybook"] : [])];
+        const items = names.map((name, index) => {
+          const id = pipeline === circleId ? circleId : pipeline.slice(0, -2) + (index === 0 ? "a1" : "a2");
+          // Workflow IDs differ even when provider pipeline checks differ.
+          const unique = pipeline === circleId ? id : pipeline.slice(0, 19) + (index === 0 ? "a111-" : "a222-") + pipeline.slice(-12);
+          circleJobs.set(unique, { pipeline, name: name === "external-browser" ? "browser-checks" : "storybook-checks" });
+          return { id: unique, name, status: result === "pending" ? "running" : result };
+        });
         return { items, next_page_token: null };
       }
-      if (path.endsWith("/job")) return { items: [{ name: path.includes(workflowId) ? "storybook-checks" : "browser-checks", status: outcome }], next_page_token: null };
+      if (path.endsWith("/job")) {
+        const job = circleJobs.get(path.split("/")[1]);
+        if (!job) throw new Error("Unknown Circle workflow");
+        return { items: [{ name: job.name, status: circleOutcomes.get(job.pipeline) ?? outcome }], next_page_token: null };
+      }
       throw new Error("Unexpected CircleCI path " + path);
     },
     semaphore: async (path, body) => {
@@ -140,11 +157,15 @@ function fixture() {
         if (!pair && id !== workflowId) throw new Error("Unknown Semaphore workflow");
         return { workflow: { commit_sha: providerSha, project_id: providerProject, initial_ppl_id: pair?.[0] ?? pipelineId } };
       }
-      if (path.startsWith("pipelines/") && !path.includes("?")) return { pipeline: {
-        commit_sha: providerSha, project_id: providerProject, wf_id: semaphoreRuns.get(id)?.workflow ?? workflowId, yaml_file_name: providerFile,
-        state: outcome === "pending" ? "running" : "done", result: outcome === "success" ? "passed" : "failed",
-        branch_name: "main", created_at: iso(weeklyCreated), done_at: iso(weeklyDone),
-      } };
+      if (path.startsWith("pipelines/") && !path.includes("?")) {
+        if (id !== pipelineId && !semaphoreRuns.has(id)) throw new Error("Unknown Semaphore pipeline");
+        const result = semaphoreOutcomes.get(id) ?? outcome;
+        return { pipeline: {
+          commit_sha: providerSha, project_id: providerProject, wf_id: semaphoreRuns.get(id)?.workflow ?? workflowId, yaml_file_name: providerFile,
+          state: result === "pending" ? "running" : "done", result: result === "success" ? "passed" : "failed",
+          branch_name: "main", created_at: iso(weeklyCreated), done_at: iso(weeklyDone),
+        } };
+      }
       if (path.endsWith("?detailed=true")) return { blocks: [{ name: "Quality", jobs: [{ name: "quality-checks", result: "PASSED" }] }] };
       throw new Error("Unexpected Semaphore path " + path);
     },
@@ -161,6 +182,8 @@ function fixture() {
     setRuns: (...runs: JsonObject[]) => { nativeRuns = runs; },
     setClock: (value: number) => { clock = value; },
     setOutcome: (value: typeof outcome) => { outcome = value; },
+    setCircleOutcome: (id: string, value: typeof outcome) => { circleOutcomes.set(id, value); },
+    setSemaphoreOutcome: (id: string, value: typeof outcome) => { semaphoreOutcomes.set(id, value); },
     setCandidate: (sha: string, newBase = base, newHead = head) => { revision = sha; baseSha = newBase; headSha = newHead; providerSha = sha; },
     setRelease: (value: boolean) => { release = value; },
     setTrusted: (value: boolean) => { trusted = value; },
@@ -171,6 +194,8 @@ function fixture() {
     setProviderProject: (value: string) => { providerProject = value; },
     setWeekly: (created: number, done: number) => { providerFile = "external-release.yml"; weeklyCreated = created; weeklyDone = done; },
     setJobConclusion: (value: string) => { jobConclusion = value; },
+    setJobsMissing: (value: boolean) => { jobsMissing = value; },
+    setJobsDuplicate: (value: boolean) => { jobsDuplicate = value; },
     loseResponse: () => { failCircleResponse = true; },
     loseId: () => { failCircleIdWrite = true; },
     loseIntent: () => { failIntent = true; },
@@ -479,4 +504,40 @@ test("publication verification explicitly requires the release label and all rel
   await f.run("workflow_dispatch", { inputs });
   f.setRelease(false);
   await assert.rejects(f.run("workflow_dispatch", { inputs }));
+});
+
+test("missing or duplicate jobs in a partial rerun cannot satisfy a cached native success", async () => {
+  const f = fixture();
+  await f.run();
+  f.setRuns(f.makeRun("external", 10, 2));
+  f.setJobsMissing(true);
+  await assert.rejects(f.run());
+  assert.equal(f.status(externalNative)?.state, "failure");
+  f.setJobsMissing(false);
+  f.setJobsDuplicate(true);
+  await assert.rejects(f.run());
+  assert.equal(f.status(externalNative)?.state, "failure");
+  assert.equal(f.launches.length, 2);
+  f.setClosed();
+  await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: true } }));
+});
+
+test("a failed release provider cannot overwrite an independently successful PR provider", async () => {
+  const f = fixture();
+  f.setRelease(true);
+  f.setRuns(f.makeRun(), f.makeRun("release", 20));
+  f.setOutcome("pending");
+  await f.run();
+  const releaseCircle = decodeRun(String(f.status(context("release", "circleci"))?.description));
+  const releaseSemaphore = decodeRun(String(f.status(context("release", "semaphore"))?.description));
+  assert.ok(releaseCircle?.provider === "circleci" && releaseSemaphore?.provider === "semaphore");
+  f.setOutcome("success");
+  f.setCircleOutcome(releaseCircle.id, "failure");
+  f.setSemaphoreOutcome(releaseSemaphore.pipeline, "failure");
+  await f.run("status");
+  for (const provider of ["circleci", "semaphore"] as const) {
+    assert.equal(f.status(context("external", provider))?.state, "success");
+    assert.equal(f.status(context("release", provider))?.state, "failure");
+  }
+  assert.equal(f.launches.length, 4);
 });
