@@ -158,15 +158,16 @@ expect_external() {
 check_path docs/guide.md false false false
 expect_external
 
-# Node is used only by the Cloudflare build-watch workflow, not by the
-# Bun-based application or external suites. Keep fallbacks conservative.
+# Node changes select its dedicated workflow and the Node-dependent external
+# suites only. Keep Bun-only checks and conservative fallbacks unchanged.
 reset_case
 printf '26.14.1\n' > .node-version
 compare
-for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
+for key in static runtime deploy performance dependencies workflows browser; do
   expect "$head_output" "$key" false
   expect "$output" "$key" false
 done
+expect_external storybook code_analysis
 merge_failure=$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head")
 merge_rerun=$(GITHUB_RUN_ATTEMPT=2 bash "$detector" "$base" "$head")
 git checkout -q --detach "$head"

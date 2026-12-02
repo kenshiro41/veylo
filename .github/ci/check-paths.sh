@@ -134,7 +134,7 @@ preview_common=("${browser_common[@]}" playwright.preview.config.ts)
 e2e=$(changed tests/e2e "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
 a11y=$(changed tests/accessibility "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
 visual=$(changed tests/visual "${preview_common[@]}" scripts/visual-rebaseline.ts ':(exclude,glob)**/*.test.ts')
-storybook=$(changed apps/web/storybook ':(glob)apps/web/src/**/*.css')
+storybook=$(changed .node-version apps/web/storybook ':(glob)apps/web/src/**/*.css')
 pwa=$(changed tests/pwa "${preview_common[@]}" ':(exclude,glob)**/*.test.ts')
 preview=$(changed tests/production "${preview_common[@]}" scripts/measure-web-assets.ts \
   scripts/deploy.ts scripts/deploy.test.ts scripts/deploy-config.ts ':(glob)packages/db/migrations/meta/**' \
@@ -145,7 +145,7 @@ mutation=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)packages/**/src/**/
   ':(glob)tests/**/*.test.ts' apps/api/src/observability/log-failure.ts \
   scripts/mutator mutator.config.ts mutator.accepted.json)
 perf=$(changed scripts/performance ':(glob)apps/web/src/**/*.css')
-code_analysis=$(changed knip.json .jscpd.json .jscpd-tests.json)
+code_analysis=$(changed .node-version knip.json .jscpd.json .jscpd-tests.json)
 printf '%s\n' "e2e=$e2e" "a11y=$a11y" "visual=$visual" "storybook=$storybook" \
   "pwa=$pwa" "preview=$preview" "coverage=$coverage" "mutation=$mutation" \
   "perf=$perf" "code_analysis=$code_analysis"

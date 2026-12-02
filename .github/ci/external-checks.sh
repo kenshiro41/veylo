@@ -25,11 +25,13 @@ for key in "${requested[@]}"; do
 done
 
 start_seconds=$SECONDS
+node_dir=
 # Publish only numeric timing/coverage and fixed check identifiers, not test
 # logs, screenshots, storage state or recovery data.
 record_summary() {
   local result=$?
   trap - EXIT
+  if [[ -n "$node_dir" ]]; then rm -rf -- "$node_dir"; fi
   rm -rf -- .external-ci-artifacts
   mkdir -p .external-ci-artifacts
   printf '{"sha":"%s","provider":"%s","checks":"%s","elapsed_seconds":%s,"exit_code":%s}\n' \
@@ -44,6 +46,37 @@ trap record_summary EXIT
 
 selected() {
   [[ ",$checks," == *",$1,"* ]]
+}
+
+# Storybook and the jscpd npm launcher use real Node.js. Reuse the image's
+# runtime only if it matches the repository pin; otherwise download the
+# official Linux distribution for this architecture for this job only.
+prepare_node() {
+  local version arch archive url
+  version=$(cat .node-version)
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  if [[ "$(node --version 2>/dev/null || true)" == "v$version" ]]; then
+    return
+  fi
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64) arch=arm64 ;;
+    *) echo "Unsupported Node.js architecture" >&2; return 1 ;;
+  esac
+  node_dir=$(mktemp -d)
+  archive="node-v$version-linux-$arch.tar.xz"
+  url="https://nodejs.org/dist/v$version"
+  curl --fail --silent --show-error --location --retry 3 "$url/SHASUMS256.txt" -o "$node_dir/SHASUMS256.txt"
+  curl --fail --silent --show-error --location --retry 3 "$url/$archive" -o "$node_dir/$archive"
+  (
+    cd "$node_dir"
+    awk -v archive="$archive" '$2 == archive {print; found++} END {if (found != 1) exit 1}' SHASUMS256.txt |
+      sha256sum --check --strict
+    tar -xJf "$archive"
+    rm -- "$archive" SHASUMS256.txt
+  )
+  export PATH="$node_dir/node-v$version-linux-$arch/bin:$PATH"
+  [[ "$(node --version)" == "v$version" ]]
 }
 
 install_browser() {
@@ -90,6 +123,7 @@ semaphore_checks() {
     bun run perf
   fi
   if selected code_analysis; then
+    prepare_node
     bun run check:unused
     bun run check:duplicates
     bun run check:duplicates:tests
@@ -100,6 +134,7 @@ case "$provider" in
   circleci) circle_checks ;;
   semaphore) semaphore_checks ;;
   storybook)
+    prepare_node
     install_browser
     bun run build:storybook
     bun run test:storybook
