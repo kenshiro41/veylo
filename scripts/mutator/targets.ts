@@ -1,714 +1,747 @@
-export interface MutationTargetSpec {
-  id: number;
+export interface CriticalTarget {
   file: string;
-  legacyFrom: string;
-  match: {
-    mutator?: string;
-    original: string;
-    replacement: string;
-    enclosing?: boolean;
-  };
-  equivalentReason?: string;
+  snippet: string;
+  original: string;
+  replacement: string;
+  mutator?: string;
+  enclosing?: boolean;
 }
 
-export const mutationTargets: MutationTargetSpec[] = [
+export const criticalTargets: CriticalTarget[] = [
   {
-    id: 1,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "a.order - b.order",
-    match: { mutator: "ComparatorSwap", original: "a.order - b.order", replacement: "b.order - a.order" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "a.order - b.order",
+    "mutator": "ArithmeticOperator",
+    "original": "a.order - b.order",
+    "replacement": "a.order + b.order"
   },
   {
-    id: 2,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "if (seen.has(item.id)) continue;",
-    match: { mutator: "ConditionalExpression", original: "seen.has(item.id)", replacement: "true" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "if (seen.has(item.id)) continue;",
+    "mutator": "ConditionalExpression",
+    "original": "seen.has(item.id)",
+    "replacement": "true"
   },
   {
-    id: 3,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "const target = items.find((page) => page.id === targetId)",
-    match: { mutator: "EqualityOperator", original: "page.id === targetId", replacement: "page.id !== targetId" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "const target = items.find((page) => page.id === targetId)",
+    "mutator": "EqualityOperator",
+    "original": "page.id === targetId",
+    "replacement": "page.id !== targetId"
   },
   {
-    id: 4,
-    file: "packages/core/src/index.ts",
-    legacyFrom: 'placement === "after"',
-    match: { mutator: "EqualityOperator", original: 'placement === "after"', replacement: 'placement !== "after"' },
+    "file": "packages/core/src/index.ts",
+    "snippet": "placement === \"after\"",
+    "mutator": "EqualityOperator",
+    "original": "placement === \"after\"",
+    "replacement": "placement !== \"after\""
   },
   {
-    id: 5,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "requireValue(next) - 1",
-    match: { mutator: "ArithmeticOperator", original: "requireValue(next) - 1", replacement: "requireValue(next) + 1" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "requireValue(next) - 1",
+    "mutator": "ArithmeticOperator",
+    "original": "requireValue(next) - 1",
+    "replacement": "requireValue(next) + 1"
   },
   {
-    id: 6,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "previous + 1",
-    match: { mutator: "ArithmeticOperator", original: "previous + 1", replacement: "previous - 1" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "previous + 1",
+    "mutator": "ArithmeticOperator",
+    "original": "previous + 1",
+    "replacement": "previous - 1"
   },
   {
-    id: 7,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "(next - previous) / 2",
-    match: { mutator: "ArithmeticOperator", original: "(next - previous) / 2", replacement: "(next - previous) * 2" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "(next - previous) / 2",
+    "mutator": "ArithmeticOperator",
+    "original": "(next - previous) / 2",
+    "replacement": "(next - previous) * 2"
   },
   {
-    id: 8,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "seen.has(parent)",
-    match: { mutator: "ConditionalExpression", original: "seen.has(parent)", replacement: "true" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "seen.has(parent)",
+    "mutator": "ConditionalExpression",
+    "original": "seen.has(parent)",
+    "replacement": "true"
   },
   {
-    id: 9,
-    file: "packages/core/src/index.ts",
-    legacyFrom: "if (!next)",
-    match: { mutator: "ConditionalExpression", original: "!next", replacement: "false" },
+    "file": "packages/core/src/index.ts",
+    "snippet": "if (!next)",
+    "mutator": "ConditionalExpression",
+    "original": "!next",
+    "replacement": "false"
   },
   {
-    id: 10,
-    file: "packages/shared/src/primitives.ts",
-    legacyFrom: "v: v.literal(1),",
-    match: { mutator: "ValibotContracts", original: "v.literal(1)", replacement: "v.pipe(v.number(), v.finite())" },
+    "file": "packages/shared/src/primitives.ts",
+    "snippet": "v: v.literal(1),",
+    "mutator": "ValibotContracts",
+    "original": "v.literal(1)",
+    "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    id: 11,
-    file: "packages/shared/src/primitives.ts",
-    legacyFrom: "iv: v.pipe(b64, v.length(16))",
-    match: { mutator: "ValibotContracts", original: "v.pipe(b64, v.length(16))", replacement: "b64" },
+    "file": "packages/shared/src/primitives.ts",
+    "snippet": "iv: v.pipe(b64, v.length(16))",
+    "mutator": "ValibotContracts",
+    "original": "v.pipe(b64, v.length(16))",
+    "replacement": "b64"
   },
   {
-    id: 12,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "memory: v.literal(65536)",
-    match: { mutator: "ValibotContracts", original: "v.literal(65536)", replacement: "v.pipe(v.number(), v.finite())" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "memory: v.literal(65536)",
+    "mutator": "ValibotContracts",
+    "original": "v.literal(65536)",
+    "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    id: 13,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "iterations: v.literal(3)",
-    match: { mutator: "ValibotContracts", original: "v.literal(3)", replacement: "v.pipe(v.number(), v.finite())" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "iterations: v.literal(3)",
+    "mutator": "ValibotContracts",
+    "original": "v.literal(3)",
+    "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    id: 14,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "parallelism: v.literal(1)",
-    match: { mutator: "ValibotContracts", original: "v.literal(1)", replacement: "v.pipe(v.number(), v.finite())" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "parallelism: v.literal(1)",
+    "mutator": "ValibotContracts",
+    "original": "v.literal(1)",
+    "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    id: 15,
-    file: "packages/crypto/src/primitives.ts",
-    legacyFrom: "if (encode(bytes) !== value)",
-    match: { mutator: "ConditionalExpression", original: "encode(bytes) !== value", replacement: "false" },
+    "file": "packages/crypto/src/primitives.ts",
+    "snippet": "if (encode(bytes) !== value)",
+    "mutator": "ConditionalExpression",
+    "original": "encode(bytes) !== value",
+    "replacement": "false"
   },
   {
-    id: 16,
-    file: "packages/crypto/src/primitives.ts",
-    legacyFrom: "item.keyVersion === 1",
-    match: { mutator: "ConditionalExpression", original: "item.keyVersion === 1", replacement: "true" },
+    "file": "packages/crypto/src/primitives.ts",
+    "snippet": "item.keyVersion === 1",
+    "mutator": "ConditionalExpression",
+    "original": "item.keyVersion === 1",
+    "replacement": "true"
   },
   {
-    id: 17,
-    file: "packages/crypto/src/index.ts",
-    legacyFrom: "prf.length !== 32",
-    match: { mutator: "ConditionalExpression", original: "prf.length !== 32", replacement: "false" },
+    "file": "packages/crypto/src/index.ts",
+    "snippet": "prf.length !== 32",
+    "mutator": "ConditionalExpression",
+    "original": "prf.length !== 32",
+    "replacement": "false"
   },
   {
-    id: 18,
-    file: "packages/crypto/src/items.ts",
-    legacyFrom: "e.updatedAt,",
-    match: { mutator: "SecurityAndRegex", original: "e.updatedAt", replacement: "0" },
+    "file": "packages/crypto/src/items.ts",
+    "snippet": "e.updatedAt,",
+    "mutator": "SecurityAndRegex",
+    "original": "e.updatedAt",
+    "replacement": "0"
   },
   {
-    id: 19,
-    file: "packages/crypto/src/items.ts",
-    legacyFrom: "e.deleted,",
-    match: { mutator: "SecurityAndRegex", original: "e.deleted", replacement: "false" },
+    "file": "packages/crypto/src/items.ts",
+    "snippet": "e.deleted,",
+    "mutator": "SecurityAndRegex",
+    "original": "e.deleted",
+    "replacement": "false"
   },
   {
-    id: 20,
-    file: "packages/crypto/src/index.ts",
-    legacyFrom: "bytes.length > 5 * 1024 * 1024",
-    match: { mutator: "EqualityOperator", original: "bytes.length > 5 * 1024 * 1024", replacement: "bytes.length >= 5 * 1024 * 1024" },
+    "file": "packages/crypto/src/index.ts",
+    "snippet": "bytes.length > 5 * 1024 * 1024",
+    "mutator": "EqualityOperator",
+    "original": "bytes.length > 5 * 1024 * 1024",
+    "replacement": "bytes.length >= 5 * 1024 * 1024"
   },
   {
-    id: 21,
-    file: "packages/crypto/src/index.ts",
-    legacyFrom: "expected.some((n, i) => n !== actual[i])",
-    match: {
-      mutator: "ConditionalExpression",
-      original: "expected.length !== actual.length || expected.some((n, i) => n !== actual[i])",
-      replacement: "false",
-      enclosing: true,
-    },
+    "file": "packages/crypto/src/index.ts",
+    "snippet": "expected.some((n, i) => n !== actual[i])",
+    "mutator": "ConditionalExpression",
+    "original": "expected.length !== actual.length || expected.some((n, i) => n !== actual[i])",
+    "replacement": "false",
+    "enclosing": true
   },
   {
-    id: 22,
-    file: "packages/crypto/src/payload.ts",
-    legacyFrom: "json.byteLength > MAX_ITEM_PLAINTEXT_BYTES",
-    match: { mutator: "EqualityOperator", original: "json.byteLength > MAX_ITEM_PLAINTEXT_BYTES", replacement: "json.byteLength >= MAX_ITEM_PLAINTEXT_BYTES" },
+    "file": "packages/crypto/src/payload.ts",
+    "snippet": "json.byteLength > MAX_ITEM_PLAINTEXT_BYTES",
+    "mutator": "EqualityOperator",
+    "original": "json.byteLength > MAX_ITEM_PLAINTEXT_BYTES",
+    "replacement": "json.byteLength >= MAX_ITEM_PLAINTEXT_BYTES"
   },
   {
-    id: 23,
-    file: "packages/crypto/src/payload.ts",
-    legacyFrom: "state.total > maxBytes",
-    match: { mutator: "EqualityOperator", original: "state.total > maxBytes", replacement: "state.total >= maxBytes" },
+    "file": "packages/crypto/src/payload.ts",
+    "snippet": "state.total > maxBytes",
+    "mutator": "EqualityOperator",
+    "original": "state.total > maxBytes",
+    "replacement": "state.total >= maxBytes"
   },
   {
-    id: 24,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "// Keep the verified prefix without advancing the page checkpoint.\n      await applyValidatedEvents(db, pending);",
-    match: { mutator: "AwaitAndPromiseControl", original: "await applyValidatedEvents(db, pending);", replacement: ";" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "// Keep the verified prefix without advancing the page checkpoint.\n      await applyValidatedEvents(db, pending);",
+    "mutator": "AwaitAndPromiseControl",
+    "original": "await applyValidatedEvents(db, pending);",
+    "replacement": ";"
   },
   {
-    id: 25,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "m.id === m.item.revisionId",
-    match: { mutator: "ConditionalExpression", original: "m.id === m.item.revisionId", replacement: "true" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "m.id === m.item.revisionId",
+    "mutator": "ConditionalExpression",
+    "original": "m.id === m.item.revisionId",
+    "replacement": "true"
   },
   {
-    id: 26,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "e.mutationId === e.item.revisionId",
-    match: { mutator: "ConditionalExpression", original: "e.mutationId === e.item.revisionId", replacement: "true" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "e.mutationId === e.item.revisionId",
+    "mutator": "ConditionalExpression",
+    "original": "e.mutationId === e.item.revisionId",
+    "replacement": "true"
   },
   {
-    id: 27,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: 'b.vaults.some((vault) => vault.kind === "notes")',
-    match: {
-      mutator: "ConditionalExpression",
-      original: '(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((vault) => vault.kind === "notes")',
-      replacement: "true",
-      enclosing: true,
-    },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "b.vaults.some((vault) => vault.kind === \"notes\")",
+    "mutator": "ConditionalExpression",
+    "original": "(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((vault) => vault.kind === \"notes\")",
+    "replacement": "true",
+    "enclosing": true
   },
   {
-    id: 28,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
-    match: { mutator: "ConditionalExpression", original: "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length", replacement: "true" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
+    "mutator": "ConditionalExpression",
+    "original": "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
+    "replacement": "true"
   },
   {
-    id: 29,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "v.maxLength(1_000_000,",
-    match: { mutator: "NumericBoundary", original: "1_000_000", replacement: "1000001" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "v.maxLength(1_000_000,",
+    "mutator": "NumericBoundary",
+    "original": "1_000_000",
+    "replacement": "1000001"
   },
   {
-    id: 30,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "v.pipe(v.array(encryptedItemSchema), v.maxLength(10000))",
-    match: { mutator: "NumericBoundary", original: "10000", replacement: "10001" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "v.pipe(v.array(encryptedItemSchema), v.maxLength(10000))",
+    "mutator": "NumericBoundary",
+    "original": "10000",
+    "replacement": "10001"
   },
   {
-    id: 31,
-    file: "packages/storage/src/index.ts",
-    legacyFrom: "event.version > current.version",
-    match: { mutator: "EqualityOperator", original: "event.version > current.version", replacement: "event.version >= current.version" },
+    "file": "packages/storage/src/index.ts",
+    "snippet": "event.version > current.version",
+    "mutator": "EqualityOperator",
+    "original": "event.version > current.version",
+    "replacement": "event.version >= current.version"
   },
   {
-    id: 32,
-    file: "packages/storage/src/index.ts",
-    legacyFrom: "stored.item.revisionId !== event.item.revisionId",
-    match: {
-      mutator: "ConditionalExpression",
-      original:
-        "event.version === stored.version &&\n    !pending &&\n    stored.item.revisionId !== event.item.revisionId",
-      replacement: "false",
-      enclosing: true,
-    },
+    "file": "packages/storage/src/index.ts",
+    "snippet": "stored.item.revisionId !== event.item.revisionId",
+    "mutator": "ConditionalExpression",
+    "original": "event.version === stored.version &&\n    !pending &&\n    stored.item.revisionId !== event.item.revisionId",
+    "replacement": "false",
+    "enclosing": true
   },
   {
-    id: 33,
-    file: "packages/storage/src/index.ts",
-    legacyFrom: "mutation.id !== event.mutationId",
-    match: { mutator: "ConditionalExpression", original: "mutation.id !== event.mutationId", replacement: "true" },
-    equivalentReason:
-      "For reachable store states, a queued mutation is the current revision. If its ID matches the event, the following revision comparison already prevents a conflict.",
+    "file": "packages/storage/src/index.ts",
+    "snippet": "mutation.id !== event.mutationId",
+    "mutator": "ConditionalExpression",
+    "original": "mutation.id !== event.mutationId",
+    "replacement": "true"
   },
   {
-    id: 34,
-    file: "packages/storage/src/index.ts",
-    legacyFrom: 'await this.queue.where("item.id").equals(item.id).delete()',
-    match: { mutator: "FetchAndDexieContracts", original: 'this.queue.where("item.id").equals(item.id).delete()', replacement: "this.queue.clear()" },
+    "file": "packages/storage/src/index.ts",
+    "snippet": "await this.queue.where(\"item.id\").equals(item.id).delete()",
+    "mutator": "DexieAndLocksContracts",
+    "original": "this.queue.where(\"item.id\").equals(item.id).delete()",
+    "replacement": "this.queue.clear()"
   },
   {
-    id: 35,
-    file: "packages/storage/src/index.ts",
-    legacyFrom: "version: previous?.version ?? 0",
-    match: { mutator: "FallbackDrop", original: "previous?.version ?? 0", replacement: "0" },
+    "file": "packages/storage/src/index.ts",
+    "snippet": "version: previous?.version ?? 0",
+    "mutator": "FallbackDrop",
+    "original": "previous?.version ?? 0",
+    "replacement": "0"
   },
   {
-    id: 36,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "event.mutationId !== queued.id",
-    match: { mutator: "ConditionalExpression", original: "event.mutationId !== queued.id", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "event.mutationId !== queued.id",
+    "mutator": "ConditionalExpression",
+    "original": "event.mutationId !== queued.id",
+    "replacement": "false"
   },
   {
-    id: 37,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "event.item.revisionId !== queued.id",
-    match: { mutator: "ConditionalExpression", original: "event.item.revisionId !== queued.id", replacement: "false" },
-    equivalentReason:
-      "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID.",
+    "file": "packages/sync/src/index.ts",
+    "snippet": "event.item.revisionId !== queued.id",
+    "mutator": "ConditionalExpression",
+    "original": "event.item.revisionId !== queued.id",
+    "replacement": "false"
   },
   {
-    id: 38,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "event.item.id !== queued.item.id",
-    match: { mutator: "ConditionalExpression", original: "event.item.id !== queued.item.id", replacement: "false" },
-    equivalentReason:
-      "The following canonical encrypted-item comparison still rejects mismatched item and revision IDs. LocalStore.save sets the queued mutation ID to its item's revision ID.",
+    "file": "packages/sync/src/index.ts",
+    "snippet": "event.item.id !== queued.item.id",
+    "mutator": "ConditionalExpression",
+    "original": "event.item.id !== queued.item.id",
+    "replacement": "false"
   },
   {
-    id: 39,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "event.version !== queued.baseVersion + 1",
-    match: { mutator: "ConditionalExpression", original: "event.version !== queued.baseVersion + 1", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "event.version !== queued.baseVersion + 1",
+    "mutator": "ConditionalExpression",
+    "original": "event.version !== queued.baseVersion + 1",
+    "replacement": "false"
   },
   {
-    id: 40,
-    file: "packages/storage/src/conflicts.ts",
-    legacyFrom: "version < floor",
-    match: {
-      mutator: "ConditionalExpression",
-      original: "version < floor",
-      replacement: "false",
-      enclosing: true,
-    },
+    "file": "packages/storage/src/conflicts.ts",
+    "snippet": "version < floor",
+    "mutator": "ConditionalExpression",
+    "original": "version < floor",
+    "replacement": "false",
+    "enclosing": true
   },
   {
-    id: 41,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "remote.id !== mutation.item.id",
-    match: { mutator: "ConditionalExpression", original: "remote.id !== mutation.item.id", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "remote.id !== mutation.item.id",
+    "mutator": "ConditionalExpression",
+    "original": "remote.id !== mutation.item.id",
+    "replacement": "false"
   },
   {
-    id: 42,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "remote.vaultId !== mutation.item.vaultId",
-    match: { mutator: "ConditionalExpression", original: "remote.vaultId !== mutation.item.vaultId", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "remote.vaultId !== mutation.item.vaultId",
+    "mutator": "ConditionalExpression",
+    "original": "remote.vaultId !== mutation.item.vaultId",
+    "replacement": "false"
   },
   {
-    id: 43,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "page.cursor < cursor",
-    match: { mutator: "ConditionalExpression", original: "page.cursor < cursor", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "page.cursor < cursor",
+    "mutator": "ConditionalExpression",
+    "original": "page.cursor < cursor",
+    "replacement": "false"
   },
   {
-    id: 44,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "page.cursor !== (page.events.at(-1)?.cursor ?? cursor)",
-    match: { mutator: "ConditionalExpression", original: "page.cursor !== (page.events.at(-1)?.cursor ?? cursor)", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "page.cursor !== (page.events.at(-1)?.cursor ?? cursor)",
+    "mutator": "ConditionalExpression",
+    "original": "page.cursor !== (page.events.at(-1)?.cursor ?? cursor)",
+    "replacement": "false"
   },
   {
-    id: 45,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "event.cursor <= currentCursor",
-    match: { mutator: "ConditionalExpression", original: "event.cursor <= currentCursor", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "event.cursor <= currentCursor",
+    "mutator": "ConditionalExpression",
+    "original": "event.cursor <= currentCursor",
+    "replacement": "false"
   },
   {
-    id: 46,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: "event.cursor > page.cursor",
-    match: { mutator: "ConditionalExpression", original: "event.cursor > page.cursor", replacement: "false" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "event.cursor > page.cursor",
+    "mutator": "ConditionalExpression",
+    "original": "event.cursor > page.cursor",
+    "replacement": "false"
   },
   {
-    id: 47,
-    file: "packages/sync/src/index.ts",
-    legacyFrom: 'locks.request("veylo-sync", run)',
-    match: { mutator: "FetchAndDexieContracts", original: 'locks.request("veylo-sync", run)', replacement: "run()" },
+    "file": "packages/sync/src/index.ts",
+    "snippet": "locks.request(\"veylo-sync\", run)",
+    "mutator": "DexieAndLocksContracts",
+    "original": "locks.request(\"veylo-sync\", run)",
+    "replacement": "run()"
   },
   {
-    id: 48,
-    file: "packages/api-client/src/transport.ts",
-    legacyFrom: 'credentials: "same-origin"',
-    match: { mutator: "FetchAndDexieContracts", original: '"same-origin"', replacement: '"omit"' },
+    "file": "packages/api-client/src/transport.ts",
+    "snippet": "credentials: \"same-origin\"",
+    "mutator": "StringLiteral",
+    "original": "\"same-origin\"",
+    "replacement": "\"\""
   },
   {
-    id: 49,
-    file: "packages/api-client/src/transport.ts",
-    legacyFrom: 'cache: "no-store"',
-    match: { mutator: "FetchAndDexieContracts", original: '"no-store"', replacement: '"default"' },
+    "file": "packages/api-client/src/transport.ts",
+    "snippet": "cache: \"no-store\"",
+    "mutator": "StringLiteral",
+    "original": "\"no-store\"",
+    "replacement": "\"\""
   },
   {
-    id: 50,
-    file: "packages/api-client/src/transport.ts",
-    legacyFrom: "if (!result.response.ok)",
-    match: { mutator: "ConditionalExpression", original: "!result.response.ok", replacement: "false" },
+    "file": "packages/api-client/src/transport.ts",
+    "snippet": "if (!result.response.ok)",
+    "mutator": "ConditionalExpression",
+    "original": "!result.response.ok",
+    "replacement": "false"
   },
   {
-    id: 51,
-    file: "packages/api-client/src/index.ts",
-    legacyFrom: "v.parse(pullSchema, await request(path))",
-    match: { mutator: "ValibotContracts", original: "v.parse(pullSchema, await request(path))", replacement: "await request(path)" },
+    "file": "packages/api-client/src/index.ts",
+    "snippet": "v.parse(pullSchema, await request(path))",
+    "mutator": "ValibotContracts",
+    "original": "v.parse(pullSchema, await request(path))",
+    "replacement": "await request(path)"
   },
   {
-    id: 52,
-    file: "packages/api-client/src/index.ts",
-    legacyFrom: 'v.parse(eventSchema, await request("/sync", mutation))',
-    match: { mutator: "ValibotContracts", original: 'v.parse(eventSchema, await request("/sync", mutation))', replacement: 'await request("/sync", mutation)' },
+    "file": "packages/api-client/src/index.ts",
+    "snippet": "v.parse(eventSchema, await request(\"/sync\", mutation))",
+    "mutator": "ValibotContracts",
+    "original": "v.parse(eventSchema, await request(\"/sync\", mutation))",
+    "replacement": "await request(\"/sync\", mutation)"
   },
   {
-    id: 53,
-    file: "apps/api/src/context.ts",
-    legacyFrom: 'c.req.header("Origin") !== c.env.APP_ORIGIN',
-    match: { mutator: "ConditionalExpression", original: 'c.req.header("Origin") !== c.env.APP_ORIGIN', replacement: "false" },
+    "file": "apps/api/src/context.ts",
+    "snippet": "c.req.header(\"Origin\") !== c.env.APP_ORIGIN",
+    "mutator": "ConditionalExpression",
+    "original": "c.req.header(\"Origin\") !== c.env.APP_ORIGIN",
+    "replacement": "false"
   },
   {
-    id: 54,
-    file: "apps/api/src/context.ts",
-    legacyFrom: 'c.req.header("X-Veylo-Request") !== "1"',
-    match: { mutator: "ConditionalExpression", original: 'c.req.header("X-Veylo-Request") !== "1"', replacement: "false" },
+    "file": "apps/api/src/context.ts",
+    "snippet": "c.req.header(\"X-Veylo-Request\") !== \"1\"",
+    "mutator": "ConditionalExpression",
+    "original": "c.req.header(\"X-Veylo-Request\") !== \"1\"",
+    "replacement": "false"
   },
   {
-    id: 55,
-    file: "apps/api/src/context.ts",
-    legacyFrom: "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
-    match: {
-      mutator: "EqualityOperator",
-      original: "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
-      replacement: "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME",
-    },
+    "file": "apps/api/src/context.ts",
+    "snippet": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
+    "mutator": "EqualityOperator",
+    "original": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
+    "replacement": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME"
   },
   {
-    id: 56,
-    file: "apps/api/src/auth/session-middleware.ts",
-    legacyFrom: 'row.device.status === "revoked"',
-    match: { mutator: "ConditionalExpression", original: 'row.device.status === "revoked"', replacement: "false" },
+    "file": "apps/api/src/auth/session-middleware.ts",
+    "snippet": "row.device.status === \"revoked\"",
+    "mutator": "ConditionalExpression",
+    "original": "row.device.status === \"revoked\"",
+    "replacement": "false"
   },
   {
-    id: 57,
-    file: "apps/api/src/account/key-update.ts",
-    legacyFrom: "current.bundleVersion !== input.baseVersion",
-    match: { mutator: "ConditionalExpression", original: "current.bundleVersion !== input.baseVersion", replacement: "false" },
+    "file": "apps/api/src/account/key-update.ts",
+    "snippet": "current.bundleVersion !== input.baseVersion",
+    "mutator": "ConditionalExpression",
+    "original": "current.bundleVersion !== input.baseVersion",
+    "replacement": "false"
   },
   {
-    id: 58,
-    file: "apps/api/src/account/key-update-validation.ts",
-    legacyFrom: "next.id === userId",
-    match: { mutator: "ConditionalExpression", original: "next.id === userId", replacement: "true" },
+    "file": "apps/api/src/account/key-update-validation.ts",
+    "snippet": "next.id === userId",
+    "mutator": "ConditionalExpression",
+    "original": "next.id === userId",
+    "replacement": "true"
   },
   {
-    id: 59,
-    file: "apps/api/src/account/key-update-validation.ts",
-    legacyFrom: "n.id === vault.id",
-    match: { mutator: "ConditionalExpression", original: "n.id === vault.id", replacement: "true" },
+    "file": "apps/api/src/account/key-update-validation.ts",
+    "snippet": "n.id === vault.id",
+    "mutator": "ConditionalExpression",
+    "original": "n.id === vault.id",
+    "replacement": "true"
   },
   {
-    id: 60,
-    file: "apps/api/src/account/key-update-validation.ts",
-    legacyFrom: "n.keyVersion <= vault.keyVersion + 1",
-    match: { mutator: "ConditionalExpression", original: "n.keyVersion <= vault.keyVersion + 1", replacement: "true" },
+    "file": "apps/api/src/account/key-update-validation.ts",
+    "snippet": "n.keyVersion <= vault.keyVersion + 1",
+    "mutator": "ConditionalExpression",
+    "original": "n.keyVersion <= vault.keyVersion + 1",
+    "replacement": "true"
   },
   {
-    id: 61,
-    file: "apps/api/src/auth/auth-assertion.ts",
-    legacyFrom: "ch.sessionId !== sessionId",
-    match: { mutator: "ConditionalExpression", original: "ch.sessionId !== sessionId", replacement: "false" },
+    "file": "apps/api/src/auth/auth-assertion.ts",
+    "snippet": "ch.sessionId !== sessionId",
+    "mutator": "ConditionalExpression",
+    "original": "ch.sessionId !== sessionId",
+    "replacement": "false"
   },
   {
-    id: 62,
-    file: "apps/api/src/auth/auth-assertion.ts",
-    legacyFrom: "credentialUserId !== ch.userId",
-    match: { mutator: "ConditionalExpression", original: "credentialUserId !== ch.userId", replacement: "false" },
+    "file": "apps/api/src/auth/auth-assertion.ts",
+    "snippet": "credentialUserId !== ch.userId",
+    "mutator": "ConditionalExpression",
+    "original": "credentialUserId !== ch.userId",
+    "replacement": "false"
   },
   {
-    id: 63,
-    file: "apps/api/src/auth/auth-assertion.ts",
-    legacyFrom: "if (!result.verified)",
-    match: { mutator: "ConditionalExpression", original: "!result.verified", replacement: "false" },
+    "file": "apps/api/src/auth/auth-assertion.ts",
+    "snippet": "if (!result.verified)",
+    "mutator": "ConditionalExpression",
+    "original": "!result.verified",
+    "replacement": "false"
   },
   {
-    id: 64,
-    file: "apps/api/src/auth/auth-session.ts",
-    legacyFrom: 'if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });\n  if (!device.signPublicKey)',
-    match: { mutator: "ConditionalExpression", original: "!updated", replacement: "false" },
+    "file": "apps/api/src/auth/auth-session.ts",
+    "snippet": "if (!updated) throw new HTTPException(409, { message: \"AUTH_RETRY\" });\n  if (!device.signPublicKey)",
+    "mutator": "ConditionalExpression",
+    "original": "!updated",
+    "replacement": "false"
   },
   {
-    id: 65,
-    file: "apps/api/src/auth/auth-session.ts",
-    legacyFrom: 'if (!device || device.status === "revoked" || device.status === "rejected")',
-    match: { mutator: "ConditionalExpression", original: 'device.status === "revoked"', replacement: "false" },
+    "file": "apps/api/src/auth/auth-session.ts",
+    "snippet": "if (!device || device.status === \"revoked\" || device.status === \"rejected\")",
+    "mutator": "ConditionalExpression",
+    "original": "device.status === \"revoked\"",
+    "replacement": "false"
   },
   {
-    id: 66,
-    file: "apps/api/src/devices/device-proof.ts",
-    legacyFrom: "proof.deviceId !== params.expectedDeviceId",
-    match: { mutator: "ConditionalExpression", original: "proof.deviceId !== params.expectedDeviceId", replacement: "false" },
+    "file": "apps/api/src/devices/device-proof.ts",
+    "snippet": "proof.deviceId !== params.expectedDeviceId",
+    "mutator": "ConditionalExpression",
+    "original": "proof.deviceId !== params.expectedDeviceId",
+    "replacement": "false"
   },
   {
-    id: 67,
-    file: "apps/api/src/devices/device-proof.ts",
-    legacyFrom: "if (!valid) throw new HTTPException",
-    match: { mutator: "ConditionalExpression", original: "!valid", replacement: "false" },
+    "file": "apps/api/src/devices/device-proof.ts",
+    "snippet": "if (!valid) throw new HTTPException",
+    "mutator": "ConditionalExpression",
+    "original": "!valid",
+    "replacement": "false"
   },
   {
-    id: 68,
-    file: "apps/api/src/devices/device-proof.ts",
-    legacyFrom: "grant.accessKeyVersion !== params.expectedAccessKeyVersion",
-    match: { mutator: "ConditionalExpression", original: "grant.accessKeyVersion !== params.expectedAccessKeyVersion", replacement: "false" },
+    "file": "apps/api/src/devices/device-proof.ts",
+    "snippet": "grant.accessKeyVersion !== params.expectedAccessKeyVersion",
+    "mutator": "ConditionalExpression",
+    "original": "grant.accessKeyVersion !== params.expectedAccessKeyVersion",
+    "replacement": "false"
   },
   {
-    id: 69,
-    file: "apps/api/src/devices/device-approval.ts",
-    legacyFrom: "body.targetKeyFingerprint !== target.keyFingerprint",
-    match: { mutator: "ConditionalExpression", original: "body.targetKeyFingerprint !== target.keyFingerprint", replacement: "false" },
+    "file": "apps/api/src/devices/device-approval.ts",
+    "snippet": "body.targetKeyFingerprint !== target.keyFingerprint",
+    "mutator": "ConditionalExpression",
+    "original": "body.targetKeyFingerprint !== target.keyFingerprint",
+    "replacement": "false"
   },
   {
-    id: 70,
-    file: "apps/api/src/devices/device-recovery.ts",
-    legacyFrom: 'if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });\n  return {\n    device,',
-    match: { mutator: "ConditionalExpression", original: "!ok", replacement: "false" },
+    "file": "apps/api/src/devices/device-recovery.ts",
+    "snippet": "if (!ok) throw new HTTPException(400, { message: \"RECOVERY_KEY_INVALID\" });\n  return {\n    device,",
+    "mutator": "ConditionalExpression",
+    "original": "!ok",
+    "replacement": "false"
   },
   {
-    id: 71,
-    file: "apps/api/src/sync/attachment-routes.ts",
-    legacyFrom: "asset.id !== id",
-    match: { mutator: "ConditionalExpression", original: "asset.id !== id", replacement: "false" },
+    "file": "apps/api/src/sync/attachment-routes.ts",
+    "snippet": "asset.id !== id",
+    "mutator": "ConditionalExpression",
+    "original": "asset.id !== id",
+    "replacement": "false"
   },
   {
-    id: 72,
-    file: "apps/api/src/sync/attachment-routes.ts",
-    legacyFrom: 'onlyIf: { etagDoesNotMatch: "*" }',
-    match: { mutator: "ObjectLiteral", original: '{ etagDoesNotMatch: "*" }', replacement: "{}" },
+    "file": "apps/api/src/sync/attachment-routes.ts",
+    "snippet": "onlyIf: { etagDoesNotMatch: \"*\" }",
+    "mutator": "ObjectLiteral",
+    "original": "{ etagDoesNotMatch: \"*\" }",
+    "replacement": "{}"
   },
   {
-    id: 73,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: "gt(challenges.expiresAt, Date.now())",
-    match: { mutator: "DrizzlePredicates", original: "Date.now()", replacement: "Date.now() - 1" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "gt(challenges.expiresAt, Date.now())",
+    "mutator": "DrizzlePredicates",
+    "original": "Date.now()",
+    "replacement": "Date.now() - 1"
   },
   {
-    id: 74,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: "eq(challenges.purpose, purpose)",
-    match: { mutator: "DrizzlePredicates", original: "eq(challenges.purpose, purpose)", replacement: "undefined" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "eq(challenges.purpose, purpose)",
+    "mutator": "DrizzlePredicates",
+    "original": "eq(challenges.purpose, purpose)",
+    "replacement": "undefined"
   },
   {
-    id: 75,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: "eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())",
-    match: { mutator: "DrizzlePredicates", original: "Date.now()", replacement: "Date.now() - 1" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())",
+    "mutator": "DrizzlePredicates",
+    "original": "Date.now()",
+    "replacement": "Date.now() - 1"
   },
   {
-    id: 76,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: "eq(passkeys.counter, old)",
-    match: { mutator: "DrizzlePredicates", original: "eq(passkeys.counter, old)", replacement: "undefined" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "eq(passkeys.counter, old)",
+    "mutator": "DrizzlePredicates",
+    "original": "eq(passkeys.counter, old)",
+    "replacement": "undefined"
   },
   {
-    id: 77,
-    file: "packages/db/src/passkey-accounts.ts",
-    legacyFrom: "eq(users.bundleVersion, baseVersion),\n            this.authorized(userId)",
-    match: { mutator: "DrizzlePredicates", original: "eq(users.bundleVersion, baseVersion)", replacement: "undefined" },
+    "file": "packages/db/src/passkey-accounts.ts",
+    "snippet": "eq(users.bundleVersion, baseVersion),\n            this.authorized(userId)",
+    "mutator": "DrizzlePredicates",
+    "original": "eq(users.bundleVersion, baseVersion)",
+    "replacement": "undefined"
   },
   {
-    id: 78,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: "eq(devices.userId, userId), eq(devices.tokenHash, hash)",
-    match: { mutator: "DrizzlePredicates", original: "eq(devices.userId, userId)", replacement: "undefined" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "eq(devices.userId, userId), eq(devices.tokenHash, hash)",
+    "mutator": "DrizzlePredicates",
+    "original": "eq(devices.userId, userId)",
+    "replacement": "undefined"
   },
   {
-    id: 79,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: 'status !== "revoked"',
-    match: { mutator: "ConditionalExpression", original: 'status !== "revoked"', replacement: "true" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "status !== \"revoked\"",
+    "mutator": "ConditionalExpression",
+    "original": "status !== \"revoked\"",
+    "replacement": "true"
   },
   {
-    id: 80,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: 'status === "pending"',
-    match: {
-      mutator: "ConditionalExpression",
-      original: 'action !== "approve" || status === "pending"',
-      replacement: "true",
-      enclosing: true,
-    },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "status === \"pending\"",
+    "mutator": "ConditionalExpression",
+    "original": "action !== \"approve\" || status === \"pending\"",
+    "replacement": "true",
+    "enclosing": true
   },
   {
-    id: 81,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: "eq(devices.status, current.status)",
-    match: { mutator: "DrizzlePredicates", original: "eq(devices.status, current.status)", replacement: "undefined" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "eq(devices.status, current.status)",
+    "mutator": "DrizzlePredicates",
+    "original": "eq(devices.status, current.status)",
+    "replacement": "undefined"
   },
   {
-    id: 82,
-    file: "packages/db/src/accounts.ts",
-    legacyFrom: 'if (action === "revoke")',
-    match: { mutator: "ConditionalExpression", original: 'action === "revoke"', replacement: "false" },
+    "file": "packages/db/src/accounts.ts",
+    "snippet": "if (action === \"revoke\")",
+    "mutator": "ConditionalExpression",
+    "original": "action === \"revoke\"",
+    "replacement": "false"
   },
   {
-    id: 83,
-    file: "packages/db/src/index.ts",
-    legacyFrom: "mutation.baseVersion + 1",
-    match: { mutator: "NumericBoundary", original: "1", replacement: "2" },
+    "file": "packages/db/src/index.ts",
+    "snippet": "mutation.baseVersion + 1",
+    "mutator": "NumericBoundary",
+    "original": "1",
+    "replacement": "2"
   },
   {
-    id: 84,
-    file: "packages/db/src/index.ts",
-    legacyFrom: "coalesce(previous.version, 0) = ${mutation.baseVersion}",
-    match: {
-      mutator: "SqlTemplatePredicates",
-      original: "coalesce(previous.version, 0) = ${mutation.baseVersion}",
-      replacement: "1 = 1",
-    },
+    "file": "packages/db/src/index.ts",
+    "snippet": "coalesce(previous.version, 0) = ${mutation.baseVersion}",
+    "mutator": "SqlTemplatePredicates",
+    "original": "coalesce(previous.version, 0) = ${mutation.baseVersion}",
+    "replacement": "1 = 1"
   },
   {
-    id: 85,
-    file: "packages/db/src/index.ts",
-    legacyFrom: "previous.user_id = v.user_id and previous.vault_id = v.id",
-    match: {
-      mutator: "SqlTemplatePredicates",
-      original: "previous.user_id = v.user_id and previous.vault_id = v.id",
-      replacement: "1 = 1",
-    },
+    "file": "packages/db/src/index.ts",
+    "snippet": "previous.user_id = v.user_id and previous.vault_id = v.id",
+    "mutator": "SqlTemplatePredicates",
+    "original": "previous.user_id = v.user_id and previous.vault_id = v.id",
+    "replacement": "1 = 1"
   },
   {
-    id: 86,
-    file: "packages/db/src/index.ts",
-    legacyFrom: "Number(rows.at(-1)?.checkpoint) > last",
-    match: {
-      mutator: "EqualityOperator",
-      original: "Number(rows.at(-1)?.checkpoint) > last",
-      replacement: "Number(rows.at(-1)?.checkpoint) >= last",
-    },
+    "file": "packages/db/src/index.ts",
+    "snippet": "Number(rows.at(-1)?.checkpoint) > last",
+    "mutator": "EqualityOperator",
+    "original": "Number(rows.at(-1)?.checkpoint) > last",
+    "replacement": "Number(rows.at(-1)?.checkpoint) >= last"
   },
   {
-    id: 87,
-    file: "packages/db/src/index.ts",
-    legacyFrom: "state.checkpoint === null || (filter && state.checkpoint !== cursor)",
-    match: {
-      mutator: "ConditionalExpression",
-      original: "state.checkpoint === null || (filter && state.checkpoint !== cursor)",
-      replacement: "false",
-    },
+    "file": "packages/db/src/index.ts",
+    "snippet": "state.checkpoint === null || (filter && state.checkpoint !== cursor)",
+    "mutator": "ConditionalExpression",
+    "original": "state.checkpoint === null || (filter && state.checkpoint !== cursor)",
+    "replacement": "false"
   },
   {
-    id: 88,
-    file: "packages/db/src/index.ts",
-    legacyFrom: "JSON.stringify(event.item) !== JSON.stringify(mutation.item)",
-    match: {
-      mutator: "ConditionalExpression",
-      original: "JSON.stringify(event.item) !== JSON.stringify(mutation.item)",
-      replacement: "false",
-    },
+    "file": "packages/db/src/index.ts",
+    "snippet": "JSON.stringify(event.item) !== JSON.stringify(mutation.item)",
+    "mutator": "ConditionalExpression",
+    "original": "JSON.stringify(event.item) !== JSON.stringify(mutation.item)",
+    "replacement": "false"
   },
   {
-    id: 89,
-    file: "apps/web/src/application/pages/vault-reading.client.ts",
-    legacyFrom: "await currentWrites.catch(() => {});",
-    match: { mutator: "AwaitAndPromiseControl", original: "currentWrites.catch(() => {})", replacement: "currentWrites" },
+    "file": "apps/web/src/application/pages/vault-reading.client.ts",
+    "snippet": "await currentWrites.catch(() => {});",
+    "mutator": "AwaitAndPromiseControl",
+    "original": "currentWrites.catch(() => {})",
+    "replacement": "currentWrites"
   },
   {
-    id: 90,
-    file: "apps/web/src/application/pages/vault-reading.client.ts",
-    legacyFrom: "page && !requireValue(this.runtime.crdt).pageDeleted(page)",
-    match: {
-      mutator: "SecurityAndRegex",
-      original: "!requireValue(this.runtime.crdt).pageDeleted(page)",
-      replacement: "true",
-    },
+    "file": "apps/web/src/application/pages/vault-reading.client.ts",
+    "snippet": "page && !requireValue(this.runtime.crdt).pageDeleted(page)",
+    "mutator": "SecurityAndRegex",
+    "original": "!requireValue(this.runtime.crdt).pageDeleted(page)",
+    "replacement": "true"
   },
   {
-    id: 91,
-    file: "apps/web/src/application/account/vault-account-keys.client.ts",
-    legacyFrom: "if (version < localVersion)",
-    match: { mutator: "ConditionalExpression", original: "version < localVersion", replacement: "false" },
+    "file": "apps/web/src/application/account/vault-account-keys.client.ts",
+    "snippet": "if (version < localVersion)",
+    "mutator": "ConditionalExpression",
+    "original": "version < localVersion",
+    "replacement": "false"
   },
   {
-    id: 92,
-    file: "apps/web/src/application/attachments/attachment-validation.client.ts",
-    legacyFrom: "if (asset.id !== id)",
-    match: { mutator: "ConditionalExpression", original: "asset.id !== id", replacement: "false" },
+    "file": "apps/web/src/application/attachments/attachment-validation.client.ts",
+    "snippet": "if (asset.id !== id)",
+    "mutator": "ConditionalExpression",
+    "original": "asset.id !== id",
+    "replacement": "false"
   },
   {
-    id: 93,
-    file: "apps/web/src/application/pages/vault-history.client.ts",
-    legacyFrom: 'if (choice === "remote") return',
-    match: { mutator: "ConditionalExpression", original: 'choice === "remote"', replacement: "true" },
+    "file": "apps/web/src/application/pages/vault-history.client.ts",
+    "snippet": "if (choice === \"remote\") return",
+    "mutator": "ConditionalExpression",
+    "original": "choice === \"remote\"",
+    "replacement": "true"
   },
   {
-    id: 94,
-    file: "apps/web/src/application/backup/backup-pages.client.ts",
-    legacyFrom: "if (await db.items.get(item.id)) continue;",
-    match: { mutator: "ConditionalExpression", original: "await db.items.get(item.id)", replacement: "false" },
+    "file": "apps/web/src/application/backup/backup-pages.client.ts",
+    "snippet": "if (await db.items.get(item.id)) continue;",
+    "mutator": "ConditionalExpression",
+    "original": "await db.items.get(item.id)",
+    "replacement": "false"
   },
   {
-    id: 95,
-    file: "apps/web/src/application/backup/backup.client.ts",
-    legacyFrom: "(?:veylo-file:|#file=)",
-    match: {
-      mutator: "SecurityAndRegex",
-      original: "/(?:veylo-file:|#file=)([0-9a-f-]{36})/g",
-      replacement: "/veylo-file:([0-9a-f-]{36})/g",
-      enclosing: true,
-    },
+    "file": "apps/web/src/application/backup/backup.client.ts",
+    "snippet": "(?:veylo-file:|#file=)",
+    "mutator": "SecurityAndRegex",
+    "original": "/(?:veylo-file:|#file=)([0-9a-f-]{36})/g",
+    "replacement": "/veylo-file:([0-9a-f-]{36})/g",
+    "enclosing": true
   },
   {
-    id: 96,
-    file: "packages/shared/src/index.ts",
-    legacyFrom: "version: v.pipe(v.number(), v.safeInteger(), v.minValue(0))",
-    match: { mutator: "ValibotContracts", original: "v.pipe(v.number(), v.safeInteger(), v.minValue(0))", replacement: "v.pipe(v.number(), v.minValue(0))" },
+    "file": "packages/shared/src/index.ts",
+    "snippet": "version: v.pipe(v.number(), v.safeInteger(), v.minValue(0))",
+    "mutator": "ValibotContracts",
+    "original": "v.pipe(v.number(), v.safeInteger(), v.minValue(0))",
+    "replacement": "v.pipe(v.number(), v.minValue(0))"
   },
   {
-    id: 97,
-    file: "apps/web/src/application/account/vault-account-session.client.ts",
-    legacyFrom: "bound !== session.userId",
-    match: {
-      mutator: "ConditionalExpression",
-      original: "bound && bound !== session.userId",
-      replacement: "false",
-      enclosing: true,
-    },
+    "file": "apps/web/src/application/account/vault-account-session.client.ts",
+    "snippet": "bound !== session.userId",
+    "mutator": "ConditionalExpression",
+    "original": "bound && bound !== session.userId",
+    "replacement": "false",
+    "enclosing": true
   },
   {
-    id: 98,
-    file: "apps/web/src/application/account/vault-account-session.client.ts",
-    legacyFrom: "bundle.id !== session.userId",
-    match: {
-      mutator: "ConditionalExpression",
-      original: "bundle && bundle.id !== session.userId",
-      replacement: "false",
-      enclosing: true,
-    },
+    "file": "apps/web/src/application/account/vault-account-session.client.ts",
+    "snippet": "bundle.id !== session.userId",
+    "mutator": "ConditionalExpression",
+    "original": "bundle && bundle.id !== session.userId",
+    "replacement": "false",
+    "enclosing": true
   },
   {
-    id: 99,
-    file: "apps/web/src/application/account/vault-account-auth.client.ts",
-    legacyFrom: "if (!connected.approved) return;",
-    match: { mutator: "ConditionalExpression", original: "!connected.approved", replacement: "false" },
+    "file": "apps/web/src/application/account/vault-account-auth.client.ts",
+    "snippet": "if (!connected.approved) return;",
+    "mutator": "ConditionalExpression",
+    "original": "!connected.approved",
+    "replacement": "false"
   },
   {
-    id: 100,
-    file: "apps/web/src/application/notion-import/notion-import.client.ts",
-    legacyFrom: 'parts.includes("..")',
-    match: { mutator: "ConditionalExpression", original: 'parts.includes("..")', replacement: "false" },
+    "file": "apps/web/src/application/notion-import/notion-import.client.ts",
+    "snippet": "parts.includes(\"..\")",
+    "mutator": "ConditionalExpression",
+    "original": "parts.includes(\"..\")",
+    "replacement": "false"
   },
   {
-    id: 101,
-    file: "apps/web/src/application/notion-import/notion-import.client.ts",
-    legacyFrom: "depth > 3",
-    match: { mutator: "NumericBoundary", original: "3", replacement: "4" },
+    "file": "apps/web/src/application/notion-import/notion-import.client.ts",
+    "snippet": "depth > 3",
+    "mutator": "NumericBoundary",
+    "original": "3",
+    "replacement": "4"
   },
   {
-    id: 102,
-    file: "apps/web/src/application/notion-import/notion-import.client.ts",
-    legacyFrom: "row.length >= 100",
-    match: { mutator: "EqualityOperator", original: "row.length >= 100", replacement: "row.length > 100" },
+    "file": "apps/web/src/application/notion-import/notion-import.client.ts",
+    "snippet": "row.length >= 100",
+    "mutator": "EqualityOperator",
+    "original": "row.length >= 100",
+    "replacement": "row.length > 100"
   },
   {
-    id: 103,
-    file: "apps/web/src/application/notion-import/notion-import.client.ts",
-    legacyFrom: 'if (value || state.mode === "closed")',
-    match: { mutator: "ConditionalExpression", original: 'value || state.mode === "closed"', replacement: "false" },
+    "file": "apps/web/src/application/notion-import/notion-import.client.ts",
+    "snippet": "if (value || state.mode === \"closed\")",
+    "mutator": "ConditionalExpression",
+    "original": "value || state.mode === \"closed\"",
+    "replacement": "false"
   },
   {
-    id: 104,
-    file: "apps/web/src/application/notion-import/notion-import.client.ts",
-    legacyFrom: "512 * 1024",
-    match: { mutator: "NumericBoundary", original: "512 * 1024", replacement: "512 * 1024 + 1" },
-  },
+    "file": "apps/web/src/application/notion-import/notion-import.client.ts",
+    "snippet": "512 * 1024",
+    "mutator": "NumericBoundary",
+    "original": "512 * 1024",
+    "replacement": "512 * 1024 + 1"
+  }
 ];

@@ -63,7 +63,12 @@ afterAll(({}, suite) => {
 });
 `;
 
-/** Replaces @mizchi/mutator-vitest's Node-coupled setup with a browser-safe module in Chromium. */
+/**
+ * Replaces `@mizchi/mutator-vitest`'s Node-coupled `dist/setup.js` with a browser-safe module in Chromium.
+ * `@mizchi/mutator-vitest@0.5.5/dist/setup.js` unconditionally imports `node:fs`, `node:module`,
+ * `node:path`, and `node:url`, causing Vitest Browser Mode dry runs to fail with exit code 4.
+ * Remove once upstream ships a browser-safe setup entrypoint.
+ */
 export function mutatorBrowserSetupPlugin(): Plugin {
   return {
     name: "veylo:mutator-browser-setup",

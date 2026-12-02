@@ -50,29 +50,23 @@ function memberChain(node: AstNode, names: readonly string[]): AstNode | undefin
   return current && typeof current === "object" ? (current as AstNode) : undefined;
 }
 
-const comparatorSwap = defineMutator({
-  name: "ComparatorSwap",
-  visit(node, ctx) {
-    if (node.type !== "BinaryExpression" || node.operator !== "-") return;
-    if (!isMemberProperty(node.left, "order") || !isMemberProperty(node.right, "order")) return;
-    return [{ replacement: `${ctx.text(node.right)} - ${ctx.text(node.left)}` }];
-  },
-});
+function isValibotCall(node: unknown, name: string): boolean {
+  if (!node || typeof node !== "object") return false;
+  const call = node as AstNode;
+  return (
+    call.type === "CallExpression" &&
+    isMemberProperty(call.callee, name) &&
+    isIdentifier(call.callee.object, "v")
+  );
+}
 
+// Built-in EqualityOperator mutates `>` -> `>=` / `<=` only, not off-by-one integer/size limits (`> n` -> `> n + 1`, `v.maxLength(n)` -> `v.maxLength(n + 1)`).
 const numericBoundary = defineMutator({
   name: "NumericBoundary",
   visit(node, ctx) {
     if (node.type === "BinaryExpression") {
       if (
-        (node.operator === "<" || node.operator === ">=") &&
-        isNumericLiteral(node.right) &&
-        Number.isInteger(node.right.value) &&
-        node.right.value > 0
-      ) {
-        return [{ range: node.right, replacement: String(node.right.value - 1) }];
-      }
-      if (
-        (node.operator === ">" || node.operator === "<=") &&
+        node.operator === ">" &&
         isNumericLiteral(node.right) &&
         Number.isInteger(node.right.value) &&
         node.right.value > 0
@@ -93,9 +87,7 @@ const numericBoundary = defineMutator({
     }
     if (
       node.type === "CallExpression" &&
-      (isMemberProperty(node.callee, "max") ||
-        isValibotCall(node, "maxLength") ||
-        isValibotCall(node, "maxValue")) &&
+      isValibotCall(node, "maxLength") &&
       Array.isArray(node.arguments) &&
       isNumericLiteral(node.arguments[0]) &&
       Number.isInteger(node.arguments[0].value) &&
@@ -106,16 +98,7 @@ const numericBoundary = defineMutator({
   },
 });
 
-function isValibotCall(node: unknown, name: string): boolean {
-  if (!node || typeof node !== "object") return false;
-  const call = node as AstNode;
-  return (
-    call.type === "CallExpression" &&
-    isMemberProperty(call.callee, name) &&
-    isIdentifier(call.callee.object, "v")
-  );
-}
-
+// Built-in mutators do not drop Valibot schema constraints (`v.literal`, `v.length`, `v.safeInteger`, `v.parse`).
 const valibotContracts = defineMutator({
   name: "ValibotContracts",
   visit(node, ctx) {
@@ -146,6 +129,7 @@ const valibotContracts = defineMutator({
   },
 });
 
+// Built-in mutators do not drop Drizzle `and(..., eq(...))` clauses or skew `gt(..., Date.now())` expiration checks.
 const drizzlePredicates = defineMutator({
   name: "DrizzlePredicates",
   visit(node, ctx) {
@@ -166,6 +150,7 @@ const drizzlePredicates = defineMutator({
   },
 });
 
+// Built-in mutators skip tagged templates (`TaggedTemplateExpression`), so D1 CAS/scope SQL clauses require custom mutation.
 const sqlTemplatePredicates = defineMutator({
   name: "SqlTemplatePredicates",
   visit(node) {
@@ -198,6 +183,7 @@ const sqlTemplatePredicates = defineMutator({
   },
 });
 
+// Built-in CallExpression skips `await` inside `catch` blocks, and MissingAwait keeps `.catch(() => {})` error suppression intact.
 const awaitAndPromiseControl = defineMutator({
   name: "AwaitAndPromiseControl",
   visit(node, ctx) {
@@ -234,6 +220,7 @@ const awaitAndPromiseControl = defineMutator({
   },
 });
 
+// Built-in LogicalOperator mutates `a ?? b` to `(a && b)`, which evaluates falsy `0` instead of always taking the fallback literal `b`.
 const fallbackDrop = defineMutator({
   name: "FallbackDrop",
   visit(node, ctx) {
@@ -251,33 +238,20 @@ const fallbackDrop = defineMutator({
   },
 });
 
-const fetchAndDexieContracts = defineMutator({
-  name: "FetchAndDexieContracts",
+// Built-in mutators do not replace scoped Dexie `where().equals().delete()` with `.clear()` or bypass `locks.request(..., run)` serialization.
+const dexieAndLocksContracts = defineMutator({
+  name: "DexieAndLocksContracts",
   visit(node, ctx) {
+    if (node.type !== "CallExpression") return;
+    const root = memberChain(node, ["where", "equals", "delete"]);
+    if (root) return [{ replacement: `${ctx.text(root)}.clear()` }];
     if (
-      node.type === "Property" &&
-      !node.computed &&
-      isIdentifier(node.key) &&
-      node.value?.type === "Literal"
+      isMemberProperty(node.callee, "request") &&
+      isIdentifier(node.callee.object, "locks") &&
+      Array.isArray(node.arguments) &&
+      node.arguments.length === 2
     ) {
-      if (node.key.name === "credentials" && node.value.value === "same-origin") {
-        return [{ range: node.value, replacement: '"omit"' }];
-      }
-      if (node.key.name === "cache" && node.value.value === "no-store") {
-        return [{ range: node.value, replacement: '"default"' }];
-      }
-    }
-    if (node.type === "CallExpression") {
-      const root = memberChain(node, ["where", "equals", "delete"]);
-      if (root) return [{ replacement: `${ctx.text(root)}.clear()` }];
-      if (
-        isMemberProperty(node.callee, "request") &&
-        isIdentifier(node.callee.object, "locks") &&
-        Array.isArray(node.arguments) &&
-        node.arguments.length === 2
-      ) {
-        return [{ replacement: `${ctx.text(node.arguments[1] as AstNode)}()` }];
-      }
+      return [{ replacement: `${ctx.text(node.arguments[1] as AstNode)}()` }];
     }
   },
 });
@@ -290,6 +264,7 @@ function isInsideJsonStringifyArray(ctx: MutatorVisitContext): boolean {
   );
 }
 
+// Built-in ArrayElement/BooleanLiteral/RegexFlag do not substitute fixed AAD fields (preserving array arity), bypass `!pageDeleted` in `&&`, or drop regex `(?:a|b)` alternation branches.
 const securityAndRegex = defineMutator({
   name: "SecurityAndRegex",
   visit(node, ctx) {
@@ -321,14 +296,13 @@ const securityAndRegex = defineMutator({
 export default definePlugin({
   name: "veylo-custom-mutators",
   mutators: [
-    comparatorSwap,
     numericBoundary,
     valibotContracts,
     drizzlePredicates,
     sqlTemplatePredicates,
     awaitAndPromiseControl,
     fallbackDrop,
-    fetchAndDexieContracts,
+    dexieAndLocksContracts,
     securityAndRegex,
   ],
 });
