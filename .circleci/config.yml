@@ -25,11 +25,11 @@ parameters:
   browser_executor:
     type: enum
     enum: [vm-x64, vm-x64-gen2, vm-arm-gen2, docker-x64-small, docker-x64-medium]
-    default: vm-x64
+    default: vm-arm-gen2
   storybook_executor:
     type: enum
     enum: [vm-x64, vm-x64-gen2, vm-arm-gen2, docker-x64-small, docker-x64-medium]
-    default: vm-x64
+    default: vm-arm-gen2
 
 executors:
   vm-x64:
@@ -38,11 +38,11 @@ executors:
     resource_class: medium
   vm-x64-gen2:
     machine:
-      image: ubuntu-2404:2026.05.1
+      image: ubuntu-2404:current
     resource_class: medium.gen2
   vm-arm-gen2:
     machine:
-      image: ubuntu-2404:2026.05.1
+      image: ubuntu-2404:current
     resource_class: arm.medium.gen2
   docker-x64-small:
     docker:
