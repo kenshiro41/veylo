@@ -6,6 +6,7 @@ import { page } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
 import Panels from "@/ui/panels.client";
 import { createItem } from "@veylo/core";
+import css from "@/styles.css?inline";
 
 const mocks = vi.hoisted(() => ({
   history: vi.fn(),
@@ -37,8 +38,12 @@ vi.mock("@/application/vault.client", async () => {
 
 let root: Root;
 let container: HTMLDivElement;
+let stylesheet: HTMLStyleElement;
 
 beforeEach(() => {
+  stylesheet = document.createElement("style");
+  stylesheet.textContent = css;
+  document.head.append(stylesheet);
   useVault.reset({ phase: "open" });
   mocks.history.mockReset();
   mocks.conflicts.mockReset();
@@ -57,6 +62,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
+  stylesheet.remove();
 });
 
 it("shows empty state in HistoryDialog when no revisions exist instead of infinite loading", async () => {
@@ -358,13 +364,13 @@ it("requires a fresh conflict preview after resolution fails", async () => {
     root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
   );
   await page.getByRole("button", { name: "この端末を残す" }).click();
-  await expect.element(page.getByRole("alert")).toHaveTextContent("最新の内容");
-  await expect.element(page.getByText("Remote before")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("競合を確認できませんでした。最新の内容を読み込んでください。");
+  await expect.element(page.getByRole("heading", { name: /Remote before/ })).not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "この端末を残す" }))
     .not.toBeInTheDocument();
   await page.getByRole("button", { name: "最新の内容を読み込む" }).click();
-  await expect.element(page.getByText("Remote after")).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: /Remote after/ })).toBeVisible();
 });
 
 it("previews structured and inert content in a read-only workspace", async () => {
@@ -406,9 +412,10 @@ it("previews structured and inert content in a read-only workspace", async () =>
   await page.getByRole("button", { name: /Read-only revision.*内容を確認/ }).click();
   const body = page.getByRole("region", { name: "本文" });
   await expect.element(body.getByRole("table")).toHaveTextContent("Cell value");
-  await expect.element(body).toHaveTextContent("Completed task");
-  await expect.element(body).toHaveTextContent("const x = 1;");
-  await expect.element(body).toHaveTextContent("External link");
+  const content = body.element().textContent;
+  expect(content).toContain("完了：☑ Completed task");
+  expect(content).toContain("const x = 1;");
+  expect(content).toContain("External link (https://example.invalid/private)");
   await expect.element(body.getByRole("link")).not.toBeInTheDocument();
   await expect.element(body.getByRole("img")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
@@ -515,7 +522,7 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
   await expect.element(button).toBeDisabled();
   expect(mocks.restoreRevision).toHaveBeenCalledOnce();
   pending.reject(new Error("save failed"));
-  await expect.element(page.getByRole("alert")).toHaveTextContent("復元できませんでした");
+  await expect.element(page.getByRole("alert")).toHaveTextContent("復元できませんでした。未保存の変更がある場合は、閉じて保存を再試行してください。");
   expect(close).not.toHaveBeenCalled();
   await button.click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
@@ -546,7 +553,7 @@ it("allows a viewer to compare conflicts without resolving them", async () => {
   flushSync(() =>
     root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
   );
-  await expect.element(page.getByText("Viewer remote")).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: /Viewer remote/ })).toBeVisible();
   for (const name of ["この端末を残す", "別の端末を残す", "両方を残す"]) {
     await expect.element(page.getByRole("button", { name })).not.toBeInTheDocument();
   }

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useVault, remove } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
-import { type Panel, type PanelFocus } from "@/ui/panel";
+import { revisionScope, type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import type RevisionPanel from "@/ui/revision-panel.client";
@@ -79,8 +79,9 @@ function RevisionPanelLoader({
   finalFocus?: PanelFocus;
 }) {
   const phase = useVault((state) => state.phase);
+  const scope = useVault(revisionScope);
   if (phase !== "open") return null;
-  return <RevisionPanelContent panel={panel} close={close} finalFocus={finalFocus} />;
+  return <RevisionPanelContent key={scope} panel={panel} close={close} finalFocus={finalFocus} />;
 }
 
 function RevisionPanelContent({
@@ -93,17 +94,17 @@ function RevisionPanelContent({
   finalFocus?: PanelFocus;
 }) {
   const state = useRevisionModule();
-  if (state.status === "ready")
-    return <state.Panel panel={panel} close={close} finalFocus={finalFocus} />;
+  const action = useAsyncAction();
   return (
     <Modal
       title={panel === "history" ? "変更履歴" : "編集内容を確認"}
       close={close}
+      dismissible={!action.busy}
       finalFocus={finalFocus}
     >
-      {state.status === "loading" ? (
-        <output>読み込んでいます…</output>
-      ) : (
+      {state.status === "ready" && <state.Panel panel={panel} close={close} action={action} />}
+      {state.status === "loading" && <output>読み込んでいます…</output>}
+      {state.status === "error" && (
         <Notice variant="error">
           画面を読み込めませんでした。接続を確認して、必要に応じてページを再読み込みしてください。
         </Notice>

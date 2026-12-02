@@ -91,9 +91,11 @@ it("restores focus to the history trigger after dismissing the dialog with Escap
   await workspace();
   const trigger = page.getByRole("button", { name: "変更履歴", exact: true });
   await trigger.click();
-  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await expect.element(page.getByTestId("history-list")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  expect(dialog.element().contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
 });
 it("focuses tag search on opening and restores focus after Escape", async () => {

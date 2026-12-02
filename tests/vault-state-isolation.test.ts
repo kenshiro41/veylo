@@ -302,7 +302,7 @@ it("blocks post-lock access to decrypted history, conflicts, saves, and attachme
   await lockVault();
   expect(() => pageDocument(item.id)).toThrow();
   await expect(history(item.id)).rejects.toThrow("鍵の更新");
-  await expect(conflicts()).rejects.toThrow("鍵の更新");
+  await expect(conflicts()).rejects.toThrow("保管庫はロックされています");
   await expect(save(item)).rejects.toThrow("ロック");
   await expect(updatePage(item.id, { title: "Tamper" })).rejects.toThrow("ロック");
   await expect(attachmentUrl(ref)).rejects.toThrow("ロック");
