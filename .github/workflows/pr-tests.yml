@@ -1,4 +1,5 @@
 name: PR tests
+run-name: PR tests [${{ github.sha }}]
 
 on:
   pull_request:
@@ -91,11 +92,25 @@ jobs:
     permissions:
       contents: read
       statuses: read
+      actions: read
     needs: auto-format
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Reject cancelled or unexpectedly skipped formatter
+        if: always()
+        env:
+          CANCELLED: ${{ cancelled() }}
+          FORMAT_RESULT: ${{ needs.auto-format.result }}
+          FORMAT_EXPECTED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref != 'main' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: |
+          test "$CANCELLED" = false
+          if [[ "$FORMAT_EXPECTED" == true ]]; then
+            test "$FORMAT_RESULT" = success
+          else
+            test "$FORMAT_RESULT" = skipped
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -120,7 +135,7 @@ jobs:
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
           bash .github/ci/external-checks.test.sh
-          bash .github/ci/external-ci-control.test.sh
+          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
           ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
       - uses: oven-sh/setup-bun@v2
         id: bun
@@ -200,8 +215,9 @@ jobs:
         if: steps.changes.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
-      - name: Require prepared external CI generation
-        if: vars.EXTERNAL_CI_PILOT_ENABLED == 'true'
+      - name: Require successful native verification
+        if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/ci/require-external-generation.sh external
+          CANCELLED: ${{ cancelled() }}
+          JOB_STATUS: ${{ job.status }}
+        run: test "$CANCELLED" = false && test "$JOB_STATUS" = success
