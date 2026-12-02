@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import {
   array, cancel, circleState, context, createApi, decodeRun, encodeRun, integer, keys, latest, object,
   profiles, providers, publish, requireCondition, semaphoreState, sha, string, timeout, timestamp,
-  triggerCircle, triggerSemaphore, weeklyContext,
+  prepareCircle, prepareSemaphore, weeklyContext,
 } from "./external-ci-api.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider, ProviderRun, Status, Verification } from "./external-ci-api.ts";
 
@@ -82,9 +82,13 @@ async function readCandidate(api: Api, number: number): Promise<Candidate | unde
   };
 }
 
-async function current(api: Api, candidate: Candidate): Promise<void> {
+async function isCurrent(api: Api, candidate: Candidate): Promise<boolean> {
   const actual = await readCandidate(api, candidate.number);
-  requireCondition(actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge && actual.trusted === candidate.trusted && actual.release === candidate.release, "Candidate changed");
+  return !!actual && actual.head === candidate.head && actual.base === candidate.base && actual.merge === candidate.merge && actual.trusted === candidate.trusted && actual.release === candidate.release;
+}
+
+async function current(api: Api, candidate: Candidate): Promise<void> {
+  requireCondition(await isCurrent(api, candidate), "Candidate changed");
 }
 
 async function independent(tasks: (() => Promise<void>)[]): Promise<void> {
@@ -208,14 +212,41 @@ async function plan(api: Api, candidate: Candidate, profile: Profile, provider: 
   }
 }
 
-async function dispatch(api: Api, project: string, candidate: Candidate, profile: Profile, provider: Provider, deadline: number, selection: Set<string>): Promise<void> {
-  const name = context(profile, provider);
-  const requested = keys[provider].filter((key) => selection.has(key));
-  await current(api, candidate);
-  if (api.now() > deadline) {
+// Only a completed launch attempt can be ambiguous. A known-unsent attempt
+// retains its original deadline on retryable preflight errors.
+type LaunchReadiness = "ready" | "expired" | "superseded" | "native-changed";
+
+async function launchReadiness(api: Api, candidate: Candidate, deadline: number, native?: Run): Promise<LaunchReadiness> {
+  if (api.now() > deadline) return "expired";
+  if (native) {
+    const newest = await latestRun(api, candidate, native.profile);
+    if (!newest || !sameRun(newest, native) || newest.status !== "completed" || newest.conclusion !== "success" || newest.title !== native.title) return api.now() > deadline ? "expired" : "native-changed";
+  }
+  const unchanged = await isCurrent(api, candidate);
+  if (api.now() > deadline) return "expired";
+  return unchanged ? "ready" : "superseded";
+}
+
+async function rejectUnsent(api: Api, candidate: Candidate, name: string, deadline: number, reason: Exclude<LaunchReadiness, "ready">): Promise<never> {
+  if (reason === "expired" || api.now() > deadline) {
     await publish(api, candidate.merge, name, "failure", expired);
     throw new Error(expired);
   }
+  if (reason === "superseded") {
+    await publish(api, candidate.merge, name, "failure", "Candidate changed before dispatch");
+    throw new Error("Candidate changed before dispatch");
+  }
+  // Native rerun or transient read failure: the POST was not sent, so this
+  // provider may recover on the next successful native notification.
+  await publish(api, candidate.merge, name, "pending", "Awaiting dispatch " + deadline);
+  throw new Error("Dispatch not sent; recheck native and candidate evidence");
+}
+
+async function dispatch(api: Api, project: string, candidate: Candidate, native: Run, provider: Provider, deadline: number, selection: Set<string>): Promise<void> {
+  const name = context(native.profile, provider);
+  const requested = keys[provider].filter((key) => selection.has(key));
+  const initial = await launchReadiness(api, candidate, deadline);
+  if (initial !== "ready") await rejectUnsent(api, candidate, name, deadline, initial);
   if (!requested.length) {
     await publish(api, candidate.merge, name, "success", noChecks);
     return;
@@ -224,16 +255,38 @@ async function dispatch(api: Api, project: string, candidate: Candidate, profile
     await publish(api, candidate.merge, name, "failure", "External checks require trusted candidate");
     throw new Error("Untrusted candidate");
   }
-  // Intent must be durable before the POST; the ID write is deliberately
-  // outside the catch so a lost write never causes another provider POST.
+
+  // YAML validation and payload preparation are not execution POSTs.
+  // If preparation fails, the original Awaiting dispatch record is recoverable.
+  const launch = provider === "circleci"
+    ? prepareCircle(api, candidate, requested)
+    : await prepareSemaphore(api, project, candidate.merge, requested, candidate);
+  const prepared = await launchReadiness(api, candidate, deadline, native);
+  if (prepared !== "ready") await rejectUnsent(api, candidate, name, deadline, prepared);
+
+  // No execution POST is allowed until the intent write succeeds.
   await publish(api, candidate.merge, name, "pending", "Dispatching");
+  let readiness: LaunchReadiness;
+  try {
+    readiness = await launchReadiness(api, candidate, deadline, native);
+  } catch {
+    // The intent is ours, but no execution request has been made.
+    await rejectUnsent(api, candidate, name, deadline, "native-changed");
+    return;
+  }
+  if (readiness !== "ready") await rejectUnsent(api, candidate, name, deadline, readiness);
+  // Check again after the last awaited operation. launch() immediately invokes
+  // the non-idempotent request; no intervening I/O or await is permitted.
+  if (api.now() > deadline) await rejectUnsent(api, candidate, name, deadline, "expired");
+
   let run: ProviderRun;
   try {
-    run = provider === "circleci" ? await triggerCircle(api, candidate, requested) : await triggerSemaphore(api, project, candidate.merge, requested, candidate);
+    run = await launch();
   } catch {
     await publish(api, candidate.merge, name, "failure", unknownDispatch);
     throw new Error(unknownDispatch);
   }
+  // A lost ID write leaves Dispatching and must never cause automatic re-POST.
   await publish(api, candidate.merge, name, "pending", encodeRun(run));
 }
 
@@ -309,7 +362,7 @@ async function handleRun(api: Api, project: string, candidate: Candidate, eventR
     await current(api, candidate);
     const currentRun = await latestRun(api, candidate, live.profile);
     requireCondition(currentRun && sameRun(currentRun, live) && currentRun.status === "completed" && currentRun.conclusion === "success", "Native run changed");
-    await independent(ready.map(({ provider, deadline }) => () => dispatch(api, project, candidate, live.profile, provider, deadline, selection)));
+    await independent(ready.map(({ provider, deadline }) => () => dispatch(api, project, candidate, live, provider, deadline, selection)));
   }
   requireCondition(!planningFailed, "Provider planning failed");
 }
@@ -356,10 +409,13 @@ async function weeklyDispatch(api: Api, project: string): Promise<void> {
     requireCondition(previous.state === "success", "Weekly retry requires investigation");
     return;
   }
+  // Weekly uses the same preparation/launch boundary. The candidate is a
+  // fixed main commit rather than a mutable PR.
+  const launch = await prepareSemaphore(api, project, expected, ["mutation", "perf", "code_analysis"]);
   await publish(api, expected, weeklyContext, "pending", "Dispatching weekly checks");
   let run: ProviderRun;
   try {
-    run = await triggerSemaphore(api, project, expected, ["mutation", "perf", "code_analysis"]);
+    run = await launch();
   } catch {
     await publish(api, expected, weeklyContext, "failure", "Weekly dispatch failed");
     throw new Error("Weekly dispatch failed");

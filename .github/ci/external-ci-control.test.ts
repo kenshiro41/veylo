@@ -42,6 +42,10 @@ function fixture() {
   let jobConclusion = "success";
   let jobsMissing = false;
   let jobsDuplicate = false;
+  let onIntent: ((provider: Provider) => void) | undefined;
+  let onYaml: (() => void) | undefined;
+  let onPull: (() => void) | undefined;
+  let yamlFailure = false;
   let nativeRuns: JsonObject[] = [];
   const statuses = new Map<string, JsonObject[]>();
   const launches: { provider: Provider; body: JsonObject }[] = [];
@@ -74,13 +78,18 @@ function fixture() {
     targetUrl: "https://github.com/example/project/actions/runs/1",
     now: () => clock,
     github: async (path, body) => {
-      if (path === "pulls/1") return {
-        state: closed ? "closed" : "open", head: { sha: headSha, repo: { full_name: trusted ? "example/project" : "fork/project" } },
-        base: { sha: baseSha }, merge_commit_sha: revision, user: { login: "owner" }, labels: release ? [{ name: "release-candidate" }] : [],
-      };
+      if (path === "pulls/1") {
+        onPull?.();
+        return {
+          state: closed ? "closed" : "open", head: { sha: headSha, repo: { full_name: trusted ? "example/project" : "fork/project" } },
+          base: { sha: baseSha }, merge_commit_sha: revision, user: { login: "owner" }, labels: release ? [{ name: "release-candidate" }] : [],
+        };
+      }
       if (path.startsWith("statuses/") && body) {
         if (body.context === externalCircle && ((failCircleIdWrite && String(body.description).startsWith("circle:")) || (failIntent && body.description === "Dispatching"))) throw new Error("Write failed");
-        return setStatus(path.slice(9), String(body.context), String(body.state), String(body.description), "github-actions[bot]", clock, String(body.target_url));
+        const status = setStatus(path.slice(9), String(body.context), String(body.state), String(body.description), "github-actions[bot]", clock, String(body.target_url));
+        if (body.description === "Dispatching") onIntent?.(String(body.context).endsWith("-circleci") ? "circleci" : "semaphore");
+        return status;
       }
       if (path.includes("/jobs?")) return { jobs: [{ name: "unit-tests", conclusion: jobConclusion }, { name: "release-github", conclusion: jobConclusion }] };
       const run = nativeRuns.find((value) => path === "actions/runs/" + value.id);
@@ -139,7 +148,11 @@ function fixture() {
       throw new Error("Unexpected CircleCI path " + path);
     },
     semaphore: async (path, body) => {
-      if (path === "yaml") return {};
+      if (path === "yaml") {
+        onYaml?.();
+        if (yamlFailure) throw new Error("YAML validation unavailable");
+        return {};
+      }
       if (path === "plumber-workflows" && body) {
         launches.push({ provider: "semaphore", body });
         const workflow = idFor(launches.length * 2 + 100);
@@ -196,6 +209,10 @@ function fixture() {
     setJobConclusion: (value: string) => { jobConclusion = value; },
     setJobsMissing: (value: boolean) => { jobsMissing = value; },
     setJobsDuplicate: (value: boolean) => { jobsDuplicate = value; },
+    onIntent: (hook?: (provider: Provider) => void) => { onIntent = hook; },
+    onYaml: (hook?: () => void) => { onYaml = hook; },
+    onPull: (hook?: () => void) => { onPull = hook; },
+    setYamlFailure: (value: boolean) => { yamlFailure = value; },
     loseResponse: () => { failCircleResponse = true; },
     loseId: () => { failCircleIdWrite = true; },
     loseIntent: () => { failIntent = true; },
@@ -540,4 +557,143 @@ test("a failed release provider cannot overwrite an independently successful PR 
     assert.equal(f.status(context("release", provider))?.state, "failure");
   }
   assert.equal(f.launches.length, 4);
+});
+
+for (const provider of ["circleci", "semaphore"] as const) {
+  test(provider + ": deadline crossed during intent save prevents execution POST", async () => {
+    const f = fixture();
+    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+    f.setClock(epoch + 7199);
+    f.onIntent((actual) => {
+      if (actual === provider) f.setClock(epoch + 7201);
+    });
+    await assert.rejects(f.run());
+    assert.equal(f.launches.length, 0);
+    assert.equal(f.status(context("external", provider))?.state, "failure");
+    assert.equal(f.status(context("external", provider))?.description, "Timed out: Awaiting dispatch");
+    await assert.rejects(f.run());
+    assert.equal(f.launches.length, 0);
+  });
+
+  for (const dimension of ["head", "base", "closed", "label"] as const) {
+    test(provider + ": " + dimension + " changed during intent save prevents old candidate POST", async () => {
+      const f = fixture();
+      f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+      f.onIntent((actual) => {
+        if (actual !== provider) return;
+        if (dimension === "head") f.setCandidate("d".repeat(40), base, "e".repeat(40));
+        else if (dimension === "base") f.setCandidate("d".repeat(40), "f".repeat(40), head);
+        else if (dimension === "closed") f.setClosed();
+        else f.setRelease(true);
+      });
+      await assert.rejects(f.run());
+      assert.equal(f.launches.length, 0);
+      assert.equal(f.status(context("external", provider), merge)?.description, "Candidate changed before dispatch");
+    });
+  }
+
+  test(provider + ": deadline crossed while fetching final candidate prevents POST", async () => {
+    const f = fixture();
+    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+    f.setClock(epoch + 7199);
+    f.onIntent((actual) => {
+      if (actual === provider) f.onPull(() => f.setClock(epoch + 7201));
+    });
+    await assert.rejects(f.run());
+    assert.equal(f.launches.length, 0);
+    assert.equal(f.status(context("external", provider))?.description, "Timed out: Awaiting dispatch");
+  });
+
+  test(provider + ": known-unsent final API error restores original intent deadline", async () => {
+    const f = fixture();
+    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+    f.onIntent((actual) => {
+      if (actual === provider) f.onPull(() => { throw new Error("PR API unavailable"); });
+    });
+    await assert.rejects(f.run());
+    assert.equal(f.launches.length, 0);
+    assert.equal(f.status(context("external", provider))?.description, "Awaiting dispatch " + (epoch + 7200));
+    f.onPull();
+    f.onIntent();
+    await f.run();
+    assert.equal(f.launches.length, 1);
+    assert.equal(f.status(context("external", provider))?.state, "success");
+  });
+
+  test(provider + ": final intent save completed on deadline still permits launch", async () => {
+    const f = fixture();
+    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+    f.setClock(epoch + 7199);
+    f.onIntent((actual) => {
+      if (actual === provider) f.setClock(epoch + 7200);
+    });
+    await f.run();
+    assert.equal(f.launches.length, 1);
+    assert.equal(f.status(context("external", provider))?.state, "success");
+  });
+}
+
+test("Semaphore YAML validation crossed deadline: no intent or execution POST; Circle success remains", async () => {
+  const f = fixture();
+  f.setClock(epoch + 7199);
+  f.onYaml(() => f.setClock(epoch + 7201));
+  await assert.rejects(f.run());
+  assert.deepEqual(f.launches.map((entry) => entry.provider), ["circleci"]);
+  assert.equal(f.status(externalSemaphore)?.description, "Timed out: Awaiting dispatch");
+  assert.equal(f.status(externalCircle)?.state, "success");
+  await assert.rejects(f.run());
+  assert.equal(f.launches.length, 1);
+});
+
+for (const dimension of ["head", "base"] as const) {
+  test("Semaphore YAML validation changed " + dimension + ": old candidate never launches", async () => {
+    const f = fixture();
+    f.setSelection("coverage");
+    f.onYaml(() => {
+      if (dimension === "head") f.setCandidate("d".repeat(40), base, "e".repeat(40));
+      else f.setCandidate("d".repeat(40), "f".repeat(40), head);
+    });
+    await assert.rejects(f.run());
+    assert.equal(f.launches.length, 0);
+    assert.equal(f.status(externalSemaphore, merge)?.description, "Candidate changed before dispatch");
+  });
+}
+
+test("Semaphore YAML validation failure is known-unsent; only missing provider recovers", async () => {
+  const f = fixture();
+  f.setYamlFailure(true);
+  await assert.rejects(f.run());
+  assert.deepEqual(f.launches.map((entry) => entry.provider), ["circleci"]);
+  assert.equal(f.status(externalCircle)?.state, "success");
+  assert.equal(f.status(externalSemaphore)?.description, "Awaiting dispatch " + (epoch + 7200));
+  f.setYamlFailure(false);
+  await f.run();
+  assert.deepEqual(f.launches.map((entry) => entry.provider), ["circleci", "semaphore"]);
+  assert.equal(f.status(externalSemaphore)?.state, "success");
+});
+
+test("native rerun during YAML validation defers execution without losing original deadline", async () => {
+  const f = fixture();
+  f.setSelection("coverage");
+  f.onYaml(() => f.setRuns(f.makeRun("external", 10, 2, "success", epoch, "in_progress")));
+  await assert.rejects(f.run());
+  assert.equal(f.launches.length, 0);
+  assert.equal(f.status(externalSemaphore)?.description, "Awaiting dispatch " + (epoch + 7200));
+  f.onYaml();
+  f.setRuns(f.makeRun("external", 10, 2));
+  await f.run();
+  assert.equal(f.launches.length, 1);
+});
+
+test("native rerun during intent save defers execution without losing original deadline", async () => {
+  const f = fixture();
+  f.setSelection("e2e");
+  f.onIntent(() => f.setRuns(f.makeRun("external", 10, 2, "success", epoch, "in_progress")));
+  await assert.rejects(f.run());
+  assert.equal(f.launches.length, 0);
+  assert.equal(f.status(externalCircle)?.description, "Awaiting dispatch " + (epoch + 7200));
+  f.onIntent();
+  f.setRuns(f.makeRun("external", 10, 2));
+  await f.run();
+  assert.equal(f.launches.length, 1);
 });

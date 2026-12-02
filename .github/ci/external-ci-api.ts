@@ -181,32 +181,43 @@ export async function publish(api: Api, candidateSha: string, name: string, stat
   await api.github("statuses/" + sha(candidateSha), { context: name, state, description, target_url: targetUrl });
 }
 
-export async function triggerCircle(api: Api, candidate: Candidate, checks: string[]): Promise<ProviderRun> {
+// Preparation may perform I/O, but the returned operation starts the provider
+// POST immediately when invoked. No preparation or await belongs before that POST.
+export type PreparedLaunch = () => Promise<ProviderRun>;
+
+export function prepareCircle(api: Api, candidate: Candidate, checks: string[]): PreparedLaunch {
   const browserChecks = checks.filter((key) => key !== "storybook");
   const browser = browserChecks.length > 0;
   const storybook = checks.includes("storybook");
   requireCondition(browser || storybook, "No CircleCI checks");
-  const result = object(await api.circle("project/gh/" + api.repository + "/pipeline", {
+  const path = "project/gh/" + api.repository + "/pipeline";
+  const body = {
     branch: "pull/" + candidate.number + "/merge",
     parameters: {
       external_checks: true, expected_sha: candidate.merge, base_sha: candidate.base, head_sha: candidate.head,
       checks: browserChecks.join(","), run_browser: browser, run_storybook: storybook,
       browser_executor: checks.includes("visual") ? "vm-x64" : "vm-arm-gen2", storybook_executor: "vm-arm-gen2",
     },
-  }));
-  return { provider: "circleci", id: uuid(result.id), mask: browser ? (storybook ? "bs" : "b") : "s" };
+  };
+  return async () => {
+    const result = object(await api.circle(path, body));
+    return { provider: "circleci", id: uuid(result.id), mask: browser ? (storybook ? "bs" : "b") : "s" };
+  };
 }
 
-export async function triggerSemaphore(api: Api, project: string, candidateSha: string, checks: string[], candidate?: Candidate): Promise<ProviderRun> {
+export async function prepareSemaphore(api: Api, project: string, candidateSha: string, checks: string[], candidate?: Candidate): Promise<PreparedLaunch> {
   const file = candidate ? ".semaphore/external-pr.yml" : ".semaphore/external-release.yml";
-  await api.semaphore("yaml", { yaml_definition: api.git(["show", sha(candidateSha) + ":" + file]) });
-  const result = object(await api.semaphore("plumber-workflows", {
+  const body = {
     project_id: uuid(project), reference: candidate ? "refs/pull/" + candidate.number : "refs/heads/main",
     commit_sha: candidateSha, pipeline_file: file, parameters: {
       EXPECTED_SHA: candidateSha, BASE_SHA: candidate?.base ?? "", HEAD_SHA: candidate?.head ?? "", CHECKS: checks.join(","),
     },
-  }));
-  return { provider: "semaphore", workflow: uuid(result.workflow_id), pipeline: uuid(result.pipeline_id) };
+  };
+  await api.semaphore("yaml", { yaml_definition: api.git(["show", sha(candidateSha) + ":" + file]) });
+  return async () => {
+    const result = object(await api.semaphore("plumber-workflows", body));
+    return { provider: "semaphore", workflow: uuid(result.workflow_id), pipeline: uuid(result.pipeline_id) };
+  };
 }
 
 const active = new Set(["running", "on_hold", "not_run"]);
