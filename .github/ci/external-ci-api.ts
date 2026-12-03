@@ -43,12 +43,13 @@ export function requireCondition(value: unknown, message: string): asserts value
   if (!value) throw new Error(message);
 }
 
+function isObject(value: unknown): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export function object(value: unknown): JsonObject {
-  requireCondition(
-    value !== null && typeof value === "object" && !Array.isArray(value),
-    "Invalid API object",
-  );
-  return value as JsonObject;
+  requireCondition(isObject(value), "Invalid API object");
+  return value;
 }
 
 export function array(value: unknown): unknown[] {
@@ -75,7 +76,7 @@ export function sha(value: unknown): string {
   return result;
 }
 
-function uuid(value: unknown): string {
+export function uuid(value: unknown): string {
   const result = string(value);
   requireCondition(
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result),
@@ -96,8 +97,9 @@ export function timestamp(value: unknown): number {
 }
 
 export function decodeRun(description: string): ProviderRun | undefined {
-  const [kind, id, detail, extra] = description.split(":");
-  if (extra !== undefined) return undefined;
+  const parts = description.split(":");
+  if (parts.length !== 3) return undefined;
+  const [kind, id, detail] = parts;
   try {
     if (kind === "circle" && (detail === "b" || detail === "s" || detail === "bs"))
       return { provider: "circleci", id: uuid(id), mask: detail };
@@ -150,26 +152,75 @@ function json(output: string): unknown {
   return output.trim() ? JSON.parse(output) : null;
 }
 
+function selectCandidate(
+  candidate: Candidate,
+  { git, env, root }: { git: Api["git"]; env: NodeJS.ProcessEnv; root: string },
+): Set<string> {
+  const ref = "refs/veylo/external/" + candidate.number;
+  git(["fetch", "--no-tags", "origin", "+refs/pull/" + candidate.number + "/merge:" + ref]);
+  requireCondition(
+    git(["rev-parse", ref]) === candidate.merge &&
+      git(["rev-parse", candidate.merge + "^1"]) === candidate.base &&
+      git(["rev-parse", candidate.merge + "^2"]) === candidate.head,
+    "Candidate parents changed",
+  );
+  const directory = mkdtempSync(join(tmpdir(), "veylo-ci-"));
+  let added = false;
+  try {
+    git([
+      "-c",
+      "core.hooksPath=/dev/null",
+      "worktree",
+      "add",
+      "--no-checkout",
+      "--detach",
+      directory,
+      candidate.merge,
+    ]);
+    added = true;
+    const output = command(
+      "bash",
+      [join(root, ".github/ci/check-paths.sh"), candidate.base, candidate.head],
+      { cwd: directory, env: { ...env, GITHUB_RUN_ATTEMPT: "1" } },
+    );
+    const lines = output.trim().split("\n");
+    const selected = new Set<string>();
+    for (const key of [...keys.circleci, ...keys.semaphore]) {
+      const values = lines.filter((line) => line.startsWith(key + "="));
+      requireCondition(
+        values.length === 1 && (values[0] === key + "=true" || values[0] === key + "=false"),
+        "Invalid check selection",
+      );
+      if (values[0] === key + "=true") selected.add(key);
+    }
+    return selected;
+  } finally {
+    if (added) git(["worktree", "remove", "--force", directory]);
+    else rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function request(
+  url: string,
+  headers: Record<string, string>,
+  body?: JsonObject,
+): Promise<unknown> {
+  // Never follow a redirect or retry a non-idempotent provider POST.
+  const response = await fetch(url, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+  });
+  requireCondition(response.ok, "Provider HTTP " + response.status);
+  return json(await response.text());
+}
+
 export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
   const repository = string(env.GITHUB_REPOSITORY);
   requireCondition(/^[\w.-]+\/[\w.-]+$/.test(repository), "Invalid repository");
   const git = (args: string[]) => command("git", args, { cwd: root }).trim();
-  async function request(
-    url: string,
-    headers: Record<string, string>,
-    body?: JsonObject,
-  ): Promise<unknown> {
-    // Never follow a redirect or retry a non-idempotent provider POST.
-    const response = await fetch(url, {
-      method: body === undefined ? "GET" : "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(30000),
-    });
-    requireCondition(response.ok, "Provider HTTP " + response.status);
-    return json(await response.text());
-  }
   return {
     repository,
     now: () => Math.floor(Date.now() / 1000),
@@ -215,50 +266,7 @@ export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
       );
     },
     git,
-    select: (candidate) => {
-      const ref = "refs/veylo/external/" + candidate.number;
-      git(["fetch", "--no-tags", "origin", "+refs/pull/" + candidate.number + "/merge:" + ref]);
-      requireCondition(
-        git(["rev-parse", ref]) === candidate.merge &&
-          git(["rev-parse", candidate.merge + "^1"]) === candidate.base &&
-          git(["rev-parse", candidate.merge + "^2"]) === candidate.head,
-        "Candidate parents changed",
-      );
-      const directory = mkdtempSync(join(tmpdir(), "veylo-ci-"));
-      let added = false;
-      try {
-        git([
-          "-c",
-          "core.hooksPath=/dev/null",
-          "worktree",
-          "add",
-          "--no-checkout",
-          "--detach",
-          directory,
-          candidate.merge,
-        ]);
-        added = true;
-        const output = command(
-          "bash",
-          [join(root, ".github/ci/check-paths.sh"), candidate.base, candidate.head],
-          { cwd: directory, env: { ...env, GITHUB_RUN_ATTEMPT: "1" } },
-        );
-        const lines = output.trim().split("\n");
-        const selected = new Set<string>();
-        for (const key of [...keys.circleci, ...keys.semaphore]) {
-          const values = lines.filter((line) => line.startsWith(key + "="));
-          requireCondition(
-            values.length === 1 && (values[0] === key + "=true" || values[0] === key + "=false"),
-            "Invalid check selection",
-          );
-          if (values[0] === key + "=true") selected.add(key);
-        }
-        return selected;
-      } finally {
-        if (added) git(["worktree", "remove", "--force", directory]);
-        else rmSync(directory, { recursive: true, force: true });
-      }
-    },
+    select: (candidate) => selectCandidate(candidate, { git, env, root }),
   };
 }
 
@@ -291,9 +299,11 @@ export async function publish(
   api: Api,
   candidateSha: string,
   name: string,
-  state: State,
-  description: string,
-  targetUrl = api.targetUrl,
+  { state, description, targetUrl = api.targetUrl }: {
+    state: State;
+    description: string;
+    targetUrl?: string;
+  },
 ): Promise<void> {
   await api.github("statuses/" + sha(candidateSha), {
     context: name,
@@ -303,186 +313,3 @@ export async function publish(
   });
 }
 
-// Preparation may perform I/O, but the returned operation starts the provider
-// POST immediately when invoked. No preparation or await belongs before that POST.
-export type PreparedLaunch = () => Promise<ProviderRun>;
-
-export function prepareCircle(api: Api, candidate: Candidate, checks: string[]): PreparedLaunch {
-  const browserChecks = checks.filter((key) => key !== "storybook");
-  const browser = browserChecks.length > 0;
-  const storybook = checks.includes("storybook");
-  requireCondition(browser || storybook, "No CircleCI checks");
-  const path = "project/gh/" + api.repository + "/pipeline";
-  const body = {
-    branch: "pull/" + candidate.number + "/merge",
-    parameters: {
-      external_checks: true,
-      expected_sha: candidate.merge,
-      base_sha: candidate.base,
-      head_sha: candidate.head,
-      checks: browserChecks.join(","),
-      run_browser: browser,
-      run_storybook: storybook,
-      browser_executor: checks.includes("visual") ? "vm-x64" : "vm-arm-gen2",
-      storybook_executor: "vm-arm-gen2",
-    },
-  };
-  return async () => {
-    const result = object(await api.circle(path, body));
-    return {
-      provider: "circleci",
-      id: uuid(result.id),
-      mask: browser ? (storybook ? "bs" : "b") : "s",
-    };
-  };
-}
-
-export async function prepareSemaphore(
-  api: Api,
-  project: string,
-  candidateSha: string,
-  checks: string[],
-  candidate?: Candidate,
-): Promise<PreparedLaunch> {
-  const file = candidate ? ".semaphore/external-pr.yml" : ".semaphore/external-release.yml";
-  const body = {
-    project_id: uuid(project),
-    reference: candidate ? "refs/pull/" + candidate.number : "refs/heads/main",
-    commit_sha: candidateSha,
-    pipeline_file: file,
-    parameters: {
-      EXPECTED_SHA: candidateSha,
-      BASE_SHA: candidate?.base ?? "",
-      HEAD_SHA: candidate?.head ?? "",
-      CHECKS: checks.join(","),
-    },
-  };
-  await api.semaphore("yaml", {
-    yaml_definition: api.git(["show", sha(candidateSha) + ":" + file]),
-  });
-  return async () => {
-    const result = object(await api.semaphore("plumber-workflows", body));
-    return {
-      provider: "semaphore",
-      workflow: uuid(result.workflow_id),
-      pipeline: uuid(result.pipeline_id),
-    };
-  };
-}
-
-const active = new Set(["running", "on_hold", "not_run"]);
-function completePage(response: JsonObject): boolean {
-  return response.next_page_token == null || response.next_page_token === "";
-}
-
-export async function cancel(api: Api, status: Status): Promise<void> {
-  if (status.state !== "pending") return;
-  const run = decodeRun(status.description);
-  if (run?.provider === "circleci") {
-    const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
-    requireCondition(completePage(response), "Unexpected workflow pagination");
-    for (const item of array(response.items).map(object)) {
-      if (active.has(string(item.status)))
-        await api.circle("workflow/" + uuid(item.id) + "/cancel", {});
-    }
-  } else if (run?.provider === "semaphore") {
-    await api.semaphore("plumber-workflows/" + run.workflow + "/terminate", {});
-  }
-}
-
-export async function circleState(
-  api: Api,
-  run: Extract<ProviderRun, { provider: "circleci" }>,
-  expected: string,
-): Promise<Verification> {
-  const pipeline = object(await api.circle("pipeline/" + run.id));
-  if (
-    object(pipeline.vcs).revision !== expected ||
-    pipeline.project_slug !== "gh/" + api.repository ||
-    array(pipeline.errors).length
-  )
-    return "failure";
-  const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
-  const workflows = array(response.items).map(object);
-  const names = [
-    ...(run.mask.includes("b") ? ["external-browser"] : []),
-    ...(run.mask.includes("s") ? ["external-storybook"] : []),
-  ];
-  const actual = workflows.map((workflow) => string(workflow.name));
-  if (
-    !completePage(response) ||
-    new Set(actual).size !== actual.length ||
-    actual.some((name) => !names.includes(name))
-  )
-    return "failure";
-  let pending = false;
-  for (const name of names) {
-    const workflow = workflows.find((item) => item.name === name);
-    if (!workflow || active.has(string(workflow.status))) {
-      pending = true;
-      continue;
-    }
-    if (workflow.status !== "success") return "failure";
-    const jobs = object(await api.circle("workflow/" + uuid(workflow.id) + "/job"));
-    const items = array(jobs.items).map(object);
-    if (
-      !completePage(jobs) ||
-      items.length !== 1 ||
-      items[0].name !== (name === "external-browser" ? "browser-checks" : "storybook-checks") ||
-      items[0].status !== "success"
-    )
-      return "failure";
-  }
-  return pending ? "pending" : "success";
-}
-
-export async function semaphoreState(
-  api: Api,
-  project: string,
-  run: Extract<ProviderRun, { provider: "semaphore" }>,
-  expected: string,
-  weeklyDeadline?: number,
-): Promise<Verification> {
-  const workflow = object(
-    object(await api.semaphore("plumber-workflows/" + run.workflow)).workflow,
-  );
-  if (
-    workflow.commit_sha !== expected ||
-    workflow.project_id !== project ||
-    workflow.initial_ppl_id !== run.pipeline
-  )
-    return "failure";
-  const pipeline = object(object(await api.semaphore("pipelines/" + run.pipeline)).pipeline);
-  const file = weeklyDeadline === undefined ? "external-pr.yml" : "external-release.yml";
-  if (
-    pipeline.commit_sha !== expected ||
-    pipeline.project_id !== project ||
-    pipeline.wf_id !== run.workflow ||
-    pipeline.yaml_file_name !== file
-  )
-    return "failure";
-  if (string(pipeline.state).toLowerCase() !== "done") return "pending";
-  if (string(pipeline.result).toLowerCase() !== "passed") return "failure";
-  if (weeklyDeadline !== undefined) {
-    try {
-      const created = timestamp(pipeline.created_at);
-      const done = timestamp(pipeline.done_at);
-      if (
-        pipeline.branch_name !== "main" ||
-        done < created ||
-        done > api.now() ||
-        done > weeklyDeadline
-      )
-        return "failure";
-    } catch {
-      return "failure";
-    }
-  }
-  const detail = object(await api.semaphore("pipelines/" + run.pipeline + "?detailed=true"));
-  const blocks = array(detail.blocks).map(object);
-  if (blocks.length !== 1 || blocks[0].name !== "Quality") return "failure";
-  const jobs = array(blocks[0].jobs).map(object);
-  return jobs.length === 1 && jobs[0].name === "quality-checks" && jobs[0].result === "PASSED"
-    ? "success"
-    : "failure";
-}

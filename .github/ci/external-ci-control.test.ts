@@ -3,11 +3,10 @@ import { test } from "node:test";
 import {
   context,
   object,
-  circleState,
-  decodeRun,
-  semaphoreState,
-  weeklyContext,
+   decodeRun,
+   weeklyContext,
 } from "./external-ci-api.ts";
+import { circleState, semaphoreState } from "./external-ci-provider.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider } from "./external-ci-api.ts";
 import { runController } from "./external-ci-control.ts";
 
@@ -621,19 +620,19 @@ await test("provider failure, wrong candidate or project, missing workflow and c
   const semaphore = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
   assert.ok(circle?.provider === "circleci" && semaphore?.provider === "semaphore");
   assert.equal(await circleState(f.api, circle, merge), "success");
-  assert.equal(await semaphoreState(f.api, project, semaphore, merge), "success");
+  assert.equal(await semaphoreState(f.api, project, semaphore, { expected: merge }), "success");
   f.setProviderSha(head);
   assert.equal(await circleState(f.api, circle, merge), "failure");
-  assert.equal(await semaphoreState(f.api, project, semaphore, merge), "failure");
+  assert.equal(await semaphoreState(f.api, project, semaphore, { expected: merge }), "failure");
   f.setProviderSha(merge);
   f.setProviderProject("wrong");
-  assert.equal(await semaphoreState(f.api, project, semaphore, merge), "failure");
+  assert.equal(await semaphoreState(f.api, project, semaphore, { expected: merge }), "failure");
   f.setProviderProject(project);
   f.setOutcome("pending");
   assert.equal(await circleState(f.api, circle, merge), "pending");
   f.setOutcome("failure");
   assert.equal(await circleState(f.api, circle, merge), "failure");
-  assert.equal(await semaphoreState(f.api, project, semaphore, merge), "failure");
+  assert.equal(await semaphoreState(f.api, project, semaphore, { expected: merge }), "failure");
   assert.equal(decodeRun("circle:" + circleId + ":b:extra"), undefined);
 });
 

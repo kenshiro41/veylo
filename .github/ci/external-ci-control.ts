@@ -2,9 +2,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   array,
-  cancel,
-  circleState,
-  context,
+   context,
   createApi,
   decodeRun,
   encodeRun,
@@ -16,15 +14,13 @@ import {
   providers,
   publish,
   requireCondition,
-  semaphoreState,
-  sha,
+   sha,
   string,
   timeout,
   timestamp,
-  prepareCircle,
-  prepareSemaphore,
-  weeklyContext,
+   weeklyContext,
 } from "./external-ci-api.ts";
+import { cancel, circleState, prepareCircle, prepareSemaphore, semaphoreState } from "./external-ci-provider.ts";
 import type {
   Api,
   Candidate,
@@ -144,7 +140,7 @@ async function latestRun(
     .flatMap((page) => array(object(page).workflow_runs))
     .map(runInfo)
     .filter((run) => run.profile === profile && matches(run, candidate));
-  return runs.sort((a, b) => b.sequence - a.sequence || b.attempt - a.attempt)[0];
+  return runs.toSorted((a, b) => b.sequence - a.sequence || b.attempt - a.attempt)[0];
 }
 
 function tracker(number: number): string {
@@ -223,7 +219,7 @@ async function cancelCandidate(api: Api, previous: string): Promise<void> {
         const status = await latest(api, previous, name);
         if (status?.state !== "pending") return;
         await bestEffortCancel(api, status);
-        await publish(api, previous, name, "failure", "Superseded candidate");
+        await publish(api, previous, name, { state: "failure", description: "Superseded candidate" });
       }),
     ),
   );
@@ -247,7 +243,7 @@ async function state(
   }
   if (weekly && run?.provider === "semaphore") {
     try {
-      const result = await semaphoreState(api, project, run, expected, deadline);
+      const result = await semaphoreState(api, project, run, { expected: expected, weeklyDeadline: deadline });
       if (result !== "pending") return result;
     } catch {
       console.warn("::warning::Weekly result unavailable");
@@ -262,7 +258,7 @@ async function state(
       const result =
         run.provider === "circleci"
           ? await circleState(api, run, expected)
-          : await semaphoreState(api, project, run, expected);
+          : await semaphoreState(api, project, run, { expected: expected });
       if (api.now() > deadline) {
         await bestEffortCancel(api, status);
         return "failure";
@@ -285,13 +281,7 @@ async function reconcile(api: Api, project: string, candidate: Candidate): Promi
         const record = decodeStatus(status, provider);
         if (record.kind === "dispatching" || record.kind === "invalid") {
           await current(api, candidate);
-          await publish(
-            api,
-            candidate.merge,
-            name,
-            "failure",
-            record.kind === "dispatching" ? unknownDispatch : "Invalid dispatch record",
-          );
+          await publish(api, candidate.merge, name, { state: "failure", description: record.kind === "dispatching" ? unknownDispatch : "Invalid dispatch record" });
           return;
         }
         const result = await state(api, project, status, candidate.merge);
@@ -302,13 +292,7 @@ async function reconcile(api: Api, project: string, candidate: Candidate): Promi
           result !== "success" || record.kind === "recorded",
           "Invalid success record",
         );
-        await publish(
-          api,
-          candidate.merge,
-          name,
-          result,
-          record.kind === "awaiting" ? expired : status.description,
-        );
+        await publish(api, candidate.merge, name, { state: result, description: record.kind === "awaiting" ? expired : status.description });
       }),
     ),
   );
@@ -330,12 +314,12 @@ async function plan(
       const deadline = record.kind === "missing" ? initialDeadline : record.deadline;
       if (api.now() > deadline) {
         await current(api, candidate);
-        await publish(api, candidate.merge, name, "failure", expired);
+        await publish(api, candidate.merge, name, { state: "failure", description: expired });
         throw new Error(expired);
       }
       if (record.kind === "missing") {
         await current(api, candidate);
-        await publish(api, candidate.merge, name, "pending", "Awaiting dispatch " + deadline);
+        await publish(api, candidate.merge, name, { state: "pending", description: "Awaiting dispatch " + deadline });
       }
       return deadline;
     }
@@ -347,13 +331,7 @@ async function plan(
     case "dispatching":
     case "invalid":
       await current(api, candidate);
-      await publish(
-        api,
-        candidate.merge,
-        name,
-        "failure",
-        record.kind === "dispatching" ? unknownDispatch : "Invalid dispatch record",
-      );
+      await publish(api, candidate.merge, name, { state: "failure", description: record.kind === "dispatching" ? unknownDispatch : "Invalid dispatch record" });
       throw new Error("Unsafe dispatch record");
   }
 }
@@ -403,16 +381,16 @@ async function rejectUnsent(
   reason: Exclude<LaunchReadiness, "ready">,
 ): Promise<never> {
   if (reason === "expired" || api.now() > deadline) {
-    await publish(api, candidate.merge, name, "failure", expired);
+    await publish(api, candidate.merge, name, { state: "failure", description: expired });
     throw new Error(expired);
   }
   if (reason === "superseded") {
-    await publish(api, candidate.merge, name, "failure", "Candidate changed before dispatch");
+    await publish(api, candidate.merge, name, { state: "failure", description: "Candidate changed before dispatch" });
     throw new Error("Candidate changed before dispatch");
   }
   // A disabled release profile, native rerun or transient read failure is
   // known-unsent. Re-enabling the profile may recover within the same deadline.
-  await publish(api, candidate.merge, name, "pending", "Awaiting dispatch " + deadline);
+  await publish(api, candidate.merge, name, { state: "pending", description: "Awaiting dispatch " + deadline });
   throw new Error("Dispatch not sent; recheck intent and candidate evidence");
 }
 
@@ -430,17 +408,11 @@ async function dispatch(
   const initial = await launchReadiness(api, candidate, deadline, native.profile);
   if (initial !== "ready") await rejectUnsent(api, candidate, name, deadline, initial);
   if (!requested.length) {
-    await publish(api, candidate.merge, name, "success", noChecks);
+    await publish(api, candidate.merge, name, { state: "success", description: noChecks });
     return;
   }
   if (!candidate.trusted) {
-    await publish(
-      api,
-      candidate.merge,
-      name,
-      "failure",
-      "External checks require trusted candidate",
-    );
+    await publish(api, candidate.merge, name, { state: "failure", description: "External checks require trusted candidate" });
     throw new Error("Untrusted candidate");
   }
 
@@ -449,14 +421,14 @@ async function dispatch(
   const launch =
     provider === "circleci"
       ? prepareCircle(api, candidate, requested)
-      : await prepareSemaphore(api, project, candidate.merge, requested, candidate);
+      : await prepareSemaphore(api, project, { candidateSha: candidate.merge, checks: requested, candidate: candidate });
   const prepared = await launchReadiness(api, candidate, deadline, native.profile, native);
   if (prepared !== "ready") await rejectUnsent(api, candidate, name, deadline, prepared);
 
   // No execution POST is allowed until the intent write succeeds.
   let readiness: LaunchReadiness;
   try {
-    await publish(api, candidate.merge, name, "pending", "Dispatching");
+    await publish(api, candidate.merge, name, { state: "pending", description: "Dispatching" });
     readiness = await launchReadiness(api, candidate, deadline, native.profile, native);
   } catch {
     // Even if the intent write committed before its response was lost,
@@ -473,11 +445,11 @@ async function dispatch(
   try {
     run = await launch();
   } catch {
-    await publish(api, candidate.merge, name, "failure", unknownDispatch);
+    await publish(api, candidate.merge, name, { state: "failure", description: unknownDispatch });
     throw new Error(unknownDispatch);
   }
   // A lost ID write leaves Dispatching and must never cause automatic re-POST.
-  await publish(api, candidate.merge, name, "pending", encodeRun(run));
+  await publish(api, candidate.merge, name, { state: "pending", description: encodeRun(run) });
 }
 
 // Native evidence is attempt-specific. Provider evidence is not.
@@ -517,7 +489,7 @@ async function recordNative(
     return false;
   if (!profileActive(await current(api, candidate), run.profile)) return false;
   if (previous?.state !== result || previous.description !== description) {
-    await publish(api, candidate.merge, name, result, description);
+    await publish(api, candidate.merge, name, { state: result, description: description });
   }
   return true;
 }
@@ -542,7 +514,7 @@ async function handleRun(
       } catch {
         console.warn("::warning::Previous candidate cancellation incomplete");
       }
-      await publish(api, candidate.head, tracker(candidate.number), "success", candidate.merge);
+      await publish(api, candidate.head, tracker(candidate.number), { state: "success", description: candidate.merge });
     }
   }
   let native: Verification;
@@ -635,13 +607,7 @@ async function retry(api: Api, candidate: Candidate, request: string): Promise<P
     profileActive(await current(api, candidate), profile),
     "Release profile not active",
   );
-  await publish(
-    api,
-    candidate.merge,
-    name,
-    "pending",
-    "Awaiting dispatch " + (api.now() + timeout),
-  );
+  await publish(api, candidate.merge, name, { state: "pending", description: "Awaiting dispatch " + (api.now() + timeout) });
   return profile;
 }
 
@@ -650,7 +616,7 @@ async function weeklyReconcile(api: Api, project: string, expected: string): Pro
   if (status?.state !== "pending") return;
   const result = await state(api, project, status, expected, true);
   if (result === "pending") return;
-  await publish(api, expected, weeklyContext, result, status.description, status.targetUrl);
+  await publish(api, expected, weeklyContext, { state: result, description: status.description, targetUrl: status.targetUrl });
   requireCondition(result === "success", "Weekly validation failed");
 }
 
@@ -669,20 +635,20 @@ async function weeklyDispatch(api: Api, project: string): Promise<void> {
   }
   // Weekly uses the same preparation/launch boundary. The candidate is a
   // fixed main commit rather than a mutable PR.
-  const launch = await prepareSemaphore(api, project, expected, [
+  const launch = await prepareSemaphore(api, project, { candidateSha: expected, checks: [
     "mutation",
     "perf",
     "code_analysis",
-  ]);
-  await publish(api, expected, weeklyContext, "pending", "Dispatching weekly checks");
+  ] });
+  await publish(api, expected, weeklyContext, { state: "pending", description: "Dispatching weekly checks" });
   let run: ProviderRun;
   try {
     run = await launch();
   } catch {
-    await publish(api, expected, weeklyContext, "failure", "Weekly dispatch failed");
+    await publish(api, expected, weeklyContext, { state: "failure", description: "Weekly dispatch failed" });
     throw new Error("Weekly dispatch failed");
   }
-  await publish(api, expected, weeklyContext, "pending", encodeRun(run));
+  await publish(api, expected, weeklyContext, { state: "pending", description: encodeRun(run) });
   await weeklyReconcile(api, project, expected);
 }
 
