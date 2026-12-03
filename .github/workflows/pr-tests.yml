@@ -28,7 +28,7 @@ jobs:
       changed: ${{ steps.commit.outputs.changed }}
       lint: ${{ steps.commit.outputs.lint }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -48,13 +48,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CONTROL_DIR: ${{ steps.control.outputs.directory }}
         run: bash "$CONTROL_DIR/check-paths.sh" "$BASE_SHA" "$HEAD_SHA" head >> "$GITHUB_OUTPUT"
-      - uses: oven-sh/setup-bun@v2
+      # Keep this pinned setup inline: the formatter job has write permission.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '**/package.json', 'bunfig.toml') }}
       - run: bun install --frozen-lockfile
       - name: Commit automatic fixes
         id: commit
@@ -67,7 +68,7 @@ jobs:
       - name: Create formatter App token
         id: app-token
         if: steps.commit.outputs.changed == 'true' && vars.FORMAT_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.FORMAT_APP_CLIENT_ID }}
           private-key: ${{ secrets.FORMAT_APP_PRIVATE_KEY }}
@@ -88,15 +89,31 @@ jobs:
             echo "::notice::Approve the new PR workflow run, or configure the formatter GitHub App for unattended CI."
           fi
 
-  unit-tests:
+  prepare:
     permissions:
       contents: read
-      statuses: read
-      actions: read
     needs: auto-format
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      static: ${{ steps.changes.outputs.static }}
+      runtime: ${{ steps.changes.outputs.runtime }}
+      deploy: ${{ steps.changes.outputs.deploy }}
+      performance: ${{ steps.changes.outputs.performance }}
+      dependencies: ${{ steps.changes.outputs.dependencies }}
+      workflows: ${{ steps.changes.outputs.workflows }}
+      browser: ${{ steps.changes.outputs.browser }}
+      e2e: ${{ steps.changes.outputs.e2e }}
+      a11y: ${{ steps.changes.outputs.a11y }}
+      visual: ${{ steps.changes.outputs.visual }}
+      storybook: ${{ steps.changes.outputs.storybook }}
+      pwa: ${{ steps.changes.outputs.pwa }}
+      preview: ${{ steps.changes.outputs.preview }}
+      coverage: ${{ steps.changes.outputs.coverage }}
+      mutation: ${{ steps.changes.outputs.mutation }}
+      perf: ${{ steps.changes.outputs.perf }}
+      code_analysis: ${{ steps.changes.outputs.code_analysis }}
     steps:
       - name: Require expected formatter result
         if: ${{ !cancelled() }}
@@ -109,7 +126,7 @@ jobs:
           else
             test "$FORMAT_RESULT" = skipped
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -127,26 +144,33 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  unit-tests:
+    needs: [auto-format, prepare]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require candidate preparation
+        env:
+          RESULT: ${{ needs.prepare.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Verify CI path selection
-        if: steps.changes.outputs.workflows == 'true'
+        if: needs.prepare.outputs.workflows == 'true'
         run: |
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
           bash .github/ci/external-checks.test.sh
           node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
           ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
-      - uses: oven-sh/setup-bun@v2
-        id: bun
-        with:
-          bun-version-file: package.json
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
         id: install
       - name: Verify Playwright suite discovery
-        if: steps.changes.outputs.browser == 'true'
+        if: needs.prepare.outputs.browser == 'true'
         run: |
           bun run test:e2e --list
           bun run test:ui:a11y --list
@@ -156,37 +180,37 @@ jobs:
       - run: bun run format:check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run check:structure
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
       - run: bun run lint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.changes.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.prepare.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
       - run: bun run lint:types
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.changes.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.prepare.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
       - run: bun run typecheck
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.changes.outputs.static == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
       - name: Validate GitHub Actions workflows
-        if: ${{ !cancelled() && steps.changes.outcome == 'success' && steps.changes.outputs.workflows == 'true' }}
+        if: ${{ !cancelled() && needs.prepare.outputs.workflows == 'true' }}
         shell: bash
         run: bash .github/ci/actionlint.sh
       - name: Audit dependencies
-        if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.dependencies == 'true' }}
         run: bun audit
       - run: bun run test:mutation:runner
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.prepare.outputs.runtime == 'true'
       - run: bun run test:deploy
-        if: steps.changes.outputs.deploy == 'true'
+        if: needs.prepare.outputs.deploy == 'true'
       - run: bun run test:cloudflare
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.prepare.outputs.runtime == 'true'
       - run: bun run test:security-audit
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.prepare.outputs.runtime == 'true'
       - run: bun run test:performance:report
-        if: steps.changes.outputs.performance == 'true'
+        if: needs.prepare.outputs.performance == 'true'
       - name: Install Chromium headless shell
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.prepare.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: bun --bun node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
       - run: bun run test
-        if: steps.changes.outputs.runtime == 'true'
+        if: needs.prepare.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
       - name: Require successful native verification
