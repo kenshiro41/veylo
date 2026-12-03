@@ -289,7 +289,11 @@ function fixture() {
       return {
         data: resource(
           id,
-          { phase: fixturePhase(runOutcome), current_outcome: fixtureOutcome(runOutcome), errors: [] },
+          {
+            phase: fixturePhase(runOutcome),
+            current_outcome: fixtureOutcome(runOutcome),
+            errors: [],
+          },
           {
             ...projectRef,
             pipeline: { id: circleDefinition },
@@ -304,7 +308,11 @@ function fixture() {
         data: circleWorkflows(id).items.map((item) =>
           resource(
             item.id,
-            { name: item.name, phase: fixturePhase(item.status), current_outcome: fixtureOutcome(item.status) },
+            {
+              name: item.name,
+              phase: fixturePhase(item.status),
+              current_outcome: fixtureOutcome(item.status),
+            },
             { ...projectRef, run: { id } },
           ),
         ),
@@ -317,7 +325,11 @@ function fixture() {
         data: circleJob(id).items.map((item) =>
           resource(
             circleId,
-            { name: item.name, phase: fixturePhase(item.status), outcome: fixtureOutcome(item.status) },
+            {
+              name: item.name,
+              phase: fixturePhase(item.status),
+              outcome: fixtureOutcome(item.status),
+            },
             { ...projectRef, workflow: { id } },
           ),
         ),
