@@ -75,6 +75,11 @@ it("removes spare passkey wraps while forbidding removing the last credential, a
   expect(removed.passkeyAccess?.credentials.map((entry) => entry.id)).toEqual([second.id]);
   await expect(unlockWithPasskey(removed, first)).rejects.toThrow("開けません");
   await expect(unlockWithPasskey(removed, second)).resolves.toBeInstanceOf(Map);
+  if (!removed.passkeyAccess) throw new Error("passkeyAccess missing");
+  const { keyVersion: _ignored, ...legacyPasskeyAccess } = removed.passkeyAccess;
+  await expect(
+    unlockWithPasskey({ ...removed, passkeyAccess: legacyPasskeyAccess }, second),
+  ).resolves.toBeInstanceOf(Map);
   await expect(removePasskeyWrap(removed, second.id)).rejects.toThrow("最後の有効なパスキー");
 
   const third = await credential("third");
