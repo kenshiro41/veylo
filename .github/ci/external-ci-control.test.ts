@@ -320,7 +320,7 @@ function fixture() {
             {
               name: item.name,
               phase: fixturePhase(item.status),
-              current_outcome: fixtureOutcome(item.status),
+              outcome: fixtureOutcome(item.status),
             },
             { ...projectRef, run: { id } },
           ),
@@ -1268,7 +1268,7 @@ await test("CircleCI v3 reads unpaginated jobs after an explicit workflow page t
   assert.equal(await circleState(f.api, run, merge), "success");
 });
 
-await test("CircleCI v3 requires an explicit workflow pagination terminator for success and cancellation", async () => {
+await test("CircleCI v3 rejects malformed or ambiguous workflow pagination for success and cancellation", async () => {
   const f = fixture();
   const run = decodeRun("circle3:" + circleId + ":b");
   assert.ok(run?.provider === "circleci");
@@ -1278,7 +1278,9 @@ await test("CircleCI v3 requires an explicit workflow pagination terminator for 
       const response = await original(path, body);
       if (path.startsWith("v3/workflows?")) {
         const data = object(response).data;
-        return page === undefined ? { data } : { data, page };
+        return page === undefined
+          ? { data: Array.from({ length: 20 }, () => array(data)[0]) }
+          : { data, page };
       }
       return response;
     };
@@ -1293,6 +1295,95 @@ await test("CircleCI v3 requires an explicit workflow pagination terminator for 
     );
     assert.equal(f.cancellations.length, 0);
     f.setOutcome("success");
+  }
+});
+
+await test("CircleCI v3 reconciles observed page-less workflow outcomes with complete run and job evidence", async () => {
+  const f = fixture();
+  f.setSelection("e2e", "storybook");
+  f.setOutcome("pending");
+  await f.run();
+  const recorded = f.status(externalCircle);
+  assert.ok(recorded);
+  const run = decodeRun(recorded.description);
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  let browserOutcome = "failed";
+  f.api.circle = async (path, body) => {
+    const response = await original(path, body);
+    if (!path.startsWith("v3/workflows?")) return response;
+    assert.equal(new URLSearchParams(path.split("?")[1]).get("page[limit]"), "20");
+    // Anonymized fixture of the observed #219 response shape: data only,
+    // two linked workflows with outcome rather than current_outcome.
+    const data = array(object(response).data).map((raw) => {
+      const item = object(raw);
+      const attributes = object(item.attributes);
+      return {
+        ...item,
+        attributes: {
+          ...attributes,
+          outcome:
+            attributes.phase === "ended"
+              ? attributes.name === "external-browser"
+                ? browserOutcome
+                : "succeeded"
+              : null,
+        },
+      };
+    });
+    assert.equal(data.length, 2);
+    return { data };
+  };
+  assert.equal(await circleState(f.api, run, merge), "pending");
+  await cancelCircleV3(f.api, run);
+  assert.equal(f.cancellations.length, 2);
+  f.setOutcome("success");
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  browserOutcome = "succeeded";
+  assert.equal(await circleState(f.api, run, merge), "success");
+  f.setProviderSha(head);
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  f.setProviderSha(merge);
+  await f.run("status");
+  assert.equal(f.status(externalCircle)?.state, "success");
+});
+
+await test("CircleCI v3 requires consistent known terminal workflow outcomes", async () => {
+  const cases = [
+    { attributes: { outcome: "succeeded" }, expected: "success" },
+    { attributes: { current_outcome: "succeeded" }, expected: "success" },
+    { attributes: { outcome: null, current_outcome: "succeeded" }, expected: "success" },
+    { attributes: { outcome: "succeeded", current_outcome: null }, expected: "success" },
+    {
+      attributes: { outcome: "succeeded", current_outcome: "succeeded" },
+      expected: "success",
+    },
+    { attributes: { outcome: "failed", current_outcome: "succeeded" }, expected: "failure" },
+    { attributes: { outcome: "succeeded", current_outcome: "failed" }, expected: "failure" },
+    { attributes: { outcome: "succeeded", current_outcome: "unknown" }, expected: "failure" },
+    { attributes: { outcome: "unknown", current_outcome: "succeeded" }, expected: "failure" },
+    { attributes: { outcome: "failed" }, expected: "failure" },
+    { attributes: {}, expected: "failure" },
+  ] as const;
+  for (const { attributes, expected } of cases) {
+    const f = fixture();
+    const run = decodeRun("circle3:" + circleId + ":b");
+    assert.ok(run?.provider === "circleci");
+    const original = f.api.circle;
+    f.api.circle = async (path, body) => {
+      const response = await original(path, body);
+      if (!path.startsWith("v3/workflows?")) return response;
+      return {
+        data: array(object(response).data).map((raw) => {
+          const item = object(raw);
+          return {
+            ...item,
+            attributes: { name: object(item.attributes).name, phase: "ended", ...attributes },
+          };
+        }),
+      };
+    };
+    assert.equal(await circleState(f.api, run, merge), expected, JSON.stringify(attributes));
   }
 });
 
