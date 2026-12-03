@@ -297,7 +297,14 @@ function fixture() {
           {
             ...projectRef,
             pipeline: { id: circleDefinition },
-            event: { attributes: { vcs: { revision: providerSha } } },
+            event: {
+              attributes: {
+                vcs: {
+                  revision: providerSha.slice(0, 12),
+                  commit: { url: "https://github.com/example/project/commit/" + providerSha },
+                },
+              },
+            },
           },
         ),
       };
@@ -1124,6 +1131,95 @@ await test("provider HTTP clients send versioned paths and required authenticati
     }
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+await test("CircleCI v3 requires a full repository-bound SHA for abbreviated revisions", async () => {
+  const cases = [
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge,
+      expected: "success",
+      pending: "pending",
+    },
+    {
+      revision: merge,
+      url: undefined,
+      expected: "success",
+      pending: "pending",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: undefined,
+      expected: "failure",
+      pending: "pending",
+    },
+    {
+      revision: head.slice(0, 12),
+      url: undefined,
+      expected: "failure",
+      pending: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge.slice(0, 12),
+      expected: "failure",
+      pending: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge.slice(0, 12) + head.slice(12),
+      expected: "failure",
+      pending: "failure",
+    },
+    {
+      revision: head.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge,
+      expected: "failure",
+      pending: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/other/project/commit/" + merge,
+      expected: "failure",
+      pending: "failure",
+    },
+    {
+      revision: merge,
+      url: "https://github.com/example/project/commit/" + head,
+      expected: "failure",
+      pending: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge + "?x=1",
+      expected: "failure",
+      pending: "failure",
+    },
+  ] as const;
+  for (const { revision, url, expected, pending } of cases) {
+    const f = fixture();
+    const run = decodeRun("circle3:" + circleId + ":b");
+    assert.ok(run?.provider === "circleci");
+    const original = f.api.circle;
+    f.api.circle = async (path, body) => {
+      const response = object(await original(path, body));
+      if (!path.startsWith("v3/runs/")) return response;
+      const item = object(response.data);
+      return {
+        ...response,
+        data: {
+          ...item,
+          references: {
+            ...object(item.references),
+            event: { attributes: { vcs: { revision, commit: { url } } } },
+          },
+        },
+      };
+    };
+    assert.equal(await circleState(f.api, run, merge), expected, JSON.stringify({ revision, url }));
+    f.setOutcome("pending");
+    assert.equal(await circleState(f.api, run, merge), pending, JSON.stringify({ revision, url }));
   }
 });
 
