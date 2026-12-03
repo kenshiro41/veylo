@@ -51,7 +51,6 @@ non_code=(
   ':(exclude,glob).agents/**/*.md'
   ':(exclude,glob).serena/**'
   ':(exclude,glob).vscode/**'
-  ':(exclude).github/cloudflare-build-watch.json'
   ':(exclude).env.example'
   ':(exclude).ignore'
   ':(exclude)knip.json'

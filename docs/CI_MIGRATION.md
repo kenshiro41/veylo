@@ -33,7 +33,7 @@
 
 ## 外部 CI の撤去（最終段）
 
-新 required check による強制保護、同一 SHA の全ネイティブ検証、release ラベル、週次検証、性能比較を実証してから最終 PR をマージする。旧外部実行を停止してから CircleCI / Semaphore のプロジェクト連携、不要な GitHub App/Deploy Key（他用途のものを除く）、external-ci-pilot environment と provider API token、EXTERNAL_CI_* / EXTERNAL_CIRCLE_* / EXTERNAL_SEMAPHORE_* の専用変数を削除する。FORMAT_APP_* や Cloudflare の既存設定は保持する。NATIVE_CI_PILOT は撤去後に不要。NATIVE_CI_E2E_SHARDS は保持する。
+新 required check による強制保護、同一 SHA の全ネイティブ検証、release ラベル、週次検証、性能比較を実証してから最終 PR をマージする。旧外部実行を停止してから CircleCI / Semaphore のプロジェクト連携、不要な GitHub App/Deploy Key（他用途のものを除く）、external-ci-pilot environment と provider API token、EXTERNAL_CI_* / EXTERNAL_CIRCLE_* / EXTERNAL_SEMAPHORE_* の専用変数を削除する。FORMAT_APP_* と新しい production Environment の公開設定は保持する。旧 Workers Builds 専用設定の撤去は本番公開経路の切替手順に従う。NATIVE_CI_PILOT は撤去後に不要。NATIVE_CI_E2E_SHARDS は保持する。
 
 ロールバック時は外部 CI の設定・連携と旧 required context を復元し、強制保護を確認してから切替を戻す。移行前のコミットを記録し、必要に応じて撤去 PR を revert する。削除前に復旧に必要な設定を安全な管理経路へ記録し、token 自体をリポジトリや CI ログへ保存しない。
 
@@ -64,6 +64,7 @@ Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割�
 ## 本番公開経路の切替
 
 - 旧 Workers Builds の接続・自動デプロイ・deploy hook を停止し、実行中の build / deploy がないことを確認する。旧公開資格情報を失効させる。旧経路の停止前に新経路を有効化しない。
+- 旧経路の停止後、GitHub Actions の `CLOUDFLARE_BUILDS_API_TOKEN` を失効・削除し、`CLOUDFLARE_BUILDS_ACCOUNT_ID` と `CLOUDFLARE_BUILDS_WORKER_TAG` を削除する。最終撤去 PR で watch-path 同期 Workflow、設定 JSON、API 更新コード、専用テストを削除する。新しい production Environment の `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` は別用途のため保持する。
 - GitHub の production Environment は main 限定とし、本番資格情報をそこだけに登録する。管理者は必要な承認者と保護ルールを設定し、旧経路停止と新 required check 強制保護を確認してから `VEYLO_PRODUCTION_CUTOVER=true` を設定する。
 - `deploy-production.yml` の workflow_dispatch を唯一の通常公開経路とする。同一 concurrency group と cancel-in-progress=false で migration と deploy を直列化し、旧 SHA の待機 run は最新 main 照合で拒否する。pending run は GitHub の仕様により置換される場合がある。
 - 公開中に main が更新された場合、migration 後の照合で旧候補の Worker 公開を停止する。照合後に main が進む競合まで原子的に防げるわけではないが、単一経路なので新しい公開が先行してから旧公開が上書きすることはない。DB の変更は残る場合がある。自動ダウングレードは行わず、最新の検証済み release を再実行する。非互換 migration は別途メンテナンス手順を要する。
