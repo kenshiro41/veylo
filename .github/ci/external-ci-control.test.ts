@@ -94,8 +94,7 @@ function fixture() {
     return statuses
       .get(candidateSha)
       ?.find(
-        (item) =>
-          item.context === name && object(item.creator).login === "github-actions[bot]",
+        (item) => item.context === name && object(item.creator).login === "github-actions[bot]",
       );
   }
   function makeRun(
@@ -530,27 +529,30 @@ await test("explicit retry compares terminal ID and does not affect another prov
 });
 
 for (const failure of ["response", "ID", "intent"] as const) {
-  await test("partial recovery after lost " + failure + " never duplicates a provider POST", async () => {
-    const f = fixture();
-    if (failure === "response") f.loseResponse();
-    if (failure === "ID") f.loseId();
-    if (failure === "intent") f.loseIntent();
-    await assert.rejects(f.run());
-    const circleLaunches = failure === "intent" ? 0 : 1;
-    assert.equal(
-      f.launches.filter((entry) => entry.provider === "circleci").length,
-      circleLaunches,
-    );
-    assert.equal(f.launches.filter((entry) => entry.provider === "semaphore").length, 1);
-    await assert.rejects(f.run());
-    assert.equal(
-      f.launches.filter((entry) => entry.provider === "circleci").length,
-      circleLaunches,
-    );
-    assert.equal(f.launches.filter((entry) => entry.provider === "semaphore").length, 1);
-    assert.notEqual(f.status(externalCircle)?.state, "success");
-    assert.equal(f.status(externalSemaphore)?.state, "success");
-  });
+  await test(
+    "partial recovery after lost " + failure + " never duplicates a provider POST",
+    async () => {
+      const f = fixture();
+      if (failure === "response") f.loseResponse();
+      if (failure === "ID") f.loseId();
+      if (failure === "intent") f.loseIntent();
+      await assert.rejects(f.run());
+      const circleLaunches = failure === "intent" ? 0 : 1;
+      assert.equal(
+        f.launches.filter((entry) => entry.provider === "circleci").length,
+        circleLaunches,
+      );
+      assert.equal(f.launches.filter((entry) => entry.provider === "semaphore").length, 1);
+      await assert.rejects(f.run());
+      assert.equal(
+        f.launches.filter((entry) => entry.provider === "circleci").length,
+        circleLaunches,
+      );
+      assert.equal(f.launches.filter((entry) => entry.provider === "semaphore").length, 1);
+      assert.notEqual(f.status(externalCircle)?.state, "success");
+      assert.equal(f.status(externalSemaphore)?.state, "success");
+    },
+  );
 }
 
 await test("recorded pending provider recovers without duplicate dispatch; only missing provider launches", async () => {
@@ -787,23 +789,26 @@ await test("a failed release provider cannot overwrite an independently successf
 });
 
 for (const provider of ["circleci", "semaphore"] as const) {
-  await test(provider + ": deadline crossed during intent save prevents execution POST", async () => {
-    const f = fixture();
-    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
-    f.setClock(epoch + 7199);
-    f.onIntent((actual) => {
-      if (actual === provider) f.setClock(epoch + 7201);
-    });
-    await assert.rejects(f.run());
-    assert.equal(f.launches.length, 0);
-    assert.equal(f.status(context("external", provider))?.state, "failure");
-    assert.equal(
-      f.status(context("external", provider))?.description,
-      "Timed out: Awaiting dispatch",
-    );
-    await assert.rejects(f.run());
-    assert.equal(f.launches.length, 0);
-  });
+  await test(
+    provider + ": deadline crossed during intent save prevents execution POST",
+    async () => {
+      const f = fixture();
+      f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+      f.setClock(epoch + 7199);
+      f.onIntent((actual) => {
+        if (actual === provider) f.setClock(epoch + 7201);
+      });
+      await assert.rejects(f.run());
+      assert.equal(f.launches.length, 0);
+      assert.equal(f.status(context("external", provider))?.state, "failure");
+      assert.equal(
+        f.status(context("external", provider))?.description,
+        "Timed out: Awaiting dispatch",
+      );
+      await assert.rejects(f.run());
+      assert.equal(f.launches.length, 0);
+    },
+  );
 
   for (const dimension of ["head", "base", "closed", "trust"] as const) {
     await test(
@@ -828,54 +833,63 @@ for (const provider of ["circleci", "semaphore"] as const) {
     );
   }
 
-  await test(provider + ": deadline crossed while fetching final candidate prevents POST", async () => {
-    const f = fixture();
-    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
-    f.setClock(epoch + 7199);
-    f.onIntent((actual) => {
-      if (actual === provider) f.onPull(() => f.setClock(epoch + 7201));
-    });
-    await assert.rejects(f.run());
-    assert.equal(f.launches.length, 0);
-    assert.equal(
-      f.status(context("external", provider))?.description,
-      "Timed out: Awaiting dispatch",
-    );
-  });
+  await test(
+    provider + ": deadline crossed while fetching final candidate prevents POST",
+    async () => {
+      const f = fixture();
+      f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+      f.setClock(epoch + 7199);
+      f.onIntent((actual) => {
+        if (actual === provider) f.onPull(() => f.setClock(epoch + 7201));
+      });
+      await assert.rejects(f.run());
+      assert.equal(f.launches.length, 0);
+      assert.equal(
+        f.status(context("external", provider))?.description,
+        "Timed out: Awaiting dispatch",
+      );
+    },
+  );
 
-  await test(provider + ": known-unsent final API error restores original intent deadline", async () => {
-    const f = fixture();
-    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
-    f.onIntent((actual) => {
-      if (actual === provider)
-        f.onPull(() => {
-          throw new Error("PR API unavailable");
-        });
-    });
-    await assert.rejects(f.run());
-    assert.equal(f.launches.length, 0);
-    assert.equal(
-      f.status(context("external", provider))?.description,
-      "Awaiting dispatch " + (epoch + 7200),
-    );
-    f.onPull();
-    f.onIntent();
-    await f.run();
-    assert.equal(f.launches.length, 1);
-    assert.equal(f.status(context("external", provider))?.state, "success");
-  });
+  await test(
+    provider + ": known-unsent final API error restores original intent deadline",
+    async () => {
+      const f = fixture();
+      f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+      f.onIntent((actual) => {
+        if (actual === provider)
+          f.onPull(() => {
+            throw new Error("PR API unavailable");
+          });
+      });
+      await assert.rejects(f.run());
+      assert.equal(f.launches.length, 0);
+      assert.equal(
+        f.status(context("external", provider))?.description,
+        "Awaiting dispatch " + (epoch + 7200),
+      );
+      f.onPull();
+      f.onIntent();
+      await f.run();
+      assert.equal(f.launches.length, 1);
+      assert.equal(f.status(context("external", provider))?.state, "success");
+    },
+  );
 
-  await test(provider + ": final intent save completed on deadline still permits launch", async () => {
-    const f = fixture();
-    f.setSelection(provider === "circleci" ? "e2e" : "coverage");
-    f.setClock(epoch + 7199);
-    f.onIntent((actual) => {
-      if (actual === provider) f.setClock(epoch + 7200);
-    });
-    await f.run();
-    assert.equal(f.launches.length, 1);
-    assert.equal(f.status(context("external", provider))?.state, "success");
-  });
+  await test(
+    provider + ": final intent save completed on deadline still permits launch",
+    async () => {
+      const f = fixture();
+      f.setSelection(provider === "circleci" ? "e2e" : "coverage");
+      f.setClock(epoch + 7199);
+      f.onIntent((actual) => {
+        if (actual === provider) f.setClock(epoch + 7200);
+      });
+      await f.run();
+      assert.equal(f.launches.length, 1);
+      assert.equal(f.status(context("external", provider))?.state, "success");
+    },
+  );
 }
 
 await test("Semaphore YAML validation crossed deadline: no intent or execution POST; Circle success remains", async () => {
