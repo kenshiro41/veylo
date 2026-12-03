@@ -104,7 +104,11 @@ async function circlePages(api: Api, path: string) {
       collection: "workflows",
       dataCount: pageItems.length,
       pageType:
-        response.page === null ? "null" : Array.isArray(response.page) ? "array" : typeof response.page,
+        response.page === null
+          ? "null"
+          : Array.isArray(response.page)
+            ? "array"
+            : typeof response.page,
     });
     items.push(...pageItems);
     cursor = workflowCursor(response, pageItems.length);
