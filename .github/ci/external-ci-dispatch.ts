@@ -33,6 +33,7 @@ import type { Run } from "./external-ci-native.ts";
 import {
   cancel,
   circleState,
+  inspectUnknownDispatch,
   prepareCircle,
   prepareSemaphore,
   semaphoreState,
@@ -402,6 +403,7 @@ export async function dispatch(
   if (api.now() > deadline)
     await rejectUnsent(api, candidate, { name, deadline, reason: "expired" });
 
+  const launchedAt = api.now();
   let run: ProviderRun;
   try {
     run = await launch();
@@ -418,6 +420,8 @@ export async function dispatch(
         ? "Dispatch rejected; inspect API diagnostics"
         : unknownDispatch;
     await publish(api, candidate.merge, name, { state: "failure", description });
+    if (description === unknownDispatch)
+      await inspectUnknownDispatch(api, project, candidate, provider, launchedAt);
     throw new Error(description, { cause: error });
   }
   // A lost ID write leaves Dispatching and must never cause automatic re-POST.

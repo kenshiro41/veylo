@@ -1,6 +1,7 @@
 import {
   array,
   decodeRun,
+  failureClass,
   object,
   ProviderSchemaError,
   requireCondition,
@@ -186,6 +187,51 @@ function completePage(response: JsonObject): boolean {
     response.next_page_token === undefined ||
     response.next_page_token === ""
   );
+}
+
+// A listing is diagnostic only: even a unique match does not prove that it
+// belongs to this dispatch attempt/profile. Absence is not proof of no launch.
+export async function inspectUnknownDispatch(
+  api: Api,
+  project: string,
+  candidate: Candidate,
+  provider: ProviderRun["provider"],
+  since: number,
+): Promise<void> {
+  try {
+    if (provider === "circleci") {
+      const response = object(await api.circle(
+        "project/gh/" + api.repository + "/pipeline?branch=" +
+          encodeURIComponent("pull/" + candidate.number + "/merge"),
+      ));
+      const matches = array(response.items).map(object).filter((item) =>
+        item.project_slug === "gh/" + api.repository &&
+        item.vcs != null && object(item.vcs).revision === candidate.merge &&
+        timestamp(item.created_at) >= since,
+      );
+      trace("unknown-dispatch-lookup", {
+        provider, candidateSha: candidate.merge, complete: completePage(response),
+        ids: matches.map((item) => uuid(item.id)),
+      });
+    } else {
+      const response = array(await api.semaphore(
+        "plumber-workflows?project_id=" + uuid(project) + "&created_after=" + since,
+      ));
+      const matches = response.map(object).filter((item) =>
+        item.project_id === project && item.commit_sha === candidate.merge,
+      );
+      trace("unknown-dispatch-lookup", {
+        provider, candidateSha: candidate.merge,
+        runs: matches.map((item) => ({
+          workflow: uuid(item.wf_id), pipeline: uuid(item.initial_ppl_id),
+        })),
+      });
+    }
+  } catch (error) {
+    trace("unknown-dispatch-lookup-unavailable", {
+      provider, candidateSha: candidate.merge, classification: failureClass(error),
+    });
+  }
 }
 
 export async function cancel(api: Api, status: Status): Promise<void> {

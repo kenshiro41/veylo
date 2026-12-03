@@ -700,6 +700,30 @@ await test("provider failure, wrong candidate or project, missing workflow and c
   assert.equal(decodeRun("circle:" + circleId + ":b:extra"), undefined);
 });
 
+await test("ambiguous launch performs a read-only lookup without adopting or resending execution", async () => {
+  const f = fixture();
+  const original = f.api.circle;
+  let lookups = 0;
+  f.loseResponse();
+  f.api.circle = async (path, body) => {
+    if (path.includes("/pipeline?branch=")) {
+      assert.equal(body, undefined);
+      lookups++;
+      return { items: [{
+        id: circleId, project_slug: "gh/example/project",
+        vcs: { revision: merge }, created_at: iso(epoch),
+      }], next_page_token: null };
+    }
+    return original(path, body);
+  };
+  await assert.rejects(f.run());
+  assert.equal(lookups, 1);
+  assert.equal(f.status(externalCircle)?.state, "failure");
+  await assert.rejects(f.run());
+  assert.equal(f.launches.filter((entry) => entry.provider === "circleci").length, 1);
+  assert.equal(f.status(externalSemaphore)?.state, "success");
+});
+
 await test("CircleCI terminal failure takes priority over delayed identity; success requires all evidence", async () => {
   const f = fixture();
   const run = decodeRun("circle:" + circleId + ":b");
