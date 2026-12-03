@@ -123,7 +123,7 @@ export async function deploy(root: string, verifyRelease = () => verifyProductio
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !token)
     throw new Error(
-      ".env または Cloudflare Workers Builds に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
+      "production environment に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
     );
   if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
   const api = cloudflareApi(accountId, token);
@@ -165,7 +165,13 @@ export async function deploy(root: string, verifyRelease = () => verifyProductio
     await run("build");
     await verifyRelease();
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
-    await run("cf", "deploy", "--secrets-file", secretPath);
+    try {
+      await verifyRelease();
+      await run("cf", "deploy", "--secrets-file", secretPath);
+    } catch (error) {
+      console.error("DB migration completed; recover using the latest verified release.");
+      throw error;
+    }
   } finally {
     await rm(secretDir, { recursive: true, force: true });
   }

@@ -55,8 +55,17 @@ Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割�
 
 最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を公開判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。
 
-本番 `bun run deploy` は Workers Builds の commit/branch と実 checkout を照合し、現在の main に対応するマージ済み release PR のラベル、最新成功 attempt、実行した merge tree と公開 tree の同一性を検査する。未証明の変更、API エラー、旧 main、ラベル除去は公開を停止する。既存 build command の `bun run ci` を削減する場合は GitHub 強制保護とデプロイゲートの実証後にのみ管理者が変更する。初回切替・実際の Workers Builds での動作確認は必須とする。
+本番公開は後述の単一直列化された GitHub Actions Workflow に移行する。
 
 実際の GitHub Check Runs API で確認した必須 context は `native-required`、発行元は GitHub Actions（App ID 15368）。main の Ruleset は Active、Require a pull request before merging、Require status checks to pass、Require branches to be up to date before merging を設定し、bypass を許可しない。既存の保護を解除する前に新チェックの拒否を実証する。最終段で `unit-tests` と `actionlint` の旧必須設定を解除する際も新チェックを維持する。
 
 選択フラグ一覧の正本は `.github/ci/selection-flags.json` とし、差分検出の全選択・集約ゲート・release 検証で共有する。scope 別の判定と Job 条件はそれぞれの実行箇所に置き、正本との不一致は回帰テストで検出する。
+
+## 本番公開経路の切替
+
+- 旧 Workers Builds の接続・自動デプロイ・deploy hook を停止し、実行中の build / deploy がないことを確認する。旧公開資格情報を失効させる。旧経路の停止前に新経路を有効化しない。
+- GitHub の production Environment は main 限定とし、本番資格情報をそこだけに登録する。管理者は必要な承認者と保護ルールを設定し、旧経路停止と新 required check 強制保護を確認してから `VEYLO_PRODUCTION_CUTOVER=true` を設定する。
+- `deploy-production.yml` の workflow_dispatch を唯一の通常公開経路とする。同一 concurrency group と cancel-in-progress=false で migration と deploy を直列化し、旧 SHA の待機 run は最新 main 照合で拒否する。pending run は GitHub の仕様により置換される場合がある。
+- 公開中に main が更新された場合、migration 後の照合で旧候補の Worker 公開を停止する。照合後に main が進む競合まで原子的に防げるわけではないが、単一経路なので新しい公開が先行してから旧公開が上書きすることはない。DB の変更は残る場合がある。自動ダウングレードは行わず、最新の検証済み release を再実行する。非互換 migration は別途メンテナンス手順を要する。
+- 公開 run の手動取消・timeout・API の応答喪失時は、Cloudflare 側で未完了の操作と実際の Worker / DB 状態を管理者が確認してから再開する。旧経路との並行運用は不可。
+- 実設定と本番外の競合検証が未確認の状態で cutover フラグを設定しない。

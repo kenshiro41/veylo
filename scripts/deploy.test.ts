@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deploy } from "./deploy";
+import { requireProductionContext } from "./release-gate";
 
 function deployVerified(directory: string) {
   return deploy(directory, () => Promise.resolve());
@@ -398,4 +399,33 @@ test("release verification blocks provisioning and rechecks before migration", a
   await Promise.resolve(expect(deploy(root, verify)).rejects.toThrow("Release evidence rejected"));
   expect(checks).toBe(2);
   expect((await commands()).map(({ task }) => task)).toEqual(["build"]);
+});
+
+test("a stale release after migration cannot deploy the Worker", async () => {
+  let checks = 0;
+  const verify = () => {
+    checks++;
+    return checks < 3 ? Promise.resolve() : Promise.reject(new Error("Release is not current main"));
+  };
+  await Promise.resolve(expect(deploy(root, verify)).rejects.toThrow("Release is not current main"));
+  expect(checks).toBe(3);
+  expect((await commands()).map(({ task }) => task)).toEqual(["build", "migrate"]);
+});
+
+test("production deployment requires the dedicated main workflow and cutover", () => {
+  const commit = "a".repeat(40);
+  const context = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "kenshiro41/veylo",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: "kenshiro41/veylo/.github/workflows/deploy-production.yml@refs/heads/main",
+    GITHUB_SHA: commit,
+    VEYLO_PRODUCTION_CUTOVER: "true",
+  };
+  expect(() => requireProductionContext(context, commit)).not.toThrow();
+  for (const key of Object.keys(context)) {
+    expect(() => requireProductionContext({ ...context, [key]: "" }, commit)).toThrow();
+  }
+  expect(() => requireProductionContext(context, "b".repeat(40))).toThrow();
 });

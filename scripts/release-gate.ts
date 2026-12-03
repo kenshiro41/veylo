@@ -53,6 +53,21 @@ async function pages(path: string): Promise<unknown[]> {
   throw new Error("GitHub release evidence pagination limit exceeded");
 }
 
+export function requireProductionContext(env: NodeJS.ProcessEnv, commit: string): void {
+  if (
+    env.GITHUB_ACTIONS !== "true" ||
+    env.GITHUB_REPOSITORY !== repository ||
+    env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+    env.GITHUB_REF !== "refs/heads/main" ||
+    env.GITHUB_WORKFLOW_REF !==
+      repository + "/.github/workflows/deploy-production.yml@refs/heads/main" ||
+    env.GITHUB_SHA !== commit ||
+    env.VEYLO_PRODUCTION_CUTOVER !== "true"
+  ) {
+    throw new Error("Production deployment requires the serialized main workflow and verified cutover");
+  }
+}
+
 function checkoutSha(root: string): string {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -60,11 +75,7 @@ function checkoutSha(root: string): string {
   if (!/^[0-9a-f]{40}$/.test(commit) || git("status", "--porcelain")) {
     throw new Error("Release requires an unchanged Git checkout");
   }
-  if (process.env.WORKERS_CI === "1") {
-    if (process.env.WORKERS_CI_BRANCH !== "main" || process.env.WORKERS_CI_COMMIT_SHA !== commit) {
-      throw new Error("Workers Builds release commit mismatch");
-    }
-  }
+  requireProductionContext(process.env, commit);
   return commit;
 }
 
