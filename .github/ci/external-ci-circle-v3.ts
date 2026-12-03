@@ -1,6 +1,14 @@
 import { array, object, requireCondition, string, trace, uuid } from "./external-ci-api.ts";
 import type { Api, JsonObject, ProviderRun, Verification } from "./external-ci-api.ts";
-import { check, evidence, identity, missing, responseField, safeState, workflowNames } from "./external-ci-evidence.ts";
+import {
+  check,
+  evidence,
+  identity,
+  missing,
+  responseField,
+  safeState,
+  workflowNames,
+} from "./external-ci-evidence.ts";
 
 export type CircleRun = Extract<ProviderRun, { provider: "circleci" }>;
 
@@ -75,13 +83,20 @@ function v3State(
   const outcome = safeState(attributes[outcomeField], outcomes);
   trace("circle-v3-state", { run, field, phase, outcome });
   if (phase === "ended")
-    return check(run, field + "." + outcomeField, outcome === "succeeded", { expected: "succeeded", observed: outcome })
+    return check(run, field + "." + outcomeField, outcome === "succeeded", {
+      expected: "succeeded",
+      observed: outcome,
+    })
       ? "success"
       : "failure";
   return "pending";
 }
 
-async function circleRunEvidence(api: Api, run: CircleRun, expected: string): Promise<Verification> {
+async function circleRunEvidence(
+  api: Api,
+  run: CircleRun,
+  expected: string,
+): Promise<Verification> {
   const item = circleObject(
     "run.data",
     circleObject("run.response", await api.circle("v3/runs/" + run.id)).data,
@@ -95,27 +110,24 @@ async function circleRunEvidence(api: Api, run: CircleRun, expected: string): Pr
   if (result === "failure") return "failure";
   if (!missing(attributes.errors))
     responseField("circleci", "reconcile", "run.errors", () => array(attributes.errors));
-  const references = missing(item.references) ? {} : circleObject("run.references", item.references);
+  const references = missing(item.references)
+    ? {}
+    : circleObject("run.references", item.references);
   const match = evidence([
     identity(run, "run.id", item.id, run.id),
-    identity(run,
-      "run.project",
-      referenceId(references, "project"),
-      uuid(api.circleProject),
-    ),
-    identity(run,
-      "run.pipeline",
-      referenceId(references, "pipeline"),
-      uuid(api.circlePipeline),
-    ),
+    identity(run, "run.project", referenceId(references, "project"), uuid(api.circleProject)),
+    identity(run, "run.pipeline", referenceId(references, "pipeline"), uuid(api.circlePipeline)),
     identity(run, "run.event.vcs.revision", revision(references), expected),
   ]);
   if (result === "success" && match !== "success") return "failure";
   return evidence([result, match]);
 }
 
-
-export async function circleV3State(api: Api, run: CircleRun, expected: string): Promise<Verification> {
+export async function circleV3State(
+  api: Api,
+  run: CircleRun,
+  expected: string,
+): Promise<Verification> {
   const result = await circleRunEvidence(api, run, expected);
   if (result === "failure") return result;
   const workflows = await circlePages(api, "v3/workflows?filter[run_id]=" + run.id);
@@ -125,7 +137,11 @@ export async function circleV3State(api: Api, run: CircleRun, expected: string):
   for (const workflow of workflows) {
     workflowStates.push(await circleV3WorkflowState(api, run, workflow));
   }
-  const combined = evidence([result, ...workflowStates, workflows.length === names.length ? "success" : "pending"]);
+  const combined = evidence([
+    result,
+    ...workflowStates,
+    workflows.length === names.length ? "success" : "pending",
+  ]);
   if (result === "success" && combined === "pending") {
     trace("terminal-evidence-incomplete", { run });
     return "failure";
@@ -133,16 +149,30 @@ export async function circleV3State(api: Api, run: CircleRun, expected: string):
   return combined;
 }
 
-function validWorkflowNames(run: CircleRun, workflows: ReturnType<typeof circleResource>[], names: string[]): boolean {
+function validWorkflowNames(
+  run: CircleRun,
+  workflows: ReturnType<typeof circleResource>[],
+  names: string[],
+): boolean {
   const actual = workflows.map((workflow) =>
     responseField("circleci", "reconcile", "workflow.name", () => string(workflow.attributes.name)),
   );
-  return check(run, "workflows.names", new Set(actual).size === actual.length && actual.every((name) => names.includes(name)), { expected: names.join(",") });
+  return check(
+    run,
+    "workflows.names",
+    new Set(actual).size === actual.length && actual.every((name) => names.includes(name)),
+    { expected: names.join(",") },
+  );
 }
-async function circleV3WorkflowState(api: Api, run: CircleRun, workflow: ReturnType<typeof circleResource>): Promise<Verification> {
+async function circleV3WorkflowState(
+  api: Api,
+  run: CircleRun,
+  workflow: ReturnType<typeof circleResource>,
+): Promise<Verification> {
   const workflowMatch = evidence([
     identity(run, "workflow.run", referenceId(workflow.references, "run"), run.id),
-    identity(run,
+    identity(
+      run,
       "workflow.project",
       referenceId(workflow.references, "project"),
       uuid(api.circleProject),
@@ -154,34 +184,34 @@ async function circleV3WorkflowState(api: Api, run: CircleRun, workflow: ReturnT
   return circleV3JobState(api, run, workflow);
 }
 
-
-async function circleV3JobState(api: Api, run: CircleRun, workflow: ReturnType<typeof circleResource>): Promise<Verification> {
+async function circleV3JobState(
+  api: Api,
+  run: CircleRun,
+  workflow: ReturnType<typeof circleResource>,
+): Promise<Verification> {
   const jobs = await circlePages(api, "v3/jobs?filter[workflow_id]=" + workflow.id);
   const name =
     workflow.attributes.name === "external-browser" ? "browser-checks" : "storybook-checks";
-  if (!check(run, "jobs.count", jobs.length === 1, { expected: 1, observed: jobs.length })) return "failure";
+  if (!check(run, "jobs.count", jobs.length === 1, { expected: 1, observed: jobs.length }))
+    return "failure";
   const job = jobs[0];
   if (!check(run, "job.name", job.attributes.name === name, { expected: name })) return "failure";
   const jobMatch = evidence([
-    identity(run,
-      "job.workflow",
-      referenceId(job.references, "workflow"),
-      workflow.id,
-    ),
-    identity(run,
-      "job.project",
-      referenceId(job.references, "project"),
-      uuid(api.circleProject),
-    ),
+    identity(run, "job.workflow", referenceId(job.references, "workflow"), workflow.id),
+    identity(run, "job.project", referenceId(job.references, "project"), uuid(api.circleProject)),
   ]);
   const jobState = v3State(run, "job", job.attributes, "outcome");
   return evidence([jobMatch, jobState]);
 }
 
-
 export async function cancelCircleV3(api: Api, run: CircleRun): Promise<void> {
   for (const item of await circlePages(api, "v3/workflows?filter[run_id]=" + run.id)) {
-    requireCondition(referenceId(item.references, "run") === run.id && referenceId(item.references, "project") === uuid(api.circleProject), "Workflow identity mismatch");
-    if (item.attributes.phase !== "ended") await api.circle("v3/workflows/" + item.id + "/cancel", {});
+    requireCondition(
+      referenceId(item.references, "run") === run.id &&
+        referenceId(item.references, "project") === uuid(api.circleProject),
+      "Workflow identity mismatch",
+    );
+    if (item.attributes.phase !== "ended")
+      await api.circle("v3/workflows/" + item.id + "/cancel", {});
   }
 }

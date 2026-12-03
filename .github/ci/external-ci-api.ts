@@ -30,8 +30,7 @@ export function failureClass(error: unknown): string {
   if (error instanceof ProviderSchemaError) return "schema-mismatch";
   if (error instanceof ProviderHttpError) {
     if ([401, 403].includes(error.status)) return "authorization";
-    if ([400, 404, 422].includes(error.status))
-      return "request-rejected";
+    if ([400, 404, 422].includes(error.status)) return "request-rejected";
     return "http-error";
   }
   if (error instanceof SyntaxError) return "invalid-json";

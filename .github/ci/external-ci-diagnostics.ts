@@ -1,13 +1,29 @@
-import { array, failureClass, object, requireCondition, string, timestamp, trace, uuid } from "./external-ci-api.ts";
+import {
+  array,
+  failureClass,
+  object,
+  requireCondition,
+  string,
+  timestamp,
+  trace,
+  uuid,
+} from "./external-ci-api.ts";
 import type { Api, Candidate, ProviderRun } from "./external-ci-api.ts";
-import { responseField } from "./external-ci-evidence.ts";
 import { circleObject, circleResource, referenceId, revision } from "./external-ci-circle-v3.ts";
+import { responseField } from "./external-ci-evidence.ts";
 
-function matchesRecentRun(api: Api, item: ReturnType<typeof circleResource>, candidate: Candidate, since: number): boolean {
-  return referenceId(item.references, "project") === api.circleProject &&
+function matchesRecentRun(
+  api: Api,
+  item: ReturnType<typeof circleResource>,
+  candidate: Candidate,
+  since: number,
+): boolean {
+  return (
+    referenceId(item.references, "project") === api.circleProject &&
     referenceId(item.references, "pipeline") === api.circlePipeline &&
     revision(item.references) === candidate.merge &&
-    timestamp(item.attributes.created_at) >= since;
+    timestamp(item.attributes.created_at) >= since
+  );
 }
 
 // Diagnostic reads must not consume the budget of another provider. The
@@ -106,4 +122,3 @@ export async function inspectUnknownDispatch(
     });
   }
 }
-

@@ -271,59 +271,59 @@ function fixture() {
 
   nativeRuns = [makeRun()];
   async function circleV3(path: string, body?: JsonObject): Promise<unknown> {
-  const projectRef = { project: { id: project } };
-  if (path.startsWith("v3/runs?") && body) {
-    const attributes = object(object(body.data).attributes);
-    assert.equal(object(object(object(body.data).references).pipeline).id, circleDefinition);
-    assert.equal(object(attributes.config).branch, "pull/1/merge");
-    assert.equal(object(attributes.checkout).branch, "pull/1/merge");
-    launches.push({ provider: "circleci", body: attributes });
-    if (failCircleResponse) throw new Error("Response lost");
-    const id = idFor(launches.length);
-    circleRuns.set(id, attributes);
-    return { data: { id } };
-  }
-  if (path.startsWith("v3/runs/")) {
-    const id = path.split("/")[2];
-    const runOutcome = circleOutcomes.get(id) ?? outcome;
-    return {
-      data: resource(
-        id,
-        { phase: phase(runOutcome), current_outcome: result(runOutcome), errors: [] },
-        {
-          ...projectRef,
-          pipeline: { id: circleDefinition },
-          event: { attributes: { vcs: { revision: providerSha } } },
-        },
-      ),
-    };
-  }
-  if (path.startsWith("v3/workflows?")) {
-    const id = path.split("=")[1];
-    return {
-      data: circleWorkflows(id).items.map((item) =>
-        resource(
-          item.id,
-          { name: item.name, phase: phase(item.status), current_outcome: result(item.status) },
-          { ...projectRef, run: { id } },
+    const projectRef = { project: { id: project } };
+    if (path.startsWith("v3/runs?") && body) {
+      const attributes = object(object(body.data).attributes);
+      assert.equal(object(object(object(body.data).references).pipeline).id, circleDefinition);
+      assert.equal(object(attributes.config).branch, "pull/1/merge");
+      assert.equal(object(attributes.checkout).branch, "pull/1/merge");
+      launches.push({ provider: "circleci", body: attributes });
+      if (failCircleResponse) throw new Error("Response lost");
+      const id = idFor(launches.length);
+      circleRuns.set(id, attributes);
+      return { data: { id } };
+    }
+    if (path.startsWith("v3/runs/")) {
+      const id = path.split("/")[2];
+      const runOutcome = circleOutcomes.get(id) ?? outcome;
+      return {
+        data: resource(
+          id,
+          { phase: phase(runOutcome), current_outcome: result(runOutcome), errors: [] },
+          {
+            ...projectRef,
+            pipeline: { id: circleDefinition },
+            event: { attributes: { vcs: { revision: providerSha } } },
+          },
         ),
-      ),
-      page: { next: null },
-    };
-  }
-  if (path.startsWith("v3/jobs?")) {
-    const id = path.split("=")[1];
-    return {
-      data: circleJob(id).items.map((item) =>
-        resource(
-          circleId,
-          { name: item.name, phase: phase(item.status), outcome: result(item.status) },
-          { ...projectRef, workflow: { id } },
+      };
+    }
+    if (path.startsWith("v3/workflows?")) {
+      const id = path.split("=")[1];
+      return {
+        data: circleWorkflows(id).items.map((item) =>
+          resource(
+            item.id,
+            { name: item.name, phase: phase(item.status), current_outcome: result(item.status) },
+            { ...projectRef, run: { id } },
+          ),
         ),
-      ),
-      page: { next: null },
-    };
-  }
+        page: { next: null },
+      };
+    }
+    if (path.startsWith("v3/jobs?")) {
+      const id = path.split("=")[1];
+      return {
+        data: circleJob(id).items.map((item) =>
+          resource(
+            circleId,
+            { name: item.name, phase: phase(item.status), outcome: result(item.status) },
+            { ...projectRef, workflow: { id } },
+          ),
+        ),
+        page: { next: null },
+      };
+    }
     if (path.endsWith("/cancel")) {
       cancellations.push(path);
       return {};
@@ -332,23 +332,23 @@ function fixture() {
   }
 
   async function circleLegacy(path: string, body?: JsonObject): Promise<unknown> {
-  if (path.startsWith("project/") && body) {
-    launches.push({ provider: "circleci", body });
-    if (failCircleResponse) throw new Error("Response lost");
-    const id = idFor(launches.length);
-    circleRuns.set(id, body);
-    return { id };
-  }
-  if (path.endsWith("/cancel")) {
-    cancellations.push(path);
-    return {};
-  }
-  const pipeline = path.split("/")[1];
-  if (path.startsWith("pipeline/") && !path.endsWith("/workflow"))
-    return circlePipeline(pipeline);
-  if (path.endsWith("/workflow")) return circleWorkflows(pipeline);
-  if (path.endsWith("/job")) return circleJob(pipeline);
-  throw new Error("Unexpected CircleCI path " + path);
+    if (path.startsWith("project/") && body) {
+      launches.push({ provider: "circleci", body });
+      if (failCircleResponse) throw new Error("Response lost");
+      const id = idFor(launches.length);
+      circleRuns.set(id, body);
+      return { id };
+    }
+    if (path.endsWith("/cancel")) {
+      cancellations.push(path);
+      return {};
+    }
+    const pipeline = path.split("/")[1];
+    if (path.startsWith("pipeline/") && !path.endsWith("/workflow"))
+      return circlePipeline(pipeline);
+    if (path.endsWith("/workflow")) return circleWorkflows(pipeline);
+    if (path.endsWith("/job")) return circleJob(pipeline);
+    throw new Error("Unexpected CircleCI path " + path);
   }
 
   const api: Api = {
@@ -404,7 +404,8 @@ function fixture() {
     },
     circleProject: project,
     circlePipeline: circleDefinition,
-    circle: async (path, body) => path.startsWith("v3/") ? circleV3(path, body) : circleLegacy(path, body),
+    circle: async (path, body) =>
+      path.startsWith("v3/") ? circleV3(path, body) : circleLegacy(path, body),
     semaphore: async (path, body) => {
       if (path === "yaml") return validateSemaphoreYaml();
       if (path === "plumber-workflows" && body) {
@@ -1016,15 +1017,18 @@ await test("HTTP boundary distinguishes rejection, malformed JSON, transport and
 await test("provider HTTP clients send versioned paths and required authentication headers", async () => {
   const calls: { url: string; method: string; headers: Headers; body: unknown }[] = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    calls.push({
-      url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-      method: init?.method ?? "GET",
-      headers: new Headers(init?.headers),
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
-    });
-    return new Response(JSON.stringify({}), { status: 200 });
-  }, { preconnect: originalFetch.preconnect });
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      calls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        method: init?.method ?? "GET",
+        headers: new Headers(init?.headers),
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      return new Response(JSON.stringify({}), { status: 200 });
+    },
+    { preconnect: originalFetch.preconnect },
+  );
   try {
     const api = createApi(
       {

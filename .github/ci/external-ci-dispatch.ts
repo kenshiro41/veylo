@@ -1,5 +1,24 @@
-import { context, decodeRun, failureClass, latest, profiles, providers, publish, requireCondition, timeout, trace } from "./external-ci-api.ts";
-import type { Api, Candidate, Profile, Provider, ProviderRun, Status, Verification } from "./external-ci-api.ts";
+import {
+  context,
+  decodeRun,
+  failureClass,
+  latest,
+  profiles,
+  providers,
+  publish,
+  requireCondition,
+  timeout,
+  trace,
+} from "./external-ci-api.ts";
+import type {
+  Api,
+  Candidate,
+  Profile,
+  Provider,
+  ProviderRun,
+  Status,
+  Verification,
+} from "./external-ci-api.ts";
 import { current } from "./external-ci-native.ts";
 import { cancel, circleState, semaphoreState } from "./external-ci-provider.ts";
 import { decodeStatus, expired, unsafeDescription } from "./external-ci-record.ts";
@@ -158,4 +177,3 @@ async function reconcileProvider(
     description: record.kind === "awaiting" ? expired : status.description,
   });
 }
-

@@ -1,10 +1,27 @@
-import { context, encodeRun, failureClass, keys, latest, publish, requireCondition, timeout, trace } from "./external-ci-api.ts";
+import {
+  context,
+  encodeRun,
+  failureClass,
+  keys,
+  latest,
+  publish,
+  requireCondition,
+  timeout,
+  trace,
+} from "./external-ci-api.ts";
 import type { Api, Candidate, Profile, Provider, ProviderRun } from "./external-ci-api.ts";
-import { current, latestRun, profileActive, readCandidate, sameCandidate, sameRun } from "./external-ci-native.ts";
+import { inspectUnknownDispatch } from "./external-ci-diagnostics.ts";
+import {
+  current,
+  latestRun,
+  profileActive,
+  readCandidate,
+  sameCandidate,
+  sameRun,
+} from "./external-ci-native.ts";
 import type { Run } from "./external-ci-native.ts";
 import { prepareCircle, prepareSemaphore } from "./external-ci-provider.ts";
 import type { PreparedLaunch } from "./external-ci-provider.ts";
-import { inspectUnknownDispatch } from "./external-ci-diagnostics.ts";
 import { decodeStatus, expired, noChecks, unknownDispatch } from "./external-ci-record.ts";
 
 export async function plan(
@@ -43,7 +60,12 @@ export async function plan(
   }
 }
 
-async function rejectUnsafeRecord(api: Api, candidate: Candidate, name: string, description: string): Promise<never> {
+async function rejectUnsafeRecord(
+  api: Api,
+  candidate: Candidate,
+  name: string,
+  description: string,
+): Promise<never> {
   await current(api, candidate);
   await publish(api, candidate.merge, name, { state: "failure", description });
   throw new Error("Unsafe dispatch record");
@@ -213,7 +235,17 @@ export async function dispatch(
   await executeLaunch(api, project, candidate, { name, profile: native.profile, provider, launch });
 }
 
-async function executeLaunch(api: Api, project: string, candidate: Candidate, { name, profile, provider, launch }: { name: string; profile: Profile; provider: Provider; launch: PreparedLaunch }): Promise<void> {
+async function executeLaunch(
+  api: Api,
+  project: string,
+  candidate: Candidate,
+  {
+    name,
+    profile,
+    provider,
+    launch,
+  }: { name: string; profile: Profile; provider: Provider; launch: PreparedLaunch },
+): Promise<void> {
   const launchedAt = api.now();
   let run: ProviderRun;
   try {

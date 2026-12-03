@@ -1,8 +1,33 @@
-import { array, decodeRun, object, requireCondition, sha, string, timestamp, trace, uuid } from "./external-ci-api.ts";
-import type { Api, Candidate, JsonObject, ProviderRun, Status, Verification } from "./external-ci-api.ts";
-import { check, evidence, identity, missing, responseField, safeState, workflowNames } from "./external-ci-evidence.ts";
+import {
+  array,
+  decodeRun,
+  object,
+  requireCondition,
+  sha,
+  string,
+  timestamp,
+  trace,
+  uuid,
+} from "./external-ci-api.ts";
+import type {
+  Api,
+  Candidate,
+  JsonObject,
+  ProviderRun,
+  Status,
+  Verification,
+} from "./external-ci-api.ts";
 import { cancelCircleV3, circleObject, circleV3State } from "./external-ci-circle-v3.ts";
 import type { CircleRun } from "./external-ci-circle-v3.ts";
+import {
+  check,
+  evidence,
+  identity,
+  missing,
+  responseField,
+  safeState,
+  workflowNames,
+} from "./external-ci-evidence.ts";
 
 // Preparation may perform I/O, but the returned operation starts the provider
 // POST immediately when invoked. No preparation or await belongs before that POST.
@@ -133,10 +158,19 @@ export async function circleState(
   if (match === "failure") return "failure";
   const result = await circleLegacyWorkflows(api, run, expected);
   if (result !== "success") return result;
-  return check(run, "pipeline.identity", match === "success", { expected: "complete", observed: match }) ? "success" : "failure";
+  return check(run, "pipeline.identity", match === "success", {
+    expected: "complete",
+    observed: match,
+  })
+    ? "success"
+    : "failure";
 }
 
-async function circleLegacyIdentity(api: Api, run: CircleRun, expected: string): Promise<Verification> {
+async function circleLegacyIdentity(
+  api: Api,
+  run: CircleRun,
+  expected: string,
+): Promise<Verification> {
   // Only existing v2 records use legacy reads/cancellation; never launch via v2.
   const rawPipeline = await api.circle("pipeline/" + run.id);
   const pipeline = responseField("circleci", "reconcile", "pipeline", () => object(rawPipeline));
@@ -157,7 +191,8 @@ async function circleLegacyIdentity(api: Api, run: CircleRun, expected: string):
     return "failure";
   }
   const match = evidence([
-    identity(run,
+    identity(
+      run,
       "vcs.revision",
       missing(pipeline.vcs)
         ? undefined
@@ -170,8 +205,11 @@ async function circleLegacyIdentity(api: Api, run: CircleRun, expected: string):
   return match;
 }
 
-
-async function circleLegacyWorkflows(api: Api, run: CircleRun, expected: string): Promise<Verification> {
+async function circleLegacyWorkflows(
+  api: Api,
+  run: CircleRun,
+  expected: string,
+): Promise<Verification> {
   const response = circleObject(
     "workflows.response",
     await api.circle("pipeline/" + run.id + "/workflow"),
@@ -186,8 +224,12 @@ async function circleLegacyWorkflows(api: Api, run: CircleRun, expected: string)
     expectedCount: names.length,
     actualCount: workflows.length,
   });
-  const pageValid = check(run, "workflows.pagination", completePage(response), { expected: "complete" });
-  const namesValid = check(run, "workflows.names", circleWorkflowsMatch(workflows, names), { expected: names.join(",") });
+  const pageValid = check(run, "workflows.pagination", completePage(response), {
+    expected: "complete",
+  });
+  const namesValid = check(run, "workflows.names", circleWorkflowsMatch(workflows, names), {
+    expected: names.join(","),
+  });
   if (!pageValid || !namesValid) return "failure";
   let pending = false;
   for (const name of names) {
@@ -219,25 +261,41 @@ async function circleWorkflowState(
   const status = safeState(workflow?.status, [...active, ...circleTerminal]);
   trace("workflow-state", { run, name, status });
   if (!workflow || status === "missing" || active.has(status)) return "pending";
-  if (!check(run, "workflow.status", workflow.status === "success", { expected: "success", observed: status }))
+  if (
+    !check(run, "workflow.status", workflow.status === "success", {
+      expected: "success",
+      observed: status,
+    })
+  )
     return "failure";
   const id = responseField("circleci", "reconcile", "workflow.id", () => uuid(workflow.id));
   return circleLegacyJobState(api, run, id, name);
 }
 
-async function circleLegacyJobState(api: Api, run: CircleRun, id: string, name: string): Promise<Verification> {
+async function circleLegacyJobState(
+  api: Api,
+  run: CircleRun,
+  id: string,
+  name: string,
+): Promise<Verification> {
   const response = await api.circle("workflow/" + id + "/job");
   const jobs = responseField("circleci", "reconcile", "jobs.response", () => object(response));
   const items = responseField("circleci", "reconcile", "jobs.items", () =>
     array(jobs.items).map(object),
   );
   const pageValid = check(run, "jobs.pagination", completePage(jobs), { expected: "complete" });
-  const countValid = check(run, "jobs.count", items.length === 1, { expected: 1, observed: items.length });
+  const countValid = check(run, "jobs.count", items.length === 1, {
+    expected: 1,
+    observed: items.length,
+  });
   const expectedName = name === "external-browser" ? "browser-checks" : "storybook-checks";
   const job = items.at(0);
   const nameValid = check(run, "job.name", job?.name === expectedName, { expected: expectedName });
   const jobStatus = safeState(job?.status, [...active, ...circleTerminal]);
-  const statusValid = check(run, "job.status", job?.status === "success", { expected: "success", observed: jobStatus });
+  const statusValid = check(run, "job.status", job?.status === "success", {
+    expected: "success",
+    observed: jobStatus,
+  });
   return pageValid && countValid && nameValid && statusValid ? "success" : "failure";
 }
 
@@ -262,11 +320,7 @@ export async function semaphoreState(
   const match = evidence([
     identity(run, "workflow.wf_id", workflow.wf_id, run.workflow),
     identity(run, "pipeline.ppl_id", pipeline.ppl_id, run.pipeline),
-    identity(run,
-      "pipeline.working_directory",
-      pipeline.working_directory,
-      ".semaphore",
-    ),
+    identity(run, "pipeline.working_directory", pipeline.working_directory, ".semaphore"),
     identity(run, "workflow.commit_sha", workflow.commit_sha, expected),
     identity(run, "workflow.project_id", workflow.project_id, project),
     identity(run, "workflow.initial_ppl_id", workflow.initial_ppl_id, run.pipeline),
@@ -282,8 +336,14 @@ export async function semaphoreState(
     return "pending";
   }
   if (!done) return "pending";
-  const passed = check(run, "pipeline.result", result === "passed", { expected: "passed", observed: result });
-  const complete = check(run, "pipeline.identity", match === "success", { expected: "complete", observed: match });
+  const passed = check(run, "pipeline.result", result === "passed", {
+    expected: "passed",
+    observed: result,
+  });
+  const complete = check(run, "pipeline.identity", match === "success", {
+    expected: "complete",
+    observed: match,
+  });
   if (!passed || !complete) return "failure";
   if (weeklyDeadline !== undefined && !weeklyCompletionValid(api, pipeline, weeklyDeadline))
     return "failure";
@@ -311,15 +371,28 @@ async function semaphoreJobState(
   const blocks = responseField("semaphore", "reconcile", "blocks", () =>
     array(detail.blocks).map(object),
   );
-  const countValid = check(run, "blocks.count", blocks.length === 1, { expected: 1, observed: blocks.length });
-  const nameValid = check(run, "block.name", blocks[0]?.name === "Quality", { expected: "Quality" });
+  const countValid = check(run, "blocks.count", blocks.length === 1, {
+    expected: 1,
+    observed: blocks.length,
+  });
+  const nameValid = check(run, "block.name", blocks[0]?.name === "Quality", {
+    expected: "Quality",
+  });
   if (!countValid || !nameValid) return "failure";
   const jobs = responseField("semaphore", "reconcile", "block.jobs", () =>
     array(blocks[0].jobs).map(object),
   );
-  const jobCount = check(run, "jobs.count", jobs.length === 1, { expected: 1, observed: jobs.length });
-  const jobName = check(run, "job.name", jobs[0]?.name === "quality-checks", { expected: "quality-checks" });
+  const jobCount = check(run, "jobs.count", jobs.length === 1, {
+    expected: 1,
+    observed: jobs.length,
+  });
+  const jobName = check(run, "job.name", jobs[0]?.name === "quality-checks", {
+    expected: "quality-checks",
+  });
   const result = safeState(jobs[0]?.result, semaphoreResults);
-  const jobResult = check(run, "job.result", jobs[0]?.result === "PASSED", { expected: "PASSED", observed: result });
+  const jobResult = check(run, "job.result", jobs[0]?.result === "PASSED", {
+    expected: "PASSED",
+    observed: result,
+  });
   return jobCount && jobName && jobResult ? "success" : "failure";
 }
