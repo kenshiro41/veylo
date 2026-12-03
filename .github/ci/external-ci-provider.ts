@@ -49,17 +49,22 @@ export function prepareCircle(api: Api, candidate: Candidate, checks: string[]):
   const path = "v3/runs?filter[project_id]=" + project;
   const ref = "pull/" + candidate.number + "/merge";
   const parameters = {
-      external_checks: true,
-      expected_sha: candidate.merge,
-      base_sha: candidate.base,
-      head_sha: candidate.head,
-      checks: browserChecks.join(","),
-      run_browser: browser,
-      run_storybook: storybook,
-      browser_executor: checks.includes("visual") ? "vm-x64" : "vm-arm-gen2",
-      storybook_executor: "vm-arm-gen2",
+    external_checks: true,
+    expected_sha: candidate.merge,
+    base_sha: candidate.base,
+    head_sha: candidate.head,
+    checks: browserChecks.join(","),
+    run_browser: browser,
+    run_storybook: storybook,
+    browser_executor: checks.includes("visual") ? "vm-x64" : "vm-arm-gen2",
+    storybook_executor: "vm-arm-gen2",
   };
-  const body = { data: { attributes: { config: { branch: ref }, checkout: { branch: ref }, parameters }, references: { pipeline: { id: pipeline } } } };
+  const body = {
+    data: {
+      attributes: { config: { branch: ref }, checkout: { branch: ref }, parameters },
+      references: { pipeline: { id: pipeline } },
+    },
+  };
   return async () => {
     const response = await api.circle(path, body);
     const result = responseField("circleci", "launch", "data", () => object(object(response).data));
@@ -199,7 +204,9 @@ function circleResource(value: unknown) {
 }
 
 function referenceId(references: JsonObject, name: string): unknown {
-  return references[name] == null ? undefined : circleObject("references." + name, references[name]).id;
+  return references[name] == null
+    ? undefined
+    : circleObject("references." + name, references[name]).id;
 }
 
 function revision(references: JsonObject): unknown {
@@ -207,7 +214,9 @@ function revision(references: JsonObject): unknown {
   const event = circleObject("references.event", references.event);
   if (event.attributes == null) return undefined;
   const attributes = circleObject("event.attributes", event.attributes);
-  return attributes.vcs == null ? undefined : circleObject("event.attributes.vcs", attributes.vcs).revision;
+  return attributes.vcs == null
+    ? undefined
+    : circleObject("event.attributes.vcs", attributes.vcs).revision;
 }
 
 async function circlePages(api: Api, path: string) {
@@ -215,10 +224,22 @@ async function circlePages(api: Api, path: string) {
   const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
-    const response = circleObject("collection", await api.circle(path + (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor))));
-    items.push(...responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(circleResource));
+    const response = circleObject(
+      "collection",
+      await api.circle(
+        path + (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
+      ),
+    );
+    items.push(
+      ...responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
+        circleResource,
+      ),
+    );
     const page = circleObject("collection.page", response.page);
-    cursor = page.next === null ? null : responseField("circleci", "reconcile", "page.next", () => string(page.next));
+    cursor =
+      page.next === null
+        ? null
+        : responseField("circleci", "reconcile", "page.next", () => string(page.next));
     if (cursor !== null) {
       requireCondition(cursor.length > 0 && !cursors.has(cursor), "Invalid CircleCI pagination");
       cursors.add(cursor);
@@ -230,16 +251,26 @@ async function circlePages(api: Api, path: string) {
 const phases = ["queued", "held", "started", "ended"];
 const outcomes = ["succeeded", "failed", "canceled", "errored", "not_run", "unauthorized"];
 
-function v3State(run: CircleRun, field: string, attributes: JsonObject, outcomeField: string): Verification {
+function v3State(
+  run: CircleRun,
+  field: string,
+  attributes: JsonObject,
+  outcomeField: string,
+): Verification {
   const phase = safeState(attributes.phase, phases);
   const outcome = safeState(attributes[outcomeField], outcomes);
   trace("circle-v3-state", { run, field, phase, outcome });
-  if (phase === "ended") return check(run, field + "." + outcomeField, outcome === "succeeded", "succeeded", outcome) ? "success" : "failure";
+  if (phase === "ended")
+    return check(run, field + "." + outcomeField, outcome === "succeeded", "succeeded", outcome)
+      ? "success"
+      : "failure";
   return "pending";
 }
 
 async function circleV3State(api: Api, run: CircleRun, expected: string): Promise<Verification> {
-  const item = circleResource(circleObject("run.response", await api.circle("v3/runs/" + run.id)).data);
+  const item = circleResource(
+    circleObject("run.response", await api.circle("v3/runs/" + run.id)).data,
+  );
   const attributes = item.attributes;
   if (Array.isArray(attributes.errors) && attributes.errors.length > 0) {
     trace("pipeline-errors", { run, count: attributes.errors.length });
@@ -249,8 +280,20 @@ async function circleV3State(api: Api, run: CircleRun, expected: string): Promis
   if (result === "failure") return "failure";
   const match = evidence([
     identity("circleci", run, "run.id", item.id, run.id),
-    identity("circleci", run, "run.project", referenceId(item.references, "project"), uuid(api.circleProject)),
-    identity("circleci", run, "run.pipeline", referenceId(item.references, "pipeline"), uuid(api.circlePipeline)),
+    identity(
+      "circleci",
+      run,
+      "run.project",
+      referenceId(item.references, "project"),
+      uuid(api.circleProject),
+    ),
+    identity(
+      "circleci",
+      run,
+      "run.pipeline",
+      referenceId(item.references, "pipeline"),
+      uuid(api.circlePipeline),
+    ),
     identity("circleci", run, "run.event.vcs.revision", revision(item.references), expected),
   ]);
   if (match === "failure") return "failure";
@@ -259,25 +302,57 @@ async function circleV3State(api: Api, run: CircleRun, expected: string): Promis
     ...(run.mask.includes("b") ? ["external-browser"] : []),
     ...(run.mask.includes("s") ? ["external-storybook"] : []),
   ];
-  const actual = workflows.map((workflow) => responseField("circleci", "reconcile", "workflow.name", () => string(workflow.attributes.name)));
-  if (!check(run, "workflows.names", new Set(actual).size === actual.length && actual.every((name) => names.includes(name)), names.join(","))) return "failure";
+  const actual = workflows.map((workflow) =>
+    responseField("circleci", "reconcile", "workflow.name", () => string(workflow.attributes.name)),
+  );
+  if (
+    !check(
+      run,
+      "workflows.names",
+      new Set(actual).size === actual.length && actual.every((name) => names.includes(name)),
+      names.join(","),
+    )
+  )
+    return "failure";
   let pending = result === "pending" || match === "pending" || workflows.length !== names.length;
   for (const workflow of workflows) {
     const workflowMatch = evidence([
       identity("circleci", run, "workflow.run", referenceId(workflow.references, "run"), run.id),
-      identity("circleci", run, "workflow.project", referenceId(workflow.references, "project"), uuid(api.circleProject)),
+      identity(
+        "circleci",
+        run,
+        "workflow.project",
+        referenceId(workflow.references, "project"),
+        uuid(api.circleProject),
+      ),
     ]);
     const state = v3State(run, "workflow", workflow.attributes, "current_outcome");
     if (workflowMatch === "failure" || state === "failure") return "failure";
-    if (state === "pending" || workflowMatch === "pending") { pending = true; continue; }
+    if (state === "pending" || workflowMatch === "pending") {
+      pending = true;
+      continue;
+    }
     const jobs = await circlePages(api, "v3/jobs?filter[workflow_id]=" + workflow.id);
-    const name = workflow.attributes.name === "external-browser" ? "browser-checks" : "storybook-checks";
+    const name =
+      workflow.attributes.name === "external-browser" ? "browser-checks" : "storybook-checks";
     if (!check(run, "jobs.count", jobs.length === 1, 1, jobs.length)) return "failure";
     const job = jobs[0];
     if (!check(run, "job.name", job.attributes.name === name, name)) return "failure";
     const jobMatch = evidence([
-      identity("circleci", run, "job.workflow", referenceId(job.references, "workflow"), workflow.id),
-      identity("circleci", run, "job.project", referenceId(job.references, "project"), uuid(api.circleProject)),
+      identity(
+        "circleci",
+        run,
+        "job.workflow",
+        referenceId(job.references, "workflow"),
+        workflow.id,
+      ),
+      identity(
+        "circleci",
+        run,
+        "job.project",
+        referenceId(job.references, "project"),
+        uuid(api.circleProject),
+      ),
     ]);
     const jobState = v3State(run, "job", job.attributes, "outcome");
     if (jobMatch === "failure" || jobState === "failure") return "failure";
@@ -310,13 +385,18 @@ export async function inspectUnknownDispatch(
   try {
     if (provider === "circleci") {
       const runs = await circlePages(api, "v3/runs?filter[project_id]=" + uuid(api.circleProject));
-      const matches = runs.filter((item) =>
-        referenceId(item.references, "project") === api.circleProject &&
-        referenceId(item.references, "pipeline") === api.circlePipeline &&
-        revision(item.references) === candidate.merge &&
-        timestamp(item.attributes.created_at) >= since,
+      const matches = runs.filter(
+        (item) =>
+          referenceId(item.references, "project") === api.circleProject &&
+          referenceId(item.references, "pipeline") === api.circlePipeline &&
+          revision(item.references) === candidate.merge &&
+          timestamp(item.attributes.created_at) >= since,
       );
-      trace("unknown-dispatch-lookup", { provider, candidateSha: candidate.merge, ids: matches.map((item) => item.id) });
+      trace("unknown-dispatch-lookup", {
+        provider,
+        candidateSha: candidate.merge,
+        ids: matches.map((item) => item.id),
+      });
     } else {
       const response = array(
         await api.semaphore(
@@ -349,8 +429,13 @@ export async function cancel(api: Api, status: Status): Promise<void> {
   const run = decodeRun(status.description);
   if (run?.provider === "circleci" && run.version === 3) {
     for (const item of await circlePages(api, "v3/workflows?filter[run_id]=" + run.id)) {
-      requireCondition(referenceId(item.references, "run") === run.id && referenceId(item.references, "project") === uuid(api.circleProject), "Workflow identity mismatch");
-      if (item.attributes.phase !== "ended") await api.circle("v3/workflows/" + item.id + "/cancel", {});
+      requireCondition(
+        referenceId(item.references, "run") === run.id &&
+          referenceId(item.references, "project") === uuid(api.circleProject),
+        "Workflow identity mismatch",
+      );
+      if (item.attributes.phase !== "ended")
+        await api.circle("v3/workflows/" + item.id + "/cancel", {});
     }
   } else if (run?.provider === "circleci") {
     const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
@@ -400,8 +485,13 @@ export async function circleState(
     identity("circleci", run, "project_slug", pipeline.project_slug, "gh/" + api.repository),
   ]);
   if (match === "failure") return "failure";
-  const response = circleObject("workflows.response", await api.circle("pipeline/" + run.id + "/workflow"));
-  const workflows = responseField("circleci", "reconcile", "workflows.items", () => array(response.items).map(object));
+  const response = circleObject(
+    "workflows.response",
+    await api.circle("pipeline/" + run.id + "/workflow"),
+  );
+  const workflows = responseField("circleci", "reconcile", "workflows.items", () =>
+    array(response.items).map(object),
+  );
   const names = [
     ...(run.mask.includes("b") ? ["external-browser"] : []),
     ...(run.mask.includes("s") ? ["external-storybook"] : []),
@@ -438,7 +528,9 @@ export async function circleState(
 }
 
 function circleWorkflowsMatch(workflows: JsonObject[], names: string[]): boolean {
-  const actual = workflows.map((workflow) => responseField("circleci", "reconcile", "workflow.name", () => string(workflow.name)));
+  const actual = workflows.map((workflow) =>
+    responseField("circleci", "reconcile", "workflow.name", () => string(workflow.name)),
+  );
   return new Set(actual).size === actual.length && actual.every((name) => names.includes(name));
 }
 
@@ -490,7 +582,13 @@ export async function semaphoreState(
   const match = evidence([
     identity("semaphore", run, "workflow.wf_id", workflow.wf_id, run.workflow),
     identity("semaphore", run, "pipeline.ppl_id", pipeline.ppl_id, run.pipeline),
-    identity("semaphore", run, "pipeline.working_directory", pipeline.working_directory, ".semaphore"),
+    identity(
+      "semaphore",
+      run,
+      "pipeline.working_directory",
+      pipeline.working_directory,
+      ".semaphore",
+    ),
     identity("semaphore", run, "workflow.commit_sha", workflow.commit_sha, expected),
     identity("semaphore", run, "workflow.project_id", workflow.project_id, project),
     identity("semaphore", run, "workflow.initial_ppl_id", workflow.initial_ppl_id, run.pipeline),

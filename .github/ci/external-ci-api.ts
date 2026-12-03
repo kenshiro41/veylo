@@ -137,8 +137,16 @@ export function decodeRun(description: string): ProviderRun | undefined {
   if (parts.length !== 3) return undefined;
   const [kind, id, detail] = parts;
   try {
-    if ((kind === "circle" || kind === "circle3") && (detail === "b" || detail === "s" || detail === "bs"))
-      return { provider: "circleci", id: uuid(id), mask: detail, ...(kind === "circle3" ? { version: 3 as const } : {}) };
+    if (
+      (kind === "circle" || kind === "circle3") &&
+      (detail === "b" || detail === "s" || detail === "bs")
+    )
+      return {
+        provider: "circleci",
+        id: uuid(id),
+        mask: detail,
+        ...(kind === "circle3" ? { version: 3 as const } : {}),
+      };
     if (kind === "semaphore")
       return { provider: "semaphore", workflow: uuid(id), pipeline: uuid(detail) };
   } catch {
@@ -328,7 +336,10 @@ export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
       requireCondition(/^[a-z0-9][a-z0-9-]*$/.test(org), "Invalid Semaphore organization");
       return request(
         "https://" + org + ".semaphoreci.com/api/v1alpha/" + path,
-        { Authorization: "Token " + string(env.EXTERNAL_SEMAPHORE_TOKEN), "User-Agent": "SemaphoreCI v2.0 Client" },
+        {
+          Authorization: "Token " + string(env.EXTERNAL_SEMAPHORE_TOKEN),
+          "User-Agent": "SemaphoreCI v2.0 Client",
+        },
         body,
       );
     },

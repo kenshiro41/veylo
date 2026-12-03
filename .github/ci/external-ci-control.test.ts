@@ -311,10 +311,16 @@ function fixture() {
     circleProject: project,
     circlePipeline: circleDefinition,
     circle: async (path, body) => {
-      const resource = (id: string, attributes: JsonObject, references: JsonObject) => ({ id, attributes, references });
+      const resource = (id: string, attributes: JsonObject, references: JsonObject) => ({
+        id,
+        attributes,
+        references,
+      });
       const projectRef = { project: { id: project } };
-      const phase = (status: unknown) => status === "running" || status === "pending" ? "started" : "ended";
-      const result = (status: unknown) => status === "success" ? "succeeded" : status === "failure" ? "failed" : null;
+      const phase = (status: unknown) =>
+        status === "running" || status === "pending" ? "started" : "ended";
+      const result = (status: unknown) =>
+        status === "success" ? "succeeded" : status === "failure" ? "failed" : null;
       if (path.startsWith("v3/runs?") && body) {
         const attributes = object(object(body.data).attributes);
         assert.equal(object(object(object(body.data).references).pipeline).id, circleDefinition);
@@ -329,15 +335,43 @@ function fixture() {
       if (path.startsWith("v3/runs/")) {
         const id = path.split("/")[2];
         const status = circleOutcomes.get(id) ?? outcome;
-        return { data: resource(id, { phase: phase(status), current_outcome: result(status), errors: [] }, { ...projectRef, pipeline: { id: circleDefinition }, event: { attributes: { vcs: { revision: providerSha } } } }) };
+        return {
+          data: resource(
+            id,
+            { phase: phase(status), current_outcome: result(status), errors: [] },
+            {
+              ...projectRef,
+              pipeline: { id: circleDefinition },
+              event: { attributes: { vcs: { revision: providerSha } } },
+            },
+          ),
+        };
       }
       if (path.startsWith("v3/workflows?")) {
         const id = path.split("=")[1];
-        return { data: circleWorkflows(id).items.map((item) => resource(item.id, { name: item.name, phase: phase(item.status), current_outcome: result(item.status) }, { ...projectRef, run: { id } })), page: { next: null } };
+        return {
+          data: circleWorkflows(id).items.map((item) =>
+            resource(
+              item.id,
+              { name: item.name, phase: phase(item.status), current_outcome: result(item.status) },
+              { ...projectRef, run: { id } },
+            ),
+          ),
+          page: { next: null },
+        };
       }
       if (path.startsWith("v3/jobs?")) {
         const id = path.split("=")[1];
-        return { data: circleJob(id).items.map((item) => resource(circleId, { name: item.name, phase: phase(item.status), outcome: result(item.status) }, { ...projectRef, workflow: { id } })), page: { next: null } };
+        return {
+          data: circleJob(id).items.map((item) =>
+            resource(
+              circleId,
+              { name: item.name, phase: phase(item.status), outcome: result(item.status) },
+              { ...projectRef, workflow: { id } },
+            ),
+          ),
+          page: { next: null },
+        };
       }
       if (path.startsWith("project/") && body) {
         launches.push({ provider: "circleci", body });
@@ -743,7 +777,20 @@ await test("ambiguous launch performs a read-only lookup without adopting or res
     if (path.startsWith("v3/runs?") && body === undefined) {
       assert.equal(body, undefined);
       lookups++;
-      return { data: [{ id: circleId, attributes: { created_at: iso(epoch) }, references: { project: { id: project }, pipeline: { id: circleDefinition }, event: { attributes: { vcs: { revision: merge } } } } }], page: { next: null } };
+      return {
+        data: [
+          {
+            id: circleId,
+            attributes: { created_at: iso(epoch) },
+            references: {
+              project: { id: project },
+              pipeline: { id: circleDefinition },
+              event: { attributes: { vcs: { revision: merge } } },
+            },
+          },
+        ],
+        page: { next: null },
+      };
     }
     return original(path, body);
   };
