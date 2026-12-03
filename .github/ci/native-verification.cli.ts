@@ -1,7 +1,8 @@
 import { verificationErrors } from "./native-verification.ts";
 
+const input: unknown = JSON.parse(process.env.NEEDS ?? "{}");
 const errors = verificationErrors(
-  JSON.parse(process.env.NEEDS ?? "{}"),
+  input,
   process.env.PILOT === "true",
   process.env.CANCELLED === "true",
 );
