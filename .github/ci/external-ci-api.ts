@@ -12,8 +12,11 @@ export function trace(operation: string, fields: JsonObject): void {
 }
 
 export class ProviderHttpError extends Error {
-  constructor(public readonly status: number) {
+  readonly status: number;
+
+  constructor(status: number) {
     super("Provider HTTP " + status);
+    this.status = status;
   }
 }
 
