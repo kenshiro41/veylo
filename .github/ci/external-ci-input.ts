@@ -52,6 +52,7 @@ export function manualCandidate(payload: JsonObject, argument: string): void {
     if (
       (inputs.pr ?? "") !== "" ||
       typeof weekly !== "string" ||
+      weekly.length !== 40 ||
       !/^[0-9a-f]{40}$/.test(weekly) ||
       argument !== "weekly:" + weekly
     )

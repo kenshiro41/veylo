@@ -11,6 +11,7 @@ import { inputDiagnostic, manualCandidate, nativeCandidates, prNumber } from "./
 
 const script = fileURLToPath(new URL("./external-ci-control.ts", import.meta.url));
 const detector = fileURLToPath(new URL("./check-paths.sh", import.meta.url));
+const routing = fileURLToPath(new URL("./external-ci-input.ts", import.meta.url));
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -132,13 +133,19 @@ await test("CLI completed event uses real merge parents and paginated GitHub evi
       EXTERNAL_SEMAPHORE_TOKEN: "",
       EXTERNAL_SEMAPHORE_PROJECT: "",
     };
-    const run = () =>
-      spawnSync(process.execPath, ["--experimental-strip-types", script, "1"], {
+    const run = (argument = "1", event = "workflow_run") =>
+      spawnSync(process.execPath, ["--experimental-strip-types", script, argument], {
         cwd: checkout,
-        env,
+        env: { ...env, GITHUB_EVENT_NAME: event },
         encoding: "utf8",
         timeout: 30000,
       });
+    const routed = spawnSync(process.execPath, ["--experimental-strip-types", routing, eventFile], {
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    assert.equal(routed.status, 0, routed.stderr);
+    assert.equal(routed.stdout.trim(), '["1"]');
     const first = run();
     assert.equal(first.status, 0, first.stderr);
     const stored = readState(stateFile);
@@ -156,6 +163,16 @@ await test("CLI completed event uses real merge parents and paginated GitHub evi
     assert.equal(git(checkout, "rev-parse", "HEAD"), candidate.base);
     const second = run();
     assert.equal(second.status, 0, second.stderr);
+    assert.equal(readState(stateFile).sequence, stored.sequence);
+
+    writeFileSync(eventFile, JSON.stringify({ inputs: { pr: "1", verify_only: "true" } }));
+    const manual = run("1", "workflow_dispatch");
+    assert.equal(manual.status, 0, manual.stderr);
+    assert.equal(readState(stateFile).sequence, stored.sequence);
+    writeFileSync(eventFile, JSON.stringify({ inputs: { pr: "1.0" } }));
+    const invalid = run("1.0", "workflow_dispatch");
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Invalid PR number/);
     assert.equal(readState(stateFile).sequence, stored.sequence);
 
     // The latest native evidence points to a different merge SHA while the
