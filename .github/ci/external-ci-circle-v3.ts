@@ -132,7 +132,12 @@ async function circleRunEvidence(
     identity(run, "run.id", item.id, run.id),
     identity(run, "run.project", referenceId(references, "project"), uuid(api.circleProject)),
     identity(run, "run.pipeline", referenceId(references, "pipeline"), uuid(api.circlePipeline)),
-    identity(run, "run.event.vcs.revision", revision(references, api.repository, expected), expected),
+    identity(
+      run,
+      "run.event.vcs.revision",
+      revision(references, api.repository, expected),
+      expected,
+    ),
   ]);
   if (result === "success" && match !== "success") return "failure";
   return evidence([result, match]);
