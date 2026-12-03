@@ -31,20 +31,17 @@ export function referenceId(references: JsonObject, name: string): unknown {
     : circleObject("references." + name, references[name]).id;
 }
 
-// CircleCI v3 can return an abbreviated revision and a full GitHub commit URL.
-// Resolve only repository-bound full SHA evidence; never accept a prefix alone.
-export function revision(references: JsonObject, repository: string, expected: string): unknown {
+function eventVcs(references: JsonObject): JsonObject | undefined {
   if (missing(references.event)) return undefined;
   const event = circleObject("references.event", references.event);
   if (missing(event.attributes)) return undefined;
   const attributes = circleObject("event.attributes", event.attributes);
-  if (missing(attributes.vcs)) return undefined;
-  const vcs = circleObject("event.attributes.vcs", attributes.vcs);
-  const abbreviated = vcs.revision;
-  if (missing(abbreviated) || abbreviated === "") return undefined;
-  if (typeof abbreviated !== "string" || !/^[0-9a-f]{1,40}$/.test(abbreviated)) return false;
-  if (!expected.startsWith(abbreviated)) return false;
+  return missing(attributes.vcs)
+    ? undefined
+    : circleObject("event.attributes.vcs", attributes.vcs);
+}
 
+function fullRevision(vcs: JsonObject, repository: string, abbreviated: string): unknown {
   const url = missing(vcs.commit)
     ? undefined
     : circleObject("event.attributes.vcs.commit", vcs.commit).url;
@@ -54,6 +51,18 @@ export function revision(references: JsonObject, repository: string, expected: s
   if (typeof url !== "string" || !url.startsWith(prefix)) return false;
   const full = url.slice(prefix.length);
   return /^[0-9a-f]{40}$/.test(full) && full.startsWith(abbreviated) ? full : false;
+}
+
+// CircleCI v3 can return an abbreviated revision and a full GitHub commit URL.
+// Resolve only repository-bound full SHA evidence; never accept a prefix alone.
+export function revision(references: JsonObject, repository: string, expected: string): unknown {
+  const vcs = eventVcs(references);
+  if (vcs === undefined) return undefined;
+  const abbreviated = vcs.revision;
+  if (missing(abbreviated) || abbreviated === "") return undefined;
+  if (typeof abbreviated !== "string" || !/^[0-9a-f]{1,40}$/.test(abbreviated)) return false;
+  if (!expected.startsWith(abbreviated)) return false;
+  return fullRevision(vcs, repository, abbreviated);
 }
 
 async function circlePages(api: Api, path: string) {
