@@ -1305,6 +1305,7 @@ await test("CircleCI v3 reconciles observed page-less workflow outcomes with com
   await f.run();
   const recorded = f.status(externalCircle);
   assert.ok(recorded);
+  assert.ok(typeof recorded.description === "string");
   const run = decodeRun(recorded.description);
   assert.ok(run?.provider === "circleci");
   const original = f.api.circle;
