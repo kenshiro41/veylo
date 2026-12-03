@@ -215,9 +215,7 @@ jobs:
           esac
           echo "e2e_workers=$WORKERS" >> "$GITHUB_OUTPUT"
           if [[ "$RELEASE" == true ]]; then
-            for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
-              echo "$key=true"
-            done >> "$GITHUB_OUTPUT"
+            bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" all >> "$GITHUB_OUTPUT"
           else
             bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
@@ -253,26 +251,14 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.prepare.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
       - run: bun run typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
-
-  ci-tools:
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.workflows == 'true' || needs.prepare.outputs.dependencies == 'true' || needs.prepare.outputs.runtime == 'true' || needs.prepare.outputs.deploy == 'true' || needs.prepare.outputs.performance == 'true' || needs.prepare.outputs.browser == 'true') }}
-    needs: [auto-format, prepare]
-    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',ci-tools,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-bun
-        id: install
       - name: Verify CI path selection
-        if: needs.prepare.outputs.workflows == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.workflows == 'true' }}
         run: |
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
           node --experimental-strip-types --test .github/ci/native-verification.test.ts .github/ci/native-release-evidence.test.ts
       - name: Verify Playwright suite discovery
-        if: needs.prepare.outputs.browser == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.browser == 'true' }}
         run: |
           bun run test:e2e --list
           bun run test:ui:a11y --list
@@ -280,20 +266,26 @@ jobs:
           bun run test:preview --project=visual --list
           bun run test:preview --project=production --list
       - name: Validate GitHub Actions workflows
-        if: ${{ !cancelled() && needs.prepare.outputs.workflows == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.workflows == 'true' }}
         shell: bash
         run: bash .github/ci/actionlint.sh
       - name: Audit dependencies
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.dependencies == 'true' }}
         run: bun audit
       - run: bun run test:mutation:runner
-        if: needs.prepare.outputs.runtime == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.runtime == 'true' }}
       - run: bun run test:deploy
-        if: needs.prepare.outputs.deploy == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.deploy == 'true' }}
       - run: bun run test:security-audit
-        if: needs.prepare.outputs.runtime == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.runtime == 'true' }}
       - run: bun run test:performance:report
-        if: needs.prepare.outputs.performance == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.performance == 'true' }}
+      - run: bun run check:unused
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.code_analysis == 'true' }}
+      - run: bun run check:duplicates
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.code_analysis == 'true' }}
+      - run: bun run check:duplicates:tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.code_analysis == 'true' }}
 
   cloudflare:
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true') }}
@@ -445,26 +437,11 @@ jobs:
       - uses: ./.github/actions/setup-chromium
       - run: bun run perf
 
-  code-analysis:
-    needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.code_analysis == 'true') }}
-    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',code-analysis,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-bun
-      - run: bun run check:unused
-      - run: bun run check:duplicates
-      - run: bun run check:duplicates:tests
-
-  unit-tests:
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && 'ignored-unit-tests' || 'unit-tests' }}
+  native-required:
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && 'ignored-native-required' || 'native-required' }}
     needs:
       - prepare
       - static
-      - ci-tools
       - cloudflare
       - vitest
       - e2e
@@ -473,7 +450,6 @@ jobs:
       - storybook
       - mutation
       - performance
-      - code-analysis
     if: ${{ always() && !(github.event.action == 'labeled' && github.event.label.name != 'release-candidate') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -481,11 +457,14 @@ jobs:
       - name: Reject cancellation
         if: ${{ cancelled() }}
         run: exit 1
-      - name: Require a fresh complete attempt
+      - name: Require public repository and fresh complete attempt
         if: ${{ !cancelled() }}
         env:
+          PUBLIC: ${{ !github.event.repository.private }}
           PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-        run: test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+        run: |
+          test "$PUBLIC" = true
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !cancelled() && success() }}
         with:
@@ -495,57 +474,12 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: node --experimental-strip-types .github/ci/native-verification.cli.ts
+      - name: Require full release verification
+        if: ${{ !cancelled() && success() && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node --experimental-strip-types .github/ci/native-verification.cli.ts --release
       - name: Reject late cancellation
         if: ${{ cancelled() }}
         run: exit 1
 
-  native-required:
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && 'ignored-native-required' || 'native-required' }}
-    needs: [prepare, unit-tests]
-    if: ${{ always() && !(github.event.action == 'labeled' && github.event.label.name != 'release-candidate') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Reject cancellation
-        if: ${{ cancelled() }}
-        run: exit 1
-      - name: Require public repository and successful verification
-        if: ${{ !cancelled() }}
-        env:
-          PUBLIC: ${{ !github.event.repository.private }}
-          RESULT: ${{ needs.unit-tests.result }}
-          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-        run: |
-          test "$PUBLIC" = true
-          test "$RESULT" = success
-          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
-      - name: Reject late cancellation
-        if: ${{ cancelled() }}
-        run: exit 1
-
-  release-evidence:
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && 'ignored-release-evidence' || 'release-evidence' }}
-    needs: [prepare, native-required]
-    if: ${{ always() && !(github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Reject cancellation
-        if: ${{ cancelled() }}
-        run: exit 1
-      - name: Require successful full release verification in this attempt
-        if: ${{ !cancelled() }}
-        env:
-          RESULT: ${{ needs.native-required.result }}
-          OUTPUTS: ${{ toJSON(needs.prepare.outputs) }}
-        run: |
-          test "$RESULT" = success
-          jq -e --arg attempt "$GITHUB_RUN_ATTEMPT" '
-            .attempt == $attempt and .release == "true" and
-            ([.static, .workflows, .dependencies, .runtime, .deploy, .performance,
-              .browser, .coverage, .e2e, .a11y, .visual, .pwa, .preview,
-              .storybook, .mutation, .perf, .code_analysis] | all(. == "true"))
-          ' <<< "$OUTPUTS"
-      - name: Reject late cancellation
-        if: ${{ cancelled() }}
-        run: exit 1

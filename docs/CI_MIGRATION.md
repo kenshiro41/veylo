@@ -52,3 +52,5 @@ release-evidence は release ラベル付きの全選択検証かつ native-requ
 既定は Ubuntu 24.04 x64。NATIVE_CI_ARM_JOBS に比較対象の job 名を空白なしのカンマ区切りで指定すると、その job だけ ARM64 へ切り替わる。Visual を含む preview と performance は x64 固定。NATIVE_CI_E2E_WORKERS は 2 または 4（既定 2）を指定できる。shard 数と workers の組合せは同一条件で比較し、最速値の採用は実測後に判断する。mutation 対象・閾値、Playwright の browser/OS/font 条件は維持する。
 
 Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の既定は 2（比較開始値であり最速を実証した値ではない）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest は元の headless shell に戻し、他のブラウザ検証は従来の Chromium を使用する。
+
+最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を公開判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。

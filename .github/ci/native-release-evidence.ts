@@ -113,10 +113,18 @@ export function sameRun(left: Run, right: Run): boolean {
 
 export function requireReleaseJobs(pages: unknown): void {
   const jobs = array(pages).flatMap((page) => array(record(page).jobs).map(record));
-  for (const name of ["prepare", "unit-tests", "native-required", "release-evidence"]) {
+  for (const name of ["prepare", "native-required"]) {
     const selected = jobs.filter((job) => job.name === name);
     if (selected.length !== 1 || selected[0].conclusion !== "success") {
       throw new Error("Missing successful release job: " + name);
+    }
+    if (name === "native-required") {
+      const proof = array(selected[0].steps)
+        .map(record)
+        .filter((step) => step.name === "Require full release verification");
+      if (proof.length !== 1 || proof[0].conclusion !== "success") {
+        throw new Error("Missing explicit release verification step");
+      }
     }
   }
 }

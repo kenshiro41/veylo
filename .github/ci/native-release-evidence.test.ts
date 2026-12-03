@@ -32,10 +32,14 @@ const run = {
   conclusion: "success",
   pull_requests: [{ number: 1, head: { sha: head }, base: { sha: base } }],
 };
-const jobs = ["prepare", "unit-tests", "native-required", "release-evidence"].map((name) => ({
-  name,
-  conclusion: "success",
-}));
+const jobs = [
+  { name: "prepare", conclusion: "success", steps: [] },
+  {
+    name: "native-required",
+    conclusion: "success",
+    steps: [{ name: "Require full release verification", conclusion: "success" }],
+  },
+];
 
 await test("requires live release label and same candidate", () => {
   assert.throws(() => readCandidate({ ...pull, labels: [] }, 1, repository));
@@ -64,7 +68,9 @@ await test("checks newest full candidate run, ignoring unrelated label events", 
 await test("requires explicit release success in the selected attempt", () => {
   requireReleaseJobs([{ jobs }]);
   const normal = jobs.map((job) =>
-    job.name === "release-evidence" ? { ...job, conclusion: "skipped" } : job,
+    job.name === "native-required"
+      ? { ...job, steps: [{ name: "Require full release verification", conclusion: "skipped" }] }
+      : job,
   );
   assert.throws(() => requireReleaseJobs([{ jobs: normal }]));
   assert.throws(() => requireReleaseJobs([{ jobs: jobs.slice(1) }]));

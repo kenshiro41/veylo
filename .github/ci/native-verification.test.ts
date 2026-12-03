@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { selectionFlags, verificationErrors } from "./native-verification.ts";
+import { releaseSelectionErrors, selectionFlags, verificationErrors } from "./native-verification.ts";
 
 function job(selected: boolean) {
   return { result: selected ? "success" : "skipped" };
@@ -11,7 +11,6 @@ function candidate(runtime = false) {
   return {
     prepare: { result: "success", outputs },
     static: job(true),
-    "ci-tools": job(runtime),
     cloudflare: job(runtime),
     vitest: job(runtime),
     e2e: job(runtime),
@@ -20,7 +19,6 @@ function candidate(runtime = false) {
     storybook: job(runtime),
     mutation: job(runtime),
     performance: job(runtime),
-    "code-analysis": job(runtime),
   };
 }
 
@@ -48,4 +46,17 @@ await test("rejects invalid selection, unexpected execution, and cancellation", 
   assert.notEqual(verificationErrors(null, false).length, 0);
   assert.notEqual(verificationErrors([], false).length, 0);
   assert.notEqual(verificationErrors({ prepare: { outputs: [] } }, false).length, 0);
+});
+
+await test("release selection requires every flag and explicit profile", () => {
+  const full = candidate(true);
+  const outputs = { ...full.prepare.outputs, release: "true" };
+  const needs = { ...full, prepare: { result: "success", outputs } };
+  assert.deepEqual(releaseSelectionErrors(needs), []);
+  assert.notEqual(releaseSelectionErrors(full).length, 0);
+  for (const flag of selectionFlags) {
+    const incomplete = { ...outputs, [flag]: "false" };
+    const changed = { ...needs, prepare: { result: "success", outputs: incomplete } };
+    assert.notEqual(releaseSelectionErrors(changed).length, 0);
+  }
 });

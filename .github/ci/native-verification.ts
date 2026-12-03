@@ -40,7 +40,6 @@ export function verificationErrors(input: unknown, cancelled: boolean): string[]
   const expected = {
     prepare: true,
     static: true,
-    "ci-tools": selected(...baseFlags.filter((key) => key !== "static")),
     cloudflare: selected("runtime"),
     vitest: selected("runtime") || selected("coverage"),
     e2e: selected("e2e"),
@@ -49,7 +48,6 @@ export function verificationErrors(input: unknown, cancelled: boolean): string[]
     storybook: selected("storybook"),
     mutation: selected("mutation"),
     performance: selected("perf"),
-    "code-analysis": selected("code_analysis"),
   };
   const errors: string[] = [];
   for (const [name, required] of Object.entries(expected)) {
@@ -59,4 +57,11 @@ export function verificationErrors(input: unknown, cancelled: boolean): string[]
     }
   }
   return errors;
+}
+
+export function releaseSelectionErrors(input: unknown): string[] {
+  const outputs = record(record(record(input).prepare).outputs);
+  if (outputs.release !== "true") return ["Release profile missing"];
+  const missing = selectionFlags.filter((flag) => outputs[flag] !== "true");
+  return missing.length ? [`Missing release selection: ${missing.join(", ")}`] : [];
 }

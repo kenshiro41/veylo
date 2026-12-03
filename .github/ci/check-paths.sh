@@ -13,6 +13,7 @@ all_checks() {
 
 [[ "${GITHUB_RUN_ATTEMPT:-1}" == 1 ]] || all_checks
 case "${3:-merge}" in
+  all) all_checks ;;
   head)
     # The formatter edits the actual head, not the synthetic merge commit.
     [[ "$(git rev-parse HEAD)" == "$head" ]] || all_checks
