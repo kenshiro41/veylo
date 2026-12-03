@@ -1136,15 +1136,51 @@ await test("provider HTTP clients send versioned paths and required authenticati
 
 await test("CircleCI v3 requires a full repository-bound SHA for abbreviated revisions", async () => {
   const cases = [
-    { revision: merge.slice(0, 12), url: "https://github.com/example/project/commit/" + merge, expected: "success" },
-    { revision: merge, url: undefined, expected: "success" },
-    { revision: merge.slice(0, 12), url: undefined, expected: "failure" },
-    { revision: merge.slice(0, 12), url: "https://github.com/example/project/commit/" + merge.slice(0, 12), expected: "failure" },
-    { revision: merge.slice(0, 12), url: "https://github.com/example/project/commit/" + merge.slice(0, 12) + head.slice(12), expected: "failure" },
-    { revision: head.slice(0, 12), url: "https://github.com/example/project/commit/" + merge, expected: "failure" },
-    { revision: merge.slice(0, 12), url: "https://github.com/other/project/commit/" + merge, expected: "failure" },
-    { revision: merge, url: "https://github.com/example/project/commit/" + head, expected: "failure" },
-    { revision: merge.slice(0, 12), url: "https://github.com/example/project/commit/" + merge + "?x=1", expected: "failure" },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge,
+      expected: "success",
+    },
+    {
+      revision: merge,
+      url: undefined,
+      expected: "success",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: undefined,
+      expected: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge.slice(0, 12),
+      expected: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge.slice(0, 12) + head.slice(12),
+      expected: "failure",
+    },
+    {
+      revision: head.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge,
+      expected: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/other/project/commit/" + merge,
+      expected: "failure",
+    },
+    {
+      revision: merge,
+      url: "https://github.com/example/project/commit/" + head,
+      expected: "failure",
+    },
+    {
+      revision: merge.slice(0, 12),
+      url: "https://github.com/example/project/commit/" + merge + "?x=1",
+      expected: "failure",
+    },
   ] as const;
   for (const { revision, url, expected } of cases) {
     const f = fixture();

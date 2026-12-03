@@ -42,8 +42,7 @@ export function revision(references: JsonObject, repository: string): unknown {
   const vcs = circleObject("event.attributes.vcs", attributes.vcs);
   const abbreviated = vcs.revision;
   if (missing(abbreviated) || abbreviated === "") return undefined;
-  if (typeof abbreviated !== "string" || !/^[0-9a-f]{1,40}$/.test(abbreviated))
-    return false;
+  if (typeof abbreviated !== "string" || !/^[0-9a-f]{1,40}$/.test(abbreviated)) return false;
 
   const url = missing(vcs.commit)
     ? undefined
