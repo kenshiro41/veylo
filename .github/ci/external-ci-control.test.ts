@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import {
   context,
+  createApi,
   decodeRun,
   failureClass,
   object,
@@ -865,6 +866,94 @@ await test("HTTP boundary distinguishes rejection, malformed JSON, transport and
     );
   }
   await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "transport");
+});
+
+await test("provider HTTP clients send versioned paths and required authentication headers", async () => {
+  const calls: { url: string; method: string; headers: Headers; body: unknown }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    calls.push({
+      url: String(input), method: init?.method ?? "GET",
+      headers: new Headers(init?.headers),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  try {
+    const api = createApi({
+      GITHUB_REPOSITORY: "example/project", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
+      EXTERNAL_CIRCLE_TOKEN: "circle-test", EXTERNAL_CIRCLE_PROJECT: project,
+      EXTERNAL_CIRCLE_PIPELINE: circleDefinition, EXTERNAL_SEMAPHORE_TOKEN: "sem-test",
+      EXTERNAL_SEMAPHORE_ORG: "example",
+    }, process.cwd());
+    await api.circle("v3/runs?filter[project_id]=" + project, { data: {} });
+    await api.semaphore("plumber-workflows", { project_id: project });
+    await api.semaphore("pipelines/" + pipelineId);
+    assert.equal(calls[0].url, "https://circleci.com/api/v3/runs?filter[project_id]=" + project);
+    assert.equal(calls[0].headers.get("authorization"), "Bearer circle-test");
+    assert.equal(calls[0].method, "POST");
+    assert.deepEqual(calls[0].body, { data: {} });
+    assert.equal(calls[1].url, "https://example.semaphoreci.com/api/v1alpha/plumber-workflows");
+    assert.equal(calls[1].method, "POST");
+    assert.deepEqual(calls[1].body, { project_id: project });
+    assert.equal(calls[2].url, "https://example.semaphoreci.com/api/v1alpha/pipelines/" + pipelineId);
+    assert.equal(calls[2].method, "GET");
+    assert.equal(calls[2].body, undefined);
+    for (const call of calls.slice(1)) {
+      assert.equal(call.headers.get("authorization"), "Token sem-test");
+      assert.equal(call.headers.get("user-agent"), "SemaphoreCI v2.0 Client");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+await test("CircleCI v3 requires complete workflow pagination and linked terminal job evidence", async () => {
+  const f = fixture();
+  const run = decodeRun("circle3:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  let pages = 0;
+  f.api.circle = async (path, body) => {
+    if (path === "v3/workflows?filter[run_id]=" + circleId) {
+      pages++;
+      return { data: [], page: { next: "opaque&cursor" } };
+    }
+    if (path.endsWith("&page[cursor]=opaque%26cursor")) {
+      pages++;
+      return original("v3/workflows?filter[run_id]=" + circleId, body);
+    }
+    return original(path, body);
+  };
+  assert.equal(await circleState(f.api, run, merge), "success");
+  assert.equal(pages, 2);
+  f.setProviderSha(head);
+  assert.equal(await circleState(f.api, run, merge), "failure");
+});
+
+await test("Semaphore requires its workflow ID, pipeline ID and YAML directory", async () => {
+  for (const [field, wrong] of [["wf_id", circleId], ["ppl_id", circleId], ["working_directory", "other"]] as const) {
+    const f = fixture();
+    const run = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
+    assert.ok(run?.provider === "semaphore");
+    const original = f.api.semaphore;
+    let value: unknown = undefined;
+    f.api.semaphore = async (path, body) => {
+      const response = await original(path, body);
+      if (field === "wf_id" && path === "plumber-workflows/" + workflowId)
+        return { workflow: { ...object(object(response).workflow), [field]: value } };
+      if (field !== "wf_id" && path === "pipelines/" + pipelineId)
+        return { pipeline: { ...object(object(response).pipeline), [field]: value } };
+      return response;
+    };
+    f.setOutcome("pending");
+    assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "pending");
+    f.setOutcome("success");
+    assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+    value = wrong;
+    f.setOutcome("pending");
+    assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+  }
 });
 
 await test("Semaphore missing identity remains pending only until completion; conflicting SHA fails", async () => {

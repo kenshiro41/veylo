@@ -278,6 +278,8 @@ async function circleV3State(api: Api, run: CircleRun, expected: string): Promis
   }
   const result = v3State(run, "run", attributes, "current_outcome");
   if (result === "failure") return "failure";
+  if (attributes.errors != null)
+    responseField("circleci", "reconcile", "run.errors", () => array(attributes.errors));
   const match = evidence([
     identity("circleci", run, "run.id", item.id, run.id),
     identity(
@@ -458,7 +460,10 @@ export async function circleState(
   // Only existing v2 records use legacy reads/cancellation; never launch via v2.
   const rawPipeline = await api.circle("pipeline/" + run.id);
   const pipeline = responseField("circleci", "reconcile", "pipeline", () => object(rawPipeline));
-  if (pipeline.state === "errored") return "failure";
+  if (pipeline.state === "errored") {
+    trace("pipeline-errors", { run, errored: true });
+    return "failure";
+  }
   const errors = responseField("circleci", "reconcile", "pipeline.errors", () =>
     array(pipeline.errors),
   );
