@@ -100,7 +100,7 @@ Wrangler 設定は開発用と本番用で分離しています。
 
 1. Cloudflare で R2 を有効化し、同一アカウントに `ken41.com` のアクティブな Zone を用意します（ローカル開発には認証情報不要）。
 2. `.env.example` を `.env` へコピーし、`CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を設定します。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートへ **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read / Turnstile の編集権限**、および `ken41.com` Zone の **Zone: Read / Workers Routes: Edit** を追加します。
-3. 依存関係導入後、初回も更新時も次を実行します。
+3. `release-candidate` ラベル付き PR の全 CI が成功した後、最新 main にマージし、依存関係導入後に次を実行します。
 
 ```sh
 bun install --frozen-lockfile
@@ -112,6 +112,8 @@ bun run deploy
 - **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`routes` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/wrangler.deploy.jsonc` へ出力し（元の dev / prod ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
   - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check`。
   - 公開時は Cloudflare Vite plugin が生成するアセット付き設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。DB 移行のみの再実行は `bun run db:migrate:remote` を使用します。
+
+`bun run deploy` は GitHub の最新 main・マージ済み release PR の live label・最新 CI attempt の実成功・検証した merge tree と公開 tree の一致を、リモート変更前と DB 移行前に確認します。GitHub API の取得失敗も公開拒否となります。必要に応じて読み取り専用の `VEYLO_RELEASE_GITHUB_TOKEN` を build secret として設定してください。
 
 ### Cloudflare Workers Builds による CI/CD
 

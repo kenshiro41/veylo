@@ -9,7 +9,10 @@
     "worker-types.d.ts",
     "scripts/bun-compat.ts",
     "scripts/deploy.ts",
-    "scripts/deploy-config.ts"
+    "scripts/deploy-config.ts",
+    "scripts/release-gate.ts",
+    ".github/ci/native-release-evidence.ts",
+    ".github/ci/record.ts"
   ],
   "path_excludes": [
     "*.test.ts",

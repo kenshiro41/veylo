@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as v from "valibot";
 import { deploymentConfigSchema } from "./deploy-config";
+import { verifyProductionRelease } from "./release-gate";
 const widgetSchema = v.object({
   name: v.string(),
   sitekey: v.string(),
@@ -116,7 +117,7 @@ async function provisionDatabase(api: CloudflareApi, binding: Config["d1_databas
   if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
   return db.uuid;
 }
-export async function deploy(root: string) {
+export async function deploy(root: string, verifyRelease?: () => Promise<void>) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !token)
@@ -161,6 +162,7 @@ export async function deploy(root: string) {
       mode: 0o600,
     });
     await run("build");
+    await verifyRelease?.();
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
     await run("cf", "deploy", "--secrets-file", secretPath);
   } finally {
@@ -170,7 +172,10 @@ export async function deploy(root: string) {
 }
 if (import.meta.main) {
   try {
-    await deploy(resolve(import.meta.dir, ".."));
+    const root = resolve(import.meta.dir, "..");
+    const verify = () => verifyProductionRelease(root);
+    await verify();
+    await deploy(root, verify);
   } catch (error) {
     const message =
       error instanceof v.ValiError

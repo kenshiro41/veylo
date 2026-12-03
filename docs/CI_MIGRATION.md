@@ -54,3 +54,5 @@ release-evidence は release ラベル付きの全選択検証かつ native-requ
 Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の既定は 2（比較開始値であり最速を実証した値ではない）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest は元の headless shell に戻し、他のブラウザ検証は従来の Chromium を使用する。
 
 最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を公開判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。
+
+本番 `bun run deploy` は Workers Builds の commit/branch と実 checkout を照合し、現在の main に対応するマージ済み release PR のラベル、最新成功 attempt、実行した merge tree と公開 tree の同一性を検査する。未証明の変更、API エラー、旧 main、ラベル除去は公開を停止する。既存 build command の `bun run ci` を削減する場合は GitHub 強制保護とデプロイゲートの実証後にのみ管理者が変更する。初回切替・実際の Workers Builds での動作確認は必須とする。

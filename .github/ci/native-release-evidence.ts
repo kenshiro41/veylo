@@ -128,3 +128,70 @@ export function requireReleaseJobs(pages: unknown): void {
     }
   }
 }
+
+export function mergedReleaseHead(input: unknown, deployed: string, repository: string) {
+  const pull = record(input);
+  const base = record(pull.base);
+  const head = record(pull.head);
+  if (
+    pull.state !== "closed" ||
+    pull.merged !== true ||
+    pull.merge_commit_sha !== deployed ||
+    base.ref !== "main" ||
+    record(base.repo).full_name !== repository ||
+    record(head.repo).full_name !== repository ||
+    !array(pull.labels).some((label) => record(label).name === "release-candidate")
+  ) {
+    throw new Error("Merged PR is not an eligible release");
+  }
+  return { number: positiveInteger(pull.number), head: sha(head.sha) };
+}
+
+export function mergedRunCandidate(
+  pages: unknown,
+  release: { number: number; head: string },
+): Candidate {
+  const matches = array(pages)
+    .flatMap((page) => array(record(page).workflow_runs).map(record))
+    .filter((run) => {
+      if (run.event !== "pull_request" || run.head_sha !== release.head) return false;
+      if (typeof run.display_title === "string" && run.display_title.startsWith("Ignored label event [")) {
+        return false;
+      }
+      const pulls = array(run.pull_requests);
+      return pulls.length === 1 && record(pulls[0]).number === release.number;
+    })
+    .toSorted((a, b) => positiveInteger(b.run_number) - positiveInteger(a.run_number));
+  const latest = matches.at(0);
+  if (!latest) throw new Error("Missing release workflow");
+  const title = readRun(latest).title;
+  const merge = typeof title === "string" ? /^PR tests \\[([0-9a-f]{40})\\]$/.exec(title)?.[1] : null;
+  const pull = record(array(latest.pull_requests)[0]);
+  if (record(pull.head).sha !== release.head) throw new Error("Release head mismatch");
+  return {
+    ...release,
+    merge: sha(merge),
+    base: sha(record(pull.base).sha),
+  };
+}
+
+export function requireSameReleaseTree(
+  candidate: Candidate,
+  syntheticInput: unknown,
+  deployedInput: unknown,
+  deployed: string,
+): void {
+  const synthetic = record(syntheticInput);
+  const actual = record(deployedInput);
+  const parents = array(synthetic.parents).map((parent) => record(parent).sha);
+  if (
+    synthetic.sha !== candidate.merge ||
+    actual.sha !== deployed ||
+    parents.length !== 2 ||
+    parents[0] !== candidate.base ||
+    parents[1] !== candidate.head ||
+    sha(record(synthetic.tree).sha) !== sha(record(actual.tree).sha)
+  ) {
+    throw new Error("Deployed tree differs from verified release candidate");
+  }
+}

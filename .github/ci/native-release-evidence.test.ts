@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   latestRun,
+  mergedReleaseHead,
+  mergedRunCandidate,
+  requireSameReleaseTree,
   readCandidate,
   requireReleaseJobs,
   sameCandidate,
@@ -75,4 +78,19 @@ await test("requires explicit release success in the selected attempt", () => {
   assert.throws(() => requireReleaseJobs([{ jobs: normal }]));
   assert.throws(() => requireReleaseJobs([{ jobs: jobs.slice(1) }]));
   assert.throws(() => requireReleaseJobs([{ jobs: [...jobs, jobs[0]] }]));
+});
+
+await test("merged release requires live label and the exact verified tree", () => {
+  const deployed = "d".repeat(40);
+  const merged = { ...pull, state: "closed", merged: true, merge_commit_sha: deployed };
+  const release = mergedReleaseHead(merged, deployed, repository);
+  const selected = mergedRunCandidate([{ workflow_runs: [run] }], release);
+  assert.deepEqual(selected, candidate);
+  const tree = { sha: "e".repeat(40) };
+  const synthetic = { sha: merge, parents: [{ sha: base }, { sha: head }], tree };
+  const actual = { sha: deployed, tree };
+  requireSameReleaseTree(selected, synthetic, actual, deployed);
+  assert.throws(() => mergedReleaseHead({ ...merged, labels: [] }, deployed, repository));
+  assert.throws(() => requireSameReleaseTree(selected, synthetic, { ...actual, tree: { sha: head } }, deployed));
+  assert.throws(() => requireSameReleaseTree(selected, { ...synthetic, parents: [] }, actual, deployed));
 });
