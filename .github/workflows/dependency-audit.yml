@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run test:mutation:targets
 
   performance:
@@ -76,5 +76,5 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run perf

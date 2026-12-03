@@ -313,8 +313,16 @@ function resolveReportDir(extraArgs: readonly string[], configuredDir: string): 
   return reportDir;
 }
 
+export function selectMutationShard<T>(targets: readonly T[], shard = "1/1"): T[] {
+  if (!/^[1-4]\\/[124]$/.test(shard)) throw new Error("Invalid mutation shard: " + shard);
+  const [index, total] = shard.split("/").map(Number);
+  if (index > total || total > targets.length) throw new Error("Invalid mutation shard: " + shard);
+  return targets.filter((_, position) => position % total === index - 1);
+}
+
 async function runTargets(root: string, extraArgs: readonly string[]) {
-  const { resolved, accepted, config } = await resolveCriticalTargets(root);
+  const { resolved: allTargets, accepted, config } = await resolveCriticalTargets(root);
+  const resolved = selectMutationShard(allTargets, process.env.VEYLO_MUTATION_SHARD);
   const reportDir = resolve(root, resolveReportDir(extraArgs, config?.reportDir ?? ".mutator/report"));
   const reportFile = resolve(reportDir, "mutation.json");
   await rm(reportFile, { force: true });

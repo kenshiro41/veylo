@@ -144,6 +144,7 @@ jobs:
       attempt: ${{ steps.attempt.outputs.number }}
       e2e_shards: ${{ steps.changes.outputs.e2e_shards }}
       e2e_workers: ${{ steps.changes.outputs.e2e_workers }}
+      mutation_shards: ${{ steps.changes.outputs.mutation_shards }}
       release: ${{ steps.changes.outputs.release }}
       static: ${{ steps.changes.outputs.static }}
       runtime: ${{ steps.changes.outputs.runtime }}
@@ -204,6 +205,7 @@ jobs:
           RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
           SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '1' }}
           WORKERS: ${{ vars.NATIVE_CI_E2E_WORKERS || '2' }}
+          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '2' }}
         run: |
           set -euo pipefail
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
@@ -223,6 +225,11 @@ jobs:
             1|2|4) ;;
             *) echo "::error::NATIVE_CI_E2E_SHARDS must be 1, 2 or 4"; exit 1 ;;
           esac
+          case "$MUTATION_SHARDS" in
+            1|2|4) ;;
+            *) echo "::error::NATIVE_CI_MUTATION_SHARDS must be 1, 2 or 4"; exit 1 ;;
+          esac
+          echo "mutation_shards=$(node -e 'const n=Number(process.argv[1]); console.log(JSON.stringify(Array.from({length:n},(_,i)=>({index:i+1,total:n}))))' "$MUTATION_SHARDS")" >> "$GITHUB_OUTPUT"
           echo "e2e_shards=$(node -e 'const n=Number(process.argv[1]); console.log(JSON.stringify(Array.from({length:n},(_,i)=>({index:i+1,total:n}))))' "$SHARDS")" >> "$GITHUB_OUTPUT"
 
   static:
@@ -313,10 +320,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
         id: install
-      - name: Install Chromium headless shell
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
-        run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Run Vitest once with coverage when selected
         env:
           COVERAGE: ${{ needs.prepare.outputs.coverage == 'true' }}
@@ -342,7 +350,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS"
         env:
           WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
@@ -357,7 +365,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run test:ui:a11y
 
   preview:
@@ -370,7 +378,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - name: Install visual baseline fonts
         if: needs.prepare.outputs.visual == 'true'
         run: |
@@ -401,13 +409,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run build:storybook
       - run: bun run test:storybook
 
   mutation:
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mutation == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.mutation_shards || '[{"index":1,"total":1}]') }}
     runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',mutation,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
@@ -415,8 +427,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run test:mutation:targets
+        env:
+          VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
 
   performance:
     needs: prepare
@@ -428,7 +442,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run perf
 
   code-analysis:

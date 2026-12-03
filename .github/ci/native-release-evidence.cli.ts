@@ -21,11 +21,9 @@ if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(number)) {
 }
 const pullPath = "repos/" + repository + "/pulls/" + number;
 const candidate = readCandidate(github(pullPath), number, repository);
-const runsPath =
-  `repos/${repository}/actions/workflows/pr-tests.yml/runs?event=pull_request&head_sha=${candidate.head}&per_page=100`;
+const runsPath = `repos/${repository}/actions/workflows/pr-tests.yml/runs?event=pull_request&head_sha=${candidate.head}&per_page=100`;
 const run = latestRun(github(runsPath, true), candidate);
-const jobsPath =
-  `repos/${repository}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`;
+const jobsPath = `repos/${repository}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`;
 requireReleaseJobs(github(jobsPath, true));
 const current = readCandidate(github(pullPath), number, repository);
 const latest = latestRun(github(runsPath, true), current);
