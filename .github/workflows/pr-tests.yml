@@ -1,22 +1,22 @@
 name: PR tests
-run-name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && 'Ignored label event' || 'PR tests' }} [${{ github.sha }}]
+run-name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'Ignored metadata event' || 'PR tests' }} [${{ github.sha }}]
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, edited, labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-tests-${{ github.event.pull_request.number }}${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && format('-ignored-{0}', github.run_id) || '' }}
+  group: pr-tests-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   auto-format:
     if: >-
       ${{ !cancelled() &&
-      !(github.event.action == 'labeled' && github.event.label.name != 'release-candidate') &&
+      !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.ref != 'main' &&
@@ -137,7 +137,7 @@ jobs:
     permissions:
       contents: read
     needs: [auto-format, format-push]
-    if: ${{ !cancelled() && !(github.event.action == 'labeled' && github.event.label.name != 'release-candidate') }}
+    if: ${{ !cancelled() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -453,7 +453,7 @@ jobs:
       - run: bun run perf
 
   native-required:
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'release-candidate') && 'ignored-native-required' || 'native-required' }}
+    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}
     needs:
       - prepare
       - static
@@ -465,7 +465,7 @@ jobs:
       - storybook
       - mutation
       - performance
-    if: ${{ always() && !(github.event.action == 'labeled' && github.event.label.name != 'release-candidate') }}
+    if: ${{ always() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
