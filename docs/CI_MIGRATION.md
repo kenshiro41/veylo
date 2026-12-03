@@ -4,7 +4,7 @@
 
 - Public 化と標準 runner の利用枠を確認した後、repository variable `NATIVE_CI_PILOT=true` を設定する。Private では設定しない。旧 provider は停止しない。
 - PR tests の unit-tests が全選択 Job の成功（対象外のみ skipped）を判定する。release-candidate ラベルがある場合は同一 DAG で全検証を選択する。移行中のみ旧 release と provider 側の重複を許容する。
-- `NATIVE_CI_E2E_SHARDS` は 1 / 2 / 4 のいずれか。未設定は 1。最速値は実測で決める。全 shard 成功を要求し、snapshot は自動更新しない。
+- `NATIVE_CI_E2E_SHARDS` は 1 / 2 / 4 のいずれか。最終段の比較開始値は 2。最速値は実測で決める。全 shard 成功を要求し、snapshot は自動更新しない。
 
 ## 比較記録
 
@@ -45,13 +45,13 @@ release-candidate の付与だけが追加の検証を要求する。その他�
 
 ## 公開証跡
 
-release-evidence は release ラベル付きの全選択検証かつ native-required が同じ attempt で成功した場合だけ成功する。通常の PR では skipped となるため必須チェックとして登録しない。公開操作の直前に main の Verify native release workflow を PR 番号で実行する。最新候補と最新 run / attempt の全体成功、unit-tests、native-required、release-evidence の実成功、live label を照合する。通常 run、部分再実行、取消、ラベル除去、候補変更では公開を許可しない。これは時点確認であり、自動デプロイやマージを許可する操作ではない。
+最終段の native-required 内にある release 専用 step は、release ラベル付きの全選択検証が同じ attempt で成功した場合だけ成功する。通常 PR の step skip は公開証跡にならない。公開操作の直前に main の Verify native release workflow を PR 番号で実行する。最新候補と最新 run / attempt の全体成功、prepare、native-required、release 専用 step の実成功、live label を照合する。通常 run、部分再実行、取消、ラベル除去、候補変更では公開を許可しない。これは時点確認であり、自動デプロイやマージを許可する操作ではない。
 
 ## 性能比較
 
 既定は Ubuntu 24.04 x64。NATIVE_CI_ARM_JOBS に比較対象の job 名を空白なしのカンマ区切りで指定すると、その job だけ ARM64 へ切り替わる。Visual を含む preview と performance は x64 固定。NATIVE_CI_E2E_WORKERS は 2 または 4（既定 2）を指定できる。shard 数と workers の組合せは同一条件で比較し、最速値の採用は実測後に判断する。mutation 対象・閾値、Playwright の browser/OS/font 条件は維持する。
 
-Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の既定は 2（比較開始値であり最速を実証した値ではない）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest は元の headless shell に戻し、他のブラウザ検証は従来の Chromium を使用する。
+Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の既定は 2（比較開始値であり最速を実証した値ではない）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest / E2E / A11y / Storybook / Mutation は headless shell を比較開始値とし、Visual と Performance は従来の Chromium を使用する。
 
 最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を公開判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。
 

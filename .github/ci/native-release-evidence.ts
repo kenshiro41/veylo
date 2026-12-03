@@ -155,7 +155,10 @@ export function mergedRunCandidate(
     .flatMap((page) => array(record(page).workflow_runs).map(record))
     .filter((run) => {
       if (run.event !== "pull_request" || run.head_sha !== release.head) return false;
-      if (typeof run.display_title === "string" && run.display_title.startsWith("Ignored label event [")) {
+      if (
+        typeof run.display_title === "string" &&
+        run.display_title.startsWith("Ignored label event [")
+      ) {
         return false;
       }
       const pulls = array(run.pull_requests);
@@ -165,8 +168,7 @@ export function mergedRunCandidate(
   const latest = matches.at(0);
   if (!latest) throw new Error("Missing release workflow");
   const title = readRun(latest).title;
-  const merge =
-    typeof title === "string" ? /^PR tests \[([0-9a-f]{40})\]$/.exec(title)?.[1] : null;
+  const merge = typeof title === "string" ? /^PR tests \[([0-9a-f]{40})\]$/.exec(title)?.[1] : null;
   const pull = record(array(latest.pull_requests)[0]);
   if (record(pull.head).sha !== release.head) throw new Error("Release head mismatch");
   return {

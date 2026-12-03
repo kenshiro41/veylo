@@ -91,6 +91,10 @@ await test("merged release requires live label and the exact verified tree", () 
   const actual = { sha: deployed, tree };
   requireSameReleaseTree(selected, synthetic, actual, deployed);
   assert.throws(() => mergedReleaseHead({ ...merged, labels: [] }, deployed, repository));
-  assert.throws(() => requireSameReleaseTree(selected, synthetic, { ...actual, tree: { sha: head } }, deployed));
-  assert.throws(() => requireSameReleaseTree(selected, { ...synthetic, parents: [] }, actual, deployed));
+  assert.throws(() =>
+    requireSameReleaseTree(selected, synthetic, { ...actual, tree: { sha: head } }, deployed),
+  );
+  assert.throws(() =>
+    requireSameReleaseTree(selected, { ...synthetic, parents: [] }, actual, deployed),
+  );
 });

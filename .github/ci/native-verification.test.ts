@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { releaseSelectionErrors, selectionFlags, verificationErrors } from "./native-verification.ts";
+import {
+  releaseSelectionErrors,
+  selectionFlags,
+  verificationErrors,
+} from "./native-verification.ts";
 
 function job(selected: boolean) {
   return { result: selected ? "success" : "skipped" };

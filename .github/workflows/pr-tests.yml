@@ -203,7 +203,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
-          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '1' }}
+          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '2' }}
           WORKERS: ${{ vars.NATIVE_CI_E2E_WORKERS || '2' }}
           MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '2' }}
         run: |
@@ -489,4 +489,3 @@ jobs:
       - name: Reject late cancellation
         if: ${{ cancelled() }}
         run: exit 1
-

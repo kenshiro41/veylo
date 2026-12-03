@@ -28,6 +28,7 @@ async function request(path: string) {
   const response = await fetch(apiRoot + path, {
     headers: {
       Accept: "application/vnd.github+json",
+      "User-Agent": "veylo-release-verification",
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     signal: AbortSignal.timeout(15000),
@@ -56,7 +57,7 @@ function checkoutSha(root: string): string {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const commit = git("rev-parse", "HEAD");
-  if (!/^[0-9a-f]{40}$/.test(commit) || git("status", "--porcelain", "--untracked-files=no")) {
+  if (!/^[0-9a-f]{40}$/.test(commit) || git("status", "--porcelain")) {
     throw new Error("Release requires an unchanged Git checkout");
   }
   if (process.env.WORKERS_CI === "1") {
