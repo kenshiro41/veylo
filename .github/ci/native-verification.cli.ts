@@ -1,8 +1,8 @@
-import { verificationErrors } from './native-verification.ts';
+import { verificationErrors } from "./native-verification.ts";
 
 const errors = verificationErrors(
-  JSON.parse(process.env.NEEDS ?? '{}'),
-  process.env.CANCELLED === 'true',
+  JSON.parse(process.env.NEEDS ?? "{}"),
+  process.env.CANCELLED === "true",
 );
 for (const error of errors) console.error(error);
 if (errors.length) process.exitCode = 1;
