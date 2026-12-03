@@ -63,6 +63,49 @@ export function revision(references: JsonObject, repository: string, expected: s
   return fullRevision(vcs, repository, abbreviated);
 }
 
+function valueType(value: unknown): string {
+  return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+}
+
+function collectionItems(response: JsonObject, collection: "workflows" | "jobs") {
+  const page = response.page;
+  const pageObject =
+    page !== null && typeof page === "object" && !Array.isArray(page) ? object(page) : undefined;
+  trace("circle-collection-shape", {
+    collection,
+    dataType: valueType(response.data),
+    dataCount: Array.isArray(response.data) ? response.data.length : undefined,
+    pagePresent: Object.hasOwn(response, "page"),
+    pageType: valueType(page),
+    nextPresent: pageObject !== undefined && Object.hasOwn(pageObject, "next"),
+    nextType: valueType(pageObject?.next),
+  });
+  return responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
+    circleResource,
+  );
+}
+
+const workflowPageSize = 20;
+
+function workflowCursor(response: JsonObject, count: number): string | null {
+  // The authenticated workflows response for PR #219 omits page entirely.
+  // With an explicit limit, only a short page of this observed shape can end
+  // the listing. Present but malformed metadata remains a schema error.
+  if (!Object.hasOwn(response, "page")) {
+    return responseField("circleci", "reconcile", "collection.page", () => {
+      requireCondition(count < workflowPageSize, "Missing CircleCI pagination on full page");
+      return null;
+    });
+  }
+  const page = circleObject("collection.page", response.page);
+  if (page.next === null) return null;
+  return responseField("circleci", "reconcile", "page.next", () => {
+    const next = string(page.next);
+    requireCondition(next.length > 0, "Empty CircleCI cursor");
+    return next;
+  });
+}
+
 async function circlePages(api: Api, path: string) {
   const items: ReturnType<typeof circleResource>[] = [];
   const cursors = new Set<string>();
@@ -71,25 +114,43 @@ async function circlePages(api: Api, path: string) {
     const response = circleObject(
       "collection",
       await api.circle(
-        path + (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
+        path +
+          "&page[limit]=" +
+          workflowPageSize +
+          (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
       ),
     );
-    items.push(
-      ...responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
-        circleResource,
-      ),
+    const pageItems = collectionItems(response, "workflows");
+    responseField("circleci", "reconcile", "collection.data", () =>
+      requireCondition(pageItems.length <= workflowPageSize, "CircleCI page exceeds limit"),
     );
-    const page = circleObject("collection.page", response.page);
-    cursor =
-      page.next === null
-        ? null
-        : responseField("circleci", "reconcile", "page.next", () => string(page.next));
-    if (cursor !== null) {
-      requireCondition(cursor.length > 0 && !cursors.has(cursor), "Invalid CircleCI pagination");
-      cursors.add(cursor);
+    items.push(...pageItems);
+    const next = workflowCursor(response, pageItems.length);
+    if (next !== null) {
+      responseField("circleci", "reconcile", "page.next", () =>
+        requireCondition(!cursors.has(next), "Repeated CircleCI cursor"),
+      );
+      cursors.add(next);
     }
+    cursor = next;
   } while (cursor !== null);
   return items;
+}
+
+async function circleJobs(api: Api, workflowId: string) {
+  // GET /v3/jobs has no page parameters in the v3 API contract.
+  const response = circleObject(
+    "collection",
+    await api.circle("v3/jobs?filter[workflow_id]=" + workflowId),
+  );
+  const jobs = collectionItems(response, "jobs");
+  if (Object.hasOwn(response, "page")) {
+    const page = circleObject("collection.page", response.page);
+    responseField("circleci", "reconcile", "page.next", () =>
+      requireCondition(page.next === null, "Unexpected CircleCI job pagination"),
+    );
+  }
+  return jobs;
 }
 
 const phases = ["queued", "held", "started", "ended"];
@@ -189,10 +250,36 @@ function validWorkflowNames(
   return check(
     run,
     "workflows.names",
-    new Set(actual).size === actual.length && actual.every((name) => names.includes(name)),
+    new Set(workflows.map((workflow) => workflow.id)).size === workflows.length &&
+      new Set(actual).size === actual.length &&
+      actual.every((name) => names.includes(name)),
     { expected: names.join(",") },
   );
 }
+function workflowState(run: CircleRun, attributes: JsonObject): Verification {
+  // Workflows can return outcome (observed in PR #219) or current_outcome
+  // (also nullable/optional in the v3 OpenAPI schema). A final outcome must
+  // agree with any other populated outcome before it can prove success.
+  const outcome = safeState(attributes.outcome, outcomes);
+  const current = safeState(attributes.current_outcome, outcomes);
+  if (
+    safeState(attributes.phase, phases) === "ended" &&
+    !missing(attributes.outcome) &&
+    !missing(attributes.current_outcome) &&
+    !check(run, "workflow.outcomes", outcome === current, {
+      expected: outcome,
+      observed: current,
+    })
+  )
+    return "failure";
+  return v3State(
+    run,
+    "workflow",
+    attributes,
+    missing(attributes.outcome) ? "current_outcome" : "outcome",
+  );
+}
+
 async function circleV3WorkflowState(
   api: Api,
   run: CircleRun,
@@ -207,7 +294,7 @@ async function circleV3WorkflowState(
       uuid(api.circleProject),
     ),
   ]);
-  const state = v3State(run, "workflow", workflow.attributes, "current_outcome");
+  const state = workflowState(run, workflow.attributes);
   const result = evidence([workflowMatch, state]);
   if (result !== "success") return result;
   return circleV3JobState(api, run, workflow);
@@ -218,7 +305,7 @@ async function circleV3JobState(
   run: CircleRun,
   workflow: ReturnType<typeof circleResource>,
 ): Promise<Verification> {
-  const jobs = await circlePages(api, "v3/jobs?filter[workflow_id]=" + workflow.id);
+  const jobs = await circleJobs(api, workflow.id);
   const name =
     workflow.attributes.name === "external-browser" ? "browser-checks" : "storybook-checks";
   if (!check(run, "jobs.count", jobs.length === 1, { expected: 1, observed: jobs.length }))
