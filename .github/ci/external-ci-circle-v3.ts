@@ -31,14 +31,29 @@ export function referenceId(references: JsonObject, name: string): unknown {
     : circleObject("references." + name, references[name]).id;
 }
 
-export function revision(references: JsonObject): unknown {
+// CircleCI v3 can return an abbreviated revision and a full GitHub commit URL.
+// Resolve only repository-bound full SHA evidence; never accept a prefix alone.
+export function revision(references: JsonObject, repository: string): unknown {
   if (missing(references.event)) return undefined;
   const event = circleObject("references.event", references.event);
   if (missing(event.attributes)) return undefined;
   const attributes = circleObject("event.attributes", event.attributes);
-  return missing(attributes.vcs)
+  if (missing(attributes.vcs)) return undefined;
+  const vcs = circleObject("event.attributes.vcs", attributes.vcs);
+  const abbreviated = vcs.revision;
+  if (missing(abbreviated) || abbreviated === "") return undefined;
+  if (typeof abbreviated !== "string" || !/^[0-9a-f]{1,40}$/.test(abbreviated))
+    return false;
+
+  const url = missing(vcs.commit)
     ? undefined
-    : circleObject("event.attributes.vcs", attributes.vcs).revision;
+    : circleObject("event.attributes.vcs.commit", vcs.commit).url;
+  if (missing(url) || url === "") return abbreviated.length === 40 ? abbreviated : undefined;
+
+  const prefix = "https://github.com/" + repository + "/commit/";
+  if (typeof url !== "string" || !url.startsWith(prefix)) return false;
+  const full = url.slice(prefix.length);
+  return /^[0-9a-f]{40}$/.test(full) && full.startsWith(abbreviated) ? full : false;
 }
 
 async function circlePages(api: Api, path: string) {
@@ -117,7 +132,7 @@ async function circleRunEvidence(
     identity(run, "run.id", item.id, run.id),
     identity(run, "run.project", referenceId(references, "project"), uuid(api.circleProject)),
     identity(run, "run.pipeline", referenceId(references, "pipeline"), uuid(api.circlePipeline)),
-    identity(run, "run.event.vcs.revision", revision(references), expected),
+    identity(run, "run.event.vcs.revision", revision(references, api.repository), expected),
   ]);
   if (result === "success" && match !== "success") return "failure";
   return evidence([result, match]);
