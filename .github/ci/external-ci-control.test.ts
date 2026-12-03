@@ -310,7 +310,8 @@ function fixture() {
       };
     }
     if (path.startsWith("v3/workflows?")) {
-      const id = path.split("=")[1];
+      const id = new URLSearchParams(path.split("?")[1]).get("filter[run_id]");
+      assert.ok(id);
       return {
         data: circleWorkflows(id).items.map((item) =>
           resource(
@@ -327,7 +328,8 @@ function fixture() {
       };
     }
     if (path.startsWith("v3/jobs?")) {
-      const id = path.split("=")[1];
+      const id = new URLSearchParams(path.split("?")[1]).get("filter[workflow_id]");
+      assert.ok(id);
       return {
         data: circleJob(id).items.map((item) =>
           resource(
@@ -1230,13 +1232,13 @@ await test("CircleCI v3 requires complete workflow pagination and linked termina
   const original = f.api.circle;
   let pages = 0;
   f.api.circle = async (path, body) => {
-    if (path === "v3/workflows?filter[run_id]=" + circleId) {
+    if (path === "v3/workflows?filter[run_id]=" + circleId + "&page[limit]=20") {
       pages++;
       return { data: [], page: { next: "opaque&cursor" } };
     }
     if (path.endsWith("&page[cursor]=opaque%26cursor")) {
       pages++;
-      return original("v3/workflows?filter[run_id]=" + circleId, body);
+      return original("v3/workflows?filter[run_id]=" + circleId + "&page[limit]=20", body);
     }
     return original(path, body);
   };
@@ -1244,6 +1246,23 @@ await test("CircleCI v3 requires complete workflow pagination and linked termina
   assert.equal(pages, 2);
   f.setProviderSha(head);
   assert.equal(await circleState(f.api, run, merge), "failure");
+});
+
+await test("CircleCI v3 does not certify a run with missing pagination evidence", async () => {
+  const f = fixture();
+  const run = decodeRun("circle3:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  f.api.circle = async (path, body) => {
+    const response = await original(path, body);
+    if (!path.startsWith("v3/workflows?")) return response;
+    assert.equal(new URLSearchParams(path.split("?")[1]).get("page[limit]"), "20");
+    return { data: object(response).data };
+  };
+  await assert.rejects(
+    circleState(f.api, run, merge),
+    (error) => failureClass(error) === "schema-mismatch",
+  );
 });
 
 await test("Semaphore requires its workflow ID, pipeline ID and YAML directory", async () => {
