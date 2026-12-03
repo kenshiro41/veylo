@@ -6,6 +6,7 @@ import type { JsonObject, Profile } from "./external-ci-api.ts";
 class ControllerInputError extends Error {
   constructor(code: "Invalid PR number" | "Unexpected workflow" | "PR input mismatch") {
     super(code);
+    this.name = "ControllerInputError";
   }
 }
 
@@ -45,17 +46,17 @@ export function nativeCandidates(payload: JsonObject): string[] {
   });
 }
 
+function weeklyArgument(value: unknown): string {
+  if (typeof value !== "string" || value.length !== 40 || !/^[0-9a-f]{40}$/.test(value))
+    throw new ControllerInputError("PR input mismatch");
+  return "weekly:" + value;
+}
+
 export function manualCandidate(payload: JsonObject, argument: string): void {
   const inputs = object(payload.inputs ?? {});
   const weekly = inputs.weekly_sha ?? "";
   if (weekly !== "") {
-    if (
-      (inputs.pr ?? "") !== "" ||
-      typeof weekly !== "string" ||
-      weekly.length !== 40 ||
-      !/^[0-9a-f]{40}$/.test(weekly) ||
-      argument !== "weekly:" + weekly
-    )
+    if ((inputs.pr ?? "") !== "" || argument !== weeklyArgument(weekly))
       throw new ControllerInputError("PR input mismatch");
     return;
   }
