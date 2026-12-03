@@ -137,6 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      attempt: ${{ steps.attempt.outputs.number }}
       static: ${{ steps.changes.outputs.static }}
       runtime: ${{ steps.changes.outputs.runtime }}
       deploy: ${{ steps.changes.outputs.deploy }}
@@ -155,6 +156,9 @@ jobs:
       perf: ${{ steps.changes.outputs.perf }}
       code_analysis: ${{ steps.changes.outputs.code_analysis }}
     steps:
+      - name: Record verification attempt
+        id: attempt
+        run: echo "number=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Require expected formatter result
         if: ${{ !cancelled() }}
         env:
@@ -192,39 +196,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
-  unit-tests:
-    name: ${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && 'ignored-unit-tests' || 'unit-tests' }}
+  static:
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [auto-format, prepare]
-    if: ${{ !cancelled() && !(github.event.action == 'edited' && !github.event.changes.base.ref.from) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Require candidate preparation
-        env:
-          RESULT: ${{ needs.prepare.result }}
-        run: test "$RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Verify CI path selection
-        if: needs.prepare.outputs.workflows == 'true'
-        run: |
-          bash .github/ci/check-paths.test.sh
-          bash .github/ci/auto-format.test.sh
-          bash .github/ci/external-checks.test.sh
-          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
-          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
       - uses: ./.github/actions/setup-bun
         id: install
-      - name: Verify Playwright suite discovery
-        if: needs.prepare.outputs.browser == 'true'
-        run: |
-          bun run test:e2e --list
-          bun run test:ui:a11y --list
-          bun run test:preview --project=pwa --list
-          bun run test:preview --project=visual --list
-          bun run test:preview --project=production --list
       - run: bun run format:check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       - run: bun run check:structure
@@ -235,6 +217,34 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.prepare.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
       - run: bun run typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
+
+  ci-tools:
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.workflows == 'true' || needs.prepare.outputs.dependencies == 'true' || needs.prepare.outputs.runtime == 'true' || needs.prepare.outputs.deploy == 'true' || needs.prepare.outputs.performance == 'true' || needs.prepare.outputs.browser == 'true') }}
+    needs: [auto-format, prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+        id: install
+      - name: Verify CI path selection
+        if: needs.prepare.outputs.workflows == 'true'
+        run: |
+          bash .github/ci/check-paths.test.sh
+          bash .github/ci/auto-format.test.sh
+          bash .github/ci/external-checks.test.sh
+          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
+      - name: Verify Playwright suite discovery
+        if: needs.prepare.outputs.browser == 'true'
+        run: |
+          bun run test:e2e --list
+          bun run test:ui:a11y --list
+          bun run test:preview --project=pwa --list
+          bun run test:preview --project=visual --list
+          bun run test:preview --project=production --list
       - name: Validate GitHub Actions workflows
         if: ${{ !cancelled() && needs.prepare.outputs.workflows == 'true' }}
         shell: bash
@@ -246,12 +256,36 @@ jobs:
         if: needs.prepare.outputs.runtime == 'true'
       - run: bun run test:deploy
         if: needs.prepare.outputs.deploy == 'true'
-      - run: bun run test:cloudflare
-        if: needs.prepare.outputs.runtime == 'true'
       - run: bun run test:security-audit
         if: needs.prepare.outputs.runtime == 'true'
       - run: bun run test:performance:report
         if: needs.prepare.outputs.performance == 'true'
+
+  cloudflare:
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true') }}
+    needs: [auto-format, prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+        id: install
+      - run: bun run test:cloudflare
+        if: needs.prepare.outputs.runtime == 'true'
+
+  vitest:
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true') }}
+    needs: [auto-format, prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+        id: install
       - name: Install Chromium headless shell
         if: needs.prepare.outputs.runtime == 'true'
         env:
@@ -261,8 +295,47 @@ jobs:
         if: needs.prepare.outputs.runtime == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
-      - name: Require successful native verification
+
+  unit-tests:
+    name: ${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && 'ignored-unit-tests' || 'unit-tests' }}
+    needs: [prepare, static, ci-tools, cloudflare, vitest]
+    if: ${{ always() && !(github.event.action == 'edited' && !github.event.changes.base.ref.from) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reject cancellation
+        if: ${{ cancelled() }}
+        run: exit 1
+      - name: Require a fresh complete attempt
         if: ${{ !cancelled() }}
         env:
-          JOB_STATUS: ${{ job.status }}
-        run: test "$JOB_STATUS" = success
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+        run: test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+      - name: Require selected verification results
+        if: ${{ !cancelled() && success() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module <<'JS'
+          const needs = JSON.parse(process.env.NEEDS);
+          const outputs = needs.prepare?.outputs ?? {};
+          const flags = ['workflows', 'dependencies', 'runtime', 'deploy', 'performance', 'browser'];
+          if (flags.some((flag) => !['true', 'false'].includes(outputs[flag]))) process.exit(1);
+          const expected = {
+            prepare: true,
+            static: true,
+            'ci-tools': flags.some((flag) => outputs[flag] === 'true'),
+            cloudflare: outputs.runtime === 'true',
+            vitest: outputs.runtime === 'true',
+          };
+          for (const [name, required] of Object.entries(expected)) {
+            const result = needs[name]?.result;
+            if (result !== (required ? 'success' : 'skipped')) {
+              console.error(name, result, 'required:', required);
+              process.exitCode = 1;
+            }
+          }
+          JS
+      - name: Reject late cancellation
+        if: ${{ cancelled() }}
+        run: exit 1
