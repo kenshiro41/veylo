@@ -200,7 +200,7 @@ function guardInvalidated(snapshot: KeyStateSnapshot, guard: TransitionKeyGuard)
   return Boolean(guard.bundle && snapshot.bundle && !sameBundle(snapshot.bundle, guard.bundle));
 }
 
-export function shouldInvalidateForKeyState(
+function shouldInvalidateForKeyState(
   snapshot: KeyStateSnapshot,
   state: Pick<VaultState, "phase" | "bundle">,
   transition: LifecycleTransition | undefined,
