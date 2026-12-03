@@ -314,7 +314,9 @@ function resolveReportDir(extraArgs: readonly string[], configuredDir: string): 
 }
 
 export function selectMutationShard<T>(targets: readonly T[], shard = "1/1"): T[] {
-  if (!/^[1-4]\\/[124]$/.test(shard)) throw new Error("Invalid mutation shard: " + shard);
+  if (!["1/1", "1/2", "2/2", "1/4", "2/4", "3/4", "4/4"].includes(shard)) {
+    throw new Error("Invalid mutation shard: " + shard);
+  }
   const [index, total] = shard.split("/").map(Number);
   if (index > total || total > targets.length) throw new Error("Invalid mutation shard: " + shard);
   return targets.filter((_, position) => position % total === index - 1);

@@ -100,7 +100,8 @@ export async function verifyProductionRelease(root: string): Promise<void> {
   const current = mergedReleaseHead(await get(pullPath), commit, repository);
   const currentRuns = await pages(runsPath);
   const latestCandidate = mergedRunCandidate(currentRuns, current);
-  if (!sameCandidate(candidate, latestCandidate) || !sameRun(run, latestRun(currentRuns, latestCandidate))) {
+  const latest = latestRun(currentRuns, latestCandidate);
+  if (!sameCandidate(candidate, latestCandidate) || !sameRun(run, latest)) {
     throw new Error("Release evidence changed during verification");
   }
   await requireCurrentMain(commit);
