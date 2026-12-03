@@ -29,13 +29,13 @@ export class ProviderSchemaError extends Error {
 export function failureClass(error: unknown): string {
   if (error instanceof ProviderSchemaError) return "schema-mismatch";
   if (error instanceof ProviderHttpError) {
-    if (error.status === 401 || error.status === 403) return "authorization";
-    if (error.status === 400 || error.status === 404 || error.status === 422)
+    if ([401, 403].includes(error.status)) return "authorization";
+    if ([400, 404, 422].includes(error.status))
       return "request-rejected";
     return "http-error";
   }
   if (error instanceof SyntaxError) return "invalid-json";
-  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))
+  if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name))
     return "timeout";
   if (error instanceof TypeError) return "transport";
   return "operation-error";
