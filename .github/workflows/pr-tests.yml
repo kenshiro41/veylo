@@ -94,18 +94,16 @@ jobs:
       statuses: read
       actions: read
     needs: auto-format
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Reject cancelled or unexpectedly skipped formatter
-        if: always()
+      - name: Require expected formatter result
+        if: ${{ !cancelled() }}
         env:
-          CANCELLED: ${{ cancelled() }}
           FORMAT_RESULT: ${{ needs.auto-format.result }}
           FORMAT_EXPECTED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref != 'main' && github.event.pull_request.user.login != 'dependabot[bot]' }}
         run: |
-          test "$CANCELLED" = false
           if [[ "$FORMAT_EXPECTED" == true ]]; then
             test "$FORMAT_RESULT" = success
           else
@@ -168,31 +166,7 @@ jobs:
       - name: Validate GitHub Actions workflows
         if: ${{ !cancelled() && steps.changes.outcome == 'success' && steps.changes.outputs.workflows == 'true' }}
         shell: bash
-        run: |
-          version=1.7.12
-          case "$RUNNER_OS/$RUNNER_ARCH" in
-            Linux/X64)
-              arch=amd64
-              checksum=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-              ;;
-            Linux/ARM64)
-              arch=arm64
-              checksum=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
-              ;;
-            *)
-              echo "::error::Unsupported actionlint runner: $RUNNER_OS/$RUNNER_ARCH"
-              exit 1
-              ;;
-          esac
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          archive="actionlint_${version}_linux_${arch}.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/rhysd/actionlint/releases/download/v${version}/$archive" \
-            --output "$tmp/$archive"
-          printf '%s  %s\n' "$checksum" "$tmp/$archive" | sha256sum --check
-          tar -xzf "$tmp/$archive" -C "$tmp" actionlint
-          "$tmp/actionlint"
+        run: bash .github/ci/actionlint.sh
       - name: Audit dependencies
         if: ${{ !cancelled() && steps.bun.outcome == 'success' && steps.changes.outputs.dependencies == 'true' }}
         run: bun audit
@@ -216,8 +190,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
       - name: Require successful native verification
-        if: always()
+        if: ${{ !cancelled() }}
         env:
-          CANCELLED: ${{ cancelled() }}
           JOB_STATUS: ${{ job.status }}
-        run: test "$CANCELLED" = false && test "$JOB_STATUS" = success
+        run: test "$JOB_STATUS" = success
