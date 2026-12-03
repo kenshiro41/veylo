@@ -895,10 +895,11 @@ await test("CircleCI v3 rejects conflicting run and linked workflow/job identity
       const matches =
         endpoint === "run" ? path.startsWith("v3/runs/") : path.startsWith("v3/" + endpoint + "s?");
       if (!matches) return response;
-      const corrupt = (raw: unknown) => corruptCircleIdentity(raw, field);
       return {
         ...response,
-        data: Array.isArray(response.data) ? response.data.map(corrupt) : corrupt(response.data),
+        data: Array.isArray(response.data)
+          ? response.data.map((raw) => corruptCircleIdentity(raw, field))
+          : corruptCircleIdentity(response.data, field),
       };
     };
     assert.equal(await circleState(f.api, run, merge), "failure", endpoint + "." + field);
@@ -915,7 +916,9 @@ for (const unavailable of ["rate-limited", "timeout", "invalid-schema"] as const
       f.setOutcome("pending");
       await f.run();
       const recorded = f.status(externalCircle);
-      assert.ok(recorded?.description.endsWith(":bs"));
+      assert.ok(recorded);
+      assert.ok(typeof recorded.description === "string");
+      assert.ok(recorded.description.endsWith(":bs"));
       assert.equal(recorded.state, "pending");
       f.setOutcome("success");
       const original = f.api.circle;
