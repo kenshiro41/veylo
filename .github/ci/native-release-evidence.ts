@@ -68,38 +68,36 @@ export function sameCandidate(left: Candidate, right: Candidate): boolean {
   );
 }
 
+function matchesCandidate(run: Record<string, unknown>, candidate: Candidate): boolean {
+  if (run.event !== "pull_request" || run.head_sha !== candidate.head) return false;
+  if (run.display_title === "Ignored label event [" + candidate.merge + "]") return false;
+  const pulls = array(run.pull_requests);
+  if (pulls.length !== 1) return false;
+  const pull = record(pulls[0]);
+  return (
+    pull.number === candidate.number &&
+    record(pull.head).sha === candidate.head &&
+    record(pull.base).sha === candidate.base
+  );
+}
+
+function readRun(run: Record<string, unknown>): Run {
+  return {
+    id: positiveInteger(run.id),
+    sequence: positiveInteger(run.run_number),
+    attempt: positiveInteger(run.run_attempt),
+    title: run.display_title,
+    status: run.status,
+    conclusion: run.conclusion,
+  };
+}
+
 export function latestRun(pages: unknown, candidate: Candidate): Run {
-  const matches: Run[] = [];
-  for (const page of array(pages)) {
-    for (const input of array(record(page).workflow_runs)) {
-      const run = record(input);
-      if (run.event !== "pull_request" || run.head_sha !== candidate.head) continue;
-      if (run.display_title === "Ignored label event [" + candidate.merge + "]") continue;
-      const pulls = array(run.pull_requests);
-      if (
-        pulls.length !== 1 ||
-        !pulls.some((input) => {
-          const pull = record(input);
-          return (
-            pull.number === candidate.number &&
-            record(pull.head).sha === candidate.head &&
-            record(pull.base).sha === candidate.base
-          );
-        })
-      ) {
-        continue;
-      }
-      matches.push({
-        id: positiveInteger(run.id),
-        sequence: positiveInteger(run.run_number),
-        attempt: positiveInteger(run.run_attempt),
-        title: run.display_title,
-        status: run.status,
-        conclusion: run.conclusion,
-      });
-    }
-  }
-  const run = matches.toSorted((a, b) => b.sequence - a.sequence || b.attempt - a.attempt)[0];
+  const matches = array(pages)
+    .flatMap((page) => array(record(page).workflow_runs).map(record))
+    .filter((run) => matchesCandidate(run, candidate))
+    .map(readRun);
+  const run = matches.toSorted((a, b) => b.sequence - a.sequence || b.attempt - a.attempt).at(0);
   if (
     !run ||
     run.title !== "PR tests [" + candidate.merge + "]" ||
