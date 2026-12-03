@@ -180,11 +180,18 @@ it("rejects stale target sessions, expired requests, and substituted keys", asyn
   const wrongDevice = registration(f, id, null);
   wrongDevice.request.targetDeviceId = crypto.randomUUID();
   expect(await target.registerApprovalRequest(session, wrongDevice)).toBe(false);
-  expect(await target.registerApprovalRequest(session, registration(f, id, id))).toBe(false);
   const wrong = registration(f, id, null);
   wrong.request.targetEncryptPublicKey = "Z".repeat(64);
   expect(await target.registerApprovalRequest(session, wrong)).toBe(false);
-  expect(await target.registerApprovalRequest(session, registration(f, id, null))).toBe(true);
+  const initial = registration(f, id, null);
+  expect(await target.registerApprovalRequest(session, initial)).toBe(true);
+  const duplicate = registration(f, id, id);
+  duplicate.requestMac = "C".repeat(42) + "A";
+  expect(await target.registerApprovalRequest(session, duplicate)).toBe(false);
+  expect(await approver.approvalRequest(userId, id)).toEqual({
+    request: initial.request,
+    requestMac: initial.requestMac,
+  });
   await database(d1)
     .update(schema.deviceApprovalRequests)
     .set({ expiresAt: Date.now() - 1 })
