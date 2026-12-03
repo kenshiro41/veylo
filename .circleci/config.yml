@@ -67,7 +67,9 @@ commands:
           name: Verify revision and prepare Bun
           command: |
             set -euo pipefail
-            test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+            actual_sha=$(git rev-parse HEAD)
+            printf 'checkout actual=%s expected=%s base=%s head=%s\n' "$actual_sha" "$EXPECTED_SHA" "$BASE_SHA" "$HEAD_SHA"
+            test "$actual_sha" = "$EXPECTED_SHA"
             if git rev-parse --is-shallow-repository | grep -qx true; then git fetch --unshallow; fi
             version=$(node -p 'require("./package.json").packageManager.replace(/^bun@/, "")')
             curl -fsSL https://bun.sh/install | bash -s "bun-v$version"

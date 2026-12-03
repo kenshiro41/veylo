@@ -22,6 +22,7 @@ blocks:
         - name: quality-checks
           commands:
             - checkout
+            - printf 'checkout actual=%s expected=%s provider=%s\n' "$(git rev-parse HEAD)" "$EXPECTED_SHA" "$SEMAPHORE_GIT_SHA"
             - test "$(git rev-parse HEAD)" = "$EXPECTED_SHA" && test "$SEMAPHORE_GIT_SHA" = "$EXPECTED_SHA"
             - if git rev-parse --is-shallow-repository | grep -qx true; then git fetch --unshallow; fi
             - version=$(node -p 'require("./package.json").packageManager.replace(/^bun@/, "")')
