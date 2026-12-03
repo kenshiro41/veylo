@@ -36,3 +36,17 @@
 新 required check による強制保護、同一 SHA の全ネイティブ検証、release ラベル、週次検証、性能比較を実証してから最終 PR をマージする。旧外部実行を停止してから CircleCI / Semaphore のプロジェクト連携、不要な GitHub App/Deploy Key（他用途のものを除く）、external-ci-pilot environment と provider API token、EXTERNAL_CI_* / EXTERNAL_CIRCLE_* / EXTERNAL_SEMAPHORE_* の専用変数を削除する。FORMAT_APP_* や Cloudflare の既存設定は保持する。NATIVE_CI_PILOT は撤去後に不要。NATIVE_CI_E2E_SHARDS は保持する。
 
 ロールバック時は外部 CI の設定・連携と旧 required context を復元し、強制保護を確認してから切替を戻す。移行前のコミットを記録し、必要に応じて撤去 PR を revert する。削除前に復旧に必要な設定を安全な管理経路へ記録し、token 自体をリポジトリや CI ログへ保存しない。
+
+## 再実行とラベル
+
+release-candidate の付与だけが追加の検証を要求する。その他のラベル付与イベントは別 concurrency group と別チェック名で即時 skip する。ラベル除去は検証の再起動を要求せず、公開時の live label 照合で拒否する。部分再実行では prepare の attempt が一致しない場合に失敗するため、全 Job を再実行する。
+
+取消は明示的な cancelled() step で失敗させる。prepare の実行世代を unit-tests と native-required の双方で照合する。完了済みチェックと workflow 取消との競合は GitHub の実際の ruleset で検証する必要があり、検証前の外部 CI 廃止は禁止する。
+
+## 公開証跡
+
+release-evidence は release ラベル付きの全選択検証かつ native-required が同じ attempt で成功した場合だけ成功する。通常の PR では skipped となるため必須チェックとして登録しない。公開操作の直前に main の Verify native release workflow を PR 番号で実行する。最新候補と最新 run / attempt の全体成功、unit-tests、native-required、release-evidence の実成功、live label を照合する。通常 run、部分再実行、取消、ラベル除去、候補変更では公開を許可しない。これは時点確認であり、自動デプロイやマージを許可する操作ではない。
+
+## 性能比較
+
+既定は Ubuntu 24.04 x64。NATIVE_CI_ARM_JOBS に比較対象の job 名を空白なしのカンマ区切りで指定すると、その job だけ ARM64 へ切り替わる。Visual を含む preview と performance は x64 固定。NATIVE_CI_E2E_WORKERS は 2 または 4（既定 2）を指定できる。shard 数と workers の組合せは同一条件で比較し、最速値の採用は実測後に判断する。mutation 対象・閾値、Playwright の browser/OS/font 条件は維持する。

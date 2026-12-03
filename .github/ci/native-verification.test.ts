@@ -46,4 +46,6 @@ await test("rejects invalid selection, unexpected execution, and cancellation", 
   assert.notEqual(verificationErrors(unexpected, false).length, 0);
   assert.notEqual(verificationErrors(candidate(true), true).length, 0);
   assert.notEqual(verificationErrors(null, false).length, 0);
+  assert.notEqual(verificationErrors([], false).length, 0);
+  assert.notEqual(verificationErrors({ prepare: { outputs: [] } }, false).length, 0);
 });
