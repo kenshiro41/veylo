@@ -1,0 +1,123 @@
+name: CI benchmark f05c15a
+
+on:
+  push:
+    branches: [ci/242-benchmark-f05c15a]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-benchmark-f05c15a
+  cancel-in-progress: false
+
+jobs:
+  architecture:
+    name: architecture (${{ matrix.suite }}, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - suite: static
+            runner: ubuntu-24.04
+          - suite: static
+            runner: ubuntu-24.04-arm
+          - suite: workerd
+            runner: ubuntu-24.04
+          - suite: workerd
+            runner: ubuntu-24.04-arm
+          - suite: vitest
+            runner: ubuntu-24.04
+          - suite: vitest
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f05c15ade05aa3e5153fea552f68f1aec5944ca0
+          persist-credentials: false
+      - name: Record runner and candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "f05c15ade05aa3e5153fea552f68f1aec5944ca0"
+          uname -m
+          nproc
+          free -m
+      - uses: ./.github/actions/setup-bun
+      - name: Static checks
+        if: matrix.suite == 'static'
+        run: bun run check:static
+      - name: Workerd tests
+        if: matrix.suite == 'workerd'
+        run: bun run test:cloudflare
+      - uses: ./.github/actions/setup-chromium
+        if: matrix.suite == 'vitest'
+        with:
+          only-shell: "true"
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
+      - name: Vitest without coverage (runtime profile)
+        if: matrix.suite == 'vitest'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
+        run: bun run test
+
+  e2e:
+    name: e2e (${{ matrix.shard.index }}/${{ matrix.shard.total }}, workers=${{ matrix.shard.workers }})
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [{"index":1,"total":1,"workers":2},{"index":1,"total":1,"workers":4},{"index":1,"total":2,"workers":2},{"index":2,"total":2,"workers":2},{"index":1,"total":2,"workers":4},{"index":2,"total":2,"workers":4},{"index":1,"total":4,"workers":2},{"index":2,"total":4,"workers":2},{"index":3,"total":4,"workers":2},{"index":4,"total":4,"workers":2},{"index":1,"total":4,"workers":4},{"index":2,"total":4,"workers":4},{"index":3,"total":4,"workers":4},{"index":4,"total":4,"workers":4}]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f05c15ade05aa3e5153fea552f68f1aec5944ca0
+          persist-credentials: false
+      - name: Record runner and candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "f05c15ade05aa3e5153fea552f68f1aec5944ca0"
+          uname -m
+          nproc
+          free -m
+      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
+      - name: E2E
+        env:
+          SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
+          WORKERS: ${{ matrix.shard.workers }}
+        run: bun run test:e2e --shard="$SHARD" --workers="$WORKERS"
+
+  mutation:
+    name: mutation (${{ matrix.shard.index }}/${{ matrix.shard.total }})
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        shard: [{"index":1,"total":1},{"index":1,"total":2},{"index":2,"total":2},{"index":1,"total":4},{"index":2,"total":4},{"index":3,"total":4},{"index":4,"total":4}]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f05c15ade05aa3e5153fea552f68f1aec5944ca0
+          persist-credentials: false
+      - name: Record runner and candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "f05c15ade05aa3e5153fea552f68f1aec5944ca0"
+          uname -m
+          nproc
+          free -m
+      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
+      - name: Mutation
+        env:
+          VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
+        run: bun run test:mutation:targets
