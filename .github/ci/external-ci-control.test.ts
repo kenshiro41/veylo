@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   context,
+  object,
   circleState,
   decodeRun,
   semaphoreState,
@@ -22,6 +23,8 @@ const externalNative = "veylo/candidate-v1-external-native";
 const externalCircle = context("external", "circleci");
 const externalSemaphore = context("external", "semaphore");
 const iso = (time: number) => new Date(time * 1000).toISOString();
+
+const idFor = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
 
 type ProviderOutcome = "success" | "pending" | "failure";
 
@@ -66,7 +69,6 @@ function fixture() {
   const circleOutcomes = new Map<string, ProviderOutcome>();
   const semaphoreOutcomes = new Map<string, ProviderOutcome>();
   const semaphoreRuns = new Map<string, { workflow: string; body: JsonObject }>();
-  const idFor = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
   function setStatus(
     candidateSha: string,
     name: string,
@@ -93,7 +95,7 @@ function fixture() {
       .get(candidateSha)
       ?.find(
         (item) =>
-          item.context === name && (item.creator as JsonObject).login === "github-actions[bot]",
+          item.context === name && object(item.creator).login === "github-actions[bot]",
       );
   }
   function makeRun(
@@ -102,7 +104,7 @@ function fixture() {
     attempt = 1,
     conclusion = "success",
     updated = clock,
-    status = "completed",
+    runStatus = "completed",
   ) {
     const path = profile === "external" ? "pr-tests.yml" : "release-candidate.yml";
     return {
@@ -114,7 +116,7 @@ function fixture() {
       path: ".github/workflows/" + path,
       display_title:
         (profile === "external" ? "PR tests" : "Release candidate checks") + " [" + revision + "]",
-      status,
+      status: runStatus,
       conclusion,
       updated_at: iso(updated),
       pull_requests: [{ number: 1, head: { sha: headSha }, base: { sha: baseSha } }],
@@ -151,7 +153,7 @@ function fixture() {
           String(body.description).startsWith("Awaiting dispatch ")
         )
           throw new Error("Restore failed");
-        const status = setStatus(
+        const writtenStatus = setStatus(
           path.slice(9),
           String(body.context),
           String(body.state),
@@ -167,7 +169,7 @@ function fixture() {
             throw new Error("Intent response lost");
           }
         }
-        return status;
+        return writtenStatus;
       }
       if (path.includes("/jobs?"))
         return {
@@ -222,9 +224,9 @@ function fixture() {
         return { vcs: { revision: providerSha }, project_slug: "gh/example/project", errors: [] };
       }
       if (path.endsWith("/workflow")) {
-        const body = circleRuns.get(pipeline);
-        if (!body && pipeline !== circleId) throw new Error("Unknown Circle pipeline");
-        const params = body?.parameters as JsonObject | undefined;
+        const launch = circleRuns.get(pipeline);
+        if (!launch && pipeline !== circleId) throw new Error("Unknown Circle pipeline");
+        const params = launch === undefined ? undefined : object(launch.parameters);
         const result = circleOutcomes.get(pipeline) ?? outcome;
         const names = [
           ...(params?.run_browser !== false ? ["external-browser"] : []),
@@ -415,7 +417,7 @@ function fixture() {
   };
 }
 
-test("GitHub failure, cancellation, skipped job and controller delay never launch external checks", async () => {
+await test("GitHub failure, cancellation, skipped job and controller delay never launch external checks", async () => {
   const f = fixture();
   for (const conclusion of ["failure", "cancelled"]) {
     f.setRuns(f.makeRun("external", 10, 1, conclusion));
@@ -437,7 +439,7 @@ test("GitHub failure, cancellation, skipped job and controller delay never launc
   assert.equal(f.launches.length, 2);
 });
 
-test("native reruns and another run on the same candidate reuse success without selection or POST", async () => {
+await test("native reruns and another run on the same candidate reuse success without selection or POST", async () => {
   const f = fixture();
   await f.run();
   const success = f.status(externalCircle);
@@ -458,7 +460,7 @@ test("native reruns and another run on the same candidate reuse success without 
   assert.equal(f.selected(), 1);
 });
 
-test("legacy and forged statuses cannot seed the versioned contract; no checks are explicitly skipped", async () => {
+await test("legacy and forged statuses cannot seed the versioned contract; no checks are explicitly skipped", async () => {
   const f = fixture();
   f.setStatus(merge, "veylo/external-circleci", "success", "No applicable checks");
   f.setStatus(merge, externalCircle, "success", "No applicable checks", "untrusted-user");
@@ -469,7 +471,7 @@ test("legacy and forged statuses cannot seed the versioned contract; no checks a
   assert.equal(f.status(externalSemaphore)?.state, "success");
 });
 
-test("release profile uses full independent verification even for an empty PR selection", async () => {
+await test("release profile uses full independent verification even for an empty PR selection", async () => {
   const f = fixture();
   f.setRelease(true);
   f.setSelection();
@@ -477,14 +479,14 @@ test("release profile uses full independent verification even for an empty PR se
   await f.run();
   assert.equal(f.status(externalCircle)?.description, "No applicable checks");
   assert.equal(f.launches.length, 2);
-  const parameters = f.launches[0].body.parameters as JsonObject;
+  const parameters = object(f.launches[0].body.parameters);
   assert.equal(parameters.run_storybook, true);
   assert.equal(parameters.browser_executor, "vm-x64");
   assert.equal(f.status(context("release", "circleci"))?.state, "success");
   assert.equal(f.status(context("release", "semaphore"))?.state, "success");
 });
 
-test("same head with changed base or synthetic SHA cannot adopt native or provider evidence", async () => {
+await test("same head with changed base or synthetic SHA cannot adopt native or provider evidence", async () => {
   const f = fixture();
   await f.run();
   f.setCandidate("d".repeat(40));
@@ -499,7 +501,7 @@ test("same head with changed base or synthetic SHA cannot adopt native or provid
   assert.equal(f.status(externalCircle)?.state, "success");
 });
 
-test("untrusted candidate never receives provider credentials or launches", async () => {
+await test("untrusted candidate never receives provider credentials or launches", async () => {
   const f = fixture();
   f.setTrusted(false);
   await assert.rejects(f.run());
@@ -508,7 +510,7 @@ test("untrusted candidate never receives provider credentials or launches", asyn
   assert.equal(f.status(externalSemaphore)?.state, "failure");
 });
 
-test("explicit retry compares terminal ID and does not affect another provider", async () => {
+await test("explicit retry compares terminal ID and does not affect another provider", async () => {
   const f = fixture();
   await f.run();
   const prior = f.status(externalCircle);
@@ -528,7 +530,7 @@ test("explicit retry compares terminal ID and does not affect another provider",
 });
 
 for (const failure of ["response", "ID", "intent"] as const) {
-  test("partial recovery after lost " + failure + " never duplicates a provider POST", async () => {
+  await test("partial recovery after lost " + failure + " never duplicates a provider POST", async () => {
     const f = fixture();
     if (failure === "response") f.loseResponse();
     if (failure === "ID") f.loseId();
@@ -551,7 +553,7 @@ for (const failure of ["response", "ID", "intent"] as const) {
   });
 }
 
-test("recorded pending provider recovers without duplicate dispatch; only missing provider launches", async () => {
+await test("recorded pending provider recovers without duplicate dispatch; only missing provider launches", async () => {
   const f = fixture();
   f.setStatus(merge, externalCircle, "pending", "circle:" + circleId + ":b");
   await f.run();
@@ -562,7 +564,7 @@ test("recorded pending provider recovers without duplicate dispatch; only missin
   assert.equal(f.status(externalCircle)?.state, "success");
 });
 
-test("PR recovery failures do not suppress the release profile", async () => {
+await test("PR recovery failures do not suppress the release profile", async () => {
   const f = fixture();
   f.setRelease(true);
   f.setRuns(f.makeRun(), f.makeRun("release", 20));
@@ -574,7 +576,7 @@ test("PR recovery failures do not suppress the release profile", async () => {
 
 for (const age of [3600, 7200, 7201, 10800]) {
   for (const statusFirst of [false, true]) {
-    test("dispatch deadline " + age + "s, status first=" + statusFirst, async () => {
+    await test("dispatch deadline " + age + "s, status first=" + statusFirst, async () => {
       const f = fixture();
       f.setStatus(
         merge,
@@ -603,7 +605,7 @@ for (const age of [3600, 7200, 7201, 10800]) {
   }
 }
 
-test("deadline expiring during candidate selection cannot launch a provider", async () => {
+await test("deadline expiring during candidate selection cannot launch a provider", async () => {
   const f = fixture();
   f.setSelectionAdvance(7201);
   await assert.rejects(f.run());
@@ -611,7 +613,7 @@ test("deadline expiring during candidate selection cannot launch a provider", as
   assert.equal(f.status(externalCircle)?.description, "Timed out: Awaiting dispatch");
 });
 
-test("provider failure, wrong candidate or project, missing workflow and cancellation are not success", async () => {
+await test("provider failure, wrong candidate or project, missing workflow and cancellation are not success", async () => {
   const f = fixture();
   const circle = decodeRun("circle:" + circleId + ":b");
   const semaphore = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
@@ -633,7 +635,7 @@ test("provider failure, wrong candidate or project, missing workflow and cancell
   assert.equal(decodeRun("circle:" + circleId + ":b:extra"), undefined);
 });
 
-test("superseded candidate is cancelled using durable IDs and current PR state", async () => {
+await test("superseded candidate is cancelled using durable IDs and current PR state", async () => {
   const f = fixture();
   f.setOutcome("pending");
   await f.run();
@@ -644,7 +646,7 @@ test("superseded candidate is cancelled using durable IDs and current PR state",
   assert.equal(f.cancellations.length, 2);
 });
 
-test("weekly late notification recovers only provider completion inside its original deadline", async () => {
+await test("weekly late notification recovers only provider completion inside its original deadline", async () => {
   for (const completion of [epoch + 2400, epoch + 7200, epoch + 7201]) {
     const f = fixture();
     f.setWeekly(epoch, completion);
@@ -663,7 +665,7 @@ test("weekly late notification recovers only provider completion inside its orig
   }
 });
 
-test("weekly rerun does not launch again, but a different scheduled run may verify unchanged main", async () => {
+await test("weekly rerun does not launch again, but a different scheduled run may verify unchanged main", async () => {
   const f = fixture();
   f.setWeekly(epoch - 600, epoch);
   await f.run("schedule", {}, "weekly");
@@ -675,7 +677,7 @@ test("weekly rerun does not launch again, but a different scheduled run may veri
   assert.equal(f.launches.length, 2);
 });
 
-test("cached providers cannot authorize a native skip, neutral, cancellation or pending rerun", async () => {
+await test("cached providers cannot authorize a native skip, neutral, cancellation or pending rerun", async () => {
   const f = fixture();
   await f.run();
   const external = f.status(externalCircle);
@@ -696,7 +698,7 @@ test("cached providers cannot authorize a native skip, neutral, cancellation or 
   assert.equal(f.launches.length, 2);
 });
 
-test("release native skip is not a release success even with cached provider evidence", async () => {
+await test("release native skip is not a release success even with cached provider evidence", async () => {
   const f = fixture();
   f.setRelease(true);
   f.setRuns(f.makeRun(), f.makeRun("release", 20));
@@ -710,7 +712,7 @@ test("release native skip is not a release success even with cached provider evi
   await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: "true" } }));
 });
 
-test("PR and release provider records use independent pipeline IDs and reconcile each profile", async () => {
+await test("PR and release provider records use independent pipeline IDs and reconcile each profile", async () => {
   const f = fixture();
   f.setRelease(true);
   f.setRuns(f.makeRun(), f.makeRun("release", 20));
@@ -722,7 +724,7 @@ test("PR and release provider records use independent pipeline IDs and reconcile
     const release = f.status(context("release", provider));
     assert.equal(pr?.state, "pending");
     assert.equal(release?.state, "pending");
-    assert.notEqual(pr?.description, release?.description);
+    assert.notEqual(pr.description, release.description);
   }
   f.setOutcome("success");
   await f.run("status");
@@ -733,7 +735,7 @@ test("PR and release provider records use independent pipeline IDs and reconcile
   assert.equal(f.launches.length, 4);
 });
 
-test("publication verification explicitly requires the release label and all release evidence", async () => {
+await test("publication verification explicitly requires the release label and all release evidence", async () => {
   const f = fixture();
   await f.run();
   const inputs = { verify_only: true, verify_release: true };
@@ -746,7 +748,7 @@ test("publication verification explicitly requires the release label and all rel
   await assert.rejects(f.run("workflow_dispatch", { inputs }));
 });
 
-test("missing or duplicate jobs in a partial rerun cannot satisfy a cached native success", async () => {
+await test("missing or duplicate jobs in a partial rerun cannot satisfy a cached native success", async () => {
   const f = fixture();
   await f.run();
   f.setRuns(f.makeRun("external", 10, 2));
@@ -762,7 +764,7 @@ test("missing or duplicate jobs in a partial rerun cannot satisfy a cached nativ
   await assert.rejects(f.run("workflow_dispatch", { inputs: { verify_only: true } }));
 });
 
-test("a failed release provider cannot overwrite an independently successful PR provider", async () => {
+await test("a failed release provider cannot overwrite an independently successful PR provider", async () => {
   const f = fixture();
   f.setRelease(true);
   f.setRuns(f.makeRun(), f.makeRun("release", 20));
@@ -785,7 +787,7 @@ test("a failed release provider cannot overwrite an independently successful PR 
 });
 
 for (const provider of ["circleci", "semaphore"] as const) {
-  test(provider + ": deadline crossed during intent save prevents execution POST", async () => {
+  await test(provider + ": deadline crossed during intent save prevents execution POST", async () => {
     const f = fixture();
     f.setSelection(provider === "circleci" ? "e2e" : "coverage");
     f.setClock(epoch + 7199);
@@ -804,7 +806,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
   });
 
   for (const dimension of ["head", "base", "closed", "trust"] as const) {
-    test(
+    await test(
       provider + ": " + dimension + " changed during intent save prevents old candidate POST",
       async () => {
         const f = fixture();
@@ -826,7 +828,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
     );
   }
 
-  test(provider + ": deadline crossed while fetching final candidate prevents POST", async () => {
+  await test(provider + ": deadline crossed while fetching final candidate prevents POST", async () => {
     const f = fixture();
     f.setSelection(provider === "circleci" ? "e2e" : "coverage");
     f.setClock(epoch + 7199);
@@ -841,7 +843,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
     );
   });
 
-  test(provider + ": known-unsent final API error restores original intent deadline", async () => {
+  await test(provider + ": known-unsent final API error restores original intent deadline", async () => {
     const f = fixture();
     f.setSelection(provider === "circleci" ? "e2e" : "coverage");
     f.onIntent((actual) => {
@@ -863,7 +865,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
     assert.equal(f.status(context("external", provider))?.state, "success");
   });
 
-  test(provider + ": final intent save completed on deadline still permits launch", async () => {
+  await test(provider + ": final intent save completed on deadline still permits launch", async () => {
     const f = fixture();
     f.setSelection(provider === "circleci" ? "e2e" : "coverage");
     f.setClock(epoch + 7199);
@@ -876,7 +878,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
   });
 }
 
-test("Semaphore YAML validation crossed deadline: no intent or execution POST; Circle success remains", async () => {
+await test("Semaphore YAML validation crossed deadline: no intent or execution POST; Circle success remains", async () => {
   const f = fixture();
   f.setClock(epoch + 7199);
   f.onYaml(() => f.setClock(epoch + 7201));
@@ -892,7 +894,7 @@ test("Semaphore YAML validation crossed deadline: no intent or execution POST; C
 });
 
 for (const dimension of ["head", "base"] as const) {
-  test(
+  await test(
     "Semaphore YAML validation changed " + dimension + ": old candidate never launches",
     async () => {
       const f = fixture();
@@ -911,7 +913,7 @@ for (const dimension of ["head", "base"] as const) {
   );
 }
 
-test("Semaphore YAML validation failure is known-unsent; only missing provider recovers", async () => {
+await test("Semaphore YAML validation failure is known-unsent; only missing provider recovers", async () => {
   const f = fixture();
   f.setYamlFailure(true);
   await assert.rejects(f.run());
@@ -930,7 +932,7 @@ test("Semaphore YAML validation failure is known-unsent; only missing provider r
   assert.equal(f.status(externalSemaphore)?.state, "success");
 });
 
-test("native rerun during YAML validation defers execution without losing original deadline", async () => {
+await test("native rerun during YAML validation defers execution without losing original deadline", async () => {
   const f = fixture();
   f.setSelection("coverage");
   f.onYaml(() => f.setRuns(f.makeRun("external", 10, 2, "success", epoch, "in_progress")));
@@ -943,7 +945,7 @@ test("native rerun during YAML validation defers execution without losing origin
   assert.equal(f.launches.length, 1);
 });
 
-test("native rerun during intent save defers execution without losing original deadline", async () => {
+await test("native rerun during intent save defers execution without losing original deadline", async () => {
   const f = fixture();
   f.setSelection("e2e");
   f.onIntent(() => f.setRuns(f.makeRun("external", 10, 2, "success", epoch, "in_progress")));
@@ -956,7 +958,7 @@ test("native rerun during intent save defers execution without losing original d
   assert.equal(f.launches.length, 1);
 });
 
-test("lost intent response is known-unsent and can recover without extending its deadline", async () => {
+await test("lost intent response is known-unsent and can recover without extending its deadline", async () => {
   const f = fixture();
   f.setLoseIntentResponse(true);
   await assert.rejects(f.run());
@@ -974,7 +976,7 @@ test("lost intent response is known-unsent and can recover without extending its
   assert.equal(f.status(externalCircle)?.state, "success");
 });
 
-test("failed restoration after lost intent response remains fail-closed", async () => {
+await test("failed restoration after lost intent response remains fail-closed", async () => {
   const f = fixture();
   f.setLoseIntentResponse(true);
   f.setFailUnsentRestore(true);
@@ -993,7 +995,7 @@ test("failed restoration after lost intent response remains fail-closed", async 
 
 for (const provider of ["circleci", "semaphore"] as const) {
   for (const initiallyLabeled of [false, true]) {
-    test(
+    await test(
       provider +
         ": ordinary PR launch is independent of " +
         (initiallyLabeled ? "removing" : "adding") +
@@ -1022,7 +1024,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
       },
     );
   }
-  test(
+  await test(
     provider + ": release label removed during intent save defers only release launch",
     async () => {
       const f = fixture();
@@ -1068,7 +1070,7 @@ for (const provider of ["circleci", "semaphore"] as const) {
 }
 
 for (const initiallyLabeled of [false, true]) {
-  test("ordinary Semaphore launch is independent of release label change during YAML validation", async () => {
+  await test("ordinary Semaphore launch is independent of release label change during YAML validation", async () => {
     const f = fixture();
     f.setRelease(initiallyLabeled);
     f.setSelection("coverage");
@@ -1081,7 +1083,7 @@ for (const initiallyLabeled of [false, true]) {
   });
 }
 
-test("release label removed during YAML validation blocks only release Semaphore execution", async () => {
+await test("release label removed during YAML validation blocks only release Semaphore execution", async () => {
   const f = fixture();
   f.setRelease(true);
   const pr = f.makeRun();
@@ -1099,7 +1101,7 @@ test("release label removed during YAML validation blocks only release Semaphore
   assert.deepEqual(f.status(externalSemaphore), normal);
 });
 
-test("publication verification rechecks release eligibility after reading all evidence", async () => {
+await test("publication verification rechecks release eligibility after reading all evidence", async () => {
   const f = fixture();
   f.setRelease(true);
   f.setRuns(f.makeRun(), f.makeRun("release", 20));
