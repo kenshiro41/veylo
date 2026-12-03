@@ -139,6 +139,9 @@ jobs:
     outputs:
       attempt: ${{ steps.attempt.outputs.number }}
       e2e_shards: ${{ steps.changes.outputs.e2e_shards }}
+      e2e_workers: ${{ steps.changes.outputs.e2e_workers }}
+      mutation_shards: ${{ steps.changes.outputs.mutation_shards }}
+      release: ${{ steps.changes.outputs.release }}
       static: ${{ steps.changes.outputs.static }}
       runtime: ${{ steps.changes.outputs.runtime }}
       deploy: ${{ steps.changes.outputs.deploy }}
@@ -195,14 +198,20 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RELEASE: ${{ vars.NATIVE_CI_PILOT == 'true' && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
-          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '1' }}
+          RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
+          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '2' }}
+          WORKERS: ${{ vars.NATIVE_CI_E2E_WORKERS || '2' }}
+          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '2' }}
         run: |
           set -euo pipefail
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+          case "$WORKERS" in
+            2|4) ;;
+            *) echo "::error::NATIVE_CI_E2E_WORKERS must be 2 or 4"; exit 1 ;;
+          esac
+          echo "e2e_workers=$WORKERS" >> "$GITHUB_OUTPUT"
           if [[ "$RELEASE" == true ]]; then
-            for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
-              echo "$key=true"
-            done >> "$GITHUB_OUTPUT"
+            bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" all >> "$GITHUB_OUTPUT"
           else
             bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
@@ -210,12 +219,17 @@ jobs:
             1|2|4) ;;
             *) echo "::error::NATIVE_CI_E2E_SHARDS must be 1, 2 or 4"; exit 1 ;;
           esac
+          case "$MUTATION_SHARDS" in
+            1|2|4) ;;
+            *) echo "::error::NATIVE_CI_MUTATION_SHARDS must be 1, 2 or 4"; exit 1 ;;
+          esac
+          echo "mutation_shards=$(node -e 'const n=Number(process.argv[1]); console.log(JSON.stringify(Array.from({length:n},(_,i)=>({index:i+1,total:n}))))' "$MUTATION_SHARDS")" >> "$GITHUB_OUTPUT"
           echo "e2e_shards=$(node -e 'const n=Number(process.argv[1]); console.log(JSON.stringify(Array.from({length:n},(_,i)=>({index:i+1,total:n}))))' "$SHARDS")" >> "$GITHUB_OUTPUT"
 
   static:
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     needs: [auto-format, prepare]
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',static,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -224,7 +238,14 @@ jobs:
       - uses: ./.github/actions/setup-bun
         id: install
       - run: bun run format:check
+        id: format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - name: Show formatter diff on failure
+        if: ${{ !cancelled() && steps.format.outcome == 'failure' }}
+        run: |
+          bun run format
+          git diff -- .github scripts docs README.md
+          git restore --worktree -- .
       - run: bun run check:structure
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
       - run: bun run lint
@@ -233,29 +254,14 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.prepare.outputs.static == 'true' || needs.auto-format.outputs.lint == 'failure') }}
       - run: bun run typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
-
-  ci-tools:
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.workflows == 'true' || needs.prepare.outputs.dependencies == 'true' || needs.prepare.outputs.runtime == 'true' || needs.prepare.outputs.deploy == 'true' || needs.prepare.outputs.performance == 'true' || needs.prepare.outputs.browser == 'true') }}
-    needs: [auto-format, prepare]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-bun
-        id: install
       - name: Verify CI path selection
-        if: needs.prepare.outputs.workflows == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.workflows == 'true' }}
         run: |
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
-          node --experimental-strip-types --test .github/ci/native-verification.test.ts
-          bash .github/ci/external-checks.test.sh
-          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
-          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
+          node --experimental-strip-types --test .github/ci/native-verification.test.ts .github/ci/native-release-evidence.test.ts
       - name: Verify Playwright suite discovery
-        if: needs.prepare.outputs.browser == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.browser == 'true' }}
         run: |
           bun run test:e2e --list
           bun run test:ui:a11y --list
@@ -263,25 +269,31 @@ jobs:
           bun run test:preview --project=visual --list
           bun run test:preview --project=production --list
       - name: Validate GitHub Actions workflows
-        if: ${{ !cancelled() && needs.prepare.outputs.workflows == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.workflows == 'true' }}
         shell: bash
         run: bash .github/ci/actionlint.sh
       - name: Audit dependencies
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.dependencies == 'true' }}
         run: bun audit
       - run: bun run test:mutation:runner
-        if: needs.prepare.outputs.runtime == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.runtime == 'true' }}
       - run: bun run test:deploy
-        if: needs.prepare.outputs.deploy == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.deploy == 'true' }}
       - run: bun run test:security-audit
-        if: needs.prepare.outputs.runtime == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.runtime == 'true' }}
       - run: bun run test:performance:report
-        if: needs.prepare.outputs.performance == 'true'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.performance == 'true' }}
+      - run: bun run check:unused
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.code_analysis == 'true' }}
+      - run: bun run check:duplicates
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.code_analysis == 'true' }}
+      - run: bun run check:duplicates:tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.code_analysis == 'true' }}
 
   cloudflare:
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true') }}
     needs: [auto-format, prepare]
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',cloudflare,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -293,9 +305,9 @@ jobs:
         if: needs.prepare.outputs.runtime == 'true'
 
   vitest:
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true' || (vars.NATIVE_CI_PILOT == 'true' && needs.prepare.outputs.coverage == 'true')) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true' || (needs.prepare.outputs.coverage == 'true')) }}
     needs: [auto-format, prepare]
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',vitest,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -303,13 +315,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
         id: install
-      - name: Install Chromium headless shell
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
-        run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Run Vitest once with coverage when selected
         env:
-          COVERAGE: ${{ vars.NATIVE_CI_PILOT == 'true' && needs.prepare.outputs.coverage == 'true' }}
+          COVERAGE: ${{ needs.prepare.outputs.coverage == 'true' }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: |
           if [[ "$COVERAGE" == true ]]; then
@@ -320,37 +333,43 @@ jobs:
 
   e2e:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.e2e == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.e2e == 'true') }}
     strategy:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.prepare.outputs.e2e_shards || '[{"index":1,"total":1}]') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',e2e,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
-      - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }}
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
+      - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS"
+        env:
+          WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
 
   a11y:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.a11y == 'true') }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.a11y == 'true') }}
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',a11y,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run test:ui:a11y
 
   preview:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.visual == 'true' || needs.prepare.outputs.pwa == 'true' || needs.prepare.outputs.preview == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.visual == 'true' || needs.prepare.outputs.pwa == 'true' || needs.prepare.outputs.preview == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -358,7 +377,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - name: Install visual baseline fonts
         if: needs.prepare.outputs.visual == 'true'
         run: |
@@ -381,34 +400,44 @@ jobs:
 
   storybook:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.storybook == 'true') }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.storybook == 'true') }}
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',storybook,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run build:storybook
       - run: bun run test:storybook
 
   mutation:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.mutation == 'true') }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mutation == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.mutation_shards || '[{"index":1,"total":1}]') }}
+    runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',mutation,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run test:mutation:targets
+        env:
+          VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
 
   performance:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.perf == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.perf == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -416,29 +445,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
-      - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
+      - uses: ./.github/actions/setup-chromium
       - run: bun run perf
 
-  code-analysis:
-    needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.code_analysis == 'true') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-bun
-      - run: bun run check:unused
-      - run: bun run check:duplicates
-      - run: bun run check:duplicates:tests
-
-  unit-tests:
-    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-unit-tests' || 'unit-tests' }}
+  native-required:
+    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}
     needs:
       - prepare
       - static
-      - ci-tools
       - cloudflare
       - vitest
       - e2e
@@ -447,7 +461,6 @@ jobs:
       - storybook
       - mutation
       - performance
-      - code-analysis
     if: ${{ always() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -455,11 +468,14 @@ jobs:
       - name: Reject cancellation
         if: ${{ cancelled() }}
         run: exit 1
-      - name: Require a fresh complete attempt
+      - name: Require public repository and fresh complete attempt
         if: ${{ !cancelled() }}
         env:
+          PUBLIC: ${{ !github.event.repository.private }}
           PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-        run: test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+        run: |
+          test "$PUBLIC" = true
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !cancelled() && success() }}
         with:
@@ -467,35 +483,13 @@ jobs:
       - name: Require selected verification results
         if: ${{ !cancelled() && success() }}
         env:
-          PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
           NEEDS: ${{ toJSON(needs) }}
         run: node --experimental-strip-types .github/ci/native-verification.cli.ts
-      - name: Reject late cancellation
-        if: ${{ cancelled() }}
-        run: exit 1
-
-  native-required:
-    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}
-    needs: [prepare, unit-tests]
-    if: ${{ always() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Reject cancellation
-        if: ${{ cancelled() }}
-        run: exit 1
-      - name: Require native pilot and successful verification
-        if: ${{ !cancelled() }}
+      - name: Require full release verification
+        if: ${{ !cancelled() && success() && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
         env:
-          PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
-          PUBLIC: ${{ !github.event.repository.private }}
-          RESULT: ${{ needs.unit-tests.result }}
-          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-        run: |
-          test "$PUBLIC" = true
-          test "$PILOT" = true
-          test "$RESULT" = success
-          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          NEEDS: ${{ toJSON(needs) }}
+        run: node --experimental-strip-types .github/ci/native-verification.cli.ts --release
       - name: Reject late cancellation
         if: ${{ cancelled() }}
         run: exit 1

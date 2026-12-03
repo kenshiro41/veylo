@@ -142,8 +142,8 @@ check_path tests/visual/example.test.ts true true true
 expect "$output" browser true
 check_path docs/guide.md false false false
 expect "$output" browser false
-# Verify all external flags, in both merge and head modes.
-expect_external() {
+# Verify all suite flags, in both merge and head modes.
+expect_suites() {
   local key
   for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
     case " $* " in
@@ -153,51 +153,51 @@ expect_external() {
   done
 }
 check_path docs/guide.md false false false
-expect_external
+expect_suites
 check_path apps/api/src/index.ts true true true
-expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+expect_suites e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
 check_path packages/db/migrations/001.sql true true true
-expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+expect_suites e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
 check_path apps/api/src/observability/log-failure.ts true true true
-expect_external coverage mutation
+expect_suites coverage mutation
 check_path apps/web/src/example.test.ts true true true
-expect_external coverage mutation
+expect_suites coverage mutation
 check_path tests/e2e/example.test.ts true true true
-expect_external coverage mutation
+expect_suites coverage mutation
 check_path apps/web/src/ui/example.module.css true true true
-expect_external e2e a11y visual storybook pwa preview perf
+expect_suites e2e a11y visual storybook pwa preview perf
 check_path tests/visual/ui-visual.spec.ts true false false
-expect_external visual
+expect_suites visual
 check_path tests/e2e/editor.fixture.ts true false false
-expect_external e2e
+expect_suites e2e
 check_path tests/fixtures/browser/veylo.fixture.ts true false false
-expect_external e2e a11y visual pwa preview
+expect_suites e2e a11y visual pwa preview
 check_path tests/accessibility/ui-accessibility.spec.ts true false false
-expect_external a11y
+expect_suites a11y
 check_path tests/pwa/approval-link.spec.ts true false false
-expect_external pwa
+expect_suites pwa
 check_path tests/production/design-baseline.spec.ts true false false
-expect_external preview
+expect_suites preview
 check_path tests/visual/ui-visual.spec.ts-snapshots/editor.png true false false
-expect_external visual
+expect_suites visual
 check_path playwright.preview.config.ts true false false
-expect_external visual pwa preview
+expect_suites visual pwa preview
 check_path playwright.config.ts true false false
-expect_external e2e a11y visual pwa preview
+expect_suites e2e a11y visual pwa preview
 check_path knip.json false false false
-expect_external code_analysis
+expect_suites code_analysis
 check_path scripts/performance/report.test.ts true false false
-expect_external perf
+expect_suites perf
 check_path mutator.config.ts true true true
-expect_external mutation
+expect_suites mutation
 reset_case
 git rm -q docs/guide.md
 compare
-expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
-for path in .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml; do
+expect_suites e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+for path in .github/workflows/pr-tests.yml .github/actions/setup-bun/action.yml .github/ci/native-verification.ts; do
   check_path "$path" true true true
   expect "$head_output" workflows true
   expect "$output" workflows true
-  expect_external e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
+  expect_suites e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
 done
 echo "CI path selection passed"

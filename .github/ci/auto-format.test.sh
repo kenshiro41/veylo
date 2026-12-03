@@ -190,7 +190,7 @@ check_old_head() (
 
   git checkout -q --detach "$initial"
   mkdir -p .github/ci
-  cp "$ci_dir/auto-format.sh" "$ci_dir/check-paths.sh" .github/ci/
+  cp "$ci_dir/auto-format.sh" "$ci_dir/check-paths.sh" "$ci_dir/selection-flags.json" .github/ci/
   git add .github/ci
   git commit -qm 'new CI controls'
   local base workflow_sha

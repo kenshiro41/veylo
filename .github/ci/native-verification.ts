@@ -1,36 +1,13 @@
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "./record.ts";
+import selection from "./selection-flags.json" with { type: "json" };
 
 function record(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-const baseFlags = [
-  "static",
-  "workflows",
-  "dependencies",
-  "runtime",
-  "deploy",
-  "performance",
-  "browser",
-];
-const suiteFlags = [
-  "coverage",
-  "e2e",
-  "a11y",
-  "visual",
-  "pwa",
-  "preview",
-  "storybook",
-  "mutation",
-  "perf",
-  "code_analysis",
-];
+export const selectionFlags = [...selection.base, ...selection.suites];
 
-export const selectionFlags = [...baseFlags, ...suiteFlags];
-
-export function verificationErrors(input: unknown, pilot: boolean, cancelled: boolean): string[] {
+export function verificationErrors(input: unknown, cancelled: boolean): string[] {
   if (cancelled) return ["Workflow cancelled"];
   const needs = record(input);
   const outputs = record(record(needs.prepare).outputs);
@@ -39,20 +16,17 @@ export function verificationErrors(input: unknown, pilot: boolean, cancelled: bo
   );
   if (invalid.length) return [`Missing or invalid selection: ${invalid.join(", ")}`];
   const selected = (...keys: string[]) => keys.some((key) => outputs[key] === "true");
-  const suites = (...keys: string[]) => pilot && selected(...keys);
   const expected = {
     prepare: true,
     static: true,
-    "ci-tools": selected(...baseFlags.filter((key) => key !== "static")),
     cloudflare: selected("runtime"),
-    vitest: selected("runtime") || suites("coverage"),
-    e2e: suites("e2e"),
-    a11y: suites("a11y"),
-    preview: suites("visual", "pwa", "preview"),
-    storybook: suites("storybook"),
-    mutation: suites("mutation"),
-    performance: suites("perf"),
-    "code-analysis": suites("code_analysis"),
+    vitest: selected("runtime") || selected("coverage"),
+    e2e: selected("e2e"),
+    a11y: selected("a11y"),
+    preview: selected("visual", "pwa", "preview"),
+    storybook: selected("storybook"),
+    mutation: selected("mutation"),
+    performance: selected("perf"),
   };
   const errors: string[] = [];
   for (const [name, required] of Object.entries(expected)) {
@@ -62,4 +36,11 @@ export function verificationErrors(input: unknown, pilot: boolean, cancelled: bo
     }
   }
   return errors;
+}
+
+export function releaseSelectionErrors(input: unknown): string[] {
+  const outputs = record(record(record(input).prepare).outputs);
+  if (outputs.release !== "true") return ["Release profile missing"];
+  const missing = selectionFlags.filter((flag) => outputs[flag] !== "true");
+  return missing.length ? [`Missing release selection: ${missing.join(", ")}`] : [];
 }

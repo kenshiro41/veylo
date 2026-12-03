@@ -3,16 +3,21 @@ set -euo pipefail
 
 base=$1
 head=$2
+flags_file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/selection-flags.json"
+
+emit_selected() {
+  node --input-type=commonjs -e 'const flags = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); const keys = process.argv[2] === "all" ? [...flags.base, ...flags.suites] : flags.suites; for (const key of keys) console.log(key + "=true")' "$flags_file" "$1"
+}
+
 # Refuse to narrow checks when the event or comparison cannot be verified.
 all_checks() {
-  for check in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
-    echo "$check=true"
-  done
+  emit_selected all
   exit 0
 }
 
 [[ "${GITHUB_RUN_ATTEMPT:-1}" == 1 ]] || all_checks
 case "${3:-merge}" in
+  all) all_checks ;;
   head)
     # The formatter edits the actual head, not the synthetic merge commit.
     [[ "$(git rev-parse HEAD)" == "$head" ]] || all_checks
@@ -46,13 +51,13 @@ non_code=(
   ':(exclude,glob).agents/**/*.md'
   ':(exclude,glob).serena/**'
   ':(exclude,glob).vscode/**'
-  ':(exclude).github/cloudflare-build-watch.json'
   ':(exclude).env.example'
   ':(exclude).ignore'
   ':(exclude)knip.json'
   ':(exclude).jscpd.json'
   ':(exclude).jscpd-tests.json'
   ':(exclude).github/workflows/dependency-audit.yml'
+  ':(exclude).github/cloudflare-build-watch.json'
   ':(exclude).github/actionlint.yaml'
 )
 # E2E and Storybook are separate runners. Keep unknown test paths and shared
@@ -90,7 +95,7 @@ performance=$(changed scripts/performance package.json bun.lock bunfig.toml \
   ':(glob)**/package.json' tsconfig.json .oxlintrc.json .github/workflows/pr-tests.yml .github/actions .github/ci)
 dependencies=$(changed bun.lock bunfig.toml ':(glob)**/package.json' \
   .github/workflows/pr-tests.yml .github/workflows/dependency-audit.yml .github/actions .github/ci)
-workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci .circleci .semaphore)
+workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci)
 
 browser=$(changed tests/e2e tests/accessibility tests/visual tests/pwa tests/production \
   tests/fixtures/browser playwright.config.ts playwright.preview.config.ts package.json bun.lock bunfig.toml \
@@ -103,7 +108,7 @@ printf '%s\n' "static=$static" "runtime=$runtime" "deploy=$deploy" \
 # A narrow classification is allowed only for paths with an established
 # independent contract. Shared API/DB/crypto/UI code and unknown paths can
 # affect displayed data, errors or interaction and therefore enable all.
-external_scoped=(
+suite_scoped=(
   ":(exclude,glob)tests/**/*.test.ts"
   ":(exclude,glob)apps/**/src/**/*.test.ts"
   ":(exclude,glob)packages/**/src/**/*.test.ts"
@@ -118,11 +123,9 @@ external_scoped=(
   ":(exclude)scripts/deploy-config.ts"
   ":(exclude)playwright.config.ts"
 )
-if [[ "$(changed . "${non_code[@]}" "${independent_tools[@]}" "${external_scoped[@]}")" == true ]] ||
+if [[ "$(changed . "${non_code[@]}" "${independent_tools[@]}" "${suite_scoped[@]}")" == true ]] ||
    ! git diff --quiet --no-renames --diff-filter=D "$base" HEAD --; then
-  for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
-    echo "$key=true"
-  done
+  emit_selected suites
   exit 0
 fi
 
