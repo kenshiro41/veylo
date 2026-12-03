@@ -1,22 +1,22 @@
 name: PR tests
-run-name: ${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && 'Ignored metadata event' || 'PR tests' }} [${{ github.sha }}]
+run-name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'Ignored metadata event' || 'PR tests' }} [${{ github.sha }}]
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-tests-${{ github.event.pull_request.number }}${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && format('-ignored-{0}', github.run_id) || '' }}
+  group: pr-tests-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   auto-format:
     if: >-
       ${{ !cancelled() &&
-      !(github.event.action == 'edited' && !github.event.changes.base.ref.from) &&
+      !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.ref != 'main' &&
@@ -133,11 +133,12 @@ jobs:
     permissions:
       contents: read
     needs: [auto-format, format-push]
-    if: ${{ !cancelled() && !(github.event.action == 'edited' && !github.event.changes.base.ref.from) }}
+    if: ${{ !cancelled() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       attempt: ${{ steps.attempt.outputs.number }}
+      e2e_shards: ${{ steps.changes.outputs.e2e_shards }}
       static: ${{ steps.changes.outputs.static }}
       runtime: ${{ steps.changes.outputs.runtime }}
       deploy: ${{ steps.changes.outputs.deploy }}
@@ -194,7 +195,22 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          RELEASE: ${{ vars.NATIVE_CI_PILOT == 'true' && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
+          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '1' }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE" == true ]]; then
+            for key in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
+              echo "$key=true"
+            done >> "$GITHUB_OUTPUT"
+          else
+            bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          case "$SHARDS" in
+            1|2|4) ;;
+            *) echo "::error::NATIVE_CI_E2E_SHARDS must be 1, 2 or 4"; exit 1 ;;
+          esac
+          echo "e2e_shards=$(node -e 'const n=Number(process.argv[1]); console.log(JSON.stringify(Array.from({length:n},(_,i)=>({index:i+1,total:n}))))' "$SHARDS")" >> "$GITHUB_OUTPUT"
 
   static:
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
@@ -304,6 +320,10 @@ jobs:
   e2e:
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.e2e == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.e2e_shards || '[{"index":1,"total":1}]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -312,7 +332,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
-      - run: bun run test:e2e
+      - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }}
 
   a11y:
     needs: prepare
@@ -413,7 +433,7 @@ jobs:
       - run: bun run check:duplicates:tests
 
   unit-tests:
-    name: ${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && 'ignored-unit-tests' || 'unit-tests' }}
+    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-unit-tests' || 'unit-tests' }}
     needs:
       - prepare
       - static
@@ -427,7 +447,7 @@ jobs:
       - mutation
       - performance
       - code-analysis
-    if: ${{ always() && !(github.event.action == 'edited' && !github.event.changes.base.ref.from) }}
+    if: ${{ always() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
