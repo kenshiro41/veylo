@@ -92,7 +92,8 @@ export async function latestRun(
       (run) =>
         run.profile === profile &&
         matches(run, candidate) &&
-        run.title !== "Ignored label event [" + candidate.merge + "]",
+        run.title !== "Ignored label event [" + candidate.merge + "]" &&
+        run.title !== "Ignored metadata event [" + candidate.merge + "]",
     );
   return runs.toSorted((a, b) => b.sequence - a.sequence || b.attempt - a.attempt)[0];
 }
