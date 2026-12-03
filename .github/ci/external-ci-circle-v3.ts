@@ -118,13 +118,14 @@ async function circlePages(api: Api, path: string) {
       requireCondition(pageItems.length <= workflowPageSize, "CircleCI page exceeds limit"),
     );
     items.push(...pageItems);
-    cursor = workflowCursor(response);
-    if (cursor !== null) {
+    const next = workflowCursor(response);
+    if (next !== null) {
       responseField("circleci", "reconcile", "page.next", () =>
-        requireCondition(!cursors.has(cursor), "Repeated CircleCI cursor"),
+        requireCondition(!cursors.has(next), "Repeated CircleCI cursor"),
       );
-      cursors.add(cursor);
+      cursors.add(next);
     }
+    cursor = next;
   } while (cursor !== null);
   return items;
 }
