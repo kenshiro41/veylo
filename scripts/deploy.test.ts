@@ -7,11 +7,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deploy } from "./deploy";
-import { requireProductionContext } from "./release-gate";
-
-function deployVerified(directory: string) {
-  return deploy(directory, () => Promise.resolve());
-}
 const commandSchema = v.object({
   task: v.string(),
   args: v.array(v.string()),
@@ -128,7 +123,7 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   responses.set(widgetSearch, { result: [] });
   responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
-  await deployVerified(root);
+  await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
@@ -187,8 +182,8 @@ test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
     const config = structuredClone(baseConfig);
     config.d1_databases[0].database_id = id;
     await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
-    await deployVerified(root);
-    await deployVerified(root);
+    await deploy(root);
+    await deploy(root);
     expect(fetchMock.mock.calls).toHaveLength(8);
     expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
     const generated = v.parse(
@@ -209,7 +204,7 @@ test("resolves an existing Turnstile widget on a later search page", async () =>
   responses.set("GET challenges/widgets?per_page=100&page=2", {
     result: [widget],
   });
-  await deployVerified(root);
+  await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
@@ -228,7 +223,7 @@ test("resolves an exact database name on a later search page", async () => {
   responses.set("GET d1/database?name=veylo-db&per_page=100&page=2", {
     result: [{ name: "veylo-db", uuid: dbId }],
   });
-  await deployVerified(root);
+  await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
@@ -239,7 +234,7 @@ test("resolves an exact database name on a later search page", async () => {
 });
 test("creates a database when the search only returns different names", async () => {
   responses.set(databaseSearch, { result: [{ name: "veylo-db-backup", uuid: "other-id" }] });
-  await deployVerified(root);
+  await deploy(root);
   expect(
     fetchMock.mock.calls
       .filter(([, init]) => init?.method === "POST")
@@ -256,8 +251,8 @@ test("repeated deploys reuse existing resources and respect a configured databas
   config.d1_databases[0].database_id = dbId;
   await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
   responses.set(`GET d1/database/${dbId}`, { result: { uuid: dbId } });
-  await deployVerified(root);
-  await deployVerified(root);
+  await deploy(root);
+  await deploy(root);
   expect(fetchMock.mock.calls).toHaveLength(8);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   const generated = v.parse(
@@ -268,7 +263,7 @@ test("repeated deploys reuse existing resources and respect a configured databas
 });
 test("production settings are used even if the shell contains a development origin", async () => {
   process.env.APP_ORIGIN = "http://localhost:4317";
-  await deployVerified(root);
+  await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
     await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
@@ -282,15 +277,15 @@ test("production settings are used even if the shell contains a development orig
 }); // Bun types rejects matchers as void; Promise.resolve still awaits their runtime promise.
 test("Turnstile permission errors or missing secrets stop before build and deployment", async () => {
   responses.set(widgetSearch, { status: 403 });
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("API request failed"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("API request failed"));
   expect(await commands()).toEqual([]);
   responses.set(widgetSearch, { status: 404 });
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("Turnstile Widget"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile Widget"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
   responses.set(widgetSearch, { result: [widget] });
   responses.set(`GET challenges/widgets/${widget.sitekey}`, { result: { ...widget, secret: "" } });
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("Turnstile"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile"));
   expect(await commands()).toEqual([]);
 });
 test.each([
@@ -307,12 +302,12 @@ test.each([
   const config = structuredClone(baseConfig);
   config.vars.APP_ORIGIN = value;
   await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("APP_ORIGIN"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("APP_ORIGIN"));
   expect(fetchMock).not.toHaveBeenCalled();
 });
 test("missing credentials stop before any API calls or child commands", async () => {
   delete process.env.CLOUDFLARE_API_TOKEN;
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("CLOUDFLARE_API_TOKEN"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("CLOUDFLARE_API_TOKEN"));
   expect(fetchMock).not.toHaveBeenCalled();
   expect(await commands()).toEqual([]);
 });
@@ -321,7 +316,7 @@ test.each([403, 404, 500])(
   async (status) => {
     responses.set(databaseSearch, { status });
     await Promise.resolve(
-      expect(deployVerified(root)).rejects.toThrow(status === 404 ? "検索" : "API request failed"),
+      expect(deploy(root)).rejects.toThrow(status === 404 ? "検索" : "API request failed"),
     );
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     expect(await commands()).toEqual([]);
@@ -329,7 +324,7 @@ test.each([403, 404, 500])(
 );
 test("a database search result without a UUID stops without creating a replacement database", async () => {
   responses.set(databaseSearch, { result: [{ name: "veylo-db" }] });
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("ID を取得"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("ID を取得"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
@@ -338,13 +333,13 @@ test("an unavailable configured database ID never falls back to a new empty data
   config.d1_databases[0].database_id = dbId;
   await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
   responses.set(`GET d1/database/${dbId}`, { status: 404 });
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("既存 DB"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("既存 DB"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
 test.each(["build", "migrate"])("a failed %s stops before Worker deployment", async (task) => {
   await Bun.write(`${root}/fail-task`, task);
-  await Promise.resolve(expect(deployVerified(root)).rejects.toThrow("failed (1)"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("failed (1)"));
   expect((await commands()).map(({ task: candidateTask }) => candidateTask)).toEqual(
     task === "build" ? ["build"] : ["build", "migrate"],
   );
@@ -383,49 +378,4 @@ test("drops unsafe unknown Wrangler fields without changing ordinary settings", 
   expect(output).toEqual(baseConfig);
   expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
   expect(Object.hasOwn(output, "__proto__")).toBe(false);
-});
-
-test("release verification blocks provisioning and rechecks before migration", async () => {
-  const denied = () => Promise.reject(new Error("Release evidence rejected"));
-  await Promise.resolve(expect(deploy(root, denied)).rejects.toThrow("Release evidence rejected"));
-  expect(fetchMock).not.toHaveBeenCalled();
-  expect(await commands()).toEqual([]);
-
-  let checks = 0;
-  const verify = () => {
-    checks++;
-    return checks === 1 ? Promise.resolve() : denied();
-  };
-  await Promise.resolve(expect(deploy(root, verify)).rejects.toThrow("Release evidence rejected"));
-  expect(checks).toBe(2);
-  expect((await commands()).map(({ task }) => task)).toEqual(["build"]);
-});
-
-test("a stale release after migration cannot deploy the Worker", async () => {
-  let checks = 0;
-  const verify = () => {
-    checks++;
-    return checks < 3 ? Promise.resolve() : Promise.reject(new Error("Release is not current main"));
-  };
-  await Promise.resolve(expect(deploy(root, verify)).rejects.toThrow("Release is not current main"));
-  expect(checks).toBe(3);
-  expect((await commands()).map(({ task }) => task)).toEqual(["build", "migrate"]);
-});
-
-test("production deployment requires the dedicated main workflow and cutover", () => {
-  const commit = "a".repeat(40);
-  const context = {
-    GITHUB_ACTIONS: "true",
-    GITHUB_REPOSITORY: "kenshiro41/veylo",
-    GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_REF: "refs/heads/main",
-    GITHUB_WORKFLOW_REF: "kenshiro41/veylo/.github/workflows/deploy-production.yml@refs/heads/main",
-    GITHUB_SHA: commit,
-    VEYLO_PRODUCTION_CUTOVER: "true",
-  };
-  expect(() => requireProductionContext(context, commit)).not.toThrow();
-  for (const key of Object.keys(context)) {
-    expect(() => requireProductionContext({ ...context, [key]: "" }, commit)).toThrow();
-  }
-  expect(() => requireProductionContext(context, "b".repeat(40))).toThrow();
 });

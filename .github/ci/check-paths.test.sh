@@ -51,7 +51,7 @@ check_path() {
 
 for path in docs/guide.md README.md AGENTS.md .agents/skills/example/SKILL.md \
   .serena/project.yml .vscode/settings.json .env.example .ignore knip.json \
-  .jscpd.json .jscpd-tests.json; do
+  .jscpd.json .jscpd-tests.json .github/cloudflare-build-watch.json; do
   check_path "$path" false false false
   expect "$output" dependencies false
   expect "$output" workflows false

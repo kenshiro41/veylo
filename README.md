@@ -94,25 +94,62 @@ Wrangler 設定は開発用と本番用で分離しています。
 | dev  | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc)   | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
 | prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
 
-`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定、`Deploy production` Workflow の本番公開は prod 設定を使用します。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
+`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定、`bun run deploy` と Cloudflare Workers Builds の本番公開は prod 設定を使用します。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
 
 ### 初回準備と公開手順
 
-1. Cloudflare で R2 を有効にし、対象アカウントに本番 Zone を用意します。
-2. 旧 Workers Builds の本番自動公開、実行中の build、deploy hook、ローカル用の旧公開資格情報を停止・整理します。すべての公開経路が停止したことを確認してから、GitHub の `production` Environment を main 限定で作成します。
-3. Environment variable に `CLOUDFLARE_ACCOUNT_ID`、Environment secret に `CLOUDFLARE_API_TOKEN` を設定します。トークンは対象アカウント・Zone の Workers Scripts、D1、R2、Turnstile、Workers Routes の編集と必要な参照権限に限定します。必要な場合は PostHog の公開用変数も設定します。
-4. 必須チェックの強制保護と旧経路の停止を確認してから、Environment variable `VEYLO_PRODUCTION_CUTOVER=true` を設定します。
-5. `release-candidate` ラベル付き PR の全 CI を成功させ、main にマージします。Actions → Deploy production → Run workflow で main を選択して公開します。
+1. Cloudflare で R2 を有効化し、同一アカウントに `ken41.com` のアクティブな Zone を用意します（ローカル開発には認証情報不要）。
+2. `.env.example` を `.env` へコピーし、`CLOUDFLARE_ACCOUNT_ID` と `CLOUDFLARE_API_TOKEN` を設定します。API トークンは対象アカウントに限定し、「Edit Cloudflare Workers」テンプレートへ **D1: Edit / Workers R2 Storage: Edit / Account Settings: Read / Turnstile の編集権限**、および `ken41.com` Zone の **Zone: Read / Workers Routes: Edit** を追加します。
+3. 依存関係導入後、初回も更新時も次を実行します。
 
-公開 Workflow は同一の concurrency group を使用し、稼働中の公開を新しい run で中断しません。main の更新は公開操作とは独立しているため、DB 移行前と Worker 公開直前に検証済み release と現在の main を再照合します。古い候補の実行は停止し、新しい公開が先行した後に旧候補を公開することを防ぎます。移行中に main が進んだ場合、DB 移行済みの変更を自動で巻き戻さず、最新の検証済み main を公開し直します。破壊的な移行は互換性のある段階移行または明示的なメンテナンス手順を必要とします。
+```sh
+bun install --frozen-lockfile
+bun run deploy
+```
 
 - **デプロイ処理**: 既存の D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します（`wrangler.prod.jsonc` に D1 ID が指定済みなら優先）。続いて本番ビルド → 未適用 D1 マイグレーション → Worker / 静的ファイル / Durable Objects 公開を順に実行し、途中失敗時は停止します（DB 移行後に公開が失敗した場合、適用済み移行は残存）。
 - **Turnstile 設定**: `bun run deploy` は公開ホスト用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `wrangler.deploy.jsonc` へ出力、秘密キーは権限を制限した一時ファイルから `wrangler deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。ブラウザ CSP は Turnstile スクリプトと iframe オリジンのみ追加許可します。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
 - **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`routes` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/wrangler.deploy.jsonc` へ出力し（元の dev / prod ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
   - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check`。
-  - 公開時は Cloudflare Vite plugin が生成するアセット付き設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。本番 DB の単独移行・直接公開は通常運用では行わず、公開 Workflow で復旧します。
+  - 公開時は Cloudflare Vite plugin が生成するアセット付き設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。DB 移行のみの再実行は `bun run db:migrate:remote` を使用します。
 
-本番公開用の認証情報は production Environment のみに置きます。旧 Workers Builds やローカルの直接公開を並行使用しないことが直列化の前提です。GitHub の実際の保護・設定変更は [移行手順](docs/CI_MIGRATION.md) を参照してください。
+### Cloudflare Workers Builds による CI/CD
+
+初回デプロイ後、Cloudflare ダッシュボードの **Workers & Pages → veylo → Settings → Builds → Connect** から GitHub `kenshiro41/veylo` を接続します（初回のみ GitHub App 承認が必要。[GitHub 連携の公式手順](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)）。
+
+| 設定                                    | 値                                            |
+| --------------------------------------- | --------------------------------------------- |
+| Production branch                       | `main`                                        |
+| Root directory                          | リポジトリのルート `/`（`apps/web` ではない） |
+| Build command                           | `bun install --frozen-lockfile && bun run ci` |
+| Deploy command                          | `bun run deploy`                              |
+| Preview builds / 非本番ブランチのビルド | 無効                                          |
+| API token                               | 初回デプロイと同じ権限のユーザー API トークン |
+| Build variable: `CLOUDFLARE_ACCOUNT_ID` | `.env` と同じアカウント ID                    |
+
+Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生成トークン使用時は **D1: Edit** を追加。ビルド用認証情報はランタイム Variables & Secrets に設定しない）。Bun バージョンはルート `package.json` の `packageManager` を参照します。[ビルド設定](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) · [ビルド環境](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/)
+
+#### ビルド対象の変更パス
+
+本番ビルド設定の Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視します。テスト・専用 fixture / mock・Storybook・開発用 Wrangler 設定・Drizzle の移行メタデータ・ドキュメント・CI のみの変更は監視対象外です。公開用の静的アセットと SQL マイグレーションは監視対象に含めます。除外するファイル名規約はテスト専用とし、本番コードやビルド入力を追加・移動する場合は監視パスも確認します。
+
+監視パスの正本は上記 JSON です。GitHub Actions の [Cloudflare build watch paths](.github/workflows/cloudflare-build-watch.yml) が JSON・同期コード・Workflow の変更を `main` への push 時に同期します。Cloudflare のビルドとは独立しており、既存のビルド・デプロイコマンドは変更しません。
+
+初回のみ GitHub リポジトリの **Settings → Secrets and variables → Actions** で次を登録します。
+
+| 種別     | 名前                           | 値                                                      |
+| -------- | ------------------------------ | ------------------------------------------------------- |
+| Secret   | `CLOUDFLARE_BUILDS_API_TOKEN`  | 対象アカウントに限定したユーザー所有の専用 API トークン |
+| Variable | `CLOUDFLARE_BUILDS_ACCOUNT_ID` | Cloudflare アカウント ID                                |
+| Variable | `CLOUDFLARE_BUILDS_WORKER_TAG` | `veylo` Worker の script_tag（Worker 名ではなくタグ）   |
+
+専用トークンは Cloudflare の [My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) で発行するユーザー所有の API トークンとします。Permissions は Account → Workers Builds Configuration → Edit（API 権限名 Workers CI Write）のみ、Account Resources は Worker が所属するアカウントに限定します。[Workers Builds API の認証要件](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/#create-an-api-token) により、アカウント所有の API トークンは権限が正しくても Invalid token となります。既存デプロイ用トークンとは分離し、D1 や Workers Scripts の編集権限は付与しません。Worker タグの取得には Workers Scripts の Read 権限が必要ですが、タグを登録済みの同期処理には不要です。Worker 単位のビルド設定 API で Worker タグ・GitHub リポジトリ ID・所有者・名前・本番ブランチが main であることを照合し、production_settings の監視パスだけを更新します。
+
+登録後、GitHub の Actions → Cloudflare build watch paths → Run workflow で `main` を選択して初回同期します（`gh workflow run cloudflare-build-watch.yml --ref main` でも実行可能）。以降は JSON を `main` にマージすれば自動同期します。同期は直列化し、実行時の最新 `main` を取得して、変更がある場合だけ API で path_includes / path_excludes を更新し、再取得で照合します。認証情報が未登録の場合や API・対象照合に失敗した場合は Workflow が失敗します。原因を解消後、同じ `main` 限定の手動実行で復旧してください。PR の検証はモック API で行い、書き込み用トークンを使用しません。
+
+設定変更と同じ push に対する Cloudflare ビルド起動可否は、同期前の旧設定で判断される場合があります。手動ビルド、空の push、20 コミット以上または 3,000 ファイル以上を含む push など、[Cloudflare の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/) による例外ではビルドが起動します。
+
+設定後は監視対象を変更する `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。PR の必須検証は GitHub Actions の `native-required` で強制し、main の最新状態への追従を要求します。`release-candidate` ラベル付き PR は全検証の成功を要求します。通常の main 更新による自動公開はラベルを必須としません。詳細は [docs/VERIFICATION.md](docs/VERIFICATION.md) を参照してください。
 
 ### 同期基盤・マイグレーション上の運用事項
 

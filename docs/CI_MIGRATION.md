@@ -33,19 +33,19 @@
 
 ## 外部 CI の撤去（最終段）
 
-新 required check による強制保護、同一 SHA の全ネイティブ検証、release ラベル、週次検証、性能比較を実証してから最終 PR をマージする。旧外部実行を停止してから CircleCI / Semaphore のプロジェクト連携、不要な GitHub App/Deploy Key（他用途のものを除く）、external-ci-pilot environment と provider API token、EXTERNAL_CI_* / EXTERNAL_CIRCLE_* / EXTERNAL_SEMAPHORE_* の専用変数を削除する。FORMAT_APP_* と新しい production Environment の公開設定は保持する。旧 Workers Builds 専用設定の撤去は本番公開経路の切替手順に従う。NATIVE_CI_PILOT は撤去後に不要。NATIVE_CI_E2E_SHARDS は保持する。
+新 required check による強制保護、同一 SHA の全ネイティブ検証、release ラベル、週次検証、性能比較を実証してから最終 PR をマージする。旧外部実行を停止してから CircleCI / Semaphore のプロジェクト連携、不要な GitHub App/Deploy Key（他用途のものを除く）、external-ci-pilot environment と provider API token、EXTERNAL_CI_* / EXTERNAL_CIRCLE_* / EXTERNAL_SEMAPHORE_* の専用変数を削除する。FORMAT_APP_*、Cloudflare Workers Builds の設定・資格情報・watch-path 同期に必要な変数とトークンは保持する。NATIVE_CI_PILOT は撤去後に不要。NATIVE_CI_E2E_SHARDS は保持する。
 
 ロールバック時は外部 CI の設定・連携と旧 required context を復元し、強制保護を確認してから切替を戻す。移行前のコミットを記録し、必要に応じて撤去 PR を revert する。削除前に復旧に必要な設定を安全な管理経路へ記録し、token 自体をリポジトリや CI ログへ保存しない。
 
 ## 再実行とラベル
 
-release-candidate の付与だけが追加の検証を要求する。その他のラベル付与イベントは別 concurrency group と別チェック名で即時 skip する。ラベル除去は検証の再起動を要求せず、公開時の live label 照合で拒否する。部分再実行では prepare の attempt が一致しない場合に失敗するため、全 Job を再実行する。
+release-candidate の付与だけが追加の検証を要求する。その他のラベル付与イベントは別 concurrency group と別チェック名で即時 skip する。ラベル除去は検証の再起動を要求せず、明示的な release 証跡の照合時には live label がなければ拒否する。部分再実行では prepare の attempt が一致しない場合に失敗するため、全 Job を再実行する。
 
 取消は明示的な cancelled() step で失敗させる。prepare の実行世代を unit-tests と native-required の双方で照合する。完了済みチェックと workflow 取消との競合は GitHub の実際の ruleset で検証する必要があり、検証前の外部 CI 廃止は禁止する。
 
 ## 公開証跡
 
-最終段の native-required 内にある release 専用 step は、release ラベル付きの全選択検証が同じ attempt で成功した場合だけ成功する。通常 PR の step skip は公開証跡にならない。公開操作の直前に main の Verify native release workflow を PR 番号で実行する。最新候補と最新 run / attempt の全体成功、prepare、native-required、release 専用 step の実成功、live label を照合する。通常 run、部分再実行、取消、ラベル除去、候補変更では公開を許可しない。これは時点確認であり、自動デプロイやマージを許可する操作ではない。
+最終段の native-required 内にある release 専用 step は、release ラベル付きの全選択検証が同じ attempt で成功した場合だけ成功する。通常 PR の step skip は公開証跡にならない。明示的なリリース候補はマージ前に main の Verify native release workflow を PR 番号で実行して証跡を確認できる。最新候補と最新 run / attempt の全体成功、prepare、native-required、release 専用 step の実成功、live label を照合する。通常 run、部分再実行、取消、ラベル除去、候補変更は全検証の release 証跡として認めない。この照合は読み取り専用の時点確認であり、Workers Builds の起動条件や通常 PR のマージ条件を追加するものではない。
 
 ## 性能比較
 
@@ -53,20 +53,15 @@ release-candidate の付与だけが追加の検証を要求する。その他�
 
 Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の既定は 2（比較開始値であり最速を実証した値ではない）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest / E2E / A11y / Storybook / Mutation は headless shell を比較開始値とし、Visual と Performance は従来の Chromium を使用する。
 
-最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を公開判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。
-
-本番公開は後述の単一直列化された GitHub Actions Workflow に移行する。
+最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を明示的な release 証跡の判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。
 
 実際の GitHub Check Runs API で確認した必須 context は `native-required`、発行元は GitHub Actions（App ID 15368）。main の Ruleset は Active、Require a pull request before merging、Require status checks to pass、Require branches to be up to date before merging を設定し、bypass を許可しない。既存の保護を解除する前に新チェックの拒否を実証する。最終段で `unit-tests` と `actionlint` の旧必須設定を解除する際も新チェックを維持する。
 
 選択フラグ一覧の正本は `.github/ci/selection-flags.json` とし、差分検出の全選択・集約ゲート・release 検証で共有する。scope 別の判定と Job 条件はそれぞれの実行箇所に置き、正本との不一致は回帰テストで検出する。
 
-## 本番公開経路の切替
+## Workers Builds の維持
 
-- 旧 Workers Builds の接続・自動デプロイ・deploy hook を停止し、実行中の build / deploy がないことを確認する。旧公開資格情報を失効させる。旧経路の停止前に新経路を有効化しない。
-- 旧経路の停止後、GitHub Actions の `CLOUDFLARE_BUILDS_API_TOKEN` を失効・削除し、`CLOUDFLARE_BUILDS_ACCOUNT_ID` と `CLOUDFLARE_BUILDS_WORKER_TAG` を削除する。最終撤去 PR で watch-path 同期 Workflow、設定 JSON、API 更新コード、専用テストを削除する。新しい production Environment の `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` は別用途のため保持する。
-- GitHub の production Environment は main 限定とし、本番資格情報をそこだけに登録する。管理者は必要な承認者と保護ルールを設定し、旧経路停止と新 required check 強制保護を確認してから `VEYLO_PRODUCTION_CUTOVER=true` を設定する。
-- `deploy-production.yml` の workflow_dispatch を唯一の通常公開経路とする。同一 concurrency group と cancel-in-progress=false で migration と deploy を直列化し、旧 SHA の待機 run は最新 main 照合で拒否する。pending run は GitHub の仕様により置換される場合がある。
-- 公開中に main が更新された場合、migration 後の照合で旧候補の Worker 公開を停止する。照合後に main が進む競合まで原子的に防げるわけではないが、単一経路なので新しい公開が先行してから旧公開が上書きすることはない。DB の変更は残る場合がある。自動ダウングレードは行わず、最新の検証済み release を再実行する。非互換 migration は別途メンテナンス手順を要する。
-- 公開 run の手動取消・timeout・API の応答喪失時は、Cloudflare 側で未完了の操作と実際の Worker / DB 状態を管理者が確認してから再開する。旧経路との並行運用は不可。
-- 実設定と本番外の競合検証が未確認の状態で cutover フラグを設定しない。
+- 本番の Git 連携、main の自動公開、build/deploy command、既存の資格情報・deploy hook、watch-path 同期は #242 の変更対象外とする。新たな手動公開経路や production Environment は追加しない。
+- 通常 PR は差分に応じた `native-required` を main の strict up-to-date ruleset で強制する。明示的な release-candidate は全検証を同じ DAG で要求し、通常 PR の成功を全検証の証跡に代用しない。Workers Builds は通常の main 更新でも従来の build command による検査後に公開する。
+- [Cloudflare の公式仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/) では本番ブランチへの push で build command の後に deploy command を実行する。[Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) は build 履歴の参照・取消を提供するが、異なる build 間でカスタム DB 移行と Worker 公開が原子的に直列化される保証は確認できていない。
+- 実際の Builds 履歴・本番ブランチ・コマンド・取消時の状態を管理者が確認する。前の公開が完了するまで次の本番変更を統合しない運用とし、取消・timeout・DB 移行後の失敗ではリモート側の操作完了と Worker / DB の状態を確認してから復旧する。競合を防ぐプラットフォーム保証が未確認であることを記録する。公開経路自体の再設計は別の設計判断とする。

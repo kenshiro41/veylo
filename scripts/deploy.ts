@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as v from "valibot";
 import { deploymentConfigSchema } from "./deploy-config";
-import { verifyProductionRelease } from "./release-gate";
 const widgetSchema = v.object({
   name: v.string(),
   sitekey: v.string(),
@@ -117,13 +116,12 @@ async function provisionDatabase(api: CloudflareApi, binding: Config["d1_databas
   if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
   return db.uuid;
 }
-export async function deploy(root: string, verifyRelease = () => verifyProductionRelease(root)) {
-  await verifyRelease();
+export async function deploy(root: string) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !token)
     throw new Error(
-      "production environment に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
+      ".env または Cloudflare Workers Builds に CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN を設定してください。",
     );
   if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
   const api = cloudflareApi(accountId, token);
@@ -163,15 +161,8 @@ export async function deploy(root: string, verifyRelease = () => verifyProductio
       mode: 0o600,
     });
     await run("build");
-    await verifyRelease();
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
-    try {
-      await verifyRelease();
-      await run("cf", "deploy", "--secrets-file", secretPath);
-    } catch (error) {
-      console.error("DB migration completed; recover using the latest verified release.");
-      throw error;
-    }
+    await run("cf", "deploy", "--secrets-file", secretPath);
   } finally {
     await rm(secretDir, { recursive: true, force: true });
   }

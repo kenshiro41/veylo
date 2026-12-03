@@ -57,6 +57,7 @@ non_code=(
   ':(exclude).jscpd.json'
   ':(exclude).jscpd-tests.json'
   ':(exclude).github/workflows/dependency-audit.yml'
+  ':(exclude).github/cloudflare-build-watch.json'
   ':(exclude).github/actionlint.yaml'
 )
 # E2E and Storybook are separate runners. Keep unknown test paths and shared
