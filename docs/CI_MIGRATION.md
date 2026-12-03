@@ -22,3 +22,12 @@
 ## 解除条件
 
 全検証がネイティブで成功し、必須チェックの設定・失敗時のブロック・ラベル操作と実行時刻の比較を確認するまでは、旧 CI の停止・削除・required context の解除を行わない。
+
+## Required check の移行
+
+1. Public 化・無料枠を確認し pilot を有効にする。既存の必須チェックは維持する。
+2. 同一 SHA で `PR tests / native-required` の実成功と、選択 job の失敗・取消・欠落時にブロックされることを確認する。GitHub の ruleset UI に表示される実際の context と GitHub Actions の発行元を確認して追加する。旧 context を解除する前に新 context が必須になっていることを確認する。
+3. 新ルールでマージが制御されることを確認した後、旧 provider/native status と旧 release workflow の必須設定のみ解除する。残すべき他の必須チェックは維持する。
+4. 後続の外部 CI 撤去 PR はこの確認後にのみマージする。移行に失敗した場合は旧必須 context を先に復元してから新 context を解除し、pilot を無効化する。
+
+設定変更は管理者の手動操作とし、コードのマージだけで完了扱いにしない。
