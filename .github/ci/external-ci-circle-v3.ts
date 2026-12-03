@@ -33,7 +33,7 @@ export function referenceId(references: JsonObject, name: string): unknown {
 
 // CircleCI v3 can return an abbreviated revision and a full GitHub commit URL.
 // Resolve only repository-bound full SHA evidence; never accept a prefix alone.
-export function revision(references: JsonObject, repository: string): unknown {
+export function revision(references: JsonObject, repository: string, expected: string): unknown {
   if (missing(references.event)) return undefined;
   const event = circleObject("references.event", references.event);
   if (missing(event.attributes)) return undefined;
@@ -43,6 +43,7 @@ export function revision(references: JsonObject, repository: string): unknown {
   const abbreviated = vcs.revision;
   if (missing(abbreviated) || abbreviated === "") return undefined;
   if (typeof abbreviated !== "string" || !/^[0-9a-f]{1,40}$/.test(abbreviated)) return false;
+  if (!expected.startsWith(abbreviated)) return false;
 
   const url = missing(vcs.commit)
     ? undefined
@@ -131,7 +132,7 @@ async function circleRunEvidence(
     identity(run, "run.id", item.id, run.id),
     identity(run, "run.project", referenceId(references, "project"), uuid(api.circleProject)),
     identity(run, "run.pipeline", referenceId(references, "pipeline"), uuid(api.circlePipeline)),
-    identity(run, "run.event.vcs.revision", revision(references, api.repository), expected),
+    identity(run, "run.event.vcs.revision", revision(references, api.repository, expected), expected),
   ]);
   if (result === "success" && match !== "success") return "failure";
   return evidence([result, match]);
