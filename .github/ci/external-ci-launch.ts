@@ -254,7 +254,7 @@ async function executeLaunch(
     const classification = failureClass(error);
     trace("dispatch-failed", {
       provider,
-      profile: profile,
+      profile,
       candidateSha: candidate.merge,
       classification,
     });
@@ -270,7 +270,7 @@ async function executeLaunch(
   // A lost ID write leaves Dispatching and must never cause automatic re-POST.
   trace("dispatch-accepted", {
     provider,
-    profile: profile,
+    profile,
     candidateSha: candidate.merge,
     run,
   });

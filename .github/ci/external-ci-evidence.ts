@@ -48,7 +48,7 @@ export function identity(
   expected: string,
 ): Verification {
   if (actual === expected) return "success";
-  const missing = actual === undefined || actual === null || actual === "";
+  const absent = actual === undefined || actual === null || actual === "";
   trace("identity-check", {
     provider: run.provider,
     run,
@@ -61,9 +61,9 @@ export function identity(
         actual === "external-release.yml")
         ? actual
         : undefined,
-    classification: missing ? "metadata-pending" : "identity-mismatch",
+    classification: absent ? "metadata-pending" : "identity-mismatch",
   });
-  return missing ? "pending" : "failure";
+  return absent ? "pending" : "failure";
 }
 
 export function evidence(results: Verification[]): Verification {

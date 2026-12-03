@@ -44,9 +44,9 @@ const resource = (id: string, attributes: JsonObject, references: JsonObject) =>
   attributes,
   references,
 });
-const phase = (state: unknown) =>
+const fixturePhase = (state: unknown) =>
   state === "running" || state === "pending" ? "started" : "ended";
-const result = (state: unknown) =>
+const fixtureOutcome = (state: unknown) =>
   state === "success" ? "succeeded" : state === "failure" ? "failed" : null;
 
 function fixture() {
@@ -289,7 +289,7 @@ function fixture() {
       return {
         data: resource(
           id,
-          { phase: phase(runOutcome), current_outcome: result(runOutcome), errors: [] },
+          { phase: fixturePhase(runOutcome), current_outcome: fixtureOutcome(runOutcome), errors: [] },
           {
             ...projectRef,
             pipeline: { id: circleDefinition },
@@ -304,7 +304,7 @@ function fixture() {
         data: circleWorkflows(id).items.map((item) =>
           resource(
             item.id,
-            { name: item.name, phase: phase(item.status), current_outcome: result(item.status) },
+            { name: item.name, phase: fixturePhase(item.status), current_outcome: fixtureOutcome(item.status) },
             { ...projectRef, run: { id } },
           ),
         ),
@@ -317,7 +317,7 @@ function fixture() {
         data: circleJob(id).items.map((item) =>
           resource(
             circleId,
-            { name: item.name, phase: phase(item.status), outcome: result(item.status) },
+            { name: item.name, phase: fixturePhase(item.status), outcome: fixtureOutcome(item.status) },
             { ...projectRef, workflow: { id } },
           ),
         ),

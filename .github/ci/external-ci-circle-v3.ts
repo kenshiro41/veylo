@@ -135,7 +135,9 @@ export async function circleV3State(
   if (!validWorkflowNames(run, workflows, names)) return "failure";
   const workflowStates: Verification[] = [];
   for (const workflow of workflows) {
-    workflowStates.push(await circleV3WorkflowState(api, run, workflow));
+    const state = await circleV3WorkflowState(api, run, workflow);
+    if (state === "failure") return state;
+    workflowStates.push(state);
   }
   const combined = evidence([
     result,
