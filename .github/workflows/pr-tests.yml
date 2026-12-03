@@ -250,6 +250,7 @@ jobs:
         run: |
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
+          node --experimental-strip-types --test .github/ci/native-verification.test.ts
           bash .github/ci/external-checks.test.sh
           node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
           ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
@@ -459,42 +460,42 @@ jobs:
         env:
           PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
         run: test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() && success() }}
+        with:
+          persist-credentials: false
       - name: Require selected verification results
         if: ${{ !cancelled() && success() }}
         env:
           PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
           NEEDS: ${{ toJSON(needs) }}
+        run: node --experimental-strip-types .github/ci/native-verification.cli.ts
+      - name: Reject late cancellation
+        if: ${{ cancelled() }}
+        run: exit 1
+
+  native-required:
+    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}
+    needs: [prepare, unit-tests]
+    if: ${{ always() && !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reject cancellation
+        if: ${{ cancelled() }}
+        run: exit 1
+      - name: Require native pilot and successful verification
+        if: ${{ !cancelled() }}
+        env:
+          PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
+          PUBLIC: ${{ !github.event.repository.private }}
+          RESULT: ${{ needs.unit-tests.result }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
         run: |
-          node --input-type=module <<'JS'
-          const needs = JSON.parse(process.env.NEEDS);
-          const outputs = needs.prepare?.outputs ?? {};
-          const flags = ['workflows', 'dependencies', 'runtime', 'deploy', 'performance', 'browser'];
-          if (flags.some((flag) => !['true', 'false'].includes(outputs[flag]))) process.exit(1);
-          const pilot = process.env.PILOT === 'true';
-          const selected = (...keys) => pilot && keys.some((key) => outputs[key] === 'true');
-          if (['coverage', 'e2e', 'a11y', 'visual', 'pwa', 'preview', 'storybook', 'mutation', 'perf', 'code_analysis'].some((key) => !['true', 'false'].includes(outputs[key]))) process.exit(1);
-          const expected = {
-            prepare: true,
-            static: true,
-            'ci-tools': flags.some((flag) => outputs[flag] === 'true'),
-            cloudflare: outputs.runtime === 'true',
-            vitest: outputs.runtime === 'true' || selected('coverage'),
-            e2e: selected('e2e'),
-            a11y: selected('a11y'),
-            preview: selected('visual', 'pwa', 'preview'),
-            storybook: selected('storybook'),
-            mutation: selected('mutation'),
-            performance: selected('perf'),
-            'code-analysis': selected('code_analysis'),
-          };
-          for (const [name, required] of Object.entries(expected)) {
-            const result = needs[name]?.result;
-            if (result !== (required ? 'success' : 'skipped')) {
-              console.error(name, result, 'required:', required);
-              process.exitCode = 1;
-            }
-          }
-          JS
+          test "$PUBLIC" = true
+          test "$PILOT" = true
+          test "$RESULT" = success
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
       - name: Reject late cancellation
         if: ${{ cancelled() }}
         run: exit 1
