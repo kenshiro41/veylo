@@ -23,6 +23,8 @@ const externalCircle = context("external", "circleci");
 const externalSemaphore = context("external", "semaphore");
 const iso = (time: number) => new Date(time * 1000).toISOString();
 
+type ProviderOutcome = "success" | "pending" | "failure";
+
 function fixture() {
   let clock = epoch;
   let nextId = 0;
@@ -32,7 +34,7 @@ function fixture() {
   let trusted = true;
   let release = false;
   let closed = false;
-  let outcome: "success" | "pending" | "failure" = "success";
+  let outcome: ProviderOutcome = "success";
   let providerSha = merge;
   let providerProject = project;
   let providerFile = "external-pr.yml";
@@ -61,8 +63,8 @@ function fixture() {
   const cancellations: string[] = [];
   const circleRuns = new Map<string, JsonObject>();
   const circleJobs = new Map<string, { name: string; pipeline: string }>();
-  const circleOutcomes = new Map<string, typeof outcome>();
-  const semaphoreOutcomes = new Map<string, typeof outcome>();
+  const circleOutcomes = new Map<string, ProviderOutcome>();
+  const semaphoreOutcomes = new Map<string, ProviderOutcome>();
   const semaphoreRuns = new Map<string, { workflow: string; body: JsonObject }>();
   const idFor = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
   function setStatus(
@@ -328,13 +330,13 @@ function fixture() {
     setClock: (value: number) => {
       clock = value;
     },
-    setOutcome: (value: typeof outcome) => {
+    setOutcome: (value: ProviderOutcome) => {
       outcome = value;
     },
-    setCircleOutcome: (id: string, value: typeof outcome) => {
+    setCircleOutcome: (id: string, value: ProviderOutcome) => {
       circleOutcomes.set(id, value);
     },
-    setSemaphoreOutcome: (id: string, value: typeof outcome) => {
+    setSemaphoreOutcome: (id: string, value: ProviderOutcome) => {
       semaphoreOutcomes.set(id, value);
     },
     setCandidate: (sha: string, newBase = base, newHead = head) => {
