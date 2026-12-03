@@ -70,9 +70,7 @@ function valueType(value: unknown): string {
 function collectionItems(response: JsonObject, collection: "workflows" | "jobs") {
   const page = response.page;
   const pageObject =
-    page !== null && typeof page === "object" && !Array.isArray(page)
-      ? object(page)
-      : undefined;
+    page !== null && typeof page === "object" && !Array.isArray(page) ? object(page) : undefined;
   trace("circle-collection-shape", {
     collection,
     dataType: valueType(response.data),

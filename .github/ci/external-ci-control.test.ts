@@ -13,8 +13,8 @@ import {
   weeklyContext,
 } from "./external-ci-api.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider } from "./external-ci-api.ts";
-import { runController } from "./external-ci-control.ts";
 import { cancelCircleV3 } from "./external-ci-circle-v3.ts";
+import { runController } from "./external-ci-control.ts";
 import {
   circleState,
   prepareCircle,
