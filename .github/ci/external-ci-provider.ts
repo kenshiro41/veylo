@@ -134,17 +134,20 @@ function completePage(response: JsonObject): boolean {
 export async function cancel(api: Api, status: Status): Promise<void> {
   if (status.state !== "pending") return;
   const run = decodeRun(status.description);
-  if (run?.provider === "circleci" && run.version === 3) {
-    await cancelCircleV3(api, run);
-  } else if (run?.provider === "circleci") {
-    const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
-    requireCondition(completePage(response), "Unexpected workflow pagination");
-    for (const item of array(response.items).map(object)) {
-      if (active.has(string(item.status)))
-        await api.circle("workflow/" + uuid(item.id) + "/cancel", {});
-    }
-  } else if (run?.provider === "semaphore") {
+  if (!run) return;
+  if (run.provider === "semaphore") {
     await api.semaphore("plumber-workflows/" + run.workflow + "/terminate", {});
+    return;
+  }
+  if (run.version === 3) {
+    await cancelCircleV3(api, run);
+    return;
+  }
+  const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
+  requireCondition(completePage(response), "Unexpected workflow pagination");
+  for (const item of array(response.items).map(object)) {
+    if (active.has(string(item.status)))
+      await api.circle("workflow/" + uuid(item.id) + "/cancel", {});
   }
 }
 
