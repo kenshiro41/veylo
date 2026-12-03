@@ -32,6 +32,7 @@ const accessChanged = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   Socket.instances = [];
   changed.mockReset();
   failed.mockReset();

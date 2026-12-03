@@ -39,6 +39,7 @@ const onSessionExpired = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   MockSocket.instances = [];
   onDevicesChanged.mockReset();
   onApprovalOutcome.mockReset();
