@@ -63,7 +63,25 @@ export function revision(references: JsonObject, repository: string, expected: s
   return fullRevision(vcs, repository, abbreviated);
 }
 
-function collectionItems(response: JsonObject) {
+function valueType(value: unknown): string {
+  return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+}
+
+function collectionItems(response: JsonObject, collection: "workflows" | "jobs") {
+  const page = response.page;
+  const pageObject =
+    page !== null && typeof page === "object" && !Array.isArray(page)
+      ? object(page)
+      : undefined;
+  trace("circle-collection-shape", {
+    collection,
+    dataType: valueType(response.data),
+    dataCount: Array.isArray(response.data) ? response.data.length : undefined,
+    pagePresent: Object.hasOwn(response, "page"),
+    pageType: valueType(page),
+    nextPresent: pageObject !== undefined && Object.hasOwn(pageObject, "next"),
+    nextType: valueType(pageObject?.next),
+  });
   return responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
     circleResource,
   );
@@ -71,18 +89,14 @@ function collectionItems(response: JsonObject) {
 
 const workflowPageSize = 20;
 
-function workflowCursor(response: JsonObject, count: number): string | null {
-  const page = missing(response.page) ? {} : circleObject("collection.page", response.page);
+function workflowCursor(response: JsonObject): string | null {
+  const page = circleObject("collection.page", response.page);
   if (page.next === null) return null;
-  if (page.next === undefined) {
-    // A short final page may omit pagination metadata. A full page without a
-    // cursor is ambiguous; do not certify a potentially truncated listing.
-    return responseField("circleci", "reconcile", "collection.page", () => {
-      requireCondition(count < workflowPageSize, "Missing CircleCI pagination");
-      return null;
-    });
-  }
-  return responseField("circleci", "reconcile", "page.next", () => string(page.next));
+  return responseField("circleci", "reconcile", "page.next", () => {
+    const next = string(page.next);
+    requireCondition(next.length > 0, "Empty CircleCI cursor");
+    return next;
+  });
 }
 
 async function circlePages(api: Api, path: string) {
@@ -99,21 +113,16 @@ async function circlePages(api: Api, path: string) {
           (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
       ),
     );
-    const pageItems = collectionItems(response);
-    trace("circle-collection-shape", {
-      collection: "workflows",
-      dataCount: pageItems.length,
-      pageType:
-        response.page === null
-          ? "null"
-          : Array.isArray(response.page)
-            ? "array"
-            : typeof response.page,
-    });
+    const pageItems = collectionItems(response, "workflows");
+    responseField("circleci", "reconcile", "collection.data", () =>
+      requireCondition(pageItems.length <= workflowPageSize, "CircleCI page exceeds limit"),
+    );
     items.push(...pageItems);
-    cursor = workflowCursor(response, pageItems.length);
+    cursor = workflowCursor(response);
     if (cursor !== null) {
-      requireCondition(cursor.length > 0 && !cursors.has(cursor), "Invalid CircleCI pagination");
+      responseField("circleci", "reconcile", "page.next", () =>
+        requireCondition(!cursors.has(cursor), "Repeated CircleCI cursor"),
+      );
       cursors.add(cursor);
     }
   } while (cursor !== null);
@@ -126,11 +135,11 @@ async function circleJobs(api: Api, workflowId: string) {
     "collection",
     await api.circle("v3/jobs?filter[workflow_id]=" + workflowId),
   );
-  const jobs = collectionItems(response);
-  if (!missing(response.page)) {
+  const jobs = collectionItems(response, "jobs");
+  if (Object.hasOwn(response, "page")) {
     const page = circleObject("collection.page", response.page);
     responseField("circleci", "reconcile", "page.next", () =>
-      requireCondition(missing(page.next), "Unexpected CircleCI job pagination"),
+      requireCondition(page.next === null, "Unexpected CircleCI job pagination"),
     );
   }
   return jobs;
