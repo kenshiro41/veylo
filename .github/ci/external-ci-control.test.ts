@@ -613,6 +613,43 @@ await test("native reruns and another run on the same candidate reuse success wi
   assert.equal(f.selected(), 1);
 });
 
+await test("metadata-only runs do not replace either profile's native evidence", async () => {
+  const f = fixture();
+  f.setRelease(true);
+  const external = f.makeRun();
+  const release = f.makeRun({ profile: "release", id: 20 });
+  f.setRuns(external, release);
+  await f.run();
+  const releaseNative = "veylo/candidate-v1-release-native";
+  const priorExternal = f.status(externalNative);
+  const priorRelease = f.status(releaseNative);
+  assert.equal(priorExternal?.state, "success");
+  assert.equal(priorRelease?.state, "success");
+  const launches = f.launches.length;
+  const ignored = [
+    {
+      ...f.makeRun({ id: 21, conclusion: "skipped" }),
+      display_title: "Ignored metadata event [" + merge + "]",
+    },
+    {
+      ...f.makeRun({ profile: "release", id: 22, conclusion: "skipped" }),
+      display_title: "Ignored metadata event [" + merge + "]",
+    },
+    {
+      ...f.makeRun({ profile: "release", id: 23, conclusion: "skipped" }),
+      display_title: "Ignored label event [" + merge + "]",
+    },
+  ];
+  f.setRuns(external, release, ...ignored);
+  for (const run of ignored) {
+    await f.run("workflow_run", { workflow_run: run });
+  }
+  await f.run();
+  assert.deepEqual(f.status(externalNative), priorExternal);
+  assert.deepEqual(f.status(releaseNative), priorRelease);
+  assert.equal(f.launches.length, launches);
+});
+
 await test("legacy and forged statuses cannot seed the versioned contract; no checks are explicitly skipped", async () => {
   const f = fixture();
   f.setStatus(merge, "veylo/external-circleci", {
