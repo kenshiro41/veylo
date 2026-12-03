@@ -59,7 +59,7 @@ export type Status = {
   targetUrl: string;
 };
 export type ProviderRun =
-  | { provider: "circleci"; id: string; mask: "b" | "s" | "bs" }
+  | { provider: "circleci"; id: string; mask: "b" | "s" | "bs"; version?: 3 }
   | { provider: "semaphore"; workflow: string; pipeline: string };
 export type Verification = "pending" | "success" | "failure";
 
@@ -137,8 +137,8 @@ export function decodeRun(description: string): ProviderRun | undefined {
   if (parts.length !== 3) return undefined;
   const [kind, id, detail] = parts;
   try {
-    if (kind === "circle" && (detail === "b" || detail === "s" || detail === "bs"))
-      return { provider: "circleci", id: uuid(id), mask: detail };
+    if ((kind === "circle" || kind === "circle3") && (detail === "b" || detail === "s" || detail === "bs"))
+      return { provider: "circleci", id: uuid(id), mask: detail, ...(kind === "circle3" ? { version: 3 as const } : {}) };
     if (kind === "semaphore")
       return { provider: "semaphore", workflow: uuid(id), pipeline: uuid(detail) };
   } catch {
@@ -149,7 +149,7 @@ export function decodeRun(description: string): ProviderRun | undefined {
 
 export function encodeRun(run: ProviderRun): string {
   return run.provider === "circleci"
-    ? "circle:" + run.id + ":" + run.mask
+    ? (run.version === 3 ? "circle3:" : "circle:") + run.id + ":" + run.mask
     : "semaphore:" + run.workflow + ":" + run.pipeline;
 }
 
@@ -158,6 +158,8 @@ export type Api = {
   now: () => number;
   github: (path: string, body?: JsonObject) => Promise<unknown>;
   pages: (path: string) => Promise<unknown[]>;
+  circleProject?: string;
+  circlePipeline?: string;
   circle: (path: string, body?: JsonObject) => Promise<unknown>;
   semaphore: (path: string, body?: JsonObject) => Promise<unknown>;
   git: (args: string[]) => string;
@@ -309,18 +311,24 @@ export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
           }),
         ),
       ),
-    circle: (path, body) =>
-      request(
-        "https://circleci.com/api/v2/" + path,
-        { "Circle-Token": string(env.EXTERNAL_CIRCLE_TOKEN) },
+    circleProject: env.EXTERNAL_CIRCLE_PROJECT,
+    circlePipeline: env.EXTERNAL_CIRCLE_PIPELINE,
+    circle: (path, body) => {
+      const v3 = path.startsWith("v3/");
+      return request(
+        "https://circleci.com/api/" + (v3 ? path : "v2/" + path),
+        v3
+          ? { Authorization: "Bearer " + string(env.EXTERNAL_CIRCLE_TOKEN) }
+          : { "Circle-Token": string(env.EXTERNAL_CIRCLE_TOKEN) },
         body,
-      ),
+      );
+    },
     semaphore: (path, body) => {
       const org = string(env.EXTERNAL_SEMAPHORE_ORG);
       requireCondition(/^[a-z0-9][a-z0-9-]*$/.test(org), "Invalid Semaphore organization");
       return request(
         "https://" + org + ".semaphoreci.com/api/v1alpha/" + path,
-        { Authorization: "Token " + string(env.EXTERNAL_SEMAPHORE_TOKEN) },
+        { Authorization: "Token " + string(env.EXTERNAL_SEMAPHORE_TOKEN), "User-Agent": "SemaphoreCI v2.0 Client" },
         body,
       );
     },

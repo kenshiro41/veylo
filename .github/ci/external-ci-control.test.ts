@@ -23,6 +23,7 @@ const base = "b".repeat(40);
 const head = "c".repeat(40);
 const project = "11111111-1111-1111-1111-111111111111";
 const circleId = "22222222-2222-2222-2222-222222222222";
+const circleDefinition = "55555555-5555-5555-5555-555555555555";
 const workflowId = "33333333-3333-3333-3333-333333333333";
 const pipelineId = "44444444-4444-4444-4444-444444444444";
 const epoch = 1800000000;
@@ -146,7 +147,7 @@ function fixture() {
   function checkStatusWrite(body: JsonObject): void {
     if (body.context !== externalCircle) return;
     if (
-      (failCircleIdWrite && String(body.description).startsWith("circle:")) ||
+      (failCircleIdWrite && String(body.description).startsWith("circle3:")) ||
       (failIntent && body.description === "Dispatching")
     )
       throw new Error("Write failed");
@@ -227,6 +228,7 @@ function fixture() {
     if (!pair && id !== workflowId) throw new Error("Unknown Semaphore workflow");
     return {
       workflow: {
+        wf_id: id,
         commit_sha: providerSha,
         project_id: providerProject,
         initial_ppl_id: pair?.[0] ?? pipelineId,
@@ -241,6 +243,8 @@ function fixture() {
       pipeline: {
         commit_sha: providerSha,
         project_id: providerProject,
+        ppl_id: id,
+        working_directory: ".semaphore",
         wf_id: semaphoreRuns.get(id)?.workflow ?? workflowId,
         yaml_file_name: providerFile,
         state: result === "pending" ? "running" : "done",
@@ -304,7 +308,37 @@ function fixture() {
       }
       throw new Error("Unexpected page " + path);
     },
+    circleProject: project,
+    circlePipeline: circleDefinition,
     circle: async (path, body) => {
+      const resource = (id: string, attributes: JsonObject, references: JsonObject) => ({ id, attributes, references });
+      const projectRef = { project: { id: project } };
+      const phase = (status: unknown) => status === "running" || status === "pending" ? "started" : "ended";
+      const result = (status: unknown) => status === "success" ? "succeeded" : status === "failure" ? "failed" : null;
+      if (path.startsWith("v3/runs?") && body) {
+        const attributes = object(object(body.data).attributes);
+        assert.equal(object(object(object(body.data).references).pipeline).id, circleDefinition);
+        assert.equal(object(attributes.config).branch, "pull/1/merge");
+        assert.equal(object(attributes.checkout).branch, "pull/1/merge");
+        launches.push({ provider: "circleci", body: attributes });
+        if (failCircleResponse) throw new Error("Response lost");
+        const id = idFor(launches.length);
+        circleRuns.set(id, attributes);
+        return { data: { id } };
+      }
+      if (path.startsWith("v3/runs/")) {
+        const id = path.split("/")[2];
+        const status = circleOutcomes.get(id) ?? outcome;
+        return { data: resource(id, { phase: phase(status), current_outcome: result(status), errors: [] }, { ...projectRef, pipeline: { id: circleDefinition }, event: { attributes: { vcs: { revision: providerSha } } } }) };
+      }
+      if (path.startsWith("v3/workflows?")) {
+        const id = path.split("=")[1];
+        return { data: circleWorkflows(id).items.map((item) => resource(item.id, { name: item.name, phase: phase(item.status), current_outcome: result(item.status) }, { ...projectRef, run: { id } })), page: { next: null } };
+      }
+      if (path.startsWith("v3/jobs?")) {
+        const id = path.split("=")[1];
+        return { data: circleJob(id).items.map((item) => resource(circleId, { name: item.name, phase: phase(item.status), outcome: result(item.status) }, { ...projectRef, workflow: { id } })), page: { next: null } };
+      }
       if (path.startsWith("project/") && body) {
         launches.push({ provider: "circleci", body });
         if (failCircleResponse) throw new Error("Response lost");
@@ -706,20 +740,10 @@ await test("ambiguous launch performs a read-only lookup without adopting or res
   let lookups = 0;
   f.loseResponse();
   f.api.circle = async (path, body) => {
-    if (path.includes("/pipeline?branch=")) {
+    if (path.startsWith("v3/runs?") && body === undefined) {
       assert.equal(body, undefined);
       lookups++;
-      return {
-        items: [
-          {
-            id: circleId,
-            project_slug: "gh/example/project",
-            vcs: { revision: merge },
-            created_at: iso(epoch),
-          },
-        ],
-        next_page_token: null,
-      };
+      return { data: [{ id: circleId, attributes: { created_at: iso(epoch) }, references: { project: { id: project }, pipeline: { id: circleDefinition }, event: { attributes: { vcs: { revision: merge } } } } }], page: { next: null } };
     }
     return original(path, body);
   };
