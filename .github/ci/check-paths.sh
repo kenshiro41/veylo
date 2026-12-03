@@ -6,7 +6,7 @@ head=$2
 flags_file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/selection-flags.json"
 
 emit_selected() {
-  node -e 'const flags = require(process.argv[1]); const keys = process.argv[2] === "all" ? [...flags.base, ...flags.suites] : flags.suites; for (const key of keys) console.log(key + "=true")' "$flags_file" "$1"
+  node --input-type=commonjs -e 'const flags = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); const keys = process.argv[2] === "all" ? [...flags.base, ...flags.suites] : flags.suites; for (const key of keys) console.log(key + "=true")' "$flags_file" "$1"
 }
 
 # Refuse to narrow checks when the event or comparison cannot be verified.
