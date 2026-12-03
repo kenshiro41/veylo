@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { array, object } from "./external-ci-api.ts";
 import type { JsonObject, Profile } from "./external-ci-api.ts";
 
-export class ControllerInputError extends Error {
+class ControllerInputError extends Error {
   constructor(code: "Invalid PR number" | "Unexpected workflow" | "PR input mismatch") {
     super(code);
   }
@@ -13,7 +13,8 @@ export function prNumber(value: unknown): number {
   if (typeof value !== "string" || !/^[1-9]\d*$/.test(value))
     throw new ControllerInputError("Invalid PR number");
   const number = Number(value);
-  if (!Number.isSafeInteger(number)) throw new ControllerInputError("Invalid PR number");
+  if (!Number.isSafeInteger(number) || String(number) !== value)
+    throw new ControllerInputError("Invalid PR number");
   return number;
 }
 
@@ -44,9 +45,21 @@ export function nativeCandidates(payload: JsonObject): string[] {
   });
 }
 
-export function manualPr(payload: JsonObject, expected: number): void {
+export function manualCandidate(payload: JsonObject, argument: string): void {
   const inputs = object(payload.inputs ?? {});
-  if (prNumber(inputs.pr) !== expected) throw new ControllerInputError("PR input mismatch");
+  const weekly = inputs.weekly_sha ?? "";
+  if (weekly !== "") {
+    if (
+      (inputs.pr ?? "") !== "" ||
+      typeof weekly !== "string" ||
+      !/^[0-9a-f]{40}$/.test(weekly) ||
+      argument !== "weekly:" + weekly
+    )
+      throw new ControllerInputError("PR input mismatch");
+    return;
+  }
+  if (prNumber(inputs.pr) !== prNumber(argument))
+    throw new ControllerInputError("PR input mismatch");
 }
 
 export function inputDiagnostic(error: unknown): string {

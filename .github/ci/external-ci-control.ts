@@ -47,7 +47,7 @@ import {
 } from "./external-ci-native.ts";
 import type { Run } from "./external-ci-native.ts";
 import { prepareSemaphore } from "./external-ci-provider.ts";
-import { inputDiagnostic, lifecycleEvent, manualPr, prNumber } from "./external-ci-input.ts";
+import { inputDiagnostic, lifecycleEvent, manualCandidate, prNumber } from "./external-ci-input.ts";
 
 async function findLiveRun(
   api: Api,
@@ -255,7 +255,6 @@ async function runPr(
   { event, payload }: ControllerEvent,
 ): Promise<void> {
   const number = prNumber(argument);
-  if (event === "workflow_dispatch") manualPr(payload, number);
   const eventRun = event === "workflow_run" ? runInfo(payload.workflow_run) : undefined;
   const candidate = await readCandidate(api, number);
   if (!candidate) {
@@ -288,6 +287,7 @@ export async function runController(
   argument: string,
   input: ControllerEvent,
 ): Promise<void> {
+  if (input.event === "workflow_dispatch") manualCandidate(input.payload, argument);
   if (argument === "weekly") {
     requireCondition(input.event === "schedule", "Invalid weekly event");
     await weeklyDispatch(api, project);
