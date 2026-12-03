@@ -10,8 +10,7 @@
 
 同一候補 SHA・同等の runner 環境で各構成の cold/warm を最低3回計測する。GitHub Actions の run / jobs API から queued/start/completed と steps の各時刻を取得する。外部側は provider の実測値を使用する。下記の項目を PR に記録する。
 
-| 変更 | cache | E2E shards | queue | setup | build | test | wall-clock | runner-minutes | run URL |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+記録項目: 変更範囲、cache 状態、E2E shard 数、queue、setup、build、test、wall-clock、runner-minutes、run URL。
 
 - docs-only / UI / runtime / release candidate、format push、失敗、取消、再実行を比較する。
 - queue と install の重複、browser setup、CPU・メモリ、複数 PR の同時実行を考慮する。

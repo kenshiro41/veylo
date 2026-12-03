@@ -382,7 +382,19 @@ jobs:
       - run: bun run check:duplicates:tests
 
   unit-tests:
-    needs: [prepare, static, ci-tools, cloudflare, vitest, e2e, a11y, preview, storybook, mutation, performance, code-analysis]
+    needs:
+      - prepare
+      - static
+      - ci-tools
+      - cloudflare
+      - vitest
+      - e2e
+      - a11y
+      - preview
+      - storybook
+      - mutation
+      - performance
+      - code-analysis
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -393,7 +405,7 @@ jobs:
       - name: Require selected verification results
         env:
           PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
-          CANCELLED: ${{ cancelled() }}
+          CANCELLED: ${{ job.status == 'cancelled' }}
           NEEDS: ${{ toJSON(needs) }}
         run: node --experimental-strip-types .github/ci/native-verification.cli.ts
 
@@ -408,7 +420,7 @@ jobs:
           PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
           PUBLIC: ${{ !github.event.repository.private }}
           RESULT: ${{ needs.unit-tests.result }}
-          CANCELLED: ${{ cancelled() }}
+          CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           test "$PUBLIC" = true
           test "$PILOT" = true
