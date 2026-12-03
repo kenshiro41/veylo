@@ -168,8 +168,8 @@ export type Api = {
   pages: (path: string) => Promise<unknown[]>;
   circleProject?: string;
   circlePipeline?: string;
-  circle: (path: string, body?: JsonObject) => Promise<unknown>;
-  semaphore: (path: string, body?: JsonObject) => Promise<unknown>;
+  circle: (path: string, body?: JsonObject, signal?: AbortSignal) => Promise<unknown>;
+  semaphore: (path: string, body?: JsonObject, signal?: AbortSignal) => Promise<unknown>;
   git: (args: string[]) => string;
   select: (candidate: Candidate) => Set<string>;
   targetUrl: string;
@@ -250,6 +250,7 @@ export async function request(
   url: string,
   headers: Record<string, string>,
   body?: JsonObject,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   // Never follow a redirect or retry a non-idempotent provider POST.
   const method = body === undefined ? "GET" : "POST";
@@ -267,7 +268,7 @@ export async function request(
       headers: { ...headers, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(30000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
     });
     trace("api-response", {
       ...fields,
@@ -321,7 +322,7 @@ export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
       ),
     circleProject: env.EXTERNAL_CIRCLE_PROJECT,
     circlePipeline: env.EXTERNAL_CIRCLE_PIPELINE,
-    circle: (path, body) => {
+    circle: (path, body, signal) => {
       const v3 = path.startsWith("v3/");
       return request(
         "https://circleci.com/api/" + (v3 ? path : "v2/" + path),
@@ -329,9 +330,10 @@ export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
           ? { Authorization: "Bearer " + string(env.EXTERNAL_CIRCLE_TOKEN) }
           : { "Circle-Token": string(env.EXTERNAL_CIRCLE_TOKEN) },
         body,
+        signal,
       );
     },
-    semaphore: (path, body) => {
+    semaphore: (path, body, signal) => {
       const org = string(env.EXTERNAL_SEMAPHORE_ORG);
       requireCondition(/^[a-z0-9][a-z0-9-]*$/.test(org), "Invalid Semaphore organization");
       return request(
@@ -341,6 +343,7 @@ export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
           "User-Agent": "SemaphoreCI v2.0 Client",
         },
         body,
+        signal,
       );
     },
     git,

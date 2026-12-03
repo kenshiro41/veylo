@@ -199,7 +199,7 @@ function circleResource(value: unknown) {
   return {
     id: responseField("circleci", "reconcile", "data.id", () => uuid(item.id)),
     attributes: circleObject("data.attributes", item.attributes),
-    references: circleObject("data.references", item.references),
+    references: item.references == null ? {} : circleObject("data.references", item.references),
   };
 }
 
@@ -268,10 +268,8 @@ function v3State(
 }
 
 async function circleV3State(api: Api, run: CircleRun, expected: string): Promise<Verification> {
-  const item = circleResource(
-    circleObject("run.response", await api.circle("v3/runs/" + run.id)).data,
-  );
-  const attributes = item.attributes;
+  const item = circleObject("run.data", circleObject("run.response", await api.circle("v3/runs/" + run.id)).data);
+  const attributes = circleObject("run.attributes", item.attributes);
   if (Array.isArray(attributes.errors) && attributes.errors.length > 0) {
     trace("pipeline-errors", { run, count: attributes.errors.length });
     return "failure";
@@ -280,25 +278,26 @@ async function circleV3State(api: Api, run: CircleRun, expected: string): Promis
   if (result === "failure") return "failure";
   if (attributes.errors != null)
     responseField("circleci", "reconcile", "run.errors", () => array(attributes.errors));
+  const references = item.references == null ? {} : circleObject("run.references", item.references);
   const match = evidence([
     identity("circleci", run, "run.id", item.id, run.id),
     identity(
       "circleci",
       run,
       "run.project",
-      referenceId(item.references, "project"),
+      referenceId(references, "project"),
       uuid(api.circleProject),
     ),
     identity(
       "circleci",
       run,
       "run.pipeline",
-      referenceId(item.references, "pipeline"),
+      referenceId(references, "pipeline"),
       uuid(api.circlePipeline),
     ),
-    identity("circleci", run, "run.event.vcs.revision", revision(item.references), expected),
+    identity("circleci", run, "run.event.vcs.revision", revision(references), expected),
   ]);
-  if (match === "failure") return "failure";
+  if (match === "failure" || (result === "success" && match !== "success")) return "failure";
   const workflows = await circlePages(api, "v3/workflows?filter[run_id]=" + run.id);
   const names = [
     ...(run.mask.includes("b") ? ["external-browser"] : []),
@@ -375,6 +374,42 @@ function completePage(response: JsonObject): boolean {
   );
 }
 
+// Diagnostic reads must not consume the budget of another provider. The
+// shared abort signal covers the response body as well as the request.
+const diagnosticMaxPages = 2;
+const diagnosticTimeoutMs = 8000;
+const diagnosticPageSize = 20;
+
+async function recentCircleRuns(api: Api, candidate: Candidate, since: number, signal: AbortSignal) {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  let pages = 0;
+  let stop = "page-budget";
+  const path = "v3/runs?filter[project_id]=" + uuid(api.circleProject) + "&page[limit]=" + diagnosticPageSize;
+  while (pages < diagnosticMaxPages) {
+    signal.throwIfAborted();
+    const raw = await api.circle(path + (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)), undefined, signal);
+    pages++;
+    const response = circleObject("collection", raw);
+    const items = responseField("circleci", "diagnostic", "collection.data", () => array(response.data));
+    requireCondition(items.length <= diagnosticPageSize, "Diagnostic page exceeded limit");
+    for (const rawItem of items) {
+      const item = circleResource(rawItem);
+      if (referenceId(item.references, "project") === api.circleProject &&
+          referenceId(item.references, "pipeline") === api.circlePipeline &&
+          revision(item.references) === candidate.merge &&
+          timestamp(item.attributes.created_at) >= since) ids.push(item.id);
+    }
+    const page = circleObject("collection.page", response.page);
+    cursor = page.next === null ? null : responseField("circleci", "diagnostic", "page.next", () => string(page.next));
+    if (cursor === null) { stop = "end-of-collection"; break; }
+    if (cursor.length === 0 || seen.has(cursor)) { stop = "invalid-cursor"; break; }
+    seen.add(cursor);
+  }
+  return { ids, pages, stop, complete: stop === "end-of-collection" };
+}
+
 // A listing is diagnostic only: even a unique match does not prove that it
 // belongs to this dispatch attempt/profile. Absence is not proof of no launch.
 export async function inspectUnknownDispatch(
@@ -384,25 +419,17 @@ export async function inspectUnknownDispatch(
   provider: ProviderRun["provider"],
   since: number,
 ): Promise<void> {
+  const signal = AbortSignal.timeout(diagnosticTimeoutMs);
   try {
     if (provider === "circleci") {
-      const runs = await circlePages(api, "v3/runs?filter[project_id]=" + uuid(api.circleProject));
-      const matches = runs.filter(
-        (item) =>
-          referenceId(item.references, "project") === api.circleProject &&
-          referenceId(item.references, "pipeline") === api.circlePipeline &&
-          revision(item.references) === candidate.merge &&
-          timestamp(item.attributes.created_at) >= since,
-      );
-      trace("unknown-dispatch-lookup", {
-        provider,
-        candidateSha: candidate.merge,
-        ids: matches.map((item) => item.id),
-      });
+      const result = await recentCircleRuns(api, candidate, since, signal);
+      trace("unknown-dispatch-lookup", { provider, candidateSha: candidate.merge, ...result });
     } else {
       const response = array(
         await api.semaphore(
           "plumber-workflows?project_id=" + uuid(project) + "&created_after=" + since,
+          undefined,
+          signal,
         ),
       );
       const matches = response
@@ -422,6 +449,7 @@ export async function inspectUnknownDispatch(
       provider,
       candidateSha: candidate.merge,
       classification: failureClass(error),
+      complete: false,
     });
   }
 }
