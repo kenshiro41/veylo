@@ -111,7 +111,14 @@ export async function prepareSemaphore(
 
 const active = new Set(["running", "on_hold", "not_run", "queued", "failing"]);
 const circleTerminal = ["success", "failed", "error", "canceled", "unauthorized"] as const;
-const semaphoreStates = ["initializing", "pending", "queuing", "running", "stopping", "done"] as const;
+const semaphoreStates = [
+  "initializing",
+  "pending",
+  "queuing",
+  "running",
+  "stopping",
+  "done",
+] as const;
 const semaphoreResults = ["passed", "failed", "stopped", "canceled"] as const;
 
 function safeState(value: unknown, allowed: readonly string[]): string {
@@ -129,7 +136,11 @@ function check(
 ): boolean {
   if (!valid)
     trace("evidence-mismatch", {
-      run, field, expected, observed, classification: "evidence-mismatch",
+      run,
+      field,
+      expected,
+      observed,
+      classification: "evidence-mismatch",
     });
   return valid;
 }
@@ -199,9 +210,16 @@ export async function circleState(
 ): Promise<Verification> {
   const rawPipeline = await api.circle("pipeline/" + run.id);
   const pipeline = responseField("circleci", "reconcile", "pipeline", () => object(rawPipeline));
-  const errors = responseField("circleci", "reconcile", "pipeline.errors", () => array(pipeline.errors));
+  const errors = responseField("circleci", "reconcile", "pipeline.errors", () =>
+    array(pipeline.errors),
+  );
   if (errors.length !== 0 || pipeline.state === "errored") {
-    trace("pipeline-errors", { provider: "circleci", run, count: errors.length, errored: pipeline.state === "errored" });
+    trace("pipeline-errors", {
+      provider: "circleci",
+      run,
+      count: errors.length,
+      errored: pipeline.state === "errored",
+    });
     return "failure";
   }
   const match = evidence([
@@ -211,7 +229,8 @@ export async function circleState(
       "vcs.revision",
       pipeline.vcs == null
         ? undefined
-        : responseField("circleci", "reconcile", "pipeline.vcs", () => object(pipeline.vcs)).revision,
+        : responseField("circleci", "reconcile", "pipeline.vcs", () => object(pipeline.vcs))
+            .revision,
       expected,
     ),
     identity("circleci", run, "project_slug", pipeline.project_slug, "gh/" + api.repository),
@@ -230,7 +249,12 @@ export async function circleState(
     actualCount: workflows.length,
   });
   const pageValid = check(run, "workflows.pagination", completePage(response), "complete");
-  const namesValid = check(run, "workflows.names", circleWorkflowsMatch(workflows, names), names.join(","));
+  const namesValid = check(
+    run,
+    "workflows.names",
+    circleWorkflowsMatch(workflows, names),
+    names.join(","),
+  );
   if (!pageValid || !namesValid) return "failure";
   let pending = false;
   for (const name of names) {
@@ -268,7 +292,9 @@ async function circleWorkflowState(
   const id = responseField("circleci", "reconcile", "workflow.id", () => uuid(workflow.id));
   const response = await api.circle("workflow/" + id + "/job");
   const jobs = responseField("circleci", "reconcile", "jobs.response", () => object(response));
-  const items = responseField("circleci", "reconcile", "jobs.items", () => array(jobs.items).map(object));
+  const items = responseField("circleci", "reconcile", "jobs.items", () =>
+    array(jobs.items).map(object),
+  );
   const pageValid = check(run, "jobs.pagination", completePage(jobs), "complete");
   const countValid = check(run, "jobs.count", items.length === 1, 1, items.length);
   const expectedName = name === "external-browser" ? "browser-checks" : "storybook-checks";
@@ -286,9 +312,13 @@ export async function semaphoreState(
   { expected, weeklyDeadline }: { expected: string; weeklyDeadline?: number },
 ): Promise<Verification> {
   const rawWorkflow = await api.semaphore("plumber-workflows/" + run.workflow);
-  const workflow = responseField("semaphore", "reconcile", "workflow", () => object(object(rawWorkflow).workflow));
+  const workflow = responseField("semaphore", "reconcile", "workflow", () =>
+    object(object(rawWorkflow).workflow),
+  );
   const rawPipeline = await api.semaphore("pipelines/" + run.pipeline);
-  const pipeline = responseField("semaphore", "reconcile", "pipeline", () => object(object(rawPipeline).pipeline));
+  const pipeline = responseField("semaphore", "reconcile", "pipeline", () =>
+    object(object(rawPipeline).pipeline),
+  );
   const file = weeklyDeadline === undefined ? "external-pr.yml" : "external-release.yml";
   const state = safeState(pipeline.state, semaphoreStates);
   const result = safeState(pipeline.result, semaphoreResults);
@@ -335,11 +365,15 @@ async function semaphoreJobState(
 ): Promise<Verification> {
   const response = await api.semaphore("pipelines/" + run.pipeline + "?detailed=true");
   const detail = responseField("semaphore", "reconcile", "detail", () => object(response));
-  const blocks = responseField("semaphore", "reconcile", "blocks", () => array(detail.blocks).map(object));
+  const blocks = responseField("semaphore", "reconcile", "blocks", () =>
+    array(detail.blocks).map(object),
+  );
   const countValid = check(run, "blocks.count", blocks.length === 1, 1, blocks.length);
   const nameValid = check(run, "block.name", blocks[0]?.name === "Quality", "Quality");
   if (!countValid || !nameValid) return "failure";
-  const jobs = responseField("semaphore", "reconcile", "block.jobs", () => array(blocks[0].jobs).map(object));
+  const jobs = responseField("semaphore", "reconcile", "block.jobs", () =>
+    array(blocks[0].jobs).map(object),
+  );
   const jobCount = check(run, "jobs.count", jobs.length === 1, 1, jobs.length);
   const jobName = check(run, "job.name", jobs[0]?.name === "quality-checks", "quality-checks");
   const result = safeState(jobs[0]?.result, semaphoreResults);

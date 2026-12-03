@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { context, decodeRun, failureClass, object, request, weeklyContext } from "./external-ci-api.ts";
+import {
+  context,
+  decodeRun,
+  failureClass,
+  object,
+  request,
+  weeklyContext,
+} from "./external-ci-api.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider } from "./external-ci-api.ts";
 import { runController } from "./external-ci-control.ts";
-import { circleState, prepareCircle, prepareSemaphore, semaphoreState } from "./external-ci-provider.ts";
+import {
+  circleState,
+  prepareCircle,
+  prepareSemaphore,
+  semaphoreState,
+} from "./external-ci-provider.ts";
 
 const merge = "a".repeat(40);
 const base = "b".repeat(40);
@@ -726,17 +738,29 @@ await test("HTTP boundary distinguishes rejection, malformed JSON, transport and
   try {
     await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "authorization");
     status = 400;
-    await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "request-rejected");
+    await assert.rejects(
+      request(url, {}, {}),
+      (error) => failureClass(error) === "request-rejected",
+    );
     status = 200;
     await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "invalid-json");
     body = JSON.stringify({ id: "invalid", workflow_id: workflowId });
     f.api.circle = () => request(url, {}, {});
-    await assert.rejects(prepareCircle(f.api, candidate, ["e2e"])(), (error) => failureClass(error) === "schema-mismatch");
-    f.api.semaphore = (path) => path === "yaml" ? Promise.resolve({}) : request(url, {}, {});
-    const launch = await prepareSemaphore(f.api, project, { candidateSha: merge, checks: ["coverage"], candidate });
+    await assert.rejects(
+      prepareCircle(f.api, candidate, ["e2e"])(),
+      (error) => failureClass(error) === "schema-mismatch",
+    );
+    f.api.semaphore = (path) => (path === "yaml" ? Promise.resolve({}) : request(url, {}, {}));
+    const launch = await prepareSemaphore(f.api, project, {
+      candidateSha: merge,
+      checks: ["coverage"],
+      candidate,
+    });
     await assert.rejects(launch(), (error) => failureClass(error) === "schema-mismatch");
   } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
   }
   await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "transport");
 });
