@@ -1,21 +1,22 @@
 name: PR tests
-run-name: PR tests [${{ github.sha }}]
+run-name: ${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && 'Ignored metadata event' || 'PR tests' }} [${{ github.sha }}]
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-tests-${{ github.event.pull_request.number }}
+  group: pr-tests-${{ github.event.pull_request.number }}${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   auto-format:
     if: >-
       ${{ !cancelled() &&
+      !(github.event.action == 'edited' && !github.event.changes.base.ref.from) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.ref != 'main' &&
@@ -136,7 +137,7 @@ jobs:
     permissions:
       contents: read
     needs: [auto-format, format-push]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event.action == 'edited' && !github.event.changes.base.ref.from) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -196,8 +197,9 @@ jobs:
         run: bash .github/ci/check-paths.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   unit-tests:
+    name: ${{ (github.event.action == 'edited' && !github.event.changes.base.ref.from) && 'ignored-unit-tests' || 'unit-tests' }}
     needs: [auto-format, prepare]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event.action == 'edited' && !github.event.changes.base.ref.from) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
