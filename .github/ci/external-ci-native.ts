@@ -88,7 +88,12 @@ export async function latestRun(
   const runs = pages
     .flatMap((page) => array(object(page).workflow_runs))
     .map(runInfo)
-    .filter((run) => run.profile === profile && matches(run, candidate));
+    .filter(
+      (run) =>
+        run.profile === profile &&
+        matches(run, candidate) &&
+        run.title !== "Ignored label event [" + candidate.merge + "]",
+    );
   return runs.toSorted((a, b) => b.sequence - a.sequence || b.attempt - a.attempt)[0];
 }
 
