@@ -805,42 +805,55 @@ await test("ambiguous launch performs a read-only lookup without adopting or res
 });
 
 for (const mode of ["long-history", "repeated-cursor", "rate-limited", "timeout"] as const) {
-  await test("bounded ambiguous dispatch diagnostic preserves other provider: " + mode, async () => {
-    const f = fixture();
-    const original = f.api.circle;
-    let lookups = 0;
-    let diagnosticSignal: AbortSignal | undefined;
-    f.loseResponse();
-    f.api.circle = async (path, body, signal) => {
-      if (!path.startsWith("v3/runs?") || body !== undefined) return original(path, body);
-      assert.ok(signal);
-      if (diagnosticSignal) assert.equal(signal, diagnosticSignal);
-      diagnosticSignal = signal;
-      lookups++;
-      assert.ok(path.includes("page[limit]=20"));
-      if (mode === "rate-limited") throw new ProviderHttpError(429);
-      if (mode === "timeout") throw new DOMException("private timeout", "TimeoutError");
-      return {
-        data: Array.from({ length: 20 }, (_, index) => ({
-          id: idFor(index + 100), attributes: { created_at: iso(epoch - 3600) },
-          references: { project: { id: project }, pipeline: { id: circleDefinition }, event: { attributes: { vcs: { revision: merge } } } },
-        })),
-        page: { next: mode === "repeated-cursor" ? "same" : "page-" + lookups },
+  await test(
+    "bounded ambiguous dispatch diagnostic preserves other provider: " + mode,
+    async () => {
+      const f = fixture();
+      const original = f.api.circle;
+      let lookups = 0;
+      let diagnosticSignal: AbortSignal | undefined;
+      f.loseResponse();
+      f.api.circle = async (path, body, signal) => {
+        if (!path.startsWith("v3/runs?") || body !== undefined) return original(path, body);
+        assert.ok(signal);
+        if (diagnosticSignal) assert.equal(signal, diagnosticSignal);
+        diagnosticSignal = signal;
+        lookups++;
+        assert.ok(path.includes("page[limit]=20"));
+        if (mode === "rate-limited") throw new ProviderHttpError(429);
+        if (mode === "timeout") throw new DOMException("private timeout", "TimeoutError");
+        return {
+          data: Array.from({ length: 20 }, (_, index) => ({
+            id: idFor(index + 100),
+            attributes: { created_at: iso(epoch - 3600) },
+            references: {
+              project: { id: project },
+              pipeline: { id: circleDefinition },
+              event: { attributes: { vcs: { revision: merge } } },
+            },
+          })),
+          page: { next: mode === "repeated-cursor" ? "same" : "page-" + lookups },
+        };
       };
-    };
-    await assert.rejects(f.run());
-    assert.equal(lookups, mode === "long-history" || mode === "repeated-cursor" ? 2 : 1);
-    assert.equal(f.status(externalCircle)?.state, "failure");
-    assert.equal(f.status(externalSemaphore)?.state, "success");
-    await assert.rejects(f.run());
-    assert.equal(f.launches.filter((entry) => entry.provider === "circleci").length, 1);
-  });
+      await assert.rejects(f.run());
+      assert.equal(lookups, mode === "long-history" || mode === "repeated-cursor" ? 2 : 1);
+      assert.equal(f.status(externalCircle)?.state, "failure");
+      assert.equal(f.status(externalSemaphore)?.state, "success");
+      await assert.rejects(f.run());
+      assert.equal(f.launches.filter((entry) => entry.provider === "circleci").length, 1);
+    },
+  );
 }
 
 await test("CircleCI v3 rejects conflicting run and linked workflow/job identity", async () => {
   for (const [endpoint, field] of [
-    ["run", "id"], ["run", "project"], ["run", "pipeline"],
-    ["workflow", "run"], ["workflow", "project"], ["job", "workflow"], ["job", "project"],
+    ["run", "id"],
+    ["run", "project"],
+    ["run", "pipeline"],
+    ["workflow", "run"],
+    ["workflow", "project"],
+    ["job", "workflow"],
+    ["job", "project"],
   ] as const) {
     const f = fixture();
     const run = decodeRun("circle3:" + circleId + ":b");
@@ -848,14 +861,18 @@ await test("CircleCI v3 rejects conflicting run and linked workflow/job identity
     const original = f.api.circle;
     f.api.circle = async (path, body) => {
       const response = object(await original(path, body));
-      const matches = endpoint === "run" ? path.startsWith("v3/runs/") : path.startsWith("v3/" + endpoint + "s?");
+      const matches =
+        endpoint === "run" ? path.startsWith("v3/runs/") : path.startsWith("v3/" + endpoint + "s?");
       if (!matches) return response;
       const corrupt = (raw: unknown) => {
         const item = object(raw);
         if (field === "id") return { ...item, id: pipelineId };
         return { ...item, references: { ...object(item.references), [field]: { id: pipelineId } } };
       };
-      return { ...response, data: Array.isArray(response.data) ? response.data.map(corrupt) : corrupt(response.data) };
+      return {
+        ...response,
+        data: Array.isArray(response.data) ? response.data.map(corrupt) : corrupt(response.data),
+      };
     };
     assert.equal(await circleState(f.api, run, merge), "failure", endpoint + "." + field);
   }
@@ -869,18 +886,37 @@ await test("CircleCI v3 terminal evidence cannot be replaced by missing identiti
   let mode = "missing";
   f.api.circle = async (path, body) => {
     const response = object(await original(path, body));
-    if (path.startsWith("v3/runs/") && mode !== "bad-job" && mode !== "missing-workflow" && mode !== "missing-job") {
+    if (
+      path.startsWith("v3/runs/") &&
+      mode !== "bad-job" &&
+      mode !== "missing-workflow" &&
+      mode !== "missing-job"
+    ) {
       const item = object(response.data);
       const attributes = object(item.attributes);
-      return { data: { ...item, references: undefined, attributes: mode === "error" ? { ...attributes, errors: [{}] } : attributes } };
+      return {
+        data: {
+          ...item,
+          references: undefined,
+          attributes: mode === "error" ? { ...attributes, errors: [{}] } : attributes,
+        },
+      };
     }
     if (path.startsWith("v3/workflows?") && mode === "missing-workflow")
-      return { ...response, data: (response.data as unknown[]).map(raw => ({ ...object(raw), references: {} })) };
+      return {
+        ...response,
+        data: (response.data as unknown[]).map((raw) => ({ ...object(raw), references: {} })),
+      };
     if (path.startsWith("v3/jobs?") && (mode === "bad-job" || mode === "missing-job"))
-      return { ...response, data: (response.data as unknown[]).map(raw => {
-        const item = object(raw);
-        return mode === "bad-job" ? { ...item, attributes: { ...object(item.attributes), outcome: "failed" } } : { ...item, references: {} };
-      }) };
+      return {
+        ...response,
+        data: (response.data as unknown[]).map((raw) => {
+          const item = object(raw);
+          return mode === "bad-job"
+            ? { ...item, attributes: { ...object(item.attributes), outcome: "failed" } }
+            : { ...item, references: {} };
+        }),
+      };
     return response;
   };
   f.setOutcome("pending");
