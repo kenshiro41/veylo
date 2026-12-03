@@ -28,7 +28,7 @@ jobs:
       changed: ${{ steps.commit.outputs.changed }}
       lint: ${{ steps.commit.outputs.lint }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -48,13 +48,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CONTROL_DIR: ${{ steps.control.outputs.directory }}
         run: bash "$CONTROL_DIR/check-paths.sh" "$BASE_SHA" "$HEAD_SHA" head >> "$GITHUB_OUTPUT"
-      - uses: oven-sh/setup-bun@v2
+      # Keep this pinned setup inline: the formatter job has write permission.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '**/package.json', 'bunfig.toml') }}
       - run: bun install --frozen-lockfile
       - name: Commit automatic fixes
         id: commit
@@ -67,7 +68,7 @@ jobs:
       - name: Create formatter App token
         id: app-token
         if: steps.commit.outputs.changed == 'true' && vars.FORMAT_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.FORMAT_APP_CLIENT_ID }}
           private-key: ${{ secrets.FORMAT_APP_PRIVATE_KEY }}
@@ -96,6 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      attempt: ${{ steps.attempt.outputs.number }}
       static: ${{ steps.changes.outputs.static }}
       runtime: ${{ steps.changes.outputs.runtime }}
       deploy: ${{ steps.changes.outputs.deploy }}
@@ -114,6 +116,9 @@ jobs:
       perf: ${{ steps.changes.outputs.perf }}
       code_analysis: ${{ steps.changes.outputs.code_analysis }}
     steps:
+      - name: Record verification attempt
+        id: attempt
+        run: echo "number=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Require expected formatter result
         if: ${{ !cancelled() }}
         env:
@@ -125,7 +130,7 @@ jobs:
           else
             test "$FORMAT_RESULT" = skipped
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -150,7 +155,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -172,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -215,7 +220,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -229,7 +234,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -255,7 +260,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -268,7 +273,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -281,7 +286,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -312,7 +317,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -326,7 +331,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -339,7 +344,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -352,7 +357,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
@@ -378,7 +383,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Reject cancellation
+        if: ${{ cancelled() }}
+        run: exit 1
+      - name: Require a fresh complete attempt
+        if: ${{ !cancelled() }}
+        env:
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+        run: test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
       - name: Require selected verification results
+        if: ${{ !cancelled() && success() }}
         env:
           PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
           NEEDS: ${{ toJSON(needs) }}
@@ -413,3 +427,6 @@ jobs:
             }
           }
           JS
+      - name: Reject late cancellation
+        if: ${{ cancelled() }}
+        run: exit 1
