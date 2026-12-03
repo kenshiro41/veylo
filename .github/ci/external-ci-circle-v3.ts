@@ -36,9 +36,7 @@ function eventVcs(references: JsonObject): JsonObject | undefined {
   const event = circleObject("references.event", references.event);
   if (missing(event.attributes)) return undefined;
   const attributes = circleObject("event.attributes", event.attributes);
-  return missing(attributes.vcs)
-    ? undefined
-    : circleObject("event.attributes.vcs", attributes.vcs);
+  return missing(attributes.vcs) ? undefined : circleObject("event.attributes.vcs", attributes.vcs);
 }
 
 function fullRevision(vcs: JsonObject, repository: string, abbreviated: string): unknown {
