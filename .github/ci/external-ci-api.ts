@@ -20,7 +20,14 @@ export class ProviderHttpError extends Error {
   }
 }
 
+export class ProviderSchemaError extends Error {
+  constructor() {
+    super("Invalid provider response schema");
+  }
+}
+
 export function failureClass(error: unknown): string {
+  if (error instanceof ProviderSchemaError) return "schema-mismatch";
   if (error instanceof ProviderHttpError) {
     if (error.status === 401 || error.status === 403) return "authorization";
     if (error.status === 400 || error.status === 404 || error.status === 422)
@@ -30,7 +37,7 @@ export function failureClass(error: unknown): string {
   if (error instanceof SyntaxError) return "invalid-json";
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))
     return "timeout";
-  if (error instanceof TypeError) return "transport-or-type";
+  if (error instanceof TypeError) return "transport";
   return "operation-error";
 }
 export type State = "pending" | "success" | "failure" | "error";
@@ -229,7 +236,7 @@ function selectCandidate(
   }
 }
 
-async function request(
+export async function request(
   url: string,
   headers: Record<string, string>,
   body?: JsonObject,

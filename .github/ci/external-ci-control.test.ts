@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import { context, decodeRun, object, weeklyContext } from "./external-ci-api.ts";
+import { context, decodeRun, failureClass, object, request, weeklyContext } from "./external-ci-api.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider } from "./external-ci-api.ts";
 import { runController } from "./external-ci-control.ts";
-import { circleState, semaphoreState } from "./external-ci-provider.ts";
+import { circleState, prepareCircle, prepareSemaphore, semaphoreState } from "./external-ci-provider.ts";
 
 const merge = "a".repeat(40);
 const base = "b".repeat(40);
@@ -685,6 +686,59 @@ await test("provider failure, wrong candidate or project, missing workflow and c
   assert.equal(await circleState(f.api, circle, merge), "failure");
   assert.equal(await semaphoreState(f.api, project, semaphore, { expected: merge }), "failure");
   assert.equal(decodeRun("circle:" + circleId + ":b:extra"), undefined);
+});
+
+await test("CircleCI terminal failure takes priority over delayed identity; success requires all evidence", async () => {
+  const f = fixture();
+  const run = decodeRun("circle:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  let errors: unknown[] = [{}];
+  f.api.circle = async (path, body) => {
+    const response = await original(path, body);
+    if (path !== "pipeline/" + circleId) return response;
+    return { ...object(response), vcs: undefined, errors };
+  };
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  errors = [];
+  f.setOutcome("success");
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  f.setOutcome("pending");
+  assert.equal(await circleState(f.api, run, merge), "pending");
+  f.api.circle = original;
+  f.setOutcome("success");
+  assert.equal(await circleState(f.api, run, merge), "success");
+});
+
+await test("HTTP boundary distinguishes rejection, malformed JSON, transport and invalid launch IDs", async () => {
+  let status = 403;
+  let body = "private response";
+  const server = createServer((_req, res) => {
+    res.writeHead(status);
+    res.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const f = fixture();
+  const candidate: Candidate = { number: 1, base, head, merge, trusted: true, release: false };
+  try {
+    await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "authorization");
+    status = 400;
+    await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "request-rejected");
+    status = 200;
+    await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "invalid-json");
+    body = JSON.stringify({ id: "invalid", workflow_id: workflowId });
+    f.api.circle = () => request(url, {}, {});
+    await assert.rejects(prepareCircle(f.api, candidate, ["e2e"])(), (error) => failureClass(error) === "schema-mismatch");
+    f.api.semaphore = (path) => path === "yaml" ? Promise.resolve({}) : request(url, {}, {});
+    const launch = await prepareSemaphore(f.api, project, { candidateSha: merge, checks: ["coverage"], candidate });
+    await assert.rejects(launch(), (error) => failureClass(error) === "schema-mismatch");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+  await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "transport");
 });
 
 await test("Semaphore missing identity remains pending only until completion; conflicting SHA fails", async () => {
