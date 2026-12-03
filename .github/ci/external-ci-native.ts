@@ -12,8 +12,8 @@ import {
   timestamp,
 } from "./external-ci-api.ts";
 import type { Api, Candidate, Profile, Verification } from "./external-ci-api.ts";
-import { decodeStatus, nativeContext } from "./external-ci-record.ts";
 import { nativeProfile } from "./external-ci-input.ts";
+import { decodeStatus, nativeContext } from "./external-ci-record.ts";
 
 const workflows = { external: "pr-tests.yml", release: "release-candidate.yml" } as const;
 

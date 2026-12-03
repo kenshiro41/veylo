@@ -7,7 +7,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { array, createApi, context, object } from "./external-ci-api.ts";
 import type { Candidate } from "./external-ci-api.ts";
-import { inputDiagnostic, manualCandidate, nativeCandidates, prNumber } from "./external-ci-input.ts";
+import {
+  inputDiagnostic,
+  manualCandidate,
+  nativeCandidates,
+  prNumber,
+} from "./external-ci-input.ts";
 
 const script = fileURLToPath(new URL("./external-ci-control.ts", import.meta.url));
 const detector = fileURLToPath(new URL("./check-paths.sh", import.meta.url));
@@ -237,7 +242,19 @@ await test("selection uses the trusted detector, never the candidate's modified 
 await test("manual matrix IDs are canonical positive safe integer strings", () => {
   assert.equal(prNumber("231"), 231);
   manualCandidate({ inputs: { pr: "231" } }, "231");
-  for (const invalid of ["231.0", "1.5", "-1", "0", "01", "1e2", " 1", "231\n", "", "9007199254740992", 231]) {
+  for (const invalid of [
+    "231.0",
+    "1.5",
+    "-1",
+    "0",
+    "01",
+    "1e2",
+    " 1",
+    "231\n",
+    "",
+    "9007199254740992",
+    231,
+  ]) {
     assert.throws(() => prNumber(invalid), /Invalid PR number/);
   }
   assert.throws(() => manualCandidate({ inputs: { pr: "232" } }, "231"), /PR input mismatch/);
@@ -262,7 +279,9 @@ await test("webhook routing normalizes JSON numeric PR IDs and rejects unrelated
   };
   assert.deepEqual(nativeCandidates({ workflow_run: native }), ["231"]);
   assert.deepEqual(
-    nativeCandidates({ workflow_run: { ...native, path: ".github/workflows/release-candidate.yml" } }),
+    nativeCandidates({
+      workflow_run: { ...native, path: ".github/workflows/release-candidate.yml" },
+    }),
     ["231"],
   );
   for (const number of [1.5, -1, 0, 9007199254740992, "231"]) {

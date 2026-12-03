@@ -32,6 +32,7 @@ import {
   retry,
   state,
 } from "./external-ci-dispatch.ts";
+import { inputDiagnostic, lifecycleEvent, manualCandidate, prNumber } from "./external-ci-input.ts";
 import {
   current,
   latestRun,
@@ -47,7 +48,6 @@ import {
 } from "./external-ci-native.ts";
 import type { Run } from "./external-ci-native.ts";
 import { prepareSemaphore } from "./external-ci-provider.ts";
-import { inputDiagnostic, lifecycleEvent, manualCandidate, prNumber } from "./external-ci-input.ts";
 
 async function findLiveRun(
   api: Api,
