@@ -1,9 +1,9 @@
 name: Release candidate checks
-run-name: Release candidate checks [${{ github.sha }}]
+run-name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'Ignored metadata event' || 'Release candidate checks' }} [${{ github.sha }}]
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, edited, labeled]
 
 permissions:
   contents: read
@@ -11,12 +11,13 @@ permissions:
   actions: read
 
 concurrency:
-  group: release-candidate-${{ github.event.pull_request.number }}
+  group: release-candidate-${{ github.event.pull_request.number }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   release-github:
-    if: contains(github.event.pull_request.labels.*.name, 'release-candidate')
+    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-release-github' || 'release-github' }}
+    if: ${{ !((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
