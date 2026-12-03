@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createApi, context } from "./external-ci-api.ts";
+import { array, createApi, context, object } from "./external-ci-api.ts";
 import type { Candidate } from "./external-ci-api.ts";
 
 const script = fileURLToPath(new URL("./external-ci-control.ts", import.meta.url));
@@ -57,9 +57,14 @@ function setupGit(root: string) {
   };
 }
 
+function readState(path: string) {
+  const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+  return object(value);
+}
+
 // Only GitHub transport is replaced. The CLI, event parsing, gh arguments,
 // pagination, real merge refs, trusted detector and status writes are real.
-test("CLI completed event uses real merge parents and paginated GitHub evidence without executing candidate code", () => {
+await test("CLI completed event uses real merge parents and paginated GitHub evidence without executing candidate code", () => {
   const root = mkdtempSync(join(tmpdir(), "veylo-cli-contract-"));
   try {
     const { checkout, candidate } = setupGit(root);
@@ -135,9 +140,8 @@ test("CLI completed event uses real merge parents and paginated GitHub evidence 
       });
     const first = run();
     assert.equal(first.status, 0, first.stderr);
-    const stored = JSON.parse(readFileSync(stateFile, "utf8"));
-    const statuses: { context: string; state: string; description: string }[] =
-      stored.statuses[candidate.merge];
+    const stored = readState(stateFile);
+    const statuses = array(object(stored.statuses)[candidate.merge]).map(object);
     assert.equal(
       statuses.find((entry) => entry.context === "veylo/candidate-v1-external-native")?.state,
       "success",
@@ -151,7 +155,7 @@ test("CLI completed event uses real merge parents and paginated GitHub evidence 
     assert.equal(git(checkout, "rev-parse", "HEAD"), candidate.base);
     const second = run();
     assert.equal(second.status, 0, second.stderr);
-    assert.equal(JSON.parse(readFileSync(stateFile, "utf8")).sequence, stored.sequence);
+    assert.equal(readState(stateFile).sequence, stored.sequence);
 
     // The latest native evidence points to a different merge SHA while the
     // PR API lies about its parents. Real git must reject this candidate.
@@ -164,11 +168,12 @@ test("CLI completed event uses real merge parents and paginated GitHub evidence 
     writeFileSync(eventFile, JSON.stringify({ workflow_run: bad.native }));
     const third = run();
     assert.notEqual(third.status, 0);
-    const after = JSON.parse(readFileSync(stateFile, "utf8"));
+    const after = readState(stateFile);
+    const headStatuses = object(after.statuses)[candidate.head];
+    const entries = headStatuses === undefined ? [] : array(headStatuses).map(object);
     assert.ok(
-      !after.statuses[candidate.head]?.some(
-        (entry: { context: string; state: string }) =>
-          entry.context === context("external", "circleci") && entry.state === "success",
+      !entries.some(
+        (entry) => entry.context === context("external", "circleci") && entry.state === "success",
       ),
     );
   } finally {
@@ -176,7 +181,7 @@ test("CLI completed event uses real merge parents and paginated GitHub evidence 
   }
 });
 
-test("selection uses the trusted detector, never the candidate's modified script", () => {
+await test("selection uses the trusted detector, never the candidate's modified script", () => {
   const root = mkdtempSync(join(tmpdir(), "veylo-trusted-detector-"));
   try {
     const { origin, checkout, candidate } = setupGit(root);
