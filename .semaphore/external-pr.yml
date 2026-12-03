@@ -24,8 +24,8 @@ blocks:
             - checkout
             - test "$(git rev-parse HEAD)" = "$EXPECTED_SHA" && test "$SEMAPHORE_GIT_SHA" = "$EXPECTED_SHA"
             - if git rev-parse --is-shallow-repository | grep -qx true; then git fetch --unshallow; fi
-            - version=$(node -p 'require("./package.json").packageManager.replace(/^bun@/, "")')
-            - set -o pipefail
+            - set -euo pipefail
+            - version=$(jq -er '.packageManager | capture("^bun@(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version' package.json)
             - curl -fsSL https://bun.sh/install | bash -s "bun-v$version"
             - export PATH="$HOME/.bun/bin:$PATH"
             - cache_key="bun-v1-$(uname -m)-$(checksum bun.lock)-$(checksum package.json)-$(checksum bunfig.toml)"

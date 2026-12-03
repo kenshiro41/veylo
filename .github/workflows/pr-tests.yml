@@ -22,13 +22,13 @@ jobs:
       github.event.pull_request.user.login != 'dependabot[bot]' }}
     permissions:
       contents: write
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
       lint: ${{ steps.commit.outputs.lint }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -48,10 +48,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CONTROL_DIR: ${{ steps.control.outputs.directory }}
         run: bash "$CONTROL_DIR/check-paths.sh" "$BASE_SHA" "$HEAD_SHA" head >> "$GITHUB_OUTPUT"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
@@ -67,7 +67,7 @@ jobs:
       - name: Create formatter App token
         id: app-token
         if: steps.commit.outputs.changed == 'true' && vars.FORMAT_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.FORMAT_APP_CLIENT_ID }}
           private-key: ${{ secrets.FORMAT_APP_PRIVATE_KEY }}
@@ -95,7 +95,7 @@ jobs:
       actions: read
     needs: auto-format
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Require expected formatter result
@@ -109,7 +109,7 @@ jobs:
           else
             test "$FORMAT_RESULT" = skipped
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -135,11 +135,11 @@ jobs:
           bash .github/ci/external-checks.test.sh
           node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
           ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         id: bun
         with:
           bun-version-file: package.json
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}

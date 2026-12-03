@@ -34,7 +34,7 @@ parameters:
 executors:
   vm-x64:
     machine:
-      image: ubuntu-2404:2026.05.1
+      image: ubuntu-2404:2026.11.1
     resource_class: medium
   vm-x64-gen2:
     machine:
@@ -46,11 +46,11 @@ executors:
     resource_class: arm.medium.gen2
   docker-x64-small:
     docker:
-      - image: cimg/node:22.14
+      - image: cimg/node:26.13.1
     resource_class: small
   docker-x64-medium:
     docker:
-      - image: cimg/node:22.14
+      - image: cimg/node:26.13.1
     resource_class: medium
 
 commands:
@@ -69,7 +69,7 @@ commands:
             set -euo pipefail
             test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
             if git rev-parse --is-shallow-repository | grep -qx true; then git fetch --unshallow; fi
-            version=$(node -p 'require("./package.json").packageManager.replace(/^bun@/, "")')
+            version=$(jq -er '.packageManager | capture("^bun@(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version' package.json)
             curl -fsSL https://bun.sh/install | bash -s "bun-v$version"
             echo 'export PATH="$HOME/.bun/bin:$PATH"' >> "$BASH_ENV"
       - restore_cache:

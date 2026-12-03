@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "storybook": "storybook dev --config-dir storybook --host 127.0.0.1 --port 6006 --no-open",
-    "build:storybook": "storybook build --config-dir storybook --output-dir storybook/dist",
-    "test:storybook": "playwright test --config storybook/playwright.config.ts"
+    "storybook": "bun ../../scripts/require-node-version.ts && storybook dev --config-dir storybook --host 127.0.0.1 --port 6006 --no-open",
+    "build:storybook": "bun ../../scripts/require-node-version.ts && storybook build --config-dir storybook --output-dir storybook/dist",
+    "test:storybook": "bun ../../scripts/require-node-version.ts && playwright test --config storybook/playwright.config.ts"
   },
   "dependencies": {
     "@ariakit/react": "0.4.44",

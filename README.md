@@ -2,7 +2,7 @@
 
 メモのための、ブラウザ内エンドツーエンド暗号化（E2EE）を備えたローカルファーストのワークスペースです。TanStack Start / React 19 / Ariakit / CSS Modules / BlockNote と Hono を単一の Cloudflare Worker として動作させます。
 
-- **開発・検証ランタイム**: **Bun 1.4.5 以上**（Node.js 不要）。型チェックは Bun 内蔵の `bun check` を使用するため `typescript` パッケージの導入は不要です（エディタはエディタ側の TypeScript を使用）。
+- **開発・検証ランタイム**: **Bun 1.4.5 以上**（通常のアプリ開発・検証では Node.js 不要。Storybook、jscpd、Cloudflare Builds の設定検証には [`.node-version`](.node-version) の Node.js を使用）。型チェックは Bun 内蔵の `bun check` を使用するため `typescript` パッケージの導入は不要です（エディタはエディタ側の TypeScript を使用）。
 - **本番実行環境**: サーバーは Cloudflare `workerd`、暗号処理・復号・Notion 解析はブラウザ内で実行します。
 
 ## 起動と初期設定
