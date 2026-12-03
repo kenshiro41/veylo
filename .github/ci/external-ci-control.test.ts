@@ -873,19 +873,27 @@ await test("provider HTTP clients send versioned paths and required authenticati
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     calls.push({
-      url: String(input), method: init?.method ?? "GET",
+      url: String(input),
+      method: init?.method ?? "GET",
       headers: new Headers(init?.headers),
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
     });
     return new Response(JSON.stringify({}), { status: 200 });
   };
   try {
-    const api = createApi({
-      GITHUB_REPOSITORY: "example/project", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1",
-      EXTERNAL_CIRCLE_TOKEN: "circle-test", EXTERNAL_CIRCLE_PROJECT: project,
-      EXTERNAL_CIRCLE_PIPELINE: circleDefinition, EXTERNAL_SEMAPHORE_TOKEN: "sem-test",
-      EXTERNAL_SEMAPHORE_ORG: "example",
-    }, process.cwd());
+    const api = createApi(
+      {
+        GITHUB_REPOSITORY: "example/project",
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_RUN_ID: "1",
+        EXTERNAL_CIRCLE_TOKEN: "circle-test",
+        EXTERNAL_CIRCLE_PROJECT: project,
+        EXTERNAL_CIRCLE_PIPELINE: circleDefinition,
+        EXTERNAL_SEMAPHORE_TOKEN: "sem-test",
+        EXTERNAL_SEMAPHORE_ORG: "example",
+      },
+      process.cwd(),
+    );
     await api.circle("v3/runs?filter[project_id]=" + project, { data: {} });
     await api.semaphore("plumber-workflows", { project_id: project });
     await api.semaphore("pipelines/" + pipelineId);
@@ -896,7 +904,10 @@ await test("provider HTTP clients send versioned paths and required authenticati
     assert.equal(calls[1].url, "https://example.semaphoreci.com/api/v1alpha/plumber-workflows");
     assert.equal(calls[1].method, "POST");
     assert.deepEqual(calls[1].body, { project_id: project });
-    assert.equal(calls[2].url, "https://example.semaphoreci.com/api/v1alpha/pipelines/" + pipelineId);
+    assert.equal(
+      calls[2].url,
+      "https://example.semaphoreci.com/api/v1alpha/pipelines/" + pipelineId,
+    );
     assert.equal(calls[2].method, "GET");
     assert.equal(calls[2].body, undefined);
     for (const call of calls.slice(1)) {
@@ -932,7 +943,11 @@ await test("CircleCI v3 requires complete workflow pagination and linked termina
 });
 
 await test("Semaphore requires its workflow ID, pipeline ID and YAML directory", async () => {
-  for (const [field, wrong] of [["wf_id", circleId], ["ppl_id", circleId], ["working_directory", "other"]] as const) {
+  for (const [field, wrong] of [
+    ["wf_id", circleId],
+    ["ppl_id", circleId],
+    ["working_directory", "other"],
+  ] as const) {
     const f = fixture();
     const run = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
     assert.ok(run?.provider === "semaphore");
