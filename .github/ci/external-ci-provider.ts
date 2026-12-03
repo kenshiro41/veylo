@@ -200,36 +200,52 @@ export async function inspectUnknownDispatch(
 ): Promise<void> {
   try {
     if (provider === "circleci") {
-      const response = object(await api.circle(
-        "project/gh/" + api.repository + "/pipeline?branch=" +
-          encodeURIComponent("pull/" + candidate.number + "/merge"),
-      ));
-      const matches = array(response.items).map(object).filter((item) =>
-        item.project_slug === "gh/" + api.repository &&
-        item.vcs != null && object(item.vcs).revision === candidate.merge &&
-        timestamp(item.created_at) >= since,
+      const response = object(
+        await api.circle(
+          "project/gh/" +
+            api.repository +
+            "/pipeline?branch=" +
+            encodeURIComponent("pull/" + candidate.number + "/merge"),
+        ),
       );
+      const matches = array(response.items)
+        .map(object)
+        .filter(
+          (item) =>
+            item.project_slug === "gh/" + api.repository &&
+            item.vcs != null &&
+            object(item.vcs).revision === candidate.merge &&
+            timestamp(item.created_at) >= since,
+        );
       trace("unknown-dispatch-lookup", {
-        provider, candidateSha: candidate.merge, complete: completePage(response),
+        provider,
+        candidateSha: candidate.merge,
+        complete: completePage(response),
         ids: matches.map((item) => uuid(item.id)),
       });
     } else {
-      const response = array(await api.semaphore(
-        "plumber-workflows?project_id=" + uuid(project) + "&created_after=" + since,
-      ));
-      const matches = response.map(object).filter((item) =>
-        item.project_id === project && item.commit_sha === candidate.merge,
+      const response = array(
+        await api.semaphore(
+          "plumber-workflows?project_id=" + uuid(project) + "&created_after=" + since,
+        ),
       );
+      const matches = response
+        .map(object)
+        .filter((item) => item.project_id === project && item.commit_sha === candidate.merge);
       trace("unknown-dispatch-lookup", {
-        provider, candidateSha: candidate.merge,
+        provider,
+        candidateSha: candidate.merge,
         runs: matches.map((item) => ({
-          workflow: uuid(item.wf_id), pipeline: uuid(item.initial_ppl_id),
+          workflow: uuid(item.wf_id),
+          pipeline: uuid(item.initial_ppl_id),
         })),
       });
     }
   } catch (error) {
     trace("unknown-dispatch-lookup-unavailable", {
-      provider, candidateSha: candidate.merge, classification: failureClass(error),
+      provider,
+      candidateSha: candidate.merge,
+      classification: failureClass(error),
     });
   }
 }

@@ -709,10 +709,17 @@ await test("ambiguous launch performs a read-only lookup without adopting or res
     if (path.includes("/pipeline?branch=")) {
       assert.equal(body, undefined);
       lookups++;
-      return { items: [{
-        id: circleId, project_slug: "gh/example/project",
-        vcs: { revision: merge }, created_at: iso(epoch),
-      }], next_page_token: null };
+      return {
+        items: [
+          {
+            id: circleId,
+            project_slug: "gh/example/project",
+            vcs: { revision: merge },
+            created_at: iso(epoch),
+          },
+        ],
+        next_page_token: null,
+      };
     }
     return original(path, body);
   };
