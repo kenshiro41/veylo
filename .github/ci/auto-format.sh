@@ -8,7 +8,7 @@ case "$1" in
     [[ "$(git rev-parse HEAD)" == "$workflow_sha" ]]
     # Keep the workflow's control scripts outside the head being formatted.
     directory=$(mktemp -d "$RUNNER_TEMP/veylo-ci.XXXXXX")
-    for script in auto-format.sh check-paths.sh; do
+    for script in auto-format.sh check-paths.sh selection-flags.json; do
       git show "$workflow_sha:.github/ci/$script" > "$directory/$script"
     done
     git checkout --detach "$head_sha"

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   releaseSelectionErrors,
@@ -63,4 +65,11 @@ await test("release selection requires every flag and explicit profile", () => {
     const changed = { ...needs, prepare: { result: "success", outputs: incomplete } };
     assert.notEqual(releaseSelectionErrors(changed).length, 0);
   }
+});
+
+await test("the detector emits exactly the canonical full selection", () => {
+  const detector = fileURLToPath(new URL("./check-paths.sh", import.meta.url));
+  const output = execFileSync("bash", [detector, "", "", "all"], { encoding: "utf8" });
+  const expected = selectionFlags.map((flag) => flag + "=true").toSorted();
+  assert.deepEqual(output.trim().split("\n").toSorted(), expected);
 });

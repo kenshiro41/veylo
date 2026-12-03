@@ -3,11 +3,15 @@ set -euo pipefail
 
 base=$1
 head=$2
+flags_file="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/selection-flags.json"
+
+emit_selected() {
+  node -e 'const flags = require(process.argv[1]); const keys = process.argv[2] === "all" ? [...flags.base, ...flags.suites] : flags.suites; for (const key of keys) console.log(key + "=true")' "$flags_file" "$1"
+}
+
 # Refuse to narrow checks when the event or comparison cannot be verified.
 all_checks() {
-  for check in static runtime deploy performance dependencies workflows browser e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
-    echo "$check=true"
-  done
+  emit_selected all
   exit 0
 }
 
@@ -121,9 +125,7 @@ suite_scoped=(
 )
 if [[ "$(changed . "${non_code[@]}" "${independent_tools[@]}" "${suite_scoped[@]}")" == true ]] ||
    ! git diff --quiet --no-renames --diff-filter=D "$base" HEAD --; then
-  for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
-    echo "$key=true"
-  done
+  emit_selected suites
   exit 0
 fi
 

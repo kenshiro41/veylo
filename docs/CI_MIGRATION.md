@@ -58,3 +58,5 @@ Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割�
 本番 `bun run deploy` は Workers Builds の commit/branch と実 checkout を照合し、現在の main に対応するマージ済み release PR のラベル、最新成功 attempt、実行した merge tree と公開 tree の同一性を検査する。未証明の変更、API エラー、旧 main、ラベル除去は公開を停止する。既存 build command の `bun run ci` を削減する場合は GitHub 強制保護とデプロイゲートの実証後にのみ管理者が変更する。初回切替・実際の Workers Builds での動作確認は必須とする。
 
 実際の GitHub Check Runs API で確認した必須 context は `native-required`、発行元は GitHub Actions（App ID 15368）。main の Ruleset は Active、Require a pull request before merging、Require status checks to pass、Require branches to be up to date before merging を設定し、bypass を許可しない。既存の保護を解除する前に新チェックの拒否を実証する。最終段で `unit-tests` と `actionlint` の旧必須設定を解除する際も新チェックを維持する。
+
+選択フラグ一覧の正本は `.github/ci/selection-flags.json` とし、差分検出の全選択・集約ゲート・release 検証で共有する。scope 別の判定と Job 条件はそれぞれの実行箇所に置き、正本との不一致は回帰テストで検出する。

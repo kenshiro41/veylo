@@ -1,32 +1,11 @@
 import { isRecord } from "./record.ts";
+import selection from "./selection-flags.json" with { type: "json" };
 
 function record(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-const baseFlags = [
-  "static",
-  "workflows",
-  "dependencies",
-  "runtime",
-  "deploy",
-  "performance",
-  "browser",
-];
-const suiteFlags = [
-  "coverage",
-  "e2e",
-  "a11y",
-  "visual",
-  "pwa",
-  "preview",
-  "storybook",
-  "mutation",
-  "perf",
-  "code_analysis",
-];
-
-export const selectionFlags = [...baseFlags, ...suiteFlags];
+export const selectionFlags = [...selection.base, ...selection.suites];
 
 export function verificationErrors(input: unknown, cancelled: boolean): string[] {
   if (cancelled) return ["Workflow cancelled"];
