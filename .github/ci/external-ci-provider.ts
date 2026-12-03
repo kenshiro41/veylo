@@ -96,25 +96,14 @@ export async function circleState(
   expected: string,
 ): Promise<Verification> {
   const pipeline = object(await api.circle("pipeline/" + run.id));
-  if (
-    object(pipeline.vcs).revision !== expected ||
-    pipeline.project_slug !== "gh/" + api.repository ||
-    array(pipeline.errors).length
-  )
-    return "failure";
+  if (!circlePipelineMatches(api, pipeline, expected)) return "failure";
   const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
   const workflows = array(response.items).map(object);
   const names = [
     ...(run.mask.includes("b") ? ["external-browser"] : []),
     ...(run.mask.includes("s") ? ["external-storybook"] : []),
   ];
-  const actual = workflows.map((workflow) => string(workflow.name));
-  if (
-    !completePage(response) ||
-    new Set(actual).size !== actual.length ||
-    actual.some((name) => !names.includes(name))
-  )
-    return "failure";
+  if (!completePage(response) || !circleWorkflowsMatch(workflows, names)) return "failure";
   let pending = false;
   for (const name of names) {
     const result = await circleWorkflowState(api, workflows.find((item) => item.name === name), name);
@@ -122,6 +111,17 @@ export async function circleState(
     if (result === "pending") pending = true;
   }
   return pending ? "pending" : "success";
+}
+
+function circlePipelineMatches(api: Api, pipeline: JsonObject, expected: string): boolean {
+  return object(pipeline.vcs).revision === expected &&
+    pipeline.project_slug === "gh/" + api.repository &&
+    array(pipeline.errors).length === 0;
+}
+
+function circleWorkflowsMatch(workflows: JsonObject[], names: string[]): boolean {
+  const actual = workflows.map((workflow) => string(workflow.name));
+  return new Set(actual).size === actual.length && actual.every((name) => names.includes(name));
 }
 
 async function circleWorkflowState(api: Api, workflow: JsonObject | undefined, name: string): Promise<Verification> {

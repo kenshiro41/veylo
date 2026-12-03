@@ -411,7 +411,7 @@ function fixture() {
       failRunList = true;
     },
     run: (event = "workflow_dispatch", payload: JsonObject = {}, argument = "1") =>
-      runController(api, project, argument, event, payload),
+      runController(api, project, argument, { event, payload }),
   };
 }
 
