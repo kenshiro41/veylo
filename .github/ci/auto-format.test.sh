@@ -100,8 +100,43 @@ grep -Fxq changed=true "$GITHUB_OUTPUT"
 fixed=$(git rev-parse HEAD)
 [[ "$(git rev-parse HEAD^)" == "$head" ]]
 [[ "$(git show HEAD:code.ts)" == fixed ]]
+git diff --binary "$head" HEAD > "$root/format.patch"
+for scenario in lock added deleted type; do
+  git reset -q --hard "$head"
+  case "$scenario" in
+    lock) echo changed > bun.lock ;;
+    added) echo added > added.ts ;;
+    deleted) rm code.ts ;;
+    type) rm code.ts; ln -s bun.lock code.ts ;;
+  esac
+  git add -A
+  git diff --cached --binary > "$root/$scenario.patch"
+done
+
+# The writer receives only a patch and starts from a separate checkout.
+git clone -q --no-checkout "$root/remote.git" "$root/writer"
+cd "$root/writer"
+git checkout -q --detach "$head"
+for scenario in lock added deleted type; do
+  expect_failure bash "$formatter" apply-patch "$head" "$root/$scenario.patch"
+  [[ "$(git rev-parse HEAD)" == "$head" ]]
+  [[ "$(remote_head)" == "$head" ]]
+  git reset -q --hard "$head"
+  git clean -qfd
+done
+expect_failure bash "$formatter" apply-patch "$ancestor" "$root/format.patch"
+echo dirty > code.ts
+expect_failure bash "$formatter" apply-patch "$head" "$root/format.patch"
+git reset -q --hard "$head"
+bash "$formatter" apply-patch "$head" "$root/format.patch"
+fixed=$(git rev-parse HEAD)
+[[ "$(git rev-parse HEAD^)" == "$head" ]]
+[[ "$(git show HEAD:code.ts)" == fixed ]]
 bash "$formatter" push "$head" pr
 [[ "$(remote_head)" == "$fixed" ]]
+git config user.name CI
+git config user.email ci@example.invalid
+git config commit.gpgsign false
 
 # Rollback, deletion and competing updates must never be overwritten.
 git --git-dir="$root/remote.git" update-ref refs/heads/pr "$ancestor"
@@ -184,6 +219,11 @@ check_old_head() (
   [[ "$(cat "$CALLS")" == $'format\nformat:check' ]]
   [[ "$(git diff --name-only "$old_head" HEAD)" == code.ts ]]
   [[ "$(git show HEAD:code.ts)" == fixed ]]
+  git diff --binary "$old_head" HEAD > "$fixture/format.patch"
+  git clone -q --no-checkout "$fixture/remote.git" "$fixture/writer"
+  cd "$fixture/writer"
+  git checkout -q --detach "$old_head"
+  bash "$directory/auto-format.sh" apply-patch "$old_head" "$fixture/format.patch"
   bash "$directory/auto-format.sh" push "$old_head" pr
   [[ "$(git --git-dir="$fixture/remote.git" rev-parse refs/heads/pr)" == "$(git rev-parse HEAD)" ]]
 )
