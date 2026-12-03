@@ -63,42 +63,73 @@ export function revision(references: JsonObject, repository: string, expected: s
   return fullRevision(vcs, repository, abbreviated);
 }
 
+function collectionItems(response: JsonObject) {
+  return responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
+    circleResource,
+  );
+}
+
+const workflowPageSize = 20;
+
+function workflowCursor(response: JsonObject, count: number): string | null {
+  const page = missing(response.page) ? {} : circleObject("collection.page", response.page);
+  if (page.next === null) return null;
+  if (page.next === undefined) {
+    // A short final page may omit pagination metadata. A full page without a
+    // cursor is ambiguous; do not certify a potentially truncated listing.
+    return responseField("circleci", "reconcile", "collection.page", () => {
+      requireCondition(count < workflowPageSize, "Missing CircleCI pagination");
+      return null;
+    });
+  }
+  return responseField("circleci", "reconcile", "page.next", () => string(page.next));
+}
+
 async function circlePages(api: Api, path: string) {
   const items: ReturnType<typeof circleResource>[] = [];
   const cursors = new Set<string>();
   let cursor: string | null = null;
-  const pageSize = 20;
   do {
     const response = circleObject(
       "collection",
       await api.circle(
-        path + "&page[limit]=" + pageSize +
+        path +
+          "&page[limit]=" +
+          workflowPageSize +
           (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
       ),
     );
-    // Record the shape, not provider values or opaque cursor contents.
-    const pageValue = response.page;
+    const pageItems = collectionItems(response);
     trace("circle-collection-shape", {
-      collection: path.startsWith("v3/workflows?") ? "workflows" : "jobs",
-      dataCount: Array.isArray(response.data) ? response.data.length : undefined,
-      pageType: pageValue === null ? "null" : Array.isArray(pageValue) ? "array" : typeof pageValue,
+      collection: "workflows",
+      dataCount: pageItems.length,
+      pageType:
+        response.page === null ? "null" : Array.isArray(response.page) ? "array" : typeof response.page,
     });
-    items.push(
-      ...responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
-        circleResource,
-      ),
-    );
-    const page = circleObject("collection.page", pageValue);
-    cursor =
-      page.next === null
-        ? null
-        : responseField("circleci", "reconcile", "page.next", () => string(page.next));
+    items.push(...pageItems);
+    cursor = workflowCursor(response, pageItems.length);
     if (cursor !== null) {
       requireCondition(cursor.length > 0 && !cursors.has(cursor), "Invalid CircleCI pagination");
       cursors.add(cursor);
     }
   } while (cursor !== null);
   return items;
+}
+
+async function circleJobs(api: Api, workflowId: string) {
+  // GET /v3/jobs has no page parameters in the v3 API contract.
+  const response = circleObject(
+    "collection",
+    await api.circle("v3/jobs?filter[workflow_id]=" + workflowId),
+  );
+  const jobs = collectionItems(response);
+  if (!missing(response.page)) {
+    const page = circleObject("collection.page", response.page);
+    responseField("circleci", "reconcile", "page.next", () =>
+      requireCondition(missing(page.next), "Unexpected CircleCI job pagination"),
+    );
+  }
+  return jobs;
 }
 
 const phases = ["queued", "held", "started", "ended"];
@@ -227,7 +258,7 @@ async function circleV3JobState(
   run: CircleRun,
   workflow: ReturnType<typeof circleResource>,
 ): Promise<Verification> {
-  const jobs = await circlePages(api, "v3/jobs?filter[workflow_id]=" + workflow.id);
+  const jobs = await circleJobs(api, workflow.id);
   const name =
     workflow.attributes.name === "external-browser" ? "browser-checks" : "storybook-checks";
   if (!check(run, "jobs.count", jobs.length === 1, { expected: 1, observed: jobs.length }))
