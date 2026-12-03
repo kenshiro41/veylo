@@ -1,13 +1,59 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { createApi, encodeRun, integer, keys, latest, object, providers, publish, requireCondition, sha, string, timeout, weeklyContext } from "./external-ci-api.ts";
-import type { Api, Candidate, JsonObject, Profile, Provider, ProviderRun, Verification } from "./external-ci-api.ts";
-import { prepareSemaphore } from "./external-ci-provider.ts";
-import { current, latestRun, matches, nativeResult, profileActive, readCandidate, recordNative, runInfo, sameRun, tracker, verifyGate } from "./external-ci-native.ts";
+import {
+  createApi,
+  encodeRun,
+  integer,
+  keys,
+  latest,
+  object,
+  providers,
+  publish,
+  requireCondition,
+  sha,
+  string,
+  timeout,
+  weeklyContext,
+} from "./external-ci-api.ts";
+import type {
+  Api,
+  Candidate,
+  JsonObject,
+  Profile,
+  Provider,
+  ProviderRun,
+  Verification,
+} from "./external-ci-api.ts";
+import {
+  cancelCandidate,
+  dispatch,
+  independent,
+  plan,
+  reconcile,
+  retry,
+  state,
+} from "./external-ci-dispatch.ts";
+import {
+  current,
+  latestRun,
+  matches,
+  nativeResult,
+  profileActive,
+  readCandidate,
+  recordNative,
+  runInfo,
+  sameRun,
+  tracker,
+  verifyGate,
+} from "./external-ci-native.ts";
 import type { Run } from "./external-ci-native.ts";
-import { cancelCandidate, dispatch, independent, plan, reconcile, retry, state } from "./external-ci-dispatch.ts";
+import { prepareSemaphore } from "./external-ci-provider.ts";
 
-async function findLiveRun(api: Api, candidate: Candidate, eventRun: Run): Promise<Run | undefined> {
+async function findLiveRun(
+  api: Api,
+  candidate: Candidate,
+  eventRun: Run,
+): Promise<Run | undefined> {
   if (!matches(eventRun, candidate)) return undefined;
   const live = runInfo(await api.github("actions/runs/" + eventRun.id));
   if (!sameRun(live, eventRun) || !matches(live, candidate)) return undefined;
@@ -26,7 +72,10 @@ async function trackCandidate(api: Api, candidate: Candidate): Promise<void> {
   } catch {
     console.warn("::warning::Previous candidate cancellation incomplete");
   }
-  await publish(api, candidate.head, tracker(candidate.number), { state: "success", description: candidate.merge });
+  await publish(api, candidate.head, tracker(candidate.number), {
+    state: "success",
+    description: candidate.merge,
+  });
 }
 
 async function acceptNative(api: Api, candidate: Candidate, live: Run): Promise<boolean> {
@@ -57,35 +106,49 @@ async function launchReady(
 ): Promise<void> {
   if (ready.length === 0) return;
   const selected = api.select(candidate);
-  const selection = live.profile === "release"
-    ? new Set<string>([...keys.circleci, ...keys.semaphore])
-    : selected;
+  const selection =
+    live.profile === "release" ? new Set<string>([...keys.circleci, ...keys.semaphore]) : selected;
   await current(api, candidate);
   const currentRun = await latestRun(api, candidate, live.profile);
   requireCondition(
-    currentRun && sameRun(currentRun, live) && currentRun.status === "completed" &&
+    currentRun &&
+      sameRun(currentRun, live) &&
+      currentRun.status === "completed" &&
       currentRun.conclusion === "success",
     "Native run changed",
   );
-  await independent(ready.map(({ provider, deadline }) =>
-    () => dispatch(api, project, candidate, { native: live, provider, deadline, selection }),
-  ));
+  await independent(
+    ready.map(
+      ({ provider, deadline }) =>
+        () =>
+          dispatch(api, project, candidate, { native: live, provider, deadline, selection }),
+    ),
+  );
 }
 
-async function handleRun(api: Api, project: string, candidate: Candidate, eventRun: Run): Promise<void> {
+async function handleRun(
+  api: Api,
+  project: string,
+  candidate: Candidate,
+  eventRun: Run,
+): Promise<void> {
   const live = await findLiveRun(api, candidate, eventRun);
   if (!live) return;
   await trackCandidate(api, candidate);
-  if (!await acceptNative(api, candidate, live)) return;
+  if (!(await acceptNative(api, candidate, live))) return;
   const ready: ReadyProvider[] = [];
   let planningFailed = false;
   try {
-    await independent(providers.map((provider) => async () => {
-      const deadline = await plan(api, candidate, {
-        profile: live.profile, provider, initialDeadline: live.updatedAt + timeout,
-      });
-      if (deadline !== undefined) ready.push({ provider, deadline });
-    }));
+    await independent(
+      providers.map((provider) => async () => {
+        const deadline = await plan(api, candidate, {
+          profile: live.profile,
+          provider,
+          initialDeadline: live.updatedAt + timeout,
+        });
+        if (deadline !== undefined) ready.push({ provider, deadline });
+      }),
+    );
   } catch {
     planningFailed = true;
   }
@@ -108,7 +171,11 @@ async function weeklyReconcile(api: Api, project: string, expected: string): Pro
   if (status?.state !== "pending") return;
   const result = await state(api, project, status, { expected, weekly: true });
   if (result === "pending") return;
-  await publish(api, expected, weeklyContext, { state: result, description: status.description, targetUrl: status.targetUrl });
+  await publish(api, expected, weeklyContext, {
+    state: result,
+    description: status.description,
+    targetUrl: status.targetUrl,
+  });
   requireCondition(result === "success", "Weekly validation failed");
 }
 
@@ -127,17 +194,22 @@ async function weeklyDispatch(api: Api, project: string): Promise<void> {
   }
   // Weekly uses the same preparation/launch boundary. The candidate is a
   // fixed main commit rather than a mutable PR.
-  const launch = await prepareSemaphore(api, project, { candidateSha: expected, checks: [
-    "mutation",
-    "perf",
-    "code_analysis",
-  ] });
-  await publish(api, expected, weeklyContext, { state: "pending", description: "Dispatching weekly checks" });
+  const launch = await prepareSemaphore(api, project, {
+    candidateSha: expected,
+    checks: ["mutation", "perf", "code_analysis"],
+  });
+  await publish(api, expected, weeklyContext, {
+    state: "pending",
+    description: "Dispatching weekly checks",
+  });
   let run: ProviderRun;
   try {
     run = await launch();
   } catch {
-    await publish(api, expected, weeklyContext, { state: "failure", description: "Weekly dispatch failed" });
+    await publish(api, expected, weeklyContext, {
+      state: "failure",
+      description: "Weekly dispatch failed",
+    });
     throw new Error("Weekly dispatch failed");
   }
   await publish(api, expected, weeklyContext, { state: "pending", description: encodeRun(run) });
@@ -149,7 +221,10 @@ function enabled(value: unknown): boolean {
 }
 
 async function dispatchTasks(
-  api: Api, project: string, candidate: Candidate, inputs: JsonObject,
+  api: Api,
+  project: string,
+  candidate: Candidate,
+  inputs: JsonObject,
 ): Promise<(() => Promise<void>)[] | undefined> {
   const request = inputs.retry_external ?? "";
   if (enabled(inputs.verify_only)) {
@@ -174,7 +249,10 @@ async function dispatchTasks(
 type ControllerEvent = { event: string; payload: JsonObject };
 
 async function runPr(
-  api: Api, project: string, argument: string, { event, payload }: ControllerEvent,
+  api: Api,
+  project: string,
+  argument: string,
+  { event, payload }: ControllerEvent,
 ): Promise<void> {
   requireCondition(/^[1-9]\d*$/.test(argument), "Invalid PR number");
   const candidate = await readCandidate(api, integer(Number(argument)));
@@ -203,7 +281,10 @@ async function handleLifecycle(api: Api, number: number, head: string): Promise<
 }
 
 export async function runController(
-  api: Api, project: string, argument: string, input: ControllerEvent,
+  api: Api,
+  project: string,
+  argument: string,
+  input: ControllerEvent,
 ): Promise<void> {
   if (argument === "weekly") {
     requireCondition(input.event === "schedule", "Invalid weekly event");

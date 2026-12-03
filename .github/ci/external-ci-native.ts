@@ -1,4 +1,16 @@
-import { array, context, integer, latest, object, providers, publish, requireCondition, sha, string, timestamp } from "./external-ci-api.ts";
+import {
+  array,
+  context,
+  integer,
+  latest,
+  object,
+  providers,
+  publish,
+  requireCondition,
+  sha,
+  string,
+  timestamp,
+} from "./external-ci-api.ts";
 import type { Api, Candidate, Profile, Verification } from "./external-ci-api.ts";
 import { decodeStatus, nativeContext } from "./external-ci-record.ts";
 
@@ -108,7 +120,10 @@ export async function readCandidate(api: Api, number: number): Promise<Candidate
 }
 
 // The label activates a profile; it is not part of the shared candidate identity.
-export function sameCandidate(actual: Candidate | undefined, expected: Candidate): actual is Candidate {
+export function sameCandidate(
+  actual: Candidate | undefined,
+  expected: Candidate,
+): actual is Candidate {
   return (
     !!actual &&
     actual.number === expected.number &&
@@ -131,7 +146,11 @@ export async function current(api: Api, candidate: Candidate): Promise<Candidate
 
 // Native evidence is attempt-specific. Provider evidence is not.
 // No success is emitted for a skipped/neutral job or missing attempt record.
-export async function nativeResult(api: Api, candidate: Candidate, run: Run): Promise<Verification> {
+export async function nativeResult(
+  api: Api,
+  candidate: Candidate,
+  run: Run,
+): Promise<Verification> {
   if (run.title !== title(candidate, run.profile)) return "failure";
   if (run.status !== "completed") return "pending";
   if (run.conclusion !== "success") return "failure";
@@ -171,7 +190,11 @@ export async function recordNative(
   return true;
 }
 
-export async function verifyGate(api: Api, candidate: Candidate, requireRelease: boolean): Promise<void> {
+export async function verifyGate(
+  api: Api,
+  candidate: Candidate,
+  requireRelease: boolean,
+): Promise<void> {
   requireCondition(!requireRelease || candidate.release, "Release candidate label is missing");
   const activeProfiles: Profile[] = candidate.release ? ["external", "release"] : ["external"];
   const checked: Run[] = [];
@@ -190,25 +213,25 @@ export async function verifyGate(api: Api, candidate: Candidate, requireRelease:
 }
 
 async function verifyProfile(api: Api, candidate: Candidate, profile: Profile): Promise<Run> {
-    const run = await latestRun(api, candidate, profile);
+  const run = await latestRun(api, candidate, profile);
+  requireCondition(
+    run && (await nativeResult(api, candidate, run)) === "success",
+    "Latest native validation not successful",
+  );
+  const native = await latest(api, candidate.merge, nativeContext(profile));
+  requireCondition(
+    native?.state === "success" &&
+      native.description === "GitHub " + run.id + "." + run.attempt + " success",
+    "Native status is stale or absent",
+  );
+  for (const provider of providers) {
+    const status = await latest(api, candidate.merge, context(profile, provider));
+    const record = decodeStatus(status, provider);
     requireCondition(
-      run && (await nativeResult(api, candidate, run)) === "success",
-      "Latest native validation not successful",
+      status?.state === "success" && (record.kind === "recorded" || record.kind === "skipped"),
+      "Provider validation not successful",
     );
-    const native = await latest(api, candidate.merge, nativeContext(profile));
-    requireCondition(
-      native?.state === "success" &&
-        native.description === "GitHub " + run.id + "." + run.attempt + " success",
-      "Native status is stale or absent",
-    );
-    for (const provider of providers) {
-      const status = await latest(api, candidate.merge, context(profile, provider));
-      const record = decodeStatus(status, provider);
-      requireCondition(
-        status?.state === "success" && (record.kind === "recorded" || record.kind === "skipped"),
-        "Provider validation not successful",
-      );
-    }
+  }
   return run;
 }
 

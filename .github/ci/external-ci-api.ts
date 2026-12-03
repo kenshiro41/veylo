@@ -299,7 +299,11 @@ export async function publish(
   api: Api,
   candidateSha: string,
   name: string,
-  { state, description, targetUrl = api.targetUrl }: {
+  {
+    state,
+    description,
+    targetUrl = api.targetUrl,
+  }: {
     state: State;
     description: string;
     targetUrl?: string;
@@ -312,4 +316,3 @@ export async function publish(
     target_url: targetUrl,
   });
 }
-

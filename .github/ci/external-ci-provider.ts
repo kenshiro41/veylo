@@ -1,5 +1,21 @@
-import { array, decodeRun, object, requireCondition, sha, string, timestamp, uuid } from "./external-ci-api.ts";
-import type { Api, Candidate, JsonObject, ProviderRun, Status, Verification } from "./external-ci-api.ts";
+import {
+  array,
+  decodeRun,
+  object,
+  requireCondition,
+  sha,
+  string,
+  timestamp,
+  uuid,
+} from "./external-ci-api.ts";
+import type {
+  Api,
+  Candidate,
+  JsonObject,
+  ProviderRun,
+  Status,
+  Verification,
+} from "./external-ci-api.ts";
 
 // Preparation may perform I/O, but the returned operation starts the provider
 // POST immediately when invoked. No preparation or await belongs before that POST.
@@ -38,7 +54,11 @@ export function prepareCircle(api: Api, candidate: Candidate, checks: string[]):
 export async function prepareSemaphore(
   api: Api,
   project: string,
-  { candidateSha, checks, candidate }: {
+  {
+    candidateSha,
+    checks,
+    candidate,
+  }: {
     candidateSha: string;
     checks: string[];
     candidate?: Candidate;
@@ -72,7 +92,11 @@ export async function prepareSemaphore(
 
 const active = new Set(["running", "on_hold", "not_run"]);
 function completePage(response: JsonObject): boolean {
-  return response.next_page_token === null || response.next_page_token === undefined || response.next_page_token === "";
+  return (
+    response.next_page_token === null ||
+    response.next_page_token === undefined ||
+    response.next_page_token === ""
+  );
 }
 
 export async function cancel(api: Api, status: Status): Promise<void> {
@@ -106,7 +130,11 @@ export async function circleState(
   if (!completePage(response) || !circleWorkflowsMatch(workflows, names)) return "failure";
   let pending = false;
   for (const name of names) {
-    const result = await circleWorkflowState(api, workflows.find((item) => item.name === name), name);
+    const result = await circleWorkflowState(
+      api,
+      workflows.find((item) => item.name === name),
+      name,
+    );
     if (result === "failure") return "failure";
     if (result === "pending") pending = true;
   }
@@ -114,9 +142,11 @@ export async function circleState(
 }
 
 function circlePipelineMatches(api: Api, pipeline: JsonObject, expected: string): boolean {
-  return object(pipeline.vcs).revision === expected &&
+  return (
+    object(pipeline.vcs).revision === expected &&
     pipeline.project_slug === "gh/" + api.repository &&
-    array(pipeline.errors).length === 0;
+    array(pipeline.errors).length === 0
+  );
 }
 
 function circleWorkflowsMatch(workflows: JsonObject[], names: string[]): boolean {
@@ -124,7 +154,11 @@ function circleWorkflowsMatch(workflows: JsonObject[], names: string[]): boolean
   return new Set(actual).size === actual.length && actual.every((name) => names.includes(name));
 }
 
-async function circleWorkflowState(api: Api, workflow: JsonObject | undefined, name: string): Promise<Verification> {
+async function circleWorkflowState(
+  api: Api,
+  workflow: JsonObject | undefined,
+  name: string,
+): Promise<Verification> {
   if (!workflow || active.has(string(workflow.status))) return "pending";
   if (workflow.status !== "success") return "failure";
   const jobs = object(await api.circle("workflow/" + uuid(workflow.id) + "/job"));
@@ -167,17 +201,21 @@ function matchesSemaphorePipeline(
   run: Extract<ProviderRun, { provider: "semaphore" }>,
   { expected, project, file }: { expected: string; project: string; file: string },
 ): boolean {
-  return pipeline.commit_sha === expected &&
+  return (
+    pipeline.commit_sha === expected &&
     pipeline.project_id === project &&
     pipeline.wf_id === run.workflow &&
-    pipeline.yaml_file_name === file;
+    pipeline.yaml_file_name === file
+  );
 }
 
 function weeklyCompletionValid(api: Api, pipeline: JsonObject, deadline: number): boolean {
   try {
     const created = timestamp(pipeline.created_at);
     const done = timestamp(pipeline.done_at);
-    return pipeline.branch_name === "main" && done >= created && done <= api.now() && done <= deadline;
+    return (
+      pipeline.branch_name === "main" && done >= created && done <= api.now() && done <= deadline
+    );
   } catch {
     return false;
   }

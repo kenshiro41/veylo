@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { context, decodeRun, object, weeklyContext } from "./external-ci-api.ts";
-import { circleState, semaphoreState } from "./external-ci-provider.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider } from "./external-ci-api.ts";
 import { runController } from "./external-ci-control.ts";
+import { circleState, semaphoreState } from "./external-ci-provider.ts";
 
 const merge = "a".repeat(40);
 const base = "b".repeat(40);
@@ -67,8 +67,18 @@ function fixture() {
     candidateSha: string,
     name: string,
     {
-      state, description, creator = "github-actions[bot]", created = clock, targetUrl = api.targetUrl,
-    }: { state: string; description: string; creator?: string; created?: number; targetUrl?: string },
+      state,
+      description,
+      creator = "github-actions[bot]",
+      created = clock,
+      targetUrl = api.targetUrl,
+    }: {
+      state: string;
+      description: string;
+      creator?: string;
+      created?: number;
+      targetUrl?: string;
+    },
   ) {
     const value = {
       id: ++nextId,
@@ -89,12 +99,21 @@ function fixture() {
         (item) => item.context === name && object(item.creator).login === "github-actions[bot]",
       );
   }
-  function makeRun(
-    {
-      profile = "external", id = 10, attempt = 1, conclusion = "success", updated = clock,
-      runStatus = "completed",
-    }: { profile?: Profile; id?: number; attempt?: number; conclusion?: string; updated?: number; runStatus?: string } = {},
-  ) {
+  function makeRun({
+    profile = "external",
+    id = 10,
+    attempt = 1,
+    conclusion = "success",
+    updated = clock,
+    runStatus = "completed",
+  }: {
+    profile?: Profile;
+    id?: number;
+    attempt?: number;
+    conclusion?: string;
+    updated?: number;
+    runStatus?: string;
+  } = {}) {
     const path = profile === "external" ? "pr-tests.yml" : "release-candidate.yml";
     return {
       id,
@@ -113,16 +132,25 @@ function fixture() {
   }
   function checkStatusWrite(body: JsonObject): void {
     if (body.context !== externalCircle) return;
-    if ((failCircleIdWrite && String(body.description).startsWith("circle:")) ||
-      (failIntent && body.description === "Dispatching")) throw new Error("Write failed");
-    if (failUnsentRestore && intentResponseLost &&
-      String(body.description).startsWith("Awaiting dispatch ")) throw new Error("Restore failed");
+    if (
+      (failCircleIdWrite && String(body.description).startsWith("circle:")) ||
+      (failIntent && body.description === "Dispatching")
+    )
+      throw new Error("Write failed");
+    if (
+      failUnsentRestore &&
+      intentResponseLost &&
+      String(body.description).startsWith("Awaiting dispatch ")
+    )
+      throw new Error("Restore failed");
   }
 
   function writeStatus(path: string, body: JsonObject) {
     checkStatusWrite(body);
     const writtenStatus = setStatus(path.slice(9), String(body.context), {
-      state: String(body.state), description: String(body.description), targetUrl: String(body.target_url),
+      state: String(body.state),
+      description: String(body.description),
+      targetUrl: String(body.target_url),
     });
     if (body.description === "Dispatching") {
       onIntent?.(String(body.context).endsWith("-circleci") ? "circleci" : "semaphore");
@@ -179,8 +207,7 @@ function fixture() {
   }
 
   function semaphorePipeline(id: string) {
-    if (id !== pipelineId && !semaphoreRuns.has(id))
-      throw new Error("Unknown Semaphore pipeline");
+    if (id !== pipelineId && !semaphoreRuns.has(id)) throw new Error("Unknown Semaphore pipeline");
     const result = semaphoreOutcomes.get(id) ?? outcome;
     return {
       pipeline: {
@@ -262,7 +289,8 @@ function fixture() {
         return {};
       }
       const pipeline = path.split("/")[1];
-      if (path.startsWith("pipeline/") && !path.endsWith("/workflow")) return circlePipeline(pipeline);
+      if (path.startsWith("pipeline/") && !path.endsWith("/workflow"))
+        return circlePipeline(pipeline);
       if (path.endsWith("/workflow")) return circleWorkflows(pipeline);
       if (path.endsWith("/job")) {
         const job = circleJobs.get(path.split("/")[1]);
@@ -415,7 +443,16 @@ await test("GitHub failure, cancellation, skipped job and controller delay never
     assert.equal(f.status(externalCircle), undefined);
     assert.equal(f.status(externalNative)?.state, "failure");
   }
-  f.setRuns(f.makeRun({ profile: "external", id: 10, attempt: 2, conclusion: "success", updated: epoch, runStatus: "in_progress" }));
+  f.setRuns(
+    f.makeRun({
+      profile: "external",
+      id: 10,
+      attempt: 2,
+      conclusion: "success",
+      updated: epoch,
+      runStatus: "in_progress",
+    }),
+  );
   await f.run();
   assert.equal(f.launches.length, 0);
   assert.equal(f.status(externalNative)?.state, "pending");
@@ -444,15 +481,24 @@ await test("native reruns and another run on the same candidate reuse success wi
     assert.deepEqual(f.status(externalCircle), success);
     assert.equal(f.status(externalNative)?.state, conclusion === "success" ? "success" : "failure");
   }
-  await f.run("workflow_run", { workflow_run: f.makeRun({ profile: "external", id: 11, attempt: 1 }) });
+  await f.run("workflow_run", {
+    workflow_run: f.makeRun({ profile: "external", id: 11, attempt: 1 }),
+  });
   assert.equal(f.launches.length, 2);
   assert.equal(f.selected(), 1);
 });
 
 await test("legacy and forged statuses cannot seed the versioned contract; no checks are explicitly skipped", async () => {
   const f = fixture();
-  f.setStatus(merge, "veylo/external-circleci", { state: "success", description: "No applicable checks" });
-  f.setStatus(merge, externalCircle, { state: "success", description: "No applicable checks", creator: "untrusted-user" });
+  f.setStatus(merge, "veylo/external-circleci", {
+    state: "success",
+    description: "No applicable checks",
+  });
+  f.setStatus(merge, externalCircle, {
+    state: "success",
+    description: "No applicable checks",
+    creator: "untrusted-user",
+  });
   f.setSelection();
   await f.run();
   assert.equal(f.launches.length, 0);
@@ -547,7 +593,10 @@ for (const failure of ["response", "ID", "intent"] as const) {
 
 await test("recorded pending provider recovers without duplicate dispatch; only missing provider launches", async () => {
   const f = fixture();
-  f.setStatus(merge, externalCircle, { state: "pending", description: "circle:" + circleId + ":b" });
+  f.setStatus(merge, externalCircle, {
+    state: "pending",
+    description: "circle:" + circleId + ":b",
+  });
   await f.run();
   assert.deepEqual(
     f.launches.map((entry) => entry.provider),
@@ -570,8 +619,16 @@ for (const age of [3600, 7200, 7201, 10800]) {
   for (const statusFirst of [false, true]) {
     await test("dispatch deadline " + age + "s, status first=" + statusFirst, async () => {
       const f = fixture();
-      f.setStatus(merge, externalCircle, { state: "pending", description: "Awaiting dispatch " + (epoch + 7200), creator: "github-actions[bot]", created: epoch });
-      f.setStatus(merge, externalSemaphore, { state: "success", description: "No applicable checks" });
+      f.setStatus(merge, externalCircle, {
+        state: "pending",
+        description: "Awaiting dispatch " + (epoch + 7200),
+        creator: "github-actions[bot]",
+        created: epoch,
+      });
+      f.setStatus(merge, externalSemaphore, {
+        state: "success",
+        description: "No applicable checks",
+      });
       f.setClock(epoch + age);
       f.setOutcome("pending");
       if (statusFirst) await f.run("status");
@@ -635,7 +692,12 @@ await test("weekly late notification recovers only provider completion inside it
   for (const completion of [epoch + 2400, epoch + 7200, epoch + 7201]) {
     const f = fixture();
     f.setWeekly(epoch, completion);
-    f.setStatus(merge, weeklyContext, { state: "pending", description: "semaphore:" + workflowId + ":" + pipelineId, creator: "github-actions[bot]", created: epoch });
+    f.setStatus(merge, weeklyContext, {
+      state: "pending",
+      description: "semaphore:" + workflowId + ":" + pipelineId,
+      creator: "github-actions[bot]",
+      created: epoch,
+    });
     f.setClock(epoch + 86400);
     if (completion > epoch + 7200) await assert.rejects(f.run("status", {}, "weekly:" + merge));
     else await f.run("status", {}, "weekly:" + merge);
@@ -668,7 +730,14 @@ await test("cached providers cannot authorize a native skip, neutral, cancellati
     assert.equal(f.status(externalNative)?.state, "failure");
     assert.deepEqual(f.status(externalCircle), external);
   }
-  const running = f.makeRun({ profile: "external", id: 10, attempt: 3, conclusion: "success", updated: epoch, runStatus: "in_progress" });
+  const running = f.makeRun({
+    profile: "external",
+    id: 10,
+    attempt: 3,
+    conclusion: "success",
+    updated: epoch,
+    runStatus: "in_progress",
+  });
   f.setRuns(running);
   await f.run("workflow_run", { workflow_run: running });
   assert.equal(f.status(externalNative)?.state, "pending");
@@ -925,7 +994,18 @@ await test("Semaphore YAML validation failure is known-unsent; only missing prov
 await test("native rerun during YAML validation defers execution without losing original deadline", async () => {
   const f = fixture();
   f.setSelection("coverage");
-  f.onYaml(() => f.setRuns(f.makeRun({ profile: "external", id: 10, attempt: 2, conclusion: "success", updated: epoch, runStatus: "in_progress" })));
+  f.onYaml(() =>
+    f.setRuns(
+      f.makeRun({
+        profile: "external",
+        id: 10,
+        attempt: 2,
+        conclusion: "success",
+        updated: epoch,
+        runStatus: "in_progress",
+      }),
+    ),
+  );
   await assert.rejects(f.run());
   assert.equal(f.launches.length, 0);
   assert.equal(f.status(externalSemaphore)?.description, "Awaiting dispatch " + (epoch + 7200));
@@ -938,7 +1018,18 @@ await test("native rerun during YAML validation defers execution without losing 
 await test("native rerun during intent save defers execution without losing original deadline", async () => {
   const f = fixture();
   f.setSelection("e2e");
-  f.onIntent(() => f.setRuns(f.makeRun({ profile: "external", id: 10, attempt: 2, conclusion: "success", updated: epoch, runStatus: "in_progress" })));
+  f.onIntent(() =>
+    f.setRuns(
+      f.makeRun({
+        profile: "external",
+        id: 10,
+        attempt: 2,
+        conclusion: "success",
+        updated: epoch,
+        runStatus: "in_progress",
+      }),
+    ),
+  );
   await assert.rejects(f.run());
   assert.equal(f.launches.length, 0);
   assert.equal(f.status(externalCircle)?.description, "Awaiting dispatch " + (epoch + 7200));
