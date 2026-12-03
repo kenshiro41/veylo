@@ -242,7 +242,14 @@ jobs:
       - uses: ./.github/actions/setup-bun
         id: install
       - run: bun run format:check
+        id: format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - name: Show formatter diff on failure
+        if: ${{ !cancelled() && steps.format.outcome == 'failure' }}
+        run: |
+          bun run format
+          git diff -- .github scripts docs README.md
+          git restore --worktree -- .
       - run: bun run check:structure
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.static == 'true' }}
       - run: bun run lint
