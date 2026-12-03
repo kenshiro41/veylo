@@ -1,25 +1,38 @@
-type Result = "success" | "failure" | "cancelled" | "skipped";
-type Job = { result?: Result; outputs?: Record<string, string> };
-type Jobs = Record<string, Job>;
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return value as Record<string, unknown>;
+}
 
-export function verificationErrors(needs: Jobs, cancelled: boolean): string[] {
+const baseFlags = [
+  "static",
+  "workflows",
+  "dependencies",
+  "runtime",
+  "deploy",
+  "performance",
+  "browser",
+];
+const suiteFlags = [
+  "coverage",
+  "e2e",
+  "a11y",
+  "visual",
+  "pwa",
+  "preview",
+  "storybook",
+  "mutation",
+  "perf",
+  "code_analysis",
+];
+
+export const selectionFlags = [...baseFlags, ...suiteFlags];
+
+export function verificationErrors(input: unknown, cancelled: boolean): string[] {
   if (cancelled) return ["Workflow cancelled"];
-  const outputs = needs.prepare?.outputs ?? {};
-  const baseFlags = ["static", "workflows", "dependencies", "runtime", "deploy", "performance", "browser"];
-  const suiteFlags = [
-    "coverage",
-    "e2e",
-    "a11y",
-    "visual",
-    "pwa",
-    "preview",
-    "storybook",
-    "mutation",
-    "perf",
-    "code_analysis",
-  ];
-  const invalid = [...baseFlags, ...suiteFlags].filter(
-    (flag) => !["true", "false"].includes(outputs[flag] ?? ""),
+  const needs = record(input);
+  const outputs = record(record(needs.prepare).outputs);
+  const invalid = selectionFlags.filter(
+    (flag) => outputs[flag] !== "true" && outputs[flag] !== "false",
   );
   if (invalid.length) return [`Missing or invalid selection: ${invalid.join(", ")}`];
   const selected = (...keys: string[]) => keys.some((key) => outputs[key] === "true");
@@ -37,10 +50,12 @@ export function verificationErrors(needs: Jobs, cancelled: boolean): string[] {
     performance: selected("perf"),
     "code-analysis": selected("code_analysis"),
   };
-  return Object.entries(expected).flatMap(([name, required]) => {
-    const result = needs[name]?.result;
-    return result === (required ? "success" : "skipped")
-      ? []
-      : [`${name}: ${result ?? "missing"}, required: ${required}`];
-  });
+  const errors: string[] = [];
+  for (const [name, required] of Object.entries(expected)) {
+    const result = record(needs[name]).result;
+    if (result !== (required ? "success" : "skipped")) {
+      errors.push(`${name}: unexpected result (required: ${required})`);
+    }
+  }
+  return errors;
 }
