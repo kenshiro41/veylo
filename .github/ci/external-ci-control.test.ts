@@ -434,7 +434,13 @@ function fixture() {
       failRunList = true;
     },
     run: (event = "workflow_dispatch", payload: JsonObject = {}, argument = "1") =>
-      runController(api, project, argument, { event, payload }),
+      runController(api, project, argument, {
+        event,
+        payload:
+          event === "workflow_dispatch"
+            ? { ...payload, inputs: { pr: argument, ...object(payload.inputs ?? {}) } }
+            : payload,
+      }),
   };
 }
 
@@ -686,7 +692,17 @@ await test("superseded candidate is cancelled using durable IDs and current PR s
   f.setOutcome("pending");
   await f.run();
   f.setClosed();
-  await f.run("workflow_run", {}, "lifecycle:1:" + head);
+  await f.run(
+    "workflow_run",
+    {
+      workflow_run: {
+        path: ".github/workflows/external-ci-lifecycle.yml",
+        event: "pull_request_target",
+        conclusion: "success",
+      },
+    },
+    "lifecycle:1:" + head,
+  );
   assert.equal(f.status(externalCircle)?.state, "failure");
   assert.equal(f.status(externalSemaphore)?.state, "failure");
   assert.equal(f.cancellations.length, 2);

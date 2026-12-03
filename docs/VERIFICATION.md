@@ -138,6 +138,12 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 - 非同期の status だけでは、同じ SHA の rerun 要求から開始通知までの競合を原子的に閉じられません。GitHub は skipped/neutral を必須 check の成功相当とするため、実アカウントで native job と native status の組合せを検証し、開始直後・取消直後・部分 rerun・release ラベル操作・controller 未起動/取消時もブロックされることを確認する必要があります。既存 controller の開始通知を native status の更新に利用し、外部 POST は増やしません。新しい待機 job はありません。partial rerun で対象必須 job の同一 attempt の証跡が欠落する場合は成功にせず、全 job の再実行を要求します。
 - 週次 Semaphore は重要変異・性能・Knip/jscpd を実行し、`veylo/weekly-semaphore` に対象 SHA と workflow/pipeline ID、終端結果を記録します。日曜20:43 UTC の週次起動に対し、既存の日次再照会を23:13 UTCに配置します。週次の結果は記録済み workflow/pipeline ID・main SHA・project・pipeline file・job 結果を照合し、Semaphore API の `created_at` / `done_at` によって記録時刻から2時間以内に完了したことを確認します（[公式 API](https://docs.semaphore.io/reference/api#describe-a-pipeline)）。通知が翌日まで欠落しても、期限内の成功は成功として回復します。期限後の完了・完了時刻不明・照合不一致は failure、期限を過ぎても実行中または API 取得不能なら取消を試行して failure にします。一日一度の再照会のみで待機 runner は追加しません。14日より古い SHA は手動 `weekly_sha` で再照会できます。導入時は40分以上の週次実行、終端通知、通知欠落後の手動または日次再照会、期限超過と API 障害を実アカウントで確認します。既存週次の重複検査は provider の実動作と結果通知が確認できた後、別 PR で移管します。本 PR では既存の定期検査を常に維持します。機密情報を含む可能性がある raw traces、screenshots、coverage HTML は外部公開せず、固定 SHA・検証名・経過秒・終了コード・coverage 合計のみを artifact として保存します。
 
+### 現在の強制保護と通知の実証
+
+Private repository の main は現時点で branch protection が無効、required context は未設定です。rulesets API は GitHub Pro または公開リポジトリを要求する 403 を返します。従って外部 status が欠落していても GitHub がマージ可能と表示することがあります。プラン変更や公開設定変更は別途管理者の承認が必要です。未保護の間、通常マージ・自動公開を停止し、管理者が明示的に承認した移行検証に限ります。手動の `verify_only=true` は最新候補の時点照合であり、GitHub による強制マージゲートではありません。
+
+手動 reconcile は PR 番号を正の安全な整数の文字列で指定します（週次 SHA の指定時は PR 欄を空にします）。native の workflow_run は固定名と動的 run-name の両方を受け取れる prefix filter を用い、許可された workflow path/event に限定し、数値の PR ID を正規化してから同じ PR の concurrency group に入れます。通知欠落の根因は未確定です。main 反映後に新候補で開始・完了通知、native 実成功、provider ID または対象外記録、結果と重複起動なしを確認します。通知が欠落した場合は Actions のイベント・workflow path・対象 SHA と status を確認し、手動 reconcile で最新候補を再照会します。#230 は実証と強制保護の確認が完了するまで open を維持します。
+
 ### 移行手順（管理者の明示承認が必要）
 
 1. 現在の protection/ruleset・required context・発行元・strict up-to-date・bypass 権限・自動マージと自動公開設定を記録する。Private repository では ruleset API がプラン制限403、branch protection API が integration 権限不足403のため、管理者 UI で確認する。新しい required context を強制できない場合は導入を中止し、プラン変更等を別承認にする。

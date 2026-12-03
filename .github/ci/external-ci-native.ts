@@ -13,6 +13,7 @@ import {
 } from "./external-ci-api.ts";
 import type { Api, Candidate, Profile, Verification } from "./external-ci-api.ts";
 import { decodeStatus, nativeContext } from "./external-ci-record.ts";
+import { nativeProfile } from "./external-ci-input.ts";
 
 const workflows = { external: "pr-tests.yml", release: "release-candidate.yml" } as const;
 
@@ -31,13 +32,7 @@ export type Run = {
 
 export function runInfo(input: unknown): Run {
   const run = object(input);
-  const profile =
-    run.path === ".github/workflows/pr-tests.yml"
-      ? "external"
-      : run.path === ".github/workflows/release-candidate.yml"
-        ? "release"
-        : undefined;
-  requireCondition(profile && run.event === "pull_request", "Unexpected workflow");
+  const profile = nativeProfile(run);
   return {
     id: integer(run.id),
     sequence: integer(run.run_number),

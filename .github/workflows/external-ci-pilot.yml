@@ -2,7 +2,7 @@ name: External CI controller
 
 on:
   workflow_run:
-    workflows: [PR tests, Release candidate checks, External CI lifecycle]
+    workflows: ["PR tests*", "Release candidate checks*", External CI lifecycle]
     types: [in_progress, completed]
   status:
   check_run:
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: PR number to reconcile (zero for weekly SHA)
-        type: number
-        default: 0
+        description: PR number to reconcile (leave empty for weekly SHA)
+        type: string
+        default: ""
       weekly_sha:
         description: Optional weekly candidate SHA to reconcile
         type: string
@@ -43,14 +43,12 @@ jobs:
     if: >-
       ${{ vars.EXTERNAL_CI_PILOT_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
-      !((github.event_name == 'workflow_run' &&
-        github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.pull_requests[0].number != null &&
-        github.event.workflow_run.pull_requests[1].number == null) ||
-       (github.event_name == 'workflow_dispatch' &&
-        inputs.pr > 0 && inputs.weekly_sha == '')) &&
+      !(github.event_name == 'workflow_dispatch' &&
+        inputs.pr != '' && inputs.weekly_sha == '') &&
       ((github.event_name == 'workflow_run' &&
-        (github.event.workflow_run.event == 'pull_request' ||
+        ((github.event.workflow_run.event == 'pull_request' &&
+          (github.event.workflow_run.path == '.github/workflows/pr-tests.yml' ||
+           github.event.workflow_run.path == '.github/workflows/release-candidate.yml')) ||
         (github.event.workflow_run.path == '.github/workflows/external-ci-lifecycle.yml' &&
         github.event.workflow_run.event == 'pull_request_target' &&
         github.event.workflow_run.conclusion == 'success'))) ||
@@ -65,6 +63,12 @@ jobs:
     outputs:
       candidates: ${{ steps.route.outputs.candidates }}
     steps:
+      # Normalize numeric webhook PR IDs before constructing the serialized matrix.
+      - uses: actions/checkout@v5
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@v5
         if: github.event_name == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/external-ci-lifecycle.yml'
         with:
@@ -97,11 +101,14 @@ jobs:
                 test "$(wc -c < lifecycle/lifecycle.json)" -le 1024
                 candidates=$(jq -ce 'select((.number|type) == "number" and .number > 0 and .number == (.number|floor) and (.previous_head|test("^[0-9a-f]{40}$"))) | ["lifecycle:\(.number):\(.previous_head)"]' lifecycle/lifecycle.json)
               else
-                candidates=$(jq -c '[.workflow_run.pull_requests[].number | tostring]' "$GITHUB_EVENT_PATH")
+                candidates=$(node --experimental-strip-types .github/ci/external-ci-input.ts "$GITHUB_EVENT_PATH")
               fi
               ;;
             workflow_dispatch)
-              candidates=$(jq -ce 'if (.inputs.weekly_sha // "") != "" then select((.inputs.retry_external // "") == "" and (.inputs.verify_only // "false") == "false" and (.inputs.verify_release // "false") == "false") | .inputs.weekly_sha | select(test("^[0-9a-f]{40}$")) | ["weekly:"+.] else .inputs.pr | tostring | select(test("^[1-9][0-9]*$")) | [.] end' "$GITHUB_EVENT_PATH")
+              if ! candidates=$(jq -ce 'select((.inputs.pr // "") == "" and (.inputs.retry_external // "") == "" and (.inputs.verify_only // "false") == "false" and (.inputs.verify_release // "false") == "false") | .inputs.weekly_sha | select(test("^[0-9a-f]{40}$")) | ["weekly:"+.]' "$GITHUB_EVENT_PATH"); then
+                echo "::error::Invalid weekly reconciliation input"
+                exit 1
+              fi
               ;;
             schedule)
               if [[ "$(jq -r '.schedule' "$GITHUB_EVENT_PATH")" == '43 20 * * 0' ]]; then
@@ -153,16 +160,13 @@ jobs:
       ${{ !cancelled() && vars.EXTERNAL_CI_PILOT_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
       ((needs.route.result == 'success' && needs.route.outputs.candidates != '[]') ||
-       (needs.route.result == 'skipped' && ((github.event_name == 'workflow_run' &&
-        github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.pull_requests[0].number != null &&
-        github.event.workflow_run.pull_requests[1].number == null) ||
-       (github.event_name == 'workflow_dispatch' &&
-        inputs.pr > 0 && inputs.weekly_sha == '')))) }}
+       (needs.route.result == 'skipped' &&
+        github.event_name == 'workflow_dispatch' &&
+        inputs.pr != '' && inputs.weekly_sha == '')) }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.route.outputs.candidates || format('[{{"candidate":"{0}","group":"{0}"}}]', github.event.workflow_run.pull_requests[0].number || inputs.pr)) }}
+        include: ${{ fromJSON(needs.route.outputs.candidates || format('[{{"candidate":{0},"group":{0}}}]', toJSON(inputs.pr))) }}
     concurrency:
       group: external-ci-${{ matrix.group }}
       cancel-in-progress: false

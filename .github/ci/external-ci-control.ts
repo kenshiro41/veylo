@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url";
 import {
   createApi,
   encodeRun,
-  integer,
   keys,
   latest,
   object,
@@ -48,6 +47,7 @@ import {
 } from "./external-ci-native.ts";
 import type { Run } from "./external-ci-native.ts";
 import { prepareSemaphore } from "./external-ci-provider.ts";
+import { inputDiagnostic, lifecycleEvent, manualPr, prNumber } from "./external-ci-input.ts";
 
 async function findLiveRun(
   api: Api,
@@ -254,8 +254,10 @@ async function runPr(
   argument: string,
   { event, payload }: ControllerEvent,
 ): Promise<void> {
-  requireCondition(/^[1-9]\d*$/.test(argument), "Invalid PR number");
-  const candidate = await readCandidate(api, integer(Number(argument)));
+  const number = prNumber(argument);
+  if (event === "workflow_dispatch") manualPr(payload, number);
+  const eventRun = event === "workflow_run" ? runInfo(payload.workflow_run) : undefined;
+  const candidate = await readCandidate(api, number);
   if (!candidate) {
     const inputs = event === "workflow_dispatch" ? object(payload.inputs ?? {}) : {};
     requireCondition(!enabled(inputs.verify_only), "Cannot verify a closed PR");
@@ -266,8 +268,8 @@ async function runPr(
     const requested = await dispatchTasks(api, project, candidate, object(payload.inputs ?? {}));
     if (requested === undefined) return;
     tasks = requested;
-  } else if (event === "workflow_run") {
-    tasks.push(() => handleRun(api, project, candidate, runInfo(payload.workflow_run)));
+  } else if (eventRun) {
+    tasks.push(() => handleRun(api, project, candidate, eventRun));
   }
   tasks.push(() => reconcile(api, project, candidate));
   await independent(tasks);
@@ -297,7 +299,9 @@ export async function runController(
   }
   const lifecycle = /^lifecycle:([1-9]\d*):([0-9a-f]{40})$/.exec(argument);
   if (lifecycle) {
-    await handleLifecycle(api, integer(Number(lifecycle[1])), lifecycle[2]);
+    requireCondition(input.event === "workflow_run", "Invalid lifecycle event");
+    lifecycleEvent(input.payload);
+    await handleLifecycle(api, prNumber(lifecycle[1]), lifecycle[2]);
     return;
   }
   await runPr(api, project, argument, input);
@@ -315,10 +319,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         payload: object(JSON.parse(readFileSync(string(env.GITHUB_EVENT_PATH), "utf8"))),
       },
     );
-  } catch {
-    console.error(
-      "::error::External CI controller failed; check candidate status and provider records",
-    );
+  } catch (error) {
+    console.error("::error::External CI controller: " + inputDiagnostic(error));
     process.exitCode = 1;
   }
 }

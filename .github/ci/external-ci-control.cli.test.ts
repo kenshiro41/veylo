@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { array, createApi, context, object } from "./external-ci-api.ts";
 import type { Candidate } from "./external-ci-api.ts";
+import { inputDiagnostic, manualPr, nativeCandidates, prNumber } from "./external-ci-input.ts";
 
 const script = fileURLToPath(new URL("./external-ci-control.ts", import.meta.url));
 const detector = fileURLToPath(new URL("./check-paths.sh", import.meta.url));
@@ -213,5 +214,40 @@ await test("selection uses the trusted detector, never the candidate's modified 
     assert.equal(git(checkout, "rev-parse", "HEAD"), candidate.base);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+await test("manual matrix IDs are canonical positive safe integer strings", () => {
+  assert.equal(prNumber("231"), 231);
+  manualPr({ inputs: { pr: "231" } }, 231);
+  for (const invalid of ["231.0", "1.5", "-1", "0", "01", "1e2", " 1", "", "9007199254740992", 231]) {
+    assert.throws(() => prNumber(invalid), /Invalid PR number/);
+  }
+  assert.throws(() => manualPr({ inputs: { pr: "232" } }, 231), /PR input mismatch/);
+  assert.equal(inputDiagnostic(new Error("secret payload")), "Controller operation failed");
+});
+
+await test("webhook routing normalizes JSON numeric PR IDs and rejects unrelated workflows", () => {
+  const native = {
+    event: "pull_request",
+    path: ".github/workflows/pr-tests.yml",
+    pull_requests: [{ number: 231.0 }],
+  };
+  assert.deepEqual(nativeCandidates({ workflow_run: native }), ["231"]);
+  assert.deepEqual(
+    nativeCandidates({ workflow_run: { ...native, path: ".github/workflows/release-candidate.yml" } }),
+    ["231"],
+  );
+  for (const number of [1.5, -1, 0, 9007199254740992, "231"]) {
+    assert.throws(
+      () => nativeCandidates({ workflow_run: { ...native, pull_requests: [{ number }] } }),
+      /Invalid PR number/,
+    );
+  }
+  for (const run of [
+    { ...native, path: ".github/workflows/unrelated.yml" },
+    { ...native, event: "push" },
+  ]) {
+    assert.throws(() => nativeCandidates({ workflow_run: run }), /Unexpected workflow/);
   }
 });
