@@ -350,6 +350,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS"
         env:
           WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
@@ -365,6 +367,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run test:ui:a11y
 
   preview:
@@ -409,6 +413,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run build:storybook
       - run: bun run test:storybook
 
@@ -427,6 +433,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run test:mutation:targets
         env:
           VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}

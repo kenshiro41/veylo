@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deploy } from "./deploy";
 
-function deployVerified(root: string) {
-  return deploy(root, () => Promise.resolve());
+function deployVerified(directory: string) {
+  return deploy(directory, () => Promise.resolve());
 }
 const commandSchema = v.object({
   task: v.string(),
