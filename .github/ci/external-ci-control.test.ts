@@ -906,40 +906,47 @@ await test("CircleCI v3 rejects conflicting run and linked workflow/job identity
 });
 
 for (const unavailable of ["rate-limited", "timeout", "invalid-schema"] as const) {
-  await test("CircleCI v3 controller preserves confirmed browser failure before unavailable storybook: " + unavailable, async () => {
-    const f = fixture();
-    f.setSelection("e2e", "storybook", "coverage");
-    f.setOutcome("pending");
-    await f.run();
-    const recorded = f.status(externalCircle);
-    assert.ok(recorded?.description.endsWith(":bs"));
-    assert.equal(recorded.state, "pending");
-    f.setOutcome("success");
-    const original = f.api.circle;
-    const jobRequests: string[] = [];
-    f.api.circle = async (path, body) => {
-      if (!path.startsWith("v3/jobs?")) return original(path, body);
-      jobRequests.push(path);
-      if (jobRequests.length > 1) {
-        if (unavailable === "rate-limited") throw new ProviderHttpError(429);
-        if (unavailable === "timeout") throw new DOMException("timeout", "TimeoutError");
-        return { data: null };
-      }
-      const response = object(await original(path, body));
-      const jobs = array(response.data);
-      assert.equal(jobs.length, 1);
-      const job = object(jobs[0]);
-      const attributes = object(job.attributes);
-      assert.equal(attributes.name, "browser-checks");
-      return { ...response, data: [{ ...job, attributes: { ...attributes, outcome: "failed" } }] };
-    };
-    await f.run("status");
-    assert.equal(f.status(externalCircle)?.state, "failure");
-    assert.equal(f.status(externalCircle)?.description, recorded.description);
-    assert.equal(jobRequests.length, 1);
-    assert.equal(f.status(externalSemaphore)?.state, "success");
-    assert.equal(f.launches.length, 2);
-  });
+  await test(
+    "CircleCI v3 controller preserves confirmed browser failure before unavailable storybook: " +
+      unavailable,
+    async () => {
+      const f = fixture();
+      f.setSelection("e2e", "storybook", "coverage");
+      f.setOutcome("pending");
+      await f.run();
+      const recorded = f.status(externalCircle);
+      assert.ok(recorded?.description.endsWith(":bs"));
+      assert.equal(recorded.state, "pending");
+      f.setOutcome("success");
+      const original = f.api.circle;
+      const jobRequests: string[] = [];
+      f.api.circle = async (path, body) => {
+        if (!path.startsWith("v3/jobs?")) return original(path, body);
+        jobRequests.push(path);
+        if (jobRequests.length > 1) {
+          if (unavailable === "rate-limited") throw new ProviderHttpError(429);
+          if (unavailable === "timeout") throw new DOMException("timeout", "TimeoutError");
+          return { data: null };
+        }
+        const response = object(await original(path, body));
+        const jobs = array(response.data);
+        assert.equal(jobs.length, 1);
+        const job = object(jobs[0]);
+        const attributes = object(job.attributes);
+        assert.equal(attributes.name, "browser-checks");
+        return {
+          ...response,
+          data: [{ ...job, attributes: { ...attributes, outcome: "failed" } }],
+        };
+      };
+      await f.run("status");
+      assert.equal(f.status(externalCircle)?.state, "failure");
+      assert.equal(f.status(externalCircle)?.description, recorded.description);
+      assert.equal(jobRequests.length, 1);
+      assert.equal(f.status(externalSemaphore)?.state, "success");
+      assert.equal(f.launches.length, 2);
+    },
+  );
 }
 
 await test("CircleCI v3 terminal evidence cannot be replaced by missing identities or failed jobs", async () => {
