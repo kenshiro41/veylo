@@ -1286,11 +1286,13 @@ await test("CircleCI v3 requires an explicit workflow pagination terminator for 
       circleState(f.api, run, merge),
       (error) => failureClass(error) === "schema-mismatch",
     );
+    f.setOutcome("pending");
     await assert.rejects(
       cancelCircleV3(f.api, run),
       (error) => failureClass(error) === "schema-mismatch",
     );
     assert.equal(f.cancellations.length, 0);
+    f.setOutcome("success");
   }
 });
 
