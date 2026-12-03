@@ -194,6 +194,21 @@ function fixture() {
     return { items, next_page_token: null };
   }
 
+  function circleJob(id: string) {
+    const job = circleJobs.get(id);
+    if (!job) throw new Error("Unknown Circle workflow");
+    return {
+      items: [{ name: job.name, status: circleOutcomes.get(job.pipeline) ?? outcome }],
+      next_page_token: null,
+    };
+  }
+
+  function validateSemaphoreYaml() {
+    onYaml?.();
+    if (yamlFailure) throw new Error("YAML validation unavailable");
+    return {};
+  }
+
   function semaphoreWorkflow(id: string) {
     const pair = [...semaphoreRuns.entries()].find(([, run]) => run.workflow === id);
     if (!pair && id !== workflowId) throw new Error("Unknown Semaphore workflow");
@@ -292,22 +307,11 @@ function fixture() {
       if (path.startsWith("pipeline/") && !path.endsWith("/workflow"))
         return circlePipeline(pipeline);
       if (path.endsWith("/workflow")) return circleWorkflows(pipeline);
-      if (path.endsWith("/job")) {
-        const job = circleJobs.get(path.split("/")[1]);
-        if (!job) throw new Error("Unknown Circle workflow");
-        return {
-          items: [{ name: job.name, status: circleOutcomes.get(job.pipeline) ?? outcome }],
-          next_page_token: null,
-        };
-      }
+      if (path.endsWith("/job")) return circleJob(pipeline);
       throw new Error("Unexpected CircleCI path " + path);
     },
     semaphore: async (path, body) => {
-      if (path === "yaml") {
-        onYaml?.();
-        if (yamlFailure) throw new Error("YAML validation unavailable");
-        return {};
-      }
+      if (path === "yaml") return validateSemaphoreYaml();
       if (path === "plumber-workflows" && body) {
         launches.push({ provider: "semaphore", body });
         const workflow = idFor(launches.length * 2 + 100);

@@ -92,10 +92,12 @@ export async function state(
 ): Promise<Verification> {
   const run = decodeRun(status.description);
   const deadline = dispatchDeadline(status);
-  if (weekly && status.description === "Dispatching weekly checks") return "failure";
-  if (weekly && run?.provider === "semaphore") {
-    const result = await weeklyResult(api, project, run, { expected, deadline });
-    if (result !== "pending") return result;
+  if (weekly) {
+    if (status.description === "Dispatching weekly checks") return "failure";
+    if (run?.provider === "semaphore") {
+      const result = await weeklyResult(api, project, run, { expected, deadline });
+      if (result !== "pending") return result;
+    }
   }
   if (api.now() > deadline) {
     await bestEffortCancel(api, status);
