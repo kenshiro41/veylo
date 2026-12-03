@@ -4,6 +4,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export type JsonObject = Record<string, unknown>;
+
+// Only call with locally constructed fields or validated identifiers. Never log
+// response bodies, headers, exception messages, or arbitrary provider strings.
+export function trace(operation: string, fields: JsonObject): void {
+  console.log("[external-ci] " + JSON.stringify({ operation, ...fields }));
+}
+
+export class ProviderHttpError extends Error {
+  constructor(public readonly status: number) {
+    super("Provider HTTP " + status);
+  }
+}
+
+export function failureClass(error: unknown): string {
+  if (error instanceof ProviderHttpError) {
+    if (error.status === 401 || error.status === 403) return "authorization";
+    if (error.status === 400 || error.status === 404 || error.status === 422)
+      return "request-rejected";
+    return "http-error";
+  }
+  if (error instanceof SyntaxError) return "invalid-json";
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))
+    return "timeout";
+  if (error instanceof TypeError) return "transport-or-type";
+  return "operation-error";
+}
 export type State = "pending" | "success" | "failure" | "error";
 export type Provider = "circleci" | "semaphore";
 export type Profile = "external" | "release";
@@ -206,15 +232,26 @@ async function request(
   body?: JsonObject,
 ): Promise<unknown> {
   // Never follow a redirect or retry a non-idempotent provider POST.
-  const response = await fetch(url, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { ...headers, "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    redirect: "error",
-    signal: AbortSignal.timeout(30000),
-  });
-  requireCondition(response.ok, "Provider HTTP " + response.status);
-  return json(await response.text());
+  const method = body === undefined ? "GET" : "POST";
+  const endpoint = new URL(url);
+  const fields = { provider: endpoint.hostname === "circleci.com" ? "circleci" : "semaphore", method, path: endpoint.pathname };
+  const started = Date.now();
+  trace("api-request", fields);
+  try {
+    const response = await fetch(url, {
+      method,
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+    });
+    trace("api-response", { ...fields, httpStatus: response.status, elapsedMs: Date.now() - started });
+    if (!response.ok) throw new ProviderHttpError(response.status);
+    return json(await response.text());
+  } catch (error) {
+    trace("api-error", { ...fields, classification: failureClass(error), elapsedMs: Date.now() - started });
+    throw error;
+  }
 }
 
 export function createApi(env: NodeJS.ProcessEnv, root: string): Api {
@@ -309,6 +346,7 @@ export async function publish(
     targetUrl?: string;
   },
 ): Promise<void> {
+  trace("publish-status", { candidateSha: sha(candidateSha), context: name, state, description });
   await api.github("statuses/" + sha(candidateSha), {
     context: name,
     state,

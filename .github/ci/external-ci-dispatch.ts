@@ -2,6 +2,7 @@ import {
   context,
   decodeRun,
   encodeRun,
+  failureClass,
   keys,
   latest,
   profiles,
@@ -9,6 +10,7 @@ import {
   publish,
   requireCondition,
   timeout,
+  trace,
 } from "./external-ci-api.ts";
 import type {
   Api,
@@ -48,8 +50,9 @@ export async function independent(tasks: (() => Promise<void>)[]): Promise<void>
   for (const task of tasks) {
     try {
       await task();
-    } catch {
+    } catch (error) {
       failed = true;
+      trace("operation-failed", { classification: failureClass(error) });
       console.error(
         "::warning::External CI operation failed; inspect durable status before retrying",
       );
@@ -145,7 +148,8 @@ async function providerResult(
       return "failure";
     }
     return result;
-  } catch {
+  } catch (error) {
+    trace("result-unavailable", { run, expected, classification: failureClass(error) });
     console.warn("::warning::Provider result unavailable");
     return "pending";
   }
@@ -178,6 +182,7 @@ async function reconcileProvider(
     return;
   }
   const result = await state(api, project, status, { expected: candidate.merge });
+  trace("reconcile-result", { profile, provider, candidateSha: candidate.merge, statusId: status.id, result });
   if (result === "pending") return;
   await current(api, candidate);
   if ((await latest(api, candidate.merge, name))?.id !== status.id) return;
@@ -200,6 +205,7 @@ export async function plan(
   const name = context(profile, provider);
   const status = await latest(api, candidate.merge, name);
   const record = decodeStatus(status, provider);
+  trace("plan", { profile, provider, candidateSha: candidate.merge, statusId: status?.id, record: record.kind });
   switch (record.kind) {
     case "missing":
     case "awaiting":
@@ -323,6 +329,7 @@ export async function dispatch(
 ): Promise<void> {
   const name = context(native.profile, provider);
   const requested = keys[provider].filter((key) => selection.has(key));
+  trace("dispatch-selection", { provider, profile: native.profile, candidate, requested, deadline });
   const initial = await launchReadiness(api, candidate, { deadline, profile: native.profile });
   if (initial !== "ready") await rejectUnsent(api, candidate, { name, deadline, reason: initial });
   if (!requested.length) {
@@ -380,11 +387,17 @@ export async function dispatch(
   let run: ProviderRun;
   try {
     run = await launch();
-  } catch {
-    await publish(api, candidate.merge, name, { state: "failure", description: unknownDispatch });
-    throw new Error(unknownDispatch);
+  } catch (error) {
+    const classification = failureClass(error);
+    trace("dispatch-failed", { provider, profile: native.profile, candidateSha: candidate.merge, classification });
+    const description = classification === "authorization" || classification === "request-rejected"
+      ? "Dispatch rejected; inspect API diagnostics"
+      : unknownDispatch;
+    await publish(api, candidate.merge, name, { state: "failure", description });
+    throw new Error(description);
   }
   // A lost ID write leaves Dispatching and must never cause automatic re-POST.
+  trace("dispatch-accepted", { provider, profile: native.profile, candidateSha: candidate.merge, run });
   await publish(api, candidate.merge, name, { state: "pending", description: encodeRun(run) });
 }
 

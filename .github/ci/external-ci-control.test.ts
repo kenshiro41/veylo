@@ -687,6 +687,27 @@ await test("provider failure, wrong candidate or project, missing workflow and c
   assert.equal(decodeRun("circle:" + circleId + ":b:extra"), undefined);
 });
 
+await test("Semaphore missing identity remains pending only until completion; conflicting SHA fails", async () => {
+  const f = fixture();
+  const run = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
+  assert.ok(run?.provider === "semaphore");
+  const original = f.api.semaphore;
+  f.api.semaphore = async (path, body) => {
+    const response = await original(path, body);
+    if (!path.startsWith("pipelines/") || path.includes("?")) return response;
+    const pipeline = object(object(response).pipeline);
+    return { pipeline: { ...pipeline, commit_sha: undefined } };
+  };
+  f.setOutcome("pending");
+  assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "pending");
+  f.setOutcome("success");
+  assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+  f.api.semaphore = original;
+  f.setOutcome("pending");
+  f.setProviderSha(head);
+  assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+});
+
 await test("superseded candidate is cancelled using durable IDs and current PR state", async () => {
   const f = fixture();
   f.setOutcome("pending");

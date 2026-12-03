@@ -6,6 +6,7 @@ import {
   sha,
   string,
   timestamp,
+  trace,
   uuid,
 } from "./external-ci-api.ts";
 import type {
@@ -90,7 +91,33 @@ export async function prepareSemaphore(
   };
 }
 
-const active = new Set(["running", "on_hold", "not_run"]);
+const active = new Set(["running", "on_hold", "not_run", "queued"]); 
+
+// Missing metadata can be an eventually consistent read, but any populated
+// conflicting identity is a failure. Never accept missing evidence as success.
+function identity(
+  provider: ProviderRun["provider"],
+  run: ProviderRun,
+  field: string,
+  actual: unknown,
+  expected: string,
+): Verification {
+  if (actual === expected) return "success";
+  const missing = actual === undefined || actual === null || actual === "";
+  trace("identity-check", {
+    provider,
+    run,
+    field,
+    expected,
+    actual: typeof actual === "string" && (/^[0-9a-f-]{36,40}$/i.test(actual) || actual === "external-pr.yml" || actual === "external-release.yml") ? actual : undefined,
+    classification: missing ? "metadata-pending" : "identity-mismatch",
+  });
+  return missing ? "pending" : "failure";
+}
+
+function evidence(results: Verification[]): Verification {
+  return results.includes("failure") ? "failure" : results.includes("pending") ? "pending" : "success";
+}
 function completePage(response: JsonObject): boolean {
   return (
     response.next_page_token === null ||
@@ -120,14 +147,26 @@ export async function circleState(
   expected: string,
 ): Promise<Verification> {
   const pipeline = object(await api.circle("pipeline/" + run.id));
-  if (!circlePipelineMatches(api, pipeline, expected)) return "failure";
+  const match = evidence([
+    identity("circleci", run, "vcs.revision", pipeline.vcs == null ? undefined : object(pipeline.vcs).revision, expected),
+    identity("circleci", run, "project_slug", pipeline.project_slug, "gh/" + api.repository),
+  ]);
+  if (match !== "success") return match;
+  if (array(pipeline.errors).length !== 0) {
+    trace("pipeline-errors", { provider: "circleci", run, count: array(pipeline.errors).length });
+    return "failure";
+  }
   const response = object(await api.circle("pipeline/" + run.id + "/workflow"));
   const workflows = array(response.items).map(object);
   const names = [
     ...(run.mask.includes("b") ? ["external-browser"] : []),
     ...(run.mask.includes("s") ? ["external-storybook"] : []),
   ];
-  if (!completePage(response) || !circleWorkflowsMatch(workflows, names)) return "failure";
+  trace("circle-workflows", { run, expected, expectedCount: names.length, actualCount: workflows.length });
+  if (!completePage(response) || !circleWorkflowsMatch(workflows, names)) {
+    trace("workflow-mismatch", { provider: "circleci", run });
+    return "failure";
+  }
   let pending = false;
   for (const name of names) {
     const result = await circleWorkflowState(
@@ -141,14 +180,6 @@ export async function circleState(
   return pending ? "pending" : "success";
 }
 
-function circlePipelineMatches(api: Api, pipeline: JsonObject, expected: string): boolean {
-  return (
-    object(pipeline.vcs).revision === expected &&
-    pipeline.project_slug === "gh/" + api.repository &&
-    array(pipeline.errors).length === 0
-  );
-}
-
 function circleWorkflowsMatch(workflows: JsonObject[], names: string[]): boolean {
   const actual = workflows.map((workflow) => string(workflow.name));
   return new Set(actual).size === actual.length && actual.every((name) => names.includes(name));
@@ -159,8 +190,11 @@ async function circleWorkflowState(
   workflow: JsonObject | undefined,
   name: string,
 ): Promise<Verification> {
-  if (!workflow || active.has(string(workflow.status))) return "pending";
-  if (workflow.status !== "success") return "failure";
+  if (!workflow || workflow.status == null || active.has(string(workflow.status))) return "pending";
+  if (workflow.status !== "success") {
+    trace("workflow-terminal-failure", { provider: "circleci", name });
+    return "failure";
+  }
   const jobs = object(await api.circle("workflow/" + uuid(workflow.id) + "/job"));
   const items = array(jobs.items).map(object);
   return completePage(jobs) &&
@@ -180,33 +214,26 @@ export async function semaphoreState(
   const workflow = object(
     object(await api.semaphore("plumber-workflows/" + run.workflow)).workflow,
   );
-  if (
-    workflow.commit_sha !== expected ||
-    workflow.project_id !== project ||
-    workflow.initial_ppl_id !== run.pipeline
-  )
-    return "failure";
   const pipeline = object(object(await api.semaphore("pipelines/" + run.pipeline)).pipeline);
   const file = weeklyDeadline === undefined ? "external-pr.yml" : "external-release.yml";
-  if (!matchesSemaphorePipeline(pipeline, run, { expected, project, file })) return "failure";
-  if (string(pipeline.state).toLowerCase() !== "done") return "pending";
-  if (string(pipeline.result).toLowerCase() !== "passed") return "failure";
+  const done = typeof pipeline.state === "string" && pipeline.state.toLowerCase() === "done";
+  const passed = typeof pipeline.result === "string" && pipeline.result.toLowerCase() === "passed";
+  const match = evidence([
+    identity("semaphore", run, "workflow.commit_sha", workflow.commit_sha, expected),
+    identity("semaphore", run, "workflow.project_id", workflow.project_id, project),
+    identity("semaphore", run, "workflow.initial_ppl_id", workflow.initial_ppl_id, run.pipeline),
+    identity("semaphore", run, "pipeline.commit_sha", pipeline.commit_sha, expected),
+    identity("semaphore", run, "pipeline.project_id", pipeline.project_id, project),
+    identity("semaphore", run, "pipeline.wf_id", pipeline.wf_id, run.workflow),
+    identity("semaphore", run, "pipeline.yaml_file_name", pipeline.yaml_file_name, file),
+  ]);
+  trace("semaphore-pipeline", { run, expected, done, passed, identity: match });
+  if (match === "failure") return "failure";
+  if (!done) return "pending";
+  if (!passed || match !== "success") return "failure";
   if (weeklyDeadline !== undefined && !weeklyCompletionValid(api, pipeline, weeklyDeadline))
     return "failure";
   return semaphoreJobState(api, run.pipeline);
-}
-
-function matchesSemaphorePipeline(
-  pipeline: JsonObject,
-  run: Extract<ProviderRun, { provider: "semaphore" }>,
-  { expected, project, file }: { expected: string; project: string; file: string },
-): boolean {
-  return (
-    pipeline.commit_sha === expected &&
-    pipeline.project_id === project &&
-    pipeline.wf_id === run.workflow &&
-    pipeline.yaml_file_name === file
-  );
 }
 
 function weeklyCompletionValid(api: Api, pipeline: JsonObject, deadline: number): boolean {
@@ -224,6 +251,7 @@ function weeklyCompletionValid(api: Api, pipeline: JsonObject, deadline: number)
 async function semaphoreJobState(api: Api, pipeline: string): Promise<Verification> {
   const detail = object(await api.semaphore("pipelines/" + pipeline + "?detailed=true"));
   const blocks = array(detail.blocks).map(object);
+  trace("semaphore-job-evidence", { pipeline, blockCount: blocks.length });
   if (blocks.length !== 1 || blocks[0].name !== "Quality") return "failure";
   const jobs = array(blocks[0].jobs).map(object);
   return jobs.length === 1 && jobs[0].name === "quality-checks" && jobs[0].result === "PASSED"
