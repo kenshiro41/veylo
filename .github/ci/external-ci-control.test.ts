@@ -1248,21 +1248,51 @@ await test("CircleCI v3 requires complete workflow pagination and linked termina
   assert.equal(await circleState(f.api, run, merge), "failure");
 });
 
-await test("CircleCI v3 does not certify a run with missing pagination evidence", async () => {
+await test("CircleCI v3 reads short final workflow pages and unpaginated jobs without page metadata", async () => {
   const f = fixture();
   const run = decodeRun("circle3:" + circleId + ":b");
   assert.ok(run?.provider === "circleci");
   const original = f.api.circle;
-  f.api.circle = async (path, body) => {
-    const response = await original(path, body);
-    if (!path.startsWith("v3/workflows?")) return response;
-    assert.equal(new URLSearchParams(path.split("?")[1]).get("page[limit]"), "20");
-    return { data: object(response).data };
-  };
-  await assert.rejects(
-    circleState(f.api, run, merge),
-    (error) => failureClass(error) === "schema-mismatch",
-  );
+  for (const page of [undefined, null, {}, { next: null }]) {
+    f.api.circle = async (path, body) => {
+      const response = await original(path, body);
+      if (path.startsWith("v3/workflows?")) {
+        assert.equal(new URLSearchParams(path.split("?")[1]).get("page[limit]"), "20");
+        return { data: object(response).data, page };
+      }
+      if (path.startsWith("v3/jobs?")) {
+        assert.equal(new URLSearchParams(path.split("?")[1]).has("page[limit]"), false);
+        return { data: object(response).data };
+      }
+      return response;
+    };
+    assert.equal(await circleState(f.api, run, merge), "success");
+  }
+});
+
+await test("CircleCI v3 rejects ambiguous or malformed pagination instead of certifying success", async () => {
+  const f = fixture();
+  const run = decodeRun("circle3:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  for (const mode of ["full-page", "invalid-page", "job-cursor"]) {
+    f.api.circle = async (path, body) => {
+      const response = await original(path, body);
+      if (path.startsWith("v3/workflows?") && mode === "full-page") {
+        const first = array(object(response).data)[0];
+        return { data: Array.from({ length: 20 }, () => first) };
+      }
+      if (path.startsWith("v3/workflows?") && mode === "invalid-page")
+        return { data: object(response).data, page: false };
+      if (path.startsWith("v3/jobs?") && mode === "job-cursor")
+        return { data: object(response).data, page: { next: "unexpected" } };
+      return response;
+    };
+    await assert.rejects(
+      circleState(f.api, run, merge),
+      (error) => failureClass(error) === "schema-mismatch",
+    );
+  }
 });
 
 await test("Semaphore requires its workflow ID, pipeline ID and YAML directory", async () => {
