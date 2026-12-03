@@ -67,19 +67,28 @@ async function circlePages(api: Api, path: string) {
   const items: ReturnType<typeof circleResource>[] = [];
   const cursors = new Set<string>();
   let cursor: string | null = null;
+  const pageSize = 20;
   do {
     const response = circleObject(
       "collection",
       await api.circle(
-        path + (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
+        path + "&page[limit]=" + pageSize +
+          (cursor === null ? "" : "&page[cursor]=" + encodeURIComponent(cursor)),
       ),
     );
+    // Record the shape, not provider values or opaque cursor contents.
+    const pageValue = response.page;
+    trace("circle-collection-shape", {
+      collection: path.startsWith("v3/workflows?") ? "workflows" : "jobs",
+      dataCount: Array.isArray(response.data) ? response.data.length : undefined,
+      pageType: pageValue === null ? "null" : Array.isArray(pageValue) ? "array" : typeof pageValue,
+    });
     items.push(
       ...responseField("circleci", "reconcile", "collection.data", () => array(response.data)).map(
         circleResource,
       ),
     );
-    const page = circleObject("collection.page", response.page);
+    const page = circleObject("collection.page", pageValue);
     cursor =
       page.next === null
         ? null
