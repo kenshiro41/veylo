@@ -182,7 +182,13 @@ async function reconcileProvider(
     return;
   }
   const result = await state(api, project, status, { expected: candidate.merge });
-  trace("reconcile-result", { profile, provider, candidateSha: candidate.merge, statusId: status.id, result });
+  trace("reconcile-result", {
+    profile,
+    provider,
+    candidateSha: candidate.merge,
+    statusId: status.id,
+    result,
+  });
   if (result === "pending") return;
   await current(api, candidate);
   if ((await latest(api, candidate.merge, name))?.id !== status.id) return;
@@ -205,7 +211,13 @@ export async function plan(
   const name = context(profile, provider);
   const status = await latest(api, candidate.merge, name);
   const record = decodeStatus(status, provider);
-  trace("plan", { profile, provider, candidateSha: candidate.merge, statusId: status?.id, record: record.kind });
+  trace("plan", {
+    profile,
+    provider,
+    candidateSha: candidate.merge,
+    statusId: status?.id,
+    record: record.kind,
+  });
   switch (record.kind) {
     case "missing":
     case "awaiting":
@@ -329,7 +341,13 @@ export async function dispatch(
 ): Promise<void> {
   const name = context(native.profile, provider);
   const requested = keys[provider].filter((key) => selection.has(key));
-  trace("dispatch-selection", { provider, profile: native.profile, candidate, requested, deadline });
+  trace("dispatch-selection", {
+    provider,
+    profile: native.profile,
+    candidate,
+    requested,
+    deadline,
+  });
   const initial = await launchReadiness(api, candidate, { deadline, profile: native.profile });
   if (initial !== "ready") await rejectUnsent(api, candidate, { name, deadline, reason: initial });
   if (!requested.length) {
@@ -389,15 +407,26 @@ export async function dispatch(
     run = await launch();
   } catch (error) {
     const classification = failureClass(error);
-    trace("dispatch-failed", { provider, profile: native.profile, candidateSha: candidate.merge, classification });
-    const description = classification === "authorization" || classification === "request-rejected"
-      ? "Dispatch rejected; inspect API diagnostics"
-      : unknownDispatch;
+    trace("dispatch-failed", {
+      provider,
+      profile: native.profile,
+      candidateSha: candidate.merge,
+      classification,
+    });
+    const description =
+      classification === "authorization" || classification === "request-rejected"
+        ? "Dispatch rejected; inspect API diagnostics"
+        : unknownDispatch;
     await publish(api, candidate.merge, name, { state: "failure", description });
-    throw new Error(description);
+    throw new Error(description, { cause: error });
   }
   // A lost ID write leaves Dispatching and must never cause automatic re-POST.
-  trace("dispatch-accepted", { provider, profile: native.profile, candidateSha: candidate.merge, run });
+  trace("dispatch-accepted", {
+    provider,
+    profile: native.profile,
+    candidateSha: candidate.merge,
+    run,
+  });
   await publish(api, candidate.merge, name, { state: "pending", description: encodeRun(run) });
 }
 

@@ -91,7 +91,7 @@ export async function prepareSemaphore(
   };
 }
 
-const active = new Set(["running", "on_hold", "not_run", "queued"]); 
+const active = new Set(["running", "on_hold", "not_run", "queued"]);
 
 // Missing metadata can be an eventually consistent read, but any populated
 // conflicting identity is a failure. Never accept missing evidence as success.
@@ -109,14 +109,24 @@ function identity(
     run,
     field,
     expected,
-    actual: typeof actual === "string" && (/^[0-9a-f-]{36,40}$/i.test(actual) || actual === "external-pr.yml" || actual === "external-release.yml") ? actual : undefined,
+    actual:
+      typeof actual === "string" &&
+      (/^[0-9a-f-]{36,40}$/i.test(actual) ||
+        actual === "external-pr.yml" ||
+        actual === "external-release.yml")
+        ? actual
+        : undefined,
     classification: missing ? "metadata-pending" : "identity-mismatch",
   });
   return missing ? "pending" : "failure";
 }
 
 function evidence(results: Verification[]): Verification {
-  return results.includes("failure") ? "failure" : results.includes("pending") ? "pending" : "success";
+  return results.includes("failure")
+    ? "failure"
+    : results.includes("pending")
+      ? "pending"
+      : "success";
 }
 function completePage(response: JsonObject): boolean {
   return (
@@ -148,7 +158,13 @@ export async function circleState(
 ): Promise<Verification> {
   const pipeline = object(await api.circle("pipeline/" + run.id));
   const match = evidence([
-    identity("circleci", run, "vcs.revision", pipeline.vcs == null ? undefined : object(pipeline.vcs).revision, expected),
+    identity(
+      "circleci",
+      run,
+      "vcs.revision",
+      pipeline.vcs == null ? undefined : object(pipeline.vcs).revision,
+      expected,
+    ),
     identity("circleci", run, "project_slug", pipeline.project_slug, "gh/" + api.repository),
   ]);
   if (match !== "success") return match;
@@ -162,7 +178,12 @@ export async function circleState(
     ...(run.mask.includes("b") ? ["external-browser"] : []),
     ...(run.mask.includes("s") ? ["external-storybook"] : []),
   ];
-  trace("circle-workflows", { run, expected, expectedCount: names.length, actualCount: workflows.length });
+  trace("circle-workflows", {
+    run,
+    expected,
+    expectedCount: names.length,
+    actualCount: workflows.length,
+  });
   if (!completePage(response) || !circleWorkflowsMatch(workflows, names)) {
     trace("workflow-mismatch", { provider: "circleci", run });
     return "failure";

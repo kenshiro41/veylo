@@ -237,7 +237,11 @@ async function request(
   // Never follow a redirect or retry a non-idempotent provider POST.
   const method = body === undefined ? "GET" : "POST";
   const endpoint = new URL(url);
-  const fields = { provider: endpoint.hostname === "circleci.com" ? "circleci" : "semaphore", method, path: endpoint.pathname };
+  const fields = {
+    provider: endpoint.hostname === "circleci.com" ? "circleci" : "semaphore",
+    method,
+    path: endpoint.pathname,
+  };
   const started = Date.now();
   trace("api-request", fields);
   try {
@@ -248,11 +252,19 @@ async function request(
       redirect: "error",
       signal: AbortSignal.timeout(30000),
     });
-    trace("api-response", { ...fields, httpStatus: response.status, elapsedMs: Date.now() - started });
+    trace("api-response", {
+      ...fields,
+      httpStatus: response.status,
+      elapsedMs: Date.now() - started,
+    });
     if (!response.ok) throw new ProviderHttpError(response.status);
     return json(await response.text());
   } catch (error) {
-    trace("api-error", { ...fields, classification: failureClass(error), elapsedMs: Date.now() - started });
+    trace("api-error", {
+      ...fields,
+      classification: failureClass(error),
+      elapsedMs: Date.now() - started,
+    });
     throw error;
   }
 }
