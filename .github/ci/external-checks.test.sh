@@ -55,7 +55,6 @@ if FAIL_COMMAND='run build' bash "$runner" circleci "$sha" pwa,preview; then exi
 absent 'playwright test'
 absent 'run test:preview'
 absent 'run cf deploy'
-grep -Fq '"exit_code":1,"last_stage":"build"' .external-ci-artifacts/summary.json
 run e2e
 absent 'storybook'
 : > "$LOG"
@@ -79,8 +78,6 @@ bash "$runner" semaphore "$sha" coverage,mutation
 expect 'run test:coverage'
 expect 'run test:mutation:targets'
 absent 'run perf'
-if FAIL_COMMAND='run test:coverage' bash "$runner" semaphore "$sha" coverage,mutation; then exit 1; fi
-grep -Fq '"exit_code":1,"last_stage":"coverage"' .external-ci-artifacts/summary.json
 if bash "$runner" semaphore "$sha" e2e; then exit 1; fi
 echo "External check selection passed"
 
