@@ -88,8 +88,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Preserve workflow control and check out PR head
+        id: control
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/ci/auto-format.sh checkout-head "$WORKFLOW_SHA" "$HEAD_SHA"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: format-patch-${{ github.run_attempt }}
@@ -97,15 +104,8 @@ jobs:
       - name: Apply tracked patch without executing candidate code
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test -z "$(git status --porcelain)"
-          git apply --index --binary "$RUNNER_TEMP/formatter/format.patch"
-          git diff --cached --quiet -- bun.lock
-          git diff --cached --check
-          git diff --cached --exit-code --diff-filter=ACDRT -- .
-          git -c core.hooksPath=/dev/null -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'style: apply automatic formatting and safe lint fixes'
+          CONTROL_DIR: ${{ steps.control.outputs.directory }}
+        run: bash "$CONTROL_DIR/auto-format.sh" apply-patch "$EXPECTED_SHA" "$RUNNER_TEMP/formatter/format.patch"
       - name: Create formatter App token
         id: app-token
         if: vars.FORMAT_APP_CLIENT_ID != ''
@@ -120,15 +120,11 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
           APP_TOKEN: ${{ steps.app-token.outputs.token != '' }}
+          CONTROL_DIR: ${{ steps.control.outputs.directory }}
         run: |
           set -euo pipefail
-          ref="refs/heads/$HEAD_REF"
-          test "$HEAD_REF" != main
-          git check-ref-format "$ref"
-          commit=$(git rev-parse HEAD)
-          test "$(git rev-list --parents -n 1 "$commit")" = "$commit $EXPECTED_SHA"
           gh auth setup-git
-          git -c core.hooksPath=/dev/null push --force-with-lease="$ref:$EXPECTED_SHA" origin "$commit:$ref"
+          bash "$CONTROL_DIR/auto-format.sh" push "$EXPECTED_SHA" "$HEAD_REF"
           if [[ "$APP_TOKEN" != true ]]; then
             echo "::notice::Approve the new PR workflow run, or configure the formatter GitHub App for unattended CI."
           fi
