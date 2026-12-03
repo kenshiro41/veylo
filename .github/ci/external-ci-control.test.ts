@@ -1,15 +1,32 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import { context, decodeRun, object, weeklyContext } from "./external-ci-api.ts";
+import {
+  context,
+  createApi,
+  decodeRun,
+  failureClass,
+  array,
+  object,
+  ProviderHttpError,
+  request,
+  weeklyContext,
+} from "./external-ci-api.ts";
 import type { Api, Candidate, JsonObject, Profile, Provider } from "./external-ci-api.ts";
 import { runController } from "./external-ci-control.ts";
-import { circleState, semaphoreState } from "./external-ci-provider.ts";
+import {
+  circleState,
+  prepareCircle,
+  prepareSemaphore,
+  semaphoreState,
+} from "./external-ci-provider.ts";
 
 const merge = "a".repeat(40);
 const base = "b".repeat(40);
 const head = "c".repeat(40);
 const project = "11111111-1111-1111-1111-111111111111";
 const circleId = "22222222-2222-2222-2222-222222222222";
+const circleDefinition = "55555555-5555-5555-5555-555555555555";
 const workflowId = "33333333-3333-3333-3333-333333333333";
 const pipelineId = "44444444-4444-4444-4444-444444444444";
 const epoch = 1800000000;
@@ -21,6 +38,16 @@ const iso = (time: number) => new Date(time * 1000).toISOString();
 const idFor = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
 
 type ProviderOutcome = "success" | "pending" | "failure";
+
+const resource = (id: string, attributes: JsonObject, references: JsonObject) => ({
+  id,
+  attributes,
+  references,
+});
+const fixturePhase = (state: unknown) =>
+  state === "running" || state === "pending" ? "started" : "ended";
+const fixtureOutcome = (state: unknown) =>
+  state === "success" ? "succeeded" : state === "failure" ? "failed" : null;
 
 function fixture() {
   let clock = epoch;
@@ -133,7 +160,7 @@ function fixture() {
   function checkStatusWrite(body: JsonObject): void {
     if (body.context !== externalCircle) return;
     if (
-      (failCircleIdWrite && String(body.description).startsWith("circle:")) ||
+      (failCircleIdWrite && String(body.description).startsWith("circle3:")) ||
       (failIntent && body.description === "Dispatching")
     )
       throw new Error("Write failed");
@@ -214,6 +241,7 @@ function fixture() {
     if (!pair && id !== workflowId) throw new Error("Unknown Semaphore workflow");
     return {
       workflow: {
+        wf_id: id,
         commit_sha: providerSha,
         project_id: providerProject,
         initial_ppl_id: pair?.[0] ?? pipelineId,
@@ -228,6 +256,8 @@ function fixture() {
       pipeline: {
         commit_sha: providerSha,
         project_id: providerProject,
+        ppl_id: id,
+        working_directory: ".semaphore",
         wf_id: semaphoreRuns.get(id)?.workflow ?? workflowId,
         yaml_file_name: providerFile,
         state: result === "pending" ? "running" : "done",
@@ -240,6 +270,99 @@ function fixture() {
   }
 
   nativeRuns = [makeRun()];
+  async function circleV3(path: string, body?: JsonObject): Promise<unknown> {
+    const projectRef = { project: { id: project } };
+    if (path.startsWith("v3/runs?") && body) {
+      const attributes = object(object(body.data).attributes);
+      assert.equal(object(object(object(body.data).references).pipeline).id, circleDefinition);
+      assert.equal(object(attributes.config).branch, "pull/1/merge");
+      assert.equal(object(attributes.checkout).branch, "pull/1/merge");
+      launches.push({ provider: "circleci", body: attributes });
+      if (failCircleResponse) throw new Error("Response lost");
+      const id = idFor(launches.length);
+      circleRuns.set(id, attributes);
+      return { data: { id } };
+    }
+    if (path.startsWith("v3/runs/")) {
+      const id = path.split("/")[2];
+      const runOutcome = circleOutcomes.get(id) ?? outcome;
+      return {
+        data: resource(
+          id,
+          {
+            phase: fixturePhase(runOutcome),
+            current_outcome: fixtureOutcome(runOutcome),
+            errors: [],
+          },
+          {
+            ...projectRef,
+            pipeline: { id: circleDefinition },
+            event: { attributes: { vcs: { revision: providerSha } } },
+          },
+        ),
+      };
+    }
+    if (path.startsWith("v3/workflows?")) {
+      const id = path.split("=")[1];
+      return {
+        data: circleWorkflows(id).items.map((item) =>
+          resource(
+            item.id,
+            {
+              name: item.name,
+              phase: fixturePhase(item.status),
+              current_outcome: fixtureOutcome(item.status),
+            },
+            { ...projectRef, run: { id } },
+          ),
+        ),
+        page: { next: null },
+      };
+    }
+    if (path.startsWith("v3/jobs?")) {
+      const id = path.split("=")[1];
+      return {
+        data: circleJob(id).items.map((item) =>
+          resource(
+            circleId,
+            {
+              name: item.name,
+              phase: fixturePhase(item.status),
+              outcome: fixtureOutcome(item.status),
+            },
+            { ...projectRef, workflow: { id } },
+          ),
+        ),
+        page: { next: null },
+      };
+    }
+    if (path.endsWith("/cancel")) {
+      cancellations.push(path);
+      return {};
+    }
+    throw new Error("Unexpected CircleCI v3 path " + path);
+  }
+
+  async function circleLegacy(path: string, body?: JsonObject): Promise<unknown> {
+    if (path.startsWith("project/") && body) {
+      launches.push({ provider: "circleci", body });
+      if (failCircleResponse) throw new Error("Response lost");
+      const id = idFor(launches.length);
+      circleRuns.set(id, body);
+      return { id };
+    }
+    if (path.endsWith("/cancel")) {
+      cancellations.push(path);
+      return {};
+    }
+    const pipeline = path.split("/")[1];
+    if (path.startsWith("pipeline/") && !path.endsWith("/workflow"))
+      return circlePipeline(pipeline);
+    if (path.endsWith("/workflow")) return circleWorkflows(pipeline);
+    if (path.endsWith("/job")) return circleJob(pipeline);
+    throw new Error("Unexpected CircleCI path " + path);
+  }
+
   const api: Api = {
     repository: "example/project",
     targetUrl: "https://github.com/example/project/actions/runs/1",
@@ -291,25 +414,10 @@ function fixture() {
       }
       throw new Error("Unexpected page " + path);
     },
-    circle: async (path, body) => {
-      if (path.startsWith("project/") && body) {
-        launches.push({ provider: "circleci", body });
-        if (failCircleResponse) throw new Error("Response lost");
-        const id = idFor(launches.length);
-        circleRuns.set(id, body);
-        return { id };
-      }
-      if (path.endsWith("/cancel")) {
-        cancellations.push(path);
-        return {};
-      }
-      const pipeline = path.split("/")[1];
-      if (path.startsWith("pipeline/") && !path.endsWith("/workflow"))
-        return circlePipeline(pipeline);
-      if (path.endsWith("/workflow")) return circleWorkflows(pipeline);
-      if (path.endsWith("/job")) return circleJob(pipeline);
-      throw new Error("Unexpected CircleCI path " + path);
-    },
+    circleProject: project,
+    circlePipeline: circleDefinition,
+    circle: async (path, body) =>
+      path.startsWith("v3/") ? circleV3(path, body) : circleLegacy(path, body),
     semaphore: async (path, body) => {
       if (path === "yaml") return validateSemaphoreYaml();
       if (path === "plumber-workflows" && body) {
@@ -560,12 +668,12 @@ await test("explicit retry compares terminal ID and does not affect another prov
   await f.run();
   const prior = f.status(externalCircle);
   const semaphore = f.status(externalSemaphore);
-  const request = "external-circleci:" + merge + ":" + prior?.id;
+  const retryRequest = "external-circleci:" + merge + ":" + prior?.id;
   f.setRuns(f.makeRun({ profile: "external", id: 10, attempt: 2, conclusion: "cancelled" }));
-  await f.run("workflow_dispatch", { inputs: { retry_external: request } });
+  await f.run("workflow_dispatch", { inputs: { retry_external: retryRequest } });
   assert.equal(f.status(externalCircle)?.state, "pending");
   assert.deepEqual(f.status(externalSemaphore), semaphore);
-  await assert.rejects(f.run("workflow_dispatch", { inputs: { retry_external: request } }));
+  await assert.rejects(f.run("workflow_dispatch", { inputs: { retry_external: retryRequest } }));
   assert.equal(f.launches.length, 2);
   f.setRuns(f.makeRun({ profile: "external", id: 10, attempt: 3 }));
   await f.run();
@@ -685,6 +793,411 @@ await test("provider failure, wrong candidate or project, missing workflow and c
   assert.equal(await circleState(f.api, circle, merge), "failure");
   assert.equal(await semaphoreState(f.api, project, semaphore, { expected: merge }), "failure");
   assert.equal(decodeRun("circle:" + circleId + ":b:extra"), undefined);
+});
+
+await test("ambiguous launch performs a read-only lookup without adopting or resending execution", async () => {
+  const f = fixture();
+  const original = f.api.circle;
+  let lookups = 0;
+  f.loseResponse();
+  f.api.circle = async (path, body) => {
+    if (path.startsWith("v3/runs?") && body === undefined) {
+      assert.equal(body, undefined);
+      lookups++;
+      return {
+        data: [
+          {
+            id: circleId,
+            attributes: { created_at: iso(epoch) },
+            references: {
+              project: { id: project },
+              pipeline: { id: circleDefinition },
+              event: { attributes: { vcs: { revision: merge } } },
+            },
+          },
+        ],
+        page: { next: null },
+      };
+    }
+    return original(path, body);
+  };
+  await assert.rejects(f.run());
+  assert.equal(lookups, 1);
+  assert.equal(f.status(externalCircle)?.state, "failure");
+  await assert.rejects(f.run());
+  assert.equal(f.launches.filter((entry) => entry.provider === "circleci").length, 1);
+  assert.equal(f.status(externalSemaphore)?.state, "success");
+});
+
+for (const mode of ["long-history", "repeated-cursor", "rate-limited", "timeout"] as const) {
+  await test(
+    "bounded ambiguous dispatch diagnostic preserves other provider: " + mode,
+    async () => {
+      const f = fixture();
+      const original = f.api.circle;
+      let lookups = 0;
+      let diagnosticSignal: AbortSignal | undefined;
+      f.loseResponse();
+      f.api.circle = async (path, body, signal) => {
+        if (!path.startsWith("v3/runs?") || body !== undefined) return original(path, body);
+        assert.ok(signal);
+        if (diagnosticSignal) assert.equal(signal, diagnosticSignal);
+        diagnosticSignal = signal;
+        lookups++;
+        assert.ok(path.includes("page[limit]=20"));
+        if (mode === "rate-limited") throw new ProviderHttpError(429);
+        if (mode === "timeout") throw new DOMException("private timeout", "TimeoutError");
+        return {
+          data: Array.from({ length: 20 }, (_, index) => ({
+            id: idFor(index + 100),
+            attributes: { created_at: iso(epoch - 3600) },
+            references: {
+              project: { id: project },
+              pipeline: { id: circleDefinition },
+              event: { attributes: { vcs: { revision: merge } } },
+            },
+          })),
+          page: { next: mode === "repeated-cursor" ? "same" : "page-" + lookups },
+        };
+      };
+      await assert.rejects(f.run());
+      assert.equal(lookups, mode === "long-history" || mode === "repeated-cursor" ? 2 : 1);
+      assert.equal(f.status(externalCircle)?.state, "failure");
+      assert.equal(f.status(externalSemaphore)?.state, "success");
+      await assert.rejects(f.run());
+      assert.equal(f.launches.filter((entry) => entry.provider === "circleci").length, 1);
+    },
+  );
+}
+
+function corruptCircleIdentity(raw: unknown, field: string): JsonObject {
+  const item = object(raw);
+  if (field === "id") return { ...item, id: pipelineId };
+  return { ...item, references: { ...object(item.references), [field]: { id: pipelineId } } };
+}
+
+await test("CircleCI v3 rejects conflicting run and linked workflow/job identity", async () => {
+  for (const [endpoint, field] of [
+    ["run", "id"],
+    ["run", "project"],
+    ["run", "pipeline"],
+    ["workflow", "run"],
+    ["workflow", "project"],
+    ["job", "workflow"],
+    ["job", "project"],
+  ] as const) {
+    const f = fixture();
+    const run = decodeRun("circle3:" + circleId + ":b");
+    assert.ok(run?.provider === "circleci");
+    const original = f.api.circle;
+    f.api.circle = async (path, body) => {
+      const response = object(await original(path, body));
+      const matches =
+        endpoint === "run" ? path.startsWith("v3/runs/") : path.startsWith("v3/" + endpoint + "s?");
+      if (!matches) return response;
+      return {
+        ...response,
+        data: Array.isArray(response.data)
+          ? response.data.map((raw) => corruptCircleIdentity(raw, field))
+          : corruptCircleIdentity(response.data, field),
+      };
+    };
+    assert.equal(await circleState(f.api, run, merge), "failure", endpoint + "." + field);
+  }
+});
+
+for (const unavailable of ["rate-limited", "timeout", "invalid-schema"] as const) {
+  await test(
+    "CircleCI v3 controller preserves confirmed browser failure before unavailable storybook: " +
+      unavailable,
+    async () => {
+      const f = fixture();
+      f.setSelection("e2e", "storybook", "coverage");
+      f.setOutcome("pending");
+      await f.run();
+      const recorded = f.status(externalCircle);
+      assert.ok(recorded);
+      assert.ok(typeof recorded.description === "string");
+      assert.ok(recorded.description.endsWith(":bs"));
+      assert.equal(recorded.state, "pending");
+      f.setOutcome("success");
+      const original = f.api.circle;
+      const jobRequests: string[] = [];
+      f.api.circle = async (path, body) => {
+        if (!path.startsWith("v3/jobs?")) return original(path, body);
+        jobRequests.push(path);
+        if (jobRequests.length > 1) {
+          if (unavailable === "rate-limited") throw new ProviderHttpError(429);
+          if (unavailable === "timeout") throw new DOMException("timeout", "TimeoutError");
+          return { data: null };
+        }
+        const response = object(await original(path, body));
+        const jobs = array(response.data);
+        assert.equal(jobs.length, 1);
+        const job = object(jobs[0]);
+        const attributes = object(job.attributes);
+        assert.equal(attributes.name, "browser-checks");
+        return {
+          ...response,
+          data: [{ ...job, attributes: { ...attributes, outcome: "failed" } }],
+        };
+      };
+      await f.run("status");
+      assert.equal(f.status(externalCircle)?.state, "failure");
+      assert.equal(f.status(externalCircle)?.description, recorded.description);
+      assert.equal(jobRequests.length, 1);
+      assert.equal(f.status(externalSemaphore)?.state, "success");
+      assert.equal(f.launches.length, 2);
+    },
+  );
+}
+
+await test("CircleCI v3 terminal evidence cannot be replaced by missing identities or failed jobs", async () => {
+  const f = fixture();
+  const run = decodeRun("circle3:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  let mode = "missing";
+  f.api.circle = async (path, body) => {
+    const response = object(await original(path, body));
+    if (
+      path.startsWith("v3/runs/") &&
+      !["bad-job", "missing-workflow", "missing-job"].includes(mode)
+    ) {
+      const item = object(response.data);
+      const attributes = object(item.attributes);
+      return {
+        data: {
+          ...item,
+          references: undefined,
+          attributes: mode === "error" ? { ...attributes, errors: [{}] } : attributes,
+        },
+      };
+    }
+    if (path.startsWith("v3/workflows?") && mode === "missing-workflow")
+      return {
+        ...response,
+        data: array(response.data).map((raw) => ({ ...object(raw), references: {} })),
+      };
+    if (path.startsWith("v3/jobs?") && (mode === "bad-job" || mode === "missing-job"))
+      return {
+        ...response,
+        data: array(response.data).map((raw) => {
+          const item = object(raw);
+          return mode === "bad-job"
+            ? { ...item, attributes: { ...object(item.attributes), outcome: "failed" } }
+            : { ...item, references: {} };
+        }),
+      };
+    return response;
+  };
+  f.setOutcome("pending");
+  assert.equal(await circleState(f.api, run, merge), "pending");
+  mode = "error";
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  mode = "missing";
+  f.setOutcome("failure");
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  f.setOutcome("success");
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  for (const next of ["missing-workflow", "missing-job", "bad-job"]) {
+    mode = next;
+    assert.equal(await circleState(f.api, run, merge), "failure", mode);
+  }
+  f.api.circle = original;
+  assert.equal(await circleState(f.api, run, merge), "success");
+});
+
+await test("CircleCI terminal failure takes priority over delayed identity; success requires all evidence", async () => {
+  const f = fixture();
+  const run = decodeRun("circle:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  let errors: unknown[] = [{}];
+  f.api.circle = async (path, body) => {
+    const response = await original(path, body);
+    if (path !== "pipeline/" + circleId) return response;
+    return { ...object(response), vcs: undefined, errors };
+  };
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  errors = [];
+  f.setOutcome("success");
+  assert.equal(await circleState(f.api, run, merge), "failure");
+  f.setOutcome("pending");
+  assert.equal(await circleState(f.api, run, merge), "pending");
+  f.api.circle = original;
+  f.setOutcome("success");
+  assert.equal(await circleState(f.api, run, merge), "success");
+});
+
+await test("HTTP boundary distinguishes rejection, malformed JSON, transport and invalid launch IDs", async () => {
+  let status = 403;
+  let body = "private response";
+  const server = createServer((_req, res) => {
+    res.writeHead(status);
+    res.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const f = fixture();
+  const candidate: Candidate = { number: 1, base, head, merge, trusted: true, release: false };
+  try {
+    await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "authorization");
+    status = 400;
+    await assert.rejects(
+      request(url, {}, {}),
+      (error) => failureClass(error) === "request-rejected",
+    );
+    status = 200;
+    await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "invalid-json");
+    body = JSON.stringify({ id: "invalid", workflow_id: workflowId });
+    f.api.circle = () => request(url, {}, {});
+    await assert.rejects(
+      prepareCircle(f.api, candidate, ["e2e"])(),
+      (error) => failureClass(error) === "schema-mismatch",
+    );
+    f.api.semaphore = (path) => (path === "yaml" ? Promise.resolve({}) : request(url, {}, {}));
+    const launch = await prepareSemaphore(f.api, project, {
+      candidateSha: merge,
+      checks: ["coverage"],
+      candidate,
+    });
+    await assert.rejects(launch(), (error) => failureClass(error) === "schema-mismatch");
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+  await assert.rejects(request(url, {}, {}), (error) => failureClass(error) === "transport");
+});
+
+await test("provider HTTP clients send versioned paths and required authentication headers", async () => {
+  const calls: { url: string; method: string; headers: Headers; body: unknown }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      calls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        method: init?.method ?? "GET",
+        headers: new Headers(init?.headers),
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      return new Response(JSON.stringify({}), { status: 200 });
+    },
+    { preconnect: originalFetch.preconnect },
+  );
+  try {
+    const api = createApi(
+      {
+        GITHUB_REPOSITORY: "example/project",
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_RUN_ID: "1",
+        EXTERNAL_CIRCLE_TOKEN: "circle-test",
+        EXTERNAL_CIRCLE_PROJECT: project,
+        EXTERNAL_CIRCLE_PIPELINE: circleDefinition,
+        EXTERNAL_SEMAPHORE_TOKEN: "sem-test",
+        EXTERNAL_SEMAPHORE_ORG: "example",
+      },
+      process.cwd(),
+    );
+    await api.circle("v3/runs?filter[project_id]=" + project, { data: {} });
+    await api.semaphore("plumber-workflows", { project_id: project });
+    await api.semaphore("pipelines/" + pipelineId);
+    assert.equal(calls[0].url, "https://circleci.com/api/v3/runs?filter[project_id]=" + project);
+    assert.equal(calls[0].headers.get("authorization"), "Bearer circle-test");
+    assert.equal(calls[0].method, "POST");
+    assert.deepEqual(calls[0].body, { data: {} });
+    assert.equal(calls[1].url, "https://example.semaphoreci.com/api/v1alpha/plumber-workflows");
+    assert.equal(calls[1].method, "POST");
+    assert.deepEqual(calls[1].body, { project_id: project });
+    assert.equal(
+      calls[2].url,
+      "https://example.semaphoreci.com/api/v1alpha/pipelines/" + pipelineId,
+    );
+    assert.equal(calls[2].method, "GET");
+    assert.equal(calls[2].body, undefined);
+    for (const call of calls.slice(1)) {
+      assert.equal(call.headers.get("authorization"), "Token sem-test");
+      assert.equal(call.headers.get("user-agent"), "SemaphoreCI v2.0 Client");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+await test("CircleCI v3 requires complete workflow pagination and linked terminal job evidence", async () => {
+  const f = fixture();
+  const run = decodeRun("circle3:" + circleId + ":b");
+  assert.ok(run?.provider === "circleci");
+  const original = f.api.circle;
+  let pages = 0;
+  f.api.circle = async (path, body) => {
+    if (path === "v3/workflows?filter[run_id]=" + circleId) {
+      pages++;
+      return { data: [], page: { next: "opaque&cursor" } };
+    }
+    if (path.endsWith("&page[cursor]=opaque%26cursor")) {
+      pages++;
+      return original("v3/workflows?filter[run_id]=" + circleId, body);
+    }
+    return original(path, body);
+  };
+  assert.equal(await circleState(f.api, run, merge), "success");
+  assert.equal(pages, 2);
+  f.setProviderSha(head);
+  assert.equal(await circleState(f.api, run, merge), "failure");
+});
+
+await test("Semaphore requires its workflow ID, pipeline ID and YAML directory", async () => {
+  for (const [field, wrong] of [
+    ["wf_id", circleId],
+    ["ppl_id", circleId],
+    ["working_directory", "other"],
+  ] as const) {
+    const f = fixture();
+    const run = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
+    assert.ok(run?.provider === "semaphore");
+    const original = f.api.semaphore;
+    let value: unknown = undefined;
+    f.api.semaphore = async (path, body) => {
+      const response = await original(path, body);
+      if (field === "wf_id" && path === "plumber-workflows/" + workflowId)
+        return { workflow: { ...object(object(response).workflow), [field]: value } };
+      if (field !== "wf_id" && path === "pipelines/" + pipelineId)
+        return { pipeline: { ...object(object(response).pipeline), [field]: value } };
+      return response;
+    };
+    f.setOutcome("pending");
+    assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "pending");
+    f.setOutcome("success");
+    assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+    value = wrong;
+    f.setOutcome("pending");
+    assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+  }
+});
+
+await test("Semaphore missing identity remains pending only until completion; conflicting SHA fails", async () => {
+  const f = fixture();
+  const run = decodeRun("semaphore:" + workflowId + ":" + pipelineId);
+  assert.ok(run?.provider === "semaphore");
+  const original = f.api.semaphore;
+  f.api.semaphore = async (path, body) => {
+    const response = await original(path, body);
+    if (!path.startsWith("pipelines/") || path.includes("?")) return response;
+    const pipeline = object(object(response).pipeline);
+    return { pipeline: { ...pipeline, commit_sha: undefined } };
+  };
+  f.setOutcome("pending");
+  assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "pending");
+  f.setOutcome("success");
+  assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
+  f.api.semaphore = original;
+  f.setOutcome("pending");
+  f.setProviderSha(head);
+  assert.equal(await semaphoreState(f.api, project, run, { expected: merge }), "failure");
 });
 
 await test("superseded candidate is cancelled using durable IDs and current PR state", async () => {
