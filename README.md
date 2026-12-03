@@ -112,7 +112,6 @@ Wrangler 設定は開発用と本番用で分離しています。
   - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check`。
   - 公開時は Cloudflare Vite plugin が生成するアセット付き設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。本番 DB の単独移行・直接公開は通常運用では行わず、公開 Workflow で復旧します。
 
-
 本番公開用の認証情報は production Environment のみに置きます。旧 Workers Builds やローカルの直接公開を並行使用しないことが直列化の前提です。GitHub の実際の保護・設定変更は [移行手順](docs/CI_MIGRATION.md) を参照してください。
 
 ### 同期基盤・マイグレーション上の運用事項
