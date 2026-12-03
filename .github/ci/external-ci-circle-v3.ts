@@ -87,7 +87,16 @@ function collectionItems(response: JsonObject, collection: "workflows" | "jobs")
 
 const workflowPageSize = 20;
 
-function workflowCursor(response: JsonObject): string | null {
+function workflowCursor(response: JsonObject, count: number): string | null {
+  // The authenticated workflows response for PR #219 omits page entirely.
+  // With an explicit limit, only a short page of this observed shape can end
+  // the listing. Present but malformed metadata remains a schema error.
+  if (!Object.hasOwn(response, "page")) {
+    return responseField("circleci", "reconcile", "collection.page", () => {
+      requireCondition(count < workflowPageSize, "Missing CircleCI pagination on full page");
+      return null;
+    });
+  }
   const page = circleObject("collection.page", response.page);
   if (page.next === null) return null;
   return responseField("circleci", "reconcile", "page.next", () => {
@@ -116,7 +125,7 @@ async function circlePages(api: Api, path: string) {
       requireCondition(pageItems.length <= workflowPageSize, "CircleCI page exceeds limit"),
     );
     items.push(...pageItems);
-    const next = workflowCursor(response);
+    const next = workflowCursor(response, pageItems.length);
     if (next !== null) {
       responseField("circleci", "reconcile", "page.next", () =>
         requireCondition(!cursors.has(next), "Repeated CircleCI cursor"),
@@ -241,10 +250,36 @@ function validWorkflowNames(
   return check(
     run,
     "workflows.names",
-    new Set(actual).size === actual.length && actual.every((name) => names.includes(name)),
+    new Set(workflows.map((workflow) => workflow.id)).size === workflows.length &&
+      new Set(actual).size === actual.length &&
+      actual.every((name) => names.includes(name)),
     { expected: names.join(",") },
   );
 }
+function workflowState(run: CircleRun, attributes: JsonObject): Verification {
+  // Workflows can return outcome (observed in PR #219) or current_outcome
+  // (also nullable/optional in the v3 OpenAPI schema). A final outcome must
+  // agree with any other populated outcome before it can prove success.
+  const outcome = safeState(attributes.outcome, outcomes);
+  const current = safeState(attributes.current_outcome, outcomes);
+  if (
+    safeState(attributes.phase, phases) === "ended" &&
+    !missing(attributes.outcome) &&
+    !missing(attributes.current_outcome) &&
+    !check(run, "workflow.outcomes", outcome === current, {
+      expected: outcome,
+      observed: current,
+    })
+  )
+    return "failure";
+  return v3State(
+    run,
+    "workflow",
+    attributes,
+    missing(attributes.outcome) ? "current_outcome" : "outcome",
+  );
+}
+
 async function circleV3WorkflowState(
   api: Api,
   run: CircleRun,
@@ -259,7 +294,7 @@ async function circleV3WorkflowState(
       uuid(api.circleProject),
     ),
   ]);
-  const state = v3State(run, "workflow", workflow.attributes, "current_outcome");
+  const state = workflowState(run, workflow.attributes);
   const result = evidence([workflowMatch, state]);
   if (result !== "success") return result;
   return circleV3JobState(api, run, workflow);
