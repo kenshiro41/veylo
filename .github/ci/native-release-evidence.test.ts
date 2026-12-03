@@ -48,14 +48,20 @@ await test("requires live release label and same candidate", () => {
   assert.equal(sameCandidate(candidate, changed), false);
 });
 
-await test("checks newest full candidate run, ignoring unrelated label events", () => {
+await test("checks newest full candidate run, ignoring unrelated metadata events", () => {
   const ignored = {
     ...run,
     id: 2,
     run_number: 3,
     display_title: "Ignored label event [" + merge + "]",
   };
-  const result = latestRun([{ workflow_runs: [ignored, run] }], candidate);
+  const edited = {
+    ...ignored,
+    id: 4,
+    run_number: 5,
+    display_title: "Ignored metadata event [" + merge + "]",
+  };
+  const result = latestRun([{ workflow_runs: [edited, ignored, run] }], candidate);
   assert.equal(result.id, run.id);
   const newer = { ...run, id: 3, run_number: 4, status: "in_progress" };
   assert.throws(() => latestRun([{ workflow_runs: [run, newer] }], candidate));

@@ -68,7 +68,12 @@ export function sameCandidate(left: Candidate, right: Candidate): boolean {
 
 function matchesCandidate(run: Record<string, unknown>, candidate: Candidate): boolean {
   if (run.event !== "pull_request" || run.head_sha !== candidate.head) return false;
-  if (run.display_title === "Ignored label event [" + candidate.merge + "]") return false;
+  if (
+    run.display_title === "Ignored label event [" + candidate.merge + "]" ||
+    run.display_title === "Ignored metadata event [" + candidate.merge + "]"
+  ) {
+    return false;
+  }
   const pulls = array(run.pull_requests);
   if (pulls.length !== 1) return false;
   const pull = record(pulls[0]);
