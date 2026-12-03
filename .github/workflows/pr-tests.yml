@@ -143,7 +143,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RELEASE: ${{ vars.NATIVE_CI_PILOT == 'true' && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
+          RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
           SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '1' }}
         run: |
           set -euo pipefail
@@ -199,9 +199,6 @@ jobs:
           bash .github/ci/check-paths.test.sh
           bash .github/ci/auto-format.test.sh
           node --experimental-strip-types --test .github/ci/native-verification.test.ts
-          bash .github/ci/external-checks.test.sh
-          node --experimental-strip-types --test .github/ci/external-ci-control.test.ts .github/ci/external-ci-control.cli.test.ts
-          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path) }' .circleci/config.yml .semaphore/external-pr.yml .semaphore/external-release.yml
       - name: Verify Playwright suite discovery
         if: needs.prepare.outputs.browser == 'true'
         run: |
@@ -241,7 +238,7 @@ jobs:
         if: needs.prepare.outputs.runtime == 'true'
 
   vitest:
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true' || (vars.NATIVE_CI_PILOT == 'true' && needs.prepare.outputs.coverage == 'true')) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.runtime == 'true' || (needs.prepare.outputs.coverage == 'true')) }}
     needs: [auto-format, prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -257,7 +254,7 @@ jobs:
         run: bun --bun node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Run Vitest once with coverage when selected
         env:
-          COVERAGE: ${{ vars.NATIVE_CI_PILOT == 'true' && needs.prepare.outputs.coverage == 'true' }}
+          COVERAGE: ${{ needs.prepare.outputs.coverage == 'true' }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
         run: |
           if [[ "$COVERAGE" == true ]]; then
@@ -268,7 +265,7 @@ jobs:
 
   e2e:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.e2e == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.e2e == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -285,7 +282,7 @@ jobs:
 
   a11y:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.a11y == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.a11y == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -298,7 +295,7 @@ jobs:
 
   preview:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.visual == 'true' || needs.prepare.outputs.pwa == 'true' || needs.prepare.outputs.preview == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.visual == 'true' || needs.prepare.outputs.pwa == 'true' || needs.prepare.outputs.preview == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -329,7 +326,7 @@ jobs:
 
   storybook:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.storybook == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.storybook == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -343,7 +340,7 @@ jobs:
 
   mutation:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.mutation == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mutation == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -356,7 +353,7 @@ jobs:
 
   performance:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.perf == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.perf == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -369,7 +366,7 @@ jobs:
 
   code-analysis:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && vars.NATIVE_CI_PILOT == 'true' && (needs.prepare.outputs.code_analysis == 'true') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.code_analysis == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -392,7 +389,6 @@ jobs:
           persist-credentials: false
       - name: Require selected verification results
         env:
-          PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
           CANCELLED: ${{ cancelled() }}
           NEEDS: ${{ toJSON(needs) }}
         run: node --experimental-strip-types .github/ci/native-verification.cli.ts
@@ -403,14 +399,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require native pilot and successful verification
+      - name: Require public repository and successful verification
         env:
-          PILOT: ${{ vars.NATIVE_CI_PILOT == 'true' }}
           PUBLIC: ${{ !github.event.repository.private }}
           RESULT: ${{ needs.unit-tests.result }}
           CANCELLED: ${{ cancelled() }}
         run: |
           test "$PUBLIC" = true
-          test "$PILOT" = true
           test "$CANCELLED" = false
           test "$RESULT" = success

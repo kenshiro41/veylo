@@ -90,7 +90,7 @@ performance=$(changed scripts/performance package.json bun.lock bunfig.toml \
   ':(glob)**/package.json' tsconfig.json .oxlintrc.json .github/workflows/pr-tests.yml .github/actions .github/ci)
 dependencies=$(changed bun.lock bunfig.toml ':(glob)**/package.json' \
   .github/workflows/pr-tests.yml .github/workflows/dependency-audit.yml .github/actions .github/ci)
-workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci .circleci .semaphore)
+workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci)
 
 browser=$(changed tests/e2e tests/accessibility tests/visual tests/pwa tests/production \
   tests/fixtures/browser playwright.config.ts playwright.preview.config.ts package.json bun.lock bunfig.toml \
@@ -103,7 +103,7 @@ printf '%s\n' "static=$static" "runtime=$runtime" "deploy=$deploy" \
 # A narrow classification is allowed only for paths with an established
 # independent contract. Shared API/DB/crypto/UI code and unknown paths can
 # affect displayed data, errors or interaction and therefore enable all.
-external_scoped=(
+suite_scoped=(
   ":(exclude,glob)tests/**/*.test.ts"
   ":(exclude,glob)apps/**/src/**/*.test.ts"
   ":(exclude,glob)packages/**/src/**/*.test.ts"
@@ -118,7 +118,7 @@ external_scoped=(
   ":(exclude)scripts/deploy-config.ts"
   ":(exclude)playwright.config.ts"
 )
-if [[ "$(changed . "${non_code[@]}" "${independent_tools[@]}" "${external_scoped[@]}")" == true ]] ||
+if [[ "$(changed . "${non_code[@]}" "${independent_tools[@]}" "${suite_scoped[@]}")" == true ]] ||
    ! git diff --quiet --no-renames --diff-filter=D "$base" HEAD --; then
   for key in e2e a11y visual storybook pwa preview coverage mutation perf code_analysis; do
     echo "$key=true"

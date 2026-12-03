@@ -2,7 +2,7 @@ type Result = 'success' | 'failure' | 'cancelled' | 'skipped';
 type Job = { result?: Result; outputs?: Record<string, string> };
 type Jobs = Record<string, Job>;
 
-export function verificationErrors(needs: Jobs, pilot: boolean, cancelled: boolean): string[] {
+export function verificationErrors(needs: Jobs, cancelled: boolean): string[] {
   if (cancelled) return ['Workflow cancelled'];
   const outputs = needs.prepare?.outputs ?? {};
   const baseFlags = ['static', 'workflows', 'dependencies', 'runtime', 'deploy', 'performance', 'browser'];
@@ -10,20 +10,19 @@ export function verificationErrors(needs: Jobs, pilot: boolean, cancelled: boole
   const invalid = [...baseFlags, ...suiteFlags].filter((flag) => !['true', 'false'].includes(outputs[flag] ?? ''));
   if (invalid.length) return [`Missing or invalid selection: ${invalid.join(', ')}`];
   const selected = (...keys: string[]) => keys.some((key) => outputs[key] === 'true');
-  const suites = (...keys: string[]) => pilot && selected(...keys);
   const expected = {
     prepare: true,
     static: true,
     'ci-tools': selected(...baseFlags.filter((key) => key !== 'static')),
     cloudflare: selected('runtime'),
-    vitest: selected('runtime') || suites('coverage'),
-    e2e: suites('e2e'),
-    a11y: suites('a11y'),
-    preview: suites('visual', 'pwa', 'preview'),
-    storybook: suites('storybook'),
-    mutation: suites('mutation'),
-    performance: suites('perf'),
-    'code-analysis': suites('code_analysis'),
+    vitest: selected('runtime') || selected('coverage'),
+    e2e: selected('e2e'),
+    a11y: selected('a11y'),
+    preview: selected('visual', 'pwa', 'preview'),
+    storybook: selected('storybook'),
+    mutation: selected('mutation'),
+    performance: selected('perf'),
+    'code-analysis': selected('code_analysis'),
   };
   return Object.entries(expected).flatMap(([name, required]) => {
     const result = needs[name]?.result;

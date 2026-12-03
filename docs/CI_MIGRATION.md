@@ -31,3 +31,9 @@
 4. 後続の外部 CI 撤去 PR はこの確認後にのみマージする。移行に失敗した場合は旧必須 context を先に復元してから新 context を解除し、pilot を無効化する。
 
 設定変更は管理者の手動操作とし、コードのマージだけで完了扱いにしない。
+
+## 外部 CI の撤去（最終段）
+
+新 required check による強制保護、同一 SHA の全ネイティブ検証、release ラベル、週次検証、性能比較を実証してから最終 PR をマージする。旧外部実行を停止してから CircleCI / Semaphore のプロジェクト連携、不要な GitHub App/Deploy Key（他用途のものを除く）、external-ci-pilot environment と provider API token、EXTERNAL_CI_* / EXTERNAL_CIRCLE_* / EXTERNAL_SEMAPHORE_* の専用変数を削除する。FORMAT_APP_* や Cloudflare の既存設定は保持する。NATIVE_CI_PILOT は撤去後に不要。NATIVE_CI_E2E_SHARDS は保持する。
+
+ロールバック時は外部 CI の設定・連携と旧 required context を復元し、強制保護を確認してから切替を戻す。移行前のコミットを記録し、必要に応じて撤去 PR を revert する。削除前に復旧に必要な設定を安全な管理経路へ記録し、token 自体をリポジトリや CI ログへ保存しない。
