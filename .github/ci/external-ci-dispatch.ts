@@ -50,9 +50,7 @@ export async function state(
   { expected, weekly = false }: { expected: string; weekly?: boolean },
 ): Promise<Verification> {
   const run = decodeRun(status.description);
-  const awaiting = /^Awaiting dispatch (\d+)$/.exec(status.description);
-  const deadline = awaiting ? Number(awaiting[1]) : status.createdAt + timeout;
-  requireCondition(Number.isSafeInteger(deadline) && deadline > 0, "Invalid dispatch deadline");
+  const deadline = dispatchDeadline(status);
   if (weekly && status.description === "Dispatching weekly checks") return "failure";
   if (weekly && run?.provider === "semaphore") {
     const result = await weeklyResult(api, project, run, { expected, deadline });
@@ -64,6 +62,13 @@ export async function state(
   }
   if (!weekly && run) return providerResult(api, project, status, { run, expected, deadline });
   return "pending";
+}
+
+function dispatchDeadline(status: Status): number {
+  const awaiting = /^Awaiting dispatch (\d+)$/.exec(status.description);
+  const deadline = awaiting ? Number(awaiting[1]) : status.createdAt + timeout;
+  requireCondition(Number.isSafeInteger(deadline) && deadline > 0, "Invalid dispatch deadline");
+  return deadline;
 }
 
 // Weekly completion uses provider timestamps even when notification is late.
