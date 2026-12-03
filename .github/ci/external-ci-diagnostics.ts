@@ -21,7 +21,7 @@ function matchesRecentRun(
   return (
     referenceId(item.references, "project") === api.circleProject &&
     referenceId(item.references, "pipeline") === api.circlePipeline &&
-    revision(item.references) === candidate.merge &&
+    revision(item.references, api.repository, candidate.merge) === candidate.merge &&
     timestamp(item.attributes.created_at) >= since
   );
 }
