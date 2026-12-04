@@ -305,6 +305,24 @@ it("ignores stale close events and recovers synchronously if ping send throws", 
   expect(requireValue(connection).check()).toBe(true);
 });
 
+async function settleResponse(
+  deferred: { resolve: (value: Response) => void },
+  body: unknown,
+  init?: ResponseInit,
+) {
+  const response = Response.json(body, init);
+  const bodyRead = Promise.withResolvers<void>();
+  const originalText = response.text.bind(response);
+  response.text = async () => {
+    const text = await originalText();
+    bodyRead.resolve();
+    return text;
+  };
+  deferred.resolve(response);
+  await bodyRead.promise;
+  await vi.advanceTimersByTimeAsync(0);
+}
+
 it("ignores stale session verification results after resume() establishes a newer connection", async () => {
   const stale401 = Promise.withResolvers<Response>();
   const staleUnapproved = Promise.withResolvers<Response>();
@@ -324,9 +342,7 @@ it("ignores stale session verification results after resume() establishes a newe
   second.open();
   second.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
 
-  stale401.resolve(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
-  await Promise.resolve();
-  await Promise.resolve();
+  await settleResponse(stale401, { error: "SESSION_EXPIRED" }, { status: 401 });
   expect(failed).not.toHaveBeenCalled();
   expect(second.readyState).toBe(1);
   expect(connection?.ready).toBe(true);
@@ -342,15 +358,11 @@ it("ignores stale session verification results after resume() establishes a newe
   const fourth = requireValue(Socket.instances.at(3));
   fourth.open();
   fourth.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
-  staleUnapproved.resolve(
-    Response.json({
-      userId: crypto.randomUUID(),
-      deviceId: crypto.randomUUID(),
-      approved: false,
-    }),
-  );
-  await Promise.resolve();
-  await Promise.resolve();
+  await settleResponse(staleUnapproved, {
+    userId: crypto.randomUUID(),
+    deviceId: crypto.randomUUID(),
+    approved: false,
+  });
   expect(failed).not.toHaveBeenCalled();
   expect(fourth.readyState).toBe(1);
   expect(connection?.ready).toBe(true);
