@@ -239,3 +239,66 @@ it("accepts the exact replay of a previously sent mutation after quarantine reba
     version: 2,
   });
 });
+
+it("validates replay ACK versions against missing, confirmed, legacy, and uninitialized revisions", async () => {
+  const missingRevisionItem = encrypted();
+  const dbMissing = store();
+  await dbMissing.queue.put({
+    id: missingRevisionItem.revisionId,
+    baseVersion: 2,
+    item: missingRevisionItem,
+  });
+  await expect(
+    synchronize(dbMissing, {
+      async push() {
+        return syncEvent(missingRevisionItem, 1);
+      },
+    }),
+  ).rejects.toThrow("一致");
+
+  const confirmedItem = encrypted();
+  const dbConfirmed = store();
+  await dbConfirmed.save(confirmedItem);
+  await dbConfirmed.queue.update(confirmedItem.revisionId, { baseVersion: 2 });
+  await dbConfirmed.revisions.update(confirmedItem.revisionId, { version: 1 });
+  await expect(
+    synchronize(dbConfirmed, {
+      async push() {
+        return syncEvent(confirmedItem, 2);
+      },
+    }),
+  ).rejects.toThrow("一致");
+  await synchronize(dbConfirmed, {
+    async push() {
+      return syncEvent(confirmedItem, 1);
+    },
+  });
+  expect(await dbConfirmed.queue.count()).toBe(0);
+
+  const legacyNullInitialItem = encrypted();
+  const dbLegacy = store();
+  await dbLegacy.save(legacyNullInitialItem);
+  await dbLegacy.queue.update(legacyNullInitialItem.revisionId, { baseVersion: 2 });
+  await dbLegacy.revisions.update(legacyNullInitialItem.revisionId, { initialBaseVersion: null });
+  await synchronize(dbLegacy, {
+    async push() {
+      return syncEvent(legacyNullInitialItem, 1);
+    },
+  });
+  expect(await dbLegacy.queue.count()).toBe(0);
+
+  const uninitializedItem = encrypted();
+  const dbUninitialized = store();
+  await dbUninitialized.save(uninitializedItem);
+  await dbUninitialized.queue.update(uninitializedItem.revisionId, { baseVersion: 2 });
+  await dbUninitialized.revisions.update(uninitializedItem.revisionId, {
+    initialBaseVersion: undefined,
+  });
+  await expect(
+    synchronize(dbUninitialized, {
+      async push() {
+        return syncEvent(uninitializedItem, 1);
+      },
+    }),
+  ).rejects.toThrow("一致");
+});
