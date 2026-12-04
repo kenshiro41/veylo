@@ -30,16 +30,13 @@ export async function upgradeRoomSocket(
     return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
   const session = currentSession(c);
   const target = await resolveTarget(session);
+  const headers = new Headers(target.headers);
+  headers.set("Upgrade", "websocket");
+  headers.set("X-Veylo-Session", session.id);
+  headers.set("X-Veylo-User", session.userId);
+  headers.set("X-Veylo-Session-Expires", String(session.expiresAt));
   const response = await c.env.PAGES.get(c.env.PAGES.idFromName(target.room)).fetch(
-    new Request(`${ROOM_INTERNAL_ORIGIN}${target.path}`, {
-      headers: {
-        ...target.headers,
-        Upgrade: "websocket",
-        "X-Veylo-Session": session.id,
-        "X-Veylo-User": session.userId,
-        "X-Veylo-Session-Expires": String(session.expiresAt),
-      },
-    }),
+    new Request(`${ROOM_INTERNAL_ORIGIN}${target.path}`, { headers }),
   ); // Binding responses have immutable headers; Hono's security middleware adds headers.
   logOperation("ws_connect", null, {
     appOrigin: c.env.APP_ORIGIN,
