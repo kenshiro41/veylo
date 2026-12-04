@@ -267,8 +267,16 @@ test("キーボードでワークスペース設定へ到達し、検索 Escape 
   const searchInput = page.getByLabel("ページを検索");
   await expect(searchInput).toBeFocused();
   await searchInput.fill("使い方");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "検索をクリア", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(searchInput).toHaveValue("");
+  await expect(searchInput).toBeFocused();
+  await page.keyboard.type("使い方");
+  await expect(searchInput).toHaveValue("使い方");
   await page.keyboard.press("Escape");
   await expect(searchInput).toHaveValue("");
+  await expect(searchInput).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(searchInput).toHaveCount(0);
   await expect(searchToggle).toBeFocused();

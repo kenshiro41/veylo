@@ -69,6 +69,7 @@ export const Disabled: Story = { args: { disabled: true } };
 export const GhostWithFooter: Story = {
   args: {
     triggerVariant: "ghost",
+    triggerText: "タグ",
     triggerLeading: (
       <span
         aria-hidden="true"
@@ -85,8 +86,13 @@ export const GhostWithFooter: Story = {
           flexShrink: 0,
         }}
       >
-        タ
+        #
       </span>
+    ),
+    triggerTrailing: (
+      <small aria-hidden="true" style={{ color: "var(--faint)", fontSize: "0.75rem" }}>
+        2
+      </small>
     ),
     footer: (
       <div

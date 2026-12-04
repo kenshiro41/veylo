@@ -25,6 +25,8 @@ type SingleProps = SearchProps & {
   onChange: (value: string) => void;
   triggerVariant?: "default" | "ghost";
   triggerLeading?: ReactNode;
+  triggerText?: string;
+  triggerTrailing?: ReactNode;
   triggerRef?: RefObject<HTMLButtonElement | null>;
   title?: string;
   footer?: ReactNode;
@@ -121,6 +123,8 @@ export function SearchSelect({
   onChange,
   triggerVariant = "default",
   triggerLeading,
+  triggerText,
+  triggerTrailing,
   triggerRef,
   title,
   footer,
@@ -139,6 +143,11 @@ export function SearchSelect({
     triggerVariant === "ghost"
       ? `${styles.selectTrigger} ${styles.selectTriggerGhost}`
       : styles.selectTrigger;
+  const ariaLabel = triggerText
+    ? undefined
+    : selectedLabel
+      ? `${props.label} ${selectedLabel}`
+      : props.label;
   return (
     <ComboboxProvider store={combobox}>
       <div className={props.className}>
@@ -146,12 +155,13 @@ export function SearchSelect({
           ref={triggerRef}
           render={<SelectTrigger />}
           className={triggerClass}
-          aria-label={`${props.label} ${selectedLabel}`}
+          aria-label={ariaLabel}
           title={title}
           disabled={props.disabled}
         >
           {triggerLeading}
-          <span className={styles.selectText}>{selectedLabel}</span>
+          <span className={styles.selectText}>{triggerText ?? selectedLabel}</span>
+          {triggerTrailing}
           <Icon name="chevron" size={14} />
         </ComboboxSelect>
         <SelectResults

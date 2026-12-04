@@ -498,13 +498,13 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
   expect(deepest.title).toContain(longTitle);
 
   await tagsToggle.click();
-  const tagsEl = container.querySelector<HTMLElement>('[data-testid="sidebar-tags"]');
-  if (!tagsEl) throw new Error("sidebar-tags missing");
-  expect(tagsEl.scrollWidth).toBeLessThanOrEqual(tagsEl.clientWidth + 1);
-  const tagButton = page.getByRole("button", { name: /とても長い日本語のタグ名/ });
-  expect(tagButton.element().getBoundingClientRect().height).toBe(32);
-  await tagButton.click();
-  await tagsToggle.click();
+  const tagsList = page.getByRole("listbox", { name: "タグで絞り込み" });
+  await expect.element(tagsList).toBeVisible();
+  expect(tagsList.element().scrollWidth).toBeLessThanOrEqual(tagsList.element().clientWidth + 1);
+  const tagOption = page.getByRole("option", { name: /とても長い日本語のタグ名/ });
+  expect(tagOption.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(32);
+  await tagOption.click();
+  expect(page.getByRole("listbox", { name: "タグで絞り込み" }).query()).toBeNull();
   const activeTag = page.getByTestId("active-tag-filter");
   await expect.element(activeTag).toBeVisible();
   await activeTag.getByRole("button", { name: "解除", exact: true }).click();
@@ -554,9 +554,11 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
     true,
   );
 
-  // Search toggle -> type -> composing Escape keeps query -> Escape clears -> Escape closes search and restores focus
+  // Search toggle -> div container (no nested interactive label) -> keyboard clear keeps focus -> IME/Escape closes search
   const searchToggle = page.getByRole("button", { name: "検索", exact: true });
   await searchToggle.click();
+  const searchBox = container.querySelector('[data-testid="sidebar-search"]');
+  expect(searchBox?.tagName).toBe("DIV");
   const searchInput = page.getByLabelText("ページを検索");
   await expect.element(searchInput).toHaveFocus();
   await searchInput.fill("Single");
@@ -570,11 +572,18 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
   );
   await expect.element(searchInput).toHaveValue("Single");
   await expect.element(searchInput).toHaveFocus();
-  await page.getByRole("button", { name: "検索をクリア", exact: true }).click();
+  const clearButton = page.getByRole("button", { name: "検索をクリア", exact: true });
+  expect(clearButton.element().closest("label")).toBeNull();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(clearButton).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(searchInput).toHaveValue("");
-  await searchInput.fill("Single");
+  await expect.element(searchInput).toHaveFocus();
+  await userEvent.keyboard("Single");
+  await expect.element(searchInput).toHaveValue("Single");
   await userEvent.keyboard("{Escape}");
   await expect.element(searchInput).toHaveValue("");
+  await expect.element(searchInput).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(searchToggle).toHaveFocus();
   expect(page.getByLabelText("ページを検索").query()).toBeNull();
@@ -590,7 +599,9 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
   await expect.element(wsSettingsButton).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(panel).toHaveBeenCalledWith("workspaces", switcher.element());
-  expect(page.getByRole("combobox", { name: "ワークスペースを検索" }).query()).toBeNull();
+  await expect
+    .element(page.getByRole("combobox", { name: "ワークスペースを検索" }))
+    .not.toBeInTheDocument();
 
   // Pending approval button appears only when session.approved === false
   flushSync(() =>
@@ -611,12 +622,12 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
     .toBeVisible();
 });
 
-it("keeps tag selection, switching, and clearing reachable at initial scroll position with 1000+ virtualized pages", async () => {
+it("keeps tag selection, switching, and clearing reachable without pushing down pages even with 1000+ distinct tags and pages", async () => {
   const items = Array.from({ length: 1050 }, (_, index) => ({
     ...createItem(),
     title: `Scale Page ${String(index).padStart(4, "0")}`,
     order: index,
-    tags: index === 0 ? ["alpha"] : index === 1 ? ["beta"] : [],
+    tags: [`tag-${String(index).padStart(4, "0")}`],
   }));
   const workspaceId = crypto.randomUUID();
   useVault.setState({
@@ -663,30 +674,34 @@ it("keeps tag selection, switching, and clearing reachable at initial scroll pos
   );
 
   const tagsToggle = page.getByRole("button", { name: "タグ", exact: true });
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
   const scrollRect = scrollEl.getBoundingClientRect();
   const toggleRect = tagsToggle.element().getBoundingClientRect();
   expect(toggleRect.top).toBeGreaterThanOrEqual(scrollRect.top - 1);
   expect(toggleRect.bottom).toBeLessThanOrEqual(scrollRect.bottom + 1);
+  const navTopBefore = nav.element().getBoundingClientRect().top;
 
   await tagsToggle.click();
-  const tagsEl = container.querySelector<HTMLElement>('[data-testid="sidebar-tags"]');
-  if (!tagsEl) throw new Error("sidebar-tags missing");
-  expect(getComputedStyle(tagsEl).overflowY).toBe("visible");
+  const tagSearch = page.getByRole("combobox", { name: "タグフィルターを検索", exact: true });
+  await expect.element(tagSearch).toBeVisible();
+  await expect.element(tagSearch).toHaveFocus();
+  expect(Math.abs(nav.element().getBoundingClientRect().top - navTopBefore)).toBeLessThanOrEqual(1);
 
-  await page.getByRole("button", { name: /alpha/ }).click();
+  await tagSearch.fill("tag-0999");
+  await page.getByRole("option", { name: "tag-0999", exact: true }).click();
+  expect(page.getByRole("listbox", { name: "タグで絞り込み" }).query()).toBeNull();
   const activeTag = page.getByTestId("active-tag-filter");
-  await expect.element(activeTag).toMatchTextContent(/#alpha/);
-  const nav = page.getByRole("navigation", { name: "ページ一覧" });
-  await expect.element(nav).toMatchTextContent(/Scale Page 0000/);
+  await expect.element(activeTag).toMatchTextContent(/#tag-0999/);
+  await expect.element(nav).toMatchTextContent(/Scale Page 0999/);
   await expect.element(nav).not.toMatchTextContent(/Scale Page 0001/);
 
-  await page.getByRole("button", { name: /beta/ }).click();
-  await expect.element(activeTag).toMatchTextContent(/#beta/);
-  await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
-  await expect.element(nav).not.toMatchTextContent(/Scale Page 0000/);
-
   await tagsToggle.click();
-  await expect.element(activeTag).toMatchTextContent(/#beta/);
+  await page.getByRole("combobox", { name: "タグフィルターを検索", exact: true }).fill("tag-0001");
+  await page.getByRole("option", { name: "tag-0001", exact: true }).click();
+  await expect.element(activeTag).toMatchTextContent(/#tag-0001/);
+  await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
+  await expect.element(nav).not.toMatchTextContent(/Scale Page 0999/);
+
   await activeTag.getByRole("button", { name: "解除", exact: true }).click();
   await expect.element(activeTag).not.toBeInTheDocument();
   await flushFrames();

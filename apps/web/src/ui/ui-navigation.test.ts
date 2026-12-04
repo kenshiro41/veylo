@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { save, useVault } from "@/application/vault.client";
 import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { createItem } from "@veylo/core";
@@ -33,15 +33,19 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await allNotes.click();
   await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "タグ", exact: true }).click();
-  const personalTag = page.getByRole("button", { name: /personal/ });
-  await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
+  const personalTag = page.getByRole("option", { name: "personal", exact: true });
+  await expect.element(personalTag).toHaveAttribute("aria-selected", "false");
   await personalTag.click();
-  await expect.element(personalTag).toHaveAttribute("aria-pressed", "true");
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
   await page.getByRole("button", { name: "解除", exact: true }).click();
-  await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Alpha/);
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await expect.element(personalTag).toHaveAttribute("aria-selected", "false");
+  await userEvent.keyboard("{Escape}");
   await page.getByLabelText("ページタイトル").fill("Renamed Alpha");
   await page.getByRole("button", { name: /^タグ / }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");

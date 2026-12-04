@@ -190,7 +190,7 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
   );
   flushSync(() => useVault.setState({ items: withTag }));
   await page.getByRole("button", { name: "タグ", exact: true }).click();
-  await page.getByRole("button", { name: /urgent-audit/ }).click();
+  await page.getByRole("option", { name: "urgent-audit", exact: true }).click();
   await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Page 1/ })).not.toBeInTheDocument();
 });

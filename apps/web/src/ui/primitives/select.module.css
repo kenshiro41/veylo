@@ -35,7 +35,13 @@
   border-color: transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  font-weight: 600;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.selectTriggerGhost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .selectTriggerGhost .selectText {

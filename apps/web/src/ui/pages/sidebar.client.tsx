@@ -1,3 +1,4 @@
+import { useComboboxContext } from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
 import {
   type ComponentProps,
@@ -16,6 +17,7 @@ import { WorkspaceSwitcher } from "@/ui/pages/workspace-switcher.client";
 import { type SidebarPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
+import { SearchSelect } from "@/ui/primitives/select.client";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/pages/sidebar.module.css";
 
@@ -163,7 +165,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
             showAll={showAllPages}
             toggleFavorites={toggleFavorites}
           />
-          <SidebarTags tag={tag} setTag={setTag} />
+          <SidebarTags tag={tag} setTag={setTag} clearTag={clearTag} />
         </div>
         <ActiveTagBar tag={tag} clearTag={clearTag} />
         <PageTree
@@ -189,66 +191,63 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
 
 export default Sidebar;
 
-function useTagSelection(tag: string, setTag: (tag: string) => void) {
-  const select: ComponentProps<"button">["onClick"] = (event) => {
-    const value = event.currentTarget.value;
-    setTag(tag === value ? "" : value);
+function useClearTagAction(clearTag: () => void) {
+  const combobox = useComboboxContext();
+  const handleClear = () => {
+    combobox?.hide();
+    clearTag();
   };
-  return select;
+  return handleClear;
 }
 
-function useTagsToggle() {
-  const [open, setOpen] = useState(false);
-  const toggle = () => setOpen((current) => !current);
-  return { open, toggle };
-}
-
-function SidebarTags({ tag, setTag }: { tag: string; setTag: (tag: string) => void }) {
-  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
-  const { open, toggle } = useTagsToggle();
-  const select = useTagSelection(tag, setTag);
-  if (!tags.length) return null;
+function ClearTagFooter({ clearTag }: { clearTag: () => void }) {
+  const handleClear = useClearTagAction(clearTag);
   return (
-    <section className={styles.tagsSection} aria-label="タグ">
-      <button
-        type="button"
-        className={styles.tagsToggle}
-        aria-expanded={open}
-        aria-controls="sidebar-tags-list"
-        onClick={toggle}
-      >
-        <span
-          className={`${styles.tagsChevron} ${open ? styles.tagsChevronOpen : ""}`}
-          aria-hidden="true"
-        >
-          <Icon name="chevron" size={14} />
-        </span>
-        <span className={styles.tagsTitle}>タグ</span>
-        <small className={styles.count} aria-hidden="true">
-          {tags.length}
-        </small>
+    <div className={styles.tagsFooter}>
+      <button type="button" className={styles.tagsFooterAction} onClick={handleClear}>
+        タグフィルターを解除
       </button>
-      {open && (
-        <div id="sidebar-tags-list" className={styles.tags} data-testid="sidebar-tags">
-          {tags.map((value) => (
-            <button
-              type="button"
-              key={value}
-              value={value}
-              title={value}
-              className={`${styles.tagButton} ${tag === value ? styles.tagButtonSelected : ""}`}
-              aria-pressed={tag === value}
-              onClick={select}
-            >
-              <span className={styles.tagHash} aria-hidden="true">
-                #
-              </span>
-              <span className={styles.tagName}>{value}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
+    </div>
+  );
+}
+
+function SidebarTags({
+  tag,
+  setTag,
+  clearTag,
+}: {
+  tag: string;
+  setTag: (tag: string) => void;
+  clearTag: () => void;
+}) {
+  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
+  if (!tags.length) return null;
+  const options = tags.map((value) => ({ value, label: value }));
+  const leading = (
+    <span className={styles.tagHash} aria-hidden="true">
+      #
+    </span>
+  );
+  const trailing = (
+    <small className={styles.count} aria-hidden="true">
+      {tags.length}
+    </small>
+  );
+  const footer = tag ? <ClearTagFooter clearTag={clearTag} /> : undefined;
+  return (
+    <SearchSelect
+      className={styles.tagsSelect}
+      label="タグで絞り込み"
+      searchLabel="タグフィルターを検索"
+      triggerVariant="ghost"
+      triggerLeading={leading}
+      triggerText="タグ"
+      triggerTrailing={trailing}
+      options={options}
+      value={tag}
+      onChange={setTag}
+      footer={footer}
+    />
   );
 }
 
@@ -268,6 +267,11 @@ function useSidebarSearch({ query, clearQuery }: { query: string; clearQuery: ()
     }
     setSearchOpen(true);
   };
+  const clear = () => {
+    clearQuery();
+    setSearchOpen(true);
+    inputRef.current?.focus();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -279,7 +283,7 @@ function useSidebarSearch({ query, clearQuery }: { query: string; clearQuery: ()
     setSearchOpen(false);
     toggleRef.current?.focus();
   };
-  return { searchVisible, toggleRef, inputRef, toggle, onKeyDown };
+  return { searchVisible, toggleRef, inputRef, toggle, clear, onKeyDown };
 }
 
 function SidebarHeader({
@@ -295,7 +299,7 @@ function SidebarHeader({
   clearQuery: () => void;
   children: ReactNode;
 }) {
-  const { searchVisible, toggleRef, inputRef, toggle, onKeyDown } = useSidebarSearch({
+  const { searchVisible, toggleRef, inputRef, toggle, clear, onKeyDown } = useSidebarSearch({
     query,
     clearQuery,
   });
@@ -317,7 +321,7 @@ function SidebarHeader({
       </div>
       {searchVisible && (
         <div id="sidebar-search-panel" className={styles.searchRow}>
-          <label className={styles.search} data-testid="sidebar-search">
+          <div className={styles.search} data-testid="sidebar-search">
             <Icon name="search" size={14} />
             <input
               ref={inputRef}
@@ -332,12 +336,12 @@ function SidebarHeader({
                 type="button"
                 className={styles.searchClear}
                 aria-label="検索をクリア"
-                onClick={clearQuery}
+                onClick={clear}
               >
                 <Icon name="close" size={14} />
               </button>
             )}
-          </label>
+          </div>
         </div>
       )}
     </div>

@@ -1,6 +1,8 @@
 .switcher {
   flex: 1;
   min-width: 0;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .mark {
