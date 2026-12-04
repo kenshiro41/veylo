@@ -84,7 +84,9 @@ function SidebarNav({
   favorites,
   showAll,
   toggleFavorites,
+  allNotesRef,
 }: {
+  allNotesRef: RefObject<HTMLButtonElement | null>;
   favorites: boolean;
   showAll: () => void;
   toggleFavorites: () => void;
@@ -92,6 +94,7 @@ function SidebarNav({
   return (
     <nav className={styles.nav} aria-label="保管庫">
       <button
+        ref={allNotesRef}
         type="button"
         className={`${styles.navButton} ${!favorites ? styles.navButtonSelected : ""}`}
         aria-pressed={!favorites}
@@ -148,6 +151,12 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     openSettings,
     openDevices,
   } = useSidebarModel({ choose, panel });
+  const tagTriggerRef = useRef<HTMLButtonElement>(null);
+  const allNotesRef = useRef<HTMLButtonElement>(null);
+  const clearActiveTag = () => {
+    (tagTriggerRef.current ?? allNotesRef.current)?.focus();
+    clearTag();
+  };
   return (
     <>
       <SidebarHeader
@@ -164,10 +173,16 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
             favorites={favorites}
             showAll={showAllPages}
             toggleFavorites={toggleFavorites}
+            allNotesRef={allNotesRef}
           />
-          <SidebarTags tag={tag} setTag={setTag} clearTag={clearTag} />
+          <SidebarTags
+            tag={tag}
+            setTag={setTag}
+            clearTag={clearTag}
+            triggerRef={tagTriggerRef}
+          />
         </div>
-        <ActiveTagBar tag={tag} clearTag={clearTag} />
+        <ActiveTagBar tag={tag} clearTag={clearActiveTag} />
         <PageTree
           query={query}
           favorites={favorites}
@@ -215,7 +230,9 @@ function SidebarTags({
   tag,
   setTag,
   clearTag,
+  triggerRef,
 }: {
+  triggerRef: RefObject<HTMLButtonElement | null>;
   tag: string;
   setTag: (tag: string) => void;
   clearTag: () => void;
@@ -240,6 +257,7 @@ function SidebarTags({
       label="タグで絞り込み"
       searchLabel="タグフィルターを検索"
       triggerVariant="ghost"
+      triggerRef={triggerRef}
       triggerLeading={leading}
       triggerText="タグ"
       triggerTrailing={trailing}

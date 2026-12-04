@@ -32,20 +32,34 @@ it("filters collapsed descendants, tags and favorites and persists edits through
     .not.toMatchTextContent(/Beta/);
   await allNotes.click();
   await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  const tagTrigger = page.getByRole("button", { name: "タグ", exact: true });
+  await tagTrigger.click();
   const personalTag = page.getByRole("option", { name: "personal", exact: true });
   await expect.element(personalTag).toHaveAttribute("aria-selected", "false");
   await personalTag.click();
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
-  await page.getByRole("button", { name: "解除", exact: true }).click();
+  const clearTag = page.getByRole("button", { name: "解除", exact: true });
+  (clearTag.element() as HTMLButtonElement).focus();
+  await expect.element(clearTag).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(tagTrigger).toHaveFocus();
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .toMatchTextContent(/Alpha/);
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await userEvent.keyboard("{Enter}");
   await expect.element(personalTag).toHaveAttribute("aria-selected", "false");
-  await userEvent.keyboard("{Escape}");
+  await personalTag.click();
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .not.toMatchTextContent(/Alpha/);
+  (clearTag.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard(" ");
+  await expect.element(tagTrigger).toHaveFocus();
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Alpha/);
   await page.getByLabelText("ページタイトル").fill("Renamed Alpha");
   await page.getByRole("button", { name: /^タグ / }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");
