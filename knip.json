@@ -10,6 +10,7 @@
         "scripts/mutator/plugin.ts",
         "scripts/performance/crdt-sync-strategy.ts",
         "scripts/performance/d1-indexes.ts",
+        "scripts/performance/key-history.ts",
         "scripts/performance/local-refresh-harness.ts",
         "scripts/performance/local-refresh.ts",
         "scripts/performance/local-revisions-harness.ts",
