@@ -21,6 +21,28 @@ function createEndpointFixtures() {
   const pub = "A".repeat(88);
   const fp = "B".repeat(43);
   const sig = "C".repeat(86);
+  const approvalRequestId = "D".repeat(42) + "A";
+  const approvalRequest = {
+    version: 2 as const,
+    method: "oob" as const,
+    requestId: approvalRequestId,
+    userId,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pub,
+    targetEncryptPublicKey: pub,
+    targetFingerprint: "A".repeat(43),
+    issuedAt: 100,
+    expiresAt: 300_100,
+  };
+  const approvalMac = "B".repeat(42) + "A";
+  const approvalRecord = { request: approvalRequest, requestMac: approvalMac };
+  const approvalReceipt = {
+    requestId: approvalRequestId,
+    confirmationMac: approvalMac,
+    approverEncryptPublicKey: pub,
+    bundleVersion: 1,
+    grantId: crypto.randomUUID(),
+  };
   const passkeyResponse = {
     id: "cred-1",
     rawId: "cred-1",
@@ -110,6 +132,11 @@ function createEndpointFixtures() {
     workspace,
     member,
     device,
+    approvalRequestId,
+    approvalMac,
+    approvalRequest,
+    approvalRecord,
+    approvalReceipt,
   };
 }
 
@@ -132,14 +159,24 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/auth/passkeys/options", f.regOptions],
     ["POST /api/auth/passkeys/verify", { version: 2 }],
     ["POST /api/auth/passkeys/cred%2F1/revoke", { ok: true, sessionEnded: false }],
+    ["POST /api/account/display-name", { ok: true }],
     ["POST /api/account/recovery-key/options", { challenge: "c", deviceId: f.deviceId }],
     ["POST /api/account/recovery-key/verify", { ok: true }],
     ["GET /api/keys", { bundle: legacy.bundle, version: 1 }],
     ["POST /api/keys", { version: 2 }],
+    ["POST /api/keys/fence", { bundle: legacy.bundle, version: 2 }],
     ["GET /api/devices", [f.device]],
     [`POST /api/devices/${f.deviceId}/approve`, { ok: true }],
     [`POST /api/devices/${f.deviceId}/reject`, { ok: true }],
     [`POST /api/devices/${f.deviceId}/revoke`, { ok: true }],
+    [
+      "POST /api/devices/approval/options",
+      { challenge: "a", deviceId: f.deviceId, previousRequestId: null },
+    ],
+    ["POST /api/devices/approval/register", { ok: true }],
+    ["POST /api/devices/approval/cancel", { ok: true }],
+    [`GET /api/devices/approval/${f.approvalRequestId}`, f.approvalRecord],
+    [`GET /api/devices/approval/${f.approvalRequestId}/receipt`, f.approvalReceipt],
     ["POST /api/devices/grant/options", { challenge: "g", deviceId: f.deviceId }],
     [
       "POST /api/devices/grant/claim",
@@ -224,6 +261,10 @@ it("calls versioned auth, account, and device endpoints with validation", async 
     }),
   ).toEqual({ version: 2 });
   expect(await api.v1.auth.passkeys.revoke("cred/1")).toEqual({ ok: true, sessionEnded: false });
+  await api.v1.account.displayName.update({
+    expectedUserId: f.userId,
+    encryptedDisplayName: legacy.manifest,
+  });
   expect(await api.v1.account.recoveryKey.options()).toEqual({
     challenge: "c",
     deviceId: f.deviceId,
@@ -242,10 +283,31 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       grants: [f.grant],
     }),
   ).toEqual({ version: 2 });
+  expect(await api.v1.keys.fence({ baseVersion: 1 }, signal)).toEqual({
+    bundle: legacy.bundle,
+    version: 2,
+  });
   expect(await api.v1.devices.list(signal)).toEqual([f.device]);
   await api.v1.devices.approve(f.deviceId, { targetKeyFingerprint: f.fp, grant: f.grant });
   await api.v1.devices.reject(f.deviceId);
   await api.v1.devices.revoke(f.deviceId);
+  expect(await api.v1.devices.approval.options()).toEqual({
+    challenge: "a",
+    deviceId: f.deviceId,
+    previousRequestId: null,
+  });
+  await api.v1.devices.approval.register({
+    previousRequestId: null,
+    request: f.approvalRequest,
+    requestMac: f.approvalMac,
+    deviceProof: f.deviceProof,
+  });
+  await api.v1.devices.approval.cancel({
+    requestId: f.approvalRequestId,
+    deviceProof: f.deviceProof,
+  });
+  expect(await api.v1.devices.approval.read(f.approvalRequestId)).toEqual(f.approvalRecord);
+  expect(await api.v1.devices.approval.receipt(f.approvalRequestId)).toEqual(f.approvalReceipt);
   expect(await api.v1.devices.grant.options()).toEqual({ challenge: "g", deviceId: f.deviceId });
   expect(await api.v1.devices.grant.claim({ deviceProof: f.deviceProof })).toMatchObject({
     grant: f.grant,
@@ -308,17 +370,90 @@ it("preserves client wire payloads without applying server defaults or transform
   const f = createEndpointFixtures();
   stubApiRoutes(f);
   const fetch = vi.mocked(globalThis.fetch);
+  const signal = new AbortController().signal;
 
   await api.v1.auth.login.options({ knownDeviceId: null });
   await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: " Browser " });
   const approval = { targetKeyFingerprint: f.fp, grant: f.grant };
   await api.v1.devices.approve(f.deviceId, approval);
+  const displayName = { expectedUserId: f.userId, encryptedDisplayName: legacy.manifest };
+  await api.v1.account.displayName.update(displayName);
+  await api.v1.keys.fence({ baseVersion: 1 }, signal);
+  await api.v1.devices.approval.options();
+  const registration = {
+    previousRequestId: null,
+    request: f.approvalRequest,
+    requestMac: f.approvalMac,
+    deviceProof: f.deviceProof,
+  };
+  await api.v1.devices.approval.register(registration);
+  const cancellation = { requestId: f.approvalRequestId, deviceProof: f.deviceProof };
+  await api.v1.devices.approval.cancel(cancellation);
+  await api.v1.devices.approval.read(f.approvalRequestId);
+  await api.v1.devices.approval.receipt(f.approvalRequestId);
 
-  expect(fetch.mock.calls.map(([, init]) => init?.body)).toEqual([
-    JSON.stringify({ knownDeviceId: null }),
-    JSON.stringify({ response: f.passkeyResponse, passkeyName: " Browser " }),
-    JSON.stringify(approval),
+  expect(
+    fetch.mock.calls.map(([url, init]) => ({
+      url,
+      method: init?.method ?? "GET",
+      body: init?.body,
+    })),
+  ).toEqual([
+    {
+      url: "/api/auth/login/options",
+      method: "POST",
+      body: JSON.stringify({ knownDeviceId: null }),
+    },
+    {
+      url: "/api/auth/passkeys/verify",
+      method: "POST",
+      body: JSON.stringify({ response: f.passkeyResponse, passkeyName: " Browser " }),
+    },
+    {
+      url: `/api/devices/${f.deviceId}/approve`,
+      method: "POST",
+      body: JSON.stringify(approval),
+    },
+    {
+      url: "/api/account/display-name",
+      method: "POST",
+      body: JSON.stringify(displayName),
+    },
+    {
+      url: "/api/keys/fence",
+      method: "POST",
+      body: JSON.stringify({ baseVersion: 1 }),
+    },
+    {
+      url: "/api/devices/approval/options",
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+    {
+      url: "/api/devices/approval/register",
+      method: "POST",
+      body: JSON.stringify(registration),
+    },
+    {
+      url: "/api/devices/approval/cancel",
+      method: "POST",
+      body: JSON.stringify(cancellation),
+    },
+    {
+      url: `/api/devices/approval/${f.approvalRequestId}`,
+      method: "GET",
+      body: undefined,
+    },
+    {
+      url: `/api/devices/approval/${f.approvalRequestId}/receipt`,
+      method: "GET",
+      body: undefined,
+    },
   ]);
+  expect(fetch.mock.calls[4]?.[1]?.signal).toBeDefined();
+  await expect(api.v1.keys.fence({ baseVersion: 1 }, AbortSignal.abort())).rejects.toMatchObject({
+    name: "AbortError",
+  });
 });
 
 it.each([

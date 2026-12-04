@@ -835,3 +835,21 @@ it("rejects an earlier version for a pending revision without corrupting the con
   await db.apply(syncEvent(pending, 4));
   expect((await db.revisions.get(pending.revisionId))?.version).toBe(4);
 });
+
+it("confirms a revision directly and rejects a substituted event matching a stored conflict version", async () => {
+  const local = encryptedItem();
+  await db.save(local);
+  await db.confirmRevision(local, 1);
+  expect((await db.revisions.get(local.revisionId))?.version).toBe(1);
+
+  const conflictedRemote = { ...local, revisionId: crypto.randomUUID() };
+  await db.conflicts.put({
+    id: local.id,
+    local,
+    remote: conflictedRemote,
+    version: 2,
+  });
+  const forged = { ...local, revisionId: crypto.randomUUID() };
+  await expect(db.apply(syncEvent(forged, 2))).rejects.toThrow("差し替え");
+  expect((await db.conflicts.get(local.id))?.remote).toEqual(conflictedRemote);
+});

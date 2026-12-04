@@ -113,7 +113,9 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   const id = requestId("D");
   const body = approval(f, id);
   const input = registration(f, id, null);
+  expect(await target.currentApprovalRequestId(session)).toBeNull();
   expect(await target.registerApprovalRequest(session, input)).toBe(true);
+  expect(await target.currentApprovalRequestId(session)).toBe(id);
   expect(await approver.approvalRequest(userId, id)).toEqual({
     request: input.request,
     requestMac: input.requestMac,
@@ -162,6 +164,7 @@ it("reissues an approved but unverified target and invalidates old receipts and 
   expect(await approver.approveDevice(userId, deviceId, approval(f, second, true))).toBe(true);
   expect(await target.approvalReceipt(session, second)).toBeDefined();
   expect(await target.cancelApprovalRequest(session, second)).toBe(true);
+  expect(await target.currentApprovalRequestId(session)).toBeNull();
   expect(await target.approvalReceipt(session, second)).toBeUndefined();
   expect(await approver.approveDevice(userId, deviceId, approval(f, second, true))).toBe(false);
 });
@@ -171,10 +174,24 @@ it("rejects stale target sessions, expired requests, and substituted keys", asyn
   const { session, target, approver } = f;
   const { userId, deviceId } = session;
   const id = requestId("G");
+  const wrongUser = registration(f, id, null);
+  wrongUser.request.userId = crypto.randomUUID();
+  expect(await target.registerApprovalRequest(session, wrongUser)).toBe(false);
+  const wrongDevice = registration(f, id, null);
+  wrongDevice.request.targetDeviceId = crypto.randomUUID();
+  expect(await target.registerApprovalRequest(session, wrongDevice)).toBe(false);
   const wrong = registration(f, id, null);
   wrong.request.targetEncryptPublicKey = "Z".repeat(64);
   expect(await target.registerApprovalRequest(session, wrong)).toBe(false);
-  expect(await target.registerApprovalRequest(session, registration(f, id, null))).toBe(true);
+  const initial = registration(f, id, null);
+  expect(await target.registerApprovalRequest(session, initial)).toBe(true);
+  const duplicate = registration(f, id, id);
+  duplicate.requestMac = "C".repeat(42) + "A";
+  expect(await target.registerApprovalRequest(session, duplicate)).toBe(false);
+  expect(await approver.approvalRequest(userId, id)).toEqual({
+    request: initial.request,
+    requestMac: initial.requestMac,
+  });
   await database(d1)
     .update(schema.deviceApprovalRequests)
     .set({ expiresAt: Date.now() - 1 })
@@ -183,6 +200,7 @@ it("rejects stale target sessions, expired requests, and substituted keys", asyn
   const next = requestId("H");
   expect(await target.registerApprovalRequest(session, registration(f, next, id))).toBe(true);
   await database(d1).delete(schema.sessions).where(eq(schema.sessions.id, session.id));
+  expect(await target.currentApprovalRequestId(session)).toBeNull();
   expect(await approver.approveDevice(userId, deviceId, approval(f, next))).toBe(false);
   expect(await approver.approvalRequest(userId, next)).toBeUndefined();
 });
