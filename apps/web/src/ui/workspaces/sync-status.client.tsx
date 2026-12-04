@@ -1,6 +1,6 @@
 import { Popover, PopoverDisclosure, PopoverDismiss, PopoverProvider } from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
-import { useState } from "react";
+import { type MouseEvent, type RefObject, useRef, useState } from "react";
 import {
   useVault,
   syncNow,
@@ -9,7 +9,7 @@ import {
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useOnlineStatus } from "@/ui/hooks/use-online-status";
-import { type Panel } from "@/ui/panel";
+import { type OpenPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/workspaces/sync-status.module.css";
 
@@ -127,7 +127,11 @@ function useSyncAction(unsaved: number, status: string) {
   return { busy, message, syncOrRetry };
 }
 
-function useSyncStatusModel(panel: (panel: Panel) => void) {
+function useSyncStatusModel(
+  panel: OpenPanel,
+  triggerRef: RefObject<HTMLButtonElement | null>,
+  compact: boolean,
+) {
   const state = useVault(
     (candidateState) => ({
       canSync: candidateState.session?.approved && !candidateState.pendingKeys,
@@ -153,7 +157,8 @@ function useSyncStatusModel(panel: (panel: Panel) => void) {
       : state.syncStatus;
   const recovery = useRecoveryAnnouncement(recoveringStatus, Boolean(state.canSync));
   const action = useSyncAction(state.unsaved, state.syncStatus);
-  const openConflicts = () => panel("conflicts");
+  const openConflicts = (event: MouseEvent<HTMLButtonElement>) =>
+    panel("conflicts", { origin: (compact ? triggerRef.current : null) ?? event.currentTarget });
   const syncing = indicator.label === "同期しています…";
   return {
     ...indicator,
@@ -172,14 +177,17 @@ function useSyncStatusModel(panel: (panel: Panel) => void) {
 function SyncStatusTrigger({
   status,
   compact,
+  triggerRef,
 }: {
   status: ReturnType<typeof useSyncStatusModel>;
   compact: boolean;
+  triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const icon = compact && status.conflicts ? "alert" : status.icon;
   const showLabel = !compact && (icon === "alert" || (icon === "sync" && !status.spinning));
   return (
     <PopoverDisclosure
+      ref={triggerRef}
       className={styles.syncStatusTrigger}
       data-testid="sync-status-button"
       aria-label={compact ? `同期ステータス（${status.label}）` : status.label}
@@ -193,19 +201,10 @@ function SyncStatusTrigger({
   );
 }
 
-export function SyncStatus({
-  panel,
-  compact,
-}: {
-  panel: (panel: Panel) => void;
-  compact: boolean;
-}) {
-  const status = useSyncStatusModel(panel);
-  const conflicts = status.conflicts > 0 && (
-    <button type="button" className={styles.conflictChip} onClick={status.openConflicts}>
-      {status.conflicts}件の競合
-    </button>
-  );
+export function SyncStatus({ panel, compact }: { panel: OpenPanel; compact: boolean }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const status = useSyncStatusModel(panel, triggerRef, compact);
+  const conflictsLabel = `${status.conflicts}件の競合`;
   return (
     <div className={styles.syncStatusGroup}>
       <output className={styles.announcement} data-testid="sync-announcement">
@@ -218,7 +217,7 @@ export function SyncStatus({
         {status.completion}
       </output>
       <PopoverProvider placement="bottom-end">
-        <SyncStatusTrigger status={status} compact={compact} />
+        <SyncStatusTrigger status={status} compact={compact} triggerRef={triggerRef} />
         <Popover
           aria-label="同期ステータス"
           portal={false}
@@ -229,7 +228,11 @@ export function SyncStatus({
         >
           <div className={styles.syncStatusDetails}>
             <span>{status.label}</span>
-            {compact && conflicts}
+            {compact && status.conflicts > 0 && (
+              <PopoverDismiss className={styles.conflictChip} onClick={status.openConflicts}>
+                {conflictsLabel}
+              </PopoverDismiss>
+            )}
             {status.canRetry && (
               <PopoverDismiss
                 className={styles.syncStatusAction}
@@ -245,7 +248,11 @@ export function SyncStatus({
           </div>
         </Popover>
       </PopoverProvider>
-      {!compact && conflicts}
+      {!compact && status.conflicts > 0 && (
+        <button type="button" className={styles.conflictChip} onClick={status.openConflicts}>
+          {conflictsLabel}
+        </button>
+      )}
     </div>
   );
 }

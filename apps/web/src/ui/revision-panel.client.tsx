@@ -10,7 +10,7 @@ import {
 } from "@/application/vault.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { PagePreview } from "@/ui/page-preview.client";
-import { revisionScope } from "@/ui/panel";
+import { describeConflictDifferences, displayPageTitle, revisionScope } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import panelStyles from "@/ui/panels.module.css";
@@ -227,16 +227,18 @@ function HistoryRow({
   model: ReturnType<typeof useHistoryDialogModel>;
 }) {
   const { revision, select } = row;
+  const title = displayPageTitle(revision.item.title);
+  const dateLabel = new Date(revision.date).toLocaleString("ja-JP");
   return (
     <div className={panelStyles.historyRow}>
       <div>
-        <strong>{revision.item.title}</strong>
-        <small>{new Date(revision.date).toLocaleString("ja-JP")}</small>
+        <strong>{title}</strong>
+        <small>{dateLabel}</small>
       </div>
       <Button
         label="内容を確認"
         size="sm"
-        aria-label={`${revision.item.title} ${new Date(revision.date).toLocaleString("ja-JP")} の内容を確認`}
+        aria-label={`${title} ${dateLabel} の内容を確認`}
         aria-pressed={model.selected?.id === revision.id}
         disabled={model.busy || model.loadingMore}
         onClick={select}
@@ -319,6 +321,52 @@ function useConflictChoices({ close, action }: RevisionContentProps) {
   };
   return { status: state.status, rows, busy, reload };
 }
+function ConflictCard({
+  row,
+  readOnly,
+  busy,
+}: {
+  row: ReturnType<typeof useConflictChoices>["rows"][number];
+  readOnly: boolean;
+  busy: boolean;
+}) {
+  const { conflict: c, choices } = row;
+  const title = displayPageTitle(c.localItem.title.trim() ? c.localItem.title : c.remoteItem.title);
+  const diffs = describeConflictDifferences({
+    localItem: c.localItem,
+    remoteItem: c.remoteItem,
+    localDeleted: c.local.deleted,
+    remoteDeleted: c.remote.deleted,
+  });
+  return (
+    <article className={panelStyles.conflictCard} aria-label={title}>
+      <h3>{title}</h3>
+      <p className={panelStyles.conflictSummary}>
+        {diffs.length ? `違いがある項目：${diffs.join("・")}` : "表示上の違いはありません"}
+      </p>
+      <div className={panelStyles.conflictPreview}>
+        <section className={panelStyles.conflictPane} aria-label="この端末">
+          <strong>この端末</strong>
+          <PagePreview key={c.local.revisionId} item={c.localItem} />
+          {c.local.deleted && <p>削除されたページ</p>}
+        </section>
+        <section className={panelStyles.conflictPane} aria-label="別の端末">
+          <strong>別の端末</strong>
+          <PagePreview key={c.remote.revisionId} item={c.remoteItem} />
+          {c.remote.deleted && <p>削除されたページ</p>}
+        </section>
+      </div>
+      {!readOnly && (
+        <div className={styles.actions}>
+          {choices.map(({ choice, label, select }) => (
+            <Button key={choice} label={label} size="sm" disabled={busy} onClick={select} />
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}
+
 function ConflictsContent({ close, action }: RevisionContentProps) {
   const { status, rows, busy, reload } = useConflictChoices({ close, action });
   const readOnly = useVault(isWorkspaceReadOnly);
@@ -336,29 +384,8 @@ function ConflictsContent({ close, action }: RevisionContentProps) {
       )}
       {busy && <output>競合を解決しています…</output>}
       {status === "ready" && !rows.length && <p>未解決の競合はありません。</p>}
-      {rows.map(({ conflict: c, choices }) => (
-        <div className={panelStyles.conflictCard} key={c.id}>
-          <h3>{c.localItem.title}</h3>
-          <div className={panelStyles.conflictPreview}>
-            <div className={panelStyles.conflictPane}>
-              <strong>この端末</strong>
-              <PagePreview key={c.local.revisionId} item={c.localItem} />
-              {c.local.deleted && <p>削除されたページ</p>}
-            </div>
-            <div className={panelStyles.conflictPane}>
-              <strong>別の端末</strong>
-              <PagePreview key={c.remote.revisionId} item={c.remoteItem} />
-              {c.remote.deleted && <p>削除されたページ</p>}
-            </div>
-          </div>
-          {!readOnly && (
-            <div className={styles.actions}>
-              {choices.map(({ choice, label, select }) => (
-                <Button key={choice} label={label} size="sm" disabled={busy} onClick={select} />
-              ))}
-            </div>
-          )}
-        </div>
+      {rows.map((row) => (
+        <ConflictCard key={row.conflict.id} row={row} readOnly={readOnly} busy={busy} />
       ))}
     </>
   );

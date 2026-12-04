@@ -100,6 +100,7 @@ function RevisionPanelContent({
       title={panel === "history" ? "変更履歴" : "編集内容を確認"}
       close={close}
       dismissible={!action.busy}
+      size={panel === "conflicts" ? "lg" : "md"}
       finalFocus={finalFocus}
     >
       {state.status === "ready" && <state.Panel panel={panel} close={close} action={action} />}

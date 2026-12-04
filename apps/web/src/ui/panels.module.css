@@ -33,6 +33,12 @@
   margin-top: var(--space-4);
 }
 
+.conflictSummary {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  margin: 0 0 var(--space-3);
+}
+
 .conflictPreview {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -142,7 +148,9 @@
     flex-wrap: wrap;
     gap: var(--space-3);
   }
+}
 
+@media (max-width: 720px) {
   .conflictPreview {
     grid-template-columns: minmax(0, 1fr);
   }
