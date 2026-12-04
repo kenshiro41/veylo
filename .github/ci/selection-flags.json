@@ -1,0 +1,15 @@
+{
+  "base": ["static", "runtime", "deploy", "performance", "dependencies", "workflows", "browser"],
+  "suites": [
+    "e2e",
+    "a11y",
+    "visual",
+    "storybook",
+    "pwa",
+    "preview",
+    "coverage",
+    "mutation",
+    "perf",
+    "code_analysis"
+  ]
+}

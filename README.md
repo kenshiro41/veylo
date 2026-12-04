@@ -149,7 +149,7 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 設定変更と同じ push に対する Cloudflare ビルド起動可否は、同期前の旧設定で判断される場合があります。手動ビルド、空の push、20 コミット以上または 3,000 ファイル以上を含む push など、[Cloudflare の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/) による例外ではビルドが起動します。
 
-設定後は監視対象を変更する `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。Browser Mode テストは GitHub PR workflow、E2E・PWA・カバレッジ等は [docs/VERIFICATION.md](docs/VERIFICATION.md) に従い別途実行します。
+設定後は監視対象を変更する `main` への push / マージで型チェック → lint → デプロイテスト → 実 workerd テスト → 本番ビルド → D1 移行 → 公開が自動実行されます（検証・ビルド失敗時は移行と公開を行わない）。PR の必須検証は GitHub Actions の `native-required` で強制し、main の最新状態への追従を要求します。`release-candidate` ラベル付き PR は全検証の成功を要求します。通常の main 更新による自動公開はラベルを必須としません。詳細は [docs/VERIFICATION.md](docs/VERIFICATION.md) を参照してください。
 
 ### 同期基盤・マイグレーション上の運用事項
 

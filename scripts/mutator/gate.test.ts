@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { evaluateTargetReport, resolveCriticalTargets, type ResolvedTarget } from "./gate";
+import { evaluateTargetReport, resolveCriticalTargets, selectMutationShard, type ResolvedTarget } from "./gate";
 
 const gateScript = resolve(import.meta.dir, "gate.ts");
 const repoRoot = resolve(import.meta.dir, "../..");
@@ -211,3 +211,21 @@ describe("evaluateTargetReport", () => {
     expect(mismatchedAccepted.failures[0]).toContain("expected Ignored (accepted) or Killed");
   });
 });
+
+test.each([1, 2, 4])("mutation shard partition %i covers all targets exactly once", (total) => {
+  const targets = Array.from({ length: 104 }, (_, index) => index);
+  const parts = Array.from({ length: total }, (_, index) =>
+    selectMutationShard(targets, `${index + 1}/${total}`),
+  );
+  expect(parts.flat().toSorted((a, b) => a - b)).toEqual(targets);
+  expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(
+    Math.ceil(targets.length / total),
+  );
+});
+
+test.each(["0/2", "3/2", "1/3", "1/0", "1/5", "", "1/4 "])(
+  "rejects invalid mutation shard %s",
+  (shard) => {
+    expect(() => selectMutationShard([1, 2, 3, 4], shard)).toThrow();
+  },
+);
