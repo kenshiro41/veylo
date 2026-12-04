@@ -1,7 +1,13 @@
 import { type D1Database } from "@cloudflare/workers-types";
 import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
+import {
+  type Workspace,
+  type WorkspaceAccess,
+  type WorkspaceRole,
+  type Envelope,
+  requireValue,
+} from "@veylo/shared";
 import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
 import {
   users,
@@ -135,17 +141,27 @@ export class D1VaultRepository {
       .where(and(eq(workspaceMembers.userId, userId), eq(vaults.deleted, false)));
     return [{ id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null }, ...shared];
   }
+  private currentWorkspaceWrappingKey(userId: string, { vaultId, keyVersion }: WorkspaceAccess) {
+    return sql`exists (select 1 from vaults where id = ${vaultId} and user_id = ${userId}
+      and kind = 'notes' and deleted = 0 and key_version = ${keyVersion})`;
+  }
   async createWorkspace(userId: string, workspace: Workspace) {
+    const access = requireValue(workspace.access);
     // changes() chains each insert to the previous insert in this atomic D1 batch.
     const result = await this.db.batch([
-      this.db.insert(vaults).select(sql`select ${workspace.id}, ${userId}, 'workspace', 1, 1,
-        ${Date.now()}, 0 where ${this.authorized(userId)}`),
+      this.db
+        .insert(vaults)
+        .select(sql`select ${workspace.id}, ${userId}, 'workspace', 1, 1,
+        ${Date.now()}, 0 where ${this.authorized(userId)}
+        and ${this.currentWorkspaceWrappingKey(userId, access)}`)
+        .onConflictDoNothing(),
       this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
         ${JSON.stringify(workspace.metadata)} where changes() = 1`),
       this.db.insert(workspaceMembers).select(sql`select ${crypto.randomUUID()}, ${workspace.id},
         ${userId}, ${JSON.stringify(workspace.access)}, 'editor' where changes() = 1`),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
+    return result[0].meta.changes === 1;
   }
   private ownedWorkspace(userId: string, id: string) {
     return exists(
@@ -212,7 +228,8 @@ export class D1VaultRepository {
   }
   async stopSharing(userId: string, workspace: Workspace, baseVersion: number) {
     const memberId = crypto.randomUUID();
-    const access = JSON.stringify(workspace.access);
+    const wrappingKey = requireValue(workspace.access);
+    const access = JSON.stringify(wrappingKey);
     const ownsCurrent = sql`exists (select 1 from vaults where id = ${workspace.id}
       and user_id = ${userId} and kind = 'workspace' and deleted = 0
       and key_version = ${baseVersion} and exists (select 1 from workspace_members
@@ -228,12 +245,13 @@ export class D1VaultRepository {
     const result = await this.db.batch([
       this.db
         .update(workspaceMembers)
-        .set({ id: memberId, access: requireValue(workspace.access) })
+        .set({ id: memberId, access: wrappingKey })
         .where(
           and(
             eq(workspaceMembers.workspaceId, workspace.id),
             eq(workspaceMembers.userId, userId),
             ownsCurrent,
+            this.currentWorkspaceWrappingKey(userId, wrappingKey),
             this.authorized(userId),
           ),
         ),
@@ -310,15 +328,19 @@ export class D1VaultRepository {
     userId: string,
     id: string,
     hash: string,
-    access: NonNullable<Workspace["access"]>,
+    { access, keyVersion }: { access: WorkspaceAccess; keyVersion?: number },
   ) {
     const memberId = crypto.randomUUID(); // The insert and token consumption are one D1 transaction, including concurrent joins.
+    // Legacy requests omit the preview generation; rotation deletes outstanding invitations atomically.
     const result = await this.db.batch([
       this.db
         .insert(workspaceMembers)
         .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role from workspace_invitations
         where id = ${id} and token_hash = ${hash} and expires_at > ${Date.now()}
         and ${this.authorized(userId)}
+        and ${this.currentWorkspaceWrappingKey(userId, access)}
+        and exists (select 1 from vaults where id = workspace_invitations.workspace_id
+          and kind = 'workspace' and deleted = 0 and key_version = coalesce(${keyVersion ?? null}, key_version))
         `)
         .onConflictDoNothing(),
       this.db.delete(workspaceInvitations).where(sql`id = ${id} and exists (

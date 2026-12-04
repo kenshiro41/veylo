@@ -13,7 +13,7 @@ import {
   workspaceUpdateSchema,
 } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, recent } from "../context";
-import { requireWorkspaceOwner, validAccess } from "./workspace-access";
+import { requireWorkspaceOwner, requireCurrentAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
 import {
   createWorkspaceInvitation,
@@ -46,8 +46,10 @@ workspacesRoutes.post("/api/workspaces", async (c) => {
   const workspace = v.parse(workspaceCreateSchema, await c.req.json());
   const userId = currentSession(c).userId;
   if (workspace.ownerId !== userId) throw new HTTPException(400);
-  await validAccess(accounts(c), userId, workspace.access);
-  await accounts(c).createWorkspace(userId, workspace);
+  const db = accounts(c);
+  await requireCurrentAccess(db, userId, workspace.access);
+  if (!(await db.createWorkspace(userId, workspace)))
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
   return c.json({ ...workspace, keyVersion: 1, role: "editor" }, 201);
 });
 workspacesRoutes.put("/api/workspaces/:id", async (c) => {

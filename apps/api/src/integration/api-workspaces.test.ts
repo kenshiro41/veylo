@@ -85,6 +85,26 @@ it("uses the current approved passkey session for creation without requiring ano
   });
   expect(accounts.createWorkspace).toHaveBeenCalledExactlyOnceWith(userId, workspace);
 });
+it("reports a key conflict if a workspace wrapping generation is stale at validation or commit", async () => {
+  const [notes] = bundle.vaults;
+  const workspace = {
+    id: crypto.randomUUID(),
+    ownerId: userId,
+    metadata: notes.master,
+    access: { vaultId: notes.id, keyVersion: notes.keyVersion, wrappedKey: notes.master },
+  };
+  accounts.createWorkspace.mockResolvedValueOnce(false);
+  const conflict = { status: 409, body: { error: "KEY_CONFLICT" } };
+  expect(await result(await call("/workspaces", workspace))).toEqual(conflict);
+  accounts.account.mockResolvedValueOnce({
+    bundle: {
+      ...bundle,
+      vaults: [{ ...notes, keyVersion: notes.keyVersion + 1, previous: [notes] }],
+    },
+  });
+  expect(await result(await call("/workspaces", workspace))).toEqual(conflict);
+  expect(accounts.createWorkspace).toHaveBeenCalledExactlyOnceWith(userId, workspace);
+});
 it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
   const workspace = {
     id: crypto.randomUUID(),

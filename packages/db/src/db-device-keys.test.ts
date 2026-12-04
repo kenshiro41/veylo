@@ -573,6 +573,8 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
   });
 
   const rotatedV2 = buildRotatedBundle(syncedBundle, 2, 2);
+  expect(await db1.updateKeys(userId, buildRotatedBundle(syncedBundle, 2, 1), 1)).toBeUndefined();
+  expect((await db1.vault(userId, personalVaultId))?.keyVersion).toBe(1);
   expect(
     await db1.updateKeys(userId, rotatedV2, 1, {
       nextAccessKeyVersion: 2,

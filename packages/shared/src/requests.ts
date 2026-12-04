@@ -212,6 +212,7 @@ export type WorkspaceInvitationCreateBody = v.InferOutput<typeof workspaceInvita
 export const workspaceJoinSchema = checkedObject({
   ...invitationTokenSchema.pipe[1].entries,
   access: workspaceAccessSchema,
+  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(101))),
 });
 export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
 

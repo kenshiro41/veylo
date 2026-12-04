@@ -179,12 +179,9 @@ async function assertSessionWriteRejections({
     () => scoped.stopSharing(user.bundle.id, { ...workspace, metadata: vault.recovery }, 1),
     () => scoped.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, user.bundle.id),
     () =>
-      scoped.joinWorkspace(
-        user.bundle.id,
-        invitation.id,
-        invitation.tokenHash,
-        requireValue(workspace.access),
-      ),
+      scoped.joinWorkspace(user.bundle.id, invitation.id, invitation.tokenHash, {
+        access: requireValue(workspace.access),
+      }),
     () => scoped.reauthenticate(user.sessionHash),
     () => scopedItems.push(user.bundle.id, mutation(vault.id)),
     () => scopedItems.push(user.bundle.id, change),

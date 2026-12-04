@@ -43,3 +43,22 @@ export function grantUpdateConditions(
     );
   return conditions;
 }
+
+export function vaultUpdateCondition(
+  userId: string,
+  bundle: KeyBundle,
+  options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
+) {
+  const nextAccessKeyVersion = options?.grants ? options.nextAccessKeyVersion : null;
+  return sql`not exists (
+    select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
+    where not exists (select 1 from vaults
+      where id = json_extract(entry.value, '$.id')
+        and user_id = ${userId}
+        and kind <> 'workspace'
+        and (key_version >= json_extract(entry.value, '$.keyVersion')
+          or json_type(${users.bundle}, '$.passkeyAccess') is not 'object'
+          or (${nextAccessKeyVersion ?? null} = ${users.accessKeyVersion} + 1
+            and ${bundle.passkeyAccess?.keyVersion ?? 1} = ${users.accessKeyVersion} + 1)))
+  )`;
+}

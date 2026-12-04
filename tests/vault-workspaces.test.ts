@@ -2,6 +2,8 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   add,
+  createWorkspace,
+  disconnect,
   renameWorkspace,
   switchWorkspace,
   joinWorkspace,
@@ -24,10 +26,47 @@ import {
   encode,
 } from "../packages/crypto/src/index";
 import { workspaceSchema } from "../packages/shared/src/index";
+import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
+it.each(["committed", "uncommitted", "disconnected"] as const)(
+  "only opens a workspace confirmed after a lost creation response: %s",
+  async (outcome) => {
+    const personal = useVault.getState().workspaceId;
+    let attempted: v.InferOutput<typeof workspaceSchema> | undefined;
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/workspaces" && init?.method === "POST") {
+        attempted = v.parse(workspaceSchema, jsonBody(init));
+        if (outcome === "disconnected") await disconnect();
+        if (outcome === "committed") throw new DOMException("response timed out", "TimeoutError");
+        throw new TypeError("response lost");
+      }
+      if (path === "/api/workspaces")
+        return Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []);
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ session: testSession() });
+    if (outcome === "committed") {
+      await createWorkspace("Confirmed team");
+      expect(useVault.getState().workspaceId).toBe(requireValue(attempted).id);
+    } else {
+      await expect(createWorkspace("Unconfirmed team")).rejects.toThrow(
+        outcome === "disconnected" ? "クラウドセッションが切り替わりました" : "response lost",
+      );
+      expect(useVault.getState().workspaceId).toBe(personal);
+      expect(useVault.getState().workspaces.map((w) => w.id)).toEqual([personal]);
+    }
+    expect(
+      fetch.mock.calls.filter(
+        ([path, init]) => path === "/api/workspaces" && init?.method === "POST",
+      ),
+    ).toHaveLength(1);
+  },
+);
 it("downloads the confirmed version after a downgrade while preserving the unsent edit", async () => {
   const workspace = await newWorkspace(initial.bundle, initial.keys, "Team");
   await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
