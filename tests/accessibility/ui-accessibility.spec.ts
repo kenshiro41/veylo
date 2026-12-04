@@ -137,9 +137,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(menu).toHaveAttribute("aria-expanded", "false");
     });
 
-    test("設定からNotionインポートへ遷移し、画面幅に応じた操作へ復帰する", async ({
-      page,
-    }) => {
+    test("設定からNotionインポートへ遷移し、画面幅に応じた操作へ復帰する", async ({ page }) => {
       await page.setViewportSize({ width: 1024, height: 844 });
       await createVault(page);
       const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });

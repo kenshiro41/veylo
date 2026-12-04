@@ -175,12 +175,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
             toggleFavorites={toggleFavorites}
             allNotesRef={allNotesRef}
           />
-          <SidebarTags
-            tag={tag}
-            setTag={setTag}
-            clearTag={clearTag}
-            triggerRef={tagTriggerRef}
-          />
+          <SidebarTags tag={tag} setTag={setTag} clearTag={clearTag} triggerRef={tagTriggerRef} />
         </div>
         <ActiveTagBar tag={tag} clearTag={clearActiveTag} />
         <PageTree
