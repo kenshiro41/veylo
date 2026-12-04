@@ -304,3 +304,54 @@ it("ignores stale close events and recovers synchronously if ping send throws", 
   socket.dispatchEvent(new CloseEvent("close", { code: 1006, reason: "" }));
   expect(requireValue(connection).check()).toBe(true);
 });
+
+it("ignores stale session verification results after resume() establishes a newer connection", async () => {
+  const stale401 = Promise.withResolvers<Response>();
+  const staleUnapproved = Promise.withResolvers<Response>();
+  const fetchMock = vi
+    .fn<() => Promise<Response>>()
+    .mockReturnValueOnce(stale401.promise)
+    .mockReturnValueOnce(staleUnapproved.promise);
+  vi.stubGlobal("fetch", fetchMock);
+
+  const first = await start();
+  first.close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  expect(requireValue(connection).resume()).toBe(true);
+  const second = requireValue(Socket.instances.at(1));
+  second.open();
+  second.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+
+  stale401.resolve(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(failed).not.toHaveBeenCalled();
+  expect(second.readyState).toBe(1);
+  expect(connection?.ready).toBe(true);
+
+  second.close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  const third = requireValue(Socket.instances.at(2));
+  third.close(1006, "");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  expect(requireValue(connection).resume()).toBe(true);
+  const fourth = requireValue(Socket.instances.at(3));
+  fourth.open();
+  fourth.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+  staleUnapproved.resolve(
+    Response.json({
+      userId: crypto.randomUUID(),
+      deviceId: crypto.randomUUID(),
+      approved: false,
+    }),
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(failed).not.toHaveBeenCalled();
+  expect(fourth.readyState).toBe(1);
+  expect(connection?.ready).toBe(true);
+});
