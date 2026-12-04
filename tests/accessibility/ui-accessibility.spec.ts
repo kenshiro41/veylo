@@ -114,51 +114,51 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(menu).toHaveAttribute("aria-expanded", "false");
     });
 
-    for (const action of [
-      { name: "ワークスペースの設定", title: "設定とセキュリティ" },
-      { name: "Notionからインポート", title: "Notionからインポート" },
-    ]) {
-      test(`${action.name} はPCの起点を優先し、非表示時はメニューに復帰する`, async ({ page }) => {
-        await page.setViewportSize({ width: 1024, height: 844 });
-        await createVault(page);
-        const trigger = page.getByRole("button", { name: action.name, exact: true });
-        const dialog = page.getByRole("dialog", { name: action.title, exact: true });
-        await trigger.press("Enter");
-        await expect(dialog).toBeVisible();
-        await page.keyboard.press("Escape");
-        await expect(dialog).toBeHidden();
-        await expect(trigger).toBeFocused();
+    test("ワークスペース設定はPCの起点を優先し、非表示時・モバイル時はメニューに復帰する", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1024, height: 844 });
+      await createVault(page);
+      const trigger = page.getByRole("button", { name: /^ワークスペースを切り替え / });
+      const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
+      await trigger.click();
+      await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
 
-        await trigger.press("Enter");
-        await expect(dialog).toBeVisible();
-        await page.setViewportSize({ width: 390, height: 844 });
-        await expect(dialog).toBeVisible();
-        await page.keyboard.press("Escape");
-        await expect(dialog).toBeHidden();
-        const menu = page.getByRole("button", { name: "メニュー", exact: true });
-        await expect(menu).toBeFocused();
-        await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await trigger.click();
+      await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+      await expect(dialog).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      const menu = page.getByRole("button", { name: "メニュー", exact: true });
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
 
-        await menu.click();
-        const drawer = page.getByRole("dialog", { name: "サイドバー" });
-        await expect(drawer).toBeVisible();
-        await drawer.getByRole("button", { name: action.name, exact: true }).click();
-        await expect(dialog).toBeVisible();
-        await expect(dialog).toHaveAttribute("aria-modal", "true");
-        await expect(page.getByTestId("sidebar")).toBeHidden();
-        const focused = page.locator(":focus");
-        await expect(dialog.or(dialog.locator(":focus")).and(focused)).toHaveCount(1);
-        await page.keyboard.press("Escape");
-        await expect(dialog).toBeHidden();
-        await expect(menu).toBeFocused();
-        await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await menu.click();
+      const drawer = page.getByRole("dialog", { name: "サイドバー" });
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+      await drawer.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute("aria-modal", "true");
+      await expect(page.getByTestId("sidebar")).toBeHidden();
+      const focused = page.locator(":focus");
+      await expect(dialog.or(dialog.locator(":focus")).and(focused)).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(menu).toBeFocused();
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
 
-        await menu.click();
-        await expect(drawer).toBeVisible();
-        await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
-        await expect(menu).toBeFocused();
-      });
-    }
+      await menu.click();
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+      await expect(menu).toBeFocused();
+    });
 
     for (const viewport of [
       { width: 1280, height: 900 },
@@ -252,7 +252,8 @@ test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元�
   const restore = dialog.getByRole("button", { name: "バックアップから復元", exact: true });
   const recovery = dialog.getByLabel("復旧キーで確認", { exact: true });
   const backup = dialog.getByRole("button", { name: "バックアップを書き出す", exact: true });
-  const tabOrder = [close, general, importButton, restore, recovery, backup, last];
+  const sidebarWidth = dialog.getByRole("slider", { name: "サイドバーの幅" });
+  const tabOrder = [close, general, importButton, restore, recovery, backup, sidebarWidth, last];
   const focused = page.locator(":focus");
   const inside = dialog.or(dialog.locator(":focus")).and(focused);
   const initial = dialog

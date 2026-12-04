@@ -59,6 +59,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     const emojiDelta = afterEmojiPicker.filter((asset) => !afterHistory.includes(asset));
     expect(emojiDelta.some((asset) => asset.includes("emoji-data-"))).toBe(true);
 
+    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
     await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
     await expect(page.getByLabel("Notionエクスポートファイル")).toBeVisible();
     const afterNotionImport = await waitForSettledAssets(page, tracker);

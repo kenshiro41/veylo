@@ -35,6 +35,7 @@ test("階層を開閉し、親子関係を保ってページ順を変更・保�
   expect(childPadding).toBeGreaterThan(parentPadding);
   await page.getByRole("button", { name: "親ページAの子ページを折りたたむ", exact: true }).click();
   await expect(row("子ページA")).toHaveCount(0);
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   await page.getByLabel("ページを検索", { exact: true }).fill("子ページA");
   await expect(row("子ページA")).toBeVisible();
   await page.getByLabel("ページを検索", { exact: true }).fill("");
@@ -59,6 +60,7 @@ test("Notion ZIPをオフラインで取り込み、階層・内部リンク・�
   context,
 }) => {
   await createVault(page);
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
   const input = page.getByLabel("Notionエクスポートファイル");
   await expect(input).toBeVisible();
