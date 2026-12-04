@@ -7,7 +7,7 @@ import {
   ComboboxSelect,
   useComboboxStore,
 } from "@ariakit/react";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useState } from "react";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/primitives/select.module.css";
 
@@ -23,6 +23,11 @@ type SingleProps = SearchProps & {
   options: Option[];
   value: string;
   onChange: (value: string) => void;
+  triggerVariant?: "default" | "ghost";
+  triggerLeading?: ReactNode;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+  title?: string;
+  footer?: ReactNode;
 };
 type TagProps = SearchProps & {
   options: string[];
@@ -55,9 +60,11 @@ function SelectResults({
   searchLabel,
   placeholder,
   empty,
+  footer,
   children,
 }: Pick<SearchProps, "label" | "searchLabel" | "placeholder"> & {
   empty: string;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const { composing, startComposition, endComposition } = useSearchComposition();
@@ -86,6 +93,7 @@ function SelectResults({
       <output className={styles.empty} aria-label="検索結果">
         {composing ? "" : empty}
       </output>
+      {footer}
     </ComboboxPopover>
   );
 }
@@ -107,7 +115,17 @@ function useTagSelectModel({ options, value, onChange, onCreate }: TagProps) {
   return { combobox, query, visible, create, handleCreate };
 }
 
-export function SearchSelect({ options, value, onChange, ...props }: SingleProps) {
+export function SearchSelect({
+  options,
+  value,
+  onChange,
+  triggerVariant = "default",
+  triggerLeading,
+  triggerRef,
+  title,
+  footer,
+  ...props
+}: SingleProps) {
   const [query, setQuery] = useState("");
   const combobox = useComboboxStore({
     resetValueOnHide: true,
@@ -117,15 +135,22 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
   });
   const visible = options.filter((option) => matches(option.label, query));
   const selectedLabel = options.find((option) => option.value === value)?.label ?? "";
+  const triggerClass =
+    triggerVariant === "ghost"
+      ? `${styles.selectTrigger} ${styles.selectTriggerGhost}`
+      : styles.selectTrigger;
   return (
     <ComboboxProvider store={combobox}>
       <div className={props.className}>
         <ComboboxSelect
+          ref={triggerRef}
           render={<SelectTrigger />}
-          className={styles.selectTrigger}
+          className={triggerClass}
           aria-label={`${props.label} ${selectedLabel}`}
+          title={title}
           disabled={props.disabled}
         >
+          {triggerLeading}
           <span className={styles.selectText}>{selectedLabel}</span>
           <Icon name="chevron" size={14} />
         </ComboboxSelect>
@@ -134,6 +159,7 @@ export function SearchSelect({ options, value, onChange, ...props }: SingleProps
           searchLabel={props.searchLabel}
           placeholder={props.placeholder}
           empty={visible.length ? "" : "結果が見つかりません"}
+          footer={footer}
         >
           {visible.map((option) => (
             <ComboboxItem key={option.value} value={option.value} className={styles.option}>

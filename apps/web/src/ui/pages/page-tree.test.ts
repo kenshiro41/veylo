@@ -479,13 +479,13 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
     searchToggle,
     allNotes,
     favorites,
+    tagsToggle,
     settings,
     lock,
     themeToggle,
   ]) {
     expect(locator.element().getBoundingClientRect().height).toBe(32);
   }
-  expect(tagsToggle.element().getBoundingClientRect().height).toBe(28);
 
   const pageLinks = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
   expect(pageLinks.length).toBe(6);
@@ -554,12 +554,22 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
     true,
   );
 
-  // Search toggle -> type -> clear -> Escape closes search and restores focus
+  // Search toggle -> type -> composing Escape keeps query -> Escape clears -> Escape closes search and restores focus
   const searchToggle = page.getByRole("button", { name: "検索", exact: true });
   await searchToggle.click();
   const searchInput = page.getByLabelText("ページを検索");
   await expect.element(searchInput).toHaveFocus();
   await searchInput.fill("Single");
+  searchInput.element().dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await expect.element(searchInput).toHaveValue("Single");
+  await expect.element(searchInput).toHaveFocus();
   await page.getByRole("button", { name: "検索をクリア", exact: true }).click();
   await expect.element(searchInput).toHaveValue("");
   await searchInput.fill("Single");
@@ -569,12 +579,18 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
   await expect.element(searchToggle).toHaveFocus();
   expect(page.getByLabelText("ページを検索").query()).toBeNull();
 
-  // Workspace switcher opens settings action and shows scope
+  // Workspace switcher keyboard navigation reaches settings action and passes trigger as origin
   const switcher = page.getByRole("button", { name: /^ワークスペースを切り替え / });
-  await switcher.click();
+  switcher.element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(page.getByText("個人 · 自分専用", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await expect.element(page.getByRole("combobox", { name: "ワークスペースを検索" })).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  const wsSettingsButton = page.getByRole("button", { name: "ワークスペースの設定", exact: true });
+  await expect.element(wsSettingsButton).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   expect(panel).toHaveBeenCalledWith("workspaces", switcher.element());
+  expect(page.getByRole("combobox", { name: "ワークスペースを検索" }).query()).toBeNull();
 
   // Pending approval button appears only when session.approved === false
   flushSync(() =>
@@ -593,4 +609,88 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
   await expect
     .element(page.getByRole("button", { name: "新しいページ", exact: true }))
     .toBeVisible();
+});
+
+it("keeps tag selection, switching, and clearing reachable at initial scroll position with 1000+ virtualized pages", async () => {
+  const items = Array.from({ length: 1050 }, (_, index) => ({
+    ...createItem(),
+    title: `Scale Page ${String(index).padStart(4, "0")}`,
+    order: index,
+    tags: index === 0 ? ["alpha"] : index === 1 ? ["beta"] : [],
+  }));
+  const workspaceId = crypto.randomUUID();
+  useVault.setState({
+    phase: "open",
+    accountId: "local-test-acc",
+    workspaceId,
+    workspaces: [
+      { id: workspaceId, ownerId: "local-test-acc", metadata: null, name: "Scale Vault" },
+    ],
+    items,
+    selected: items[0].id,
+  });
+
+  flushSync(() =>
+    root.render(
+      createElement(
+        "div",
+        {
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            width: "272px",
+            height: "640px",
+          },
+        },
+        createElement(Sidebar, {
+          ...sidebarSlot,
+          choose: vi.fn(),
+          panel: vi.fn(),
+          dark: false,
+          toggleDark: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await flushFrames();
+
+  const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
+  if (!scrollEl) throw new Error("sidebar-scroll missing");
+  expect(scrollEl.scrollTop).toBe(0);
+  expect(scrollEl.scrollHeight).toBeGreaterThan(30000);
+  expect(container.querySelectorAll('[data-testid="page-link"]').length).toBeLessThan(
+    VIRTUALIZE_THRESHOLD,
+  );
+
+  const tagsToggle = page.getByRole("button", { name: "タグ", exact: true });
+  const scrollRect = scrollEl.getBoundingClientRect();
+  const toggleRect = tagsToggle.element().getBoundingClientRect();
+  expect(toggleRect.top).toBeGreaterThanOrEqual(scrollRect.top - 1);
+  expect(toggleRect.bottom).toBeLessThanOrEqual(scrollRect.bottom + 1);
+
+  await tagsToggle.click();
+  const tagsEl = container.querySelector<HTMLElement>('[data-testid="sidebar-tags"]');
+  if (!tagsEl) throw new Error("sidebar-tags missing");
+  expect(getComputedStyle(tagsEl).overflowY).toBe("visible");
+
+  await page.getByRole("button", { name: /alpha/ }).click();
+  const activeTag = page.getByTestId("active-tag-filter");
+  await expect.element(activeTag).toMatchTextContent(/#alpha/);
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect.element(nav).toMatchTextContent(/Scale Page 0000/);
+  await expect.element(nav).not.toMatchTextContent(/Scale Page 0001/);
+
+  await page.getByRole("button", { name: /beta/ }).click();
+  await expect.element(activeTag).toMatchTextContent(/#beta/);
+  await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
+  await expect.element(nav).not.toMatchTextContent(/Scale Page 0000/);
+
+  await tagsToggle.click();
+  await expect.element(activeTag).toMatchTextContent(/#beta/);
+  await activeTag.getByRole("button", { name: "解除", exact: true }).click();
+  await expect.element(activeTag).not.toBeInTheDocument();
+  await flushFrames();
+  expect(scrollEl.scrollHeight).toBeGreaterThan(30000);
+  await expect.element(nav).toMatchTextContent(/Scale Page 0000/);
+  await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
 });

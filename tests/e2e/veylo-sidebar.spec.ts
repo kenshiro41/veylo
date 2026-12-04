@@ -237,3 +237,72 @@ test("サイドバー幅の代替操作をクリックで調整し、再読み�
   await expect(slider).toBeVisible();
   await expect.poll(width).toBe(648);
 });
+
+test("キーボードでワークスペース設定へ到達し、検索 Escape とフォーカス復帰を維持する", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await createVault(page);
+
+  const switcher = page.getByRole("button", { name: /^ワークスペースを切り替え / });
+  await switcher.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("combobox", { name: "ワークスペースを検索" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "ワークスペースの設定", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  const workspaceDialog = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect(workspaceDialog).toBeVisible();
+  await expect(
+    workspaceDialog.getByRole("tab", { name: "ワークスペース", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(workspaceDialog).toHaveCount(0);
+  await expect(switcher).toBeFocused();
+
+  const searchToggle = page.getByRole("button", { name: "検索", exact: true });
+  await searchToggle.click();
+  const searchInput = page.getByLabel("ページを検索");
+  await expect(searchInput).toBeFocused();
+  await searchInput.fill("使い方");
+  await page.keyboard.press("Escape");
+  await expect(searchInput).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(searchInput).toHaveCount(0);
+  await expect(searchToggle).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "メニュー", exact: true });
+  await menu.click();
+  const sidebarDialog = page.getByRole("dialog", { name: "サイドバー" });
+  await expect(sidebarDialog).toBeVisible();
+
+  await sidebarDialog.getByRole("button", { name: "検索", exact: true }).click();
+  const mobileSearch = sidebarDialog.getByLabel("ページを検索");
+  await expect(mobileSearch).toBeFocused();
+  await mobileSearch.fill("使い方");
+  await page.keyboard.press("Escape");
+  await expect(mobileSearch).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(mobileSearch).toHaveCount(0);
+  await expect(sidebarDialog).toBeVisible();
+  await expect(sidebarDialog.getByRole("button", { name: "検索", exact: true })).toBeFocused();
+
+  const mobileSwitcher = sidebarDialog.getByRole("button", { name: /^ワークスペースを切り替え / });
+  await mobileSwitcher.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await sidebarDialog
+    .getByRole("button", { name: "ワークスペースの設定", exact: true })
+    .press("Enter");
+  await expect(workspaceDialog).toBeVisible();
+  await expect(
+    workspaceDialog.getByRole("tab", { name: "ワークスペース", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(sidebarDialog).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(workspaceDialog).toHaveCount(0);
+  await expect(menu).toBeFocused();
+});

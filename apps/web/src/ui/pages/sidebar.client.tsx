@@ -157,11 +157,14 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
         {children}
       </SidebarHeader>
       <div className={styles.scroll} data-testid="sidebar-scroll">
-        <SidebarNav
-          favorites={favorites}
-          showAll={showAllPages}
-          toggleFavorites={toggleFavorites}
-        />
+        <div className={styles.navGroup}>
+          <SidebarNav
+            favorites={favorites}
+            showAll={showAllPages}
+            toggleFavorites={toggleFavorites}
+          />
+          <SidebarTags tag={tag} setTag={setTag} />
+        </div>
         <ActiveTagBar tag={tag} clearTag={clearTag} />
         <PageTree
           query={query}
@@ -172,7 +175,6 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
           choose={choose}
           onAddPage={createPage}
         />
-        <SidebarTags tag={tag} setTag={setTag} />
       </div>
       <SidebarFooter
         openSettings={openSettings}
