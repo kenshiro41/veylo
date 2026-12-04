@@ -37,7 +37,7 @@ it("shows the release version and fetches device data only when device settings 
   const version = `Veylo ${appVersion}`;
   await expect
     .element(page.getByRole("complementary").getByText(version, { exact: true }))
-    .toBeVisible();
+    .not.toBeInTheDocument();
   flushSync(() => useVault.setState({ selected: null, session: testSession() }));
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });

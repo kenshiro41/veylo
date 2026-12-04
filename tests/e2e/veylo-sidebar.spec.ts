@@ -92,7 +92,7 @@ test("検索ボックスまでのサイドバー上部・タグ・下部操作�
     await page.setViewportSize({ width, height: width === 1440 ? 1200 : 844 });
     if (width === 390) await page.getByRole("button", { name: "メニュー", exact: true }).click();
     const bounds = await page.evaluate(measureSidebar, '[data-testid="sidebar-scroll"]');
-    expect(bounds.scrollOffsets).toEqual([0, 0]);
+    expect(bounds.scrollOffsets).toEqual([0]);
     expect(bounds.before.overflow).toBe(false);
     expect(bounds.after.overflow).toBe(true);
     expect(bounds.after.gutter).toBeGreaterThan(0);
@@ -160,21 +160,18 @@ function measureSidebar(selector: string) {
     return element;
   };
   const fixedBounds = () =>
-    [
-      '[data-testid="sidebar-header"]',
-      '[data-testid="sidebar-search"]',
-      '[data-testid="sidebar-tags"]',
-      '[data-testid="sidebar-bottom"]',
-    ].map((candidateSelector) => {
-      const rect = findElement(candidateSelector).getBoundingClientRect();
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-    });
+    ['[data-testid="sidebar-header"]', '[data-testid="sidebar-bottom"]'].map(
+      (candidateSelector) => {
+        const rect = findElement(candidateSelector).getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      },
+    );
 
   const container = findElement();
   const sidebar = findElement('[data-testid="sidebar"]');
   const sidebarEdge =
     sidebar.getBoundingClientRect().right - parseFloat(getComputedStyle(sidebar).borderRightWidth);
-  const scrollOffsets = [container, findElement('[data-testid="sidebar-tags"]')].map(
+  const scrollOffsets = [container].map(
     (element) => sidebarEdge - element.getBoundingClientRect().right,
   );
   const child = container.firstElementChild;
@@ -213,11 +210,12 @@ test("サイドバー幅の代替操作をクリックで調整し、再読み�
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await createVault(page);
-  const trigger = page.getByRole("button", { name: "サイドバー幅を調整", exact: true });
-  const slider = page.getByRole("slider", { name: /サイドバーの幅/ });
+  const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  const slider = page.getByRole("slider", { name: "サイドバーの幅" });
   const sidebar = page.getByTestId("sidebar");
   const width = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
-  await trigger.click();
+  await settingsTrigger.click();
+  await expect(slider).toBeVisible();
   await slider.press("Home");
   await expect.poll(width).toBe(200);
   const bounds = requireValue(await slider.boundingBox());
@@ -231,14 +229,11 @@ test("サイドバー幅の代替操作をクリックで調整し、再読み�
   await page.reload();
   await unlockPasskey(page);
   await expect.poll(width).toBe(648);
-  await trigger.click();
+  await settingsTrigger.click();
   await expect(slider).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "メニュー", exact: true }).click();
-  await expect(trigger).toHaveCount(0);
   await expect(slider).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(trigger).toBeVisible();
-  await expect(slider).toHaveCount(0);
+  await expect(slider).toBeVisible();
   await expect.poll(width).toBe(648);
 });

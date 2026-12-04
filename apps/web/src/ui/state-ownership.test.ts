@@ -244,6 +244,7 @@ it("evicts workspace member queries on workspace switch and gcTime: 0 dialog clo
     session: { ...testSession(), userId: bundle.id },
   });
   flushSync(() => root.render(createElement(BrowserRuntimeOwner, null, createElement(App))));
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "メンバー一覧を更新" })).toBeVisible();
   await expect.poll(() => captured.client?.getQueryCache().getAll().length).toBe(1);

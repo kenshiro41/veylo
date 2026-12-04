@@ -17,6 +17,7 @@
 
 .selectTrigger svg {
   color: var(--muted);
+  flex-shrink: 0;
 }
 
 .selectTrigger:hover:not(:disabled) {

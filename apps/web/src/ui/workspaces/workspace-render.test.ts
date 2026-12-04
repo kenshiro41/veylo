@@ -7,8 +7,8 @@ import * as VaultModule from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
-import { SearchSelect } from "@/ui/primitives/select.client";
-import type * as Selectors from "@/ui/primitives/select.client";
+import { WorkspaceSwitcher } from "@/ui/pages/workspace-switcher.client";
+import type * as WorkspaceSwitchers from "@/ui/pages/workspace-switcher.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
@@ -24,12 +24,12 @@ const counters = vi.hoisted(() => ({
   pageTree: 0,
   sidebar: 0,
 }));
-vi.mock("@/ui/primitives/select.client", async (importOriginal) => {
-  const original = await importOriginal<typeof Selectors>();
+vi.mock("@/ui/pages/workspace-switcher.client", async (importOriginal) => {
+  const original = await importOriginal<typeof WorkspaceSwitchers>();
   return {
     ...original,
-    SearchSelect: vi.fn((props: ComponentProps<typeof original.SearchSelect>) =>
-      createElement(original.SearchSelect, props),
+    WorkspaceSwitcher: vi.fn((props: ComponentProps<typeof original.WorkspaceSwitcher>) =>
+      createElement(original.WorkspaceSwitcher, props),
     ),
   };
 });
@@ -99,7 +99,7 @@ function mountWorkspace() {
     ),
   );
   for (const item of items.slice(1, 4)) flushSync(() => useVault.setState({ selected: item.id }));
-  vi.mocked(SearchSelect).mockClear();
+  vi.mocked(WorkspaceSwitcher).mockClear();
   counters.document = 0;
   counters.pageTree = 0;
   counters.sidebar = 0;
@@ -109,7 +109,7 @@ function mountWorkspace() {
 it("updates page selection without rendering the workspace selector again", () => {
   const { items } = mountWorkspace();
   for (const item of items.slice(10, 20)) flushSync(() => useVault.setState({ selected: item.id }));
-  const selectorRenders = vi.mocked(SearchSelect).mock.calls.length;
+  const selectorRenders = vi.mocked(WorkspaceSwitcher).mock.calls.length;
   expect(container.querySelector("article")?.textContent).toBe("Page 19");
   expect(container.querySelector('[aria-current="page"]')?.textContent).toContain("Page 19");
   expect(selectorRenders).toBe(0);
@@ -167,7 +167,7 @@ it("avoids re-rendering workspace selector, sidebar, page tree, and document on 
     );
     flushSync(() => useVault.setState({ items: updated }));
   }
-  expect(vi.mocked(SearchSelect).mock.calls.length).toBe(0);
+  expect(vi.mocked(WorkspaceSwitcher).mock.calls.length).toBe(0);
   expect(counters.sidebar).toBe(0);
   expect(counters.pageTree).toBe(0);
   expect(counters.document).toBe(0);
@@ -175,6 +175,7 @@ it("avoids re-rendering workspace selector, sidebar, page tree, and document on 
 });
 it("keeps body search and sidebar tags reactive after body and tag updates", async () => {
   const { items } = mountWorkspace();
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   const search = page.getByLabelText("ページを検索");
   await search.fill("UniqueSearchToken");
   await expect.element(page.getByText("見つかりませんでした")).toBeVisible();
@@ -188,6 +189,7 @@ it("keeps body search and sidebar tags reactive after body and tag updates", asy
     idx === 0 ? { ...entry, tags: ["urgent-audit"] } : entry,
   );
   flushSync(() => useVault.setState({ items: withTag }));
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
   await page.getByRole("button", { name: /urgent-audit/ }).click();
   await expect.element(page.getByRole("button", { name: /Page 0/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Page 1/ })).not.toBeInTheDocument();
@@ -542,7 +544,7 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   );
   const nav = page.getByRole("navigation", { name: "ページ一覧" });
   await expect
-    .element(nav.getByRole("group", { name: "選択ページの並べ替え" }))
+    .element(nav.getByRole("button", { name: "選択ページの並べ替え" }))
     .not.toBeInTheDocument();
   const current = nav.getByRole("button", { name: /Page 3$/ });
   await expect.element(current).toHaveAttribute("draggable", "false");

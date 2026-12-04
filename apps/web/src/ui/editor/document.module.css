@@ -84,16 +84,11 @@
   color: var(--faint);
 }
 
-.tagsSelect {
-  min-width: 0;
-  max-width: 100%;
-  width: 280px;
-}
-
+.tagsSelect,
 .parentSelect {
   min-width: 0;
   max-width: 100%;
-  width: 220px;
+  width: 260px;
 }
 
 .rule {

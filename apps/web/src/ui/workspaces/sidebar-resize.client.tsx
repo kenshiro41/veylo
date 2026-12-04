@@ -1,18 +1,34 @@
-import { Popover, PopoverDisclosure, PopoverProvider, Separator } from "@ariakit/react";
+import { Separator } from "@ariakit/react";
 import { type ComponentProps, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { IconButton } from "@/ui/primitives/icon-button.client";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import styles from "@/ui/workspaces/sidebar-resize.module.css";
 
 const storageKey = "veylo-sidebar-width";
 const minimum = 200;
 const defaultWidth = 272;
+const compactQuery = "(max-width: 960px)";
+const listeners = new Set<() => void>();
 const maximum = () => Math.max(minimum, Math.floor(window.innerWidth * 0.45));
 const clamp = (width: number) => Math.min(maximum(), Math.max(minimum, width));
 
-function initialWidth() {
+function readPreferredWidth() {
   if (typeof window === "undefined") return defaultWidth;
   const saved = Number(localStorage.getItem(storageKey));
   return Number.isFinite(saved) && saved >= minimum ? saved : defaultWidth;
+}
+
+function subscribeSidebarWidth(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function writeSidebarWidth(next: number) {
+  const value = clamp(next);
+  localStorage.setItem(storageKey, String(value));
+  for (const listener of listeners) listener();
 }
 
 function subscribeToViewport(onChange: () => void) {
@@ -21,10 +37,18 @@ function subscribeToViewport(onChange: () => void) {
 }
 
 export function useSidebarWidth() {
-  const [preferredWidth, setWidth] = useState(initialWidth);
+  const preferredWidth = useSyncExternalStore(
+    subscribeSidebarWidth,
+    readPreferredWidth,
+    () => defaultWidth,
+  );
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const maxWidth = useSyncExternalStore(subscribeToViewport, maximum, () => defaultWidth);
-  return { width: Math.min(previewWidth ?? preferredWidth, maxWidth), setWidth, setPreviewWidth };
+  return {
+    width: Math.min(previewWidth ?? preferredWidth, maxWidth),
+    setWidth: writeSidebarWidth,
+    setPreviewWidth,
+  };
 }
 
 type ResizeProps = {
@@ -34,9 +58,7 @@ type ResizeProps = {
 };
 
 function commitWidth(setWidth: ResizeProps["setWidth"], next: number) {
-  const value = clamp(next);
-  setWidth(value);
-  localStorage.setItem(storageKey, String(value));
+  setWidth(clamp(next));
 }
 
 function useWidthChange(setWidth: ResizeProps["setWidth"]) {
@@ -45,33 +67,27 @@ function useWidthChange(setWidth: ResizeProps["setWidth"]) {
   return change;
 }
 
-export function SidebarWidthControl({
-  width,
-  setWidth,
-  compact,
-}: Pick<ResizeProps, "width" | "setWidth"> & { compact: boolean }) {
+export function SidebarWidthSetting() {
+  const compact = useMediaQuery(compactQuery);
+  const { width, setWidth } = useSidebarWidth();
+  const maxWidth = useSyncExternalStore(subscribeToViewport, maximum, () => defaultWidth);
   const change = useWidthChange(setWidth);
   if (compact) return null;
   return (
-    <PopoverProvider placement="top-start">
-      <PopoverDisclosure
-        render={<IconButton name="settings" size="row" label="サイドバー幅を調整" />}
-      />
-      <Popover
-        aria-label="サイドバー幅を調整"
-        className={styles.widthPopup}
-        portal={false}
-        fixed
-        gutter={4}
-        unmountOnHide
-      >
-        <label className={styles.widthControl}>
-          サイドバーの幅
-          <input type="range" min={minimum} max={maximum()} value={width} onChange={change} />
-          <span>{width}px</span>
-        </label>
-      </Popover>
-    </PopoverProvider>
+    <>
+      <SectionHeading>表示</SectionHeading>
+      <label className={styles.widthControl}>
+        <span>サイドバーの幅（{width}px）</span>
+        <input
+          type="range"
+          aria-label="サイドバーの幅"
+          min={minimum}
+          max={maxWidth}
+          value={width}
+          onChange={change}
+        />
+      </label>
+    </>
   );
 }
 

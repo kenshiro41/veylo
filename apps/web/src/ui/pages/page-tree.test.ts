@@ -215,6 +215,7 @@ it("virtualizes large trees, scrolls rows, reveals off-screen selection, and res
   scrollEl.dispatchEvent(new Event("scroll"));
   await flushFrames();
 
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   const search = page.getByLabelText("ページを検索");
   await search.fill("Deep search token 89");
   await flushFrames();
@@ -253,6 +254,7 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
   expect(container.querySelector('[aria-current="page"]')).toBeNull();
 
   const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await nav.getByRole("button", { name: "選択ページの並べ替え", exact: true }).click();
   const up = nav.getByRole("button", { name: "上へ移動", exact: true });
   const down = nav.getByRole("button", { name: "下へ移動", exact: true });
   await expect.element(up).toHaveAttribute("aria-disabled", "true");
@@ -310,7 +312,7 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
     }),
   );
   await flushFrames();
-  expect(container.querySelector("fieldset")).toBeNull();
+  expect(nav.getByRole("button", { name: "選択ページの並べ替え", exact: true }).query()).toBeNull();
   const readOnlyLink = container.querySelector<HTMLButtonElement>(
     `button[data-testid="page-link"][value="${roots[119].id}"]`,
   );
@@ -344,6 +346,7 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
   mountSidebar();
   await flushFrames();
 
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   const search = page.getByLabelText("ページを検索");
   await search.fill("local-edit-token");
   await flushFrames();
@@ -458,20 +461,31 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
   expect(scrollEl.scrollWidth).toBeLessThanOrEqual(scrollEl.clientWidth + 1);
 
   const sectionLock = page.getByRole("button", { name: "プライベート", exact: true });
-  const importButton = page.getByRole("button", { name: "Notionからインポート", exact: true });
   const addButton = page.getByRole("button", { name: "ページを追加", exact: true });
-  for (const locator of [sectionLock, importButton, addButton]) {
+  for (const locator of [sectionLock, addButton]) {
     expect(locator.element().getBoundingClientRect().height).toBe(28);
   }
 
+  const workspaceTrigger = page.getByRole("button", { name: /^ワークスペースを切り替え / });
+  const searchToggle = page.getByRole("button", { name: "検索", exact: true });
   const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
   const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
-  const newPage = page.getByRole("button", { name: "新しいページ", exact: true });
+  const tagsToggle = page.getByRole("button", { name: "タグ", exact: true });
   const settings = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
   const lock = page.getByRole("button", { name: "ロック", exact: true });
-  for (const locator of [allNotes, favorites, newPage, settings, lock]) {
+  const themeToggle = page.getByRole("button", { name: "テーマ切り替え", exact: true });
+  for (const locator of [
+    workspaceTrigger,
+    searchToggle,
+    allNotes,
+    favorites,
+    settings,
+    lock,
+    themeToggle,
+  ]) {
     expect(locator.element().getBoundingClientRect().height).toBe(32);
   }
+  expect(tagsToggle.element().getBoundingClientRect().height).toBe(28);
 
   const pageLinks = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
   expect(pageLinks.length).toBe(6);
@@ -483,7 +497,100 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
   expect(deepest.textContent).toContain(longTitle);
   expect(deepest.title).toContain(longTitle);
 
+  await tagsToggle.click();
   const tagsEl = container.querySelector<HTMLElement>('[data-testid="sidebar-tags"]');
   if (!tagsEl) throw new Error("sidebar-tags missing");
   expect(tagsEl.scrollWidth).toBeLessThanOrEqual(tagsEl.clientWidth + 1);
+  const tagButton = page.getByRole("button", { name: /とても長い日本語のタグ名/ });
+  expect(tagButton.element().getBoundingClientRect().height).toBe(32);
+  await tagButton.click();
+  await tagsToggle.click();
+  const activeTag = page.getByTestId("active-tag-filter");
+  await expect.element(activeTag).toBeVisible();
+  await activeTag.getByRole("button", { name: "解除", exact: true }).click();
+  await expect.element(activeTag).not.toBeInTheDocument();
+});
+
+it("aligns flat page rows with nav rows and streamlines search, empty state, switcher, and pending approval", async () => {
+  const only = { ...createItem(), title: "Single Flat Page", order: 0 };
+  await seedUnlockedVault([only]);
+  const panel = vi.fn();
+  flushSync(() =>
+    root.render(
+      createElement(
+        "div",
+        {
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            width: "272px",
+            height: "640px",
+          },
+        },
+        createElement(Sidebar, {
+          ...sidebarSlot,
+          choose: vi.fn(),
+          panel,
+          dark: false,
+          toggleDark: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await flushFrames();
+
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  expect(nav.getByRole("button", { name: "選択ページの並べ替え", exact: true }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "新しいページ", exact: true }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "端末の承認待ち", exact: true }).query()).toBeNull();
+
+  const allNotesText = container
+    .querySelector<HTMLElement>('[aria-label="保管庫"] button span')
+    ?.getBoundingClientRect();
+  const pageTitleText = container
+    .querySelector<HTMLElement>('[data-testid="page-link-title"]')
+    ?.getBoundingClientRect();
+  expect(allNotesText && pageTitleText && Math.abs(allNotesText.x - pageTitleText.x) <= 1).toBe(
+    true,
+  );
+
+  // Search toggle -> type -> clear -> Escape closes search and restores focus
+  const searchToggle = page.getByRole("button", { name: "検索", exact: true });
+  await searchToggle.click();
+  const searchInput = page.getByLabelText("ページを検索");
+  await expect.element(searchInput).toHaveFocus();
+  await searchInput.fill("Single");
+  await page.getByRole("button", { name: "検索をクリア", exact: true }).click();
+  await expect.element(searchInput).toHaveValue("");
+  await searchInput.fill("Single");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(searchInput).toHaveValue("");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(searchToggle).toHaveFocus();
+  expect(page.getByLabelText("ページを検索").query()).toBeNull();
+
+  // Workspace switcher opens settings action and shows scope
+  const switcher = page.getByRole("button", { name: /^ワークスペースを切り替え / });
+  await switcher.click();
+  await expect.element(page.getByText("個人 · 自分専用", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  expect(panel).toHaveBeenCalledWith("workspaces", switcher.element());
+
+  // Pending approval button appears only when session.approved === false
+  flushSync(() =>
+    useVault.setState({
+      session: { userId: "user-1", deviceId: "dev-1", approved: false },
+    }),
+  );
+  const pendingButton = page.getByRole("button", { name: "端末の承認待ち", exact: true });
+  await expect.element(pendingButton).toBeVisible();
+  await pendingButton.click();
+  expect(panel).toHaveBeenCalledWith("devices", pendingButton.element());
+
+  // Empty state renders single-page creation button when vault has 0 pages and is editable
+  flushSync(() => useVault.setState({ items: [], selected: null }));
+  await expect.element(page.getByText("まだページがありません", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "新しいページ", exact: true }))
+    .toBeVisible();
 });

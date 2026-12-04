@@ -229,6 +229,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   ).toBeVisible();
   await copyCredentials(auth1, device2.auth);
 
+  await device2.page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await device2.page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await device2.page.getByLabel("新しいワークスペース名").fill("チーム共有");
   await device2.page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
@@ -718,6 +719,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
     device2Sibling.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await page.getByLabel("新しいワークスペース名").fill("鍵を更新するチーム");
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
