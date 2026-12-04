@@ -193,46 +193,81 @@ it("applies exponential backoff with jitter, rate-limit cooldown, and online rec
   expect(FakeSocket.instances).toHaveLength(3);
 });
 
-it("cancels in-flight verification on explicit close or reconnectNow without leaking sockets", async () => {
-  const firstVerify = Promise.withResolvers<ManagedSocketVerifyOutcome>();
-  const verify = vi.fn(() => firstVerify.promise);
+it("cancels in-flight verification on explicit close or reconnectNow without invoking stale appliers", async () => {
+  const closeApply = vi.fn<() => ManagedSocketVerifyOutcome>(() => "connect");
+  const closeVerify = Promise.withResolvers<() => ManagedSocketVerifyOutcome>();
   managed = new ManagedSocket({
     path: "/api/sync/socket",
     onMessage: vi.fn(),
-    onClose: () => ({ verify }),
+    onClose: () => ({ verify: () => closeVerify.promise }),
   });
   managed.start();
-  const first = requireValue(FakeSocket.instances.at(0));
-  first.close(1006, "");
-
+  requireValue(FakeSocket.instances.at(0)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  expect(verify).toHaveBeenCalledTimes(1);
 
-  // Explicit close during in-flight verify cancels reconnect even after verify resolves
+  // Explicit close during in-flight verify prevents stale applier and reconnect
   managed.close();
-  firstVerify.resolve("connect");
+  closeVerify.resolve(closeApply);
   await Promise.resolve();
   await vi.advanceTimersByTimeAsync(60_000);
+  expect(closeApply).not.toHaveBeenCalled();
   expect(FakeSocket.instances).toHaveLength(1);
 
-  // Verify returning "retry" schedules next retry; "stop" halts reconnection
+  // reconnectNow() during in-flight verify supersedes old generation on both resolve and reject
+  const staleApply = vi.fn<() => ManagedSocketVerifyOutcome>(() => "stop");
+  const staleResolve = Promise.withResolvers<() => ManagedSocketVerifyOutcome>();
+  const staleReject = Promise.withResolvers<() => ManagedSocketVerifyOutcome>();
+  const verifiers = [() => staleResolve.promise, () => staleReject.promise];
+  let idx = 0;
+  managed = new ManagedSocket({
+    path: "/api/sync/socket",
+    onMessage: vi.fn(),
+    onClose: () => ({ verify: verifiers[idx++] }),
+  });
+  managed.start();
+  requireValue(FakeSocket.instances.at(1)).close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+
+  // New generation established via reconnectNow() before old verification resolves
+  expect(managed.reconnectNow()).toBe(true);
+  const nextSocket = requireValue(FakeSocket.instances.at(2));
+  nextSocket.open();
+  staleResolve.resolve(staleApply);
+  await Promise.resolve();
+  expect(staleApply).not.toHaveBeenCalled();
+  expect(nextSocket.readyState).toBe(1);
+
+  // Next disconnect starts second verify; reconnectNow() supersedes it before rejection
+  nextSocket.close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(managed.reconnectNow()).toBe(true);
+  const thirdSocket = requireValue(FakeSocket.instances.at(3));
+  thirdSocket.open();
+  staleReject.reject(new Error("stale failure"));
+  await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(thirdSocket.readyState).toBe(1);
+  expect(FakeSocket.instances).toHaveLength(4);
+  managed.close();
+
+  // Verify rejecting schedules retry; applier returning "stop" halts reconnection
   const verifySeq = vi
-    .fn<() => Promise<ManagedSocketVerifyOutcome>>()
+    .fn<() => Promise<() => ManagedSocketVerifyOutcome>>()
     .mockRejectedValueOnce(new Error("transient"))
-    .mockResolvedValueOnce("stop");
+    .mockResolvedValueOnce(() => "stop");
   managed = new ManagedSocket({
     path: "/api/sync/socket",
     onMessage: vi.fn(),
     onClose: () => ({ verify: verifySeq }),
   });
   managed.start();
-  requireValue(FakeSocket.instances.at(1)).close(1006, "");
+  requireValue(FakeSocket.instances.at(4)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
   await vi.waitFor(() => expect(verifySeq).toHaveBeenCalledTimes(1));
   await vi.advanceTimersByTimeAsync(2000);
   await vi.waitFor(() => expect(verifySeq).toHaveBeenCalledTimes(2));
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(FakeSocket.instances).toHaveLength(2);
+  expect(FakeSocket.instances).toHaveLength(5);
 });
 
 it("honors onOnline suppression and closes sockets opened after teardown", () => {

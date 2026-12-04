@@ -211,29 +211,33 @@ export class VaultSocket {
     return this.resolveReconnectAction(code, opened);
   }
 
+  private applyReconnectError(error: unknown): ManagedSocketVerifyOutcome {
+    if (error instanceof ApiError && error.status === 401) {
+      this.close();
+      this.callbacks.failed(error);
+      return "stop";
+    }
+    this.callbacks.failed(error);
+    return "retry";
+  }
+
   private async verifyReconnect(
     mode: "session" | "turnstile",
-  ): Promise<ManagedSocketVerifyOutcome> {
+  ): Promise<() => ManagedSocketVerifyOutcome> {
     try {
       if (mode === "turnstile") {
         await api.v1.turnstile.status();
-        return "connect";
+        return () => "connect";
       }
       const session = await api.v1.me();
-      if (this.connection.isStopped) return "stop";
-      if (session.approved) return "connect";
-      this.close();
-      this.callbacks.failed(new ApiError(403, { error: "DEVICE_APPROVAL_REQUIRED" }));
-      return "stop";
-    } catch (error) {
-      if (this.connection.isStopped) return "stop";
-      if (error instanceof ApiError && error.status === 401) {
+      return () => {
+        if (session.approved) return "connect";
         this.close();
-        this.callbacks.failed(error);
+        this.callbacks.failed(new ApiError(403, { error: "DEVICE_APPROVAL_REQUIRED" }));
         return "stop";
-      }
-      this.callbacks.failed(error);
-      return "retry";
+      };
+    } catch (error) {
+      return () => this.applyReconnectError(error);
     }
   }
 

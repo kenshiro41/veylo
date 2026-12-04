@@ -256,12 +256,12 @@ export class DeviceSocket {
     return "retry";
   }
 
-  private async probeSession(): Promise<ManagedSocketVerifyOutcome> {
+  private async probeSession(): Promise<() => ManagedSocketVerifyOutcome> {
     try {
       const me = await api.v1.me();
-      return this.applyProbeSession(me.approved);
+      return () => this.applyProbeSession(me.approved);
     } catch (error) {
-      return this.handleProbeError(error);
+      return () => this.handleProbeError(error);
     }
   }
 }

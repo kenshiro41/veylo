@@ -8,7 +8,8 @@ Veylo の同期制御における状態遷移の単一所有者（Single Owner�
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | `packages/sync/src/index.ts`                                     | ブラウザ全体の同期ロック `withSyncLock("veylo-sync")`、IndexedDB outbox の集約・送信・ACK 照合・単調版管理・pull 適用                                                                                   | WebSocket 接続管理、UI ストア状態、鍵束/ワークスペース選択        |
 | `apps/web/src/application/sync/vault-sync.client.ts`             | `VaultSync`（同期コーディネーター）: 同期スケジューリング・合流、`push` / `pull` / `catchUp` 調整、CRDT 自動統合、公開状態遷移                                                                          | WebSocket の再接続タイマー直接操作、`VaultAccount` の認証処理     |
-| `apps/web/src/application/sync/page-socket.client.ts`            | `VaultSocket`: WebSocket 接続寿命、指数バックオフ、Turnstile / セッション検証再接続、レート制限抑止、HTTP フォールバック起動                                                                            | IndexedDB へのイベント適用、ローカル outbox 管理                  |
+| `apps/web/src/application/managed-socket.client.ts`              | `ManagedSocket`: WebSocket 接続寿命・URL 生成・`online` 復帰・指数バックオフ＋jitter・レート制限抑止・ping タイムアウト・再接続検証の世代隔離                                                           | 機能固有のメッセージ解釈、認証・承認・HTTP フォールバック判断     |
+| `apps/web/src/application/sync/page-socket.client.ts`            | `VaultSocket`: `ManagedSocket` 上のページ同期プロトコル（ACK・履歴・選択購読）、2 秒 HTTP フォールバック起動、Turnstile / セッション検証判断                                                            | IndexedDB へのイベント適用、ローカル outbox 管理                  |
 | `apps/web/src/application/sync/vault-stream.client.ts`           | `VaultStream`: 選択購読ストリームからの差分適用・欠落追いつき（`catchUp`）・単調 `navigation-cursor` 管理                                                                                               | 同期ループのスケジューリング、ワークスペース/アカウント切替判断   |
 | `apps/web/src/application/vault-core.client.ts`                  | `watchVault` / `createVaultSocket` / `watchSelection`: 選択ページ購読、`stopWatching` 単一クリーンアップ所有                                                                                            | 独自の再接続タイマー、同期エラー状態の上書き                      |
 | `apps/web/src/application/workspaces/vault-workspaces.client.ts` | ワークスペース変更と切替、切替中（`changingWorkspace`）の遅延通知保持、必要時のみの差分同期                                                                                                             | 切替ごとの強制的な HTTP 全同期起動                                |
@@ -108,7 +109,7 @@ stateDiagram-v2
 
 ## 3. タイマー・リスナー・BroadcastChannel 所有ルール
 
-1. **WebSocket タイマー（再接続・heartbeat・checkTimer・fallback）**: `VaultSocket` のみが所有し、`clearSocketTimers()` と世代一致チェック（`this.socket !== socket`）で停止漏れを防止します。
+1. **WebSocket タイマー（再接続・heartbeat・checkTimer・fallback）**: 接続共通タイマー（再接続・heartbeat・checkTimer）は `ManagedSocket`、2 秒 HTTP フォールバックタイマーは `VaultSocket` がそれぞれ所有し、`clearSocketTimers()`・ソケット参照一致（`this.currentSocket !== socket`）・再接続検証の世代一致（`retryGeneration`）で停止漏れと古い検証副作用を防止します。
 2. **同期バックオフタイマー**: `VaultSync` のみが所有し、`resetSyncQueue()`・`lockVault()`・アカウント切替で確実にクリアします。
 3. **選択・ストリーム購読**: `VaultCore`（`watchVault` / `watchSelection`）が単一の `stopWatching` を保持し、`useVaultConnection` のスコープ（`${userId}:${deviceId}:${workspaceId}` かつ `!pendingKeys`）変更時および `clearPages` / `clearCloudSession` 時に必ず解放します。
 4. **BroadcastChannel (`veylo-vault`) と世代隔離**:
