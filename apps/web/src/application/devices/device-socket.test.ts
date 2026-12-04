@@ -319,6 +319,24 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   expect(onDeviceRevoked).not.toHaveBeenCalled();
 });
 
+async function settleResponse(
+  deferred: { resolve: (value: Response) => void },
+  body: unknown,
+  init?: ResponseInit,
+) {
+  const response = Response.json(body, init);
+  const bodyRead = Promise.withResolvers<void>();
+  const originalText = response.text.bind(response);
+  response.text = async () => {
+    const text = await originalText();
+    bodyRead.resolve();
+    return text;
+  };
+  deferred.resolve(response);
+  await bodyRead.promise;
+  await vi.advanceTimersByTimeAsync(0);
+}
+
 it("ignores stale session probe responses after resume() establishes a newer connection", async () => {
   const onDeviceRevoked = vi.fn();
   const staleRevoked = Promise.withResolvers<Response>();
@@ -343,9 +361,7 @@ it("ignores stale session probe responses after resume() establishes a newer con
   second.open();
   second.message({ type: "status", role: "approved", hasPending: false });
 
-  staleRevoked.resolve(Response.json({ error: "DEVICE_REVOKED" }, { status: 401 }));
-  await Promise.resolve();
-  await Promise.resolve();
+  await settleResponse(staleRevoked, { error: "DEVICE_REVOKED" }, { status: 401 });
   expect(onDeviceRevoked).not.toHaveBeenCalled();
   expect(onSessionExpired).not.toHaveBeenCalled();
   expect(second.readyState).toBe(1);
@@ -359,15 +375,11 @@ it("ignores stale session probe responses after resume() establishes a newer con
   expect(socketClient.resume()).toBe(true);
   const fourth = requireValue(MockSocket.instances.at(3));
   fourth.open();
-  staleUnapproved.resolve(
-    Response.json({
-      userId: crypto.randomUUID(),
-      deviceId: crypto.randomUUID(),
-      approved: false,
-    }),
-  );
-  await Promise.resolve();
-  await Promise.resolve();
+  await settleResponse(staleUnapproved, {
+    userId: crypto.randomUUID(),
+    deviceId: crypto.randomUUID(),
+    approved: false,
+  });
   expect(onSessionExpired).not.toHaveBeenCalled();
   expect(fourth.readyState).toBe(1);
 });
