@@ -45,7 +45,7 @@ export function isApiErrorCode(
   error: unknown,
   code: string | readonly string[],
   status?: number,
-): error is ApiError {
+): boolean {
   if (!(error instanceof ApiError) || error.code === undefined) return false;
   if (status !== undefined && error.status !== status) return false;
   return typeof code === "string" ? error.code === code : code.includes(error.code);

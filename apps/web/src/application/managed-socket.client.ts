@@ -11,10 +11,16 @@ export type ManagedSocketCloseContext = {
 
 export type ManagedSocketVerifyOutcome = "connect" | "retry" | "stop";
 
+/**
+ * Performs side-effect-free async reconnection verification and returns an
+ * applier invoked only if the retry generation is still active after await.
+ */
+export type ManagedSocketReconnectVerifier = () => Promise<() => ManagedSocketVerifyOutcome>;
+
 export type ManagedSocketReconnectAction =
   | "reconnect"
   | "stop"
-  | { verify: () => Promise<ManagedSocketVerifyOutcome> };
+  | { verify: ManagedSocketReconnectVerifier };
 
 type ManagedSocketOptions = {
   path: string;
@@ -191,7 +197,7 @@ export class ManagedSocket {
     this.scheduleRetry(verify);
   }
 
-  private scheduleRetry(verify?: () => Promise<ManagedSocketVerifyOutcome>) {
+  private scheduleRetry(verify?: ManagedSocketReconnectVerifier) {
     const attempt = ++this.retryGeneration;
     const wait = this.delay * (1 + Math.random() / 4);
     this.retry = setTimeout(() => {
@@ -206,18 +212,17 @@ export class ManagedSocket {
     this.delay = Math.min(this.delay * 2, MAX_BACKOFF_MS);
   }
 
-  private async verifyAndReconnect(
-    attempt: number,
-    verify: () => Promise<ManagedSocketVerifyOutcome>,
-  ) {
-    let outcome: ManagedSocketVerifyOutcome;
+  private async verifyAndReconnect(attempt: number, verify: ManagedSocketReconnectVerifier) {
+    let apply: () => ManagedSocketVerifyOutcome;
     try {
-      outcome = await verify();
+      apply = await verify();
     } catch {
-      outcome = "retry";
+      apply = () => "retry";
     }
     if (this.stopped || attempt !== this.retryGeneration) return;
     this.retry = undefined;
+    const outcome = apply();
+    if (attempt !== this.retryGeneration) return;
     if (outcome === "connect") {
       this.connect();
       return;
