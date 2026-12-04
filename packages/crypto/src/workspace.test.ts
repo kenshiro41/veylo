@@ -169,6 +169,13 @@ it("rejects a shared workspace that would overwrite a personal vault key", async
     ]),
   ).rejects.toThrow("識別情報が不正");
   expect(owner.keys.get(vault.id)).toBe(original);
+  const withoutAccess = { id: vault.id, ownerId: owner.bundle.id, metadata: null };
+  await expect(
+    unlockWorkspaces(owner.keys, owner.bundle, [withoutAccess]),
+  ).resolves.toBeUndefined();
+  expect(await decryptWorkspaceName(requireValue(owner.keys.get(vault.id)), withoutAccess)).toBe(
+    "マイワークスペース",
+  );
 });
 it("authenticates legacy personal names with retained keys and still rejects tampering", async () => {
   const vault = owner.bundle.vaults[0];

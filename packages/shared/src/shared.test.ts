@@ -30,6 +30,7 @@ import {
   pullSchema,
   preservesPasskeyAccess,
   preservesRecoveryKeys,
+  workspaceFingerprint,
   reauthOptionsResponseSchema,
   recoveryRegistrationTranscript,
   registerOptionsResponseSchema,
@@ -473,5 +474,39 @@ it("rejects duplicate or out-of-range previous keyVersions, duplicate vault IDs,
   };
   expect(preservesRecoveryKeys(unparsedWithDuplicateVaultIds, unparsedWithDuplicateVaultIds)).toBe(
     false,
+  );
+});
+
+it("computes an order-independent workspaceFingerprint while ignoring revoked workspaces", async () => {
+  const ownerId = legacy.bundle.id;
+  const metadata = v.parse(envelopeSchema, legacy.manifest);
+  const first = {
+    id: "00000000-0000-4000-8000-000000000001",
+    ownerId,
+    metadata,
+  };
+  const second = {
+    id: "00000000-0000-4000-8000-000000000002",
+    ownerId,
+    metadata,
+  };
+  const revoked = {
+    id: "00000000-0000-4000-8000-000000000003",
+    ownerId,
+    metadata,
+    revoked: true,
+  };
+  const expected = await workspaceFingerprint([first, second]);
+  expect(await workspaceFingerprint([second, first, revoked])).toBe(expected);
+  expect(await workspaceFingerprint([first])).not.toBe(expected);
+  expect(await workspaceFingerprint([first, second, { ...revoked, revoked: false }])).not.toBe(
+    expected,
+  );
+  const changedMetadata = {
+    ...metadata,
+    data: `${metadata.data[0] === "A" ? "B" : "A"}${metadata.data.slice(1)}`,
+  };
+  expect(await workspaceFingerprint([first, { ...second, metadata: changedMetadata }])).not.toBe(
+    expected,
   );
 });
