@@ -102,8 +102,11 @@ describe("room-bridge", () => {
       path: "/devices",
       headers: {
         "X-Veylo-Device-Role": "approved",
+        "x-veylo-session": "spoofed-session-lower",
         "X-Veylo-Session": "spoofed-session",
-        "X-Veylo-User": "spoofed-user",
+        "X-VEYLO-USER": "spoofed-user-upper",
+        "x-veylo-session-expires": "0",
+        upgrade: "h2c",
       },
     }));
 
