@@ -152,6 +152,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await settingsTrigger.press("Enter");
       const resizedImport = await openNotionImport(page);
       await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.getByTestId("sidebar")).toHaveAttribute("role", "dialog");
+      await expect(page.getByTestId("sidebar")).toBeHidden();
       await expect(resizedImport).toBeVisible();
       await expect(
         resizedImport.or(resizedImport.locator(":focus")).and(page.locator(":focus")),
@@ -164,7 +166,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       await openSettings(page);
       const mobileImport = await openNotionImport(page);
       await page.setViewportSize({ width: 1024, height: 844 });
+      await expect(page.getByTestId("sidebar")).toHaveAttribute("role", "presentation");
+      await expect(page.getByTestId("sidebar")).toBeVisible();
       await expect(mobileImport).toBeVisible();
+      await expect(
+        mobileImport.or(mobileImport.locator(":focus")).and(page.locator(":focus")),
+      ).toHaveCount(1);
       await page.keyboard.press("Escape");
       await expect(mobileImport).toBeHidden();
       await expect(settingsTrigger).toBeFocused();

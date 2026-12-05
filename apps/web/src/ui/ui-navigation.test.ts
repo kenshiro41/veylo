@@ -41,7 +41,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
   const clearTag = page.getByRole("button", { name: "解除", exact: true });
-  (clearTag.element() as HTMLButtonElement).focus();
+  clearTag.element().focus();
   await expect.element(clearTag).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(tagTrigger).toHaveFocus();
@@ -54,7 +54,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
-  (clearTag.element() as HTMLButtonElement).focus();
+  clearTag.element().focus();
   await userEvent.keyboard(" ");
   await expect.element(tagTrigger).toHaveFocus();
   await expect

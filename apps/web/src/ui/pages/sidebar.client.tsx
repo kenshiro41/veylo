@@ -39,6 +39,12 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     setQuery(e.target.value);
   const clearQuery = () => setQuery("");
   const clearTag = () => setTag("");
+  const tagTriggerRef = useRef<HTMLButtonElement>(null);
+  const allNotesRef = useRef<HTMLButtonElement>(null);
+  const clearActiveTag = () => {
+    (tagTriggerRef.current ?? allNotesRef.current)?.focus();
+    clearTag();
+  };
   const showAllPages = () => {
     setFavorites(false);
     setTag("");
@@ -61,6 +67,9 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     choose,
     setTag,
     clearTag,
+    tagTriggerRef,
+    allNotesRef,
+    clearActiveTag,
     openSettings,
     openDevices,
   };
@@ -148,15 +157,12 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     tag,
     setTag,
     clearTag,
+    tagTriggerRef,
+    allNotesRef,
+    clearActiveTag,
     openSettings,
     openDevices,
   } = useSidebarModel({ choose, panel });
-  const tagTriggerRef = useRef<HTMLButtonElement>(null);
-  const allNotesRef = useRef<HTMLButtonElement>(null);
-  const clearActiveTag = () => {
-    (tagTriggerRef.current ?? allNotesRef.current)?.focus();
-    clearTag();
-  };
   return (
     <>
       <SidebarHeader
