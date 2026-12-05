@@ -695,10 +695,10 @@ export const criticalTargets: CriticalTarget[] = [
     "enclosing": true
   },
   {
-    "file": "apps/web/src/application/account/vault-account-session.client.ts",
-    "snippet": "bundle.id !== session.userId",
+    "file": "packages/storage/src/index.ts",
+    "snippet": "bundle.id !== this.accountId",
     "mutator": "ConditionalExpression",
-    "original": "bundle && bundle.id !== session.userId",
+    "original": "bundle && this.accountId && bundle.id !== this.accountId",
     "replacement": "false",
     "enclosing": true
   },
