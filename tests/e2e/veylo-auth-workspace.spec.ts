@@ -89,8 +89,13 @@ test("another open tab can create a workspace after passkey login and sees logou
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await second.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await createWorkspace(second, "パスキーで接続したワークスペース");
+  await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
   await page.getByText("別の方法を使用", { exact: true }).click();
+  const loggedOut = page.waitForResponse(
+    (response) => response.url().endsWith("/api/logout") && response.status() === 200,
+  );
   await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
+  await loggedOut;
   await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
