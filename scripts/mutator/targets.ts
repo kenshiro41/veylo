@@ -637,10 +637,10 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "currentWrites"
   },
   {
-    "file": "apps/web/src/application/pages/vault-reading.client.ts",
-    "snippet": "page && !requireValue(this.runtime.crdt).pageDeleted(page)",
+    "file": "apps/web/src/application/pages/page-documents.client.ts",
+    "snippet": "page && !requireValue(runtime.crdt).pageDeleted(page)",
     "mutator": "SecurityAndRegex",
-    "original": "!requireValue(this.runtime.crdt).pageDeleted(page)",
+    "original": "!requireValue(runtime.crdt).pageDeleted(page)",
     "replacement": "true"
   },
   {

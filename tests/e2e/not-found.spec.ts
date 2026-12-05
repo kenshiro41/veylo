@@ -35,6 +35,8 @@ test("404 とホームでテーマ設定を共有する", async ({ page }) => {
 test("オフラインの404遷移でも編集が保存され、元の期限で自動ロックする", async ({ page }) => {
   await page.clock.install();
   await page.goto("/missing-route");
+  // The offline traversal must stay within the hydrated document.
+  await page.waitForFunction(() => !("$_TSR" in window));
   await page.getByRole("link", { name: "ホームに戻る" }).click();
   await createVaultOnPage(page);
   const pageUrl = page.url();
