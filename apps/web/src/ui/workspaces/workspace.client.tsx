@@ -114,7 +114,12 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
     />
   );
   return (
-    <div className={styles.workspace} data-testid="workspace" style={style}>
+    <div
+      className={styles.workspace}
+      data-testid="workspace"
+      data-sidebar-modal-open={menuOpen || undefined}
+      style={style}
+    >
       <aside
         className={styles.sidebarShell}
         role={compact ? "presentation" : undefined}

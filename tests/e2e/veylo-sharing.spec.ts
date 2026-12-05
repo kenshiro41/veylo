@@ -174,7 +174,14 @@ async function joinAndEditSharedWorkspace({
   const rows = v.parse(v.array(workspaceSchema), (await api(member, "/workspaces")).body);
   const joined = requireValue(rows.find((w) => w.id === sharedId));
   expect(
-    (await api(member, `/workspaces/${sharedId}`, { metadata: joined.metadata }, "PUT")).status,
+    (
+      await api(
+        member,
+        `/workspaces/${sharedId}`,
+        { metadata: joined.metadata, keyVersion: 1 },
+        "PUT",
+      )
+    ).status,
   ).toBe(403);
   expect(
     (await api(member, "/workspaces/join", { id, token, access: joined.access, keyVersion: 1 }))
