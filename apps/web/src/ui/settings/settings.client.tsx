@@ -28,6 +28,7 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
+import { SidebarWidthSetting } from "@/ui/workspaces/sidebar-resize.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { version as appVersion } from "../../../../../package.json";
 import surface from "@/ui/primitives/surface.module.css";
@@ -188,6 +189,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
           busy={busy}
         />
       </form>
+      <SidebarWidthSetting />
       <SectionHeading>この端末のデータ</SectionHeading>
       {!confirmDelete ? (
         <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />

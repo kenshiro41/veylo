@@ -23,6 +23,7 @@ const paths: Record<string, string> = {
   arrow: "M5 12h14 m-5-5 5 5-5 5",
   download: "M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5",
   upload: "M12 15V3 m-5 5 5-5 5 5 M4 16v5h16v-5",
+  order: "M7 15l5 5 5-5 M7 9l5-5 5 5",
 };
 export function Icon({
   name,

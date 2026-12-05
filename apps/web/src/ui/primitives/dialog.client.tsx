@@ -31,6 +31,7 @@ export function Dialog({
     <AriakitDialog
       open
       modal
+      aria-modal="true"
       portal={false}
       finalFocus={finalFocus}
       onClose={dismissible ? close : undefined}

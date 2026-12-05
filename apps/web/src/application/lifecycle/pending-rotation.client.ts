@@ -32,7 +32,7 @@ export async function writePendingRotation(store: LocalStore, pending: PendingRo
   await store.meta.put({ key: PENDING_ROTATION_KEY, value: pending });
 }
 
-export async function clearPendingRotationIfMatches(store: LocalStore, operationId: string) {
+async function clearPendingRotationIfMatches(store: LocalStore, operationId: string) {
   await store.transaction("rw", store.meta, async () => {
     const current = await readPendingRotation(store);
     if (current?.operationId === operationId) {
@@ -41,7 +41,7 @@ export async function clearPendingRotationIfMatches(store: LocalStore, operation
   });
 }
 
-export function isDefiniteRotationRejection(error: unknown): boolean {
+function isDefiniteRotationRejection(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     error.status >= 400 &&
@@ -69,7 +69,7 @@ async function fenceRemoteKeys(
   }
 }
 
-export async function reconcilePendingRotation(
+async function reconcilePendingRotation(
   store: LocalStore,
   connectKeys: (prefetched?: KeyResponse) => Promise<void>,
   assertSameScope: () => void,

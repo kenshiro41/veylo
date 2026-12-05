@@ -28,6 +28,7 @@ async function verifyHumanForLocalTest(page: Page) {
 }
 
 async function createWorkspace(page: Page, name: string) {
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await page.getByLabel("新しいワークスペース名").fill(name);
   const created = page.waitForResponse(
@@ -106,6 +107,7 @@ for (const width of [390, 1024]) {
     await page.setViewportSize({ width, height: 844 });
     const menu = page.getByRole("button", { name: "メニュー", exact: true });
     if (width <= 960) await menu.click();
+    await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
     await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
     await expect(settings).toBeVisible();

@@ -239,15 +239,20 @@ async function loadAndEdit(
   );
   assertPulled("deltaSync100", pulledCursors.size, 100);
   results.push(delta);
+  const sidebarHeader = page.getByTestId("sidebar-header");
+  const searchToggle = sidebarHeader.getByRole("button", { name: "検索", exact: true });
+  await searchToggle.click();
+  const search = sidebarHeader.getByLabel("ページを検索", { exact: true });
+  await expect(search).toBeVisible();
   results.push(
     await measure("memoList", [page], async () => {
-      const search = page.getByTestId("sidebar-header").getByLabel("ページを検索", { exact: true });
       await search.fill("Performance note 2");
       await expect(menu(page).getByText("Performance note", { exact: true })).toHaveCount(0);
       await search.fill("");
       await expect(menu(page).getByText("Performance note", { exact: true })).toBeVisible();
     }),
   );
+  await searchToggle.click();
   await menu(page).getByText("Performance note 2", { exact: true }).click();
   await expect(page.locator("main").getByLabel("ページタイトル")).toHaveValue(
     "Performance note 2",

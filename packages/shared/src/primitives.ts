@@ -6,7 +6,7 @@ export const MAX_ACCOUNT_DISPLAY_NAME_LENGTH = 64;
 // 64 UTF-16 code units -> max 192 UTF-8 bytes (or 256 bytes for 64x4-byte upper bound)
 // + 16-byte AES-GCM tag -> max 272 bytes -> 363 base64url chars (364 upper bound).
 // Min 1 UTF-8 byte + 16-byte AES-GCM tag = 17 bytes -> 23 base64url chars.
-export const MIN_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH = 23;
+const MIN_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH = 23;
 export const MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH = 364;
 
 const forbiddenDisplayNamePattern = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;

@@ -58,17 +58,25 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       if (width === 390) {
         const sidebar = page.locator('[data-testid="sidebar"]');
         for (const locator of [
+          sidebar.getByRole("button", { name: /^ワークスペースを切り替え / }),
+          sidebar.getByRole("button", { name: "検索", exact: true }),
           sidebar.getByRole("button", { name: /すべてのメモ/ }),
           sidebar.getByRole("button", { name: "お気に入り", exact: true }),
           sidebar.locator('[data-testid="page-link"]').first(),
-          sidebar.getByRole("button", { name: "新しいページ", exact: true }),
+          sidebar.getByRole("button", { name: "ページを追加", exact: true }),
+          sidebar.getByRole("button", { name: "タグ", exact: true }),
           sidebar.getByRole("button", { name: "設定とセキュリティ", exact: true }),
           sidebar.getByRole("button", { name: "ロック", exact: true }),
-          sidebar.getByRole("button", { name: "ページを追加", exact: true }),
-          sidebar.locator('[data-testid="sidebar-search"]'),
+          sidebar.getByRole("button", { name: "テーマ切り替え", exact: true }),
         ]) {
           expect(requireValue(await locator.boundingBox()).height).toBeGreaterThanOrEqual(44);
         }
+        await sidebar.getByRole("button", { name: "検索", exact: true }).click();
+        expect(
+          requireValue(await sidebar.locator('[data-testid="sidebar-search"]').boundingBox())
+            .height,
+        ).toBeGreaterThanOrEqual(44);
+        await sidebar.getByRole("button", { name: "検索", exact: true }).click();
       }
       await checkSettingsInShortViewport(page, width);
       if (width <= 960) await page.getByRole("button", { name: "メニュー", exact: true }).click();
@@ -200,6 +208,7 @@ test("画面幅とメニューの開閉を往復しても検索・フィルタ�
   await title.fill("保持する編集内容");
   const sidebar = page.getByTestId("sidebar");
   await expect(page.getByRole("complementary", { name: "サイドバー" })).toBeVisible();
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   const search = page.getByRole("textbox", { name: "ページを検索" });
   await search.fill("保持する");
   await page.getByRole("button", { name: "お気に入り", exact: true }).click();
@@ -299,6 +308,7 @@ for (const hasTouch of [false, true]) {
         query: "マイ",
         hasTouch,
       });
+      await page.getByRole("button", { name: "検索", exact: true }).click();
       await expect(page.locator('[data-testid="sidebar-search"]')).not.toContainText("⌕");
     });
 
