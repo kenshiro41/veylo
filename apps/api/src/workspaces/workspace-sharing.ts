@@ -6,7 +6,7 @@ import {
   type WorkspaceJoinBody,
   type WorkspaceStopSharingBody,
 } from "@veylo/shared/requests";
-import { validAccess } from "./workspace-access";
+import { requireCurrentAccess } from "./workspace-access";
 
 export async function stopWorkspaceSharing(
   { db, recentDb }: { db: D1AccountRepository; recentDb: D1AccountRepository },
@@ -17,7 +17,7 @@ export async function stopWorkspaceSharing(
   const vault = await db.vault(userId, id);
   if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted)
     throw new HTTPException(403);
-  await validAccess(db, userId, access);
+  await requireCurrentAccess(db, userId, access);
   if (!(await recentDb.stopSharing(userId, { id, ownerId: userId, access, metadata }, baseVersion)))
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
 }
@@ -41,9 +41,10 @@ export async function createWorkspaceInvitation(
 export async function joinWorkspace(
   db: D1AccountRepository,
   userId: string,
-  { id, token, access }: WorkspaceJoinBody,
+  { id, token, access, keyVersion }: WorkspaceJoinBody,
 ) {
-  await validAccess(db, userId, access);
-  if (!(await db.joinWorkspace(userId, id, await tokenHash(token), access)))
-    throw new HTTPException(409, { message: "INVITATION_UNAVAILABLE" });
+  await requireCurrentAccess(db, userId, access);
+  if (await db.joinWorkspace(userId, id, await tokenHash(token), { access, keyVersion })) return;
+  await requireCurrentAccess(db, userId, access);
+  throw new HTTPException(409, { message: "INVITATION_UNAVAILABLE" });
 }

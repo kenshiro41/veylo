@@ -2,6 +2,8 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   add,
+  createWorkspace,
+  disconnect,
   renameWorkspace,
   switchWorkspace,
   joinWorkspace,
@@ -17,17 +19,57 @@ import { createItem } from "../packages/core/src/index";
 import {
   encryptItem,
   encryptWorkspaceName,
+  decryptWorkspaceName,
   unlockWorkspaces,
   newWorkspace,
   workspaceKeyBytes,
   encryptWorkspaceInvitation,
   encode,
+  rotateVaultWithNewAccessKey,
+  unlock,
 } from "../packages/crypto/src/index";
 import { workspaceSchema } from "../packages/shared/src/index";
+import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
+it.each(["committed", "uncommitted", "disconnected"] as const)(
+  "only opens a workspace confirmed after a lost creation response: %s",
+  async (outcome) => {
+    const personal = useVault.getState().workspaceId;
+    let attempted: v.InferOutput<typeof workspaceSchema> | undefined;
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/workspaces" && init?.method === "POST") {
+        attempted = v.parse(workspaceSchema, jsonBody(init));
+        if (outcome === "disconnected") await disconnect();
+        if (outcome === "committed") throw new DOMException("response timed out", "TimeoutError");
+        throw new TypeError("response lost");
+      }
+      if (path === "/api/workspaces")
+        return Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []);
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ session: testSession() });
+    if (outcome === "committed") {
+      await createWorkspace("Confirmed team");
+      expect(useVault.getState().workspaceId).toBe(requireValue(attempted).id);
+    } else {
+      await expect(createWorkspace("Unconfirmed team")).rejects.toThrow(
+        outcome === "disconnected" ? "クラウドセッションが切り替わりました" : "response lost",
+      );
+      expect(useVault.getState().workspaceId).toBe(personal);
+      expect(useVault.getState().workspaces.map((w) => w.id)).toEqual([personal]);
+    }
+    expect(
+      fetch.mock.calls.filter(
+        ([path, init]) => path === "/api/workspaces" && init?.method === "POST",
+      ),
+    ).toHaveLength(1);
+  },
+);
 it("downloads the confirmed version after a downgrade while preserving the unsent edit", async () => {
   const workspace = await newWorkspace(initial.bundle, initial.keys, "Team");
   await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
@@ -317,6 +359,7 @@ it("does not consume an invitation when its workspace metadata cannot be authent
   raw.fill(0);
   const fetch = mockApi(() => ({
     ...workspace,
+    keyVersion: 1,
     metadata: initial.bundle.vaults[0].master,
     encryptedKey,
   }));
@@ -407,4 +450,44 @@ it("clears workspaceNamePending on online personal workspace rename so fetchWork
   } finally {
     onlineSpy.mockRestore();
   }
+});
+
+it("publishes a personal name saved offline under the current generation after rotation", async () => {
+  await renameWorkspace("Offline name before rotation");
+  const [notes] = initial.bundle.vaults;
+  const rotated = await rotateVaultWithNewAccessKey(initial.bundle, notes.id, initial.recoveryKey);
+  rotated.vakBytes.fill(0);
+  await lockVault();
+  await currentDb().meta.put({ key: "bundle", value: rotated.bundle });
+  await openVault(initial.recoveryKey);
+  const currentKeys = await unlock(rotated.bundle, initial.recoveryKey);
+  let workspace = {
+    id: notes.id,
+    ownerId: rotated.bundle.id,
+    metadata: null as v.InferOutput<typeof workspaceSchema>["metadata"],
+  };
+  const fetch = mockApi((path, body, method) => {
+    if (path === "/api/keys") return { bundle: rotated.bundle, version: 1 };
+    if (path === "/api/workspaces") return [workspace];
+    if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
+    if (path === `/api/workspaces/${notes.id}` && method === "PUT") {
+      expect(body?.keyVersion).toBe(2);
+      workspace = v.parse(workspaceSchema, { ...workspace, metadata: body?.metadata });
+    }
+    return {};
+  });
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  expect(
+    fetch.mock.calls.some(
+      ([path, init]) => path === `/api/workspaces/${notes.id}` && init?.method === "PUT",
+    ),
+  ).toBe(true);
+  expect(await decryptWorkspaceName(requireValue(currentKeys.get(notes.id)), workspace)).toBe(
+    "Offline name before rotation",
+  );
+  await expect(
+    decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspace),
+  ).rejects.toThrow();
+  expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
 });

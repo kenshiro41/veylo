@@ -74,6 +74,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await drawer.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
       const settings = page.getByRole("dialog", { name: "設定とセキュリティ" });
       await expect(settings).toBeVisible();
+      await expect(settings).toHaveAttribute("aria-modal", "true");
       await expect(sidebar).toBeHidden();
       const focused = page.locator(":focus");
       await expect(settings.or(settings.locator(":focus")).and(focused)).toHaveCount(1);
@@ -137,6 +138,25 @@ for (const colorScheme of ["light", "dark"] as const) {
         const menu = page.getByRole("button", { name: "メニュー", exact: true });
         await expect(menu).toBeFocused();
         await expect(menu).toHaveAttribute("aria-expanded", "false");
+
+        await menu.click();
+        const drawer = page.getByRole("dialog", { name: "サイドバー" });
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole("button", { name: action.name, exact: true }).click();
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toHaveAttribute("aria-modal", "true");
+        await expect(page.getByTestId("sidebar")).toBeHidden();
+        const focused = page.locator(":focus");
+        await expect(dialog.or(dialog.locator(":focus")).and(focused)).toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(menu).toBeFocused();
+        await expect(menu).toHaveAttribute("aria-expanded", "false");
+
+        await menu.click();
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+        await expect(menu).toBeFocused();
       });
     }
 

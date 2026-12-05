@@ -452,6 +452,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
           id: crypto.randomUUID(),
           ownerId: useVault.getState().bundle?.id,
           metadata: null,
+          keyVersion: 1,
           encryptedKey: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
         }),
     ],

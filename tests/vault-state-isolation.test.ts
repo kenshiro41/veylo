@@ -8,6 +8,7 @@ import {
   initPostHogErrorTracking,
   resetPostHogErrorTracking,
 } from "@/application/observability/error-tracking.client";
+import { readDisplayedBase } from "@/application/pages/page-documents.client";
 import { VaultHistory } from "@/application/pages/vault-history.client";
 import { VaultPages } from "@/application/pages/vault-pages.client";
 import { VaultReading } from "@/application/pages/vault-reading.client";
@@ -224,6 +225,53 @@ function buildIsolatedActions() {
   };
   return { runtime, actions, workspaces, cleanup };
 }
+
+it("rejects a delayed key publication after IndexedDB has a newer version", async () => {
+  const { runtime, actions, cleanup } = buildIsolatedActions();
+  const store = await runtime.openStore(initial.bundle.id);
+  try {
+    await store.meta.bulkPut([
+      { key: "bundle", value: initial.bundle },
+      { key: "keyVersion", value: 2 },
+    ]);
+    await expect(actions.saveKeyBundle(store, initial.bundle, { version: 1 })).rejects.toThrow(
+      "巻き戻し",
+    );
+    expect((await store.meta.get("keyVersion"))?.value).toBe(2);
+  } finally {
+    await cleanup();
+  }
+});
+
+it("rejects an approved session when the open store contains another account's bundle", async () => {
+  const { runtime, actions, cleanup } = buildIsolatedActions();
+  const store = await runtime.openStore(initial.bundle.id);
+  const session = testSession();
+  const otherBundle = { ...initial.bundle, id: crypto.randomUUID() };
+  try {
+    await store.meta.put({ key: "bundle", value: otherBundle });
+    vi.stubGlobal("fetch", async () => Response.json(session));
+    await expect(actions.refreshSession()).rejects.toThrow("保管庫のアカウント識別子");
+    expect(useVault.getState().session).toBeNull();
+    expect(await store.meta.get("userId")).toBeUndefined();
+  } finally {
+    await cleanup();
+  }
+});
+
+it("keeps a deleted CRDT page out of the displayed history projection", async () => {
+  const { runtime, cleanup } = buildIsolatedActions();
+  await runtime.openStore(initial.bundle.id);
+  try {
+    runtime.crdt = await import("@/application/pages/page-crdt.client");
+    const item = { ...createItem(), title: "Deleted page" };
+    const page = runtime.crdt.loadPage(item, crypto.randomUUID(), true);
+    runtime.pageDocuments.set(item.id, page);
+    expect(readDisplayedBase(runtime, item.id)).toBeUndefined();
+  } finally {
+    await cleanup();
+  }
+});
 
 it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plaintext on lock", async () => {
   await lockVault();

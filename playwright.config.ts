@@ -18,7 +18,7 @@ export default defineConfig({
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
   webServer: {
-    command: "bun run dev",
+    command: "bun run db:migrate && bun run dev",
     url: "http://localhost:4317",
     reuseExistingServer: false,
     timeout: 60000,

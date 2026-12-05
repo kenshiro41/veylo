@@ -853,3 +853,12 @@ it("confirms a revision directly and rejects a substituted event matching a stor
   await expect(db.apply(syncEvent(forged, 2))).rejects.toThrow("差し替え");
   expect((await db.conflicts.get(local.id))?.remote).toEqual(conflictedRemote);
 });
+
+it("preserves an existing snapshot when a different revision claims its confirmed version", async () => {
+  const item = encryptedItem();
+  await db.items.put({ id: item.id, item, version: 2, localOrder: 0 });
+  const remote = { ...item, revisionId: crypto.randomUUID() };
+  await expect(db.apply(syncEvent(remote, 2))).rejects.toThrow("差し替え");
+  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect(await db.revisions.count()).toBe(0);
+});

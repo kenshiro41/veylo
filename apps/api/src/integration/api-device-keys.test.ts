@@ -573,6 +573,25 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
   };
   const rotate = (grants: (typeof g1)[]) =>
     call("/keys", { bundle: nextSyncedBundle, baseVersion: 1, nextAccessKeyVersion: 2, grants });
+  const current = {
+    ...nextSyncedBundle,
+    passkeyAccess: { ...nextSyncedBundle.passkeyAccess, keyVersion: 1 },
+  };
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle: current,
+    bundleVersion: 1,
+    accessKeyVersion: 1,
+  });
+  const vault = current.vaults[0];
+  expect(
+    await result(
+      await call("/keys", {
+        bundle: { ...current, vaults: [{ ...vault, keyVersion: 2, previous: [vault] }] },
+        baseVersion: 1,
+      }),
+    ),
+  ).toEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
   accounts.deviceById.mockResolvedValueOnce(null);
   expect(await result(await rotate([g1]))).toEqual({
     status: 403,

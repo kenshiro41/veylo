@@ -58,6 +58,10 @@
   box-shadow: 0 8px 24px #0f172a1a;
 }
 
+body:has([data-sidebar-modal-open]) .approvalBanner {
+  display: none;
+}
+
 .approvalBannerBody {
   flex: 1;
   min-width: 0;
