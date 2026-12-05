@@ -48,13 +48,36 @@ function useSidebarMenu() {
   const menuOpen = compact && open;
   const store = useDialogStore({ open: menuOpen, setOpen });
   const closeButton = useRef<HTMLButtonElement>(null);
+  const skipFocusOnHide = useRef(false);
+  const hideForPanel = () => {
+    if (!menuOpen) return;
+    skipFocusOnHide.current = true;
+    store.hide();
+  };
+  const autoFocusOnHide = () => {
+    if (skipFocusOnHide.current) {
+      skipFocusOnHide.current = false;
+      return false;
+    }
+    return compact;
+  };
+  useEffect(() => {
+    if (menuOpen) skipFocusOnHide.current = false;
+  }, [menuOpen]);
   useEffect(() => {
     const media = window.matchMedia(compactQuery);
     const reset = () => setOpen(false);
     media.addEventListener("change", reset);
     return () => media.removeEventListener("change", reset);
   }, []);
-  return { compact, menuOpen, store, closeButton };
+  return {
+    compact,
+    menuOpen,
+    store,
+    closeButton,
+    hideForPanel,
+    autoFocusOnHide: compact ? autoFocusOnHide : false,
+  };
 }
 
 function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
@@ -66,7 +89,7 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
     menu.store.hide();
   };
   const openPanel: SidebarPanel = (next, origin) => {
-    menu.store.hide();
+    menu.hideForPanel();
     panel(next, { origin });
   };
   const followLink = usePageLinks(choose);
@@ -79,7 +102,10 @@ function useWorkspaceLayout(panel: WorkspaceProps["panel"]) {
 export default function Workspace({ dark, toggleDark, panel, navigationFocus }: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, followLink, reviewRotation, style } =
     useWorkspaceLayout(panel);
-  const { compact, menuOpen, store, closeButton } = menu;
+  const { compact, menuOpen, store, closeButton, autoFocusOnHide } = menu;
+  const sidebarDialogProps = compact
+    ? ({ role: "dialog", "aria-label": "サイドバー", "aria-modal": "true" } as const)
+    : ({ role: "presentation" } as const);
   const menuTrigger = compact && (
     <DialogDisclosure
       store={store}
@@ -97,8 +123,7 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
         <Dialog
           store={store}
           id="workspace-sidebar"
-          role={compact ? "dialog" : "presentation"}
-          aria-label={compact ? "サイドバー" : undefined}
+          {...sidebarDialogProps}
           data-testid="sidebar"
           className={styles.sidebar}
           modal={compact}
@@ -107,7 +132,7 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
           unmountOnHide={false}
           focusable={compact}
           autoFocusOnShow={compact}
-          autoFocusOnHide={compact}
+          autoFocusOnHide={autoFocusOnHide}
           initialFocus={closeButton}
           backdrop={compact && <div className={styles.sidebarBackdrop} />}
         >
