@@ -108,6 +108,7 @@ const beforeEachFixture2 = () => {
   accounts.enrollDeviceKey.mockResolvedValue(true);
   accounts.startPasskeySession.mockResolvedValue(true);
   accounts.createWorkspace.mockResolvedValue(true);
+  accounts.renameWorkspace.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId, writable: true });

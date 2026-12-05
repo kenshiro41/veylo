@@ -212,11 +212,18 @@ export class D1VaultRepository {
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result.meta.changes === 1;
   }
-  async renameWorkspace(userId: string, id: string, metadata: Envelope) {
+  async renameWorkspace(
+    userId: string,
+    id: string,
+    input: { metadata: Envelope; keyVersion: number },
+  ) {
+    const { metadata, keyVersion } = input;
     const result = await this.db
       .insert(workspaces)
       .select(sql`select ${id}, ${userId}, ${JSON.stringify(metadata)}
-        where ${this.authorized(userId)}`)
+        from vaults where id = ${id} and user_id = ${userId} and deleted = 0
+        and kind in ('notes', 'workspace') and key_version = ${keyVersion}
+        and ${this.authorized(userId)}`)
       .onConflictDoUpdate({
         target: workspaces.id,
         set: { metadata },
@@ -224,7 +231,7 @@ export class D1VaultRepository {
       })
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
-    return result;
+    return result.meta.changes === 1;
   }
   async stopSharing(userId: string, workspace: Workspace, baseVersion: number) {
     const memberId = crypto.randomUUID();
@@ -328,10 +335,9 @@ export class D1VaultRepository {
     userId: string,
     id: string,
     hash: string,
-    { access, keyVersion }: { access: WorkspaceAccess; keyVersion?: number },
+    { access, keyVersion }: { access: WorkspaceAccess; keyVersion: number },
   ) {
     const memberId = crypto.randomUUID(); // The insert and token consumption are one D1 transaction, including concurrent joins.
-    // Legacy requests omit the preview generation; rotation deletes outstanding invitations atomically.
     const result = await this.db.batch([
       this.db
         .insert(workspaceMembers)
@@ -340,7 +346,7 @@ export class D1VaultRepository {
         and ${this.authorized(userId)}
         and ${this.currentWorkspaceWrappingKey(userId, access)}
         and exists (select 1 from vaults where id = workspace_invitations.workspace_id
-          and kind = 'workspace' and deleted = 0 and key_version = coalesce(${keyVersion ?? null}, key_version))
+          and kind = 'workspace' and deleted = 0 and key_version = ${keyVersion})
         `)
         .onConflictDoNothing(),
       this.db.delete(workspaceInvitations).where(sql`id = ${id} and exists (

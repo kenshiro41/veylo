@@ -36,10 +36,10 @@ it.each(["notes", "workspace"])(
   async (kind) => {
     const id = crypto.randomUUID();
     const metadata = bundle.vaults[0].master;
-    accounts.vault.mockResolvedValue({ id, kind, userId, deleted: false });
+    accounts.vault.mockResolvedValue({ id, kind, userId, deleted: false, keyVersion: 1 });
     notifyRoom.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    expect((await call(`/workspaces/${id}`, { metadata }, "PUT")).status).toBe(200);
-    expect(accounts.renameWorkspace).toHaveBeenCalledWith(userId, id, metadata);
+    expect((await call(`/workspaces/${id}`, { metadata, keyVersion: 1 }, "PUT")).status).toBe(200);
+    expect(accounts.renameWorkspace).toHaveBeenCalledWith(userId, id, { metadata, keyVersion: 1 });
     expect(pages.idFromName).toHaveBeenCalledWith(
       kind === "notes" ? `personal:${userId}` : `workspace:${id}`,
     );
@@ -48,7 +48,7 @@ it.each(["notes", "workspace"])(
       pageId: "scope",
     });
     notifyRoom.mockRejectedValueOnce(new Error("delivery interrupted"));
-    expect((await call(`/workspaces/${id}`, { metadata }, "PUT")).status).toBe(200);
+    expect((await call(`/workspaces/${id}`, { metadata, keyVersion: 1 }, "PUT")).status).toBe(200);
   },
 );
 it("uses the current approved passkey session for creation without requiring another assertion", async () => {
@@ -105,6 +105,39 @@ it("reports a key conflict if a workspace wrapping generation is stale at valida
   expect(await result(await call("/workspaces", workspace))).toEqual(conflict);
   expect(accounts.createWorkspace).toHaveBeenCalledExactlyOnceWith(userId, workspace);
 });
+it("requires a generation for metadata writes and invitation acceptance", async () => {
+  const id = crypto.randomUUID();
+  const path = `/workspaces/${id}`;
+  const metadata = bundle.vaults[0].master;
+  const upgrade = { status: 409, body: { error: "CLIENT_UPDATE_REQUIRED" } };
+  expect(await result(await call(path, { metadata }, "PUT"))).toEqual(upgrade);
+  expect(await result(await call("/workspaces/join", { id, token: "A".repeat(43) }))).toEqual(
+    upgrade,
+  );
+  expect((await call(path, null, "PUT")).status).toBe(400);
+  expect(accounts.joinWorkspace).not.toHaveBeenCalled();
+  accounts.vault.mockResolvedValue({
+    id,
+    kind: "workspace",
+    userId,
+    deleted: false,
+    keyVersion: 2,
+  });
+  const conflict = { status: 409, body: { error: "KEY_CONFLICT" } };
+  expect(await result(await call(path, { metadata, keyVersion: 1 }, "PUT"))).toEqual(conflict);
+  expect(accounts.renameWorkspace).not.toHaveBeenCalled();
+  accounts.renameWorkspace.mockResolvedValueOnce(false);
+  expect(await result(await call(path, { metadata, keyVersion: 2 }, "PUT"))).toEqual(conflict);
+  expect(notifyRoom).not.toHaveBeenCalled();
+  accounts.vault.mockResolvedValueOnce({
+    id,
+    kind: "workspace",
+    userId,
+    deleted: true,
+    keyVersion: 2,
+  });
+  expect((await call(path, { metadata, keyVersion: 2 }, "PUT")).status).toBe(403);
+});
 it("validates workspace keys and ownership for creation, renaming and invitations", async () => {
   const workspace = {
     id: crypto.randomUUID(),
@@ -129,7 +162,13 @@ it("validates workspace keys and ownership for creation, renaming and invitation
   const sharedVault = { id: workspace.id, userId, kind: "workspace", keyVersion: 1 };
   accounts.vault.mockResolvedValue(sharedVault);
   expect(
-    (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
+    (
+      await call(
+        `/workspaces/${workspace.id}`,
+        { metadata: workspace.metadata, keyVersion: 1 },
+        "PUT",
+      )
+    ).status,
   ).toBe(200);
   const invitation = {
     id: crypto.randomUUID(),
@@ -151,20 +190,32 @@ it("validates workspace keys and ownership for creation, renaming and invitation
   );
   accounts.vault.mockResolvedValue({ ...sharedVault, userId: crypto.randomUUID() });
   expect(
-    (await call(`/workspaces/${workspace.id}`, { metadata: workspace.metadata }, "PUT")).status,
+    (
+      await call(
+        `/workspaces/${workspace.id}`,
+        { metadata: workspace.metadata, keyVersion: 1 },
+        "PUT",
+      )
+    ).status,
   ).toBe(403);
   expect((await call(`/workspaces/${workspace.id}/invitations`, invitation)).status).toBe(403);
   expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(404);
-  accounts.invitation.mockResolvedValue({ ...workspace, encryptedKey: invitation.encryptedKey });
+  accounts.invitation.mockResolvedValue({
+    ...workspace,
+    keyVersion: 1,
+    encryptedKey: invitation.encryptedKey,
+  });
   expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(200);
   accounts.joinWorkspace.mockResolvedValue(true);
-  expect((await call("/workspaces/join", { ...invitation, access: workspace.access })).status).toBe(
-    200,
-  );
+  expect(
+    (await call("/workspaces/join", { ...invitation, access: workspace.access, keyVersion: 1 }))
+      .status,
+  ).toBe(200);
   accounts.joinWorkspace.mockResolvedValue(false);
-  expect((await call("/workspaces/join", { ...invitation, access: workspace.access })).status).toBe(
-    409,
-  );
+  expect(
+    (await call("/workspaces/join", { ...invitation, access: workspace.access, keyVersion: 1 }))
+      .status,
+  ).toBe(409);
 });
 it("only allows a workspace owner to list members and assign valid member roles", async () => {
   const id = crypto.randomUUID();
@@ -221,7 +272,8 @@ it.each([undefined, { userId, kind: "passwords" }])(
     const id = crypto.randomUUID();
     accounts.vault.mockResolvedValue(vault);
     expect(
-      (await call(`/workspaces/${id}`, { metadata: bundle.vaults[0].master }, "PUT")).status,
+      (await call(`/workspaces/${id}`, { metadata: bundle.vaults[0].master, keyVersion: 1 }, "PUT"))
+        .status,
     ).toBe(403);
     expect(
       (

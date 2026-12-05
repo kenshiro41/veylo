@@ -64,6 +64,7 @@
 
 - 作成・参加・共有停止の応答を失った場合、同じアカウントの保管庫を開いている間にワークスペース一覧を再取得し、対象、所有者、共有鍵世代と送信した暗号化ラップが一致した時点で確定結果を反映します。照合できない場合は既存のローカル状態を保持し、通常の同期でサーバーの状態を取得します。
 - `Workspace` と `Panels`（`restore` と `rotation` 以外）は `workspaceId` を含む `key` で再マウントされ、ワークスペース切替時には `queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot })` で前ワークスペースのメンバー一覧を破棄します。
+- オフライン中の個人ワークスペース名は IndexedDB に暗号化して保留します。送信時に保持中の VMK で読み、現在の VMK で再暗号化します。鍵世代が競合した場合は保留名を保持します。
 - ワークスペース名の変更（`current.name` 更新）で無関係な状態・メンバー一覧の再取得・発行済み招待リンクを破棄しないよう、`WorkspaceSharing` の `key` は `sharing:${current.id}` に留め、名前入力欄 `WorkspaceName` のみ `name:${currentKey}` で再初期化します。
 
 ### ブラウザランタイムの寿命

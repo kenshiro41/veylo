@@ -212,7 +212,7 @@ test("SA-02: an approved workspace member can persist an invalid GCM event befor
   });
   expect(
     await accounts.joinWorkspace(member.bundle.id, invitationId, "audit-token-hash", {
-      access: { ...access, vaultId: member.bundle.vaults[0].id },
+      access: { ...access, vaultId: member.bundle.vaults[0].id }, keyVersion: 1,
     }),
   ).toBe(true);
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [

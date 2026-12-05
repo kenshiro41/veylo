@@ -12,6 +12,7 @@ import {
   unlockWorkspaces,
   encryptWorkspaceName,
   decryptWorkspaceName,
+  previousWorkspaceNameKeys,
   workspaceKeyBytes,
   wrapWorkspaceKey,
   encryptWorkspaceInvitation,
@@ -29,9 +30,11 @@ import {
 import { type LocalStore } from "@veylo/storage";
 import {
   persistRemoteWorkspaces,
+  publishPendingWorkspaceName,
   publishWorkspace,
   reconcileWorkspaces,
   rememberWorkspace,
+  workspaceNameVersion,
 } from "./workspace-publication.client";
 const set = useVault.setState;
 export class VaultWorkspaces {
@@ -44,14 +47,8 @@ export class VaultWorkspaces {
   };
   fetchWorkspaces = async () => {
     const store = this.runtime.requireStore();
-    const pending = v.parse(
-      v.optional(workspaceSchema),
-      (await store.meta.get("workspaceNamePending"))?.value,
-    );
-    if (pending) {
-      await api.v1.workspaces.update(pending.id, { metadata: pending.metadata });
-      await store.meta.delete("workspaceNamePending");
-    }
+    const bundle = requireValue(useVault.getState().bundle);
+    await publishPendingWorkspaceName(store, bundle, this.runtime.keys, this.workspaceScope(store));
     return api.v1.workspaces.list();
   };
   private async resolveWorkspaceList(remote: boolean, cached: Workspace[], received?: Workspace[]) {
@@ -128,10 +125,7 @@ export class VaultWorkspaces {
     names: { failed: boolean };
   }) {
     const { w, bundle, currentKeys, cached, names } = params;
-    const previousKeys =
-      bundle.vaults
-        .find((vault) => vault.id === w.id)
-        ?.previous.map((key) => itemKey(currentKeys, { vaultId: w.id, ...key })) ?? [];
+    const previousKeys = previousWorkspaceNameKeys(currentKeys, bundle, w);
     const previous = cached.find((c) => c.id === w.id && c.ownerId === w.ownerId);
     for (const candidate of previous ? [w, { ...w, metadata: previous.metadata }] : [w]) {
       try {
@@ -279,17 +273,21 @@ export class VaultWorkspaces {
       const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
       if (!workspace || workspace.ownerId !== state.bundle?.id)
         throw new Error("名前を変更できるのは所有者だけです");
-      if (workspace.access) this.requireWorkspaceCloud();
+      const assertScope = this.workspaceScope(store);
+      const keyVersion = workspaceNameVersion(requireValue(state.bundle), workspace);
+      const metadata = await encryptWorkspaceName(
+        itemKey(this.runtime.keys, { vaultId: workspace.id, keyVersion }),
+        workspace.id,
+        name,
+      );
       const encrypted = {
         ...v.parse(workspaceSchema, workspace),
-        metadata: await encryptWorkspaceName(
-          requireValue(this.runtime.keys.get(workspace.id)),
-          workspace.id,
-          name,
-        ),
+        metadata,
       };
-      if (state.session?.approved && !state.pendingKeys && navigator.onLine) {
-        await api.v1.workspaces.update(workspace.id, { metadata: encrypted.metadata });
+      if (workspace.access || (state.session?.approved && !state.pendingKeys && navigator.onLine)) {
+        assertScope();
+        await api.v1.workspaces.update(workspace.id, { metadata, keyVersion });
+        assertScope();
         if (!workspace.access) await store.meta.delete("workspaceNamePending");
       } else await store.meta.put({ key: "workspaceNamePending", value: encrypted });
       const list = await this.cachedWorkspaces(store);
@@ -382,7 +380,7 @@ export class VaultWorkspaces {
           candidateKeys.clear();
         }
         const remote = await publishWorkspace(candidate, assertScope, () =>
-          api.v1.workspaces.join({ id, token, access, keyVersion: workspace.keyVersion ?? 1 }),
+          api.v1.workspaces.join({ id, token, access, keyVersion: preview.keyVersion }),
         );
         if (remote) await this.loadWorkspaces(true, remote);
         else

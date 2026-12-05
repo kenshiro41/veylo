@@ -60,6 +60,7 @@ const apiErrorMessages = new Map<unknown, string>([
   ],
   ["ACCOUNT_EXISTS", "この保管庫は登録済みです。パスキーでログインしてください"],
   ["KEY_CONFLICT", "別の端末で鍵が更新されました。同期してから再試行してください"],
+  ["CLIENT_UPDATE_REQUIRED", "アプリを再読み込みしてから操作をやり直してください"],
   [
     "DEVICE_KEY_MISMATCH",
     "端末の暗号鍵または確認コードを確認できませんでした。操作をやり直してください",

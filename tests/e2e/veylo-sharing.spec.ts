@@ -176,9 +176,10 @@ async function joinAndEditSharedWorkspace({
   expect(
     (await api(member, `/workspaces/${sharedId}`, { metadata: joined.metadata }, "PUT")).status,
   ).toBe(403);
-  expect((await api(member, "/workspaces/join", { id, token, access: joined.access })).status).toBe(
-    409,
-  );
+  expect(
+    (await api(member, "/workspaces/join", { id, token, access: joined.access, keyVersion: 1 }))
+      .status,
+  ).toBe(409);
   const personalEvents = v.parse(pullSchema, (await api(member, "/sync?cursor=0")).body).events;
   expect(
     personalEvents.every(

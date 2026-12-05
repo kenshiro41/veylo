@@ -103,12 +103,11 @@ export class VaultAccountSession {
   }
 
   async acceptSession(store: LocalStore, session: Session) {
-    if (store.accountId && store.accountId !== session.userId) return false;
+    if (store.accountId !== session.userId) return false;
     return store.transaction("rw", store.meta, async () => {
-      const bundle = await store.bundle();
+      await store.bundle();
       const bound = (await store.meta.get("userId"))?.value;
-      if ((bound && bound !== session.userId) || (bundle && bundle.id !== session.userId))
-        return false;
+      if (bound && bound !== session.userId) return false;
       if (!bound) await store.meta.put({ key: "userId", value: session.userId });
       return true;
     });

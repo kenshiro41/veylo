@@ -1,6 +1,6 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
-import { grantUpdateConditions, keyUpdateSet, vaultUpdateCondition } from "./account-keys";
+import { grantUpdateConditions, keyUpdateSet, ownedVaultsCondition } from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
 import { sessionIdsCondition } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
@@ -226,7 +226,7 @@ export class D1AccountRepository extends D1PasskeyRepository {
         where not exists (select 1 from passkeys
           where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
       )`,
-      vaultUpdateCondition(userId, bundle, options),
+      ownedVaultsCondition(userId, bundle),
     );
     if (!options?.grants) {
       const result = (

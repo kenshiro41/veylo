@@ -5,6 +5,7 @@ import {
   hasNewerLocalEdit,
   isLoadedVaultScope,
   navigationFingerprint,
+  readDisplayedBase,
   resolveVisibleRow,
   syncLoadedFromDoc,
   touchPageDocument,
@@ -384,16 +385,6 @@ export class VaultReading {
     return { pending, conflicts };
   };
 
-  private readDisplayedBase = (id: string): Item | undefined => {
-    const page = this.runtime.pageDocuments.get(id);
-    if (page && !requireValue(this.runtime.crdt).pageDeleted(page)) {
-      return requireValue(this.runtime.crdt).readPage(page);
-    }
-    if (page) return undefined;
-    const loaded = this.runtime.loadedPages.get(id);
-    return loaded && !loaded.deleted ? loaded.item : undefined;
-  };
-
   refresh = async (options?: { ids?: Iterable<string> }) => {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
@@ -419,6 +410,8 @@ export class VaultReading {
       await runIncrementalRefresh(deps, { store, vaultId: vault.id, scope }, ids);
       return;
     }
-    await runFullRefresh(deps, { store, vaultId: vault?.id, scope }, this.readDisplayedBase);
+    await runFullRefresh(deps, { store, vaultId: vault?.id, scope }, (id) =>
+      readDisplayedBase(this.runtime, id),
+    );
   };
 }

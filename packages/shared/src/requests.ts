@@ -176,12 +176,11 @@ export const workspaceCreateSchema = checkedObject({
   metadata: envelopeSchema,
 });
 
-export const workspaceUpdateSchema = checkedObject({ metadata: envelopeSchema });
-// The original client permits nullable metadata from cached Workspace values;
-// keep that public type while the server continues rejecting null.
-export type WorkspaceUpdateBody = {
-  metadata: v.InferInput<typeof workspaceUpdateSchema>["metadata"] | null;
-};
+export const workspaceUpdateSchema = checkedObject({
+  metadata: envelopeSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type WorkspaceUpdateBody = v.InferInput<typeof workspaceUpdateSchema>;
 
 export const workspaceStopSharingSchema = checkedObject({
   access: workspaceAccessSchema,
@@ -212,7 +211,7 @@ export type WorkspaceInvitationCreateBody = v.InferOutput<typeof workspaceInvita
 export const workspaceJoinSchema = checkedObject({
   ...invitationTokenSchema.pipe[1].entries,
   access: workspaceAccessSchema,
-  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(101))),
+  keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),
 });
 export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
 

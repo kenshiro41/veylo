@@ -239,7 +239,7 @@ export async function saveAccountLabel(store: LocalStore, label: string) {
   await store.meta.put({ key: ACCOUNT_LABEL_KEY, value: sanitized });
 }
 
-export async function upsertLocalPasskey(store: LocalStore, record: LocalPasskeyRecord) {
+async function upsertLocalPasskey(store: LocalStore, record: LocalPasskeyRecord) {
   const existing = await loadLocalPasskeys(store);
   await saveLocalPasskeys(store, [...existing.filter((entry) => entry.id !== record.id), record]);
 }

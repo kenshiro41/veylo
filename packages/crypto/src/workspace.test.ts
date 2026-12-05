@@ -79,6 +79,12 @@ it("rotates a shared key while retaining history and distributing all generation
   await expect(
     unlockWorkspaces(owner.keys, owner.bundle, [{ ...next, keyVersion: 1 }]),
   ).rejects.toThrow("鍵が不正");
+  const staleName = { ...next, metadata: original.metadata };
+  const latest = await rotateWorkspace(owner.bundle, owner.keys, staleName);
+  await unlockWorkspaces(owner.keys, owner.bundle, [latest]);
+  expect(await decryptWorkspaceName(requireValue(owner.keys.get(next.id)), latest)).toBe(
+    "Shared history",
+  );
 });
 it("rotates the final supported workspace generation and rejects further rotation", async () => {
   const workspace = await newWorkspace(owner.bundle, owner.keys, "Final generation");

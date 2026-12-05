@@ -19,11 +19,14 @@ import { createItem } from "../packages/core/src/index";
 import {
   encryptItem,
   encryptWorkspaceName,
+  decryptWorkspaceName,
   unlockWorkspaces,
   newWorkspace,
   workspaceKeyBytes,
   encryptWorkspaceInvitation,
   encode,
+  rotateVaultWithNewAccessKey,
+  unlock,
 } from "../packages/crypto/src/index";
 import { workspaceSchema } from "../packages/shared/src/index";
 import { jsonBody } from "./fixtures/http";
@@ -356,6 +359,7 @@ it("does not consume an invitation when its workspace metadata cannot be authent
   raw.fill(0);
   const fetch = mockApi(() => ({
     ...workspace,
+    keyVersion: 1,
     metadata: initial.bundle.vaults[0].master,
     encryptedKey,
   }));
@@ -446,4 +450,44 @@ it("clears workspaceNamePending on online personal workspace rename so fetchWork
   } finally {
     onlineSpy.mockRestore();
   }
+});
+
+it("publishes a personal name saved offline under the current generation after rotation", async () => {
+  await renameWorkspace("Offline name before rotation");
+  const [notes] = initial.bundle.vaults;
+  const rotated = await rotateVaultWithNewAccessKey(initial.bundle, notes.id, initial.recoveryKey);
+  rotated.vakBytes.fill(0);
+  await lockVault();
+  await currentDb().meta.put({ key: "bundle", value: rotated.bundle });
+  await openVault(initial.recoveryKey);
+  const currentKeys = await unlock(rotated.bundle, initial.recoveryKey);
+  let workspace = {
+    id: notes.id,
+    ownerId: rotated.bundle.id,
+    metadata: null as v.InferOutput<typeof workspaceSchema>["metadata"],
+  };
+  const fetch = mockApi((path, body, method) => {
+    if (path === "/api/keys") return { bundle: rotated.bundle, version: 1 };
+    if (path === "/api/workspaces") return [workspace];
+    if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
+    if (path === `/api/workspaces/${notes.id}` && method === "PUT") {
+      expect(body?.keyVersion).toBe(2);
+      workspace = v.parse(workspaceSchema, { ...workspace, metadata: body?.metadata });
+    }
+    return {};
+  });
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  expect(
+    fetch.mock.calls.some(
+      ([path, init]) => path === `/api/workspaces/${notes.id}` && init?.method === "PUT",
+    ),
+  ).toBe(true);
+  expect(await decryptWorkspaceName(requireValue(currentKeys.get(notes.id)), workspace)).toBe(
+    "Offline name before rotation",
+  );
+  await expect(
+    decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspace),
+  ).rejects.toThrow();
+  expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
 });

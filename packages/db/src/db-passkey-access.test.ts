@@ -29,6 +29,14 @@ it("commits only wraps for registered credentials and adds a new registration wi
   expect(await db.updateKeys(bundle.id, enabled, 1)).toMatchObject({ bundleVersion: 2 });
   const next = withPasskeys(bundle, credential.id, spare.id);
   expect(await db.addUnlockPasskey(bundle.id, spare, next, 1)).toBe(false);
+  const newerVaults = next.vaults.map((vault) => ({
+    ...vault,
+    keyVersion: vault.keyVersion + 1,
+    previous: [...vault.previous, vault],
+  }));
+  expect(await db.addUnlockPasskey(bundle.id, spare, { ...next, vaults: newerVaults }, 2)).toBe(
+    false,
+  );
   expect(await db.passkey(spare.id)).toBeUndefined();
   expect(await db.addUnlockPasskey(bundle.id, spare, next, 2)).toBe(true);
   expect(await db.passkey(spare.id)).toMatchObject({ userId: bundle.id });
