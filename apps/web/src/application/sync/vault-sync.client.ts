@@ -11,8 +11,8 @@ import { VaultSyncStatus, selectedPageId } from "@/application/sync/vault-sync-s
 import { VaultSyncTransport } from "@/application/sync/vault-sync-transport.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
-import { ApiError } from "@veylo/api-client";
-import { type Session, type Workspace, requireValue, isRecord } from "@veylo/shared";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
+import { type Session, type Workspace, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { withSyncLock } from "@veylo/sync";
 
@@ -20,10 +20,9 @@ const set = useVault.setState;
 
 const fullSync = { keys: true, workspaces: true, pull: true };
 function shouldRefreshWorkspaceMetadata(error: unknown) {
-  if (!(error instanceof ApiError)) return false;
   return (
-    [404, 422].includes(error.status) ||
-    (error.status === 403 && isRecord(error.data) && error.data.error === "WORKSPACE_READ_ONLY")
+    (error instanceof ApiError && [404, 422].includes(error.status)) ||
+    isApiErrorCode(error, "WORKSPACE_READ_ONLY", 403)
   );
 }
 

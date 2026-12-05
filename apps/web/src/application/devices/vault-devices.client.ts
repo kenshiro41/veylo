@@ -34,7 +34,7 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { api, ApiError } from "@veylo/api-client";
+import { api, isApiErrorCode } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
   signRecoveryChallenge,
@@ -308,13 +308,7 @@ export class VaultDevices {
     try {
       return await api.v1.devices.recover.options();
     } catch (error) {
-      const isReauth =
-        error instanceof ApiError &&
-        error.status === 403 &&
-        typeof error.data === "object" &&
-        error.data !== null &&
-        (error.data as { error?: unknown }).error === "REAUTH_REQUIRED";
-      if (!isReauth) throw error;
+      if (!isApiErrorCode(error, "REAUTH_REQUIRED", 403)) throw error;
       const res = await loginWithPasskey({ expectedUserId: userId, store });
       if (res.session.userId !== userId)
         throw new Error("別のアカウントのパスキーです。この保管庫のパスキーを選び直してください", {

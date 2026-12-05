@@ -6,7 +6,7 @@ import {
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { ApiError, api, isTurnstileFailure } from "@veylo/api-client";
+import { api, isApiErrorCode, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
   accountDisplayNameSchema,
@@ -155,15 +155,7 @@ export async function loginWithPasskey(options?: {
   try {
     return await attemptPasskeyLogin(options ?? {});
   } catch (error) {
-    const code =
-      error instanceof ApiError &&
-      error.status === 409 &&
-      typeof error.data === "object" &&
-      error.data !== null &&
-      "error" in error.data
-        ? (error.data as { error?: unknown }).error
-        : undefined;
-    if (code === "DEVICE_SWITCH_RETRY" || code === "AUTH_RETRY")
+    if (isApiErrorCode(error, ["DEVICE_SWITCH_RETRY", "AUTH_RETRY"], 409))
       return attemptPasskeyLogin({ ...options, ignoreLocalDevice: true });
     throw error;
   }
@@ -199,10 +191,10 @@ type PrepareRegistration = (
 }>;
 
 function registrationRejected(error: unknown) {
-  if (isTurnstileFailure(error)) return true;
-  if (!(error instanceof ApiError) || !error.data || typeof error.data !== "object") return false;
-  const code = "error" in error.data ? error.data.error : undefined;
-  return error.status === 400 && (code === "CHALLENGE_MISSING" || code === "CHALLENGE_EXPIRED");
+  return (
+    isTurnstileFailure(error) ||
+    isApiErrorCode(error, ["CHALLENGE_MISSING", "CHALLENGE_EXPIRED"], 400)
+  );
 }
 
 function matchesRegistration(

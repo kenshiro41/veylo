@@ -6,7 +6,7 @@ import {
   type ManagedSocketVerifyOutcome,
 } from "@/application/managed-socket.client";
 import { api, ApiError } from "@veylo/api-client";
-import { type DeviceSocketMessage, deviceSocketMessageSchema, isRecord } from "@veylo/shared";
+import { type DeviceSocketMessage, deviceSocketMessageSchema } from "@veylo/shared";
 
 type DeviceSocketRole = "approved" | "pending";
 type DeviceApprovalOutcome = "approved" | "rejected" | "revoked";
@@ -241,11 +241,7 @@ export class DeviceSocket {
   private handleProbeError(error: unknown): ManagedSocketVerifyOutcome {
     if (this.connection.isStopped) return "stop";
     if (error instanceof ApiError && error.status === 401) {
-      if (
-        this.role === "approved" &&
-        isRecord(error.data) &&
-        error.data.error === "DEVICE_REVOKED"
-      ) {
+      if (this.role === "approved" && error.code === "DEVICE_REVOKED") {
         this.notifyRevoked();
         return "stop";
       }
