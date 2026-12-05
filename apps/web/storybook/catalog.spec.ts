@@ -142,6 +142,16 @@ test("dialog opens and closes from the catalog", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(storyUrl("primitives-dialog--large"));
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box?.width).toBeGreaterThan(560);
+  await checkAccessibility(page);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 });
 
 test("tag catalog adds comma-separated tags and retains options when selection changes", async ({

@@ -17,12 +17,14 @@ export function Dialog({
   children,
   close,
   dismissible = true,
+  size = "md",
   finalFocus,
 }: {
   title: string;
   children?: ReactNode;
   close: () => void;
   dismissible?: boolean;
+  size?: "md" | "lg";
   finalFocus?: ComponentProps<typeof AriakitDialog>["finalFocus"];
 }) {
   return (
@@ -36,7 +38,7 @@ export function Dialog({
       hideOnEscape={dismissible ? undefined : false}
       hideOnInteractOutside={dismissible ? undefined : false}
       backdrop={<div className={styles.backdrop} />}
-      className={styles.dialog}
+      className={size === "lg" ? `${styles.dialog} ${styles.large}` : styles.dialog}
     >
       <FocusTrapRegion enabled>
         <div className={styles.heading}>

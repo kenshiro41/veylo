@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { attachmentUrl, releaseAttachmentUrl, useVault } from "@/application/vault.client";
+import { displayPageTitle } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
 import { type Item } from "@veylo/core";
@@ -69,31 +70,40 @@ function TablePreview({ content }: { content: unknown }) {
     <div className={styles.tableScroll}>
       <table aria-label="表">
         <tbody>
-          {positions(table.rows).map(([key, row]) => (
-            <tr key={key}>
-              {positions(record(row).cells).map(([column, cell]) => (
-                <TableCell
-                  key={column}
-                  cell={cell}
-                  header={typeof table.headerRows === "number" && Number(key) < table.headerRows}
-                />
-              ))}
-            </tr>
-          ))}
+          {positions(table.rows).map(([key, row]) => {
+            const rowHeader =
+              typeof table.headerRows === "number" && Number(key) < table.headerRows;
+            return (
+              <tr key={key}>
+                {positions(record(row).cells).map(([column, cell]) => {
+                  const colHeader =
+                    typeof table.headerCols === "number" && Number(column) < table.headerCols;
+                  return (
+                    <TableCell
+                      key={column}
+                      cell={cell}
+                      scope={rowHeader ? "col" : colHeader ? "row" : undefined}
+                    />
+                  );
+                })}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
   );
 }
 
-function TableCell({ cell, header }: { cell: unknown; header: boolean }) {
+function TableCell({ cell, scope }: { cell: unknown; scope: "col" | "row" | undefined }) {
   const props = record(record(cell).props);
   const content = Array.isArray(cell) ? cell : record(cell).content;
   const colSpan = typeof props.colspan === "number" && props.colspan > 0 ? props.colspan : 1;
   const rowSpan = typeof props.rowspan === "number" && props.rowspan > 0 ? props.rowspan : 1;
-  const Tag = header ? "th" : "td";
+  const Tag = scope ? "th" : "td";
   return (
     <Tag
+      scope={scope}
       colSpan={colSpan}
       rowSpan={rowSpan}
       data-background-color={text(props.backgroundColor)}
@@ -201,17 +211,21 @@ function BlockBody({ block }: { block: Record<string, unknown> }) {
   return <TextBlock type={type} block={block} />;
 }
 
+function CheckListBlock({ block, body }: { block: Record<string, unknown>; body: ReactNode }) {
+  return (
+    <div>
+      {record(block.props).checked === true ? "完了：☑" : "未完了：☐"} {body}
+    </div>
+  );
+}
+
 function TextBlock({ type, block }: { type: string; block: Record<string, unknown> }) {
   const body = <Inline content={block.content} />;
   switch (type) {
     case "heading":
       return <HeadingBlock block={block} />;
     case "checkListItem":
-      return (
-        <div>
-          {record(block.props).checked === true ? "完了：☑" : "未完了：☐"} {body}
-        </div>
-      );
+      return <CheckListBlock block={block} body={body} />;
     case "toggleListItem":
       return (
         <div>
@@ -234,6 +248,8 @@ function TextBlock({ type, block }: { type: string; block: Record<string, unknow
       return <blockquote>{body}</blockquote>;
     case "divider":
       return <hr />;
+    case "pageBreak":
+      return <hr aria-label="改ページ" />;
     case "paragraph":
       return <div>{body}</div>;
     default:
@@ -343,7 +359,7 @@ export function PagePreview({ item }: { item: Item }) {
   return (
     <div className={styles.pagePreview}>
       <h3>
-        {item.icon} {item.title}
+        {item.icon} {displayPageTitle(item.title)}
       </h3>
       <dl className={styles.previewMetadata}>
         <dt>タグ</dt>

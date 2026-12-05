@@ -59,6 +59,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
+export const Large: Story = { args: { size: "lg" } };
 export const Pending: Story = { args: { dismissible: false } };
 export const ExplicitReturnFocus: Story = {
   render: (args) => <DialogWithReturnTarget {...args} />,

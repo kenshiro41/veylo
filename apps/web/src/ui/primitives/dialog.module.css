@@ -25,6 +25,10 @@
   box-shadow: 0 20px 80px #0002;
 }
 
+.large {
+  width: min(92vw, 920px);
+}
+
 .heading {
   display: flex;
   align-items: center;

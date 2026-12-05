@@ -7,16 +7,24 @@ export function Modal({
   children,
   close,
   dismissible = true,
+  size,
   finalFocus,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   dismissible?: boolean;
+  size?: ComponentProps<typeof Dialog>["size"];
   finalFocus?: ComponentProps<typeof Dialog>["finalFocus"];
 }) {
   return (
-    <Dialog title={title} close={close} dismissible={dismissible} finalFocus={finalFocus}>
+    <Dialog
+      title={title}
+      close={close}
+      dismissible={dismissible}
+      size={size}
+      finalFocus={finalFocus}
+    >
       {children}
       <ErrorNotice />
     </Dialog>
