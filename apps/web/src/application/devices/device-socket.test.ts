@@ -39,6 +39,7 @@ const onSessionExpired = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   MockSocket.instances = [];
   onDevicesChanged.mockReset();
   onApprovalOutcome.mockReset();
@@ -316,4 +317,69 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   await vi.advanceTimersByTimeAsync(1000);
   expect(onSessionExpired).toHaveBeenCalledOnce();
   expect(onDeviceRevoked).not.toHaveBeenCalled();
+});
+
+async function settleResponse(
+  deferred: { resolve: (value: Response) => void },
+  body: unknown,
+  init?: ResponseInit,
+) {
+  const response = Response.json(body, init);
+  const bodyRead = Promise.withResolvers<void>();
+  const originalText = response.text.bind(response);
+  response.text = async () => {
+    const text = await originalText();
+    bodyRead.resolve();
+    return text;
+  };
+  deferred.resolve(response);
+  await bodyRead.promise;
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+it("ignores stale session probe responses after resume() establishes a newer connection", async () => {
+  const onDeviceRevoked = vi.fn();
+  const staleRevoked = Promise.withResolvers<Response>();
+  const staleUnapproved = Promise.withResolvers<Response>();
+  const fetchMock = vi
+    .fn<() => Promise<Response>>()
+    .mockReturnValueOnce(staleRevoked.promise)
+    .mockReturnValueOnce(staleUnapproved.promise);
+  vi.stubGlobal("fetch", fetchMock);
+
+  socketClient = new DeviceSocket("approved", {
+    onDevicesChanged,
+    onDeviceRevoked,
+    onSessionExpired,
+  });
+  requireValue(MockSocket.instances.at(0)).close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  expect(socketClient.resume()).toBe(true);
+  const second = requireValue(MockSocket.instances.at(1));
+  second.open();
+  second.message({ type: "status", role: "approved", hasPending: false });
+
+  await settleResponse(staleRevoked, { error: "DEVICE_REVOKED" }, { status: 401 });
+  expect(onDeviceRevoked).not.toHaveBeenCalled();
+  expect(onSessionExpired).not.toHaveBeenCalled();
+  expect(second.readyState).toBe(1);
+
+  second.close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  requireValue(MockSocket.instances.at(2)).close(1006, "");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  expect(socketClient.resume()).toBe(true);
+  const fourth = requireValue(MockSocket.instances.at(3));
+  fourth.open();
+  await settleResponse(staleUnapproved, {
+    userId: crypto.randomUUID(),
+    deviceId: crypto.randomUUID(),
+    approved: false,
+  });
+  expect(onSessionExpired).not.toHaveBeenCalled();
+  expect(fourth.readyState).toBe(1);
 });
