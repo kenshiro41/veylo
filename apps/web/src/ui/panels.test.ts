@@ -632,3 +632,84 @@ it("distinguishes a tag containing punctuation from multiple tags and no tags", 
   const metadata = document.querySelector('[aria-label="選択した履歴"] dl');
   expect(metadata?.querySelector("dd")?.textContent).toBe("なし");
 });
+
+it("shows conflict diff summary, pane regions, wide dialog, and empty-title fallback", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(1280, 900);
+  try {
+    const item = createItem();
+    mocks.conflicts.mockResolvedValue([
+      {
+        id: item.id,
+        version: 2,
+        local: { revisionId: "local", deleted: false },
+        remote: { revisionId: "remote", deleted: true },
+        localItem: {
+          ...item,
+          title: "Local branch",
+          tags: ["A"],
+          blocks: [{ type: "paragraph", content: "local content" }],
+        },
+        remoteItem: {
+          ...item,
+          title: "Remote branch",
+          tags: ["B"],
+          blocks: [{ type: "paragraph", content: "remote content" }],
+        },
+      },
+      {
+        id: crypto.randomUUID(),
+        version: 3,
+        local: { revisionId: "empty-local", deleted: false },
+        remote: { revisionId: "empty-remote", deleted: false },
+        localItem: { ...item, id: crypto.randomUUID(), title: "   " },
+        remoteItem: { ...item, id: crypto.randomUUID(), title: "" },
+      },
+    ]);
+    flushSync(() =>
+      root.render(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() })),
+    );
+    const dialog = page.getByRole("dialog", { name: "編集内容を確認" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().getBoundingClientRect().width).toBeGreaterThan(560);
+    await expect
+      .element(page.getByText("違いがある項目：タイトル・タグ・本文・削除状態"))
+      .toBeVisible();
+    const localPane = page.getByRole("region", { name: "この端末" }).first();
+    const remotePane = page.getByRole("region", { name: "別の端末" }).first();
+    await expect.element(localPane.getByText("local content")).toBeVisible();
+    await expect.element(remotePane.getByText("remote content")).toBeVisible();
+    await expect.element(page.getByRole("article", { name: "無題のページ" })).toBeVisible();
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("renders pageBreak and table headerCols in PagePreview", async () => {
+  await previewRevision([
+    {
+      type: "table",
+      content: {
+        headerRows: 1,
+        headerCols: 1,
+        rows: [
+          {
+            cells: [[{ type: "text", text: "Corner" }], [{ type: "text", text: "ColHead" }]],
+          },
+          {
+            cells: [[{ type: "text", text: "RowHead" }], [{ type: "text", text: "BodyCell" }]],
+          },
+        ],
+      },
+    },
+    { type: "pageBreak" },
+  ]);
+  const body = page.getByRole("region", { name: "本文" });
+  await expect.element(body.getByRole("separator", { name: "改ページ" })).toBeVisible();
+  const table = body.getByRole("table").element();
+  expect(table.querySelector('th[scope="col"]')?.textContent).toBe("Corner");
+  expect(table.querySelectorAll('th[scope="col"]')).toHaveLength(2);
+  expect(table.querySelector('th[scope="row"]')?.textContent).toBe("RowHead");
+  expect(table.querySelector("td")?.textContent).toBe("BodyCell");
+});

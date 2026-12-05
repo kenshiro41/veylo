@@ -278,14 +278,42 @@ it("keeps the conflict button at least 44px tall inside the compact sync popover
   const previousHeight = window.innerHeight;
   await page.viewport(390, 844);
   try {
-    mountWorkspace();
+    const panel = vi.fn();
+    useVault.setState({ phase: "open", items: [createItem()] });
+    flushSync(() =>
+      root.render(createElement(Workspace, { dark: false, toggleDark: () => {}, panel })),
+    );
     flushSync(() => useVault.setState({ conflicts: 2 }));
-    await page.getByRole("button", { name: /^同期ステータス/ }).click();
+    const syncTrigger = page.getByTestId("sync-status-button");
+    await syncTrigger.click();
     const conflictButton = container.querySelector<HTMLButtonElement>(
       '[role="dialog"][aria-label="同期ステータス"] button',
     );
     expect(conflictButton?.textContent).toBe("2件の競合");
     expect(conflictButton?.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await page.getByRole("button", { name: "2件の競合", exact: true }).click();
+    await expect
+      .element(page.getByRole("dialog", { name: "同期ステータス" }))
+      .not.toBeInTheDocument();
+    expect(panel).toHaveBeenCalledWith("conflicts", { origin: syncTrigger.element() });
+  } finally {
+    await page.viewport(previousWidth, previousHeight);
+  }
+});
+
+it("passes the desktop conflict chip as the focus return origin", async () => {
+  const previousWidth = window.innerWidth;
+  const previousHeight = window.innerHeight;
+  await page.viewport(1280, 900);
+  try {
+    const panel = vi.fn();
+    useVault.setState({ phase: "open", items: [createItem()], conflicts: 1 });
+    flushSync(() =>
+      root.render(createElement(Workspace, { dark: false, toggleDark: () => {}, panel })),
+    );
+    const chip = page.getByRole("button", { name: "1件の競合", exact: true });
+    await chip.click();
+    expect(panel).toHaveBeenCalledWith("conflicts", { origin: chip.element() });
   } finally {
     await page.viewport(previousWidth, previousHeight);
   }

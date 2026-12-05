@@ -41,7 +41,7 @@ Storybook は `http://127.0.0.1:6006` で起動し、静的出力は `apps/web/s
 
 トークン値の正本は tokens.css、Props と実行可能な使用例は Story の Autodocs、使用方針は本書を正本とする。共通 UI 変更時は適用可能なバリアント・状態を Story に反映する。ライト / ダーク、PC / モバイルの viewport を切り替え、hover、Tab / Shift+Tab、Enter、Escape、フォーカス表示を確認する。操作ボタンには意味のあるラベル、アイコンボタンには accessible name、入力エラーには説明との関連付けを用いる。
 
-単一選択は SearchSelect、タグの複数選択・追加は TagSelect、入力ラベルは Field、確認を伴うモーダルは Dialog（起点が非表示になる画面遷移では、パネルの寿命を包含する所有者が現在の復帰先を参照する `finalFocus` を指定）、補足説明には IconTooltip を利用する。ネイティブ input を Field に組み合わせる。復旧キー入力は RecoveryKeyField を使い、必須・任意・無効化の条件と秘密値の所有・破棄は各フォームが担当する。独立した共通 Menu は存在する場合にカタログへ追加する。
+単一選択は SearchSelect、タグの複数選択・追加は TagSelect、入力ラベルは Field、確認を伴うモーダルは Dialog（通常幅は `size="md"`、競合比較など広い表示には `size="lg"` (`min(92vw, 920px)`) を指定し、起点が非表示になる画面遷移では、パネルの寿命を包含する所有者が現在の復帰先を参照する `finalFocus` を指定）、補足説明には IconTooltip を利用する。ネイティブ input を Field に組み合わせる。復旧キー入力は RecoveryKeyField を使い、必須・任意・無効化の条件と秘密値の所有・破棄は各フォームが担当する。独立した共通 Menu は存在する場合にカタログへ追加する。
 
 Story のデータは架空の値とローカル状態に限定する。認証・ストレージ・同期・ネットワークへの接続は行わない。Autodocs と a11y パネルは単体の確認、Storybook 用 Playwright はカタログの実際の描画・テーマ・操作・axe の検証を担当する。アプリの状態遷移や統合操作は既存 Browser Mode / E2E を正本とし、同じケースを Story に網羅的に複製しない。PR 標準 CI には Storybook 検証を含めず、カタログ変更時に上記コマンドと関連テスト・本番ビルドを個別に実行する。
 

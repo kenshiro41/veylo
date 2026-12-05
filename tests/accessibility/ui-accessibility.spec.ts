@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { type Page, type TestInfo, expect, test } from "@playwright/test";
-import { openSettings } from "../fixtures/browser/ui-regression.fixture";
+import { openSettings, seedPageConflict } from "../fixtures/browser/ui-regression.fixture";
 import {
   createVault,
   createVaultOnPage,
@@ -246,6 +246,49 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
         await expect(trigger).toBeFocused();
+      });
+
+      test(`競合比較の内容確認とフォーカスを検査する ${viewport.width}px`, async ({
+        page,
+      }, info) => {
+        await page.setViewportSize(viewport);
+        await createVault(page);
+        await seedPageConflict(page, {
+          remoteTitle: "別端末の比較用メモ",
+          remoteBody: "別端末の比較用本文",
+          localTitle: "この端末の比較用メモ",
+          localBody: "この端末の比較用本文",
+        });
+
+        const desktopTrigger = page.getByRole("button", { name: "1件の競合", exact: true });
+        const syncTrigger = page.getByTestId("sync-status-button");
+        if (viewport.width <= 960) {
+          await syncTrigger.press("Enter");
+          await page.getByRole("button", { name: "1件の競合", exact: true }).press("Enter");
+        } else {
+          await desktopTrigger.press("Enter");
+        }
+
+        const dialog = page.getByRole("dialog", { name: "編集内容を確認", exact: true });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole("region", { name: "この端末" })).toContainText(
+          "この端末の比較用本文",
+        );
+        await expect(dialog.getByRole("region", { name: "別の端末" })).toContainText(
+          "別端末の比較用本文",
+        );
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        ).toBe(true);
+        await checkAccessibility(page, info, `conflicts-${viewport.width}`, colorScheme);
+        await info.attach(`conflicts-${viewport.width}-${colorScheme}`, {
+          body: await dialog.screenshot({ animations: "disabled" }),
+          contentType: "image/png",
+        });
+
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(viewport.width <= 960 ? syncTrigger : desktopTrigger).toBeFocused();
       });
     }
 

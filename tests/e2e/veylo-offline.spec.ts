@@ -2,6 +2,12 @@ import { test, expect } from "@playwright/test";
 import * as v from "valibot";
 import { deviceSchema } from "../../packages/shared/src/index";
 import {
+  addBlankPage,
+  savePageTitleAndBody,
+  seedPageConflict,
+  waitForSavedRevision,
+} from "../fixtures/browser/ui-regression.fixture";
+import {
   registerFixtureHooks,
   createVault,
   chooseLocalVault,
@@ -202,4 +208,85 @@ test("セッション失効・ログアウト後も同じパスキーで再ロ�
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("再ログイン後も残るメモ");
+});
+
+test("変更履歴の内容を確認してから選択版を復元でき、確認だけでは保存内容を変えない", async ({
+  page,
+}) => {
+  await createVault(page);
+  const created = await addBlankPage(page);
+  await page.getByRole("button", { name: /^タグ / }).click();
+  await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("版1タグ");
+  await page.getByRole("option", { name: "「版1タグ」を追加", exact: true }).click();
+  await page.getByLabel("ページタイトル").click();
+  const revAfterTag = await waitForSavedRevision(page, created.pageId, created.revisionId);
+  const rev1 = await savePageTitleAndBody(page, created.pageId, revAfterTag, {
+    title: "版1のタイトル",
+    body: "版1の本文",
+  });
+  await savePageTitleAndBody(page, created.pageId, rev1, {
+    title: "版2のタイトル",
+    body: "版2の本文",
+    clearFirst: true,
+  });
+
+  await page.getByRole("button", { name: "変更履歴", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "変更履歴", exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog
+    .getByRole("button", { name: /版1のタイトル.*内容を確認/ })
+    .first()
+    .click();
+  const body = dialog.getByRole("region", { name: "本文" });
+  await expect(body).toContainText("版1の本文");
+  await expect(dialog.getByRole("list", { name: "タグ" })).toContainText("版1タグ");
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("版2のタイトル");
+
+  await dialog.getByRole("button", { name: "この版を復元", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("版1のタイトル");
+  await expect(page.locator(".bn-editor")).toContainText("版1の本文");
+  await expect(page.locator(".bn-editor")).not.toContainText("版2の本文");
+
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await unlockPasskey(page);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("版1のタイトル");
+  await expect(page.locator(".bn-editor")).toContainText("版1の本文");
+});
+
+test("競合の両版を比較してから選択でき、両方を残すと双方の本文が保持される", async ({ page }) => {
+  await createVault(page);
+  await seedPageConflict(page, {
+    remoteTitle: "別端末のタイトル",
+    remoteBody: "別端末の本文",
+    localTitle: "この端末のタイトル",
+    localBody: "この端末の本文",
+  });
+
+  const conflictChip = page.getByRole("button", { name: "1件の競合", exact: true });
+  await expect(conflictChip).toBeVisible();
+  await conflictChip.click();
+
+  const dialog = page.getByRole("dialog", { name: "編集内容を確認", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/違いがある項目：.*タイトル.*本文/)).toBeVisible();
+  await expect(dialog.getByRole("region", { name: "この端末" })).toContainText(
+    "この端末のタイトル",
+  );
+  await expect(dialog.getByRole("region", { name: "この端末" })).toContainText("この端末の本文");
+  await expect(dialog.getByRole("region", { name: "別の端末" })).toContainText("別端末のタイトル");
+  await expect(dialog.getByRole("region", { name: "別の端末" })).toContainText("別端末の本文");
+
+  await dialog.getByRole("button", { name: "両方を残す", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(conflictChip).toHaveCount(0);
+
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect(nav).toContainText("別端末のタイトル");
+  await expect(nav).toContainText("この端末のタイトル（競合コピー）");
+
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await unlockPasskey(page);
+  await expect(nav).toContainText("別端末のタイトル");
+  await expect(nav).toContainText("この端末のタイトル（競合コピー）");
 });
