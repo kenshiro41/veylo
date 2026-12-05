@@ -637,10 +637,10 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "currentWrites"
   },
   {
-    "file": "apps/web/src/application/pages/vault-reading.client.ts",
-    "snippet": "page && !requireValue(this.runtime.crdt).pageDeleted(page)",
+    "file": "apps/web/src/application/pages/page-documents.client.ts",
+    "snippet": "page && !requireValue(runtime.crdt).pageDeleted(page)",
     "mutator": "SecurityAndRegex",
-    "original": "!requireValue(this.runtime.crdt).pageDeleted(page)",
+    "original": "!requireValue(runtime.crdt).pageDeleted(page)",
     "replacement": "true"
   },
   {
@@ -695,10 +695,10 @@ export const criticalTargets: CriticalTarget[] = [
     "enclosing": true
   },
   {
-    "file": "apps/web/src/application/account/vault-account-session.client.ts",
-    "snippet": "bundle.id !== session.userId",
+    "file": "packages/storage/src/index.ts",
+    "snippet": "bundle.id !== this.accountId",
     "mutator": "ConditionalExpression",
-    "original": "bundle && bundle.id !== session.userId",
+    "original": "bundle && this.accountId && bundle.id !== this.accountId",
     "replacement": "false",
     "enclosing": true
   },

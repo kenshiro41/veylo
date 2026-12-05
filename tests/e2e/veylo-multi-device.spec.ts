@@ -454,15 +454,33 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 async function verifyMobileNotificationNavigation(page: Page, link: string) {
   const viewport = requireValue(page.viewportSize());
   await page.setViewportSize({ width: 390, height: 844 });
+  const banner = page.locator("output", { hasText: "新しい端末の承認リクエスト" });
+  const review = page.getByRole("button", { name: "確認する", exact: true });
+  await expect(banner).toBeVisible();
+
   const menu = page.getByRole("button", { name: "メニュー", exact: true });
   await menu.click();
   const sidebar = page.getByRole("dialog", { name: "サイドバー" });
   await expect(sidebar).toBeVisible();
+  await expect(banner).toBeHidden();
+  await expect(review).toHaveCount(0);
+
+  // Normal sidebar dismissal restores the banner, and reopening hides it again.
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await expect(banner).toBeVisible();
+  await expect(review).toBeVisible();
+
+  await menu.click();
+  await expect(sidebar).toBeVisible();
+  await expect(banner).toBeHidden();
+  await expect(review).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect
     .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
     .toBe(true);
-  await expect(page.getByRole("button", { name: "確認する", exact: true })).toHaveCount(0);
+
   await receiveApprovalLink(page, link);
   const approval = page.getByRole("dialog", { name: "新しい端末の承認" });
   await expect(approval).toBeVisible();
@@ -472,13 +490,22 @@ async function verifyMobileNotificationNavigation(page: Page, link: string) {
   await approval.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(approval).toHaveCount(0);
   await expect(sidebar).toBeVisible();
+  await expect(banner).toBeHidden();
+  await expect(review).toHaveCount(0);
   await expect
     .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
     .toBe(true);
+
   await page.keyboard.press("Escape");
   await expect(sidebar).toHaveCount(0);
   await expect(menu).toBeFocused();
-  await expect(page.getByRole("button", { name: "確認する", exact: true })).toBeVisible();
+  await expect(banner).toBeVisible();
+  await expect(review).toBeVisible();
+  await review.click();
+  await expect(approval).toBeVisible();
+  await approval.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(review).toBeFocused();
   await page.setViewportSize(viewport);
 }
 

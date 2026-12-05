@@ -73,15 +73,21 @@ it.each(["item", "vault"])(
       ...(field === "item" ? { id: crypto.randomUUID() } : { vaultId: crypto.randomUUID() }),
     };
     await expect(
-      synchronize(db, {
-        ...server(),
-        async push() {
-          throw new ApiError(409, { item: remote, version: 1 });
+      synchronize(
+        db,
+        {
+          ...server(),
+          async push() {
+            throw new ApiError(409, { item: remote, version: 1 });
+          },
         },
-      }),
+        undefined,
+        async () => "unauthenticated",
+      ),
     ).rejects.toThrow("一致");
     expect((await db.items.get(item.id))?.item).toEqual(item);
     expect(await db.conflicts.count()).toBe(0);
+    expect(await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
     expect(await db.queue.count()).toBe(1);
   },
 );
