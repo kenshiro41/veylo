@@ -77,8 +77,9 @@ export class VaultSocket {
     if (this.connection.isStopped || this.fallbackTimer || !this.callbacks.fallback) return;
     this.fallbackTimer = setTimeout(() => {
       this.fallbackTimer = undefined;
-      if (!this.connection.isStopped && !this.ready && navigator.onLine)
+      if (!this.connection.isStopped && !this.ready && navigator.onLine) {
         this.callbacks.fallback?.();
+      }
     }, 2000);
   }
 
@@ -164,12 +165,13 @@ export class VaultSocket {
     const pending = this.finish(this.pending, message.mutationId);
     if (!pending) return;
     pending.resolve(message.event);
-    if (message.previous !== undefined)
+    if (message.previous !== undefined) {
       this.callbacks.update?.({
         type: "update",
         event: navigationEvent(message.event),
         previous: message.previous,
       });
+    }
   }
 
   private handleTerminalClose(code: number, reason: string) {
@@ -205,8 +207,9 @@ export class VaultSocket {
     this.checked = false;
     this.clearFallback();
     this.rejectPending("WebSocket が切断されました");
-    if (this.connection.isStopped || this.handleTerminalClose(code, reason) || !navigator.onLine)
+    if (this.connection.isStopped || this.handleTerminalClose(code, reason) || !navigator.onLine) {
       return "stop";
+    }
     this.recordUpgradeFailure(opened);
     return this.resolveReconnectAction(code, opened);
   }
@@ -251,8 +254,9 @@ export class VaultSocket {
   }
 
   private rejectPending(message: string) {
-    for (const id of this.pending.keys())
+    for (const id of this.pending.keys()) {
       this.finish(this.pending, id)?.reject(new TypeError(message));
+    }
     for (const id of this.reads.keys()) this.finish(this.reads, id)?.reject(new TypeError(message));
   }
 
@@ -263,8 +267,9 @@ export class VaultSocket {
     if ("item" in reply) return reply;
     const { cursor, version, mutationId, previous } = reply;
     const event = { cursor, version, mutationId, item: mutation.item };
-    if (previous !== undefined && version === mutation.baseVersion + 1)
+    if (previous !== undefined && version === mutation.baseVersion + 1) {
       this.callbacks.update?.({ type: "update", event: navigationEvent(event), previous });
+    }
     return event;
   };
 

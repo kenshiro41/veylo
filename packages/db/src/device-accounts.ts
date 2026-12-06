@@ -114,8 +114,9 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
         input.approverDeviceId,
         input.expectedAccessKeyVersion,
       )
-    )
+    ) {
       return false;
+    }
     const now = Date.now();
     const approverSessionGuard =
       this.sessionId === undefined

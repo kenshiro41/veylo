@@ -141,16 +141,18 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
       ) ?? null,
   });
   if (confirmation) return <DeviceApprovalConfirmation confirmation={confirmation} />;
-  if (request && parseApprovalRequest(request)?.userId !== userId)
+  if (request && parseApprovalRequest(request)?.userId !== userId) {
     return <Notice variant="error">この承認リクエストは現在のアカウントと一致しません</Notice>;
-  if (devicesQuery.isError)
+  }
+  if (devicesQuery.isError) {
     return (
       <Notice variant="error">
         端末一覧を取得できませんでした。承認リンクを開き直してください。
       </Notice>
     );
+  }
   const target = devicesQuery.data;
-  if (!target)
+  if (!target) {
     return (
       <output>
         {target === null
@@ -158,6 +160,7 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
           : "承認対象の端末を確認しています…"}
       </output>
     );
+  }
   return <ApproveTarget target={target} request={request} onApproved={setConfirmation} />;
 }
 

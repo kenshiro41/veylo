@@ -14,8 +14,9 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
       config.columns.map((column) => snakeCase(column.name)),
     );
     const indexes = await d1.prepare(`PRAGMA index_list(${config.name})`).all<{ name: string }>();
-    for (const index of config.indexes)
+    for (const index of config.indexes) {
       expect(indexes.results.map((row) => row.name)).toContain(index.config.name);
+    }
     const foreignKeys = await d1
       .prepare(`PRAGMA foreign_key_list(${config.name})`)
       .all<{ table: string; from: string; to: string }>();

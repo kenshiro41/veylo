@@ -98,8 +98,13 @@ export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
   if (new Set(next.vaults.map((vault) => vault.id)).size !== next.vaults.length) return false;
   return previous.vaults.every((vault) => {
     const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
-    if (!updated || updated.keyVersion < vault.keyVersion || !hasValidPreviousKeyVersions(updated))
+    if (
+      !updated ||
+      updated.keyVersion < vault.keyVersion ||
+      !hasValidPreviousKeyVersions(updated)
+    ) {
       return false;
+    }
     const history = new Map(updated.previous.map((key) => [key.keyVersion, key.recovery]));
     const current =
       updated.keyVersion === vault.keyVersion ? updated.recovery : history.get(vault.keyVersion);

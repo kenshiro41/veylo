@@ -302,8 +302,9 @@ it("rejects pasted invitation links outside the invitation URL format before sen
     `${location.origin}/pages/#invite=${code}`,
     `${location.origin}/#invite=${code}.extra`,
   ];
-  for (const link of invalid)
+  for (const link of invalid) {
     await expect(joinWorkspace(link)).rejects.toThrow("招待リンクまたはコードが不正です");
+  }
   expect(fetch).not.toHaveBeenCalled();
 });
 

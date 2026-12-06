@@ -98,8 +98,9 @@ export class VaultAccountSession {
       performance.now() < proof.deadline &&
       proof.session.deviceId === session.deviceId &&
       proof.session.userId === session.userId
-    )
+    ) {
       return proof;
+    }
   }
 
   async acceptSession(store: LocalStore, session: Session) {
@@ -211,12 +212,17 @@ export class VaultAccountSession {
     const { session, sessionEpoch, accountEpoch, expectedSession } = params;
     const openedUnbound = this.runtime.store === null;
     const store = this.runtime.store ?? (await this.openBoundStoreForSession(session));
-    if (!openedUnbound && this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+    if (!openedUnbound && this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)) {
       return null;
+    }
     if (!(await this.acceptSession(store, session))) {
       if (openedUnbound) this.runtime.closeStore();
-      if (openedUnbound || !this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+      if (
+        openedUnbound ||
+        !this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)
+      ) {
         this.clearCloudSession();
+      }
       throw new Error("このローカル保管庫は別のアカウントに接続されています");
     }
     return { store, openedUnbound };
@@ -228,8 +234,9 @@ export class VaultAccountSession {
     accountEpoch: number,
     expectedSession: Session | null,
   ): Promise<SessionRefreshResult> {
-    if (this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+    if (this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)) {
       return { status: "stale" };
+    }
     const accepted = await this.acceptRefreshedStoreSession({
       session,
       sessionEpoch,
@@ -246,8 +253,9 @@ export class VaultAccountSession {
         openedUnbound: accepted.openedUnbound,
         expectedSession,
       })
-    )
+    ) {
       return { status: "stale" };
+    }
     const previousSession = useVault.getState().session;
     this.syncSessionState(session, fingerprint, request);
     await reconcileSessionDisplayName(this.runtime, accepted.store, session, previousSession);

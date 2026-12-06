@@ -36,8 +36,9 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   const memberId = v.parse(idSchema, c.req.param("memberId"));
   const { role } = v.parse(workspaceMemberUpdateSchema, await c.req.json());
   const userId = await requireWorkspaceOwner(c, id);
-  if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role)))
+  if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role))) {
     throw new HTTPException(404);
+  }
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
@@ -55,8 +56,9 @@ workspacesRoutes.put("/api/workspaces/:id", async (c) => {
   const { metadata } = v.parse(workspaceUpdateSchema, await c.req.json());
   const userId = currentSession(c).userId;
   const vault = await accounts(c).vault(userId, id);
-  if (!vault || vault.userId !== userId || !["notes", "workspace"].includes(vault.kind))
+  if (!vault || vault.userId !== userId || !["notes", "workspace"].includes(vault.kind)) {
     throw new HTTPException(403);
+  }
   await accounts(c).renameWorkspace(userId, id, metadata);
   c.executionCtx.waitUntil(notifyWorkspace(c, vault.kind === "workspace" ? id : undefined));
   return c.json({ ok: true });

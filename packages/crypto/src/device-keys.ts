@@ -251,8 +251,9 @@ export async function verifyDeviceGrantSignature(params: {
     accessKeyVersion: grant.accessKeyVersion,
     createdAt: grant.createdAt,
   });
-  if (grant.approverKind === "recovery")
+  if (grant.approverKind === "recovery") {
     return verifyRecoverySignature(approverPublicKey, grant.signature, transcript);
+  }
   return verifyEcdsaSignature(approverPublicKey, grant.signature, transcript);
 }
 
@@ -264,13 +265,15 @@ export async function unwrapVaultAccessKeyForDevice(params: {
   expectedAccessKeyVersion?: number;
 }): Promise<Uint8Array> {
   const { grant, userId, approverPublicKey, targetDevice } = params;
-  if (grant.targetDeviceId !== targetDevice.deviceId)
+  if (grant.targetDeviceId !== targetDevice.deviceId) {
     throw new Error("この端末向けの鍵共有データではありません");
+  }
   if (
     params.expectedAccessKeyVersion !== undefined &&
     grant.accessKeyVersion !== params.expectedAccessKeyVersion
-  )
+  ) {
     throw new Error("端末の鍵共有世代が一致しません");
+  }
   const verified = await verifyDeviceGrantSignature({
     grant,
     userId,

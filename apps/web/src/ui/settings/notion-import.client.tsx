@@ -33,8 +33,9 @@ function useNotionImportFormModel({ close }: { close: () => void }) {
       await prepareNotionImport(file)
         .then((data) => active.current && setPreview(data))
         .catch((failure: unknown) => {
-          if (active.current)
+          if (active.current) {
             setError(failure instanceof Error ? failure.message : "ファイルを読み込めません");
+          }
         })
         .finally(() => {
           if (active.current) setStatus("");
@@ -50,9 +51,11 @@ function useNotionImportFormModel({ close }: { close: () => void }) {
         .then(() => importNotion(preview))
         .then(() => active.current && close())
         .catch((failure: unknown) => {
-          if (active.current)
+          if (active.current) {
             setError(failure instanceof Error ? failure.message : "インポートに失敗しました");
-          else report(failure);
+          } else {
+            report(failure);
+          }
         })
         .finally(() => {
           if (active.current) setStatus("");

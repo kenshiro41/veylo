@@ -40,11 +40,12 @@ it.each<Record<string, string>>([
 ])(
   "rejects mutation requests with invalid CSRF headers %j before touching storage",
   async (headers) => {
-    for (const path of ["/sync", "/logout"])
+    for (const path of ["/sync", "/logout"]) {
       expect(await result(await call(path, {}, "POST", headers))).toEqual({
         status: 403,
         body: { error: "ORIGIN_REJECTED" },
       });
+    }
     expect(accounts.session).not.toHaveBeenCalled();
     expect(accounts.removeSession).not.toHaveBeenCalled();
   },
@@ -199,11 +200,12 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
     status: 409,
     body: { error: "RECOVERY_NOT_CONFIGURED" },
   });
-  for (const path of ["/keys", "/devices", "/sessions", "/sync", `/files/${crypto.randomUUID()}`])
+  for (const path of ["/keys", "/devices", "/sessions", "/sync", `/files/${crypto.randomUUID()}`]) {
     expect(await result(await call(path))).toEqual({
       status: 403,
       body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
+  }
   const logout = await call("/logout", {});
   expect(logout.status).toBe(200);
   expect(cookies()).toContain("veylo_session=;");
@@ -212,11 +214,12 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
     [`/devices/${deviceId}/approve`, {}],
     ["/auth/reauth/options", {}],
     ["/keys", { bundle, baseVersion: 1 }],
-  ] as const)
+  ] as const) {
     expect(await result(await call(path, body))).toEqual({
       status: 403,
       body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
+  }
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(accounts.updateKeys).not.toHaveBeenCalled();
   expect((await call("/sessions/revoke", {})).status).toBe(403);
@@ -229,8 +232,9 @@ it("ends all account sessions after recent authentication while preserving appro
   });
   expect(accounts.removeSessions).toHaveBeenCalledExactlyOnceWith(userId);
   expect(accounts.changeDevice).not.toHaveBeenCalled();
-  for (const name of ["session", "human", "challenge"])
+  for (const name of ["session", "human", "challenge"]) {
     expect(cookies()).toContain(`veylo_${name}=;`);
+  }
 });
 it("logs out over HTTPS and expires the Secure host session cookie", async () => {
   env.APP_ORIGIN = "https://vault.example.org";
@@ -239,8 +243,9 @@ it("logs out over HTTPS and expires the Secure host session cookie", async () =>
   });
   expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
   expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
-  for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"])
+  for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"]) {
     expect(cookies()).toContain(attribute);
+  }
 });
 it.each(["", "veylo_session=expired-session"])(
   "logs out without human verification even when the session is missing or expired (%s)",
@@ -252,8 +257,9 @@ it.each(["", "veylo_session=expired-session"])(
     });
     expect(accounts.session).not.toHaveBeenCalled();
     expect(accounts.removeSession).toHaveBeenCalledTimes(cookie ? 1 : 0);
-    for (const name of ["session", "human", "challenge"])
+    for (const name of ["session", "human", "challenge"]) {
       expect(cookies()).toContain(`veylo_${name}=;`);
+    }
   },
 );
 it("reports an attempt to revoke the final approved device as a recoverable conflict", async () => {

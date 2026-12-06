@@ -21,8 +21,9 @@ export function grantUpdateConditions(
   options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
 ) {
   const conditions = [];
-  if (options?.nextAccessKeyVersion !== undefined)
+  if (options?.nextAccessKeyVersion !== undefined) {
     conditions.push(eq(users.accessKeyVersion, options.nextAccessKeyVersion - 1));
+  }
   if (!options?.grants) return conditions;
   const targetIds = JSON.stringify(options.grants.map((g) => g.targetDeviceId));
   conditions.push(
@@ -32,7 +33,7 @@ export function grantUpdateConditions(
         where d.id = entry.value and d.user_id = ${userId} and d.status = 'approved')
     )`,
   );
-  if (options.nextAccessKeyVersion !== undefined)
+  if (options.nextAccessKeyVersion !== undefined) {
     conditions.push(
       sql`not exists (
         select 1 from devices d
@@ -41,5 +42,6 @@ export function grantUpdateConditions(
           and not exists (select 1 from json_each(${targetIds}) as entry where entry.value = d.id)
       )`,
     );
+  }
   return conditions;
 }

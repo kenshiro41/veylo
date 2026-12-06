@@ -168,8 +168,9 @@ export class ManagedSocket {
       clearInterval(this.heartbeat);
       this.heartbeat = undefined;
       if (this.options.pingOnOpen) this.check();
-      if (this.options.heartbeatMs !== undefined)
+      if (this.options.heartbeatMs !== undefined) {
         this.heartbeat = setInterval(this.check, this.options.heartbeatMs);
+      }
     });
     socket.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
       if (this.stopped || this.currentSocket !== socket) return;

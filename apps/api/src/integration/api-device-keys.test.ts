@@ -684,7 +684,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
 
   accounts.deviceById.mockImplementation(async (_u: string, id: string) => {
-    if (id === pendingId)
+    if (id === pendingId) {
       return {
         id: pendingId,
         userId,
@@ -693,7 +693,8 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: pending.encryptPublicKey,
         keyFingerprint: pending.fingerprint,
       };
-    if (id === deviceId)
+    }
+    if (id === deviceId) {
       return {
         id: deviceId,
         userId,
@@ -702,6 +703,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: approver.encryptPublicKey,
         keyFingerprint: approver.fingerprint,
       };
+    }
     return undefined;
   });
 

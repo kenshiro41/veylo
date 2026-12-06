@@ -24,7 +24,9 @@ function relativePath(source: string, target: string) {
     if (part === "..") {
       if (!parts.length) return;
       parts.pop();
-    } else parts.push(part);
+    } else {
+      parts.push(part);
+    }
   }
   return parts.join("/");
 }
@@ -58,8 +60,9 @@ export function importLinkResolver(
       }
       const notion =
         /(^|\.)notion\.(so|site|com)$/i.test(parsed.hostname) && sourceId(parsed.pathname);
-      if (notion && ids.has(notion))
+      if (notion && ids.has(notion)) {
         return { handled: true as const, url: `#page=${ids.get(notion)}` };
+      }
       if (media) warnings.add("外部の画像・動画は自動取得せず、リンクとして取り込みました。");
       return { handled: true as const, url };
     }
@@ -103,7 +106,7 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
   const original = typeof props.url === "string" ? props.url : "";
   const resolved = resolve(original, true);
   const url = resolved?.url;
-  if (!url?.startsWith("veylo-file:") || !resolved?.name)
+  if (!url?.startsWith("veylo-file:") || !resolved?.name) {
     return {
       type: "paragraph",
       content: url
@@ -122,6 +125,7 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
             },
           ],
     };
+  }
   const name = resolved.name;
   return {
     ...node,
@@ -131,7 +135,7 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
 }
 export function importContentRewriter(resolve: ResolveImportLink) {
   const rewrite = (value: unknown): unknown => {
-    if (Array.isArray(value))
+    if (Array.isArray(value)) {
       return (value as unknown[]).flatMap((entry) => {
         const next = rewrite(entry);
         return typeof entry === "object" &&
@@ -142,14 +146,16 @@ export function importContentRewriter(resolve: ResolveImportLink) {
           ? (next as unknown[])
           : [next];
       });
+    }
     if (typeof value !== "object" || value === null) return value;
     const node = v.parse(recordSchema, value);
     if (node.type === "link" && typeof node.href === "string") {
       const resolved = resolve(node.href, false);
       return resolved ? { ...node, href: resolved.url } : node.content;
     }
-    if (typeof node.type === "string" && ["image", "video", "audio", "file"].includes(node.type))
+    if (typeof node.type === "string" && ["image", "video", "audio", "file"].includes(node.type)) {
       return rewriteMedia(node, resolve);
+    }
     return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, rewrite(child)]));
   };
   return rewrite;

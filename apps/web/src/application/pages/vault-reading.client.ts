@@ -45,8 +45,9 @@ export class VaultReading {
   };
 
   assertPageIdentity = (page: PageDocument, id: string, deleted: boolean, message: string) => {
-    if (page.id !== id || requireValue(this.runtime.crdt).pageDeleted(page) !== deleted)
+    if (page.id !== id || requireValue(this.runtime.crdt).pageDeleted(page) !== deleted) {
       throw new Error(message);
+    }
   };
 
   validateCandidatePage = (
@@ -93,8 +94,9 @@ export class VaultReading {
     if (
       useVault.getState().bundle?.vaults.find((vault) => vault.id === item.vaultId)?.kind ===
       "passwords"
-    )
+    ) {
       return;
+    }
     const candidate = await this.incomingCandidate(item.id);
     try {
       await this.validateNavigation(item, decrypted.value);
@@ -119,15 +121,17 @@ export class VaultReading {
       ...item,
       navigation: item.navigation,
     });
-    if (JSON.stringify(metadata) !== JSON.stringify(v.parse(pageMetadata, value)))
+    if (JSON.stringify(metadata) !== JSON.stringify(v.parse(pageMetadata, value))) {
       throw new Error("ページ一覧と本文が一致しません");
+    }
   }
 
   assertKnownVaultId = (vaultId: string, currentKeys: Unlocked) => {
     const vault = useVault.getState().bundle?.vaults.find((entry) => entry.id === vaultId);
     const shared = useVault.getState().workspaces.some((w) => w.id === vaultId && w.access);
-    if (!vault && !shared && !currentKeys.has(vaultId))
+    if (!vault && !shared && !currentKeys.has(vaultId)) {
       throw new Error("不正な保管庫のアイテムを検出しました");
+    }
   };
 
   assertKnownVault = (item: EncryptedItem, currentKeys: Unlocked) => {
@@ -158,8 +162,9 @@ export class VaultReading {
     if (row.item.vaultId !== this.actions().notesVault()?.id) return;
     if (hasNewerLocalEdit(this.runtime, row.id, readSeq) || this.reuseLoadedRevision(row)) return;
     const value = await decryptItem(itemKey(currentKeys, row.item), row.item);
-    if (epoch !== this.runtime.generation || hasNewerLocalEdit(this.runtime, row.id, readSeq))
+    if (epoch !== this.runtime.generation || hasNewerLocalEdit(this.runtime, row.id, readSeq)) {
       return;
+    }
     if (this.runtime.pageDocuments.has(row.id)) {
       this.mergeIntoLiveDocument(row, value, epoch);
       return;
@@ -282,8 +287,9 @@ export class VaultReading {
     );
     try {
       this.assertPageIdentity(page, row.id, row.item.deleted, "CRDT の識別情報が一致しません");
-      if (this.isStaleRead(scope.epoch, scope.accountEpoch))
+      if (this.isStaleRead(scope.epoch, scope.accountEpoch)) {
         throw new Error("保管庫はロックされています");
+      }
     } catch (error) {
       page.doc.destroy();
       throw error;
@@ -318,7 +324,9 @@ export class VaultReading {
     if (deleted) {
       this.runtime.displayedItems.delete(item.id);
       this.runtime.pageSearchIndex.delete(item.id);
-    } else this.runtime.displayedItems.set(item.id, item);
+    } else {
+      this.runtime.displayedItems.set(item.id, item);
+    }
   };
 
   recordLoadedVault = (

@@ -25,8 +25,9 @@ function pageStatusChanged(status: SyncStatus, selected: string | null, version:
 }
 async function reportedWorkspaces(status: SyncStatus, pendingName: unknown) {
   if (!status.workspaceList || pendingName) return;
-  if ((await workspaceFingerprint(status.workspaceList)) !== status.workspaces)
+  if ((await workspaceFingerprint(status.workspaceList)) !== status.workspaces) {
     throw new Error("ワークスペースの同期応答が一致しません");
+  }
   return status.workspaceList;
 }
 
@@ -48,8 +49,9 @@ export class VaultSyncStatus {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     if (cursor <= (await this.syncCursor(workspaceId))) return;
-    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration)
+    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration) {
       this.syncInBackground({ work: { cursor } });
+    }
   };
 
   private async localMetadata(store: LocalStore) {
@@ -82,8 +84,12 @@ export class VaultSyncStatus {
       store.meta.get("workspaceNamePending"),
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
-    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+    if (
+      !this.actions().isOpenGeneration(epoch) ||
+      accountEpoch !== this.runtime.accountGeneration
+    ) {
       return;
+    }
     const workspaces = metadata.workspaces !== status.workspaces || !!pendingName;
     const work = {
       keys: metadata.keys !== status.keys,
@@ -93,8 +99,12 @@ export class VaultSyncStatus {
     };
     if (metadata.pending || Object.values(work).some(Boolean)) {
       const workspaceList = await reportedWorkspaces(status, pendingName);
-      if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration)
+      if (
+        this.actions().isOpenGeneration(epoch) &&
+        accountEpoch === this.runtime.accountGeneration
+      ) {
         this.syncInBackground({ work: { ...work, workspaceList } });
+      }
     }
   };
 
@@ -109,8 +119,12 @@ export class VaultSyncStatus {
     ]);
     const ids = workspaceId ? [workspaceId] : (metadata.bundle?.vaults ?? []).map(({ id }) => id);
     const heads = await store.meta.bulkGet(ids.map((id) => `sync-head:${id}`));
-    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+    if (
+      !this.actions().isOpenGeneration(epoch) ||
+      accountEpoch !== this.runtime.accountGeneration
+    ) {
       return;
+    }
     const head = Math.max(cursor, ...heads.map((row) => Number(row?.value ?? 0)));
     const work = {
       keys: metadata.keys !== status.keys,
@@ -147,8 +161,9 @@ export class VaultSyncStatus {
       lockEpoch !== this.runtime.lockGeneration ||
       !this.isVaultOpenForSync() ||
       (epoch !== undefined && epoch !== this.runtime.generation)
-    )
+    ) {
       throw new Error("保管庫はロックされています");
+    }
   }
 
   private canPublishSync(lockEpoch: number, session: Session | null, accountEpoch: number) {
@@ -182,8 +197,9 @@ export class VaultSyncStatus {
     accountEpoch: number,
   ) {
     if (isDeviceRevokedError(e)) {
-      if (this.isSameApprovedSession(session, accountEpoch))
+      if (this.isSameApprovedSession(session, accountEpoch)) {
         await this.actions().lockRevokedDevice(true);
+      }
     } else if (e instanceof ApiError && e.status === 401) {
       if (accountEpoch === this.runtime.accountGeneration) this.actions().clearCloudSession();
     } else if (
