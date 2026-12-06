@@ -30,10 +30,12 @@ it("retries both counts when a new write is queued during counting", async () =>
   const runtime = new VaultRuntime();
   const { pendingCount, conflictCount, actions } = counts();
   const deferred = Promise.withResolvers<void>();
-  pendingCount.mockImplementationOnce(async () => {
-    runtime.writes = deferred.promise;
-    return 2;
-  }).mockResolvedValue(3);
+  pendingCount
+    .mockImplementationOnce(async () => {
+      runtime.writes = deferred.promise;
+      return 2;
+    })
+    .mockResolvedValue(3);
   conflictCount.mockResolvedValueOnce(1).mockResolvedValue(2);
   const result = awaitPendingCounts(runtime, actions);
   await Promise.resolve();

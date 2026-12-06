@@ -32,9 +32,11 @@ it("compares encrypted display names by content rather than object identity", ()
   expect(sessionChanged(session, previous)).toBe(true);
   expect(sessionChanged(previous, { ...previous, encryptedDisplayName: { ...envelope } })).toBe(false);
   expect(sessionChanged(previous, { ...previous, encryptedDisplayName: null })).toBe(true);
-  expect(sessionChanged(previous, {
-    ...previous,
-    encryptedDisplayName: { ...envelope, data: "C".repeat(23) },
-  })).toBe(true);
+  expect(
+    sessionChanged(previous, {
+      ...previous,
+      encryptedDisplayName: { ...envelope, data: "C".repeat(23) },
+    }),
+  ).toBe(true);
   expect(deviceScopeChanged(previous, { ...previous, approved: false })).toBe(false);
 });

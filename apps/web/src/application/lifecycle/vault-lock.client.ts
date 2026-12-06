@@ -3,7 +3,11 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 
 const set = useVault.setState;
 
-export function finishVaultLock(runtime: VaultRuntime, actions: Pick<VaultActions, "resetSyncQueue" | "clearPages" | "retainEditor" | "releaseEditor">, keepEditor: boolean) {
+export function finishVaultLock(
+  runtime: VaultRuntime,
+  actions: Pick<VaultActions, "resetSyncQueue" | "clearPages" | "retainEditor" | "releaseEditor">,
+  keepEditor: boolean,
+) {
   const unsaved = runtime.dirtyPages.size;
   runtime.generation++;
   actions.resetSyncQueue();

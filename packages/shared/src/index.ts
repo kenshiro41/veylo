@@ -1,10 +1,6 @@
 import * as v from "valibot";
 import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
-import {
-  devicePublicKeySchema,
-  deviceStatusSchema,
-  fingerprintSchema,
-} from "./device-auth";
+import { devicePublicKeySchema, deviceStatusSchema, fingerprintSchema } from "./device-auth";
 import {
   accountDisplayNameEnvelopeSchema,
   b64,
@@ -13,11 +9,7 @@ import {
   envelopeSchema,
   idSchema,
 } from "./primitives";
-import {
-  checkedObject,
-  checkedVariant,
-  hasValidPreviousKeyVersions,
-} from "./validation";
+import { checkedObject, checkedVariant, hasValidPreviousKeyVersions } from "./validation";
 export * from "./primitives";
 export * from "./device-auth";
 export * from "./device-approval";

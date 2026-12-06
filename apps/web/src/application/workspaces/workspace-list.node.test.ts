@@ -20,14 +20,19 @@ const shared: Workspace = {
 
 it("rejects a rollback including a missing version", () => {
   expect(() => reconcileWorkspaces([{ ...shared, keyVersion: 1 }], [shared])).toThrow("巻き戻し");
-  expect(() => reconcileWorkspaces([{ ...shared, keyVersion: undefined }], [shared])).toThrow("巻き戻し");
+  expect(() => reconcileWorkspaces([{ ...shared, keyVersion: undefined }], [shared])).toThrow(
+    "巻き戻し",
+  );
   expect(reconcileWorkspaces([{ ...shared, keyVersion: 3 }], [shared])).toEqual([
     { ...shared, keyVersion: 3 },
   ]);
 });
 
 it("retains removed shared workspaces as revoked without duplicating active entries", () => {
-  expect(reconcileWorkspaces([local], [local, shared])).toEqual([local, { ...shared, revoked: true }]);
+  expect(reconcileWorkspaces([local], [local, shared])).toEqual([
+    local,
+    { ...shared, revoked: true },
+  ]);
   expect(reconcileWorkspaces([shared], [local, shared])).toEqual([shared]);
   expect(shared.revoked).toBeUndefined();
 });

@@ -24,4 +24,3 @@ export function ensurePersonalWorkspace(bundle: KeyBundle, list: Workspace[]) {
   }
   return personal;
 }
-

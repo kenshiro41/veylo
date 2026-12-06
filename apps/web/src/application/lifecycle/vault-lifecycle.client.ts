@@ -394,6 +394,8 @@ export class VaultLifecycle {
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
-    return this.actions().runTeardown(() => finishVaultLock(this.runtime, this.actions(), keepEditor));
+    return this.actions().runTeardown(() =>
+      finishVaultLock(this.runtime, this.actions(), keepEditor),
+    );
   };
 }

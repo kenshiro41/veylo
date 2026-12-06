@@ -9,14 +9,11 @@ import {
 } from "react";
 import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
-import { AppLinkDialog } from "@/ui/app-link-dialog.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
+import { AppLinkDialog } from "@/ui/app-link-dialog.client";
 import { Brand } from "@/ui/brand";
-import {
-  DeviceApprovalBanner,
-  PendingApprovalModal,
-} from "@/ui/devices/device-approval.client";
+import { DeviceApprovalBanner, PendingApprovalModal } from "@/ui/devices/device-approval.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";

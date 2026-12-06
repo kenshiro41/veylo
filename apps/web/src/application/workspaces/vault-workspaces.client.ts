@@ -2,8 +2,11 @@ import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
-import { ensurePersonalWorkspace, reconcileWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
+import {
+  ensurePersonalWorkspace,
+  reconcileWorkspaces,
+} from "@/application/workspaces/workspace-list.client";
 import { api } from "@veylo/api-client";
 import {
   type Unlocked,

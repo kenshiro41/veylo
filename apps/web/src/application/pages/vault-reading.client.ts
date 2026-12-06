@@ -10,12 +10,12 @@ import {
   syncLoadedFromDoc,
   touchPageDocument,
 } from "@/application/pages/page-documents.client";
+import { awaitPendingCounts } from "@/application/pages/page-pending-counts.client";
 import {
   type ReadScope,
   runFullRefresh,
   runIncrementalRefresh,
 } from "@/application/pages/page-refresh.client";
-import { awaitPendingCounts } from "@/application/pages/page-pending-counts.client";
 import { openNavigation } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";

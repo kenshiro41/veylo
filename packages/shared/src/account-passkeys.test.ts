@@ -35,9 +35,13 @@ it("validates login and reauthentication device bindings", () => {
     newDevice: true,
   });
   expect(v.parse(reauthOptionsResponseSchema, options)).toEqual(options);
-  expect(v.safeParse(loginOptionsResponseSchema, { ...options, deviceId: "invalid" }).success).toBe(false);
+  expect(
+    v.safeParse(loginOptionsResponseSchema, { ...options, deviceId: "invalid" }).success,
+  ).toBe(false);
   expect(v.safeParse(reauthOptionsResponseSchema, { ...options, challenge: "" }).success).toBe(false);
-  expect(v.safeParse(reauthOptionsResponseSchema, { ...options, enrollDeviceKey: 1 }).success).toBe(false);
+  expect(
+    v.safeParse(reauthOptionsResponseSchema, { ...options, enrollDeviceKey: 1 }).success,
+  ).toBe(false);
 });
 
 it("requires valid registration expiry and WebAuthn options", () => {
@@ -50,7 +54,11 @@ it("requires valid registration expiry and WebAuthn options", () => {
     expiresInMs: 0,
   };
   expect(v.parse(registerOptionsResponseSchema, options)).toEqual(options);
-  expect(v.safeParse(registerOptionsResponseSchema, { ...options, expiresInMs: -1 }).success).toBe(false);
-  expect(v.safeParse(registerOptionsResponseSchema, { ...options, expiresInMs: 1.5 }).success).toBe(false);
+  expect(
+    v.safeParse(registerOptionsResponseSchema, { ...options, expiresInMs: -1 }).success,
+  ).toBe(false);
+  expect(
+    v.safeParse(registerOptionsResponseSchema, { ...options, expiresInMs: 1.5 }).success,
+  ).toBe(false);
   expect(v.safeParse(registerOptionsResponseSchema, { ...options, rp: null }).success).toBe(false);
 });

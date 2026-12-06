@@ -29,15 +29,20 @@ afterEach(() => {
   useVault.reset();
 });
 
-it("clears key references and visible state, releases the editor and reports unsaved edits", async () => {
+it("clears keys and visible state, releases the editor and reports unsaved edits", async () => {
   const bundle = v.parse(keyBundleSchema, legacy.bundle);
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt"]);
   runtime.keys.set(bundle.id, key);
   runtime.sealedVak = { key, envelope: bundle.vaults[0].master, keyVersion: 1 };
   runtime.dirtyPages.set("page", 1);
   useVault.setState({
-    phase: "open", bundle, selected: "page", workspaceId: "workspace",
-    accountDisplayName: "Private", conflicts: 2, approvalNotice: "notice",
+    phase: "open",
+    bundle,
+    selected: "page",
+    workspaceId: "workspace",
+    accountDisplayName: "Private",
+    conflicts: 2,
+    approvalNotice: "notice",
   });
   const mocks = lockActions();
   const locked = vi.fn();
@@ -52,8 +57,14 @@ it("clears key references and visible state, releases the editor and reports uns
     expect(mocks.releaseEditor).toHaveBeenCalledOnce();
     expect(mocks.retainEditor).not.toHaveBeenCalled();
     expect(useVault.getState()).toMatchObject({
-      phase: "locked", items: [], selected: null, workspaceId: null, workspaces: [],
-      conflicts: 0, accountDisplayName: undefined, approvalNotice: undefined,
+      phase: "locked",
+      items: [],
+      selected: null,
+      workspaceId: null,
+      workspaces: [],
+      conflicts: 0,
+      accountDisplayName: undefined,
+      approvalNotice: undefined,
     });
     expect(useVault.getState().error).toContain("保存できていない変更");
     expect(locked).toHaveBeenCalledOnce();
