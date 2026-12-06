@@ -630,7 +630,7 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "false"
   },
   {
-    "file": "apps/web/src/application/pages/vault-reading.client.ts",
+    "file": "apps/web/src/application/pages/page-pending-counts.client.ts",
     "snippet": "await currentWrites.catch(() => {});",
     "mutator": "AwaitAndPromiseControl",
     "original": "currentWrites.catch(() => {})",

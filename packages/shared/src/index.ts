@@ -1,22 +1,10 @@
 import * as v from "valibot";
 import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
-import {
-  devicePublicKeySchema,
-  deviceStatusSchema,
-  fingerprintSchema,
-  passkeyDeviceTypeSchema,
-} from "./device-auth";
+import { devicePublicKeySchema, deviceStatusSchema, fingerprintSchema } from "./device-auth";
 import { keyBundleSchema } from "./key-bundle";
 import { keyHistorySegmentSchema } from "./key-history";
-import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-import {
-  accountDisplayNameEnvelopeSchema,
-  b64,
-  credentialIdSchema,
-  envelopeSchema,
-  idSchema,
-} from "./primitives";
-import { checkedObject, checkedLooseObject, checkedVariant } from "./validation";
+import { accountDisplayNameEnvelopeSchema, b64, envelopeSchema, idSchema } from "./primitives";
+import { checkedObject, checkedVariant } from "./validation";
 export * from "./primitives";
 export * from "./device-auth";
 export * from "./device-approval";
@@ -280,41 +268,7 @@ export const keyVersionSchema = checkedObject({
   version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
 export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
-export const passkeySummarySchema = checkedObject({
-  id: credentialIdSchema,
-  unlocks: v.boolean(),
-  name: v.optional(v.pipe(v.string(), v.maxLength(100))),
-  deviceType: v.optional(passkeyDeviceTypeSchema),
-  backedUp: v.optional(v.boolean()),
-  createdAt: v.optional(v.pipe(v.number(), v.finite())),
-  lastUsedAt: v.optional(v.nullable(v.pipe(v.number(), v.finite()))),
-});
-export const accountPasskeysSchema = v.array(passkeySummarySchema);
-export type PasskeySummary = v.InferOutput<typeof passkeySummarySchema>;
-export type PasskeyResponse = {
-  id: string;
-  rawId: string;
-  type: string;
-  response: object;
-  clientExtensionResults: Record<string, unknown>;
-};
-export { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
-export const loginOptionsResponseSchema = checkedLooseObject({
-  ...authenticationOptionsSchema.pipe[1].entries,
-  deviceId: idSchema,
-  newDevice: v.optional(v.boolean()),
-  enrollDeviceKey: v.optional(v.boolean()),
-});
-export const registerOptionsResponseSchema = checkedLooseObject({
-  ...registrationOptionsSchema.pipe[1].entries,
-  deviceId: idSchema,
-  expiresInMs: v.pipe(v.number(), v.integer(), v.minValue(0)),
-});
-export const reauthOptionsResponseSchema = checkedLooseObject({
-  ...authenticationOptionsSchema.pipe[1].entries,
-  deviceId: idSchema,
-  enrollDeviceKey: v.optional(v.boolean()),
-});
+export * from "./account-passkeys";
 export const sessionListSchema = v.array(v.unknown());
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");

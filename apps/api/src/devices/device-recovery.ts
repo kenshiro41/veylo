@@ -30,8 +30,9 @@ export async function recoverOptions(c: Ctx) {
   const { userId, id: sessionId, deviceId } = currentSession(c);
   if (c.get("approved")) throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
   const account = requireValue(await accounts(c).account(userId));
-  if (!account.recoveryPublicKey)
+  if (!account.recoveryPublicKey) {
     throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
+  }
   await assertAuthNotThrottled(c, [await authFailureKey("device_recover", userId)]);
   const challenge = randomToken();
   await issueChallenge(c, "device-recover", challenge, {
@@ -50,15 +51,18 @@ async function verifyRecoveryInputs(
   rateLimitKey: string,
 ) {
   const { userId, id: sessionId, deviceId } = currentSession(c);
-  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
+  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId) {
     throw new HTTPException(400);
+  }
   const db = accounts(c);
   const device = await db.deviceById(userId, deviceId);
-  if (!device || device.status !== "pending")
+  if (!device || device.status !== "pending") {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   const account = requireValue(await db.account(userId));
-  if (!account.recoveryPublicKey)
+  if (!account.recoveryPublicKey) {
     throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
+  }
   await reserveAuthAttempts(c, [{ keyHash: rateLimitKey, userId, scope: "device_recover" }]);
   const verified = await assertDeviceProof(body.deviceProof, {
     purpose: "device-recover",
@@ -115,8 +119,9 @@ export async function recoverVerify(c: Ctx) {
   }
   await resetAuthFailures(c, [rateLimitKey]);
   const db = accounts(c);
-  if (!device.signPublicKey && !(await db.enrollDeviceKey(userId, deviceId, verified)))
+  if (!device.signPublicKey && !(await db.enrollDeviceKey(userId, deviceId, verified))) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   const recovered = await db.recoverPendingDevice(userId, deviceId, {
     sessionId,
     recentFor: REAUTH_LIFETIME,
@@ -156,13 +161,15 @@ export async function recoveryKeyVerify(c: Ctx) {
   const rateLimitKey = await authFailureKey("recovery_key_register", userId);
   await assertAuthNotThrottled(c, [rateLimitKey]);
   const ch = await consumeChallenge(c, "register-recovery");
-  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
+  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId) {
     throw new HTTPException(400);
+  }
   const body = v.parse(registerRecoveryVerifySchema, await c.req.json());
   const db = accounts(c, true);
   const device = await db.deviceById(userId, deviceId);
-  if (!device || device.status !== "approved")
+  if (!device || device.status !== "approved") {
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  }
   const expectedKeys = expectedDeviceKeys(device);
   if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   await reserveAuthAttempts(c, [{ keyHash: rateLimitKey, userId, scope: "recovery_key_register" }]);
@@ -184,7 +191,8 @@ export async function recoveryKeyVerify(c: Ctx) {
   );
   if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
   await resetAuthFailures(c, [rateLimitKey]);
-  if (!(await db.setRecoveryPublicKey(userId, body.recoveryPublicKey)))
+  if (!(await db.setRecoveryPublicKey(userId, body.recoveryPublicKey))) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   return c.json({ ok: true });
 }

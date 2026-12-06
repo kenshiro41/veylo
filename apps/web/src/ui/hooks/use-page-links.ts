@@ -44,7 +44,9 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
         .items.find((candidateItem2) => candidateItem2.id === match[2]);
       if (candidateItem) {
         choose(candidateItem);
-      } else report(new Error("ページが見つからないか、アクセス権限がありません"));
+      } else {
+        report(new Error("ページが見つからないか、アクセス権限がありません"));
+      }
       return;
     }
     downloadAttachment(match[2], anchor?.textContent || "添付ファイル", resources);

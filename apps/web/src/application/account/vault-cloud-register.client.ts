@@ -43,8 +43,9 @@ async function registrationArchive(store: LocalStore, bundle: KeyBundle) {
     (size, segment) => size + encoder.encode(JSON.stringify(segment)).byteLength,
     0,
   );
-  if (archive.length > REGISTER_HISTORY_SEGMENT_LIMIT || bytes > REGISTER_HISTORY_BYTE_LIMIT)
+  if (archive.length > REGISTER_HISTORY_SEGMENT_LIMIT || bytes > REGISTER_HISTORY_BYTE_LIMIT) {
     throw new Error("鍵履歴がクラウド登録の上限を超えています。この端末では引き続き利用できます");
+  }
   return archive;
 }
 

@@ -39,8 +39,9 @@ accountRoutes.post("/api/account/display-name", async (c) => {
     await c.req.json(),
   );
   const session = currentSession(c);
-  if (expectedUserId !== session.userId)
+  if (expectedUserId !== session.userId) {
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  }
   await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
   return c.json({ ok: true });
 });

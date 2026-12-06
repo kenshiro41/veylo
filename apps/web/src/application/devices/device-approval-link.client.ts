@@ -38,8 +38,9 @@ export function receiveOobApprovalLink(
   location: Pick<Location, "origin" | "pathname" | "href" | "replace">,
   history: Pick<History, "replaceState">,
 ): ApprovalLinkReceipt {
-  if (location.pathname !== approvalLinkPath && !location.href.split("#")[1]?.startsWith("v2."))
+  if (location.pathname !== approvalLinkPath && !location.href.split("#")[1]?.startsWith("v2.")) {
     return { status: "ignored" };
+  }
   const origin = location.origin;
   const incoming = location.href;
   if (!scrubApprovalLocation(location, history)) return { status: "blocked" };

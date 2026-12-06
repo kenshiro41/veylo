@@ -22,7 +22,7 @@ export default function Panels({
   open: (panel: Panel) => void;
   finalFocus?: PanelFocus;
 }) {
-  if (panel === "import")
+  if (panel === "import") {
     return (
       <Modal title="Notionからインポート" close={close} finalFocus={finalFocus}>
         <Suspense fallback={<p>読み込んでいます…</p>}>
@@ -30,12 +30,15 @@ export default function Panels({
         </Suspense>
       </Modal>
     );
+  }
   if (panel === "restore") return <RestoreDialog close={close} finalFocus={finalFocus} />;
-  if (panel === "rotation")
+  if (panel === "rotation") {
     return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
+  }
   if (panel === "delete") return <DeleteDialog close={close} />;
-  if (panel === "history" || panel === "conflicts")
+  if (panel === "history" || panel === "conflicts") {
     return <RevisionPanelLoader key={panel} panel={panel} close={close} finalFocus={finalFocus} />;
+  }
   return (
     <SettingsPanel
       initialSection={panel === "settings" ? "general" : panel}

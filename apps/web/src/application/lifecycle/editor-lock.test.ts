@@ -1949,8 +1949,9 @@ it("invalidates in-flight restore and openVault when connectKeys persists V2 pen
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestPath(input) === "/api/keys")
+      if (requestPath(input) === "/api/keys") {
         return Response.json({ bundle: v2Bundle, version: 2 });
+      }
       return originalFetch(input, init);
     }),
   );

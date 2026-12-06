@@ -442,8 +442,9 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
       userId,
       pageId,
       change.item.content.data,
-    ])
+    ]) {
       expect(combinedLogs).not.toContain(secret);
+    }
   } finally {
     logged.mockRestore();
   }

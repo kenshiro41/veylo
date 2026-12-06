@@ -67,8 +67,9 @@ export class VaultSyncConflicts {
           current?.version !== conflict.version ||
           current.remote.revisionId !== conflict.remote.revisionId ||
           local?.item.revisionId !== row.item.revisionId
-        )
+        ) {
           throw new Error("競合が更新されました。内容を確認して再試行してください");
+        }
         await store.queue.where("item.id").equals(row.id).delete();
         await store.items.put({
           id: row.id,
@@ -113,8 +114,12 @@ export class VaultSyncConflicts {
       crdt.snapshotPage(candidate),
       conflict.remote,
     );
-    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+    if (
+      !this.actions().isOpenGeneration(epoch) ||
+      accountEpoch !== this.runtime.accountGeneration
+    ) {
       return;
+    }
     await this.saveMergedConflict(store, conflict, row, encrypted);
     if (this.isStaleConflictScope(conflict, vault.id, epoch, accountEpoch)) return;
     const live = this.runtime.pageDocuments.get(row.id);

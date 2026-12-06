@@ -82,13 +82,15 @@ export function orderedPages(items: Item[]) {
       result.push(item);
       const descendants = children.get(item.id);
       if (!descendants) continue;
-      for (let index = descendants.length - 1; index >= 0; index--)
+      for (let index = descendants.length - 1; index >= 0; index--) {
         pending.push(descendants[index]);
+      }
     }
   };
   append(children.get(null) ?? []);
-  if (seen.size < items.length)
+  if (seen.size < items.length) {
     append(items.filter((item) => !seen.has(item.id)).toSorted(compareOrder));
+  }
   return result;
 }
 function insertionOrder(previous: number | undefined, next: number | undefined) {

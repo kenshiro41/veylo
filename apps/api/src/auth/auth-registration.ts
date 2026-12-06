@@ -24,14 +24,16 @@ const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>(
 
 function assertInitialPasskeyAccess(bundle: SyncedKeyBundle, credentialId: string) {
   const creds = bundle.passkeyAccess.credentials;
-  if (creds.length > 1 || (creds.length === 1 && creds[0]?.id !== credentialId))
+  if (creds.length > 1 || (creds.length === 1 && creds[0]?.id !== credentialId)) {
     throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
+  }
 }
 
 export async function registerOptions(c: Ctx) {
   const { bundleId, displayName } = v.parse(registerOptionsSchema, await c.req.json());
-  if (await accounts(c).account(bundleId))
+  if (await accounts(c).account(bundleId)) {
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
+  }
   const options = await registrationOptions(c.env, bundleId, undefined, displayName);
   const { deviceId, expiresAt } = await issueChallenge(c, "register", options.challenge, {
     userId: bundleId,

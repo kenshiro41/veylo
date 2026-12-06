@@ -78,11 +78,12 @@ function installCasMock(
     const existing = events.find((e) => e.mutationId === mutation.id);
     const head = events.at(-1);
     const headVersion = head ? head.version : 0;
-    if (!existing && headVersion !== mutation.baseVersion)
+    if (!existing && headVersion !== mutation.baseVersion) {
       return Response.json(
         { item: requireValue(head).item, version: headVersion },
         { status: 409 },
       );
+    }
     const event = existing ?? syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
     if (!existing) events.push(event);
     if (options.shouldDrop?.()) throw new TypeError("Simulated network drop after commit");
@@ -91,13 +92,14 @@ function installCasMock(
   vi.stubGlobal(
     "fetch",
     vi.fn((path: string, init?: RequestInit) => {
-      if (path === "/api/keys")
+      if (path === "/api/keys") {
         return Promise.resolve(
           Response.json({
             bundle: options.bundle ?? initial.bundle,
             version: options.bundleVersion ?? 1,
           }),
         );
+      }
       if (path === "/api/workspaces") return Promise.resolve(Response.json([]));
       if (path === "/api/sync" && init?.method === "POST") return Promise.resolve(handlePost(init));
       return Promise.resolve(syncPullResponse(path, events));

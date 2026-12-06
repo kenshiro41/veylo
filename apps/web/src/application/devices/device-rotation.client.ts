@@ -26,8 +26,9 @@ export function completeRevocationRotation(
     followUp.deviceId === confirmation.deviceId &&
     followUp.notesKeyVersion === undefined &&
     useVault.getState().revocationRotation === followUp
-  )
+  ) {
     useVault.setState({ revocationRotation: { ...followUp, notesKeyVersion } });
+  }
 }
 
 const recipientsChanged =
@@ -41,19 +42,21 @@ export async function listDevicesAndRememberRevocations(
   const devices = await api.v1.devices.list(signal);
   if (userId && useVault.getState().session?.userId === userId) {
     const revoked = devices.filter((device) => device.status === "revoked");
-    if (revoked.length)
+    if (revoked.length) {
       await rememberRevokedDevices(
         store,
         userId,
         revoked.map((device) => device.id),
       );
+    }
   }
   return devices;
 }
 
 function assertNoUncertainRecipients(trust: Awaited<ReturnType<typeof loadDeviceTrust>>) {
-  if (trust.pendingPins?.some(({ id }) => !trust.revoked.includes(id)))
+  if (trust.pendingPins?.some(({ id }) => !trust.revoked.includes(id))) {
     throw new Error("未確定の端末承認を再試行するか、拒否・失効してから鍵を更新してください");
+  }
 }
 
 async function localRotationTargets(store: LocalStore, userId: string, deviceId: string) {
@@ -66,10 +69,12 @@ async function localRotationTargets(store: LocalStore, userId: string, deviceId:
     !session?.approved ||
     session.userId !== userId ||
     session.deviceId !== deviceId
-  )
+  ) {
     throw new Error(recipientsChanged);
-  if (!identity || identity.deviceId !== deviceId || revoked.includes(deviceId))
+  }
+  if (!identity || identity.deviceId !== deviceId || revoked.includes(deviceId)) {
     throw new Error("この端末の暗号鍵を確認できません");
+  }
   assertNoUncertainRecipients(trust);
   const revokedIds = new Set(revoked);
   const targets = [
@@ -78,8 +83,9 @@ async function localRotationTargets(store: LocalStore, userId: string, deviceId:
       .filter((pin) => pin.id !== deviceId && !revokedIds.has(pin.id))
       .toSorted((a, b) => a.id.localeCompare(b.id)),
   ];
-  if (new Set(targets.map(({ id }) => id)).size !== targets.length)
+  if (new Set(targets.map(({ id }) => id)).size !== targets.length) {
     throw new Error(recipientsChanged);
+  }
   return { identity, targets };
 }
 
@@ -109,8 +115,9 @@ export async function requireCurrentRotationTargets(
         id !== confirmed.recipients[index]?.id ||
         keyFingerprint !== confirmed.recipients[index]?.keyFingerprint,
     )
-  )
+  ) {
     throw new Error(recipientsChanged);
+  }
   return current;
 }
 
@@ -134,8 +141,9 @@ export async function verifyRotationRecipients(
       device.signPublicKey !== target.signPublicKey ||
       device.encryptPublicKey !== target.encryptPublicKey ||
       device.keyFingerprint !== target.keyFingerprint
-    )
+    ) {
       throw new Error(recipientsChanged);
+    }
     expected.delete(device.id);
   }
   if (expected.size) throw new Error(recipientsChanged);

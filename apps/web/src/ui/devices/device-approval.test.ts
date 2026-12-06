@@ -140,13 +140,14 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
       approved = true;
       return Response.json({ approved: true, revokedOtherDevices: true });
     }
-    if (url === "/api/me")
+    if (url === "/api/me") {
       return Response.json({
         userId: synced.bundle.id,
         deviceId,
         approved,
         hasRecoveryKey: true,
       });
+    }
     if (url === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
     if (url === "/api/workspaces") return Response.json([]);
     if (url === "/api/devices/grant/self") return Response.json({ ok: true });
@@ -191,7 +192,7 @@ it("reads the full approval request from a link and supports rejection", async (
   await openAccountStore(session.userId);
   useVault.setState({ session });
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices")
+    if (url === "/api/devices") {
       return Response.json([
         {
           id: pendingId,
@@ -204,8 +205,10 @@ it("reads the full approval request from a link and supports rejection", async (
           keyFingerprint: pendingPair.fingerprint,
         },
       ]);
-    if (url === "/api/auth/reauth/options")
+    }
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "ch", deviceId: crypto.randomUUID() });
+    }
     return Response.json({ ok: true });
   });
   window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
@@ -227,10 +230,11 @@ it("renders deviceType badges and lets unlocked synced users revoke any passkey 
   const currentId = crypto.randomUUID();
   useVault.setState({ session: testSession(true, currentId) });
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices")
+    if (url === "/api/devices") {
       return Response.json([
         { id: currentId, name: "Current", status: "approved", createdAt: 1, lastSeenAt: 1 },
       ]);
+    }
     if (url === "/api/sessions") return Response.json([{}]);
     return Response.json([
       {
@@ -386,8 +390,9 @@ it("renders the in-app approval banner and clears the request when the selected 
 
   // Reject second device -> calls /api/devices/:id/reject after Passkey reauth
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/auth/reauth/options")
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "reauth-ch", deviceId: approverId });
+    }
     if (url === `/api/devices/${pending2Id}/reject`) return Response.json({ ok: true });
     if (url === "/api/devices") return Response.json([pending1]);
     return Response.json({ ok: true });
@@ -443,8 +448,9 @@ it("keeps pending device unchanged when Passkey reauthentication is cancelled", 
     session: { ...testSession(true, approverId), userId: synced.bundle.id },
   });
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/auth/reauth/options")
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "reauth-ch", deviceId: approverId });
+    }
     return Response.json({ ok: true });
   });
   vi.mocked(browserAuth.startAuthentication).mockRejectedValueOnce(

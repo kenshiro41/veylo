@@ -26,12 +26,14 @@ function checkAssertionOwnership(
   credentialUserId: string,
 ) {
   if (purpose === "reauth") {
-    if (credentialUserId !== ch.userId)
+    if (credentialUserId !== ch.userId) {
       throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+    }
     return;
   }
-  if (ch.userId !== null && ch.userId !== credentialUserId)
+  if (ch.userId !== null && ch.userId !== credentialUserId) {
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  }
 }
 
 async function reserveReauthAttempt(

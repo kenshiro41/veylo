@@ -11,13 +11,9 @@ import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
+import { AppLinkDialog } from "@/ui/app-link-dialog.client";
 import { Brand } from "@/ui/brand";
-import {
-  DeviceApprovalBanner,
-  DeviceApprovalDialog,
-  PendingApprovalModal,
-} from "@/ui/devices/device-approval.client";
-import { OobApprovalLinkDialog } from "@/ui/devices/oob-approval-review.client";
+import { DeviceApprovalBanner, PendingApprovalModal } from "@/ui/devices/device-approval.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
@@ -29,7 +25,6 @@ import { type OpenPanel, type Panel, type PanelFocus, type PanelReturn } from "@
 import Panels from "@/ui/panels.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
-import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
 import gateStyles from "@/ui/account/gate.module.css";
@@ -63,10 +58,12 @@ function shouldResetPanel(state: VaultSnapshot, previous: VaultSnapshot) {
   );
 }
 function resetPanelOnChange(current: Panel, state: VaultSnapshot, previous: VaultSnapshot): Panel {
-  if (previous.phase === "open" && state.phase !== "open")
+  if (previous.phase === "open" && state.phase !== "open") {
     return current === "restore" ? current : null;
-  if (state.selected !== previous.selected && (current === "delete" || current === "history"))
+  }
+  if (state.selected !== previous.selected && (current === "delete" || current === "history")) {
     return null;
+  }
   return current;
 }
 function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
@@ -88,13 +85,15 @@ function useVaultSubscriptions(
       const previous = last;
       last = state;
       if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
-      if (shouldResetPanel(state, previous))
+      if (shouldResetPanel(state, previous)) {
         setPanel((current) => resetPanelOnChange(current, state, previous));
+      }
       if (shouldClearQueryCache(previous, state)) {
         queryClient.clear();
         resetNotifications();
-      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId) {
         queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
+      }
     });
   }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
@@ -119,7 +118,7 @@ function VaultScreen({
 }) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  if (phase === "loading")
+  if (phase === "loading") {
     return (
       <div className={loadingStyles.loading}>
         <Brand />
@@ -127,7 +126,8 @@ function VaultScreen({
         {showError && <ErrorNotice />}
       </div>
     );
-  if (phase !== "open")
+  }
+  if (phase !== "open") {
     return (
       <Gate
         onRestore={onRestore}
@@ -136,6 +136,7 @@ function VaultScreen({
         focusInitialHeading={focusGateHeading}
       />
     );
+  }
   return (
     <>
       <Workspace
@@ -373,29 +374,5 @@ export default function App() {
         <AppShell />
       </QueryClientProvider>
     </AppErrorBoundary>
-  );
-}
-
-function AppLinkDialog({
-  link,
-  close,
-  devices,
-}: {
-  link: AppLink;
-  close: () => void;
-  devices: () => void;
-}) {
-  if (link.kind === "workspace-invitation")
-    return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
-  if (link.kind === "oob-approval")
-    return <OobApprovalLinkDialog key={link.requestId} requestId={link.requestId} close={close} />;
-  return (
-    <DeviceApprovalDialog
-      key={link.request ?? link.deviceId}
-      id={link.deviceId}
-      request={link.request}
-      close={close}
-      devices={devices}
-    />
   );
 }

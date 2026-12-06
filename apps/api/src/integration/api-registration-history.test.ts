@@ -36,8 +36,9 @@ it("reads one authenticated personal history page and rejects invalid cursors", 
     new Map([[1, random()]]),
   );
   accounts.personalKeyHistory.mockResolvedValueOnce([page]);
-  for (const generation of ["1", "2.5", "9007199254740992"])
+  for (const generation of ["1", "2.5", "9007199254740992"]) {
     expect((await call(`/keys/history/${vaultId}/${generation}`)).status).toBe(400);
+  }
   expect((await call("/keys/history/invalid/2")).status).toBe(400);
   expect(await result(await call(`/keys/history/${vaultId}/2`))).toEqual({
     status: 200,

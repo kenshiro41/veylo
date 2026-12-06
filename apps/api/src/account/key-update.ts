@@ -12,14 +12,18 @@ export async function updateAccountKeys(
   input: KeysUpdateBody,
 ) {
   const current = await db.account(userId);
-  if (!current || current.bundleVersion !== input.baseVersion)
+  if (!current || current.bundleVersion !== input.baseVersion) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   const previous = v.parse(keyBundleSchema, current.bundle);
-  if (!validKeyBundleTransition(userId, previous, input.bundle))
+  if (!validKeyBundleTransition(userId, previous, input.bundle)) {
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
-  for (const vault of input.bundle.vaults)
-    if (vault.history && !(await keyHistoryDigestMatches(vault.history)))
+  }
+  for (const vault of input.bundle.vaults) {
+    if (vault.history && !(await keyHistoryDigestMatches(vault.history))) {
       throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+    }
+  }
   await validateKeyUpdateOptions(db, { userId, deviceId, current, input });
   const result = await db.updateKeys(userId, input.bundle, input.baseVersion, {
     nextAccessKeyVersion: input.nextAccessKeyVersion,

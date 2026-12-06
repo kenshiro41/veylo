@@ -209,8 +209,9 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
 
 function buildIsolatedActions() {
   const runtime = new VaultRuntime();
-  if (runtime.lockChannel)
+  if (runtime.lockChannel) {
     vi.spyOn(runtime.lockChannel, "postMessage").mockImplementation(() => {});
+  }
   let actions!: VaultActions;
   const getActions = () => actions;
   const workspaces = new VaultWorkspaces(runtime, getActions);
@@ -450,8 +451,9 @@ it("keeps Account A local data and outbox intact when a foreign account is rejec
     "fetch",
     vi.fn(async (input: string | URL | Request) => {
       const path = requestPath(input);
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({ userId: activeUser, deviceId: crypto.randomUUID(), approved: true });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/logout") return Response.json({ ok: true });
@@ -800,8 +802,9 @@ it.each([
     const sentPayloads: string[] = [];
     const posthogFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string")
+      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
         sentPayloads.push(init.body);
+      }
       return Response.json({ status: 1 });
     });
     vi.stubGlobal("fetch", posthogFetch);
@@ -854,8 +857,9 @@ it.each([
       expect(error).toMatchObject({ message: "保管庫はロックされています" });
       await Promise.resolve();
       expect(useVault.getState().saveFailed).toBe(false);
-      if (mode === "workspace-load-queued" || mode === "workspace-load-mid-encrypt")
+      if (mode === "workspace-load-queued" || mode === "workspace-load-mid-encrypt") {
         expect(useVault.getState().workspaceId).toBe(bundle.vaults[0].id);
+      }
 
       actions.report(error);
       await Promise.resolve();
@@ -875,8 +879,9 @@ it("sets saveFailed and reports to PostHog when movePage fails within the same o
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string")
+      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
         sentPayloads.push(init.body);
+      }
       return Response.json({ status: 1 });
     }),
   );

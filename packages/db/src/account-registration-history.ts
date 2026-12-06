@@ -22,8 +22,9 @@ export async function stageRegistrationKeyHistory(
     segments.length > KEY_HISTORY_PAGE_SIZE ||
     segments.some(({ kind }) => kind !== "personal") ||
     new Set(segments.map(segmentId)).size !== segments.length
-  )
+  ) {
     return false;
+  }
   const incoming = JSON.stringify(segments);
   const challenge = sql`select expires_at from auth_challenges
     where id = ${challengeId} and purpose = 'register' and user_id = ${bundleId}

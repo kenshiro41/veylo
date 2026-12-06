@@ -75,8 +75,9 @@ export function operationForPath(path: string, method: string): ObservabilityOpe
     path.startsWith("/api/auth/") ||
     path.startsWith("/api/devices/recover/") ||
     path.startsWith("/api/account/recovery-key/")
-  )
+  ) {
     return "auth_verify";
+  }
   if (path === "/api/sync") return method === "POST" ? "sync_push" : "sync_pull";
   if (path.endsWith("/socket")) return "ws_connect";
   return "api_request";

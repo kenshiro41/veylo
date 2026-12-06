@@ -10,7 +10,7 @@ import {
 import { type KeyBundle, requireValue, type Workspace, workspaceSchema } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
-export function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
+function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
   return workspace.access
     ? (workspace.keyVersion ?? 1)
     : requireValue(bundle.vaults.find(({ id, kind }) => id === workspace.id && kind === "notes"))
@@ -26,8 +26,9 @@ export async function publishPendingWorkspaceName(
   const row = await store.meta.get("workspaceNamePending");
   if (!row) return;
   const pending = v.parse(workspaceSchema, row.value);
-  if (pending.access || pending.ownerId !== bundle.id)
+  if (pending.access || pending.ownerId !== bundle.id) {
     throw new Error("ワークスペースの識別情報が不正です");
+  }
   const keyVersion = workspaceNameVersion(bundle, pending);
   const key = itemKey(keys, { vaultId: pending.id, keyVersion });
   const name = await decryptWorkspaceName(
@@ -42,8 +43,53 @@ export async function publishPendingWorkspaceName(
     if (
       JSON.stringify((await store.meta.get("workspaceNamePending"))?.value) ===
       JSON.stringify(row.value)
-    )
+    ) {
       await store.meta.delete("workspaceNamePending");
+    }
+  });
+}
+
+export async function cachedWorkspaceList(store: LocalStore) {
+  return v.parse(v.array(workspaceSchema), (await store.meta.get("workspaces"))?.value ?? []);
+}
+
+export async function saveWorkspaceName(
+  store: LocalStore,
+  {
+    workspace,
+    bundle,
+    keys,
+    name,
+    publish,
+    assertScope,
+  }: {
+    workspace: Workspace;
+    bundle: KeyBundle;
+    keys: Unlocked;
+    name: string;
+    publish: boolean;
+    assertScope: () => void;
+  },
+) {
+  const keyVersion = workspaceNameVersion(bundle, workspace);
+  const metadata = await encryptWorkspaceName(
+    itemKey(keys, { vaultId: workspace.id, keyVersion }),
+    workspace.id,
+    name,
+  );
+  const encrypted = { ...v.parse(workspaceSchema, workspace), metadata };
+  if (publish) {
+    assertScope();
+    await api.v1.workspaces.update(workspace.id, { metadata, keyVersion });
+    assertScope();
+    if (!workspace.access) await store.meta.delete("workspaceNamePending");
+  } else {
+    await store.meta.put({ key: "workspaceNamePending", value: encrypted });
+  }
+  const list = await cachedWorkspaceList(store);
+  await store.meta.put({
+    key: "workspaces",
+    value: [...list.filter((w) => w.id !== workspace.id), encrypted],
   });
 }
 
@@ -94,24 +140,12 @@ export async function publishWorkspace(
           w.access.wrappedKey.iv === access.wrappedKey.iv &&
           w.access.wrappedKey.data === access.wrappedKey.data,
       )
-    )
+    ) {
       throw error;
+    }
     return remote;
   }
   assertScope();
-}
-
-export function reconcileWorkspaces(list: Workspace[], cached: Workspace[]) {
-  for (const workspace of list) {
-    const previous = cached.find((w) => w.id === workspace.id);
-    if ((workspace.keyVersion ?? 1) < (previous?.keyVersion ?? 1))
-      throw new Error("鍵バージョンの巻き戻しを検出しました");
-  }
-  const active = new Set(list.map((w) => w.id));
-  return [
-    ...list,
-    ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
-  ];
 }
 
 export async function persistRemoteWorkspaces(

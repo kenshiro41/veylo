@@ -142,8 +142,9 @@ it("enforces CSV column and total-cell limits including padding of ragged rows",
     row + ",a",
     Array(501).fill(row).join("\n"),
     row + "\n" + Array(501).fill("a").join("\n"),
-  ])
+  ]) {
     await expect(prepareNotionImport(file(strToU8(text), "limit.csv"))).rejects.toThrow("セル数");
+  }
 });
 it.each(["/absolute.md", "C:drive.md", "back\\slash.md", "control\u0000.md"])(
   "rejects unsafe archive path %j",
@@ -256,8 +257,9 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
     "mailto:a@example.org",
     "tel:123",
     "https://example.org",
-  ])
+  ]) {
     expect(blocks).toContain(link);
+  }
   expect(child.blocks.filter((block) => v.parse(recordSchema, block).type === "file")).toHaveLength(
     2,
   );

@@ -83,8 +83,9 @@ export async function persistNotionImport(
 }
 function appendToHierarchy(items: Item[], pages: Item[]) {
   const nextOrder = new Map<string | null, number>();
-  for (const page of items)
+  for (const page of items) {
     nextOrder.set(page.parentId, Math.max(nextOrder.get(page.parentId) ?? -1, page.order));
+  }
   for (const page of pages) {
     page.order = (nextOrder.get(page.parentId) ?? -1) + 1;
     nextOrder.set(page.parentId, page.order);

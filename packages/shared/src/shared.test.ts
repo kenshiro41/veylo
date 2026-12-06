@@ -65,8 +65,9 @@ it("accepts an authentic legacy bundle and supplies missing key history", () => 
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
   expect(v.parse(vaultKeySchema, vault).previous).toEqual([]);
   expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
-  for (const change of [{ memory: 65535 }, { iterations: 2 }, { parallelism: 2 }])
+  for (const change of [{ memory: 65535 }, { iterations: 2 }, { parallelism: 2 }]) {
     expect(v.safeParse(kdfSchema, { ...legacy.bundle.kdf, ...change }).success).toBe(false);
+  }
 });
 it("requires a coherent passkey bundle and protects its recovery wrap", () => {
   const key = { v: 1, iv: "A".repeat(16), data: "A".repeat(64) };
@@ -99,8 +100,9 @@ it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
     [notes, { ...retired, id: notes.id }],
     [notes, { ...retired, kind: "notes" }],
     [notes, retired, { ...notes, id: crypto.randomUUID() }],
-  ])
+  ]) {
     expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, vaults }).success).toBe(false);
+  }
   expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, vaults: [notes] }).success).toBe(true);
 });
 it.each([
@@ -151,16 +153,18 @@ it("binds mutations and sync events to the exact revision and validates version 
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   expect(v.parse(mutationSchema, mutation)).toEqual(mutation);
   expect(v.parse(eventSchema, syncEvent(item))).toEqual(syncEvent(item));
-  for (const baseVersion of [-1, 0.5, NaN, Infinity])
+  for (const baseVersion of [-1, 0.5, NaN, Infinity]) {
     expect(v.safeParse(mutationSchema, { ...mutation, baseVersion }).success).toBe(false);
+  }
   expect(v.safeParse(mutationSchema, { ...mutation, id: crypto.randomUUID() }).success).toBe(false);
   for (const change of [
     { cursor: 0 },
     { version: 0 },
     { version: 1.5 },
     { mutationId: crypto.randomUUID() },
-  ])
+  ]) {
     expect(v.safeParse(eventSchema, { ...syncEvent(item), ...change }).success).toBe(false);
+  }
   expect(v.parse(pullSchema, { events: [], cursor: 0, more: false })).toEqual({
     events: [],
     cursor: 0,
@@ -192,8 +196,9 @@ it("validates backup format and limits while accepting empty collections", () =>
     { version: 2 },
     { manifest: null },
     { items: Array(10001).fill(legacy.items[0]) },
-  ])
+  ]) {
     expect(v.safeParse(backupSchema, { ...legacy, ...change }).success).toBe(false);
+  }
   const item = encryptedItem();
   expect(v.safeParse(attachmentSchema, { ...item, keyVersion: 0 }).success).toBe(false);
 });
@@ -212,10 +217,12 @@ it("accepts backups with more than 1000 attachments and still validates each att
 });
 it("accepts all device states and rejects unrecognized states and oversized names", () => {
   const device = { id: crypto.randomUUID(), name: "", createdAt: 0, lastSeenAt: 0 };
-  for (const status of ["pending", "approved", "revoked", "rejected"])
+  for (const status of ["pending", "approved", "revoked", "rejected"]) {
     expect(v.parse(deviceSchema, { ...device, status }).status).toBe(status);
-  for (const change of [{ status: "unknown" }, { status: "approved", name: "A".repeat(101) }])
+  }
+  for (const change of [{ status: "unknown" }, { status: "approved", name: "A".repeat(101) }]) {
     expect(v.safeParse(deviceSchema, { ...device, ...change }).success).toBe(false);
+  }
 });
 
 it("supports PRF-optional passkeyAccess and single-step VAK rotation in preservesPasskeyAccess", () => {

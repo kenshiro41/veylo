@@ -42,8 +42,9 @@ export async function collectPersonalHistory(store: LocalStore, bundle: KeyBundl
         segment.head.keyVersion !== ref.keyVersion ||
         segment.head.digest !== ref.digest ||
         segment.vaultId !== vault.id
-      )
+      ) {
         throw new Error("鍵履歴が一致しません");
+      }
       archive.push(segment);
       ref = segment.previous;
     }
@@ -62,9 +63,11 @@ function fetchPersonalHistory(store: LocalStore) {
     const local = await readLocal(vaultId, head);
     if (local) return local;
     if (!loaded.has(key)) {
-      for (const segment of await api.v1.keys.history(vaultId, head.keyVersion))
-        if (segment.vaultId === vaultId && segment.kind === "personal")
+      for (const segment of await api.v1.keys.history(vaultId, head.keyVersion)) {
+        if (segment.vaultId === vaultId && segment.kind === "personal") {
           loaded.set(historyKey(vaultId, segment.head), segment);
+        }
+      }
     }
     const segment = loaded.get(key);
     if (segment) used.push(segment);
@@ -80,8 +83,9 @@ function fetchPersonalHistory(store: LocalStore) {
           vault.history &&
           candidate?.keyVersion !== vault.keyVersion &&
           !visited.has(historyKey(vault.id, vault.history.head))
-        )
+        ) {
           throw new Error("鍵履歴の差し替えを検出しました");
+        }
       }
     },
   };

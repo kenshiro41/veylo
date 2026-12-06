@@ -76,8 +76,13 @@ export async function prepareDeviceIdentity(
 
 export async function commitDeviceIdentity(store: LocalStore, pair: DeviceKeyPair): Promise<void> {
   const existing = await loadDeviceIdentity(store);
-  if (existing && existing.deviceId === pair.deviceId && existing.fingerprint === pair.fingerprint)
+  if (
+    existing &&
+    existing.deviceId === pair.deviceId &&
+    existing.fingerprint === pair.fingerprint
+  ) {
     return;
+  }
   await store.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
 }
 
@@ -122,15 +127,17 @@ async function resolveClaimApproverPublicKey(
 ) {
   const { pins, revoked } = await loadDeviceTrust(store, userId);
   const { approverDeviceId, approverKind } = claimed.grant;
-  if (revoked.includes(pair.deviceId) || revoked.includes(approverDeviceId))
+  if (revoked.includes(pair.deviceId) || revoked.includes(approverDeviceId)) {
     throw new Error("失効済みの端末から鍵共有を受け取れません");
+  }
   if (approverKind === "recovery") throw new Error("復旧キーで保管庫を解除してください");
   const signPublicKey =
     approverDeviceId === pair.deviceId
       ? pair.signPublicKey
       : pins.find(({ id }) => id === approverDeviceId)?.signPublicKey;
-  if (!signPublicKey || claimed.approverSignPublicKey !== signPublicKey)
+  if (!signPublicKey || claimed.approverSignPublicKey !== signPublicKey) {
     throw new Error("鍵共有元の端末を直接照合するか、復旧キーで解除してください");
+  }
   return signPublicKey;
 }
 
@@ -142,13 +149,15 @@ export async function claimDeviceGrant(pair: DeviceKeyPair, expectedAccessKeyVer
   if (
     claimed.targetSignPublicKey !== pair.signPublicKey ||
     claimed.targetEncryptPublicKey !== pair.encryptPublicKey
-  )
+  ) {
     throw new Error("端末の鍵共有先が一致しません");
+  }
   if (
     expectedAccessKeyVersion !== undefined &&
     claimed.grant.accessKeyVersion !== expectedAccessKeyVersion
-  )
+  ) {
     throw new Error("端末の鍵共有世代が一致しません");
+  }
   return claimed;
 }
 

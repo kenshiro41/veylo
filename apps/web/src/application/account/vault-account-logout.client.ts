@@ -64,8 +64,9 @@ export class VaultAccountLogout {
 
   private async flushAndAssertSaved() {
     await this.drainWrites();
-    if (this.runtime.dirtyPages.size > 0 || useVault.getState().saveFailed)
+    if (this.runtime.dirtyPages.size > 0 || useVault.getState().saveFailed) {
       throw new Error(UNSAVED_LOGOUT_ERROR);
+    }
   }
 
   private clearSocketsAndKeys() {

@@ -48,8 +48,9 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/sync") {
         const mutation = v.parse(mutationSchema, jsonBody(init));
-        if (mutation.baseVersion !== version)
+        if (mutation.baseVersion !== version) {
           return Response.json({ item: remote, version }, { status: 409 });
+        }
         remote = mutation.item;
         version++;
         const event = { item: remote, mutationId: mutation.id, version, cursor: version };
@@ -157,8 +158,9 @@ it.each([
         if (path === "/api/turnstile/status") return Response.json({ ok: true });
         if (path === "/api/sync") {
           const mutation = v.parse(mutationSchema, jsonBody(init));
-          if (mutation.baseVersion !== version)
+          if (mutation.baseVersion !== version) {
             return Response.json({ item: remote, version }, { status: 409 });
+          }
           remote = mutation.item;
           version++;
           const event = { ...syncEvent(remote, events.length + 1), version };
@@ -216,8 +218,9 @@ it("isolates an unauthentic conflict without trusting its version or losing the 
     vi.fn(async (path: string) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/sync")
+      if (path === "/api/sync") {
         return Response.json({ item: remote, version: 999 }, { status: 409 });
+      }
       return syncPullResponse(path, [syncEvent(remote, 999)]);
     }),
   );

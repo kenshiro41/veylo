@@ -15,11 +15,15 @@ export async function stopWorkspaceSharing(
   { access, metadata, baseVersion }: WorkspaceStopSharingBody,
 ) {
   const vault = await db.vault(userId, id);
-  if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted)
+  if (!vault || vault.userId !== userId || vault.kind !== "workspace" || vault.deleted) {
     throw new HTTPException(403);
+  }
   await requireCurrentAccess(db, userId, access);
-  if (!(await recentDb.stopSharing(userId, { id, ownerId: userId, access, metadata }, baseVersion)))
+  if (
+    !(await recentDb.stopSharing(userId, { id, ownerId: userId, access, metadata }, baseVersion))
+  ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
 }
 
 export async function createWorkspaceInvitation(

@@ -13,8 +13,9 @@ async function assertRecoveryMatch(
 ) {
   const raw = await unwrapVaultKey(key, identity, wrapped, "recovery");
   try {
-    if (!raw.every((byte, index) => byte === expected[index]))
+    if (!raw.every((byte, index) => byte === expected[index])) {
       throw new Error("復旧キーが保管庫の鍵と一致しません");
+    }
   } finally {
     raw.fill(0);
   }

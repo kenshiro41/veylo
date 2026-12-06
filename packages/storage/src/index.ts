@@ -56,8 +56,9 @@ function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
   const id = v.parse(idSchema, entry.id);
   const reason = parseQuarantineReason(entry.reason);
   const quarantinedAt = entry.quarantinedAt;
-  if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0)
+  if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0) {
     throw new Error("隔離された添付の日時が不正です");
+  }
   return { id, asset: entry.asset, reason, quarantinedAt };
 }
 
@@ -99,8 +100,9 @@ function superseded(
     event.version === stored.version &&
     !pending &&
     stored.item.revisionId !== event.item.revisionId
-  )
+  ) {
     throw new Error("同期データの差し替えを検出しました");
+  }
   return true;
 }
 export class LocalStore extends Dexie {
@@ -182,8 +184,9 @@ export class LocalStore extends Dexie {
   }
   async bundle() {
     const bundle = v.parse(v.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
-    if (bundle && this.accountId && bundle.id !== this.accountId)
+    if (bundle && this.accountId && bundle.id !== this.accountId) {
       throw new Error("保管庫のアカウント識別子が一致しません");
+    }
     return bundle;
   }
   revisionsPage(
@@ -231,8 +234,9 @@ export class LocalStore extends Dexie {
         const key = `quarantine:${item.vaultId}:${item.id}`;
         const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
         const current = await this.items.get(item.id);
-        if (current && current.item.vaultId !== item.vaultId)
+        if (current && current.item.vaultId !== item.vaultId) {
           throw new Error("アイテムの保管庫が一致しません");
+        }
         const conflict = await this.conflicts.get(item.id);
         if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
         if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
@@ -293,8 +297,9 @@ export class LocalStore extends Dexie {
       async () => {
         await this.rememberHead(event.item.vaultId, event.cursor);
         const current = await this.items.get(event.item.id);
-        if (current && current.item.vaultId !== event.item.vaultId)
+        if (current && current.item.vaultId !== event.item.vaultId) {
           throw new Error("アイテムの保管庫が一致しません");
+        }
         const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
         const applicable = await this.shouldApply(event, current);
         if (!applicable) return;
