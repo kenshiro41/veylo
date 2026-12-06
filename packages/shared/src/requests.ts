@@ -128,11 +128,13 @@ export const passkeyVerifyBodySchema = <T>() =>
       })
   >();
 
+export const MAX_KEY_UPDATE_GRANTS = 64;
+
 export const keysUpdateSchema = checkedStrictObject({
   bundle: keyBundleSchema,
   baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
-  grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(64))),
+  grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(MAX_KEY_UPDATE_GRANTS))),
 });
 export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
 
