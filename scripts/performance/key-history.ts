@@ -2,11 +2,11 @@ import { strict as assert } from "node:assert";
 import { type D1Database, type D1PreparedStatement } from "@cloudflare/workers-types";
 import * as v from "valibot";
 import { D1AccountRepository } from "../../packages/db/src/index";
-import { rotateVaultWithNewAccessKey, seal, unlockWithAccessKey } from "../../packages/crypto/src/index";
+import { generateRecoveryKey, rotateVaultWithNewAccessKey, rotateWorkspace, seal, setupVault, unlockWithAccessKey, unlockWorkspaces, wrapWorkspaceKey } from "../../packages/crypto/src/index";
 import { fullLegacyVault } from "../../tests/fixtures/personal-key-history";
 import { d1, disposeD1, initD1 } from "../../tests/fixtures/d1";
 import legacy from "../../tests/fixtures/legacy-backup.json";
-import { keyBundleSchema } from "../../packages/shared/src/index";
+import { keyBundleSchema, type Workspace } from "../../packages/shared/src/index";
 
 async function profileKeyHistory() {
   const samples: unknown[] = [];
@@ -16,7 +16,7 @@ async function profileKeyHistory() {
     ...d1,
     prepare(sql: string) {
       const query = d1.prepare(sql);
-      if (sql.startsWith('update "users"')) tracked.add(query);
+      if (sql.startsWith('update "users"') || sql.startsWith('update "workspace_members"')) tracked.add(query);
       const sample = sql.startsWith('select "segment" from "key_history_segments"')
         ? reads
         : sql.startsWith('update "users"') && sql.includes(" returning ") ? samples : undefined;
@@ -88,6 +88,55 @@ async function profileKeyHistory() {
     }));
   }
   await profileSegmentedHistory(measuredDb, samples, reads);
+  await profileSharedHistory(measuredDb, samples, reads);
+}
+
+async function profileSharedHistory(binding: D1Database, samples: unknown[], reads: unknown[]) {
+  const accounts = new D1AccountRepository(binding);
+  const { bundle, keys, vakBytes } = await setupVault(generateRecoveryKey());
+  vakBytes.fill(0);
+  const sessionHash = crypto.randomUUID();
+  await accounts.register({
+    bundle,
+    deviceId: crypto.randomUUID(),
+    deviceHash: crypto.randomUUID(),
+    name: "local test",
+    sessionHash,
+    expiresAt: Date.now() + 60_000,
+    credential: { id: crypto.randomUUID(), publicKey: "AAAA", counter: 0, transports: [] },
+  });
+  const repository = new D1AccountRepository(binding, sessionHash);
+  const id = crypto.randomUUID();
+  const ownerId = bundle.id;
+  const raw = crypto.getRandomValues(new Uint8Array(100 * 32));
+  let workspace: Workspace = { id, ownerId, keyVersion: 100, metadata: null, access: await wrapWorkspaceKey(bundle, keys, id, raw) };
+  raw.fill(0);
+  assert(await repository.createWorkspace(ownerId, workspace));
+  await binding.prepare("update vaults set key_version = 100 where id = ?").bind(id).run();
+  await unlockWorkspaces(keys, bundle, [workspace]);
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  for (const baseVersion of [100, 101, 102, 103, 104, 105, 106]) {
+    const start = samples.length;
+    const next = await rotateWorkspace(bundle, keys, workspace);
+    assert(await repository.stopSharing(ownerId, next, baseVersion));
+    assert.equal(samples.length, start + 1);
+    const startRead = reads.length;
+    const page = await repository.workspaceKeyHistory(ownerId, id, baseVersion + 1);
+    assert.equal(reads.length, startRead + 1);
+    await unlockWorkspaces(keys, bundle, [next], async (_, head) => page.find((segment) => segment.head.keyVersion === head.keyVersion));
+    assert(keys.has(id + ":1"));
+    workspace = next;
+    console.log(JSON.stringify({
+      format: "workspace",
+      generations: next.keyVersion,
+      requestBytes: bytes({ baseVersion, access: next.access, metadata: next.metadata, history: next.history }),
+      wrappedKeyBytes: bytes(next.access.wrappedKey),
+      segmentBytes: next.history ? bytes(next.history) : 0,
+      writes: samples.at(-1),
+      pageBytes: bytes(page),
+      historyPageRead: reads.at(-1),
+    }));
+  }
 }
 
 async function profileSegmentedHistory(binding: D1Database, samples: unknown[], reads: unknown[]) {

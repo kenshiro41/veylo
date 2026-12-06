@@ -3,10 +3,12 @@ import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { idSchema, isRecord } from "@veylo/shared";
+import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   invitationTokenSchema,
   workspaceCreateSchema,
   workspaceInvitationCreateSchema,
+  workspaceInvitationHistorySchema,
   workspaceJoinSchema,
   workspaceMemberUpdateSchema,
   workspaceStopSharingSchema,
@@ -31,6 +33,12 @@ function requireWorkspaceGeneration(body: unknown) {
 workspacesRoutes.get("/api/workspaces", async (c) =>
   c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
 );
+
+workspacesRoutes.get("/api/workspaces/:id/history/:generation", async (c) => {
+  const id = v.parse(idSchema, c.req.param("id"));
+  const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
+  return c.json(await accounts(c).workspaceKeyHistory(currentSession(c).userId, id, generation));
+});
 
 workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
@@ -94,9 +102,27 @@ workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
 });
 workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
   const { id, token } = v.parse(invitationTokenSchema, await c.req.json());
-  const invitation = await accounts(c).invitation(id, await tokenHash(token));
+  const invitation = await accounts(c).invitation(
+    id,
+    await tokenHash(token),
+    currentSession(c).userId,
+  );
   if (!invitation) throw new HTTPException(404, { message: "INVITATION_EXPIRED" });
   return c.json(invitation);
+});
+workspacesRoutes.post("/api/workspaces/invitations/history", async (c) => {
+  const { id, token, keyVersion, atOrBelow } = v.parse(
+    workspaceInvitationHistorySchema,
+    await c.req.json(),
+  );
+  const segments = await accounts(c).invitationKeyHistory(currentSession(c).userId, {
+    id,
+    hash: await tokenHash(token),
+    keyVersion,
+    atOrBelow,
+  });
+  if (segments.length === 0) throw new HTTPException(404, { message: "INVITATION_EXPIRED" });
+  return c.json(segments);
 });
 workspacesRoutes.post("/api/workspaces/join", async (c) => {
   const input = v.parse(workspaceJoinSchema, requireWorkspaceGeneration(await c.req.json()));

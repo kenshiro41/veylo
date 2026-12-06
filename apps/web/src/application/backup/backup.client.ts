@@ -1,13 +1,11 @@
 import * as v from "valibot";
 import { assertNoUnappliedKeyState } from "@/application/account/key-state.client";
-import {
-  collectPersonalHistory,
-  writePersonalHistory,
-} from "@/application/account/personal-history.client";
+import { writePersonalHistory } from "@/application/account/personal-history.client";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
+import { collectKeyHistory, writeKeyHistory } from "@/application/key-history.client";
 import {
   PENDING_ROTATION_KEY,
   parsePendingRotation,
@@ -259,7 +257,10 @@ export async function writeBackup(
       workspaces,
       pendingPages,
       confirmedVersions,
-      await collectPersonalHistory(db, bundle),
+      await collectKeyHistory(
+        db,
+        [...bundle.vaults, ...workspaces].flatMap(({ history }) => (history ? [history] : [])),
+      ),
     ),
     null,
     2,
@@ -331,6 +332,10 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
       await assertRestoreTargetMeta(db, data.bundle);
       await writePersonalHistory(db, data.bundle, data.history ?? []);
       const workspaces = await restoreWorkspaces(db, data.workspaces);
+      await writeKeyHistory(
+        db,
+        workspaces.flatMap(({ history }) => (history ? [history] : [])),
+      );
       await restoreMissingPages(db, data, workspaces);
       for (const asset of data.attachments)
         if (!(await db.attachments.get(asset.id))) {

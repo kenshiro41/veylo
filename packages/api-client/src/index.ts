@@ -52,6 +52,7 @@ import type {
   SyncWorkspace,
   TurnstileVerifyBody,
   WorkspaceInvitationCreateBody,
+  WorkspaceInvitationHistoryBody,
   WorkspaceJoinBody,
   WorkspaceMemberUpdateBody,
   WorkspaceStopSharingBody,
@@ -238,6 +239,11 @@ export const api = {
     workspaces: {
       list: async (signal?: AbortSignal) =>
         v.parse(v.array(workspaceSchema), await get("/workspaces", signal)),
+      history: async (id: string, generation: number, signal?: AbortSignal) =>
+        v.parse(
+          keyHistoryPageSchema,
+          await get(`/workspaces/${encodeURIComponent(id)}/history/${generation}`, signal),
+        ),
       create: async (workspace: Workspace) => {
         await request("/workspaces", workspace);
       },
@@ -269,6 +275,8 @@ export const api = {
             workspaceInvitationPreviewSchema,
             await request("/workspaces/invitations/preview", body),
           ),
+        history: async (body: WorkspaceInvitationHistoryBody) =>
+          v.parse(keyHistoryPageSchema, await request("/workspaces/invitations/history", body)),
       },
     },
   },

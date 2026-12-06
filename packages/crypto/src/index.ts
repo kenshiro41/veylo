@@ -188,7 +188,7 @@ export async function createBackup(
     history?: Backup["history"],
   ]
 ): Promise<Backup> {
-  const extended = bundle.vaults.some((vault) => vault.history);
+  const extended = [...bundle.vaults, ...(workspaces ?? [])].some((vault) => vault.history);
   const body = v.parse(checkedObject(v.omit(backupSchema.pipe[0].pipe[1], ["manifest"]).entries), {
     format: "veylo-backup",
     version: extended ? 2 : 1,
@@ -201,16 +201,7 @@ export async function createBackup(
     ...(extended ? { history: history ?? [] } : {}),
   });
   assertBackupPendingPages(body);
-  const archive = backupArchive(body.history);
-  for (const vault of bundle.vaults) {
-    if (!vault.history) continue;
-    const head = vault.history;
-    const key = itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion });
-    await openKeyHistory(key, { vaultId: vault.id, kind: "personal" }, head.head, async (ref) =>
-      ref.keyVersion === head.head.keyVersion ? head : archive.load(vault.id, ref),
-    );
-  }
-  archive.assertComplete();
+  await verifyBackupHistory(body, keys);
   const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
@@ -223,6 +214,18 @@ export async function createBackup(
       `veylo:backup:${body.version}:${bundle.id}`,
     ),
   };
+}
+async function verifyBackupHistory(body: Omit<Backup, "manifest">, keys: Unlocked) {
+  const archive = backupArchive(body.history);
+  for (const vault of [...body.bundle.vaults, ...(body.workspaces ?? [])]) {
+    if (!vault.history) continue;
+    const head = vault.history;
+    const key = itemKey(keys, { vaultId: vault.id, keyVersion: head.head.keyVersion });
+    await openKeyHistory(key, { vaultId: vault.id, kind: head.kind }, head.head, async (ref) =>
+      ref.keyVersion === head.head.keyVersion ? head : archive.load(vault.id, ref),
+    );
+  }
+  archive.assertComplete();
 }
 function backupArchive(segments: Backup["history"]) {
   const unused = new Set<string>();
@@ -251,8 +254,8 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
   const backup = v.parse(backupSchema, input);
   const archive = backupArchive(backup.history);
   const keys = await unlock(backup.bundle, recoveryKey, archive.load);
+  await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? [], archive.load);
   archive.assertComplete();
-  await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? []);
   const { manifest, ...body } = backup;
   const vault = requireValue(backup.bundle.vaults.find((entry) => entry.kind === "notes"));
   const expected = await open(

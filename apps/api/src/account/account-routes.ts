@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { idSchema, requireValue } from "@veylo/shared";
+import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   accountDisplayNameUpdateSchema,
   keysFenceSchema,
@@ -19,10 +20,7 @@ accountRoutes.get("/api/keys", async (c) => {
 
 accountRoutes.get("/api/keys/history/:id/:generation", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
-  const generation = v.parse(
-    v.pipe(v.string(), v.regex(/^\d{1,16}$/), v.transform(Number), v.safeInteger(), v.minValue(2)),
-    c.req.param("generation"),
-  );
+  const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
   return c.json(await accounts(c).personalKeyHistory(currentSession(c).userId, id, generation));
 });
 

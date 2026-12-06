@@ -230,7 +230,10 @@ export async function syncFingerprint(value: unknown) {
 }
 export function workspaceFingerprint(workspaces: Workspace[]) {
   return syncFingerprint(
-    workspaces.filter((entry) => !entry.revoked).toSorted((a, b) => a.id.localeCompare(b.id)),
+    workspaces
+      .filter((entry) => !entry.revoked)
+      .map((entry) => v.parse(workspaceSchema, entry))
+      .toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 }
 export const workspaceNameSchema = v.pipe(
@@ -254,6 +257,10 @@ export const backupSchema = v.pipe(
   }),
   v.check(({ version, bundle, history }) =>
     version === 1 ? !history && !bundle.vaults.some((vault) => vault.history) : Boolean(history),
+  ),
+  v.check(
+    ({ version, workspaces }) =>
+      version === 2 || !workspaces?.some((workspace) => workspace.history),
   ),
 );
 export type Backup = v.InferOutput<typeof backupSchema>;

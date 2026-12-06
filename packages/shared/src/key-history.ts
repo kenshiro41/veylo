@@ -5,10 +5,18 @@ import { checkedObject } from "./validation";
 // A legacy personal vault has at most 100 retired VMKs plus its current VMK.
 export const MAX_LEGACY_KEYS = 101;
 const generation = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+export const keyHistoryDigestSchema = v.pipe(b64, v.length(43));
+export const keyHistoryGenerationParamSchema = v.pipe(
+  v.string(),
+  v.regex(/^\d{1,16}$/),
+  v.transform(Number),
+  v.safeInteger(),
+  v.minValue(2),
+);
 
 const keyHistoryHeadSchema = checkedObject({
   keyVersion: v.pipe(generation, v.minValue(2)),
-  digest: v.pipe(b64, v.length(43)),
+  digest: keyHistoryDigestSchema,
 });
 export type KeyHistoryHead = v.InferOutput<typeof keyHistoryHeadSchema>;
 

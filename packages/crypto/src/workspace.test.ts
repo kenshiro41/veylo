@@ -6,6 +6,8 @@ import {
   generateRecoveryKey,
   setupVault,
   unlock,
+  createBackup,
+  verifyBackup,
   newWorkspace,
   unlockWorkspaces,
   workspaceKeyBytes,
@@ -225,6 +227,20 @@ it("joins a segmented workspace only after authenticating every generation", asy
   });
   expect(await decryptItem(itemKey(joinedKeys, item), item)).toEqual({ title: "new" });
   await expect(decryptItem(revoked, item)).rejects.toThrow();
+  const backup = await createBackup(
+    member.bundle,
+    joinedKeys,
+    [item],
+    [oldAttachment],
+    [joined],
+    undefined,
+    undefined,
+    [root],
+  );
+  expect(backup.version).toBe(2);
+  const restored = await verifyBackup(backup, member.recoveryKey);
+  expect(await decryptAttachment(restored.keys, oldAttachment)).toEqual(new Uint8Array([3, 1]));
+  await expect(verifyBackup({ ...backup, history: [] }, member.recoveryKey)).rejects.toThrow();
 });
 it.each([0, 31, 33, 32 * 102])(
   "rejects an authenticated workspace key with %i bytes",
