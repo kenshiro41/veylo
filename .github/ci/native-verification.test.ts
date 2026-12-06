@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  attemptErrors,
   releaseSelectionErrors,
   selectionFlags,
   verificationErrors,
@@ -52,6 +53,21 @@ await test("rejects invalid selection, unexpected execution, and cancellation", 
   assert.notEqual(verificationErrors(null, false).length, 0);
   assert.notEqual(verificationErrors([], false).length, 0);
   assert.notEqual(verificationErrors({ prepare: { outputs: [] } }, false).length, 0);
+});
+
+await test("normal PRs can reuse successful jobs from an earlier attempt", () => {
+  assert.deepEqual(attemptErrors("1", "2", false), []);
+  assert.deepEqual(attemptErrors("2", "2", false), []);
+  assert.notEqual(attemptErrors("2", "1", false).length, 0);
+  for (const invalid of ["", "0", "-1", "1.5", "01", "9007199254740992"]) {
+    assert.notEqual(attemptErrors(invalid, "2", false).length, 0);
+    assert.notEqual(attemptErrors("1", invalid, false).length, 0);
+  }
+});
+
+await test("release candidates still require a fresh complete attempt", () => {
+  assert.deepEqual(attemptErrors("2", "2", true), []);
+  assert.notEqual(attemptErrors("1", "2", true).length, 0);
 });
 
 await test("release selection requires every flag and explicit profile", () => {

@@ -126,4 +126,4 @@ PR tests は自動整形、候補 merge SHA の準備と差分判定、独立し
 
 release-candidate ラベルがある場合は同じ DAG で全検証を選択します。明示的なリリース候補の証跡は live label・対象 SHA・最新 attempt の全検証成功を要求します。通常 PR の成功はこの証跡に代用できません。通常の main 更新からの Workers Builds 自動公開は従来どおりです。週次は dependency-audit.yml で依存監査、静的検証、コード分析、重要変異、性能を検査します。
 
-PR tests の native-required は公開リポジトリと全選択 Job の実成功を要求します。失敗・取消・欠落・不正な skip は失敗とし、正当な差分 skip のみ許可します。管理者はこの実チェックを ruleset に登録して強制する必要があります。移行とロールバック手順は [CI_MIGRATION.md](CI_MIGRATION.md) を参照してください。公開 CI の logs / artifacts に機密・raw traces・storage state を含めないようにします。
+PR tests の native-required は公開リポジトリと全選択 Job の実成功を要求します。通常 PR の部分再実行では同じ workflow run の同一候補 SHA に対する成功済み Job を再利用できます。release-candidate は全 Job を同一 attempt で実行する必要があります。失敗・取消・欠落・不正な skip は失敗とし、正当な差分 skip のみ許可します。管理者はこの実チェックを ruleset に登録して強制する必要があります。移行とロールバック手順は [CI_MIGRATION.md](CI_MIGRATION.md) を参照してください。公開 CI の logs / artifacts に機密・raw traces・storage state を含めないようにします。

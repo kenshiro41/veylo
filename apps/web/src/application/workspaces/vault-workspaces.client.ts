@@ -3,6 +3,10 @@ import { reauthenticate } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
+import {
+  ensurePersonalWorkspace,
+  reconcileWorkspaces,
+} from "@/application/workspaces/workspace-list.client";
 import { api } from "@veylo/api-client";
 import {
   type Unlocked,
@@ -48,19 +52,6 @@ export class VaultWorkspaces {
     }
     return api.v1.workspaces.list();
   };
-  private reconcileWorkspaces(list: Workspace[], cached: Workspace[]) {
-    for (const workspace of list) {
-      const previous = cached.find((w) => w.id === workspace.id);
-      if ((workspace.keyVersion ?? 1) < (previous?.keyVersion ?? 1)) {
-        throw new Error("鍵バージョンの巻き戻しを検出しました");
-      }
-    }
-    const active = new Set(list.map((w) => w.id));
-    return [
-      ...list,
-      ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
-    ];
-  }
   private async persistRemoteWorkspaces(
     store: LocalStore,
     workspaces: (Workspace & { name: string })[],
@@ -73,7 +64,7 @@ export class VaultWorkspaces {
   }
   private async resolveWorkspaceList(remote: boolean, cached: Workspace[], received?: Workspace[]) {
     if (!remote) return cached;
-    return this.reconcileWorkspaces(received ?? (await this.fetchWorkspaces()), cached);
+    return reconcileWorkspaces(received ?? (await this.fetchWorkspaces()), cached);
   }
   private isOpenWorkspaceScope(epoch: number, accountEpoch: number) {
     return (
@@ -166,17 +157,6 @@ export class VaultWorkspaces {
     return { ...w, name: "名前を復号できないワークスペース" };
   }
 
-  private ensurePersonalWorkspace(bundle: KeyBundle, list: Workspace[]) {
-    const personal = requireValue(bundle.vaults.find((vault) => vault.kind === "notes"));
-    if (!list.some((w) => w.id === personal.id)) {
-      list.unshift({ id: personal.id, ownerId: bundle.id, metadata: null });
-    }
-    if (list.some((w) => !w.access && (w.id !== personal.id || w.ownerId !== bundle.id))) {
-      throw new Error("ワークスペースの識別情報が不正です");
-    }
-    return personal;
-  }
-
   workspaceState = async (
     bundle: KeyBundle,
     currentKeys: Unlocked,
@@ -185,7 +165,7 @@ export class VaultWorkspaces {
   ) => {
     const cached = options.cached ?? [];
     const store = options.store ?? this.runtime.requireStore();
-    const personal = this.ensurePersonalWorkspace(bundle, list);
+    const personal = ensurePersonalWorkspace(bundle, list);
     await unlockWorkspaces(currentKeys, bundle, list);
     const names = { failed: false };
     const workspaces = await Promise.all(
