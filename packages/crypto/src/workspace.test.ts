@@ -196,6 +196,13 @@ it("joins a segmented workspace only after authenticating every generation", asy
     "鍵履歴を取得できません",
   );
   expect(joinedKeys).toEqual(originalKeys);
+  const load = vi
+    .fn(async () => root)
+    .mockRejectedValueOnce(new Error("history fetch interrupted"));
+  await expect(unlockWorkspaces(joinedKeys, member.bundle, [joined], load)).rejects.toThrow(
+    "history fetch interrupted",
+  );
+  expect(joinedKeys).toEqual(originalKeys);
   const modified = {
     ...root,
     envelope: { ...root.envelope, data: "A".repeat(root.envelope.data.length) },
@@ -207,9 +214,11 @@ it("joins a segmented workspace only after authenticating every generation", asy
   await expect(
     unlockWorkspaces(keys, owner.bundle, [{ ...latest, access: legacy.access }], async () => root),
   ).rejects.toThrow();
-  const load = vi.fn(async () => root);
   await unlockWorkspaces(joinedKeys, member.bundle, [joined], load);
-  expect(load).toHaveBeenCalledExactlyOnceWith(id, root.head);
+  expect(load.mock.calls).toEqual([
+    [id, root.head],
+    [id, root.head],
+  ]);
   expect(await decryptAttachment(joinedKeys, oldAttachment)).toEqual(new Uint8Array([3, 1]));
   const item = await encryptItem(requireValue(joinedKeys.get(id)), id, 103, crypto.randomUUID(), {
     title: "new",
