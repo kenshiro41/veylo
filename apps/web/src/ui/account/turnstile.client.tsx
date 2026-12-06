@@ -57,7 +57,9 @@ function loadScript() {
       if (error) {
         script.remove();
         reject(error);
-      } else resolve();
+      } else {
+        resolve();
+      }
     };
     const timeout = setTimeout(() => complete(new Error("Turnstile script timed out")), 120000);
     script.addEventListener(

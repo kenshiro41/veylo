@@ -31,8 +31,9 @@ export class VaultSyncTransport {
     for (const { id, access, revoked } of workspaces) {
       if (revoked) continue;
       this.actions().assertOpenGeneration(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
+      if (accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
+      }
       await synchronize(
         store,
         { pull: this.pullVault(access ? id : undefined) },
@@ -55,8 +56,9 @@ export class VaultSyncTransport {
         const epoch = this.runtime.generation;
         for (const queued of await store.queueByVault(vaultId)) {
           if (queued.item.keyVersion === version) continue;
-          if (queued.item.keyVersion > version)
+          if (queued.item.keyVersion > version) {
             throw new Error("鍵バージョンの巻き戻しを検出しました");
+          }
           await this.actions().validateIncomingItem(queued.item);
           const value = await decryptItem(itemKey(this.runtime.keys, queued.item), queued.item);
           const item = await encryptPage(
@@ -65,8 +67,9 @@ export class VaultSyncTransport {
             value,
           );
           this.actions().assertOpenGeneration(epoch);
-          if (accountEpoch !== this.runtime.accountGeneration)
+          if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
+          }
           await store.save(item);
           upgradedIds.add(queued.item.id);
         }
@@ -89,10 +92,12 @@ export class VaultSyncTransport {
       // A lost upload response may leave an immutable historical file on the server.
       try {
         const existing = await api.v1.files.get(row.id);
-        if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, asset)))
+        if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, asset))) {
           throw new Error("添付データの差し替えを検出しました");
-        if (accountEpoch !== this.runtime.accountGeneration)
+        }
+        if (accountEpoch !== this.runtime.accountGeneration) {
           throw new Error("保管庫はロックされています");
+        }
         await store.attachments.update(row.id, { uploaded: 1 });
         return;
       } catch (error) {
@@ -112,13 +117,15 @@ export class VaultSyncTransport {
         bytes.fill(0);
       }
       this.actions().assertOpenGeneration(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
+      if (accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
+      }
       await store.attachments.put({ ...row, asset });
     }
     await api.v1.files.put(row.id, asset);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
     await store.attachments.update(row.id, { uploaded: 1 });
   };
 
@@ -153,8 +160,9 @@ export class VaultSyncTransport {
     for (const row of await store.attachments
       .where("[asset.vaultId+uploaded]")
       .equals([vaultId, 0])
-      .toArray())
+      .toArray()) {
       await this.uploadPendingAttachment(row, vaultId, version, store);
+    }
     return changedIds;
   }
 
@@ -185,8 +193,9 @@ export class VaultSyncTransport {
     const vault = bundle?.vaults.find((entry) => entry.id === item.vaultId);
     const workspace = workspaces.find((entry) => entry.id === item.vaultId);
     const version = vault?.keyVersion ?? (workspace && (workspace.keyVersion ?? 1));
-    if (version !== undefined && item.keyVersion > version)
+    if (version !== undefined && item.keyVersion > version) {
       throw new ApiError(422, { error: "KEY_REFRESH_REQUIRED" });
+    }
     return this.actions().validateIncomingItem(item, true);
   };
 }

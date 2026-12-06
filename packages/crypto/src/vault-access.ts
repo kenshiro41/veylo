@@ -67,8 +67,9 @@ export async function unlockWithAccessKey(bundle: KeyBundle, vakBytes: Uint8Arra
 export async function unwrapAccessKeyWithPasskey(bundle: KeyBundle, credential: PasskeyKey) {
   const access = bundle.passkeyAccess;
   const wrap = access?.credentials.find(({ id }) => id === credential.id);
-  if (!access || !wrap)
+  if (!access || !wrap) {
     throw new Error("このパスキーでは保管庫を開けません。別のパスキーか復旧キーを使ってください");
+  }
   try {
     return await accessKeyBytes(credential.key, wrap.key, {
       bundleId: bundle.id,
@@ -138,8 +139,9 @@ export async function removePasskeyWrap(
 ): Promise<KeyBundle> {
   const access = bundle.passkeyAccess;
   if (!access) throw new Error("パスキー解除が有効ではありません");
-  if (!access.credentials.some(({ id }) => id === credentialId))
+  if (!access.credentials.some(({ id }) => id === credentialId)) {
     throw new Error("指定されたパスキーが見つかりません");
+  }
   const credentials = access.credentials.filter(({ id }) => id !== credentialId);
   if (credentials.length === 0) throw new Error("最後の有効なパスキーは削除できません");
   return v.parse(keyBundleSchema, {
@@ -266,8 +268,9 @@ async function assertVaultRecoveryMatch(
   try {
     const recovered = await unwrapVaultKey(rk, identity, vault, "recovery");
     try {
-      if (!recovered.every((byte, i) => byte === oldVmk[i]))
+      if (!recovered.every((byte, i) => byte === oldVmk[i])) {
         throw new Error("復旧キーが保管庫の鍵と一致しません");
+      }
     } finally {
       recovered.fill(0);
     }

@@ -63,8 +63,9 @@ async function unlockVaultKeys(
 export async function unlockWithKey(bundle: KeyBundle, key: CryptoKey, recovery = false) {
   const keys: Unlocked = new Map();
   try {
-    for (const vault of bundle.vaults)
+    for (const vault of bundle.vaults) {
       await unlockVaultKeys(keys, { bundleId: bundle.id, key, recovery }, vault);
+    }
     return keys;
   } catch (error) {
     keys.clear();

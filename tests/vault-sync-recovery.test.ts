@@ -63,8 +63,9 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
       if (init?.method === "POST") {
         const mutation = v.parse(mutationSchema, jsonBody(init));
         const head = requireValue(events.filter((event) => event.item.id === page.id).at(-1));
-        if (mutation.baseVersion !== head.version)
+        if (mutation.baseVersion !== head.version) {
           return Response.json({ item: head.item, version: head.version }, { status: 409 });
+        }
         const event = syncEvent(mutation.item, head.version + 1, events.length + 1);
         events.push(event);
         return Response.json(event);

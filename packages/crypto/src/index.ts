@@ -67,8 +67,9 @@ export async function derivePasskeyKey(prf: Uint8Array<ArrayBuffer>, credentialI
 export async function unlockWithPasskey(bundle: KeyBundle, credential: PasskeyKey) {
   const access = bundle.passkeyAccess;
   const wrap = access?.credentials.find(({ id }) => id === credential.id);
-  if (!access || !wrap)
+  if (!access || !wrap) {
     throw new Error("このパスキーでは保管庫を開けません。別のパスキーか復旧キーを使ってください");
+  }
   let raw: Uint8Array;
   try {
     raw = await accessKeyBytes(credential.key, wrap.key, {
@@ -119,21 +120,24 @@ export async function decryptAttachment(keys: Unlocked, asset: Attachment) {
   }
 }
 function assertBackupConfirmedPage(draft: EncryptedItem, confirmed: EncryptedItem) {
-  if (confirmed.id !== draft.id || confirmed.vaultId !== draft.vaultId)
+  if (confirmed.id !== draft.id || confirmed.vaultId !== draft.vaultId) {
     throw new Error("バックアップの確定ページ情報が不正です");
+  }
   if (
     confirmed.revisionId === draft.revisionId &&
     JSON.stringify(confirmed) !== JSON.stringify(draft)
-  )
+  ) {
     throw new Error("バックアップの確定ページ情報が不正です");
+  }
 }
 
 function assertBackupInitialBase(
   initialBaseVersion: number | null | undefined,
   baseVersion: number,
 ) {
-  if (typeof initialBaseVersion === "number" && initialBaseVersion > baseVersion)
+  if (typeof initialBaseVersion === "number" && initialBaseVersion > baseVersion) {
     throw new Error("バックアップの未送信ページ情報が不正です");
+  }
 }
 
 function assertBackupPendingPages(
@@ -158,8 +162,9 @@ function assertBackupConfirmedVersions(
 ) {
   const seen = new Set<string>();
   for (const { id } of versions ?? []) {
-    if (!revisions.has(id) || pending.has(id) || seen.has(id))
+    if (!revisions.has(id) || pending.has(id) || seen.has(id)) {
       throw new Error("バックアップの確定ページ情報が不正です");
+    }
     seen.add(id);
   }
 }
@@ -213,12 +218,14 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
   const actual = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
   );
-  if (expected.length !== actual.length || expected.some((n, i) => n !== actual[i]))
+  if (expected.length !== actual.length || expected.some((n, i) => n !== actual[i])) {
     throw new Error("バックアップの改ざんを検出しました");
+  }
   assertBackupPendingPages(backup);
   for (const item of backup.items) await decryptItem(itemKey(keys, item), item);
-  for (const { confirmed } of backup.pendingPages ?? [])
+  for (const { confirmed } of backup.pendingPages ?? []) {
     if (confirmed) await decryptItem(itemKey(keys, confirmed.item), confirmed.item);
+  }
   for (const asset of backup.attachments) (await decryptAttachment(keys, asset)).fill(0);
   return { backup, keys };
 }

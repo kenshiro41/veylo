@@ -24,10 +24,12 @@ export async function upgradeRoomSocket(
   c: Ctx,
   resolveTarget: (session: Session) => Promise<RoomSocketTarget> | RoomSocketTarget,
 ) {
-  if (c.req.header("Origin") !== c.env.APP_ORIGIN)
+  if (c.req.header("Origin") !== c.env.APP_ORIGIN) {
     throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
-  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+  }
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
     return c.json({ error: "WEBSOCKET_REQUIRED" }, 426);
+  }
   const session = currentSession(c);
   const target = await resolveTarget(session);
   const headers = new Headers(target.headers);

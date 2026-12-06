@@ -92,8 +92,9 @@ async function loadVaultRows(
   vaultId: string | undefined,
   scope: ReadScope,
 ) {
-  for (const storedVaultId of await store.itemVaultIds())
+  for (const storedVaultId of await store.itemVaultIds()) {
     deps.assertKnownVaultId(storedVaultId, scope.currentKeys);
+  }
   if (deps.isStaleRead(scope.epoch, scope.accountEpoch)) return;
   const rows = vaultId ? await visibleVaultRows(store, vaultId) : [];
   const rowIds = new Set(rows.map((row) => row.id));
@@ -102,8 +103,9 @@ async function loadVaultRows(
     await deps.refreshPage(row, scope.epoch, scope.currentKeys, scope.readSeq);
   }
   for (const id of deps.runtime.loadedPages.keys()) {
-    if (!rowIds.has(id) && !hasNewerLocalEdit(deps.runtime, id, scope.readSeq))
+    if (!rowIds.has(id) && !hasNewerLocalEdit(deps.runtime, id, scope.readSeq)) {
       deps.runtime.loadedPages.delete(id);
+    }
   }
   return rowIds;
 }
@@ -118,8 +120,9 @@ async function ensureSelected(
     uncached.has(nextSelected) ||
     !deps.runtime.displayedItems.has(nextSelected) ||
     deps.runtime.pageDocuments.has(nextSelected)
-  )
+  ) {
     return;
+  }
   await deps.ensurePageDocument(nextSelected);
 }
 
@@ -194,8 +197,9 @@ async function refreshIncrementalRow(
   },
 ) {
   const { store, vaultId, pendingIds, scope } = context;
-  if (rawRow && rawRow.item.vaultId !== vaultId)
+  if (rawRow && rawRow.item.vaultId !== vaultId) {
     deps.assertKnownVaultId(rawRow.item.vaultId, scope.currentKeys);
+  }
   const row =
     rawRow && rawRow.item.vaultId === vaultId
       ? await resolveVisibleRow(store, rawRow, { state: useVault.getState(), vaultId, pendingIds })
@@ -249,8 +253,9 @@ async function applyIncrementalIds(
       if (hierarchyFieldsChanged(prevItem, projected.item)) hierarchyChanged = true;
       if (projected.item) updatedMap.set(id, projected.item);
     }
-    if (projected.item) deps.runtime.displayedItems.set(id, projected.item);
-    else {
+    if (projected.item) {
+      deps.runtime.displayedItems.set(id, projected.item);
+    } else {
       deps.runtime.displayedItems.delete(id);
       deps.runtime.pageSearchIndex.delete(id);
     }
@@ -316,8 +321,9 @@ function commitIncrementalState(
     });
     return;
   }
-  if (counts.pending !== state.pending || counts.conflicts !== state.conflicts)
+  if (counts.pending !== state.pending || counts.conflicts !== state.conflicts) {
     set({ pending: counts.pending, conflicts: counts.conflicts });
+  }
 }
 
 async function refreshCountsOnly(deps: RefreshDeps, scope: ReadScope) {

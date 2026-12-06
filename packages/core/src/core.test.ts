@@ -230,8 +230,8 @@ it.each([
   const child = createItem(pages[1].id);
   const input = [...pages.toReversed(), child];
   const snapshot = structuredClone(input);
-  for (const source of pages)
-    for (const target of pages)
+  for (const source of pages) {
+    for (const target of pages) {
       for (const placement of ["before", "after"] as const) {
         const changes = reorderPages(input, source.id, target.id, placement);
         const expected = expectedMove(pages, source, target, placement);
@@ -244,4 +244,6 @@ it.each([
         expect(changes.every((change) => Number.isFinite(change.order))).toBe(true);
         expect(input).toEqual(snapshot);
       }
+    }
+  }
 });

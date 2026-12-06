@@ -108,8 +108,9 @@ it("rejects alternate encodings of authenticated envelopes", async () => {
     { ...envelope, iv: `${envelope.iv}\n` },
     { ...envelope, data: `${envelope.data}==` },
     { ...envelope, data: alias },
-  ])
+  ]) {
     await expect(open(key, changed, "canonical encoding")).rejects.toThrow();
+  }
 });
 it.each(["unlock", "rotateVault"] as const)(
   "rejects an unsupported bundle version before cryptographic work in %s",
@@ -182,8 +183,9 @@ it("preserves the retired vault and its fixed ciphertext when migrating and rota
   expect(next.vaults.find((v) => v.id === notes.id)?.keyVersion).toBe(notes.keyVersion + 1);
   const keys = await unlock(next, legacyRecoveryKey);
   try {
-    for (const item of legacyBackup.items)
+    for (const item of legacyBackup.items) {
       await expect(decryptItem(itemKey(keys, item), item)).resolves.toBeDefined();
+    }
   } finally {
     keys.clear();
   }

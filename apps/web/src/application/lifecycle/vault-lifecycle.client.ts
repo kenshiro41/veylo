@@ -24,6 +24,7 @@ import {
   VaultLocalAccounts,
   readStoredAccountSnapshot,
 } from "@/application/lifecycle/vault-local-accounts.client";
+import { finishVaultLock } from "@/application/lifecycle/vault-lock.client";
 import { VaultRotation } from "@/application/lifecycle/vault-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -85,8 +86,9 @@ export class VaultLifecycle {
 
   private assertSameScope(epoch: number, accountEpoch: number) {
     this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
   }
 
   private loadInitialAccountState = async (
@@ -143,7 +145,9 @@ export class VaultLifecycle {
       }
       if (error instanceof ApiError) {
         if (useVault.getState().session) this.actions().clearCloudSession();
-      } else this.runtime.retryInitialization = !useVault.getState().session;
+      } else {
+        this.runtime.retryInitialization = !useVault.getState().session;
+      }
     }
   };
 
@@ -214,8 +218,9 @@ export class VaultLifecycle {
   ) =>
     this.openBundle(
       async (bundle, pending) => {
-        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys))
+        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys)) {
           throw new Error("鍵が更新されました。もう一度解除してください");
+        }
         return {
           opened: await unlockWithAccessKey(bundle, vakBytes),
           sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
@@ -268,8 +273,9 @@ export class VaultLifecycle {
       await this.actions().runLifecycleTransition(
         epoch,
         async () => {
-          if (accountEpoch !== this.runtime.accountGeneration)
+          if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
+          }
           if (useVault.getState().phase === "open") {
             opened.clear();
             return;
@@ -383,39 +389,13 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  private finishLock(keepEditor: boolean) {
-    const unsaved = this.runtime.dirtyPages.size;
-    this.runtime.generation++;
-    this.actions().resetSyncQueue();
-    this.runtime.keys.clear();
-    this.runtime.sealedVak = undefined;
-    this.actions().clearPages();
-    const release = keepEditor
-      ? (this.actions().retainEditor(this.runtime.lockGeneration), undefined)
-      : this.actions().releaseEditor();
-    const locked = Boolean(useVault.getState().bundle || useVault.getState().pendingKeys);
-    set({
-      phase: locked ? "locked" : "setup",
-      accountDisplayName: undefined,
-      items: [],
-      selected: null,
-      conflicts: 0,
-      workspaces: [],
-      workspaceId: null,
-      approvalNotice: undefined,
-      error: unsaved
-        ? "保存できていない変更がありました。ロックにより保存前の内容は破棄されました。保存済みデータを確認してください。"
-        : "",
-    });
-    window.dispatchEvent(new Event("veylo:locked"));
-    return release;
-  }
-
   lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
     this.runtime.advanceLockGeneration();
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
-    return this.actions().runTeardown(() => this.finishLock(keepEditor));
+    return this.actions().runTeardown(() =>
+      finishVaultLock(this.runtime, this.actions(), keepEditor),
+    );
   };
 }

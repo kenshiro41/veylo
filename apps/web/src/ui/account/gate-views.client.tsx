@@ -121,7 +121,7 @@ export function GateOptions({
   signIn?: () => void;
   back?: () => void;
 }) {
-  if (back)
+  if (back) {
     return (
       <div className={styles.options}>
         <button className={styles.textAction} type="button" onClick={back} disabled={busy}>
@@ -129,6 +129,7 @@ export function GateOptions({
         </button>
       </div>
     );
+  }
   return (
     <>
       {signOut && (

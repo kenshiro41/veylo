@@ -51,11 +51,12 @@ async function copyPasskey(
   await destination.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: destination.authenticatorId,
   });
-  for (const credential of credentials)
+  for (const credential of credentials) {
     await destination.cdp.send("WebAuthn.addCredential", {
       authenticatorId: destination.authenticatorId,
       credential,
     });
+  }
 }
 
 async function sharePasskey(source: Awaited<ReturnType<typeof passkey>>, targetPage: Page) {

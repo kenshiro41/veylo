@@ -195,12 +195,13 @@ it.each([new TypeError("network unavailable"), new DOMException("timeout", "Time
   "retries cloud initialization after %s without an online or visibility event",
   async (error) => {
     const fetch = vi.fn(async (path: string) => {
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({
           approved: true,
           userId: initial.bundle.id,
           deviceId: crypto.randomUUID(),
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return syncPullResponse(path, []);
@@ -217,17 +218,19 @@ it.each([new TypeError("network unavailable"), new DOMException("timeout", "Time
 it("waits for stale initialization to finish before starting a new login", async () => {
   let expire!: (response: Response) => void;
   const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/me")
+    if (path === "/api/me") {
       return new Promise<Response>((resolve) => {
         expire = resolve;
       });
+    }
     if (path.endsWith("/options")) return Response.json(authOpts);
-    if (path.endsWith("/verify"))
+    if (path.endsWith("/verify")) {
       return Response.json({
         userId: initial.bundle.id,
         approved: false,
         deviceId: crypto.randomUUID(),
       });
+    }
     throw new Error(`Unexpected request: ${path}`);
   });
   vi.stubGlobal("fetch", fetch);
@@ -340,9 +343,10 @@ it.each(["prf", "grant"] as const)(
       if (path === "/api/auth/reauth/options") return Response.json({ ...authOpts, deviceId });
       if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
       if (path === "/api/keys") return Response.json({ bundle, version: 1 });
-      if (path === "/api/devices/grant/options")
+      if (path === "/api/devices/grant/options") {
         return Response.json({ challenge: "grant-challenge", deviceId });
-      if (path === "/api/devices/grant/claim")
+      }
+      if (path === "/api/devices/grant/claim") {
         return Response.json({
           grant,
           approverSignPublicKey: pair.signPublicKey,
@@ -350,6 +354,7 @@ it.each(["prf", "grant"] as const)(
           targetEncryptPublicKey: pair.encryptPublicKey,
           recoveryPublicKey: null,
         });
+      }
       if (path === "/api/workspaces") return Response.json([]);
       return syncPullResponse(path, []);
     });
@@ -379,12 +384,13 @@ it("clears stale session state when unlockWithPasskey discovers an expired serve
 it("retries cloud initialization after a transient non-401 error on pollSync", async () => {
   const fetch = vi
     .fn(async (path: string) => {
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({
           approved: true,
           userId: initial.bundle.id,
           deviceId: crypto.randomUUID(),
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return syncPullResponse(path, []);

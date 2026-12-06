@@ -12,8 +12,9 @@ import { assertSignedGrant } from "../devices/device-proof";
 
 async function requireApproverPublicKey(db: D1AccountRepository, userId: string, deviceId: string) {
   const approver = await db.deviceById(userId, deviceId);
-  if (!approver || approver.status !== "approved" || !approver.signPublicKey)
+  if (!approver || approver.status !== "approved" || !approver.signPublicKey) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   return approver.signPublicKey;
 }
 
@@ -33,12 +34,14 @@ async function verifyRotationGrants(
   const byId = new Map(approvedDevices.map((d) => [d.id, d]));
   const seen = new Set<string>();
   for (const grant of grants) {
-    if (seen.has(grant.targetDeviceId))
+    if (seen.has(grant.targetDeviceId)) {
       throw new HTTPException(400, { message: "INVALID_REQUEST" });
+    }
     seen.add(grant.targetDeviceId);
     const target = byId.get(grant.targetDeviceId);
-    if (!target?.signPublicKey || !target.encryptPublicKey)
+    if (!target?.signPublicKey || !target.encryptPublicKey) {
       throw new HTTPException(409, { message: "KEY_CONFLICT" });
+    }
     await assertSignedGrant({
       grant,
       userId,
@@ -81,15 +84,17 @@ function validateNextAccessKeyUpdate(input: KeysUpdateBody, currentAkv: number) 
     input.nextAccessKeyVersion !== currentAkv + 1 ||
     bundleAkv !== input.nextAccessKeyVersion ||
     !input.grants
-  )
+  ) {
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+  }
   return input.nextAccessKeyVersion;
 }
 
 function validateSameAccessKeyUpdate(input: KeysUpdateBody, currentAkv: number) {
   const access = input.bundle.passkeyAccess;
-  if (access && (access.keyVersion ?? 1) !== currentAkv)
+  if (access && (access.keyVersion ?? 1) !== currentAkv) {
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+  }
   if (input.grants && !access) throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
   return currentAkv;
 }
@@ -117,7 +122,7 @@ export async function validateKeyUpdateOptions(
     return;
   }
   const expectedVersion = validateSameAccessKeyUpdate(input, currentAkv);
-  if (input.grants)
+  if (input.grants) {
     await verifyRotationGrants(db, {
       userId,
       deviceId,
@@ -125,4 +130,5 @@ export async function validateKeyUpdateOptions(
       expectedVersion,
       requireAllApproved: false,
     });
+  }
 }

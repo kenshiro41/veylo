@@ -172,29 +172,33 @@ function classifyApiError(
   httpStatus: number;
 } | null {
   const mapped = cause.code ? API_CODE_MAP.get(cause.code) : undefined;
-  if (mapped)
+  if (mapped) {
     return {
       category: mapped.category,
       operation: mapped.operation ?? defaultOp,
       errorCode: mapped.errorCode,
       httpStatus: cause.status,
     };
-  if (cause.status === 422)
+  }
+  if (cause.status === 422) {
     return {
       category: "sync",
       operation: defaultOp,
       errorCode: "SYNC_KEY_REFRESH_REQUIRED",
       httpStatus: 422,
     };
-  if (cause.status === 409)
+  }
+  if (cause.status === 409) {
     return { category: "sync", operation: defaultOp, errorCode: "SYNC_CONFLICT", httpStatus: 409 };
-  if (cause.status >= 500)
+  }
+  if (cause.status >= 500) {
     return {
       category: "sync",
       operation: defaultOp,
       errorCode: "SYNC_HTTP_5XX",
       httpStatus: cause.status,
     };
+  }
   return null;
 }
 

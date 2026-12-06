@@ -68,8 +68,9 @@ export class VaultRotation {
     const { store, vaultId, rotated, confirmation, recipients, epoch, accountEpoch, signal } =
       params;
     const baseVersion = await store.transaction("r", store.meta, async () => {
-      if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle))
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle)) {
         throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
+      }
       return Number((await store.meta.get("keyVersion"))?.value);
     });
     this.assertSameScope(epoch, accountEpoch);
@@ -103,11 +104,12 @@ export class VaultRotation {
       canDispatch: () => this.canDispatchRotation(epoch, accountEpoch, signal),
       trackStorageWork: (work) => this.runtime.trackStorageWork(work),
       onPersisted: () => {
-        if (store.accountId)
+        if (store.accountId) {
           this.runtime.lockChannel?.postMessage({
             type: "keys-updated",
             accountId: store.accountId,
           });
+        }
       },
     });
   }
@@ -202,8 +204,9 @@ export class VaultRotation {
 
   private assertSameScope(epoch: number, accountEpoch: number) {
     this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
   }
 
   private async reencryptVaultItems(params: {

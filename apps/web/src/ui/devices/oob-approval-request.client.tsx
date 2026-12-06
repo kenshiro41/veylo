@@ -50,8 +50,9 @@ function useOobRequest() {
   const copyLink = () =>
     perform(async () => {
       const current = runtime.oobApproval;
-      if (!current || current.payload.requestId !== request?.nonce)
+      if (!current || current.payload.requestId !== request?.nonce) {
         throw new Error("承認リクエストの有効期限が切れました");
+      }
       const url = formatOobApprovalPayload(location.origin, current.payload);
       await navigator.clipboard.writeText(url);
     }, "承認リンクをコピーしました");
@@ -72,7 +73,7 @@ export function OobApprovalRequest() {
   const { request, active, approved, online, busy, message, start, confirm, copyLink } =
     useOobRequest();
   if (!online) return <Notice>この端末を承認するにはインターネット接続が必要です。</Notice>;
-  if (!active && request?.method === "oob")
+  if (!active && request?.method === "oob") {
     return (
       <>
         {!busy && (
@@ -84,9 +85,11 @@ export function OobApprovalRequest() {
         <Button label="QRコードを作り直す" busy={busy} onClick={start} />
       </>
     );
+  }
   if (!active) return <Button label="承認QRコードを表示" busy={busy} onClick={start} />;
-  if (approved)
+  if (approved) {
     return <Button label="パスキーで開く" variant="primary" busy={busy} onClick={confirm} />;
+  }
   return (
     <>
       <p>承認済み端末の端末管理からQRコードを読み取って承認してください。</p>

@@ -81,11 +81,13 @@ export function encodeItemPayload(value: unknown): Uint8Array {
 }
 
 export function decodeItemPayload(plaintext: Uint8Array): unknown {
-  if (plaintext.byteLength > MAX_ITEM_PLAINTEXT_BYTES)
+  if (plaintext.byteLength > MAX_ITEM_PLAINTEXT_BYTES) {
     throw new SyntaxError("復号データが上限を超えています");
+  }
   if (plaintext.byteLength >= 1 && plaintext[0] === COMPRESSION_MARKER) {
-    if (plaintext.byteLength < 3 || plaintext[1] !== DEFLATE_FORMAT)
+    if (plaintext.byteLength < 3 || plaintext[1] !== DEFLATE_FORMAT) {
       throw new SyntaxError("サポートされていない暗号化ペイロード形式です");
+    }
     const inflated = decompressBytes(plaintext.subarray(2), MAX_ITEM_PLAINTEXT_BYTES);
     try {
       const parsed: unknown = JSON.parse(decoder.decode(inflated));

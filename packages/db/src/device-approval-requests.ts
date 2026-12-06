@@ -68,8 +68,9 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
       request.userId !== session.userId ||
       request.targetDeviceId !== session.deviceId ||
       previousRequestId === request.requestId
-    )
+    ) {
       return false;
+    }
     const row = {
       targetDeviceId: session.deviceId,
       userId: session.userId,
