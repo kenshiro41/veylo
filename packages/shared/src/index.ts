@@ -7,7 +7,7 @@ import {
   passkeyDeviceTypeSchema,
 } from "./device-auth";
 import { keyBundleSchema } from "./key-bundle";
-import { keyHistorySegmentSchema } from "./key-history";
+import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import { authenticationOptionsSchema, registrationOptionsSchema } from "./passkey-options";
 import {
   accountDisplayNameEnvelopeSchema,
@@ -125,21 +125,38 @@ export const workspaceMemberSchema = checkedObject({
   role: workspaceRoleSchema,
 });
 export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
-export const workspaceSchema = checkedObject({
+const workspaceFields = checkedObject({
   id: idSchema,
   ownerId: idSchema,
-  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(101))),
+  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  history: v.optional(keyHistorySegmentSchema),
   revoked: v.optional(v.boolean()),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
 });
+function validWorkspaceHistory({
+  id,
+  keyVersion = 1,
+  history,
+}: v.InferOutput<typeof workspaceFields>) {
+  return history
+    ? history.kind === "workspace" &&
+        history.vaultId === id &&
+        history.head.keyVersion === keyVersion
+    : keyVersion <= MAX_LEGACY_KEYS;
+}
+export const workspaceSchema = v.pipe(...workspaceFields.pipe, v.check(validWorkspaceHistory));
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
-export const workspaceInvitationPreviewSchema = checkedObject({
+const workspaceInvitationPreviewFields = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),
   encryptedKey: envelopeSchema,
 });
+export const workspaceInvitationPreviewSchema = v.pipe(
+  ...workspaceInvitationPreviewFields.pipe,
+  v.check((preview) => validWorkspaceHistory(preview)),
+);
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
   selective: v.optional(v.boolean()),
