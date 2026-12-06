@@ -24,8 +24,10 @@ it("validates passkey summaries and lists", () => {
   const entry = { ...summary, name: "Key", backedUp: true, lastUsedAt: null };
   expect(v.parse(accountPasskeysSchema, [entry])).toEqual([entry]);
   expect(v.safeParse(passkeySummarySchema, { ...summary, id: "" }).success).toBe(false);
-  expect(v.safeParse(passkeySummarySchema, { ...summary, name: "a".repeat(101) }).success).toBe(false);
-  expect(v.safeParse(accountPasskeysSchema, [{ ...summary, unlocks: "true" }]).success).toBe(false);
+  const longName = { ...summary, name: "a".repeat(101) };
+  expect(v.safeParse(passkeySummarySchema, longName).success).toBe(false);
+  const invalidSummary = { ...summary, unlocks: "true" };
+  expect(v.safeParse(accountPasskeysSchema, [invalidSummary]).success).toBe(false);
 });
 
 it("validates login and reauthentication device bindings", () => {
@@ -35,13 +37,12 @@ it("validates login and reauthentication device bindings", () => {
     newDevice: true,
   });
   expect(v.parse(reauthOptionsResponseSchema, options)).toEqual(options);
-  expect(
-    v.safeParse(loginOptionsResponseSchema, { ...options, deviceId: "invalid" }).success,
-  ).toBe(false);
-  expect(v.safeParse(reauthOptionsResponseSchema, { ...options, challenge: "" }).success).toBe(false);
-  expect(
-    v.safeParse(reauthOptionsResponseSchema, { ...options, enrollDeviceKey: 1 }).success,
-  ).toBe(false);
+  const invalidDevice = { ...options, deviceId: "invalid" };
+  const emptyChallenge = { ...options, challenge: "" };
+  const invalidEnrollment = { ...options, enrollDeviceKey: 1 };
+  expect(v.safeParse(loginOptionsResponseSchema, invalidDevice).success).toBe(false);
+  expect(v.safeParse(reauthOptionsResponseSchema, emptyChallenge).success).toBe(false);
+  expect(v.safeParse(reauthOptionsResponseSchema, invalidEnrollment).success).toBe(false);
 });
 
 it("requires valid registration expiry and WebAuthn options", () => {
@@ -54,11 +55,10 @@ it("requires valid registration expiry and WebAuthn options", () => {
     expiresInMs: 0,
   };
   expect(v.parse(registerOptionsResponseSchema, options)).toEqual(options);
-  expect(
-    v.safeParse(registerOptionsResponseSchema, { ...options, expiresInMs: -1 }).success,
-  ).toBe(false);
-  expect(
-    v.safeParse(registerOptionsResponseSchema, { ...options, expiresInMs: 1.5 }).success,
-  ).toBe(false);
-  expect(v.safeParse(registerOptionsResponseSchema, { ...options, rp: null }).success).toBe(false);
+  const negativeExpiry = { ...options, expiresInMs: -1 };
+  const fractionalExpiry = { ...options, expiresInMs: 1.5 };
+  const invalidRp = { ...options, rp: null };
+  expect(v.safeParse(registerOptionsResponseSchema, negativeExpiry).success).toBe(false);
+  expect(v.safeParse(registerOptionsResponseSchema, fractionalExpiry).success).toBe(false);
+  expect(v.safeParse(registerOptionsResponseSchema, invalidRp).success).toBe(false);
 });

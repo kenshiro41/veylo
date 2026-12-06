@@ -29,9 +29,10 @@ afterEach(() => {
   useVault.reset();
 });
 
-it("clears keys and visible state, releases the editor and reports unsaved edits", async () => {
+it("clears keys and state, releases the editor and reports unsaved edits", async () => {
   const bundle = v.parse(keyBundleSchema, legacy.bundle);
-  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const algorithm = { name: "AES-GCM", length: 256 };
+  const key = await crypto.subtle.generateKey(algorithm, false, ["encrypt"]);
   runtime.keys.set(bundle.id, key);
   runtime.sealedVak = { key, envelope: bundle.vaults[0].master, keyVersion: 1 };
   runtime.dirtyPages.set("page", 1);
@@ -73,7 +74,7 @@ it("clears keys and visible state, releases the editor and reports unsaved edits
   }
 });
 
-it("retains the editor at the current lock generation and returns to setup without keys", () => {
+it("retains the editor and returns to setup without keys", () => {
   runtime.lockGeneration = 4;
   const mocks = lockActions();
   expect(finishVaultLock(runtime, mocks.actions, true)).toBeUndefined();
@@ -83,7 +84,8 @@ it("retains the editor at the current lock generation and returns to setup witho
 });
 
 it("keeps a vault with pending keys locked", async () => {
-  useVault.setState({ pendingKeys: { bundle: v.parse(keyBundleSchema, legacy.bundle), version: 1 } });
+  const bundle = v.parse(keyBundleSchema, legacy.bundle);
+  useVault.setState({ pendingKeys: { bundle, version: 1 } });
   await finishVaultLock(runtime, lockActions().actions, false);
   expect(useVault.getState().phase).toBe("locked");
 });

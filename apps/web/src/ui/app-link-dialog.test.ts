@@ -6,8 +6,12 @@ import { page } from "vite-plus/test/browser";
 import { type AppLink } from "@/application/app-link.client";
 import { AppLinkDialog } from "@/ui/app-link-dialog.client";
 
+type DialogActions = { close: () => void; devices: () => void };
+type InvitationProps = DialogActions & { invitation: string };
+type ApprovalProps = DialogActions & { id: string; request?: string };
+
 vi.mock("@/ui/workspaces/workspace-invitation.client", () => ({
-  WorkspaceInvitationDialog: (props: { invitation: string; close: () => void; devices: () => void }) =>
+  WorkspaceInvitationDialog: (props: InvitationProps) =>
     createElement(
       "div",
       null,
@@ -17,12 +21,7 @@ vi.mock("@/ui/workspaces/workspace-invitation.client", () => ({
     ),
 }));
 vi.mock("@/ui/devices/device-approval.client", () => ({
-  DeviceApprovalDialog: (props: {
-    id: string;
-    request?: string;
-    close: () => void;
-    devices: () => void;
-  }) =>
+  DeviceApprovalDialog: (props: ApprovalProps) =>
     createElement(
       "div",
       null,
@@ -62,7 +61,8 @@ function renderLink(link: AppLink) {
 }
 
 it("forwards the workspace invitation and callbacks", async () => {
-  const { close, devices } = renderLink({ kind: "workspace-invitation", code: "invitation-code" });
+  const link: AppLink = { kind: "workspace-invitation", code: "invitation-code" };
+  const { close, devices } = renderLink(link);
   expect(container.textContent).toContain("invitation-code");
   await page.getByRole("button", { name: "Devices" }).click();
   await page.getByRole("button", { name: "Close invitation" }).click();
@@ -74,7 +74,8 @@ it.each([
   { request: undefined, expected: false },
   { request: "approval-request", expected: true },
 ])("forwards device approval data %j", async ({ request, expected }) => {
-  const { close, devices } = renderLink({ kind: "device-approval", deviceId: "device-id", request });
+  const link: AppLink = { kind: "device-approval", deviceId: "device-id", request };
+  const { close, devices } = renderLink(link);
   expect(container.textContent).toContain("device-id");
   expect(container.textContent.includes("approval-request")).toBe(expected);
   await page.getByRole("button", { name: "Devices" }).click();

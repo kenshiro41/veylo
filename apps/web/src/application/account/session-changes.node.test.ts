@@ -13,7 +13,7 @@ it("distinguishes a new session from a change of device scope", () => {
   expect(deviceScopeChanged(session, { ...session, deviceId: "other" })).toBe(true);
 });
 
-it.each([
+const changes: Partial<Session>[] = [
   { userId: "other" },
   { deviceId: "other" },
   { approved: false },
@@ -22,7 +22,9 @@ it.each([
   { hasRecoveryKey: true },
   { keyFingerprint: "fingerprint" },
   { rpId: "example.com" },
-] satisfies Partial<Session>[])("detects changed session fields %j", (change) => {
+];
+
+it.each(changes)("detects changed session fields %j", (change) => {
   expect(sessionChanged(session, { ...session, ...change })).toBe(true);
 });
 
@@ -30,13 +32,10 @@ it("compares encrypted display names by content rather than object identity", ()
   const envelope = { v: 1 as const, iv: "A".repeat(16), data: "B".repeat(23) };
   const previous = { ...session, encryptedDisplayName: envelope };
   expect(sessionChanged(session, previous)).toBe(true);
-  expect(sessionChanged(previous, { ...previous, encryptedDisplayName: { ...envelope } })).toBe(false);
+  const unchanged = { ...previous, encryptedDisplayName: { ...envelope } };
+  expect(sessionChanged(previous, unchanged)).toBe(false);
   expect(sessionChanged(previous, { ...previous, encryptedDisplayName: null })).toBe(true);
-  expect(
-    sessionChanged(previous, {
-      ...previous,
-      encryptedDisplayName: { ...envelope, data: "C".repeat(23) },
-    }),
-  ).toBe(true);
+  const changed = { ...previous, encryptedDisplayName: { ...envelope, data: "C".repeat(23) } };
+  expect(sessionChanged(previous, changed)).toBe(true);
   expect(deviceScopeChanged(previous, { ...previous, approved: false })).toBe(false);
 });
