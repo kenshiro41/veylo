@@ -6,7 +6,7 @@ import { checkedObject } from "./validation";
 export const MAX_LEGACY_KEYS = 101;
 const generation = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 
-export const keyHistoryHeadSchema = checkedObject({
+const keyHistoryHeadSchema = checkedObject({
   keyVersion: v.pipe(generation, v.minValue(2)),
   digest: v.pipe(b64, v.length(43)),
 });
