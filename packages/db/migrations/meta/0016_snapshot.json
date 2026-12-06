@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "141e4e6c-bc44-47b0-a160-6399775b3e31",
-  "prevId": "e49d3414-8c95-4a0f-a6c5-331044172fed",
+  "id": "a5e3418d-f2a8-4dc3-b9bc-d50d7169365f",
+  "prevId": "141e4e6c-bc44-47b0-a160-6399775b3e31",
   "tables": {
     "attachments": {
       "name": "attachments",
@@ -571,6 +571,62 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "registration_key_history": {
+      "name": "registration_key_history",
+      "columns": {
+        "challenge_id": {
+          "name": "challenge_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "vault_id": {
+          "name": "vault_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "key_version": {
+          "name": "key_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "segment": {
+          "name": "segment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "registration_key_history_expiry": {
+          "name": "registration_key_history_expiry",
+          "columns": ["expires_at"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "registration_key_history_challenge_id_vault_id_key_version_pk": {
+          "columns": ["challenge_id", "vault_id", "key_version"],
+          "name": "registration_key_history_challenge_id_vault_id_key_version_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -1158,6 +1214,79 @@
           "tableFrom": "workspaces",
           "tableTo": "users",
           "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "auth_failure_limits": {
+      "name": "auth_failure_limits",
+      "columns": {
+        "key_hash": {
+          "name": "key_hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "window_ends_at": {
+          "name": "window_ends_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "blocked_until": {
+          "name": "blocked_until",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "auth_failure_limits_user": {
+          "name": "auth_failure_limits_user",
+          "columns": ["user_id"],
+          "isUnique": false
+        },
+        "auth_failure_limits_expiry": {
+          "name": "auth_failure_limits_expiry",
+          "columns": ["window_ends_at"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "auth_failure_limits_user_id_users_id_fk": {
+          "name": "auth_failure_limits_user_id_users_id_fk",
+          "tableFrom": "auth_failure_limits",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"

@@ -13,26 +13,18 @@ import {
   type VaultRuntime,
   useVault,
 } from "@/application/vault-state.client";
-import { ApiError } from "@veylo/api-client";
-import { isRecord, idSchema } from "@veylo/shared";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
+import { idSchema } from "@veylo/shared";
 const set = useVault.setState;
 const validSelectedId = (selected: string | null) =>
   selected && v.safeParse(idSchema, selected).success ? selected : null;
 export const DEVICE_REVOKED_NOTICE =
   "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";
-function isApiErrorCode(error: unknown, status: number, code: string) {
-  return (
-    error instanceof ApiError &&
-    error.status === status &&
-    isRecord(error.data) &&
-    error.data.error === code
-  );
-}
-export const isDeviceRevokedError = (e: unknown) => isApiErrorCode(e, 401, "DEVICE_REVOKED");
-export const isReauthRequiredError = (e: unknown) => isApiErrorCode(e, 403, "REAUTH_REQUIRED");
+export const isDeviceRevokedError = (e: unknown) => isApiErrorCode(e, "DEVICE_REVOKED", 401);
+export const isReauthRequiredError = (e: unknown) => isApiErrorCode(e, "REAUTH_REQUIRED", 403);
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
-const apiErrorMessages = new Map<unknown, string>([
+const apiErrorMessages = new Map<string, string>([
   ["LAST_APPROVED_DEVICE", "最後の承認済み端末は失効できません。先に別の端末を承認してください"],
   ["DEVICE_REVOKED", DEVICE_REVOKED_NOTICE],
   ["INVITATION_EXPIRED", unavailableInvitation],
@@ -387,8 +379,7 @@ export class VaultCore {
         browserErrorMessage(error) ??
         (error instanceof Error ? error.message : "処理に失敗しました")
       );
-    const code = isRecord(error.data) ? error.data.error : undefined;
-    const message = apiErrorMessages.get(code);
+    const message = error.code ? apiErrorMessages.get(error.code) : undefined;
     if (message) return message;
     if (error.status === 401) return "同期にはパスキーでログインしてください";
     if (error.status === 403) return "端末承認またはパスキーでの再認証が必要です";

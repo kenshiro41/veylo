@@ -32,6 +32,7 @@ const accessChanged = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   Socket.instances = [];
   changed.mockReset();
   failed.mockReset();
@@ -302,4 +303,67 @@ it("ignores stale close events and recovers synchronously if ping send throws", 
   second.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
   socket.dispatchEvent(new CloseEvent("close", { code: 1006, reason: "" }));
   expect(requireValue(connection).check()).toBe(true);
+});
+
+async function settleResponse(
+  deferred: { resolve: (value: Response) => void },
+  body: unknown,
+  init?: ResponseInit,
+) {
+  const response = Response.json(body, init);
+  const bodyRead = Promise.withResolvers<void>();
+  const originalText = response.text.bind(response);
+  response.text = async () => {
+    const text = await originalText();
+    bodyRead.resolve();
+    return text;
+  };
+  deferred.resolve(response);
+  await bodyRead.promise;
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+it("ignores stale session verification results after resume() establishes a newer connection", async () => {
+  const stale401 = Promise.withResolvers<Response>();
+  const staleUnapproved = Promise.withResolvers<Response>();
+  const fetchMock = vi
+    .fn<() => Promise<Response>>()
+    .mockReturnValueOnce(stale401.promise)
+    .mockReturnValueOnce(staleUnapproved.promise);
+  vi.stubGlobal("fetch", fetchMock);
+
+  const first = await start();
+  first.close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  expect(requireValue(connection).resume()).toBe(true);
+  const second = requireValue(Socket.instances.at(1));
+  second.open();
+  second.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+
+  await settleResponse(stale401, { error: "SESSION_EXPIRED" }, { status: 401 });
+  expect(failed).not.toHaveBeenCalled();
+  expect(second.readyState).toBe(1);
+  expect(connection?.ready).toBe(true);
+
+  second.close(1006, "");
+  await vi.advanceTimersByTimeAsync(1000);
+  const third = requireValue(Socket.instances.at(2));
+  third.close(1006, "");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  expect(requireValue(connection).resume()).toBe(true);
+  const fourth = requireValue(Socket.instances.at(3));
+  fourth.open();
+  fourth.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+  await settleResponse(staleUnapproved, {
+    userId: crypto.randomUUID(),
+    deviceId: crypto.randomUUID(),
+    approved: false,
+  });
+  expect(failed).not.toHaveBeenCalled();
+  expect(fourth.readyState).toBe(1);
+  expect(connection?.ready).toBe(true);
 });

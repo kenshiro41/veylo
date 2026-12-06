@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { save, useVault } from "@/application/vault.client";
 import { registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
 import { createItem } from "@veylo/core";
@@ -7,6 +7,7 @@ registerFixtureHooks();
 it("filters collapsed descendants, tags and favorites and persists edits through the UI", async () => {
   const { a, b } = await workspace();
   await page.getByRole("button", { name: "Alphaの子ページを折りたたむ", exact: true }).click();
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   await page.getByLabelText("ページを検索").fill("Beta");
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
@@ -31,15 +32,34 @@ it("filters collapsed descendants, tags and favorites and persists edits through
     .not.toMatchTextContent(/Beta/);
   await allNotes.click();
   await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
-  const personalTag = page.getByRole("button", { name: /personal/ });
-  await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
+  const tagTrigger = page.getByRole("button", { name: "タグ", exact: true });
+  await tagTrigger.click();
+  const personalTag = page.getByRole("option", { name: "personal", exact: true });
+  await expect.element(personalTag).toHaveAttribute("aria-selected", "false");
   await personalTag.click();
-  await expect.element(personalTag).toHaveAttribute("aria-pressed", "true");
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
-  await page.getByRole("button", { name: "解除", exact: true }).click();
-  await expect.element(personalTag).toHaveAttribute("aria-pressed", "false");
+  const clearTag = page.getByRole("button", { name: "解除", exact: true });
+  clearTag.element().focus();
+  await expect.element(clearTag).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(tagTrigger).toHaveFocus();
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Alpha/);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(personalTag).toHaveAttribute("aria-selected", "false");
+  await personalTag.click();
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .not.toMatchTextContent(/Alpha/);
+  clearTag.element().focus();
+  await userEvent.keyboard(" ");
+  await expect.element(tagTrigger).toHaveFocus();
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Alpha/);
   await page.getByLabelText("ページタイトル").fill("Renamed Alpha");
   await page.getByRole("button", { name: /^タグ / }).click();
   await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("work, , new");
@@ -75,6 +95,7 @@ it("searches edited page bodies without case sensitivity and restores the unfilt
     ...a,
     blocks: [{ id: "internal-block-id", type: "paragraph", content: "Unique body content" }],
   });
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   await page.getByLabelText("ページを検索").fill("UNIQUE BODY");
   const navigation = page.getByRole("navigation", { name: "ページ一覧" });
   await expect.element(navigation).toMatchTextContent(/Alpha/);
@@ -96,6 +117,7 @@ it("reorders the selected page with click controls while preserving selection", 
   const next = { ...createItem(), title: "Gamma", order: a.order + 1 };
   await save(next);
   const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  await nav.getByRole("button", { name: "選択ページの並べ替え", exact: true }).click();
   const up = nav.getByRole("button", { name: "上へ移動", exact: true });
   const down = nav.getByRole("button", { name: "下へ移動", exact: true });
   await expect.element(up).toHaveAttribute("aria-disabled", "true");
@@ -123,10 +145,12 @@ it("reorders a filtered child among its siblings and persists the hierarchy", as
   const { a, b } = await workspace();
   const sibling = { ...createItem(a.id), title: "Hidden sibling", order: b.order + 1 };
   await save(sibling);
+  await page.getByRole("button", { name: "検索", exact: true }).click();
   const search = page.getByLabelText("ページを検索");
   await search.fill("Beta");
   const nav = page.getByRole("navigation", { name: "ページ一覧" });
   await nav.getByTestId("page-link").click();
+  await nav.getByRole("button", { name: "選択ページの並べ替え", exact: true }).click();
   const down = nav.getByRole("button", { name: "下へ移動", exact: true });
   await down.click();
   await expect.element(down).toHaveAttribute("aria-disabled", "true");

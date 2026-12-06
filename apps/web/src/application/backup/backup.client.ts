@@ -12,7 +12,7 @@ import {
   PENDING_ROTATION_KEY,
   parsePendingRotation,
 } from "@/application/lifecycle/pending-rotation.client";
-import { ApiError } from "@veylo/api-client";
+import { isApiErrorCode } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
 import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import {
@@ -21,7 +21,6 @@ import {
   type Attachment,
   type EncryptedItem,
   type Mutation,
-  isRecord,
   keyBundleSchema,
   workspaceSchema,
   navigationEventSchema,
@@ -111,12 +110,7 @@ async function recoverBackupAttachment(id: string, context: BackupAttachmentCont
   return recheck.asset;
 }
 function isIgnorableMissingAttachmentError(error: unknown) {
-  return (
-    error instanceof ApiError &&
-    error.status === 404 &&
-    isRecord(error.data) &&
-    error.data.error === "ATTACHMENT_NOT_FOUND"
-  );
+  return isApiErrorCode(error, "ATTACHMENT_NOT_FOUND", 404);
 }
 async function collectCachedAttachments(
   context: BackupAttachmentContext,

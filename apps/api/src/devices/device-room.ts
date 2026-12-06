@@ -1,5 +1,4 @@
 import {
-  type Request as WorkerRequest,
   type Response as WorkerResponse,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
@@ -9,9 +8,9 @@ import { type DeviceSocketMessage, idSchema, requireValue } from "@veylo/shared"
 import { checkedObject } from "@veylo/shared/validation";
 import { type Env } from "../index";
 import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
+import { postRoomNotification } from "../room-bridge";
 import { type RoomContext, type RoomRequest, type RoomSocket } from "../sync/page-room-protocol";
 
-declare const Request: typeof WorkerRequest;
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
 
@@ -357,14 +356,11 @@ async function sendDeviceRoomNotifyAttempt(
   notification: DeviceRoomNotification,
 ): Promise<NotifyAttemptOutcome> {
   try {
-    const response = await env.PAGES.get(
-      env.PAGES.idFromName(deviceRoomName(notification.userId)),
-    ).fetch(
-      new Request(`https://page.internal${deviceRoomPath}`, {
-        method: "POST",
-        body: JSON.stringify(notification),
-      }),
-    );
+    const response = await postRoomNotification(env.PAGES, {
+      room: deviceRoomName(notification.userId),
+      path: deviceRoomPath,
+      body: notification,
+    });
     if (response.ok) return "ok";
     if (response.status === 403) return "abort";
     if (response.status >= 500 || response.status === 429) return "retry";

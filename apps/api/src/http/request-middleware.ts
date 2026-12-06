@@ -8,8 +8,22 @@ function isAuthRateLimitedPath(path: string) {
   return (
     (path.startsWith("/api/auth/") && path !== "/api/auth/register/history") ||
     path === "/api/turnstile/verify" ||
-    path.startsWith("/api/devices/recover/")
+    path.startsWith("/api/devices/recover/") ||
+    path.startsWith("/api/account/recovery-key/")
   );
+}
+
+async function checkEdgeLimit(
+  limiter: { limit(options: { key: string }): Promise<{ success: boolean }> },
+  key: string,
+) {
+  let result;
+  try {
+    result = await limiter.limit({ key });
+  } catch {
+    throw new HTTPException(503, { message: "RATE_LIMITER_UNAVAILABLE" });
+  }
+  if (!result.success) throw new HTTPException(429, { message: "RATE_LIMITED" });
 }
 
 export async function requestMiddleware(c: Ctx, next: Next) {
@@ -24,10 +38,9 @@ export async function requestMiddleware(c: Ctx, next: Next) {
   const ip = c.req.header("CF-Connecting-IP") ?? "local";
   const auth = isAuthRateLimitedPath(c.req.path);
   if (auth) {
-    const authOk = c.env.AUTH_LIMITER && (await c.env.AUTH_LIMITER.limit({ key: ip })).success;
-    if (!authOk) throw new HTTPException(429, { message: "RATE_LIMITED" });
+    if (!c.env.AUTH_LIMITER) throw new HTTPException(429, { message: "RATE_LIMITED" });
+    await checkEdgeLimit(c.env.AUTH_LIMITER, ip);
   }
-  if (!(await c.env.RATE_LIMITER.limit({ key: `${auth ? "auth" : "api"}:${ip}` })).success)
-    throw new HTTPException(429, { message: "RATE_LIMITED" });
+  await checkEdgeLimit(c.env.RATE_LIMITER, `${auth ? "auth" : "api"}:${ip}`);
   await next();
 }

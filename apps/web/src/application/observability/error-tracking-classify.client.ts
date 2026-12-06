@@ -7,7 +7,6 @@ import type {
   MechanismType,
 } from "@/application/observability/error-tracking-types.client";
 import { ApiError } from "@veylo/api-client";
-import { isRecord } from "@veylo/shared";
 
 type MatchedRule = {
   category: ErrorCategory;
@@ -172,8 +171,7 @@ function classifyApiError(
   errorCode: FrontendErrorCode;
   httpStatus: number;
 } | null {
-  const code = isRecord(cause.data) && typeof cause.data.error === "string" ? cause.data.error : "";
-  const mapped = API_CODE_MAP.get(code);
+  const mapped = cause.code ? API_CODE_MAP.get(cause.code) : undefined;
   if (mapped)
     return {
       category: mapped.category,
