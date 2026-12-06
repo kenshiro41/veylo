@@ -73,8 +73,9 @@ export async function unlockWithAccessKey(
 export async function unwrapAccessKeyWithPasskey(bundle: KeyBundle, credential: PasskeyKey) {
   const access = bundle.passkeyAccess;
   const wrap = access?.credentials.find(({ id }) => id === credential.id);
-  if (!access || !wrap)
+  if (!access || !wrap) {
     throw new Error("このパスキーでは保管庫を開けません。別のパスキーか復旧キーを使ってください");
+  }
   try {
     return await accessKeyBytes(credential.key, wrap.key, {
       bundleId: bundle.id,
@@ -136,8 +137,9 @@ export async function removePasskeyWrap(
 ): Promise<KeyBundle> {
   const access = bundle.passkeyAccess;
   if (!access) throw new Error("パスキー解除が有効ではありません");
-  if (!access.credentials.some(({ id }) => id === credentialId))
+  if (!access.credentials.some(({ id }) => id === credentialId)) {
     throw new Error("指定されたパスキーが見つかりません");
+  }
   const credentials = access.credentials.filter(({ id }) => id !== credentialId);
   if (credentials.length === 0) throw new Error("最後の有効なパスキーは削除できません");
   return v.parse(keyBundleSchema, {

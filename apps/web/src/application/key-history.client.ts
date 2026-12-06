@@ -36,8 +36,9 @@ export async function collectKeyHistory(store: LocalStore, heads: KeyHistorySegm
         segment.head.digest !== ref.digest ||
         segment.vaultId !== head.vaultId ||
         segment.kind !== head.kind
-      )
+      ) {
         throw new Error("鍵履歴が一致しません");
+      }
       archive.push(segment);
       ref = segment.previous;
     }
@@ -62,9 +63,11 @@ export function fetchKeyHistory(
     const local = await readLocal(vaultId, head);
     if (local) return local;
     if (!loaded.has(key)) {
-      for (const segment of await options.page(vaultId, head.keyVersion))
-        if (segment.vaultId === vaultId && segment.kind === options.kind)
+      for (const segment of await options.page(vaultId, head.keyVersion)) {
+        if (segment.vaultId === vaultId && segment.kind === options.kind) {
           loaded.set(historyKey(vaultId, segment.head), segment);
+        }
+      }
     }
     const segment = loaded.get(key);
     if (segment) used.push(segment);

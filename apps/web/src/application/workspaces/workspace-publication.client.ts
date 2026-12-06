@@ -15,12 +15,15 @@ import {
   type WorkspaceAccess,
   workspaceSchema,
 } from "@veylo/shared";
-import { type KeyHistoryHead, type KeyHistorySegment } from "@veylo/shared/key-history";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
+import {
+  assertWorkspaceGeneration,
+  assertWorkspaceHistoryContinues,
+  sharedGeneration,
+} from "./workspace-list.client";
 
-const sharedGeneration = (workspace: Workspace) => workspace.keyVersion ?? 1;
-
-export function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
+function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
   return workspace.access
     ? sharedGeneration(workspace)
     : requireValue(bundle.vaults.find(({ id, kind }) => id === workspace.id && kind === "notes"))
@@ -36,8 +39,9 @@ export async function publishPendingWorkspaceName(
   const row = await store.meta.get("workspaceNamePending");
   if (!row) return;
   const pending = v.parse(workspaceSchema, row.value);
-  if (pending.access || pending.ownerId !== bundle.id)
+  if (pending.access || pending.ownerId !== bundle.id) {
     throw new Error("ワークスペースの識別情報が不正です");
+  }
   const keyVersion = workspaceNameVersion(bundle, pending);
   const key = itemKey(keys, { vaultId: pending.id, keyVersion });
   const name = await decryptWorkspaceName(
@@ -52,8 +56,53 @@ export async function publishPendingWorkspaceName(
     if (
       JSON.stringify((await store.meta.get("workspaceNamePending"))?.value) ===
       JSON.stringify(row.value)
-    )
+    ) {
       await store.meta.delete("workspaceNamePending");
+    }
+  });
+}
+
+export async function cachedWorkspaceList(store: LocalStore) {
+  return v.parse(v.array(workspaceSchema), (await store.meta.get("workspaces"))?.value ?? []);
+}
+
+export async function saveWorkspaceName(
+  store: LocalStore,
+  {
+    workspace,
+    bundle,
+    keys,
+    name,
+    publish,
+    assertScope,
+  }: {
+    workspace: Workspace;
+    bundle: KeyBundle;
+    keys: Unlocked;
+    name: string;
+    publish: boolean;
+    assertScope: () => void;
+  },
+) {
+  const keyVersion = workspaceNameVersion(bundle, workspace);
+  const metadata = await encryptWorkspaceName(
+    itemKey(keys, { vaultId: workspace.id, keyVersion }),
+    workspace.id,
+    name,
+  );
+  const encrypted = { ...v.parse(workspaceSchema, workspace), metadata };
+  if (publish) {
+    assertScope();
+    await api.v1.workspaces.update(workspace.id, { metadata, keyVersion });
+    assertScope();
+    if (!workspace.access) await store.meta.delete("workspaceNamePending");
+  } else {
+    await store.meta.put({ key: "workspaceNamePending", value: encrypted });
+  }
+  const list = await cachedWorkspaceList(store);
+  await store.meta.put({
+    key: "workspaces",
+    value: [...list.filter((w) => w.id !== workspace.id), encrypted],
   });
 }
 
@@ -94,8 +143,9 @@ function responseMayHaveBeenLost(error: unknown) {
 function matchesPublication(workspace: Workspace, candidate: Workspace) {
   const actual = workspace.access;
   const expected = requireValue(candidate.access);
-  if (!actual || workspace.id !== candidate.id || workspace.ownerId !== candidate.ownerId)
+  if (!actual || workspace.id !== candidate.id || workspace.ownerId !== candidate.ownerId) {
     return false;
+  }
   return (
     sharedGeneration(workspace) === sharedGeneration(candidate) &&
     workspace.history?.head.digest === candidate.history?.head.digest &&
@@ -131,46 +181,6 @@ export async function publishWorkspace(
   assertScope();
 }
 
-function assertWorkspaceGeneration(workspace: Workspace, previous: Workspace | undefined) {
-  if (!previous) return;
-  const generation = sharedGeneration(workspace);
-  const known = sharedGeneration(previous);
-  if (generation < known || (previous.history && !workspace.history))
-    throw new Error("鍵バージョンの巻き戻しを検出しました");
-  if (generation === known && workspace.history?.head.digest !== previous.history?.head.digest)
-    throw new Error("鍵履歴の差し替えを検出しました");
-}
-
-export function reconcileWorkspaces(list: Workspace[], cached: Workspace[]) {
-  for (const workspace of list)
-    assertWorkspaceGeneration(
-      workspace,
-      cached.find((w) => w.id === workspace.id),
-    );
-  const active = new Set(list.map((w) => w.id));
-  return [
-    ...list,
-    ...cached.filter((w) => w.access && !active.has(w.id)).map((w) => ({ ...w, revoked: true })),
-  ];
-}
-
-function assertWorkspaceHistoryContinues(
-  list: Workspace[],
-  cached: Workspace[],
-  visited: (id: string, head: KeyHistoryHead) => boolean,
-) {
-  for (const previous of cached) {
-    if (!previous.history) continue;
-    const next = list.find(({ id }) => id === previous.id);
-    if (
-      next?.history &&
-      next.history.head.keyVersion > previous.history.head.keyVersion &&
-      !visited(previous.id, previous.history.head)
-    )
-      throw new Error("鍵履歴の差し替えを検出しました");
-  }
-}
-
 export async function persistRemoteWorkspaces(
   store: LocalStore,
   workspaces: Workspace[],
@@ -194,8 +204,9 @@ export async function persistRemoteWorkspaces(
       v.array(workspaceSchema),
       (await store.meta.get("workspaces"))?.value ?? [],
     );
-    if (!isCurrent() || JSON.stringify(current) !== JSON.stringify(cached))
+    if (!isCurrent() || JSON.stringify(current) !== JSON.stringify(cached)) {
       throw new Error("ワークスペースが更新されました。同期してからもう一度お試しください");
+    }
     await writeKeyHistory(store, [
       ...history.used,
       ...next.flatMap(({ history: segment }) => (segment ? [segment] : [])),

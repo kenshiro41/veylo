@@ -56,8 +56,9 @@ function rotationSegment(workspace: Workspace, keyVersion: number) {
     output.kind !== "workspace" ||
     output.vaultId !== workspace.id ||
     output.head.keyVersion !== keyVersion
-  )
+  ) {
     return false;
+  }
   return output;
 }
 

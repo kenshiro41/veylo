@@ -64,8 +64,9 @@ export function assertRoomPage(connection: Connection, mutation: Mutation) {
   if (
     (connection.pageId !== scopeRoom && mutation.item.id !== connection.pageId) ||
     (connection.workspaceId && mutation.item.vaultId !== connection.workspaceId)
-  )
+  ) {
     throw new HTTPException(403);
+  }
 }
 export function connectionFromRequest(request: RoomRequest): Connection {
   return {
@@ -98,7 +99,9 @@ export function syncErrorCode(error: unknown) {
 }
 
 export function closeAccess(socket: RoomSocket, connection: Connection) {
-  if (connection.pageId === scopeRoom && connection.workspaceId)
+  if (connection.pageId === scopeRoom && connection.workspaceId) {
     socket.close(4004, "WORKSPACE_ACCESS_CHANGED");
-  else socket.close(1008, "SESSION_EXPIRED");
+  } else {
+    socket.close(1008, "SESSION_EXPIRED");
+  }
 }

@@ -60,8 +60,9 @@ function confirmationTranscript(input: Confirmation) {
     keys.bundle.id !== request.userId ||
     !keys.bundle.passkeyAccess ||
     (keys.bundle.passkeyAccess.keyVersion ?? 1) !== grant.accessKeyVersion
-  )
+  ) {
     throw new Error("端末承認の対象または鍵世代が一致しません");
+  }
   return [
     "veylo:device-approval-confirmation",
     2,

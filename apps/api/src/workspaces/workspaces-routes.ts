@@ -26,8 +26,9 @@ import {
 export const workspacesRoutes = new Hono<AppEnv>();
 
 function requireWorkspaceGeneration(body: unknown) {
-  if (isRecord(body) && !("keyVersion" in body))
+  if (isRecord(body) && !("keyVersion" in body)) {
     throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
   return body;
 }
 workspacesRoutes.get("/api/workspaces", async (c) =>
@@ -50,8 +51,9 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   const memberId = v.parse(idSchema, c.req.param("memberId"));
   const { role } = v.parse(workspaceMemberUpdateSchema, await c.req.json());
   const userId = await requireWorkspaceOwner(c, id);
-  if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role)))
+  if (!(await accounts(c).changeWorkspaceRole(userId, id, memberId, role))) {
     throw new HTTPException(404);
+  }
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
@@ -62,8 +64,9 @@ workspacesRoutes.post("/api/workspaces", async (c) => {
   if (workspace.ownerId !== userId) throw new HTTPException(400);
   const db = accounts(c);
   await requireCurrentAccess(db, userId, workspace.access);
-  if (!(await db.createWorkspace(userId, workspace)))
+  if (!(await db.createWorkspace(userId, workspace))) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   return c.json({ ...workspace, keyVersion: 1, role: "editor" }, 201);
 });
 workspacesRoutes.put("/api/workspaces/:id", async (c) => {
@@ -77,10 +80,12 @@ workspacesRoutes.put("/api/workspaces/:id", async (c) => {
     vault.deleted ||
     vault.userId !== userId ||
     !["notes", "workspace"].includes(vault.kind)
-  )
+  ) {
     throw new HTTPException(403);
-  if (vault.keyVersion !== input.keyVersion || !(await db.renameWorkspace(userId, id, input)))
+  }
+  if (vault.keyVersion !== input.keyVersion || !(await db.renameWorkspace(userId, id, input))) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   c.executionCtx.waitUntil(notifyWorkspace(c, vault.kind === "workspace" ? id : undefined));
   return c.json({ ok: true });
 });

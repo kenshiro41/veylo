@@ -139,8 +139,9 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));
   const assets = [];
-  for (let i = 0; i < 1001; i++)
+  for (let i = 0; i < 1001; i++) {
     assets.push(await encryptAttachment(key, vault.id, 1, new Uint8Array([i % 256])));
+  }
   await db.attachments.bulkPut(assets.map((asset) => ({ id: asset.id, asset, uploaded: 0 })));
   const { text } = await writeBackup(
     db,
@@ -167,8 +168,9 @@ it("rolls back the whole restore if attachment storage fails", async () => {
     db.attachments.hook("creating").unsubscribe(fail);
   }
   expect(await db.bundle()).toBeUndefined();
-  for (const table of [db.items, db.queue, db.revisions, db.attachments])
+  for (const table of [db.items, db.queue, db.revisions, db.attachments]) {
     expect(await table.count()).toBe(0);
+  }
 });
 it("checks key compatibility again at commit time if the stored bundle has changed", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);

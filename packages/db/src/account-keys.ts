@@ -39,7 +39,7 @@ export function grantUpdateConditions(
             and d.user_id = ${userId} and d.status = 'approved')
     )`,
   );
-  if (nextVersion !== undefined)
+  if (nextVersion !== undefined) {
     conditions.push(
       sql`not exists (
         select 1 from devices d
@@ -49,6 +49,7 @@ export function grantUpdateConditions(
             where json_extract(entry.value, '$.targetDeviceId') = d.id)
       )`,
     );
+  }
   return conditions;
 }
 

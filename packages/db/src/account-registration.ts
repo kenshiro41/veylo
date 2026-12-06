@@ -88,18 +88,20 @@ export async function registerAccount(db: DrizzleD1Database, input: RegisterInpu
     })),
   ); // D1 allows at most 100 bound parameters per statement; keep the batch atomic.
   const keyInserts = [];
-  for (let offset = 0; offset < keys.length; offset += 10)
+  for (let offset = 0; offset < keys.length; offset += 10) {
     keyInserts.push(db.insert(vaultKeys).values(keys.slice(offset, offset + 10)));
+  }
   const archived = archive.map((segment) => ({
     vaultId: segment.vaultId,
     keyVersion: segment.head.keyVersion,
     segment,
   }));
   const archiveInserts = [];
-  for (let offset = 0; offset < archived.length; offset += KEY_HISTORY_PAGE_SIZE)
+  for (let offset = 0; offset < archived.length; offset += KEY_HISTORY_PAGE_SIZE) {
     archiveInserts.push(
       db.insert(keyHistorySegments).values(archived.slice(offset, offset + KEY_HISTORY_PAGE_SIZE)),
     );
+  }
   await db.batch([
     db.insert(users).values(registerUserRow(input, now)),
     db.insert(devices).values(registerDeviceRow(input, now)),

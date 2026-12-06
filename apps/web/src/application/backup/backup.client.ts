@@ -34,8 +34,9 @@ import { restoreMissingPages } from "./backup-pages.client";
 export const BACKUP_LIMIT_MIB = 64;
 
 export function assertBackupSize(bytes: number) {
-  if (bytes > BACKUP_LIMIT_MIB * 1024 * 1024)
+  if (bytes > BACKUP_LIMIT_MIB * 1024 * 1024) {
     throw new Error(`暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`);
+  }
 }
 
 function ciphertextBytes(record: { content?: { data?: unknown } } | undefined) {
@@ -57,12 +58,14 @@ export function estimateBackupSize(db: LocalStore) {
 }
 
 function assertCompatible(existing: KeyBundle | undefined, bundle: KeyBundle) {
-  if (existing && existing.id !== bundle.id)
+  if (existing && existing.id !== bundle.id) {
     throw new Error("別の保管庫への復元は新しいブラウザプロファイルで実行してください");
-  if (existing && JSON.stringify(v.parse(keyBundleSchema, existing)) !== JSON.stringify(bundle))
+  }
+  if (existing && JSON.stringify(v.parse(keyBundleSchema, existing)) !== JSON.stringify(bundle)) {
     throw new Error(
       "既存の鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
     );
+  }
 }
 async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: Set<string>) {
   const versions = new Map(rows.map(({ id, version }) => [id, version]));
@@ -70,8 +73,9 @@ async function assertBackupBodies(db: LocalStore, rows: LocalItem[], vaultIds: S
   for (const { value } of navigation) {
     const { page, version } = v.parse(navigationEventSchema, value);
     if (!vaultIds.has(page.vaultId)) continue;
-    if ((versions.get(page.id) ?? 0) < version)
+    if ((versions.get(page.id) ?? 0) < version) {
       throw new Error("ページ本文を同期してからバックアップを作成してください");
+    }
   }
 }
 async function collectReferencedAttachments(
@@ -171,8 +175,9 @@ async function backupPendingPage(
   itemsById: ReadonlyMap<string, EncryptedItem>,
 ): Promise<NonNullable<Backup["pendingPages"]>[number]> {
   const current = itemsById.get(item.id);
-  if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item))
+  if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item)) {
     throw new Error("未送信ページと保存済みページが一致しません");
+  }
   const [confirmed, revision] = await Promise.all([
     latestConfirmedRevision(db.revisions, item),
     db.revisions.get(id),
@@ -292,12 +297,14 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
   for (const item of [...data.items, ...snapshots]) {
     if (!isBackupPage(data, item.vaultId)) continue;
     const raw = await decryptItem(itemKey(keys, item), item);
-    if (v.parse(itemSchema, raw).id !== item.id)
+    if (v.parse(itemSchema, raw).id !== item.id) {
       throw new Error("バックアップの識別情報が不正です");
+    }
     const document = crdt.loadPage(raw, item.revisionId, item.deleted);
     try {
-      if (crdt.pageDeleted(document) !== item.deleted)
+      if (crdt.pageDeleted(document) !== item.deleted) {
         throw new Error("CRDT の削除状態が一致しません");
+      }
     } finally {
       document.doc.destroy();
     }
@@ -317,10 +324,11 @@ async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
     pendingRotation: parsePendingRotation((await db.meta.get(PENDING_ROTATION_KEY))?.value),
   });
   const userId = (await db.meta.get("userId"))?.value;
-  if (userId && userId !== bundle.id)
+  if (userId && userId !== bundle.id) {
     throw new Error(
       "このバックアップは別のアカウントのものです。新しいブラウザプロファイルで復元してください",
     );
+  }
   assertCompatible(existing, bundle);
   if (!existing) await db.meta.put({ key: "bundle", value: bundle });
 }
@@ -337,11 +345,12 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
         workspaces.flatMap(({ history }) => (history ? [history] : [])),
       );
       await restoreMissingPages(db, data, workspaces);
-      for (const asset of data.attachments)
+      for (const asset of data.attachments) {
         if (!(await db.attachments.get(asset.id))) {
           await db.attachments.put({ id: asset.id, asset, uploaded: 0 });
           await db.meta.delete(`${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`);
         }
+      }
     },
   );
 }

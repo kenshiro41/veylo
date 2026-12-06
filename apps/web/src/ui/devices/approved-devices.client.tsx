@@ -137,9 +137,11 @@ function useApprovedDevicesModel({
       changeStatus: () =>
         perform(
           async () => {
-            if (canApprove)
+            if (canApprove) {
               setConfirmation(await approveMutation.mutateAsync({ device, code: approvalInput }));
-            else await revokeMutation.mutateAsync(device.id);
+            } else {
+              await revokeMutation.mutateAsync(device.id);
+            }
             if (device.id === currentDeviceId) {
               close();
               return;

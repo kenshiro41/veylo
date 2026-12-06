@@ -9,8 +9,9 @@ import styles from "@/ui/primitives/surface.module.css";
 
 function displayNameStatusMessage(result: "updated" | "unsupported" | "failed") {
   if (result === "updated") return "アカウント表示名を更新しました";
-  if (result === "unsupported")
+  if (result === "unsupported") {
     return "アカウント表示名を保存しました（このブラウザでは既存パスキーへの自動反映に未対応です）";
+  }
   return "アカウント表示名を保存しました（既存パスキーへの自動反映に失敗しました）";
 }
 

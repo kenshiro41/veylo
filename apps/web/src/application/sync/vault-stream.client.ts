@@ -98,8 +98,9 @@ export class VaultStream {
           error instanceof v.ValiError ||
           (error instanceof DOMException && error.name === "OperationError")
         )
-      )
+      ) {
         throw error;
+      }
       this.report(new Error("認証できないページ一覧の更新を隔離しました"));
     });
     this.assertScope(scope.epoch, scope.accountEpoch);
@@ -121,15 +122,17 @@ export class VaultStream {
         await store.meta.put({ key: warning, value: event });
       }
       const currentCursor = Number((await store.meta.get(cursorKey(vaultId)))?.value ?? 0);
-      if (event.cursor > currentCursor)
+      if (event.cursor > currentCursor) {
         await store.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+      }
     });
     if (cachedMetadata) this.onNavigationVerified?.(vaultId, event, cachedMetadata);
   }
 
   private assertScope(epoch: number, accountEpoch: number) {
-    if (epoch !== this.runtime.generation || accountEpoch !== this.runtime.accountGeneration)
+    if (epoch !== this.runtime.generation || accountEpoch !== this.runtime.accountGeneration) {
       throw new TypeError("保管庫が切り替わりました");
+    }
   }
 
   private async applyBody(
@@ -140,8 +143,9 @@ export class VaultStream {
   ) {
     const personal = useVault.getState().bundle?.vaults.some(({ id }) => id === event.item.vaultId);
     const notes = useVault.getState().bundle?.vaults.find(({ kind }) => kind === "notes")?.id;
-    if (event.item.vaultId !== vaultId && !(vaultId === notes && personal))
+    if (event.item.vaultId !== vaultId && !(vaultId === notes && personal)) {
       throw new Error("不正な保管庫の更新です");
+    }
     this.assertScope(options.epoch, options.accountEpoch);
     await applyReceivedEvent(store, event, this.validate, options.contiguous ?? true);
   }
@@ -154,13 +158,15 @@ export class VaultStream {
   ) {
     if ("page" in event) return this.applyNavigation(store, event, vaultId, scope);
     // Historical clients sent a single authenticated snapshot for both streams.
-    if (event.version > (await pageVersion(store, event.item.vaultId, event.item.id)))
+    if (event.version > (await pageVersion(store, event.item.vaultId, event.item.id))) {
       await this.applyBody(store, event, vaultId, { ...scope, contiguous: false });
+    }
     this.assertScope(scope.epoch, scope.accountEpoch);
     await store.transaction("rw", store.meta, async () => {
       const currentCursor = Number((await store.meta.get(cursorKey(vaultId)))?.value ?? 0);
-      if (event.cursor > currentCursor)
+      if (event.cursor > currentCursor) {
         await store.meta.put({ key: cursorKey(vaultId), value: event.cursor });
+      }
     });
   }
 
@@ -185,7 +191,9 @@ export class VaultStream {
         await this.applyNavigationEvent(store, nav, state.vaultId, state.scope);
         state.changedIds.add("page" in nav ? nav.page.id : nav.item.id);
         cursor = event.cursor;
-      } else navigation = true;
+      } else {
+        navigation = true;
+      }
     }
     if (!("page" in event) && event.item.id === state.selected) {
       const gap = await this.applyLiveBody(store, event, state.vaultId, state.scope);
@@ -273,8 +281,9 @@ export class VaultStream {
     const position = (event: NavigationEvent | SyncEvent) =>
       scope.pageId ? event.version : event.cursor;
     const last = events.at(-1);
-    if (cursor !== (last ? position(last) : start) || (more && cursor <= start))
+    if (cursor !== (last ? position(last) : start) || (more && cursor <= start)) {
       throw new Error("ページ同期のカーソルが一致しません");
+    }
     let after = start;
     for (const event of events) {
       if (position(event) <= after) throw new Error("ページ同期の順序が不正です");
@@ -294,8 +303,9 @@ export class VaultStream {
     pageId: string,
     scope: { after: number; vaultId: string; epoch: number; accountEpoch: number },
   ) {
-    if ("page" in event || event.item.id !== pageId || event.version !== scope.after + 1)
+    if ("page" in event || event.item.id !== pageId || event.version !== scope.after + 1) {
       throw new Error("ページ本文の履歴が欠落しています");
+    }
     await this.applyBody(store, event, scope.vaultId, scope);
   }
 }

@@ -73,10 +73,11 @@ export async function joinInvitedWorkspace(params: {
   const preview = await api.v1.workspaces.invitations.preview({ id, token });
   assertScope();
   const workspace = v.parse(workspaceSchema, preview);
-  if (workspace.ownerId === bundle.id)
+  if (workspace.ownerId === bundle.id) {
     throw new Error(
       "これはあなたが所有するワークスペースの招待リンクです。別端末で開く場合は「パスキーで開く」からログインしてください",
     );
+  }
   if (joined(workspace.id)) throw new Error("このワークスペースには既に参加しています");
   const raw = await openWorkspaceInvitation(
     preview.encryptedKey,

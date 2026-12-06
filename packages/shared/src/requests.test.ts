@@ -181,8 +181,9 @@ it("keeps WebAuthn JSON opaque until ceremony verification", () => {
   const schema = authVerifyBodySchema<PasskeyResponse>();
   expect(v.parse(schema, { response, deviceProof })).toEqual({ response, deviceProof });
   expect(v.safeParse(schema, { response: {}, deviceProof }).success).toBe(true);
-  for (const invalid of [null, [], "response", 0])
+  for (const invalid of [null, [], "response", 0]) {
     expect(v.safeParse(schema, { response: invalid, deviceProof }).success).toBe(false);
+  }
   expect(v.safeParse(schema, { response, deviceProof: {} }).success).toBe(false);
 });
 

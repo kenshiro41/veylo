@@ -468,14 +468,11 @@ jobs:
       - name: Reject cancellation
         if: ${{ cancelled() }}
         run: exit 1
-      - name: Require public repository and fresh complete attempt
+      - name: Require public repository
         if: ${{ !cancelled() }}
         env:
           PUBLIC: ${{ !github.event.repository.private }}
-          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-        run: |
-          test "$PUBLIC" = true
-          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+        run: test "$PUBLIC" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !cancelled() && success() }}
         with:
@@ -484,6 +481,8 @@ jobs:
         if: ${{ !cancelled() && success() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+          RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
         run: node --experimental-strip-types .github/ci/native-verification.cli.ts
       - name: Require full release verification
         if: ${{ !cancelled() && success() && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}

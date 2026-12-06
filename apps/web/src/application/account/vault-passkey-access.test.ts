@@ -120,12 +120,14 @@ function server(initialSession: Session) {
     ],
   ]);
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/account/recovery-key/options")
+    if (path === "/api/account/recovery-key/options") {
       return state.hasRecoveryKey
         ? Response.json({ error: "KEY_CONFLICT" }, { status: 409 })
         : Response.json({ challenge: "rec-migrate-ch", deviceId: state.deviceId });
-    if (path === "/api/auth/reauth/options")
+    }
+    if (path === "/api/auth/reauth/options") {
       return Response.json({ ...options, deviceId: state.deviceId });
+    }
     if (path.endsWith("/options")) return Response.json(options);
     if (path.endsWith("/revoke")) return Response.json({ ok: true });
     return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
@@ -271,8 +273,9 @@ it("reports a server-expired WebAuthn challenge as unregistered without creating
   const cloud = server(testSession());
   const normal = cloud.fetch.getMockImplementation();
   cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/verify")
+    if (path === "/api/auth/register/verify") {
       return Response.json({ error: "CHALLENGE_EXPIRED" }, { status: 400 });
+    }
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
@@ -322,8 +325,9 @@ it("abandoning a rejected registration verification does not restart the ceremon
   const cloud = server(testSession());
   const normal = cloud.fetch.getMockImplementation();
   cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/verify")
+    if (path === "/api/auth/register/verify") {
       return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+    }
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   const removeHandler = setTurnstileHandler(async () => {
@@ -393,8 +397,9 @@ it("pauses for manual retry without looping when clearance is not preserved afte
     if (path === "/api/turnstile/verify") return Response.json({ ok: true });
     if (path === "/api/auth/register/verify") {
       verifyAttempts++;
-      if (!clearancePreserved)
+      if (!clearancePreserved) {
         return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+      }
     }
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
@@ -463,8 +468,9 @@ it("registers recovery with proof and retries a migrated bundle after verificati
   const normal = cloud.fetch.getMockImplementation();
   let failVerify = true;
   cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/account/recovery-key/verify" && failVerify)
+    if (path === "/api/account/recovery-key/verify" && failVerify) {
       throw new TypeError("recovery network failure");
+    }
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   passkey.authentication.mockResolvedValueOnce(prf());
@@ -570,8 +576,9 @@ it("does not report recovery registration as confirmed if the session expires af
   const normal = cloud.fetch.getMockImplementation();
   let verified = false;
   cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/me" && verified)
+    if (path === "/api/me" && verified) {
       return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+    }
     const result = await normal?.(path, init);
     if (path === "/api/account/recovery-key/verify") verified = true;
     return result ?? Promise.reject(new Error("unexpected request"));

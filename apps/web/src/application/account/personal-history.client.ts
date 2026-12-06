@@ -35,8 +35,9 @@ function assertContinues(
   for (const vault of local?.vaults ?? []) {
     if (!vault.history) continue;
     const updated = next.vaults.find(({ id }) => id === vault.id);
-    if (updated?.keyVersion !== vault.keyVersion && !visited(vault.id, vault.history.head))
+    if (updated?.keyVersion !== vault.keyVersion && !visited(vault.id, vault.history.head)) {
       throw new Error("鍵履歴の差し替えを検出しました");
+    }
   }
 }
 

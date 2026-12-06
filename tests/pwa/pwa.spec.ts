@@ -193,17 +193,19 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByLabel("ページタイトル").fill("PWA private note");
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller)
+    if (!navigator.serviceWorker.controller) {
       await new Promise<void>((resolve) =>
         navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), {
           once: true,
         }),
       );
+    }
   });
   const cacheURLs = await page.evaluate(async () => {
     const urls: string[] = [];
-    for (const name of await caches.keys())
+    for (const name of await caches.keys()) {
       for (const request of await (await caches.open(name)).keys()) urls.push(request.url);
+    }
     return urls;
   });
   expect(cacheURLs.some((url) => url.includes("/api/"))).toBe(false);
@@ -270,12 +272,13 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
     await page.getByLabel("ページタイトル").fill("PWA update profile note");
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
-      if (!navigator.serviceWorker.controller)
+      if (!navigator.serviceWorker.controller) {
         await new Promise<void>((resolveReady) =>
           navigator.serviceWorker.addEventListener("controllerchange", () => resolveReady(), {
             once: true,
           }),
         );
+      }
     });
     const oldCaches = await page.evaluate(() => caches.keys());
     expect(oldCaches).toHaveLength(1);
@@ -321,8 +324,9 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
       });
       await registration.update();
       const nextWorker = await updateFound;
-      if (nextWorker.state === "redundant")
+      if (nextWorker.state === "redundant") {
         throw new Error("Updated service worker became redundant during install");
+      }
       if (nextWorker.state !== "installed" && nextWorker.state !== "activated") {
         await new Promise<void>((resolveInstalled, rejectInstalled) => {
           const onStateChange = () => {
@@ -370,11 +374,13 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
         navigator.serviceWorker.addEventListener("controllerchange", onChange);
         onChange();
       });
-      if (registration.active !== worker || registration.waiting)
+      if (registration.active !== worker || registration.waiting) {
         throw new Error("Updated service worker is not the active generation");
+      }
       const names = await caches.keys();
-      if (names.includes(evictedCache))
+      if (names.includes(evictedCache)) {
         throw new Error(`Expected old cache ${evictedCache} to be deleted after activation`);
+      }
     }, oldCacheName);
 
     const newCaches = await page.evaluate(() => caches.keys());

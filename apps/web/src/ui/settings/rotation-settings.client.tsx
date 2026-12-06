@@ -27,8 +27,9 @@ function useRevocationRotation() {
       !approvalRequest &&
       revocationRotation?.userId === session.userId &&
       revocationRotation.deviceId === session.deviceId
-    )
+    ) {
       return revocationRotation;
+    }
   });
   const workspaces = useVault((state) => state.workspaces);
   const notesKeyVersion = followUp?.notesKeyVersion;

@@ -163,14 +163,16 @@ export class VaultAccountKeys {
             passkeyName,
           });
         }
-        if (registered)
+        if (registered) {
           postSpare = { bundle: candidate ?? bundle, usedEnvelope: registered.usedEnvelope };
+        }
       } finally {
         vakBytes.fill(0);
       }
     });
-    if (postSpare)
+    if (postSpare) {
       reconcilePostSpareDisplayName({ runtime: this.runtime, store, ...postSpare }).catch(() => {});
+    }
   }
 
   addPasskey = async (recoveryKey?: string, passkeyName?: string) => {
@@ -197,8 +199,9 @@ export class VaultAccountKeys {
 
   private async keyBaseVersion(store: LocalStore, previous: KeyBundle) {
     return store.transaction("r", store.meta, async () => {
-      if (JSON.stringify(await store.bundle()) !== JSON.stringify(previous))
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(previous)) {
         throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
+      }
       return Number((await store.meta.get("keyVersion"))?.value ?? 0);
     });
   }
@@ -248,18 +251,22 @@ export class VaultAccountKeys {
     const { version, verified, approval, expectedBundle, epoch, sealedVak } = options;
     const accountEpoch = options.accountEpoch ?? this.runtime.accountGeneration;
     const published = await this.runtime.trackStorageWork(async () => {
-      if (accountEpoch !== this.runtime.accountGeneration || this.runtime.store !== store)
+      if (accountEpoch !== this.runtime.accountGeneration || this.runtime.store !== store) {
         throw new Error("保管庫はロックされています");
+      }
       await store.transaction("rw", store.meta, async () => {
         const currentBundle = await store.bundle();
-        if (expectedBundle && JSON.stringify(currentBundle) !== JSON.stringify(expectedBundle))
+        if (expectedBundle && JSON.stringify(currentBundle) !== JSON.stringify(expectedBundle)) {
           throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
-        if (version !== undefined)
+        }
+        if (version !== undefined) {
           await this.validateRemoteBundle(store, bundle, version, currentBundle);
+        }
         await assertKeyCommitAllowed({ store, bundle, version, verified });
         if (approval) {
-          if (approval.request.userId !== bundle.id)
+          if (approval.request.userId !== bundle.id) {
             throw new Error("アカウントと鍵が一致しません");
+          }
           await this.assertApprovalSession(store, approval.request);
           await consumeApprovalRequest(
             store,
@@ -309,8 +316,12 @@ export class VaultAccountKeys {
     const accountEpoch = this.runtime.accountGeneration;
     const session = useVault.getState().session;
     const remote = prefetched ?? (await api.v1.keys.get());
-    if (useVault.getState().session !== session || accountEpoch !== this.runtime.accountGeneration)
+    if (
+      useVault.getState().session !== session ||
+      accountEpoch !== this.runtime.accountGeneration
+    ) {
       return;
+    }
     const changed = await this.runtime.trackStorageWork(() =>
       store.transaction("rw", store.meta, () =>
         mergeRemoteKeys({
@@ -353,13 +364,15 @@ export class VaultAccountKeys {
     const localVersion = Number(storedVersion ?? 0);
     if (version < localVersion) throw new Error("鍵バージョンの巻き戻しを検出しました");
     if (!local) return true;
-    if (bundle.id !== local.id)
+    if (bundle.id !== local.id) {
       throw new Error(
         "クラウドには別の保管庫があります。新しいブラウザプロファイルでログインしてください",
       );
+    }
     if (JSON.stringify(local) === JSON.stringify(bundle)) return storedVersion !== version;
-    if (localVersion > 0 && version === localVersion)
+    if (localVersion > 0 && version === localVersion) {
       throw new Error("鍵データの差し替えを検出しました");
+    }
     assertRecoveryPaths(local, bundle);
     return true;
   }

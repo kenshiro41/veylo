@@ -81,8 +81,9 @@ const browserErrorMessages = new Map([
 ]);
 function browserErrorMessage(error: unknown) {
   if (error instanceof DOMException) return browserErrorMessages.get(error.name) ?? error.message;
-  if (error instanceof Error && error.cause instanceof DOMException)
+  if (error instanceof Error && error.cause instanceof DOMException) {
     return browserErrorMessages.get(error.cause.name) ?? error.message;
+  }
 }
 const validationMessages = new Set([
   "タグ名は40文字以内で入力してください。",
@@ -126,8 +127,9 @@ export class VaultCore {
     this.report(error);
   };
   assertSaved = () => {
-    if (this.runtime.dirtyPages.size)
+    if (this.runtime.dirtyPages.size) {
       throw new Error("この端末に保存できていない変更があります。保存を再試行してください");
+    }
   };
   hasPageDocument = (id: string) => this.runtime.pageDocuments.has(id);
   pageDocument = (id: string) => {
@@ -157,8 +159,9 @@ export class VaultCore {
           if (this.runtime.socket === connection) this.report(error);
         },
         accessChanged: () => {
-          if (this.runtime.socket === connection)
+          if (this.runtime.socket === connection) {
             this.actions().syncInBackground({ work: { workspaces: true, pull: true } });
+          }
         },
         fallback: () => {
           if (this.runtime.socket === connection && navigator.onLine) this.actions().pollSync();
@@ -192,8 +195,9 @@ export class VaultCore {
       state.approvalRequest ||
       state.phase !== "open" ||
       !state.workspaceId
-    )
+    ) {
       return;
+    }
     const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
     const vaultId = state.workspaceId;
     const connection = this.createVaultSocket(vaultId, workspaceId);
@@ -328,8 +332,9 @@ export class VaultCore {
     }
   };
   runTeardown = (work: () => Promise<void> | void): Promise<void> => {
-    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration)
+    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration) {
       this.runtime.transition.abort.abort();
+    }
     const prior = this.runtime.locking;
     if (!prior && !this.runtime.hasPendingWrites) {
       const result = work();
@@ -363,8 +368,9 @@ export class VaultCore {
   report = (e: unknown, options?: { notify?: boolean }) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);
-      if (useVault.getState().session)
+      if (useVault.getState().session) {
         this.actions().lockRevokedDevice(true).catch(reportFrontendException);
+      }
       return;
     }
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
@@ -372,13 +378,15 @@ export class VaultCore {
     if (options?.notify !== false) set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
-    if (error instanceof v.ValiError)
+    if (error instanceof v.ValiError) {
       return validationMessages.has(error.message) ? error.message : "入力データの形式が不正です";
-    if (!(error instanceof ApiError))
+    }
+    if (!(error instanceof ApiError)) {
       return (
         browserErrorMessage(error) ??
         (error instanceof Error ? error.message : "処理に失敗しました")
       );
+    }
     const message = error.code ? apiErrorMessages.get(error.code) : undefined;
     if (message) return message;
     if (error.status === 401) return "同期にはパスキーでログインしてください";

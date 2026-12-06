@@ -27,6 +27,22 @@ it("rotates a full legacy personal vault, restores backups and detects lost hist
   const migrated = await rotateVaultWithNewAccessKey(old, vault.id, recoveryKey);
   const root = requireValue(migrated.bundle.vaults[0].history);
   expect(root.keyVersions).toHaveLength(101);
+  const migratedKeys = await unlock(migrated.bundle, recoveryKey);
+  const inline = await createBackup(migrated.bundle, migratedKeys, [draft], [attachment]);
+  expect(inline.history).toEqual([]);
+  expect((await verifyBackup(inline, recoveryKey)).backup.items).toEqual([draft]);
+  await expect(
+    createBackup(
+      migrated.bundle,
+      migratedKeys,
+      [draft],
+      [attachment],
+      undefined,
+      undefined,
+      undefined,
+      [root],
+    ),
+  ).rejects.toThrow("バックアップの鍵履歴の参照が不正");
   const next = await rotateVaultWithNewAccessKey(migrated.bundle, vault.id, recoveryKey);
   expect(next.bundle.vaults[0].keyVersion).toBe(103);
   expect(next.bundle.vaults[0].history?.keyVersions).toEqual([102]);

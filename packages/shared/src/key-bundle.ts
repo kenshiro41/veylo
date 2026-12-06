@@ -118,8 +118,13 @@ export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
   if (new Set(next.vaults.map((vault) => vault.id)).size !== next.vaults.length) return false;
   return previous.vaults.every((vault) => {
     const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
-    if (!updated || updated.keyVersion < vault.keyVersion || !hasValidPreviousKeyVersions(updated))
+    if (
+      !updated ||
+      updated.keyVersion < vault.keyVersion ||
+      !hasValidPreviousKeyVersions(updated)
+    ) {
       return false;
+    }
     if (vault.history) return preservesHistory(vault, updated);
     const history = new Map(
       (updated.legacyRecovery ?? updated.previous).map((key) => [key.keyVersion, key.recovery]),
@@ -143,15 +148,18 @@ function preservesHistory(
     !vault.history ||
     !updated.history ||
     !sameLegacyRecovery(vault.legacyRecovery, updated.legacyRecovery)
-  )
+  ) {
     return false;
-  if (updated.keyVersion === vault.keyVersion)
+  }
+  if (updated.keyVersion === vault.keyVersion) {
     return (
       JSON.stringify(vault.history) === JSON.stringify(updated.history) &&
       sameRecoveryEnvelope(vault.recovery, updated.recovery)
     );
-  if (updated.keyVersion === vault.keyVersion + 1)
+  }
+  if (updated.keyVersion === vault.keyVersion + 1) {
     return updated.history.previous?.digest === vault.history.head.digest;
+  }
   // A skipped advance must be checked against the authenticated archive before activation.
   return true;
 }

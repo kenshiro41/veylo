@@ -102,7 +102,7 @@ function stubAppFetch() {
   return vi.fn(async (input: string | URL | Request) => {
     const path = requestPath(input);
     if (path === "/api/me") throw new TypeError("offline");
-    if (path === "/api/devices")
+    if (path === "/api/devices") {
       return Response.json([
         {
           id: crypto.randomUUID(),
@@ -112,13 +112,15 @@ function stubAppFetch() {
           lastSeenAt: 1,
         },
       ]);
+    }
     if (path === "/api/sessions") return Response.json([{}]);
     if (path === "/api/workspaces") return Response.json([]);
     if (path === "/api/keys") return Response.json({ bundle, version: 1 });
-    if (path.includes("/members"))
+    if (path.includes("/members")) {
       return Response.json([
         { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" },
       ]);
+    }
     return Response.json({ events: [], cursor: 0, more: false });
   });
 }
@@ -218,11 +220,13 @@ it.each(["account", "device", "approval", "expired"] as const)(
     flushSync(() => useVault.setState(next));
     expect(clearSpy).toHaveBeenCalled();
     const queries = captured.client?.getQueryCache().getAll() ?? [];
-    if (transition === "account")
+    if (transition === "account") {
       expect(queries.filter((q) => q.queryKey.includes(userA))).toEqual([]);
-    else if (transition === "device")
+    } else if (transition === "device") {
       expect(queries.filter((q) => q.queryKey.includes(device1))).toEqual([]);
-    else expect(queries).toEqual([]);
+    } else {
+      expect(queries).toEqual([]);
+    }
   },
 );
 
@@ -274,30 +278,33 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
     "fetch",
     vi.fn(async (input: string | URL | Request) => {
       const url = requestPath(input);
-      if (url === "/api/devices")
+      if (url === "/api/devices") {
         return Response.json([
           { id: deviceId, name: "D1", status: "approved", createdAt: 1, lastSeenAt: 1 },
         ]);
+      }
       if (url === "/api/sessions") return Response.json([{}]);
-      if (url === "/api/me")
+      if (url === "/api/me") {
         return Response.json({
           approved: true,
           userId: bundle.id,
           deviceId,
           encryptedDisplayName: null,
         });
+      }
       if (url === "/api/auth/passkeys") {
         passkeyListCalls++;
         return Response.json([{ id: "pk-1", unlocks: false }]);
       }
       if (url === "/api/auth/reauth/options") return Response.json({ challenge: "c", deviceId });
-      if (url === "/api/auth/passkeys/options")
+      if (url === "/api/auth/passkeys/options") {
         return Response.json({
           challenge: "c",
           rp: { name: "Veylo", id: "localhost" },
           user: { id: "u", name: "u", displayName: "u" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         });
+      }
       if (url === "/api/auth/passkeys/verify") {
         passkeyVerifyCalls++;
         return Response.json({ ok: true });

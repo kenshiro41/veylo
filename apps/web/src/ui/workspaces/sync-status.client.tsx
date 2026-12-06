@@ -25,10 +25,11 @@ function syncIndicator(
   >,
   online: boolean,
 ) {
-  if (unsaved)
+  if (unsaved) {
     return saveFailed
       ? { label: "この端末への保存に失敗", icon: "alert" }
       : { label: "この端末に保存しています…", icon: "sync" };
+  }
   if (!online) return { label: "オフライン", icon: "alert" };
   if (syncStatus === "同期しています…") return { label: syncStatus, icon: "sync" };
   if (pending) return { label: `${pending}件の未同期`, icon: "sync" };
@@ -44,10 +45,12 @@ const syncIcons: Record<string, string> = {
 type LocalStatus = { online: boolean; saveFailed: boolean; saving: boolean };
 
 function localTransition(previous: LocalStatus, current: LocalStatus) {
-  if (previous.online !== current.online)
+  if (previous.online !== current.online) {
     return current.online ? "オンラインに復帰しました" : "オフラインになりました";
-  if (previous.saveFailed && !current.saveFailed && !current.saving)
+  }
+  if (previous.saveFailed && !current.saveFailed && !current.saving) {
     return "この端末への保存が復旧しました";
+  }
   return "";
 }
 

@@ -28,10 +28,12 @@ it("matches titles, tags and literal body text without indexing block metadata",
     "red",
     "internal-block-id",
     "hidden-destination",
-  ])
+  ]) {
     expect(matchesPageSearch(item, query)).toBe(false);
-  for (const query of ["beta", "personal", "link label", "visible sentence", ""])
+  }
+  for (const query of ["beta", "personal", "link label", "visible sentence", ""]) {
     expect(matchesPageSearch(item, query)).toBe(true);
+  }
   expect(
     matchesPageSearch(
       { ...item, blocks: [{ type: "paragraph", content: "type content" }] },
@@ -53,10 +55,12 @@ it("matches visible phrases across formatting, links, nested blocks and table ce
     "説明文",
     "画像の説明",
     "動画.mp4",
-  ])
+  ]) {
     expect(matchesPageSearch(item, query)).toBe(true);
-  for (const query of ["sentencelegacy", "celladjacent", "cellanother", "hidden-image-name"])
+  }
+  for (const query of ["sentencelegacy", "celladjacent", "cellanother", "hidden-image-name"]) {
     expect(matchesPageSearch(item, query)).toBe(false);
+  }
 });
 
 const searchSample = [

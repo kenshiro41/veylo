@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 export const { accounts, items, webauthn } = {
   accounts: {
     account: vi.fn(),
+    personalKeyHistory: vi.fn(),
     assertAuthorized: vi.fn(),
     session: vi.fn(),
     passkey: vi.fn(),

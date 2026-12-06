@@ -26,8 +26,9 @@ const workspaceAAD = (id: string, purpose: string) => `veylo:workspace:1:${id}:$
 
 function keyWrapAAD(id: string, purpose: string, history?: KeyHistorySegment) {
   if (!history) return workspaceAAD(id, purpose);
-  if (history.kind !== "workspace" || history.vaultId !== id)
+  if (history.kind !== "workspace" || history.vaultId !== id) {
     throw new Error("ワークスペースの鍵履歴が不正です");
+  }
   return JSON.stringify([
     "veylo",
     2,
@@ -66,12 +67,14 @@ export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, works
   if (
     !workspace.access ||
     !bundle.vaults.some((vault) => vault.id === requireValue(workspace.access).vaultId)
-  )
+  ) {
     throw new Error("ワークスペースの鍵が不正です");
+  }
   const generation = workspace.keyVersion ?? 1;
   const { history } = workspace;
-  if (history ? history.head.keyVersion !== generation : generation > MAX_LEGACY_KEYS)
+  if (history ? history.head.keyVersion !== generation : generation > MAX_LEGACY_KEYS) {
     throw new Error("ワークスペースの鍵が不正です");
+  }
   const raw = await open(
     itemKey(keys, workspace.access),
     workspace.access.wrappedKey,
@@ -118,8 +121,9 @@ export async function unlockWorkspaces(
   const candidate: Unlocked = new Map();
   for (const workspace of workspaces) {
     if (!workspace.access) continue;
-    if (bundle.vaults.some((vault) => vault.id === workspace.id))
+    if (bundle.vaults.some((vault) => vault.id === workspace.id)) {
       throw new Error("ワークスペースの識別情報が不正です");
+    }
     const raw = await workspaceKeyBytes(keys, bundle, workspace);
     try {
       await importWorkspaceKeys(candidate, workspace, raw, load);
@@ -162,8 +166,9 @@ export async function decryptWorkspaceName(
         !(error instanceof DOMException) ||
         error.name !== "OperationError" ||
         index === previous.length
-      )
+      ) {
         throw error;
+      }
     }
   }
 }

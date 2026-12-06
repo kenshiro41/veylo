@@ -63,7 +63,7 @@ it.each(["rotation", "sync"] as const)(
           ).bundle
         : initial.bundle;
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options"))
+      if (path.endsWith("/options")) {
         return Response.json({
           challenge: "challenge",
           rp: { name: "Veylo" },
@@ -71,6 +71,7 @@ it.each(["rotation", "sync"] as const)(
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
           deviceId: session.deviceId,
         });
+      }
       if (path.endsWith("/verify")) return Response.json({ ok: true });
       if (path === "/api/devices") return Response.json([device]);
       if (path === "/api/keys" && init?.method === "POST") {
@@ -87,8 +88,9 @@ it.each(["rotation", "sync"] as const)(
     if (operation === "sync") await syncNow();
     const confirmation = operation === "rotation" ? await rotationRecipients() : undefined;
     const fail = (_changes: unknown, key: unknown) => {
-      if (key === (operation === "sync" ? "keyVersion" : "bundle"))
+      if (key === (operation === "sync" ? "keyVersion" : "bundle")) {
         throw new DOMException("disk full", "QuotaExceededError");
+      }
     };
     currentDb().meta.hook("updating", fail);
     try {
@@ -160,7 +162,7 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
   const device = await seedCloudDevice(session.deviceId);
   let published: KeyBundle = initial.bundle;
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.endsWith("/options"))
+    if (path.endsWith("/options")) {
       return Response.json({
         challenge: "challenge",
         rp: { name: "Veylo" },
@@ -168,6 +170,7 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         deviceId: session.deviceId,
       });
+    }
     if (path.endsWith("/verify")) return Response.json({ ok: true });
     if (path === "/api/devices") return Response.json([device]);
     if (path === "/api/keys" && init?.method === "POST") {
@@ -206,7 +209,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options"))
+      if (path.endsWith("/options")) {
         return Response.json({
           challenge: "challenge",
           rp: { name: "Veylo" },
@@ -214,6 +217,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
           deviceId: session.deviceId,
         });
+      }
       if (path === "/api/devices") return Response.json([device]);
       if (path === "/api/keys" && init?.method === "POST") {
         published = v.parse(keyBundleSchema, jsonBody(init).bundle);
@@ -257,12 +261,13 @@ it("clears reopened page state when synchronization fails after key rotation", a
 it("initializes an authenticated session and synchronizes only after approval", async () => {
   await lockVault();
   const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/me")
+    if (path === "/api/me") {
       return Response.json({
         userId: initial.bundle.id,
         approved: true,
         deviceId: crypto.randomUUID(),
       });
+    }
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
     if (path === "/api/workspaces") return Response.json([]);
     return Response.json({ events: [], cursor: 0, more: false });

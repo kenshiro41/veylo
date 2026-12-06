@@ -33,8 +33,9 @@ it("authenticates ciphertext, AAD and tombstones", async () => {
         data: `${a.content.data[0] === "A" ? "B" : "A"}${a.content.data.slice(1)}`,
       },
     },
-  ])
+  ]) {
     await expect(decryptItem(key, changed)).rejects.toThrow();
+  }
 });
 it("checks recovery key length and accepts whitespace surrounding a pasted key", async () => {
   await expect(unlock(initial.bundle, "short-recovery-key")).rejects.toThrow("復旧キー");
@@ -218,8 +219,9 @@ it("preserves existing two-vault encrypted backups and recovery migration to pas
   const migrated = await enableDeviceKeyAccess(backup.bundle, legacyRecoveryKey, keys);
   migrated.vakBytes.fill(0);
   const reopened = await unlock(migrated.bundle, legacyRecoveryKey);
-  for (let i = 0; i < backup.items.length; i++)
+  for (let i = 0; i < backup.items.length; i++) {
     expect(await decryptItem(itemKey(reopened, backup.items[i]), backup.items[i])).toEqual(
       values[i],
     );
+  }
 });
