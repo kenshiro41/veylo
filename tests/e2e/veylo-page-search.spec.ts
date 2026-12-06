@@ -40,15 +40,15 @@ test("PCでCtrl+Fページ内検索・前後移動・Escape復帰・ページ切
     .analyze();
   expect(a11y.violations).toEqual([]);
 
-  // Navigate with Enter / Shift+Enter and Next button
+  // Navigate with Enter / Shift+Enter on input, then Next button, then Escape from button
   await page.keyboard.press("Enter");
   await expect(bar).toHaveAttribute("data-search-index", "2");
-  await page.getByRole("button", { name: "次の一致へ" }).click();
-  await expect(bar).toHaveAttribute("data-search-index", "3");
   await page.keyboard.press("Shift+Enter");
+  await expect(bar).toHaveAttribute("data-search-index", "1");
+  await page.getByRole("button", { name: "次の一致へ" }).click();
   await expect(bar).toHaveAttribute("data-search-index", "2");
 
-  // Close with Escape and restore focus
+  // Close with Escape (even while focus is on the Next button)
   await page.keyboard.press("Escape");
   await expect(bar).toBeHidden();
 

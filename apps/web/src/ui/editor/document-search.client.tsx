@@ -1,8 +1,9 @@
 import {
   type ChangeEvent,
   type ComponentProps,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -53,6 +54,26 @@ function useSearchBarInput({
 }: Pick<DocumentSearchBarProps, "total" | "onQueryChange" | "onNext" | "onPrev" | "onClose">) {
   const [composing, setComposing] = useState(false);
   const composingRef = useRef(false);
+  const barRef = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const handleBarKeyDown = (event: KeyboardEvent) => {
+      if (composingRef.current || event.isComposing || event.key === "Process") return;
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseRef.current();
+    };
+    bar.addEventListener("keydown", handleBarKeyDown);
+    return () => bar.removeEventListener("keydown", handleBarKeyDown);
+  }, []);
 
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
     onQueryChange(event.target.value);
@@ -65,14 +86,8 @@ function useSearchBarInput({
     composingRef.current = false;
     setComposing(false);
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (composingRef.current || event.nativeEvent.isComposing || event.key === "Process") return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
     if (event.key !== "Enter") return;
     event.preventDefault();
     if (total === 0) return;
@@ -82,7 +97,7 @@ function useSearchBarInput({
       onNext();
     }
   };
-  return { composing, onChange, onCompositionStart, onCompositionEnd, onKeyDown };
+  return { barRef, composing, onChange, onCompositionStart, onCompositionEnd, onInputKeyDown };
 }
 
 export function DocumentSearchBar({
@@ -95,7 +110,7 @@ export function DocumentSearchBar({
   onPrev,
   onClose,
 }: DocumentSearchBarProps) {
-  const { composing, onChange, onCompositionStart, onCompositionEnd, onKeyDown } =
+  const { barRef, composing, onChange, onCompositionStart, onCompositionEnd, onInputKeyDown } =
     useSearchBarInput({ total, onQueryChange, onNext, onPrev, onClose });
   const count = formatCount(query, activeIndex, total);
   const announcement = formatAnnouncement(query, activeIndex, total, composing);
@@ -104,6 +119,7 @@ export function DocumentSearchBar({
   return (
     <div className={styles.anchor}>
       <search
+        ref={barRef}
         id="document-search-bar"
         aria-label="ページ内検索"
         className={styles.bar}
@@ -123,7 +139,7 @@ export function DocumentSearchBar({
             onChange={onChange}
             onCompositionStart={onCompositionStart}
             onCompositionEnd={onCompositionEnd}
-            onKeyDown={onKeyDown}
+            onKeyDown={onInputKeyDown}
           />
           {count && (
             <span
