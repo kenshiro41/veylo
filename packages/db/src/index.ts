@@ -14,6 +14,7 @@ import { D1AccountRepository } from "./accounts";
 import { sessionCondition, vaultAccessCondition } from "./authorization";
 import * as schema from "./schema";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
+export type { AuthFailureReserveInput, AuthFailureScope } from "./auth-rate-limits";
 function assertReplay(event: SyncEvent, mutation: Mutation) {
   if (JSON.stringify(event.item) !== JSON.stringify(mutation.item)) {
     throw new Error("MUTATION_REUSE");

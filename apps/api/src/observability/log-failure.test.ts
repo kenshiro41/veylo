@@ -30,6 +30,7 @@ it("maps API paths and methods to fixed observability operations", () => {
   expect(operationForPath("/api/turnstile/verify", "POST")).toBe("turnstile_verify");
   expect(operationForPath("/api/auth/login/verify", "POST")).toBe("auth_verify");
   expect(operationForPath("/api/devices/recover/verify", "POST")).toBe("auth_verify");
+  expect(operationForPath("/api/account/recovery-key/verify", "POST")).toBe("auth_verify");
   expect(operationForPath("/api/sync", "POST")).toBe("sync_push");
   expect(operationForPath("/api/sync", "GET")).toBe("sync_pull");
   expect(operationForPath("/api/sync/socket", "GET")).toBe("ws_connect");

@@ -69,11 +69,23 @@ it("fails closed without a rate limiter and rejects exhausted API and auth limit
     status: 503,
     body: { error: "RATE_LIMITER_REQUIRED" },
   });
+  env.RATE_LIMITER = { limit: vi.fn().mockRejectedValue(new Error("binding failure")) };
+  expect(await result(await call("/health"))).toEqual({
+    status: 503,
+    body: { error: "RATE_LIMITER_UNAVAILABLE" },
+  });
   env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
   expect((await call("/health")).status).toBe(429);
   env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: true }) };
+  env.AUTH_LIMITER = { limit: vi.fn().mockRejectedValue(new Error("auth binding failure")) };
+  expect(await result(await call("/auth/login/options", {}))).toEqual({
+    status: 503,
+    body: { error: "RATE_LIMITER_UNAVAILABLE" },
+  });
   env.AUTH_LIMITER = { limit: vi.fn().mockResolvedValue({ success: false }) };
   expect((await call("/auth/login/options", {})).status).toBe(429);
+  expect((await call("/account/recovery-key/options", {})).status).toBe(429);
+  expect((await call("/account/recovery-key/verify", {})).status).toBe(429);
   env.AUTH_LIMITER = undefined;
   expect((await call("/auth/login/options", {})).status).toBe(429);
   expect(webauthn.generateAuthenticationOptions).not.toHaveBeenCalled();
@@ -202,12 +214,11 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
     [`/devices/${deviceId}/approve`, {}],
     ["/auth/reauth/options", {}],
     ["/keys", { bundle, baseVersion: 1 }],
-  ] as const) {
+  ] as const)
     expect(await result(await call(path, body))).toEqual({
       status: 403,
       body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
-  }
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(accounts.updateKeys).not.toHaveBeenCalled();
   expect((await call("/sessions/revoke", {})).status).toBe(403);
