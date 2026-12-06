@@ -6,6 +6,7 @@ import {
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
 import { assertPasskey } from "@/application/account/passkeys.client";
+import { readPersonalHistory } from "@/application/account/personal-history.client";
 import {
   createGrantsForDevices,
   sealRuntimeVak,
@@ -130,7 +131,11 @@ export class VaultRotation {
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
     let opened: Unlocked | undefined;
     try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(
+        rotated.bundle,
+        rotated.vakBytes,
+        readPersonalHistory(store),
+      );
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       this.assertSameScope(epoch, accountEpoch);
       const version = await this.uploadSyncedRotation({
@@ -178,7 +183,11 @@ export class VaultRotation {
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, verified.key);
     let opened: Unlocked | undefined;
     try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(
+        rotated.bundle,
+        rotated.vakBytes,
+        readPersonalHistory(store),
+      );
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       const now = Date.now();
       const rotatedRecords = records

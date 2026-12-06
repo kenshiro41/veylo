@@ -15,6 +15,10 @@ import {
 } from "@/application/account/local-passkeys.client";
 import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
 import {
+  readPersonalHistory,
+  writePersonalHistory,
+} from "@/application/account/personal-history.client";
+import {
   reconcilePostSpareDisplayName,
   registerSpareWithFreshDisplayName,
 } from "@/application/account/spare-passkey-display-name.client";
@@ -41,6 +45,7 @@ import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault
 import { api } from "@veylo/api-client";
 import { addPasskeyWrapWithAccessKey, unlock, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
 import { type Envelope, type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
 
 export class VaultAccountKeys {
@@ -237,6 +242,7 @@ export class VaultAccountKeys {
       epoch?: number;
       accountEpoch?: number;
       sealedVak?: SealedVak;
+      history?: readonly KeyHistorySegment[];
     } = {},
   ) => {
     const { version, verified, approval, expectedBundle, epoch, sealedVak } = options;
@@ -262,6 +268,7 @@ export class VaultAccountKeys {
             approval.assertCurrent,
           );
         }
+        await writePersonalHistory(store, bundle, options.history ?? []);
         await store.meta.put({ key: "bundle", value: bundle });
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");
@@ -331,7 +338,7 @@ export class VaultAccountKeys {
   verifyMaster = async (recoveryKey: string) => {
     const b = useVault.getState().bundle;
     if (!b) throw new Error("保管庫がありません");
-    (await unlock(b, recoveryKey)).clear();
+    (await unlock(b, recoveryKey, readPersonalHistory(this.runtime.requireStore()))).clear();
   };
 
   isRegisteredVault = isRegisteredCloudVault;

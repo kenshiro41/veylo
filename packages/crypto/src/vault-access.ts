@@ -1,18 +1,19 @@
 import * as v from "valibot";
 import { type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { deriveRecoveryPublicKey } from "./device-keys";
-import { aes, itemKey, random, seal, type Unlocked } from "./primitives";
+import { aes, random, seal, type Unlocked } from "./primitives";
 import {
   accessAAD,
   accessKeyBytes,
   type PasskeyKey,
+  type PersonalHistoryReader,
   recoveryWrappingKey,
   rewrapVaults,
   unlockWithKey,
-  unwrapVaultKey,
-  verifyKeysMatch,
+  verifyVaultWraps,
   wrapAAD,
 } from "./vault-helpers";
+import { retireVaultKeys } from "./vault-history";
 
 export async function setupSyncedVault(recoveryKey: string, credential?: PasskeyKey) {
   const id = crypto.randomUUID();
@@ -22,13 +23,14 @@ export async function setupSyncedVault(recoveryKey: string, credential?: Passkey
   try {
     const rk = await recoveryWrappingKey(recoveryKey);
     const vakKey = await aes(vak);
+    const identity = { bundleId: id, vaultId: vid };
     const vault = {
       id: vid,
       kind: "notes" as const,
       keyVersion: 1,
       previous: [],
-      master: await seal(vakKey, vmk, wrapAAD(id, vid, 1, "master")),
-      recovery: await seal(rk, vmk, wrapAAD(id, vid, 1, "recovery")),
+      master: await seal(vakKey, vmk, wrapAAD(identity, 1, "master")),
+      recovery: await seal(rk, vmk, wrapAAD(identity, 1, "recovery")),
     };
     const credentials = credential
       ? [
@@ -59,9 +61,13 @@ export async function setupSyncedVault(recoveryKey: string, credential?: Passkey
   }
 }
 
-export async function unlockWithAccessKey(bundle: KeyBundle, vakBytes: Uint8Array) {
+export async function unlockWithAccessKey(
+  bundle: KeyBundle,
+  vakBytes: Uint8Array,
+  load?: PersonalHistoryReader,
+) {
   if (vakBytes.length !== 32) throw new Error("保管庫の解除鍵の長さが不正です");
-  return unlockWithKey(bundle, await aes(vakBytes));
+  return unlockWithKey(bundle, await aes(vakBytes), false, load);
 }
 
 export async function unwrapAccessKeyWithPasskey(bundle: KeyBundle, credential: PasskeyKey) {
@@ -112,20 +118,12 @@ export async function addPasskeyWrapWithAccessKey(
       ],
     },
   });
-  const candidate = await unlockWithAccessKey(next, vakBytes);
-  try {
-    await verifyKeysMatch(next, candidate, current, itemKey);
-  } finally {
-    candidate.clear();
-  }
+  await verifyVaultWraps(next, vakBytes, current);
   const unwrappedVak = await unwrapAccessKeyWithPasskey(next, credential);
-  let prfOpened: Unlocked | undefined;
   try {
-    prfOpened = await unlockWithAccessKey(next, unwrappedVak);
-    await verifyKeysMatch(next, prfOpened, current, itemKey);
+    await verifyVaultWraps(next, unwrappedVak, current);
   } finally {
     unwrappedVak.fill(0);
-    prfOpened?.clear();
   }
   return next;
 }
@@ -240,41 +238,12 @@ export async function enableDeviceKeyAccess(
       credential,
       replaceCredentials,
     });
-    const candidate = await unlockWithAccessKey(next, raw);
-    try {
-      await verifyKeysMatch(next, candidate, current, itemKey);
-    } finally {
-      candidate.clear();
-    }
+    await verifyVaultWraps(next, raw, current);
     const recoveryPublicKey = await deriveRecoveryPublicKey(recoveryKey, bundle.id);
     return { bundle: next, vakBytes: new Uint8Array(raw), recoveryPublicKey };
   } finally {
     raw.fill(0);
   }
-}
-
-async function assertVaultRecoveryMatch(
-  bundle: KeyBundle,
-  vaultId: string,
-  rk: CryptoKey,
-  oldVak: Uint8Array,
-) {
-  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
-  if (!vault) throw new Error("保管庫が見つかりません");
-  const identity = { bundleId: bundle.id, vaultId };
-  const oldVmk = await unwrapVaultKey(await aes(oldVak), identity, vault, "master");
-  try {
-    const recovered = await unwrapVaultKey(rk, identity, vault, "recovery");
-    try {
-      if (!recovered.every((byte, i) => byte === oldVmk[i]))
-        throw new Error("復旧キーが保管庫の鍵と一致しません");
-    } finally {
-      recovered.fill(0);
-    }
-  } finally {
-    oldVmk.fill(0);
-  }
-  return vault;
 }
 
 export async function rotateVaultWithNewAccessKey(
@@ -286,6 +255,8 @@ export async function rotateVaultWithNewAccessKey(
   const bundle = v.parse(keyBundleSchema, input);
   const access = bundle.passkeyAccess;
   if (!access) throw new Error("パスキー解除が有効ではありません");
+  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
+  if (!vault) throw new Error("保管庫が見つかりません");
   const rk = await recoveryWrappingKey(recoveryKey);
   const currentVersion = access.keyVersion ?? 1;
   const oldVak = await accessKeyBytes(rk, access.recovery, {
@@ -293,9 +264,9 @@ export async function rotateVaultWithNewAccessKey(
     credentialId: null,
     keyVersion: currentVersion,
   });
-  let vault;
+  let oldMaster;
   try {
-    vault = await assertVaultRecoveryMatch(bundle, vaultId, rk, oldVak);
+    oldMaster = await aes(oldVak);
   } finally {
     oldVak.fill(0);
   }
@@ -305,15 +276,18 @@ export async function rotateVaultWithNewAccessKey(
   const nextAccessVersion = currentVersion + 1;
   try {
     const vakKey = await aes(newVak);
+    const identity = { bundleId: bundle.id, vaultId };
+    const history = await retireVaultKeys(vault, identity, {
+      master: oldMaster,
+      recovery: rk,
+      next: await aes(newVmk),
+    });
     const updatedVault = {
       ...vault,
+      ...history,
       keyVersion: nextVaultVersion,
-      master: await seal(vakKey, newVmk, wrapAAD(bundle.id, vaultId, nextVaultVersion, "master")),
-      recovery: await seal(rk, newVmk, wrapAAD(bundle.id, vaultId, nextVaultVersion, "recovery")),
-      previous: [
-        ...vault.previous,
-        { keyVersion: vault.keyVersion, master: vault.master, recovery: vault.recovery },
-      ],
+      master: await seal(vakKey, newVmk, wrapAAD(identity, nextVaultVersion, "master", history)),
+      recovery: await seal(rk, newVmk, wrapAAD(identity, nextVaultVersion, "recovery", history)),
     };
     const withRotatedVault = {
       ...bundle,

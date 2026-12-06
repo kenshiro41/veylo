@@ -31,6 +31,11 @@ async function digestSegment(aad: string, { v: format, iv, data }: KeyHistorySeg
   return encode(new Uint8Array(digest));
 }
 
+export async function keyHistoryDigestMatches(segment: KeyHistorySegment) {
+  const aad = historyAAD({ ...segment, keyVersion: segment.head.keyVersion });
+  return (await digestSegment(aad, segment.envelope)) === segment.head.digest;
+}
+
 /** The current VMK opens its history segment. Only retired VMKs go into the payload. */
 export async function sealKeyHistorySegment(
   currentKey: CryptoKey,
@@ -85,7 +90,7 @@ export async function openKeyHistory(
     )
       throw new Error("鍵履歴が一致しません");
     const aad = historyAAD({ kind, vaultId, keyVersion, keyVersions, previous });
-    if ((await digestSegment(aad, envelope)) !== digest) throw new Error("鍵履歴が一致しません");
+    if (!(await keyHistoryDigestMatches(segment))) throw new Error("鍵履歴が一致しません");
     const plaintext = await open(key, envelope, aad);
     try {
       for (const [index, version] of keyVersions.entries()) {

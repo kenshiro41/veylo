@@ -8,12 +8,14 @@ import {
   type Envelope,
   requireValue,
 } from "@veylo/shared";
+import { KEY_HISTORY_PAGE_SIZE } from "@veylo/shared/key-history";
 import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
 import {
   users,
   devices,
   sessions,
   vaults,
+  keyHistorySegments,
   attachments,
   workspaces,
   workspaceMembers,
@@ -52,6 +54,19 @@ export class D1VaultRepository {
       .from(vaults)
       .where(this.vaultScope(userId, id))
       .get();
+  }
+  async personalKeyHistory(userId: string, vaultId: string, atOrBelow: number) {
+    if (!this.sessionId) return [];
+    const rows = await this.db
+      .select({ segment: keyHistorySegments.segment })
+      .from(keyHistorySegments)
+      .where(sql`${keyHistorySegments.vaultId} = ${vaultId}
+        and ${keyHistorySegments.keyVersion} <= ${atOrBelow} and ${this.authorized(userId)}
+        and exists (select 1 from vaults where id = ${vaultId} and user_id = ${userId}
+          and kind in ('notes', 'passwords') and deleted = 0)`)
+      .orderBy(sql`${keyHistorySegments.keyVersion} desc`)
+      .limit(KEY_HISTORY_PAGE_SIZE);
+    return rows.map(({ segment }) => segment);
   }
   roomMutationVault(sessionId: string, userId: string, vaultId: string) {
     return this.db

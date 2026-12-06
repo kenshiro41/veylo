@@ -14,6 +14,7 @@ export const { accounts, items, webauthn } = {
     addPendingChallenge: vi.fn(),
     consumeChallenge: vi.fn(),
     register: vi.fn(),
+    stageRegistrationHistory: vi.fn(),
     updateDisplayName: vi.fn(),
     advanceCounter: vi.fn(),
     reauthenticate: vi.fn(),

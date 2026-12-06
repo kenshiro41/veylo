@@ -1,8 +1,20 @@
 import { eq } from "drizzle-orm";
 import { type DrizzleD1Database } from "drizzle-orm/d1";
 import { type DeviceKeyGrant, type Envelope, type KeyBundle } from "@veylo/shared";
+import { KEY_HISTORY_PAGE_SIZE } from "@veylo/shared/key-history";
+import { registrationKeyArchive } from "./account-registration-history";
 import { type Credential } from "./passkey-accounts";
-import { users, devices, sessions, passkeys, vaultKeys, vaults, deviceKeyGrants } from "./schema";
+import {
+  users,
+  devices,
+  sessions,
+  passkeys,
+  vaultKeys,
+  vaults,
+  deviceKeyGrants,
+  keyHistorySegments,
+  registrationKeyHistory,
+} from "./schema";
 
 export type RegisterInput = {
   bundle: KeyBundle;
@@ -20,6 +32,7 @@ export type RegisterInput = {
   expiresAt: number;
   credential: Credential;
   encryptedDisplayName?: Envelope;
+  registrationChallengeId?: string;
 };
 function registerUserRow(input: RegisterInput, now: number) {
   return {
@@ -61,6 +74,8 @@ function registerPasskeyRow(input: RegisterInput, now: number) {
 
 export async function registerAccount(db: DrizzleD1Database, input: RegisterInput) {
   const { bundle, credential } = input;
+  const archive = await registrationKeyArchive(db, bundle, input.registrationChallengeId);
+  if (!archive) return false;
   const now = Date.now();
   const keys = bundle.vaults.flatMap((v) =>
     [...v.previous, v].map((k) => ({
@@ -75,6 +90,16 @@ export async function registerAccount(db: DrizzleD1Database, input: RegisterInpu
   const keyInserts = [];
   for (let offset = 0; offset < keys.length; offset += 10)
     keyInserts.push(db.insert(vaultKeys).values(keys.slice(offset, offset + 10)));
+  const archived = archive.map((segment) => ({
+    vaultId: segment.vaultId,
+    keyVersion: segment.head.keyVersion,
+    segment,
+  }));
+  const archiveInserts = [];
+  for (let offset = 0; offset < archived.length; offset += KEY_HISTORY_PAGE_SIZE)
+    archiveInserts.push(
+      db.insert(keyHistorySegments).values(archived.slice(offset, offset + KEY_HISTORY_PAGE_SIZE)),
+    );
   await db.batch([
     db.insert(users).values(registerUserRow(input, now)),
     db.insert(devices).values(registerDeviceRow(input, now)),
@@ -98,11 +123,20 @@ export async function registerAccount(db: DrizzleD1Database, input: RegisterInpu
       })),
     ),
     ...keyInserts,
+    ...archiveInserts,
     ...(input.deviceGrant
       ? [db.insert(deviceKeyGrants).values({ ...input.deviceGrant, userId: bundle.id })]
       : []),
     ...(input.previousSessionHash
       ? [db.delete(sessions).where(eq(sessions.id, input.previousSessionHash))]
       : []),
+    ...(input.registrationChallengeId
+      ? [
+          db
+            .delete(registrationKeyHistory)
+            .where(eq(registrationKeyHistory.challengeId, input.registrationChallengeId)),
+        ]
+      : []),
   ]);
+  return true;
 }

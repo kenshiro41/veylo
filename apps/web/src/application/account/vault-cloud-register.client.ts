@@ -1,11 +1,13 @@
 import { extractLocalPasskeyRecord } from "@/application/account/local-passkeys.client";
 import { registerPasskey } from "@/application/account/passkeys.client";
+import { collectPersonalHistory } from "@/application/account/personal-history.client";
 import {
   createSelfDeviceGrant,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime } from "@/application/vault-state.client";
+import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
   enableDeviceKeyAccess,
@@ -17,6 +19,11 @@ import {
   type LocalPasskeyRecord,
   type Session,
 } from "@veylo/shared";
+import {
+  KEY_HISTORY_PAGE_SIZE,
+  REGISTER_HISTORY_BYTE_LIMIT,
+  REGISTER_HISTORY_SEGMENT_LIMIT,
+} from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
 
 export type RegisteredCloudAccount = {
@@ -28,6 +35,18 @@ export type RegisteredCloudAccount = {
   accountDisplayName?: string;
   encryptedDisplayName?: Envelope;
 };
+
+async function registrationArchive(store: LocalStore, bundle: KeyBundle) {
+  const archive = await collectPersonalHistory(store, bundle);
+  const encoder = new TextEncoder();
+  const bytes = archive.reduce(
+    (size, segment) => size + encoder.encode(JSON.stringify(segment)).byteLength,
+    0,
+  );
+  if (archive.length > REGISTER_HISTORY_SEGMENT_LIMIT || bytes > REGISTER_HISTORY_BYTE_LIMIT)
+    throw new Error("鍵履歴がクラウド登録の上限を超えています。この端末では引き続き利用できます");
+  return archive;
+}
 
 export async function registerExistingVaultAccount(params: {
   runtime: VaultRuntime;
@@ -42,6 +61,8 @@ export async function registerExistingVaultAccount(params: {
   const local = existingStore ? await existingStore.bundle() : undefined;
   if (!existingStore || !local) throw new Error("先にこの端末で保管庫を作成してください");
   if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
+  const archive = await registrationArchive(existingStore, local);
+  actions.assertNotLocked(epoch);
   let nextSealedVak: SealedVak | undefined;
   let encryptedDisplayName: Envelope | undefined;
   const prfState = { enabled: false };
@@ -59,6 +80,13 @@ export async function registerExistingVaultAccount(params: {
       });
       try {
         actions.assertNotLocked(epoch);
+        for (let start = 0; start < archive.length; start += KEY_HISTORY_PAGE_SIZE) {
+          await api.v1.auth.register.history(
+            local.id,
+            archive.slice(start, start + KEY_HISTORY_PAGE_SIZE),
+          );
+          actions.assertNotLocked(epoch);
+        }
         const accessKeyVersion = next.passkeyAccess?.keyVersion ?? 1;
         const deviceGrant = await createSelfDeviceGrant(
           devicePair,

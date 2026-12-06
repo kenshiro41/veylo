@@ -6,7 +6,16 @@ import {
   type Envelope,
   type Workspace,
 } from "@veylo/shared";
-import { encoder, random, aes, seal, open, itemKey, type Unlocked } from "./primitives";
+import {
+  encoder,
+  random,
+  aes,
+  seal,
+  open,
+  itemKey,
+  retiredKeyVersions,
+  type Unlocked,
+} from "./primitives";
 const workspaceAAD = (id: string, purpose: string) => `veylo:workspace:1:${id}:${purpose}`;
 export async function wrapWorkspaceKey(
   bundle: KeyBundle,
@@ -66,12 +75,10 @@ export async function encryptWorkspaceName(key: CryptoKey, id: string, name: str
   return seal(key, encoder.encode(v.parse(workspaceNameSchema, name)), workspaceAAD(id, "name"));
 }
 export function previousWorkspaceNameKeys(keys: Unlocked, bundle: KeyBundle, workspace: Workspace) {
-  const generation = workspace.keyVersion ?? 1;
-  const versions = workspace.access
-    ? Array.from({ length: generation - 1 }, (_, index) => generation - 1 - index)
-    : requireValue(bundle.vaults.find(({ id }) => id === workspace.id)).previous.map(
-        ({ keyVersion }) => keyVersion,
-      );
+  const generation = workspace.access
+    ? (workspace.keyVersion ?? 1)
+    : requireValue(bundle.vaults.find(({ id }) => id === workspace.id)).keyVersion;
+  const versions = retiredKeyVersions(keys, workspace.id, generation);
   return versions.map((keyVersion) => itemKey(keys, { vaultId: workspace.id, keyVersion }));
 }
 export async function decryptWorkspaceName(

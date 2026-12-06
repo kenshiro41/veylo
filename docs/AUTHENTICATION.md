@@ -105,6 +105,10 @@
 
 ## 既存ユーザー・既存データの移行と後方互換性
 
+個人鍵の旧形式で履歴が 100 件に達した保管庫は、次の鍵更新と同時に履歴を移行します。応答が失われた場合はオンラインで鍵更新の結果を確認し、必要な履歴を認証してから解除します。取得が中断された場合は保存済みデータと未送信の編集を保持し、接続の回復後に解除を再試行できます。[鍵世代と長期履歴](KEY_HISTORY_DESIGN.md)
+
+ローカル保管庫から同期を設定するときは、5 分間の登録チャレンジに履歴を 32 件ずつ仮保存し、登録と同時に確定します。登録 1 回あたりの仮保存は 4,096 件かつ 1.8 MB 以下です。期限切れや通信中断時は同期設定をやり直せます。件数または容量の上限超過時はローカル保管庫と暗号化バックアップを引き続き利用できます。
+
 1. スキーママイグレーション `packages/db/migrations/0007_sweet_tattoo.sql` が `device_key_grants` テーブルの追加と `users`・`devices`・`passkeys`・`sessions` への列追加を行います（`users.access_key_version` は既定値 `1`、`passkeys.name` は既定値 `''`、`passkeys.backed_up` は既定値 `0`、`devices` 鍵列・`recovery_public_key`・`sessions.credential_id` は nullable）。
 2. 旧バージョンから登録済みの承認済み端末は、初回ログイン・再認証時に自動で秘密鍵がエクスポート不可（`extractable: false`）な ECDSA / ECDH 端末鍵ペアを生成して 1 度だけ `/api/auth/{login,reauth}/verify` で登録（`enrollDeviceKey`）します。
 3. クラウド同期登録（`/api/auth/register/verify`）は常に `VAK`（`kdf: null`・`passkeyAccess`）・`recoveryPublicKey`・自己 `DeviceKeyGrant` を必須とし、端末承認（`/api/devices/:id/approve`）も常に `targetKeyFingerprint` と署名付き `DeviceKeyGrant` を必須とします（`keyFingerprint === null` 端末の無検証承認フォールバックやパスワード保護のままのクラウド同期登録は廃止済み）。

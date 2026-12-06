@@ -1,6 +1,10 @@
 import * as v from "valibot";
 import { assertNoUnappliedKeyState } from "@/application/account/key-state.client";
 import {
+  collectPersonalHistory,
+  writePersonalHistory,
+} from "@/application/account/personal-history.client";
+import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
@@ -253,7 +257,16 @@ export async function writeBackup(
   const itemBytes = [...items, ...snapshots].reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
   const text = JSON.stringify(
-    await createBackup(bundle, keys, items, assets, workspaces, pendingPages, confirmedVersions),
+    await createBackup(
+      bundle,
+      keys,
+      items,
+      assets,
+      workspaces,
+      pendingPages,
+      confirmedVersions,
+      await collectPersonalHistory(db, bundle),
+    ),
     null,
     2,
   );
@@ -322,6 +335,7 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
     [db.meta, db.items, db.queue, db.revisions, db.attachments, db.conflicts],
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
+      await writePersonalHistory(db, data.bundle, data.history ?? []);
       const workspaces = await restoreWorkspaces(db, data.workspaces);
       await restoreMissingPages(db, data, workspaces);
       for (const asset of data.attachments)

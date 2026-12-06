@@ -6,7 +6,7 @@ import { checkedObject } from "./validation";
 export const MAX_LEGACY_KEYS = 101;
 const generation = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 
-export const keyHistoryHeadSchema = checkedObject({
+const keyHistoryHeadSchema = checkedObject({
   keyVersion: v.pipe(generation, v.minValue(2)),
   digest: v.pipe(b64, v.length(43)),
 });
@@ -42,3 +42,11 @@ export const keyHistorySegmentSchema = v.pipe(
   ),
 );
 export type KeyHistorySegment = v.InferOutput<typeof keyHistorySegmentSchema>;
+
+export const KEY_HISTORY_PAGE_SIZE = 32;
+export const REGISTER_HISTORY_SEGMENT_LIMIT = 4_096;
+export const REGISTER_HISTORY_BYTE_LIMIT = 1_800_000;
+export const keyHistoryPageSchema = v.pipe(
+  v.array(keyHistorySegmentSchema),
+  v.maxLength(KEY_HISTORY_PAGE_SIZE),
+);
