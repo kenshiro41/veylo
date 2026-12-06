@@ -86,17 +86,17 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   outline: none;
-  border-inline-start: var(--focus-ring) solid transparent;
   caret-color: var(--ink);
 }
 
 .root :global(.bn-editor:focus-visible) {
-  border-inline-start-color: var(--accent);
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 
 @media (forced-colors: active) {
   .root :global(.bn-editor:focus-visible) {
-    border-inline-start-color: Highlight;
+    outline-color: Highlight;
   }
 }
 
