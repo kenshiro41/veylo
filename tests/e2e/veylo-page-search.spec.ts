@@ -12,6 +12,7 @@ test("PCでCtrl+Fページ内検索・前後移動・Escape復帰・ページ切
   page,
 }) => {
   await createVault(page);
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
 
   const title = page.getByLabel("ページタイトル");
   await title.fill("暗号化設計ノート");
@@ -56,7 +57,7 @@ test("PCでCtrl+Fページ内検索・前後移動・Escape復帰・ページ切
   await expect(searchInput).toBeVisible();
   await searchInput.fill("暗号化");
   await expect(bar).toHaveAttribute("data-search-total", "3");
-  await page.getByRole("button", { name: "新しいページを追加" }).click();
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
   await expect(bar).toBeHidden();
 
   // Lock & unlock -> search state must be discarded
@@ -80,17 +81,17 @@ test.describe("モバイルでのページ内検索", () => {
     await createVault(page);
 
     const title = page.getByLabel("ページタイトル");
-    await title.fill("モバイル検索テスト");
+    await title.fill("モバイル対象語テスト");
     const editor = page.getByRole("textbox", { name: "ページ本文" });
     await editor.click();
-    await page.keyboard.type("モバイル本文の検索対象");
+    await page.keyboard.type("モバイル本文のモバイル対象語");
 
     const trigger = page.getByRole("button", { name: "ページ内を検索" });
     await trigger.click();
 
     const searchInput = page.getByRole("searchbox", { name: "ページ内を検索" });
     await expect(searchInput).toBeVisible();
-    await searchInput.fill("検索");
+    await searchInput.fill("モバイル対象語");
 
     const bar = page.getByTestId("document-search");
     await expect(bar).toHaveAttribute("data-search-total", "2");
