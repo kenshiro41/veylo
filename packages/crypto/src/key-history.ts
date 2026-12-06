@@ -82,8 +82,9 @@ export async function openKeyHistory(
       vaultId !== scope.vaultId ||
       segment.head.keyVersion !== keyVersion ||
       segment.head.digest !== digest
-    )
+    ) {
       throw new Error("鍵履歴が一致しません");
+    }
     const aad = historyAAD({ kind, vaultId, keyVersion, keyVersions, previous });
     if ((await digestSegment(aad, envelope)) !== digest) throw new Error("鍵履歴が一致しません");
     const plaintext = await open(key, envelope, aad);

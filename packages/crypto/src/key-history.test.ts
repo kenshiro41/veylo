@@ -81,12 +81,13 @@ it("rejects a replaced or missing predecessor and can retry against the original
     { ...original, vaultId: crypto.randomUUID() },
     { ...original, kind: "personal" },
   ];
-  for (const predecessor of variants)
+  for (const predecessor of variants) {
     await expect(
       openKeyHistory(next, scope, updated.head, async (head) =>
         head.keyVersion === 3 ? updated : predecessor,
       ),
     ).rejects.toThrow();
+  }
 
   const recovered = await openKeyHistory(next, scope, updated.head, async (head) =>
     head.keyVersion === 3 ? updated : original,
