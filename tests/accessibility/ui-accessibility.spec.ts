@@ -305,20 +305,18 @@ for (const colorScheme of ["light", "dark"] as const) {
       const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
       const parent = page.getByRole("button", { name: /^親ページ / });
       await parent.focus();
-      const unfocusedColor = await editor.evaluate(
-        (element) => getComputedStyle(element).borderInlineStartColor,
-      );
+      await expect(editor).toHaveCSS("outline-style", "none");
       await page.keyboard.press("Tab");
       await expect(editor).toBeFocused();
-      await expect(editor).not.toHaveCSS("border-inline-start-color", unfocusedColor);
+      await expect(editor).toHaveCSS("outline-style", "solid");
+      await expect(editor).toHaveCSS("border-inline-start-width", "0px");
       await expect
         .poll(() =>
           editor.evaluate((element) => {
             const style = getComputedStyle(element);
             const selection = document.getSelection();
             return (
-              parseFloat(style.borderInlineStartWidth) > 0 &&
-              style.borderInlineStartStyle === "solid" &&
+              parseFloat(style.outlineWidth) > 0 &&
               style.caretColor === style.color &&
               selection?.isCollapsed === true &&
               element.contains(selection.anchorNode)
