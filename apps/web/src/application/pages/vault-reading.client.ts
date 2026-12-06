@@ -15,6 +15,7 @@ import {
   runFullRefresh,
   runIncrementalRefresh,
 } from "@/application/pages/page-refresh.client";
+import { awaitPendingCounts } from "@/application/pages/page-pending-counts.client";
 import { openNavigation } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -380,19 +381,6 @@ export class VaultReading {
     return epoch !== this.runtime.generation || accountEpoch !== this.runtime.accountGeneration;
   };
 
-  private awaitPendingCounts = async () => {
-    let currentWrites: Promise<void>;
-    let pending: number;
-    let conflicts: number; // Include edits queued while stored snapshots were being decrypted.
-    do {
-      currentWrites = this.runtime.writes;
-      await currentWrites.catch(() => {});
-      pending = await this.actions().pendingCount();
-      conflicts = await this.actions().conflictCount();
-    } while (currentWrites !== this.runtime.writes);
-    return { pending, conflicts };
-  };
-
   refresh = async (options?: { ids?: Iterable<string> }) => {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
@@ -411,7 +399,7 @@ export class VaultReading {
       assertKnownVaultId: this.assertKnownVaultId,
       refreshPage: this.refreshPage,
       ensurePageDocument: this.ensurePageDocument,
-      awaitPendingCounts: this.awaitPendingCounts,
+      awaitPendingCounts: () => awaitPendingCounts(this.runtime, this.actions()),
     };
     const ids = options?.ids ? [...new Set(options.ids)] : undefined;
     if (ids && vault && isLoadedVaultScope(this.runtime, vault.id, epoch, accountEpoch)) {

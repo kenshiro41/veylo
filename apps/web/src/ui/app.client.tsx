@@ -9,15 +9,14 @@ import {
 } from "react";
 import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
+import { AppLinkDialog } from "@/ui/app-link-dialog.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { Brand } from "@/ui/brand";
 import {
   DeviceApprovalBanner,
-  DeviceApprovalDialog,
   PendingApprovalModal,
 } from "@/ui/devices/device-approval.client";
-import { OobApprovalLinkDialog } from "@/ui/devices/oob-approval-review.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
@@ -29,7 +28,6 @@ import { type OpenPanel, type Panel, type PanelFocus, type PanelReturn } from "@
 import Panels from "@/ui/panels.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
-import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { type Session } from "@veylo/shared";
 import gateStyles from "@/ui/account/gate.module.css";
@@ -379,31 +377,5 @@ export default function App() {
         <AppShell />
       </QueryClientProvider>
     </AppErrorBoundary>
-  );
-}
-
-function AppLinkDialog({
-  link,
-  close,
-  devices,
-}: {
-  link: AppLink;
-  close: () => void;
-  devices: () => void;
-}) {
-  if (link.kind === "workspace-invitation") {
-    return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
-  }
-  if (link.kind === "oob-approval") {
-    return <OobApprovalLinkDialog key={link.requestId} requestId={link.requestId} close={close} />;
-  }
-  return (
-    <DeviceApprovalDialog
-      key={link.request ?? link.deviceId}
-      id={link.deviceId}
-      request={link.request}
-      close={close}
-      devices={devices}
-    />
   );
 }
