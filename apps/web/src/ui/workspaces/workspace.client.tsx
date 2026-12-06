@@ -24,11 +24,7 @@ import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
-import {
-  SidebarResize,
-  SidebarWidthControl,
-  useSidebarWidth,
-} from "@/ui/workspaces/sidebar-resize.client";
+import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
 import { SyncStatus } from "@/ui/workspaces/sync-status.client";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/workspaces/workspace.module.css";
@@ -148,7 +144,6 @@ export default function Workspace({ dark, toggleDark, panel, navigationFocus }: 
               dark={dark}
               toggleDark={toggleDark}
               settingsRef={compact ? undefined : navigationFocus}
-              resizeControl={<SidebarWidthControl {...sidebar} compact={compact} />}
             >
               {compact && (
                 <DialogDismiss

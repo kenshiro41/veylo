@@ -170,7 +170,7 @@ it("renders untrusted page fields and rich text without executing HTML or unsafe
   };
   await save(item);
   mount();
-  await page.getByRole("navigation", { name: "ページ一覧" }).getByRole("button").click();
+  await page.getByRole("navigation", { name: "ページ一覧" }).getByTestId("page-link").click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue(attack);
   await expect.poll(() => container.querySelector(".bn-editor")?.textContent).toContain(attack);
   expect(container.querySelector("[onerror], [onload], script")).toBeNull();

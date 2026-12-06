@@ -229,6 +229,7 @@ test("independent passkey revocation, 2FA recovery on device loss, revoked recon
   ).toBeVisible();
   await copyCredentials(auth1, device2.auth);
 
+  await device2.page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await device2.page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await device2.page.getByLabel("新しいワークスペース名").fill("チーム共有");
   await device2.page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
@@ -453,15 +454,33 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
 async function verifyMobileNotificationNavigation(page: Page, link: string) {
   const viewport = requireValue(page.viewportSize());
   await page.setViewportSize({ width: 390, height: 844 });
+  const banner = page.locator("output", { hasText: "新しい端末の承認リクエスト" });
+  const review = page.getByRole("button", { name: "確認する", exact: true });
+  await expect(banner).toBeVisible();
+
   const menu = page.getByRole("button", { name: "メニュー", exact: true });
   await menu.click();
   const sidebar = page.getByRole("dialog", { name: "サイドバー" });
   await expect(sidebar).toBeVisible();
+  await expect(banner).toBeHidden();
+  await expect(review).toHaveCount(0);
+
+  // Normal sidebar dismissal restores the banner, and reopening hides it again.
+  await page.keyboard.press("Escape");
+  await expect(sidebar).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await expect(banner).toBeVisible();
+  await expect(review).toBeVisible();
+
+  await menu.click();
+  await expect(sidebar).toBeVisible();
+  await expect(banner).toBeHidden();
+  await expect(review).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect
     .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
     .toBe(true);
-  await expect(page.getByRole("button", { name: "確認する", exact: true })).toHaveCount(0);
+
   await receiveApprovalLink(page, link);
   const approval = page.getByRole("dialog", { name: "新しい端末の承認" });
   await expect(approval).toBeVisible();
@@ -471,13 +490,22 @@ async function verifyMobileNotificationNavigation(page: Page, link: string) {
   await approval.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(approval).toHaveCount(0);
   await expect(sidebar).toBeVisible();
+  await expect(banner).toBeHidden();
+  await expect(review).toHaveCount(0);
   await expect
     .poll(() => sidebar.evaluate((element) => element.contains(document.activeElement)))
     .toBe(true);
+
   await page.keyboard.press("Escape");
   await expect(sidebar).toHaveCount(0);
   await expect(menu).toBeFocused();
-  await expect(page.getByRole("button", { name: "確認する", exact: true })).toBeVisible();
+  await expect(banner).toBeVisible();
+  await expect(review).toBeVisible();
+  await review.click();
+  await expect(approval).toBeVisible();
+  await approval.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(review).toBeFocused();
   await page.setViewportSize(viewport);
 }
 
@@ -718,6 +746,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
     device2Sibling.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
 
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await page.getByLabel("新しいワークスペース名").fill("鍵を更新するチーム");
   await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();

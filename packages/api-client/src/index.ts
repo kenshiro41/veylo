@@ -59,6 +59,7 @@ import type {
 import {
   ApiError,
   get,
+  isApiErrorCode,
   isTurnstileFailure,
   request,
   type RequestOptions,
@@ -69,6 +70,7 @@ import {
 
 export {
   ApiError,
+  isApiErrorCode,
   isTurnstileFailure,
   type RequestOptions,
   setTurnstileHandler,

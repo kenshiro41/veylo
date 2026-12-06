@@ -66,3 +66,45 @@ export const LongOptions: Story = {
 };
 export const Empty: Story = { args: { options: [], value: "" } };
 export const Disabled: Story = { args: { disabled: true } };
+export const GhostWithFooter: Story = {
+  args: {
+    triggerVariant: "ghost",
+    triggerText: "タグ",
+    triggerLeading: (
+      <span
+        aria-hidden="true"
+        style={{
+          width: 20,
+          height: 20,
+          display: "grid",
+          placeItems: "center",
+          borderRadius: 4,
+          background: "var(--wash)",
+          color: "var(--accent)",
+          fontSize: "0.75rem",
+          fontWeight: 600,
+          flexShrink: 0,
+        }}
+      >
+        #
+      </span>
+    ),
+    triggerTrailing: (
+      <small aria-hidden="true" style={{ color: "var(--faint)", fontSize: "0.75rem" }}>
+        2
+      </small>
+    ),
+    footer: (
+      <div
+        style={{
+          borderTop: "1px solid var(--line)",
+          padding: "6px 8px",
+          color: "var(--faint)",
+          fontSize: "0.75rem",
+        }}
+      >
+        個人 · 自分専用
+      </div>
+    ),
+  },
+};

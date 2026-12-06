@@ -17,6 +17,7 @@
 
 .selectTrigger svg {
   color: var(--muted);
+  flex-shrink: 0;
 }
 
 .selectTrigger:hover:not(:disabled) {
@@ -26,6 +27,33 @@
 .selectTrigger:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.selectTriggerGhost {
+  justify-content: flex-start;
+  min-width: 0;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.selectTriggerGhost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.selectTriggerGhost .selectText {
+  flex: 1;
+}
+
+.selectTriggerGhost svg {
+  transform: rotate(90deg);
+}
+
+.selectTriggerGhost[aria-expanded="true"] {
+  background: var(--hover);
 }
 
 .selectText {
