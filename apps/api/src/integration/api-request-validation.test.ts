@@ -214,11 +214,12 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
     [`/devices/${deviceId}/approve`, {}],
     ["/auth/reauth/options", {}],
     ["/keys", { bundle, baseVersion: 1 }],
-  ] as const)
+  ] as const) {
     expect(await result(await call(path, body))).toEqual({
       status: 403,
       body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
+  }
   expect(accounts.changeDevice).not.toHaveBeenCalled();
   expect(accounts.updateKeys).not.toHaveBeenCalled();
   expect((await call("/sessions/revoke", {})).status).toBe(403);
