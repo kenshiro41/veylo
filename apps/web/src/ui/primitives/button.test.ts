@@ -39,10 +39,12 @@ for (const theme of themes) {
               "div",
               { className: theme.dark ? "app dark" : "app" },
               createElement(Button, { label: "検証用ボタン", variant, disabled }),
+              createElement("p", null, "ポインター退避領域"),
             ),
           ),
         );
       const button = page.getByRole("button", { name: "検証用ボタン", exact: true });
+      const pointerTarget = page.getByText("ポインター退避領域", { exact: true });
       const colors = {
         backgroundColor: theme[variant],
         color: variant === "primary" ? "rgb(255, 255, 255)" : theme.text,
@@ -53,12 +55,19 @@ for (const theme of themes) {
       };
       try {
         render(false);
+        await pointerTarget.hover();
         await expect.element(button).toHaveStyle(colors);
         await userEvent.keyboard("{Tab}");
         await expect.element(button).toHaveFocus();
-        await expect.element(button).toHaveStyle(colors);
+        await expect.element(button).toHaveStyle({
+          ...colors,
+          outlineStyle: "solid",
+          outlineColor: theme.dark ? "rgb(147, 197, 253)" : "rgb(37, 99, 235)",
+        });
         await button.hover();
         await expect.element(button).toHaveStyle(hoverColors);
+        await pointerTarget.hover();
+        await expect.element(button).toHaveStyle(colors);
         render(true);
         await expect.element(button).toBeDisabled();
         await expect.element(button).toHaveStyle({ ...colors, opacity: "0.55" });
