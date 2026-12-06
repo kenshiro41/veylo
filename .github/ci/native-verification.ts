@@ -7,9 +7,12 @@ function record(value: unknown): Record<string, unknown> {
 
 export const selectionFlags = [...selection.base, ...selection.suites];
 
+function validAttempt(value: string): boolean {
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
 export function attemptErrors(prepare: string, current: string, release: boolean): string[] {
-  const valid = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
-  if (!valid(prepare) || !valid(current) || Number(prepare) > Number(current)) {
+  if (!validAttempt(prepare) || !validAttempt(current) || Number(prepare) > Number(current)) {
     return ["Invalid verification attempt"];
   }
   if (release && prepare !== current) return ["Release verification requires a full rerun"];

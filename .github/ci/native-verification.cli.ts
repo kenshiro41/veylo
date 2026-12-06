@@ -1,4 +1,8 @@
-import { attemptErrors, releaseSelectionErrors, verificationErrors } from "./native-verification.ts";
+import {
+  attemptErrors,
+  releaseSelectionErrors,
+  verificationErrors,
+} from "./native-verification.ts";
 
 const input: unknown = JSON.parse(process.env.NEEDS ?? "{}");
 const errors = process.argv.includes("--release")
