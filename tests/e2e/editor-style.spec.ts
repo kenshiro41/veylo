@@ -72,10 +72,7 @@ test.describe("スマートフォンのブロック追加", () => {
     const picker = panel.getByText("画像をアップロード", { exact: true });
     await expect(picker).toHaveCSS("background-color", "rgb(37, 99, 235)");
     await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
-    const [chooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      picker.tap(),
-    ]);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), picker.tap()]);
     await chooser.setFiles({
       name: "toolbar.png",
       mimeType: "image/png",
