@@ -1,6 +1,7 @@
 const fail = () => {
   throw new Error("Attachment storage failed");
 };
+import * as v from "valibot";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import {
   BACKUP_LIMIT_MIB,
@@ -9,6 +10,7 @@ import {
   restoreMissing,
   writeBackup,
 } from "@/application/backup/backup.client";
+import { readKeyHistory } from "@/application/key-history.client";
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
@@ -22,9 +24,11 @@ import {
   encode,
   itemKey,
   newWorkspace,
+  rotateWorkspace,
   unlockWorkspaces,
+  wrapWorkspaceKey,
 } from "@veylo/crypto";
-import { type Backup } from "@veylo/shared";
+import { type Backup, workspaceSchema } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
 import { deleteOwnedTestStore } from "../../../../../tests/fixtures/storage";
@@ -79,6 +83,68 @@ it("authenticates backup content and adds only missing records on repeated resto
   expect(await db.queue.count()).toBe(1);
   expect(await db.revisions.count()).toBe(1);
   expect(await db.attachments.count()).toBe(1);
+});
+it("restores a newer shared history only where its committed descriptor can be stored", async () => {
+  const id = crypto.randomUUID();
+  const raw = crypto.getRandomValues(new Uint8Array(32 * 101));
+  const legacy = {
+    id,
+    ownerId: initial.bundle.id,
+    keyVersion: 101,
+    metadata: null,
+    access: await wrapWorkspaceKey(initial.bundle, initial.keys, id, raw),
+  };
+  raw.fill(0);
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [legacy]);
+  const migrated = await rotateWorkspace(initial.bundle, keys, legacy);
+  const root = requireValue(migrated.history);
+  await unlockWorkspaces(keys, initial.bundle, [migrated]);
+  const updated = await rotateWorkspace(initial.bundle, keys, migrated);
+  const fork = await rotateWorkspace(initial.bundle, keys, migrated);
+  await unlockWorkspaces(keys, initial.bundle, [updated], async () => root);
+  const latestKey = itemKey(keys, { vaultId: id, keyVersion: 103 });
+  const page = { ...createItem(), title: "Restored after shared key migration" };
+  const item = await encryptItem(latestKey, id, 103, page.id, page);
+  const asset = await encryptAttachment(latestKey, id, 103, new Uint8Array([6, 2]));
+  const backup = await createBackup(
+    initial.bundle,
+    keys,
+    [item],
+    [asset],
+    [updated],
+    undefined,
+    undefined,
+    [root],
+  );
+  const verified = await readBackup(JSON.stringify(backup), initial.recoveryKey);
+  await db.meta.put({ key: "bundle", value: initial.bundle });
+  for (const existing of [legacy, fork]) {
+    await db.meta.put({ key: "workspaces", value: [existing] });
+    await expect(restoreMissing(db, verified.backup)).rejects.toThrow("空のブラウザプロファイル");
+    expect((await db.meta.get("workspaces"))?.value).toEqual([existing]);
+    expect(await db.items.count()).toBe(0);
+    expect(await db.attachments.count()).toBe(0);
+    expect(await db.queue.count()).toBe(0);
+    expect(await readKeyHistory(db)(id, root.head)).toBeUndefined();
+  }
+  const empty = new LocalStore(`backup-history-${crypto.randomUUID()}`);
+  try {
+    await restoreMissing(empty, verified.backup);
+    const reopened = new Map(initial.keys);
+    const workspaces = v.parse(
+      v.array(workspaceSchema),
+      (await empty.meta.get("workspaces"))?.value,
+    );
+    await unlockWorkspaces(reopened, initial.bundle, workspaces, readKeyHistory(empty));
+    const restored = requireValue(await empty.items.get(page.id)).item;
+    expect(await decryptItem(itemKey(reopened, restored), restored)).toEqual(page);
+    expect(
+      await decryptAttachment(reopened, requireValue(await empty.attachments.get(asset.id)).asset),
+    ).toEqual(new Uint8Array([6, 2]));
+  } finally {
+    await deleteOwnedTestStore(empty);
+  }
 });
 it("estimates a small backup and restores the page, its uncached attachment, and a cached attachment", async () => {
   const cached = data.attachments[0];
