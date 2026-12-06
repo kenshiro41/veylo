@@ -12,6 +12,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("requests shared history as a member or with an unconsumed invitation", async () => {
+  const vaultId = crypto.randomUUID();
+  const segment: KeyHistorySegment = {
+    v: 1,
+    kind: "workspace",
+    vaultId,
+    head: { keyVersion: 2, digest: "A".repeat(43) },
+    previous: null,
+    keyVersions: [1],
+    envelope: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([{ ...segment, keyVersions: [2] }]));
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const invitation = {
+    id: crypto.randomUUID(),
+    token: "A".repeat(43),
+    keyVersion: 3,
+    atOrBelow: 2,
+  };
+  expect(await api.v1.workspaces.history(vaultId, 2, signal)).toEqual([segment]);
+  expect(await api.v1.workspaces.invitations.history(invitation)).toEqual([segment]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    `/api/workspaces/${vaultId}/history/2`,
+    expect.objectContaining({ signal }),
+  );
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    "/api/workspaces/invitations/history",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify(invitation),
+    }),
+  );
+  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow();
+});
+
 it("stages bounded key history and reads back a validated page", async () => {
   const vaultId = legacy.bundle.vaults[0].id;
   const segment: KeyHistorySegment = {

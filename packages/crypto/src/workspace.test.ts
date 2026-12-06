@@ -16,6 +16,7 @@ import {
   openWorkspaceInvitation,
   decryptWorkspaceName,
   encryptWorkspaceName,
+  previousWorkspaceNameKeys,
   encryptItem,
   decryptItem,
   itemKey,
@@ -25,6 +26,8 @@ import {
   encryptAttachment,
   decryptAttachment,
 } from "./index";
+import { sealKeyHistorySegment } from "./key-history";
+import { aes, random } from "./primitives";
 let owner: Awaited<ReturnType<typeof setupVault>>;
 let member: Awaited<ReturnType<typeof setupVault>>;
 beforeAll(async () => {
@@ -242,6 +245,54 @@ it("joins a segmented workspace only after authenticating every generation", asy
   expect(await decryptAttachment(restored.keys, oldAttachment)).toEqual(new Uint8Array([3, 1]));
   await expect(verifyBackup({ ...backup, history: [] }, member.recoveryKey)).rejects.toThrow();
 });
+it("rejects mis-scoped segmented wraps and keeps the last representable generation readable", async () => {
+  const workspace = await newWorkspace(owner.bundle, owner.keys, "Last generation");
+  const keyVersion = Number.MAX_SAFE_INTEGER;
+  const raw = random();
+  const retired = random();
+  try {
+    const history = await sealKeyHistorySegment(
+      await aes(raw),
+      {
+        kind: "workspace",
+        vaultId: workspace.id,
+        keyVersion,
+        previous: { keyVersion: keyVersion - 1, digest: "A".repeat(43) },
+      },
+      new Map([[keyVersion - 1, retired]]),
+    );
+    const { id } = workspace;
+    const access = await wrapWorkspaceKey(owner.bundle, owner.keys, id, raw, history);
+    const current = { ...workspace, keyVersion, history, access };
+    const opened = await workspaceKeyBytes(owner.keys, owner.bundle, current);
+    expect(opened).toEqual(raw);
+    opened.fill(0);
+    await expect(rotateWorkspace(owner.bundle, owner.keys, current)).rejects.toThrow(
+      "ワークスペースの鍵世代が不正です",
+    );
+    for (const invalid of [
+      { ...current, history: undefined },
+      { ...current, keyVersion: 101 },
+    ]) {
+      await expect(workspaceKeyBytes(owner.keys, owner.bundle, invalid)).rejects.toThrow(
+        "ワークスペースの鍵が不正です",
+      );
+    }
+    await expect(
+      wrapWorkspaceKey(owner.bundle, owner.keys, crypto.randomUUID(), raw, history),
+    ).rejects.toThrow("ワークスペースの鍵履歴が不正です");
+    const packedKeys = new Uint8Array(64);
+    await expect(
+      wrapWorkspaceKey(owner.bundle, owner.keys, id, packedKeys, history),
+    ).rejects.toThrow("ワークスペースの鍵が不正です");
+    await expect(
+      encryptWorkspaceInvitation(packedKeys, id, crypto.randomUUID(), encode(raw), history),
+    ).rejects.toThrow("招待コードが不正です");
+  } finally {
+    raw.fill(0);
+    retired.fill(0);
+  }
+});
 it.each([0, 31, 33, 32 * 102])(
   "rejects an authenticated workspace key with %i bytes",
   async (size) => {
@@ -315,7 +366,7 @@ it("authenticates legacy personal names with retained keys and still rejects tam
   vakBytes.fill(0);
   const keys = await unlock(rotated, owner.recoveryKey);
   const current = requireValue(keys.get(vault.id));
-  const previous = [requireValue(keys.get(`${vault.id}:1`))];
+  const previous = previousWorkspaceNameKeys(keys, rotated, personal);
   await expect(decryptWorkspaceName(current, personal)).rejects.toThrow();
   expect(await decryptWorkspaceName(current, personal, previous)).toBe("Personal name");
   await expect(

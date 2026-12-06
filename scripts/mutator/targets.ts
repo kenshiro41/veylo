@@ -128,6 +128,13 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "false"
   },
   {
+    "file": "packages/crypto/src/key-history.ts",
+    "snippet": "if (!(await keyHistoryDigestMatches(segment)))",
+    "mutator": "ConditionalExpression",
+    "original": "!(await keyHistoryDigestMatches(segment))",
+    "replacement": "false"
+  },
+  {
     "file": "packages/crypto/src/items.ts",
     "snippet": "e.updatedAt,",
     "mutator": "SecurityAndRegex",

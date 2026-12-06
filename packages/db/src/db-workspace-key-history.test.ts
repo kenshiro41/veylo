@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import { requireValue } from "@veylo/shared";
 import { MAX_LEGACY_KEYS, type KeyHistorySegment } from "@veylo/shared/key-history";
 import { d1 } from "../../../tests/fixtures/d1";
-import { register, registerFixtureHooks } from "./db.fixture";
+import { accounts, register, registerFixtureHooks } from "./db.fixture";
 import { database, eq, schema, D1AccountRepository } from "./index";
 
 registerFixtureHooks();
@@ -96,7 +96,17 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
     metadata: nextMetadata,
     access: { ...workspace.access, wrappedKey: nextMetadata },
   };
+  for (const invalidBase of [0, Number.MAX_SAFE_INTEGER]) {
+    expect(await ownerDb.stopSharing(ownerId, rotation, invalidBase)).toBe(false);
+  }
   expect(await ownerDb.stopSharing(ownerId, rotation, base)).toBe(false);
+  expect(
+    await ownerDb.stopSharing(
+      ownerId,
+      { ...rotation, history: { ...history, keyVersions: history.keyVersions.slice(1) } },
+      base,
+    ),
+  ).toBe(false);
   expect(
     await ownerDb.stopSharing(
       ownerId,
@@ -192,6 +202,7 @@ it("pages approved member and live invitation history within the current generat
 
   expect(await ownerDb.workspaceKeyHistory(ownerId, id, current)).toEqual(descending.slice(0, 32));
   expect(await ownerDb.workspaceKeyHistory(ownerId, id, 9)).toEqual(descending.slice(32));
+  expect(await accounts.workspaceKeyHistory(ownerId, id, current)).toEqual([]);
   expect(await ownerDb.workspaceKeyHistory(memberId, id, current)).toEqual([]);
   expect(await memberDb.workspaceKeyHistory(memberId, id, current)).toEqual([]);
   expect((await ownerDb.addInvitation(invite, current, ownerId)).meta.changes).toBe(0);
@@ -201,6 +212,8 @@ it("pages approved member and live invitation history within the current generat
   expect((await ownerDb.addInvitation(invite, current, ownerId, head.digest)).meta.changes).toBe(1);
 
   const token = { id: invite.id, hash: invite.tokenHash, keyVersion: current, atOrBelow: current };
+  expect(await accounts.invitationKeyHistory(memberId, token)).toEqual([]);
+  expect(await memberDb.invitation(invite.id, invite.tokenHash)).toBeUndefined();
   expect(await memberDb.invitation(invite.id, invite.tokenHash, memberId)).toMatchObject({
     id,
     keyVersion: current,
