@@ -105,6 +105,13 @@ it("publishes a complete paged archive with the account and rolls back a failed 
   await accounts.stageRegistrationHistory(userId, retryId, segments.slice(32, 33));
   await accounts.consumeChallenge(retryId, "register");
   const retry = { ...input, registrationChallengeId: retryId };
+  const wrongRoot = {
+    ...bundle,
+    vaults: [
+      { ...bundle.vaults[0], legacyRecovery: [{ keyVersion: 2, recovery: vault.recovery }] },
+    ],
+  };
+  expect(await accounts.register({ ...retry, bundle: wrongRoot })).toBe(false);
   await expect(accounts.register(retry)).rejects.toThrow();
   expect(await accounts.account(userId)).toBeUndefined();
   expect(await db.select().from(schema.keyHistorySegments)).toHaveLength(0);
