@@ -341,6 +341,10 @@ async function runPageTreeBench(scale: number): Promise<TreeBenchRun> {
       true,
     );
 
+    if (!container.querySelector('[data-testid="sidebar-search"] input')) {
+      const searchToggle = container.querySelector<HTMLButtonElement>('[aria-label="検索"]');
+      if (searchToggle) flushSync(() => searchToggle.click());
+    }
     const searchInput = container.querySelector<HTMLInputElement>(
       '[data-testid="sidebar-search"] input',
     );

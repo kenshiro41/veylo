@@ -12,6 +12,8 @@ export default defineConfig({
     baseURL: "http://localhost:4317",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    locale: "ja-JP",
+    timezoneId: "Asia/Tokyo",
   },
   projects: [
     { name: "e2e", testDir: "./tests/e2e" },

@@ -2,6 +2,12 @@ import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
 import { grantUpdateConditions, keyUpdateSet, ownedVaultsCondition } from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
+import {
+  type AuthFailureReserveInput,
+  clearAuthFailures,
+  hasBlockedAuthFailure,
+  reserveAuthFailureAttempt,
+} from "./auth-rate-limits";
 import { sessionIdsCondition } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
 import {
@@ -13,6 +19,7 @@ import {
   deviceKeyGrants,
   deviceApprovalRequests,
   workspaceInvitations,
+  authFailureLimits,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
 function canChangeDevice(status: string, action: "approve" | "revoke") {
@@ -171,6 +178,7 @@ export class D1AccountRepository extends D1PasskeyRepository {
       this.db.delete(deviceApprovalRequests).where(lte(deviceApprovalRequests.expiresAt, now)),
       this.db.delete(sessions).where(lte(sessions.expiresAt, now)),
       this.db.delete(workspaceInvitations).where(lte(workspaceInvitations.expiresAt, now)),
+      this.db.delete(authFailureLimits).where(lte(authFailureLimits.windowEndsAt, now)),
     ]);
   }
   async startSession(input: typeof sessions.$inferInsert) {
@@ -373,5 +381,14 @@ export class D1AccountRepository extends D1PasskeyRepository {
       })
       .from(sessions)
       .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, Date.now())));
+  }
+  hasBlockedAuthFailure(keyHashes: string[], now?: number) {
+    return hasBlockedAuthFailure(this.db, keyHashes, now);
+  }
+  reserveAuthFailure(input: AuthFailureReserveInput) {
+    return reserveAuthFailureAttempt(this.db, input);
+  }
+  clearAuthFailures(keyHashes: string[]) {
+    return clearAuthFailures(this.db, keyHashes);
   }
 }
