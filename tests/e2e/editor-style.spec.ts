@@ -118,9 +118,15 @@ for (const theme of ["light", "dark"] as const) {
     await expect(picker).toHaveCSS("background-color", primary);
     await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
 
-    await panel.getByRole("tab", { selected: true }).focus();
-    await page.keyboard.press("Tab");
-    await input.focus();
+    const selectedTab = panel.getByRole("tab", { selected: true });
+    await selectedTab.focus();
+    await expect(selectedTab).toBeFocused();
+    // The tab panel itself may be a tab stop before the file input.
+    for (let step = 0; step < 3; step++) {
+      await page.keyboard.press("Tab");
+      if (await input.evaluate((element) => document.activeElement === element)) break;
+      await expect(panel.locator(":focus")).toHaveCount(1);
+    }
     await expect(input).toBeFocused();
     await expect(picker).toHaveCSS("outline-style", "solid");
     await expect(picker).toHaveCSS("outline-color", focus);
@@ -131,11 +137,14 @@ for (const theme of ["light", "dark"] as const) {
     await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
     await page.mouse.down();
     try {
-      await expect.poll(() => picker.evaluate((element) => element.matches(":active"))).toBe(true);
+      // Keep the button pressed while moving outside the label to isolate :active from :hover.
+      await page.mouse.move(0, 0);
+      expect(
+        await picker.evaluate((element) => element.contains(document.elementFromPoint(0, 0))),
+      ).toBe(false);
       await expect(picker).toHaveCSS("background-color", hover);
       await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
     } finally {
-      await page.mouse.move(0, 0);
       await page.mouse.up();
     }
     await expect(picker).toHaveCSS("background-color", primary);
