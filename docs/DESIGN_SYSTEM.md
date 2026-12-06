@@ -2,7 +2,7 @@
 
 ## トークン
 
-`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディタの独立したテーマ境界は BlockNote の `data-color-scheme` を利用する。共通 UI とエディタは同じトークンを参照し、BlockNote の既定テーマより優先されるセレクタで色を対応付ける。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
+`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディタの独立したテーマ境界は BlockNote の `data-color-scheme` を利用する。共通 UI とエディタは同じトークンを参照し、BlockNote の既定テーマより優先されるセレクタで色を対応付ける。Primary ボタンはアプリアイコンの背景色と同じ `--primary` を両テーマで使用し、`--on-primary` と `--primary-hover` で文字色と操作状態を表現する。選択文字・フォーカス等の `--accent` はライトでは `--primary`、ダークでは可読性の高い同系色を使用する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
 
 ### サイズ体系・整列・状態表現
 
