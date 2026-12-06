@@ -89,17 +89,6 @@
   caret-color: var(--ink);
 }
 
-.root :global(.bn-editor:focus-visible) {
-  outline: var(--focus-ring) solid var(--accent);
-  outline-offset: var(--focus-offset);
-}
-
-@media (forced-colors: active) {
-  .root :global(.bn-editor:focus-visible) {
-    outline-color: Highlight;
-  }
-}
-
 .root :global(.bn-editor :is(p, h1, h2, h3, h4, h5, h6, li)) {
   min-width: 2px;
   margin: 0;
