@@ -70,6 +70,13 @@
   flex: 1 1 14rem;
 }
 
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
 @media (max-width: 960px) {
   .workspace {
     display: block;

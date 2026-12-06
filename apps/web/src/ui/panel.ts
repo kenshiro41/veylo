@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import type { VaultState } from "@/application/vault-state.client";
 import type { Item } from "@veylo/core";
+import type { Session } from "@veylo/shared";
 
 export type Panel =
   | "settings"
@@ -12,12 +13,94 @@ export type Panel =
   | "restore"
   | "delete"
   | "import"
+  | "quick-open"
   | null;
 
 export type PanelFocus = RefObject<HTMLElement | null>;
-export type PanelReturn = { origin: HTMLButtonElement };
+export type PanelReturn = { origin: HTMLElement };
 export type SidebarPanel = (panel: Panel, origin: HTMLButtonElement) => void;
 export type OpenPanel = (panel: Panel, returnTo?: PanelReturn) => void;
+
+export function sessionInvalidated(previous: Session | null, next: Session | null): boolean {
+  if (!previous) return false;
+  return (
+    !next ||
+    next.userId !== previous.userId ||
+    next.deviceId !== previous.deviceId ||
+    (previous.approved && !next.approved)
+  );
+}
+
+type ScopeSnapshot = Pick<
+  VaultState,
+  "phase" | "selected" | "workspaceId" | "accountId" | "session"
+>;
+
+function quickOpenScopeChanged(previous: ScopeSnapshot, state: ScopeSnapshot): boolean {
+  return (
+    state.workspaceId !== previous.workspaceId ||
+    state.accountId !== previous.accountId ||
+    sessionInvalidated(previous.session, state.session)
+  );
+}
+
+export function shouldResetPanel(state: ScopeSnapshot, previous: ScopeSnapshot): boolean {
+  return (
+    (previous.phase === "open" && state.phase !== "open") ||
+    state.selected !== previous.selected ||
+    quickOpenScopeChanged(previous, state)
+  );
+}
+
+export function resetPanelOnChange(
+  current: Panel,
+  state: ScopeSnapshot,
+  previous: ScopeSnapshot,
+): Panel {
+  if (previous.phase === "open" && state.phase !== "open") {
+    return current === "restore" ? current : null;
+  }
+  if (current === "quick-open" && quickOpenScopeChanged(previous, state)) {
+    return null;
+  }
+  if (state.selected !== previous.selected && (current === "delete" || current === "history")) {
+    return null;
+  }
+  return current;
+}
+
+function isDisabledControl(element: HTMLElement): boolean {
+  return (
+    (element instanceof HTMLButtonElement ||
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLSelectElement ||
+      element instanceof HTMLTextAreaElement ||
+      element instanceof HTMLFieldSetElement) &&
+    element.disabled
+  );
+}
+
+function isFocusableOrigin(origin: HTMLElement): boolean {
+  return (
+    origin.isConnected &&
+    !isDisabledControl(origin) &&
+    origin.getClientRects().length > 0 &&
+    getComputedStyle(origin).visibility === "visible"
+  );
+}
+
+export function resolvePanelFocus(
+  returnTo: PanelReturn | undefined,
+  navigationFocus: RefObject<HTMLButtonElement | null>,
+): PanelFocus | undefined {
+  if (!returnTo) return undefined;
+  const { origin } = returnTo;
+  return {
+    get current() {
+      return isFocusableOrigin(origin) ? origin : navigationFocus.current;
+    },
+  };
+}
 
 export function revisionScope(state: Pick<VaultState, "accountId" | "workspaceId" | "selected">) {
   return JSON.stringify([state.accountId, state.workspaceId, state.selected]);
