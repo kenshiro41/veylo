@@ -18,8 +18,9 @@ export interface NotionImport {
 }
 function archivePath(path: string) {
   // eslint-disable-next-line no-control-regex -- Control characters are invalid in imported ZIP paths.
-  if (/^[\\/]|^[a-z]:|[\\\u0000-\u001f]/i.test(path))
+  if (/^[\\/]|^[a-z]:|[\\\u0000-\u001f]/i.test(path)) {
     throw new Error("ZIP内のファイルパスが不正です");
+  }
   const parts = path
     .normalize("NFC")
     .split("/")
@@ -51,8 +52,9 @@ async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
   const trackExtracted = (isZip: boolean, size: number, limit: number, added: number) => {
     const key = isZip ? "nested" : "files";
     extracted[key] += added;
-    if (size > limit || extracted[key] > MAX_TOTAL)
+    if (size > limit || extracted[key] > MAX_TOTAL) {
       throw new Error("展開後のサイズが上限を超えています（合計64MB・各ファイル5MB）");
+    }
   };
   async function extract(bytes: Uint8Array, directory = "", depth = 0) {
     if (depth > 3) throw new Error("ZIPの入れ子は3階層までです");
@@ -65,15 +67,17 @@ async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
       const name = archivePath(entry.name);
       if (ignoredEntry(name, entry.name)) return;
       const path = `${directory}${name}`;
-      if (names.has(path) || files.has(path))
+      if (names.has(path) || files.has(path)) {
         throw new Error("ZIP内に重複したファイルパスがあります");
+      }
       names.add(path);
       const isZip = /\.zip$/i.test(path);
       const limit = isZip ? MAX_TOTAL : 5 * MB;
-      if (entry.originalSize !== undefined && entry.originalSize > limit)
+      if (entry.originalSize !== undefined && entry.originalSize > limit) {
         throw new Error(
           isZip ? "展開後のZIPが64MBを超えています" : "ZIP内のファイルは各5MBまでです",
         );
+      }
       const chunks: Uint8Array[] = [];
       let size = 0;
       pending++;
@@ -84,17 +88,20 @@ async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
         chunks.push(chunk);
         if (!final) return;
         pending--;
-        if (entry.originalSize !== undefined && entry.originalSize !== size)
+        if (entry.originalSize !== undefined && entry.originalSize !== size) {
           throw new Error("ZIP内のファイルサイズが一致しません");
+        }
         const data = new Uint8Array(size);
         let offset = 0;
         for (const part of chunks) {
           data.set(part, offset);
           offset += part.length;
         }
-        if (isZip)
+        if (isZip) {
           nested.push({ bytes: data, directory: path.slice(0, path.lastIndexOf("/") + 1) });
-        else files.set(path, data);
+        } else {
+          files.set(path, data);
+        }
       };
       entry.start();
     });
@@ -107,11 +114,14 @@ async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
     for (const child of nested) await extract(child.bytes, child.directory, depth + 1);
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (/\.zip$/i.test(file.name)) await extract(bytes);
-  else if (/\.(md|markdown|csv)$/i.test(file.name)) {
+  if (/\.zip$/i.test(file.name)) {
+    await extract(bytes);
+  } else if (/\.(md|markdown|csv)$/i.test(file.name)) {
     if (file.size > 5 * MB) throw new Error("各ファイルは5MBまでです");
     files.set(archivePath(file.name), bytes);
-  } else throw new Error("NotionのMarkdown & CSV形式のZIPを選択してください");
+  } else {
+    throw new Error("NotionのMarkdown & CSV形式のZIPを選択してください");
+  }
   return files;
 } // CSVの引用符内の改行・カンマ・二重引用符も、表のセル内に保持する。
 function csvRows(text: string) {
@@ -143,8 +153,9 @@ function csvRows(text: string) {
     if (char === '"') {
       if (value || state.mode === "closed") throw new Error("CSVの引用符の形式が不正です");
       state.mode = "quoted";
-    } else if (char === ",") cell();
-    else if (char === "\n" || char === "\r") {
+    } else if (char === ",") {
+      cell();
+    } else if (char === "\n" || char === "\r") {
       cell();
       rows.push(row);
       row = [];
@@ -155,8 +166,9 @@ function csvRows(text: string) {
     }
     return index;
   };
-  for (let i = 0; i < text.length; i++)
+  for (let i = 0; i < text.length; i++) {
     i = state.mode === "quoted" ? quotedCharacter(i) : plainCharacter(i);
+  }
   if (state.mode === "quoted") throw new Error("CSVの引用符が閉じられていません");
   if (value || row.length || state.mode === "closed") {
     cell();
@@ -205,8 +217,9 @@ function parseImportedPage(
   }: { parents: Map<string, string>; editor: BlockNoteEditor; decoder: TextDecoder },
 ) {
   item.parentId = importedParent(path, parents);
-  if (bytes.length > 512 * 1024)
+  if (bytes.length > 512 * 1024) {
     throw new Error("Markdown・CSVは1ページ512KBまでです。分割して取り込んでください");
+  }
   let text: string;
   try {
     text = decoder.decode(bytes).replace(/^\uFEFF/, "");
@@ -237,10 +250,11 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const yieldIfNeeded = createImportYield();
   const files = await readFiles(file, yieldIfNeeded);
   const paths = [...files.keys()].filter((p) => /\.(md|markdown|csv)$/i.test(p));
-  if (!paths.length)
+  if (!paths.length) {
     throw new Error(
       "MarkdownまたはCSVがありません。Notionで「Markdown & CSV」を選んでエクスポートしてください",
     );
+  }
   if (paths.length > 1000) throw new Error("ページは1回に1000件まで取り込めます");
   const pages = new Map(paths.map((path) => [path, createItem()]));
   const parents = new Map([...pages].map(([path, item]) => [stem(path), item.id]));

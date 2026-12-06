@@ -45,10 +45,11 @@ it.each([
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
     const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
       const signal = init?.signal;
-      if (stage === "headers")
+      if (stage === "headers") {
         return new Promise<Response>((_resolve, reject) => {
           signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
+      }
       return new Response(
         new ReadableStream({
           start(stream) {

@@ -26,7 +26,8 @@ export async function requestMiddleware(c: Ctx, next: Next) {
     const authOk = c.env.AUTH_LIMITER && (await c.env.AUTH_LIMITER.limit({ key: ip })).success;
     if (!authOk) throw new HTTPException(429, { message: "RATE_LIMITED" });
   }
-  if (!(await c.env.RATE_LIMITER.limit({ key: `${auth ? "auth" : "api"}:${ip}` })).success)
+  if (!(await c.env.RATE_LIMITER.limit({ key: `${auth ? "auth" : "api"}:${ip}` })).success) {
     throw new HTTPException(429, { message: "RATE_LIMITED" });
+  }
   await next();
 }

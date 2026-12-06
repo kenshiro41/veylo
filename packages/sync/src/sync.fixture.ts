@@ -18,11 +18,12 @@ export function server() {
       const retry = events.find((e) => e.mutationId === m.id);
       if (retry) return retry;
       const current = items.get(m.item.id);
-      if ((current?.version ?? 0) !== m.baseVersion)
+      if ((current?.version ?? 0) !== m.baseVersion) {
         throw new ApiError(409, {
           item: requireValue(current).item,
           version: requireValue(current).version,
         });
+      }
       const event = {
         cursor: events.length + 1,
         mutationId: m.id,

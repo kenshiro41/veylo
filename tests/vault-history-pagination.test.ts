@@ -455,12 +455,14 @@ it.each(["storage failure", "changed conflict"] as const)(
     );
     const newerConflict = { ...conflict, version: 2 };
     const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-    if (failure === "storage failure") db.queue.hook("creating", failAutomaticMerge);
-    else
+    if (failure === "storage failure") {
+      db.queue.hook("creating", failAutomaticMerge);
+    } else {
       vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
         await db.conflicts.put(newerConflict);
         return encrypt(...args);
       });
+    }
     try {
       await expect(syncNow()).rejects.toThrow(
         failure === "storage failure" ? "disk full" : "巻き戻し",
@@ -646,10 +648,11 @@ it.each(["page", "permission", "lock", "dirty"] as const)(
     let locking: Promise<void> | undefined;
     try {
       if (change === "page") useVault.setState({ selected: null });
-      if (change === "permission")
+      if (change === "permission") {
         useVault.setState({
           workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
         });
+      }
       if (change === "lock") locking = lockVault();
       if (change === "dirty") markPageDirty(item.id);
       release.resolve();

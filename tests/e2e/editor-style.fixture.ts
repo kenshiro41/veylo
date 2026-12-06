@@ -138,8 +138,9 @@ export async function openSample(page: Page) {
           !("useVault" in value) ||
           !("uploadAttachment" in value) ||
           !("updatePage" in value)
-        )
+        ) {
           throw new Error(`Vault module ${modulePath} is unavailable`);
+        }
       }
       assertVaultClient(imported);
       const item = imported.useVault.getState().items[0];

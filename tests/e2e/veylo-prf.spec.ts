@@ -108,7 +108,9 @@ for (const phase of ["options", "verify"] as const) {
       if (response.status() === 403) {
         denied++;
         expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
-      } else if (response.ok()) committed++;
+      } else if (response.ok()) {
+        committed++;
+      }
       await route.fulfill({ response });
     });
     await page.getByRole("button", { name: "新しく始める", exact: true }).click();
@@ -257,8 +259,9 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
 
   for (const action of ["クラウド同期を停止", "全端末の同期を停止"]) {
     await settings(page);
-    if (action === "全端末の同期を停止")
+    if (action === "全端末の同期を停止") {
       await page.getByText("全端末のセッション", { exact: true }).click();
+    }
     await page.getByRole("button", { name: action, exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect((await api(page, "/me")).status).toBe(401);
@@ -430,11 +433,12 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   await secondPage.goto("/");
   await human(secondPage);
   const secondAuth = await passkey(secondPage, true);
-  for (const credential of credentials)
+  for (const credential of credentials) {
     await secondAuth.cdp.send("WebAuthn.addCredential", {
       authenticatorId: secondAuth.authenticatorId,
       credential,
     });
+  }
 
   const assertion = secondPage.waitForResponse((response) =>
     response.url().endsWith("/api/auth/login/verify"),
@@ -452,11 +456,12 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   await firstAuth.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: firstAuth.authenticatorId,
   });
-  for (const credential of updated.credentials)
+  for (const credential of updated.credentials) {
     await firstAuth.cdp.send("WebAuthn.addCredential", {
       authenticatorId: firstAuth.authenticatorId,
       credential,
     });
+  }
   const confirmation = await approveDeviceFromLink(page, approvalLink);
   await expect(secondPage.getByLabel("ページタイトル")).toHaveCount(0);
   const approved = await firstAuth.cdp.send("WebAuthn.getCredentials", {
@@ -465,11 +470,12 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   await secondAuth.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: secondAuth.authenticatorId,
   });
-  for (const credential of approved.credentials)
+  for (const credential of approved.credentials) {
     await secondAuth.cdp.send("WebAuthn.addCredential", {
       authenticatorId: secondAuth.authenticatorId,
       credential,
     });
+  }
   await confirmDeviceApproval(secondPage, confirmation);
   await expect(secondPage.getByLabel("ページタイトル")).toHaveValue("使い方");
   await second.close();

@@ -47,8 +47,9 @@ export async function unwrapWithPrfOrGrant(params: {
   const { store, target, credential, session, localBundle } = params;
   const expectedVersion = target.passkeyAccess?.keyVersion ?? 1;
   // A newer VAK must have a signed Grant from a pinned device, even with a usable PRF wrap.
-  if (!credential || rotatedSince(localBundle, expectedVersion))
+  if (!credential || rotatedSince(localBundle, expectedVersion)) {
     return tryClaimGrant(store, session, expectedVersion);
+  }
   try {
     return await unwrapAccessKeyWithPasskey(target, credential);
   } catch (error) {

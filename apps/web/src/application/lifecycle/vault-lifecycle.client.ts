@@ -85,8 +85,9 @@ export class VaultLifecycle {
 
   private assertSameScope(epoch: number, accountEpoch: number) {
     this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
   }
 
   private loadInitialAccountState = async (
@@ -143,7 +144,9 @@ export class VaultLifecycle {
       }
       if (error instanceof ApiError) {
         if (useVault.getState().session) this.actions().clearCloudSession();
-      } else this.runtime.retryInitialization = !useVault.getState().session;
+      } else {
+        this.runtime.retryInitialization = !useVault.getState().session;
+      }
     }
   };
 
@@ -214,8 +217,9 @@ export class VaultLifecycle {
   ) =>
     this.openBundle(
       async (bundle, pending) => {
-        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys))
+        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys)) {
           throw new Error("鍵が更新されました。もう一度解除してください");
+        }
         return {
           opened: await unlockWithAccessKey(bundle, vakBytes),
           sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
@@ -268,8 +272,9 @@ export class VaultLifecycle {
       await this.actions().runLifecycleTransition(
         epoch,
         async () => {
-          if (accountEpoch !== this.runtime.accountGeneration)
+          if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
+          }
           if (useVault.getState().phase === "open") {
             opened.clear();
             return;

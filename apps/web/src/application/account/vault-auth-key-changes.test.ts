@@ -71,7 +71,7 @@ it("rejects a registered vault's rotation after logout and can still reconnect",
   await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   await currentDb().meta.put({ key: "keyVersion", value: 7 });
   const fetch = vi.fn(async (path: string) => {
-    if (path.endsWith("/options"))
+    if (path.endsWith("/options")) {
       return Response.json({
         challenge: "challenge",
         rp: { name: "Veylo" },
@@ -79,12 +79,14 @@ it("rejects a registered vault's rotation after logout and can still reconnect",
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         deviceId: crypto.randomUUID(),
       });
-    if (path.endsWith("/verify"))
+    }
+    if (path.endsWith("/verify")) {
       return Response.json({
         userId: initial.bundle.id,
         approved: true,
         deviceId: crypto.randomUUID(),
       });
+    }
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 7 });
     if (path === "/api/workspaces") return Response.json([]);
     return Response.json({ events: [], cursor: 0, more: false });
@@ -186,7 +188,7 @@ it("persists a successfully reauthenticated key rotation and its cloud version",
   const device = await seedCloudDevice(session.deviceId);
   let storedBundle = initial.bundle;
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.endsWith("/options"))
+    if (path.endsWith("/options")) {
       return Response.json({
         challenge: "challenge",
         rp: { name: "Veylo" },
@@ -194,6 +196,7 @@ it("persists a successfully reauthenticated key rotation and its cloud version",
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         deviceId: session.deviceId,
       });
+    }
     if (path.endsWith("/verify")) return Response.json({ ok: true });
     if (path === "/api/devices") return Response.json([device]);
     if (path === "/api/keys" && init?.method === "POST") {

@@ -78,16 +78,18 @@ it("authenticates vault/revision identity, wrapped item keys, and attachment ide
     { ...item, revisionId: crypto.randomUUID() },
     { ...item, wrappedKey: other.wrappedKey },
     { ...item, content: other.content },
-  ])
+  ]) {
     await expect(decryptItem(key, changed)).rejects.toThrow();
+  }
   const asset = await encryptAttachment(key, v.id, 1, new Uint8Array([0, 255]));
   for (const changed of [
     { ...asset, id: crypto.randomUUID() },
     { ...asset, keyVersion: 2 },
     { ...asset, vaultId: crypto.randomUUID() },
     { ...asset, content: { ...asset.content, data: "AAAA" } },
-  ])
+  ]) {
     await expect(decryptAttachment(initial.keys, changed)).rejects.toThrow();
+  }
 });
 it("round-trips empty and exactly 5MiB attachments and rejects one byte above the limit", async () => {
   const v = initial.bundle.vaults[0];

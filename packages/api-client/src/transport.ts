@@ -25,8 +25,9 @@ export function setTurnstileHandler(handler: TurnstileHandler) {
 }
 
 function extractApiErrorCode(data: unknown): string | undefined {
-  if (!isRecord(data) || typeof data.error !== "string" || data.error.length === 0)
+  if (!isRecord(data) || typeof data.error !== "string" || data.error.length === 0) {
     return undefined;
+  }
   return data.error;
 }
 
@@ -99,13 +100,15 @@ async function send(path: string, init: RequestInit, signal?: AbortSignal) {
 }
 
 function requiredSitekey(path: string, { response, data }: Awaited<ReturnType<typeof send>>) {
-  if (path !== "/turnstile/verify" && response.status === 403 && turnstileChallenge(data))
+  if (path !== "/turnstile/verify" && response.status === 403 && turnstileChallenge(data)) {
     return data.sitekey;
+  }
 }
 
 function assertWaitDeadline(wait: TurnstileWait) {
-  if (wait.kind === "bounded" && wait.deadline <= performance.now())
+  if (wait.kind === "bounded" && wait.deadline <= performance.now()) {
     throw new TurnstileWaitError("登録の安全確認期限が切れました");
+  }
 }
 
 function turnstileWait(

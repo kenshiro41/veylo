@@ -29,8 +29,9 @@ export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, works
   if (
     !workspace.access ||
     !bundle.vaults.some((vault) => vault.id === requireValue(workspace.access).vaultId)
-  )
+  ) {
     throw new Error("ワークスペースの鍵が不正です");
+  }
   const raw = await open(
     itemKey(keys, workspace.access),
     workspace.access.wrappedKey,
@@ -52,8 +53,9 @@ async function importWorkspaceKeys(keys: Unlocked, id: string, raw: Uint8Array) 
 export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, workspaces: Workspace[]) {
   for (const workspace of workspaces) {
     if (!workspace.access) continue;
-    if (bundle.vaults.some((vault) => vault.id === workspace.id))
+    if (bundle.vaults.some((vault) => vault.id === workspace.id)) {
       throw new Error("ワークスペースの識別情報が不正です");
+    }
     const raw = await workspaceKeyBytes(keys, bundle, workspace);
     try {
       await importWorkspaceKeys(keys, workspace.id, raw);
@@ -88,8 +90,9 @@ export async function decryptWorkspaceName(
         !(error instanceof DOMException) ||
         error.name !== "OperationError" ||
         index === previous.length
-      )
+      ) {
         throw error;
+      }
     }
   }
 }

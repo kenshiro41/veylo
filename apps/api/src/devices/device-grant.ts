@@ -10,8 +10,9 @@ export async function readDeviceGrant(
   challenge: string,
 ) {
   const device = await db.deviceById(userId, deviceId);
-  if (!device || device.status !== "approved")
+  if (!device || device.status !== "approved") {
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  }
   const expectedKeys = expectedDeviceKeys(device);
   if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   await assertDeviceProof(deviceProof, {
@@ -32,13 +33,15 @@ export async function saveSelfGrant(
 ) {
   const device = await db.deviceById(userId, deviceId);
   const account = requireValue(await db.account(userId));
-  if (!device || device.status !== "approved")
+  if (!device || device.status !== "approved") {
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  }
   const expectedKeys = expectedDeviceKeys(device);
   if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   const expectedVersion = account.accessKeyVersion;
-  if (grant.accessKeyVersion !== expectedVersion)
+  if (grant.accessKeyVersion !== expectedVersion) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   const approverPublicKey =
     grant.approverKind === "recovery" ? account.recoveryPublicKey : expectedKeys.signPublicKey;
   if (!approverPublicKey) throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
@@ -53,6 +56,7 @@ export async function saveSelfGrant(
     expectedKind: grant.approverKind,
     expectedAccessKeyVersion: expectedVersion,
   });
-  if (!(await db.upsertSelfGrant(userId, deviceId, grant)))
+  if (!(await db.upsertSelfGrant(userId, deviceId, grant))) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
 }

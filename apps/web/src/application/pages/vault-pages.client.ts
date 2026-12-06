@@ -25,18 +25,24 @@ export class VaultPages {
   ) {}
   private assertWriteGeneration(epoch: number, accountEpoch: number) {
     this.actions().assertOpenGeneration(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
   }
   private handleWriteFailure(epoch: number, accountEpoch: number, error: unknown) {
-    if (!this.actions().isOpenGeneration(epoch) || accountEpoch !== this.runtime.accountGeneration)
+    if (
+      !this.actions().isOpenGeneration(epoch) ||
+      accountEpoch !== this.runtime.accountGeneration
+    ) {
       return;
+    }
     this.actions().failedSave(error);
   }
   private rejectBeforeWrite(id: string, error: unknown) {
     // Editor edits are dirty before submission; preflight failures must be visible too.
-    if (this.runtime.dirtyPages.has(id))
+    if (this.runtime.dirtyPages.has(id)) {
       this.handleWriteFailure(this.runtime.generation, this.runtime.accountGeneration, error);
+    }
     return Promise.reject(error);
   }
   private ensureNewPageDocument(item: Item, previous: Item | undefined, deleted: boolean) {
@@ -47,8 +53,9 @@ export class VaultPages {
   }
   private prepareSaveItem(item: Item, deleted: boolean, items: Item[]) {
     const parsed = v.safeParse(itemSchema, structuredClone(item));
-    if (!parsed.success)
+    if (!parsed.success) {
       throw new Error(this.actions().errorMessage(new v.ValiError(parsed.issues)));
+    }
     if (!deleted) assertParent(parsed.output, items);
     return parsed.output;
   }
@@ -61,16 +68,18 @@ export class VaultPages {
   ) => {
     assertWorkspaceWritable();
     const state = useVault.getState();
-    if (state.uncachedPages.has(item.id))
+    if (state.uncachedPages.has(item.id)) {
       return this.rejectBeforeWrite(
         item.id,
         new Error("ページ本文を読み込んでから編集してください"),
       );
+    }
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
-    if (!key || state.phase !== "open")
+    if (!key || state.phase !== "open") {
       return this.rejectBeforeWrite(item.id, new Error("保管庫はロックされています"));
+    }
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const currentItem = this.prepareSaveItem(item, deleted, state.items);
@@ -96,13 +105,14 @@ export class VaultPages {
           shouldEdit = Boolean(page.storedRevision);
           this.assertWriteGeneration(epoch, accountEpoch);
         }
-        if (shouldEdit)
+        if (shouldEdit) {
           requireValue(this.runtime.crdt).editPage(
             page,
             currentItem,
             mode === "restore" ? undefined : previous,
             deleted,
           );
+        }
         const encrypted = await encryptPage(
           key,
           {
@@ -121,8 +131,9 @@ export class VaultPages {
         this.actions().savedPage(currentItem.id, sequence);
         await this.actions().evictIdlePageDocuments(vault.id, { epoch, accountEpoch });
         set({ pending: await this.actions().pendingCount() });
-        if (this.runtime.socket && navigator.onLine)
+        if (this.runtime.socket && navigator.onLine) {
           this.actions().syncInBackground({ work: { push: true } });
+        }
         return;
       });
     this.runtime.writes = write;
@@ -134,8 +145,9 @@ export class VaultPages {
     assertWorkspaceWritable();
     const state = useVault.getState();
     const { generation, accountGeneration, lockGeneration } = this.runtime;
-    if (state.phase !== "open" || !state.items.some((page) => page.id === item.id))
+    if (state.phase !== "open" || !state.items.some((page) => page.id === item.id)) {
       throw new Error("ページが見つかりません");
+    }
     // A destructive replacement must not erase an edit whose snapshot failed to persist.
     window.dispatchEvent(new Event("veylo:flush"));
     let pendingWrites: Promise<void>;
@@ -153,8 +165,9 @@ export class VaultPages {
       current.workspaceId !== state.workspaceId ||
       current.selected !== state.selected ||
       !current.items.some((page) => page.id === item.id)
-    )
+    ) {
       throw new Error("対象のページが変更されました");
+    }
     this.actions().assertSaved();
     return this.saveItem(item, false, false, "restore");
   };
@@ -209,14 +222,16 @@ export class VaultPages {
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
-    if (!vault || !key || state.phase !== "open")
+    if (!vault || !key || state.phase !== "open") {
       return Promise.reject(new Error("保管庫はロックされています"));
+    }
     const changes = reorderPages(state.items, id, targetId, placement);
     if (!changes.length) return Promise.resolve();
-    if (changes.some((page) => state.uncachedPages.has(page.id)))
+    if (changes.some((page) => state.uncachedPages.has(page.id))) {
       return this.actions()
         .hydratePages(changes.map((page) => page.id))
         .then(() => this.movePage(id, targetId, placement));
+    }
     const sequences = changes.map((page) => this.actions().markPageDirty(page.id));
     set({
       items: state.items.map((page) => changes.find((change) => change.id === page.id) ?? page),
@@ -261,8 +276,9 @@ export class VaultPages {
         });
         await this.actions().evictIdlePageDocuments(vault.id, { epoch, accountEpoch });
         set({ pending: await this.actions().pendingCount() });
-        if (this.runtime.socket && navigator.onLine)
+        if (this.runtime.socket && navigator.onLine) {
           this.actions().syncInBackground({ work: { push: true } });
+        }
         return;
       });
     this.runtime.writes = write;
@@ -283,8 +299,9 @@ export class VaultPages {
         !key ||
         !this.actions().isOpenGeneration(epoch) ||
         accountEpoch !== this.runtime.accountGeneration
-      )
+      ) {
         throw new Error("保管庫はロックされています。解除してから取り込んでください");
+      }
     };
     const write = this.runtime.writes
       .catch(() => {})
@@ -335,8 +352,9 @@ export class VaultPages {
     ]);
     currentItem2 =
       useVault.getState().items.find((current) => current.id === currentItem2.id) ?? currentItem2;
-    for (const child of useVault.getState().items.filter((i) => i.parentId === currentItem2.id))
+    for (const child of useVault.getState().items.filter((i) => i.parentId === currentItem2.id)) {
       await this.save({ ...child, parentId: currentItem2.parentId });
+    }
     await this.save(currentItem2, true);
     set({ selected: useVault.getState().items.at(0)?.id ?? null });
   };

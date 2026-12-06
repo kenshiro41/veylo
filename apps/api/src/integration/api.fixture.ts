@@ -54,8 +54,9 @@ const beforeEachFixture2 = () => {
     ...Object.values(accounts),
     ...Object.values(items),
     ...Object.values(webauthn),
-  ])
+  ]) {
     mock.mockReset();
+  }
   files = {
     get: vi.fn().mockResolvedValue(null),
     put: vi.fn().mockResolvedValue({ etag: "etag" }),
@@ -150,8 +151,9 @@ export async function call(
 export function serverRequest(path: string, init: RequestInit) {
   const request = new Request(`http://localhost/api${path}`, init); // Browser Request strips server-only Origin/Cookie headers; Hono receives them on the Worker.
   const headers = new Headers(init.headers);
-  if (typeof init.body === "string" && !headers.has("Content-Length"))
+  if (typeof init.body === "string" && !headers.has("Content-Length")) {
     headers.set("Content-Length", String(new TextEncoder().encode(init.body).length));
+  }
   Object.defineProperty(request, "headers", { value: headers });
   return request;
 }

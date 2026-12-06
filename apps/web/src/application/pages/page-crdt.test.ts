@@ -299,14 +299,16 @@ it("converges three offline editors across all snapshot orders, duplicates and r
     [2, 1, 0],
   ]) {
     const target = load(states[order[0]], a.base);
-    for (const index of [...order, ...order.toReversed()])
+    for (const index of [...order, ...order.toReversed()]) {
       expect(mergePage(target, load(states[index], a.base))).toBe(true);
+    }
     const reopened = load(snapshotPage(target), a.base);
     expect(text(reopened).toString()).toBe("AbaCseB");
     results.push(readPage(reopened));
   }
-  for (const result of results)
+  for (const result of results) {
     expect(result).toEqual({ ...results[0], favorite: true, tags: ["offline"] });
+  }
 });
 
 describe("rich-text snapshots", () => {

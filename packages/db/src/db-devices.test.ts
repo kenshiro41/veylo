@@ -67,7 +67,7 @@ it("updates a key bundle with CAS and atomically projects current and historical
   expect((await accounts.account(input.bundle.id))?.bundle).toEqual(next);
   expect((await accounts.vault(input.bundle.id, next.vaults[0].id))?.keyVersion).toBe(2);
   const rows = await database(d1).select().from(schema.vaultKeys);
-  for (const vault of next.vaults)
+  for (const vault of next.vaults) {
     for (const version of [1, 2])
       expect(rows.find((row) => row.id === `${vault.id}:${version}`)).toMatchObject({
         vaultId: vault.id,
@@ -75,6 +75,7 @@ it("updates a key bundle with CAS and atomically projects current and historical
         master: vault.master,
         recovery: vault.recovery,
       });
+  }
 });
 it("stores one revision per mutation, replays it and rejects mutation ID reuse", async () => {
   const input = await register();

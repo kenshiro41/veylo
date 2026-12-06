@@ -70,8 +70,9 @@ export class PageRoom {
     const connection = connectionFromRequest(request);
     if (!this.validConnection(connection)) return new Response(null, { status: 403 });
     if (!(await this.authorized(connection))) return new Response(null, { status: 403 });
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response(null, { status: 426 });
+    }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment(connection);
@@ -79,8 +80,9 @@ export class PageRoom {
   }
   private async notify(request: RoomRequest) {
     const payload = await request.json();
-    if (isRecord(payload) && payload.type === "workspace")
+    if (isRecord(payload) && payload.type === "workspace") {
       return this.notifyWorkspace(v.parse(workspaceNotification, payload));
+    }
     const parsed = v.safeParse(notificationSchema, payload);
     if (!parsed.success) return new Response(null, { status: 400 });
     const source = parsed.output;
@@ -275,12 +277,13 @@ export class PageRoom {
   private async readStream(socket: RoomSocket, connection: Connection, read: StreamRequest) {
     if (connection.pageId !== scopeRoom || !connection.selective) throw new HTTPException(403);
     const current = v.parse(connectionSchema, socket.deserializeAttachment());
-    if (read.selection !== undefined && read.selection >= (current.selection ?? 0))
+    if (read.selection !== undefined && read.selection >= (current.selection ?? 0)) {
       socket.serializeAttachment({
         ...current,
         selection: read.selection,
         subscribedPage: read.pageId,
       });
+    }
     const history =
       read.pageId === null
         ? { events: [], cursor: read.cursor, more: false }

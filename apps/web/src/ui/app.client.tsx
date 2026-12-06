@@ -63,10 +63,12 @@ function shouldResetPanel(state: VaultSnapshot, previous: VaultSnapshot) {
   );
 }
 function resetPanelOnChange(current: Panel, state: VaultSnapshot, previous: VaultSnapshot): Panel {
-  if (previous.phase === "open" && state.phase !== "open")
+  if (previous.phase === "open" && state.phase !== "open") {
     return current === "restore" ? current : null;
-  if (state.selected !== previous.selected && (current === "delete" || current === "history"))
+  }
+  if (state.selected !== previous.selected && (current === "delete" || current === "history")) {
     return null;
+  }
   return current;
 }
 function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
@@ -88,13 +90,15 @@ function useVaultSubscriptions(
       const previous = last;
       last = state;
       if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
-      if (shouldResetPanel(state, previous))
+      if (shouldResetPanel(state, previous)) {
         setPanel((current) => resetPanelOnChange(current, state, previous));
+      }
       if (shouldClearQueryCache(previous, state)) {
         queryClient.clear();
         resetNotifications();
-      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId) {
         queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
+      }
     });
   }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
@@ -119,7 +123,7 @@ function VaultScreen({
 }) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  if (phase === "loading")
+  if (phase === "loading") {
     return (
       <div className={loadingStyles.loading}>
         <Brand />
@@ -127,7 +131,8 @@ function VaultScreen({
         {showError && <ErrorNotice />}
       </div>
     );
-  if (phase !== "open")
+  }
+  if (phase !== "open") {
     return (
       <Gate
         onRestore={onRestore}
@@ -136,6 +141,7 @@ function VaultScreen({
         focusInitialHeading={focusGateHeading}
       />
     );
+  }
   return (
     <>
       <Workspace
@@ -385,10 +391,12 @@ function AppLinkDialog({
   close: () => void;
   devices: () => void;
 }) {
-  if (link.kind === "workspace-invitation")
+  if (link.kind === "workspace-invitation") {
     return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
-  if (link.kind === "oob-approval")
+  }
+  if (link.kind === "oob-approval") {
     return <OobApprovalLinkDialog key={link.requestId} requestId={link.requestId} close={close} />;
+  }
   return (
     <DeviceApprovalDialog
       key={link.request ?? link.deviceId}

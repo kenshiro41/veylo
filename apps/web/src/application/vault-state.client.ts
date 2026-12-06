@@ -284,8 +284,9 @@ export class VaultRuntime {
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");
-    if (expectedAccountId && this.store.accountId && this.store.accountId !== expectedAccountId)
+    if (expectedAccountId && this.store.accountId && this.store.accountId !== expectedAccountId) {
       throw new Error("保管庫のアカウントが一致しません");
+    }
     return this.store;
   }
 

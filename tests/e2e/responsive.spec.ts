@@ -35,8 +35,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         "font-family",
         await editor.evaluate((element) => getComputedStyle(element).fontFamily),
       );
-      if (width <= 600)
+      if (width <= 600) {
         await expect(page.locator('[data-testid="document"]')).toHaveCSS("padding-inline", "12px");
+      }
       for (const selector of [
         "html",
         '[data-testid="workspace"]',
@@ -48,8 +49,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         for (const element of await page.locator(selector).all()) await expectContentFits(element);
       }
       await expect(editor).toHaveCSS("font-size", "16px");
-      for (const label of await page.locator('[data-testid="property-label"]').all())
+      for (const label of await page.locator('[data-testid="property-label"]').all()) {
         await expect(label).toHaveCSS("font-size", "14px");
+      }
       if (width <= 960) {
         await expect(page.locator('[data-testid="sidebar"]')).toBeHidden();
         await page.getByRole("button", { name: "メニュー", exact: true }).click();

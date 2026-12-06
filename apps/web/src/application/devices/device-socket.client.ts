@@ -87,8 +87,9 @@ export class DeviceSocket {
       return;
     }
     if (message.type === "devices") {
-      if (this.role === "approved")
+      if (this.role === "approved") {
         this.callbacks.onDevicesChanged?.({ hasPending: message.hasPending, live: true });
+      }
       return;
     }
     if (this.role === "pending") this.triggerPendingOutcome(message.status);
@@ -106,19 +107,21 @@ export class DeviceSocket {
         this.notifyRevoked();
         return;
       }
-      if (message.role === "approved")
+      if (message.role === "approved") {
         this.callbacks.onDevicesChanged?.({
           hasPending: Boolean(message.hasPending),
           live: false,
         });
+      }
       return;
     }
     if (message.role === "approved" || message.status === "approved") {
       this.triggerPendingOutcome("approved");
       return;
     }
-    if (message.status === "rejected" || message.status === "revoked")
+    if (message.status === "rejected" || message.status === "revoked") {
       this.triggerPendingOutcome(message.status);
+    }
   }
 
   private triggerPendingOutcome(status: DeviceApprovalOutcome) {
@@ -217,8 +220,9 @@ export class DeviceSocket {
     reason,
     opened,
   }: ManagedSocketCloseContext): ManagedSocketReconnectAction {
-    if (this.connection.isStopped || this.handleTerminalClose(code, reason) || !navigator.onLine)
+    if (this.connection.isStopped || this.handleTerminalClose(code, reason) || !navigator.onLine) {
       return "stop";
+    }
     if (this.confirming || this.confirmTimer || this.pendingOutcome) return "stop";
     if (!opened) return { verify: () => this.probeSession() };
     return "reconnect";

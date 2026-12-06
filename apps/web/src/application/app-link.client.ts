@@ -22,8 +22,9 @@ function readDeviceApprovalLink(raw: string): AppLink | undefined {
     v.safeParse(idSchema, id).success &&
     (parts.length === 1 ||
       (parts.length === 2 && v.safeParse(fingerprintSchema, fingerprint).success))
-  )
+  ) {
     return { kind: "device-approval", deviceId: id };
+  }
 }
 
 export function readAppLink(url: URL): AppLink | undefined {
@@ -32,6 +33,7 @@ export function readAppLink(url: URL): AppLink | undefined {
     if (invitation) return { kind: "workspace-invitation", code: invitation.code };
     return;
   }
-  if (!url.search && url.hash.startsWith(deviceApprovalHashPrefix))
+  if (!url.search && url.hash.startsWith(deviceApprovalHashPrefix)) {
     return readDeviceApprovalLink(url.hash.slice(deviceApprovalHashPrefix.length));
+  }
 }

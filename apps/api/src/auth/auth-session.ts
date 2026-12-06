@@ -18,12 +18,14 @@ export async function finishReauth(params: {
   const db = accounts(c);
   const { id: sessionId, userId, deviceId } = currentSession(c);
   const device = await db.deviceById(userId, deviceId);
-  if (!device || device.status === "revoked" || device.status === "rejected")
+  if (!device || device.status === "revoked" || device.status === "rejected") {
     throw new HTTPException(401, {
       message: device?.status === "revoked" ? "DEVICE_REVOKED" : "SESSION_EXPIRED",
     });
-  if (device.status !== "approved")
+  }
+  if (device.status !== "approved") {
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  }
   const verifiedKeys = await assertDeviceProof(deviceProof, {
     purpose: "reauth",
     challenge: ch.challenge,
@@ -33,8 +35,9 @@ export async function finishReauth(params: {
   const updated = await db.advanceCounter(credential.id, credential.counter, newCounter);
   if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });
   if (!device.signPublicKey) {
-    if (!(await db.enrollDeviceKey(userId, deviceId, verifiedKeys)))
+    if (!(await db.enrollDeviceKey(userId, deviceId, verifiedKeys))) {
       throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+    }
   }
   await db.reauthenticate(sessionId);
   return c.json({ ok: true });

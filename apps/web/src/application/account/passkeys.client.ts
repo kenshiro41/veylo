@@ -155,8 +155,9 @@ export async function loginWithPasskey(options?: {
   try {
     return await attemptPasskeyLogin(options ?? {});
   } catch (error) {
-    if (isApiErrorCode(error, ["DEVICE_SWITCH_RETRY", "AUTH_RETRY"], 409))
+    if (isApiErrorCode(error, ["DEVICE_SWITCH_RETRY", "AUTH_RETRY"], 409)) {
       return attemptPasskeyLogin({ ...options, ignoreLocalDevice: true });
+    }
     throw error;
   }
 }
@@ -214,8 +215,9 @@ async function verifyNewRegistration(
   retryDeadline: number,
   signal?: AbortSignal,
 ) {
-  if (signal?.aborted || retryDeadline <= performance.now())
+  if (signal?.aborted || retryDeadline <= performance.now()) {
     throw new RegistrationIncompleteError("unregistered");
+  }
   try {
     const session = await api.v1.auth.register.verify(body, { signal, retryDeadline });
     if (matchesRegistration(session, body)) return session;
@@ -303,8 +305,9 @@ export async function registerPasskey(
     control?.signal?.throwIfAborted();
     return await completeRegistration({ ...registration, prepare, passkeyName }, policy);
   } catch (error) {
-    if (policy.kind === "new-vault" && !(error instanceof RegistrationIncompleteError))
+    if (policy.kind === "new-vault" && !(error instanceof RegistrationIncompleteError)) {
       throw new RegistrationIncompleteError("unregistered");
+    }
     throw error;
   }
 }
