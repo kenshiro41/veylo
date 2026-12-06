@@ -1,7 +1,6 @@
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { finishVaultLock } from "@/application/lifecycle/vault-lock.client";
-import { type VaultActions } from "@/application/vault-actions.client";
 import { VaultRuntime, useVault } from "@/application/vault-state.client";
 import { keyBundleSchema } from "@veylo/shared";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
@@ -16,7 +15,7 @@ function lockActions() {
     clearPages,
     retainEditor,
     releaseEditor,
-    actions: { resetSyncQueue, clearPages, retainEditor, releaseEditor } as VaultActions,
+    actions: { resetSyncQueue, clearPages, retainEditor, releaseEditor },
   };
 }
 

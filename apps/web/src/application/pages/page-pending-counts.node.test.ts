@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
 import { awaitPendingCounts } from "@/application/pages/page-pending-counts.client";
-import { type VaultActions } from "@/application/vault-actions.client";
 import { VaultRuntime } from "@/application/vault-state.client";
 
 function counts() {
@@ -9,7 +8,7 @@ function counts() {
   return {
     pendingCount,
     conflictCount,
-    actions: { pendingCount, conflictCount } as VaultActions,
+    actions: { pendingCount, conflictCount },
   };
 }
 

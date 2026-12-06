@@ -55,7 +55,7 @@ it("forwards the workspace invitation and callbacks", async () => {
 it.each([undefined, "approval-request"])("forwards device approval data %s", async (request) => {
   const { close, devices } = renderLink({ kind: "device-approval", deviceId: "device-id", request });
   expect(container.textContent).toContain("device-id");
-  expect(container.textContent?.includes("approval-request")).toBe(Boolean(request));
+  expect(container.textContent.includes("approval-request")).toBe(Boolean(request));
   await page.getByRole("button", { name: "Devices" }).click();
   await page.getByRole("button", { name: "Close device" }).click();
   expect(close).toHaveBeenCalledOnce();
