@@ -234,3 +234,22 @@ export const workspaceInvitations = sqliteTable("workspace_invitations", {
     .notNull()
     .default("editor"),
 });
+export const authFailureLimits = sqliteTable(
+  "auth_failure_limits",
+  {
+    keyHash: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    scope: text({
+      enum: ["reauth_account", "reauth_passkey", "device_recover", "recovery_key_register"],
+    }).notNull(),
+    failures: integer().notNull(),
+    windowEndsAt: integer().notNull(),
+    blockedUntil: integer().notNull(),
+  },
+  (t) => [
+    index("auth_failure_limits_user").on(t.userId),
+    index("auth_failure_limits_expiry").on(t.windowEndsAt),
+  ],
+);
