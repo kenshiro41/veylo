@@ -1,0 +1,29 @@
+name: Generate issue 292 visual baseline candidates
+on:
+  push:
+    branches: [verify/issue-292-visual-baselines]
+    paths: ['.github/workflows/issue-292-visual-candidates.yml']
+permissions:
+  contents: read
+jobs:
+  candidates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/setup-chromium
+      - name: Install visual baseline fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core
+      - run: bun run test:visual:rebaseline
+      - name: Export changed synthetic screenshot candidates
+        run: |
+          git diff --name-only -- tests/visual/ui-visual.spec.ts-snapshots/ | while IFS= read -r path; do
+            printf 'CANDIDATE-BEGIN %s\n' "$path"
+            base64 -w 4096 "$path" | sed 's/^/CANDIDATE-DATA /'
+            printf 'CANDIDATE-END %s\n' "$path"
+          done
