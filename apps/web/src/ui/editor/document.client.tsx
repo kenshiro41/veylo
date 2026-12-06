@@ -1,5 +1,13 @@
 import { shallow } from "@tanstack/react-store";
-import { type ComponentProps, lazy, Suspense, useEffect, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  type RefObject,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   add,
   ensurePageDocument,
@@ -9,7 +17,9 @@ import {
   updatePage,
   useVault,
 } from "@/application/vault.client";
+import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
 import { mergeTags } from "@/ui/editor/page-tags";
+import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { type OpenPanel } from "@/ui/panel";
@@ -24,16 +34,16 @@ const Editor = lazy(() => import("@/ui/editor/editor.client"));
 const emptyTags: string[] = [];
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
 const createPage = () => run(() => add());
-function usePageTitle(item: DocumentItem | undefined): ComponentProps<"input">["onChange"] {
+function usePageTitle(item: DocumentItem): ComponentProps<"input">["onChange"] {
   return (event) => {
-    if (item) run(() => updatePage(item.id, { title: event.target.value }));
+    run(() => updatePage(item.id, { title: event.target.value }));
   };
 }
-function usePageDocumentReady(itemId: string | undefined, loading: boolean) {
+function usePageDocumentReady(itemId: string, loading: boolean) {
   const [tick, setTick] = useState(0);
-  const docReady = Boolean(itemId && tick >= 0 && hasPageDocument(itemId));
+  const docReady = tick >= 0 && hasPageDocument(itemId);
   useEffect(() => {
-    if (!itemId || loading || docReady) return;
+    if (loading || docReady) return;
     let active = true;
     ensurePageDocument(itemId)
       .then(() => {
@@ -61,27 +71,74 @@ export default function Document({
   dark: boolean;
   panel: OpenPanel;
 }) {
-  const changeTitle = usePageTitle(item);
   const workspaceReadOnly = useVault(isWorkspaceReadOnly);
-  const loading = useVault((state) => !!item && state.uncachedPages.has(item.id));
+  if (!item) return <EmptyDocument missing={missing} readOnly={workspaceReadOnly} />;
+  return (
+    <DocumentView
+      key={item.id}
+      item={item}
+      dark={dark}
+      panel={panel}
+      workspaceReadOnly={workspaceReadOnly}
+    />
+  );
+}
+
+function DocumentView({
+  item,
+  dark,
+  panel,
+  workspaceReadOnly,
+}: {
+  item: DocumentItem;
+  dark: boolean;
+  panel: OpenPanel;
+  workspaceReadOnly: boolean;
+}) {
+  const changeTitle = usePageTitle(item);
+  const loading = useVault((state) => state.uncachedPages.has(item.id));
   const readOnly = workspaceReadOnly || loading;
-  const docReady = usePageDocumentReady(item?.id, loading);
-  if (!item) return <EmptyDocument missing={missing} readOnly={readOnly} />;
+  const docReady = usePageDocumentReady(item.id, loading);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const search = useDocumentSearch({
+    title: item.title,
+    titleInputRef,
+    triggerRef: searchTriggerRef,
+  });
+
   return (
     <article className={styles.document} data-testid="document">
+      {search.open && (
+        <DocumentSearchBar
+          query={search.query}
+          activeIndex={search.activeIndex}
+          total={search.total}
+          inputRef={search.inputRef}
+          onQueryChange={search.changeQuery}
+          onNext={search.nextMatch}
+          onPrev={search.prevMatch}
+          onClose={search.closeSearch}
+        />
+      )}
       <div className={styles.headerRow}>
         <PageIcon item={item} readOnly={readOnly} />
-        <DocumentActions item={item} panel={panel} readOnly={readOnly} />
+        <DocumentActions
+          item={item}
+          panel={panel}
+          readOnly={readOnly}
+          searchOpen={search.open}
+          searchTriggerRef={searchTriggerRef}
+          onToggleSearch={search.toggleSearch}
+        />
       </div>
-      <input
-        className={styles.title}
-        data-editor-title=""
-        aria-label="ページタイトル"
-        value={item.title}
-        maxLength={300}
-        placeholder="無題のページ"
-        onChange={changeTitle}
+      <PageTitleInput
+        title={item.title}
         readOnly={readOnly}
+        onChange={changeTitle}
+        inputRef={titleInputRef}
+        matches={search.titleMatches}
+        activeMatch={search.activeMatch}
       />
       <PageProperties item={item} readOnly={readOnly} />
       <hr className={styles.rule} data-testid="document-rule" />
@@ -90,7 +147,13 @@ export default function Document({
       </output>
       {!loading && docReady && (
         <Suspense fallback={<output className={styles.statusText}>エディタを開いています…</output>}>
-          <Editor key={item.id} item={item} dark={dark} readOnly={readOnly} />
+          <Editor
+            key={item.id}
+            item={item}
+            dark={dark}
+            readOnly={readOnly}
+            onSearchTargetChange={search.setSearchTarget}
+          />
         </Suspense>
       )}
       {readOnly && (
@@ -102,6 +165,7 @@ export default function Document({
     </article>
   );
 }
+
 function useDocumentActionsModel({ item, panel }: { item: DocumentItem; panel: OpenPanel }) {
   const favorite = () =>
     run(() => updatePage(item.id, (current) => ({ favorite: !current.favorite })));
@@ -114,14 +178,30 @@ function DocumentActions({
   item,
   panel,
   readOnly,
+  searchOpen,
+  searchTriggerRef,
+  onToggleSearch,
 }: {
   item: DocumentItem;
   panel: OpenPanel;
   readOnly: boolean;
+  searchOpen: boolean;
+  searchTriggerRef: RefObject<HTMLButtonElement | null>;
+  onToggleSearch: () => void;
 }) {
   const { favorite, history, remove } = useDocumentActionsModel({ item, panel });
   return (
     <div className={styles.actions}>
+      <IconButton
+        ref={searchTriggerRef}
+        name="search"
+        size="row"
+        label="ページ内を検索"
+        active={searchOpen}
+        aria-expanded={searchOpen}
+        aria-controls="document-search-bar"
+        onClick={onToggleSearch}
+      />
       {!readOnly && (
         <IconButton
           name="star"
