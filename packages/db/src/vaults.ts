@@ -8,7 +8,6 @@ import {
   type Envelope,
   requireValue,
 } from "@veylo/shared";
-import { KEY_HISTORY_PAGE_SIZE } from "@veylo/shared/key-history";
 import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
 import {
   users,
@@ -21,6 +20,18 @@ import {
   workspaceMembers,
   workspaceInvitations,
 } from "./schema";
+import {
+  currentWorkspaceHistory,
+  currentWorkspaceWrappingKey,
+  databaseNow,
+  invitationHistoryScope,
+  type InvitationHistoryRequest,
+  keyHistoryPage,
+  stopWorkspaceSharing,
+  workspaceHistoryMatches,
+  workspaceHistoryScope,
+} from "./workspace-key-history";
+
 export class D1VaultRepository {
   protected db;
   constructor(
@@ -57,16 +68,29 @@ export class D1VaultRepository {
   }
   async personalKeyHistory(userId: string, vaultId: string, atOrBelow: number) {
     if (!this.sessionId) return [];
-    const rows = await this.db
-      .select({ segment: keyHistorySegments.segment })
-      .from(keyHistorySegments)
-      .where(sql`${keyHistorySegments.vaultId} = ${vaultId}
-        and ${keyHistorySegments.keyVersion} <= ${atOrBelow} and ${this.authorized(userId)}
+    return keyHistoryPage(
+      this.db,
+      atOrBelow,
+      sql`${keyHistorySegments.vaultId} = ${vaultId} and ${this.authorized(userId)}
         and exists (select 1 from vaults where id = ${vaultId} and user_id = ${userId}
-          and kind in ('notes', 'passwords') and deleted = 0)`)
-      .orderBy(sql`${keyHistorySegments.keyVersion} desc`)
-      .limit(KEY_HISTORY_PAGE_SIZE);
-    return rows.map(({ segment }) => segment);
+          and kind in ('notes', 'passwords') and deleted = 0)`,
+    );
+  }
+  async workspaceKeyHistory(userId: string, workspaceId: string, atOrBelow: number) {
+    if (!this.sessionId) return [];
+    return keyHistoryPage(
+      this.db,
+      atOrBelow,
+      workspaceHistoryScope(userId, workspaceId, this.authorized(userId)),
+    );
+  }
+  async invitationKeyHistory(userId: string, input: InvitationHistoryRequest) {
+    if (!this.sessionId) return [];
+    return keyHistoryPage(
+      this.db,
+      input.atOrBelow,
+      invitationHistoryScope(input, this.authorized(userId)),
+    );
   }
   roomMutationVault(sessionId: string, userId: string, vaultId: string) {
     return this.db
@@ -149,16 +173,25 @@ export class D1VaultRepository {
         metadata: workspaces.metadata,
         access: workspaceMembers.access,
         role: workspaceMembers.role,
+        history: keyHistorySegments.segment,
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
       .innerJoin(vaults, eq(vaults.id, workspaces.id))
-      .where(and(eq(workspaceMembers.userId, userId), eq(vaults.deleted, false)));
-    return [{ id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null }, ...shared];
-  }
-  private currentWorkspaceWrappingKey(userId: string, { vaultId, keyVersion }: WorkspaceAccess) {
-    return sql`exists (select 1 from vaults where id = ${vaultId} and user_id = ${userId}
-      and kind = 'notes' and deleted = 0 and key_version = ${keyVersion})`;
+      .leftJoin(keyHistorySegments, currentWorkspaceHistory)
+      .where(
+        and(
+          eq(workspaceMembers.userId, userId),
+          eq(vaults.deleted, false),
+          this.authorized(userId),
+        ),
+      );
+    return [
+      { id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null },
+      ...shared.map(({ history, ...workspace }) =>
+        history ? { ...workspace, history } : workspace,
+      ),
+    ];
   }
   async createWorkspace(userId: string, workspace: Workspace) {
     const access = requireValue(workspace.access);
@@ -168,7 +201,7 @@ export class D1VaultRepository {
         .insert(vaults)
         .select(sql`select ${workspace.id}, ${userId}, 'workspace', 1, 1,
         ${Date.now()}, 0 where ${this.authorized(userId)}
-        and ${this.currentWorkspaceWrappingKey(userId, access)}`)
+        and ${currentWorkspaceWrappingKey(userId, access)}`)
         .onConflictDoNothing(),
       this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
         ${JSON.stringify(workspace.metadata)} where changes() = 1`),
@@ -249,82 +282,35 @@ export class D1VaultRepository {
     return result.meta.changes === 1;
   }
   async stopSharing(userId: string, workspace: Workspace, baseVersion: number) {
-    const memberId = crypto.randomUUID();
-    const wrappingKey = requireValue(workspace.access);
-    const access = JSON.stringify(wrappingKey);
-    const ownsCurrent = sql`exists (select 1 from vaults where id = ${workspace.id}
-      and user_id = ${userId} and kind = 'workspace' and deleted = 0
-      and key_version = ${baseVersion} and exists (select 1 from workspace_members
-        where workspace_id = ${workspace.id} and user_id = ${userId}))`;
-    const metadataMatches = sql`exists (select 1 from workspaces where id = ${workspace.id}
-      and metadata = ${JSON.stringify(workspace.metadata)})`; // A fresh owner membership ID prevents identical retries from repeating cleanup after a failed CAS.
-    const ownsNext = sql`exists (select 1 from workspace_members m inner join vaults v
-      on v.id = m.workspace_id where m.workspace_id = ${workspace.id}
-      and m.id = ${memberId} and m.user_id = ${userId} and m.access = ${access}
-      and v.user_id = ${userId} and v.key_version = ${baseVersion + 1}) and ${metadataMatches}`;
-    const changedOwner = sql`exists (select 1 from workspace_members where workspace_id = ${workspace.id}
-      and id = ${memberId} and user_id = ${userId} and access = ${access})`;
-    const result = await this.db.batch([
-      this.db
-        .update(workspaceMembers)
-        .set({ id: memberId, access: wrappingKey })
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, workspace.id),
-            eq(workspaceMembers.userId, userId),
-            ownsCurrent,
-            this.currentWorkspaceWrappingKey(userId, wrappingKey),
-            this.authorized(userId),
-          ),
-        ),
-      this.db
-        .update(workspaces)
-        .set({ metadata: workspace.metadata })
-        .where(and(eq(workspaces.id, workspace.id), changedOwner)),
-      this.db
-        .update(vaults)
-        .set({ keyVersion: baseVersion + 1, updatedAt: Date.now() })
-        .where(
-          and(
-            eq(vaults.id, workspace.id),
-            ownsCurrent,
-            sql`exists (select 1 from workspace_members where workspace_id = ${workspace.id}
-          and id = ${memberId} and user_id = ${userId} and access = ${access})`,
-          ),
-        ),
-      this.db
-        .delete(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, workspace.id),
-            sql`${workspaceMembers.userId} <> ${userId}`,
-            ownsNext,
-          ),
-        ),
-      this.db
-        .delete(workspaceInvitations)
-        .where(and(eq(workspaceInvitations.workspaceId, workspace.id), ownsNext)),
-    ]);
-    if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
-    return result[0].meta.changes === 1;
+    const stopped = await stopWorkspaceSharing(this.db, workspace, {
+      userId,
+      baseVersion,
+      authorized: this.authorized(userId),
+    });
+    if (!stopped) await this.assertAuthorized(userId);
+    return stopped;
   }
   async addInvitation(
     input: typeof workspaceInvitations.$inferInsert,
     keyVersion = 1,
     actorId?: string,
+    historyDigest?: string,
   ) {
     const result = await this.db
       .insert(workspaceInvitations)
       .select(sql`select ${input.id}, ${input.workspaceId},
       ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}, ${input.role ?? "editor"}
-      from vaults where id = ${input.workspaceId} and deleted = 0 and key_version = ${keyVersion}
+      from vaults where id = ${input.workspaceId} and kind = 'workspace'
+      and deleted = 0 and key_version = ${keyVersion}
+      and ${workspaceHistoryMatches(input.workspaceId, keyVersion, historyDigest)}
       and ${this.authorized(actorId ?? "")} ${actorId === undefined ? sql`` : sql`and user_id = ${actorId}`}`)
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(actorId ?? "");
     return result;
   }
-  invitation(id: string, hash: string) {
-    return this.db
+  async invitation(id: string, hash: string, userId?: string) {
+    if (this.sessionId && userId === undefined) return;
+    const invitation = await this.db
       .select({
         id: workspaces.id,
         ownerId: workspaces.ownerId,
@@ -333,33 +319,50 @@ export class D1VaultRepository {
         encryptedKey: workspaceInvitations.encryptedKey,
         expiresAt: workspaceInvitations.expiresAt,
         role: workspaceInvitations.role,
+        history: keyHistorySegments.segment,
       })
       .from(workspaceInvitations)
       .innerJoin(workspaces, eq(workspaces.id, workspaceInvitations.workspaceId))
       .innerJoin(vaults, eq(vaults.id, workspaces.id))
+      .leftJoin(keyHistorySegments, currentWorkspaceHistory)
       .where(
         and(
           eq(workspaceInvitations.id, id),
           eq(workspaceInvitations.tokenHash, hash),
-          gt(workspaceInvitations.expiresAt, Date.now()),
+          sql`${workspaceInvitations.expiresAt} > ${databaseNow}`,
+          eq(vaults.kind, "workspace"),
+          eq(vaults.deleted, false),
+          userId === undefined ? undefined : this.authorized(userId),
         ),
       )
       .get();
+    if (!invitation) return;
+    const { history, ...preview } = invitation;
+    return history ? { ...preview, history } : preview;
   }
   async joinWorkspace(
     userId: string,
     id: string,
     hash: string,
-    { access, keyVersion }: { access: WorkspaceAccess; keyVersion: number },
+    {
+      access,
+      keyVersion,
+      historyDigest,
+    }: {
+      access: WorkspaceAccess;
+      keyVersion: number;
+      historyDigest?: string;
+    },
   ) {
     const memberId = crypto.randomUUID(); // The insert and token consumption are one D1 transaction, including concurrent joins.
     const result = await this.db.batch([
       this.db
         .insert(workspaceMembers)
         .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role from workspace_invitations
-        where id = ${id} and token_hash = ${hash} and expires_at > ${Date.now()}
+        where id = ${id} and token_hash = ${hash} and expires_at > ${databaseNow}
         and ${this.authorized(userId)}
-        and ${this.currentWorkspaceWrappingKey(userId, access)}
+        and ${currentWorkspaceWrappingKey(userId, access)}
+        and ${workspaceHistoryMatches(sql`workspace_invitations.workspace_id`, keyVersion, historyDigest)}
         and exists (select 1 from vaults where id = workspace_invitations.workspace_id
           and kind = 'workspace' and deleted = 0 and key_version = ${keyVersion})
         `)
