@@ -18,9 +18,9 @@
 }
 
 .button[data-variant="primary"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
 }
 
 .button[data-variant="destructive"] {
@@ -29,7 +29,13 @@
   color: var(--on-danger);
 }
 
-.button[data-variant]:hover:not(:disabled) {
+.button[data-variant="primary"]:hover:not(:disabled),
+.button[data-variant="primary"]:active:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.button[data-variant="destructive"]:hover:not(:disabled) {
   filter: brightness(0.9);
 }
 
