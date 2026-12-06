@@ -69,9 +69,12 @@ test.describe("スマートフォンのブロック追加", () => {
     ).toBe(true);
     const input = page.getByLabel("画像をアップロード", { exact: true });
     await expect(input).toHaveAttribute("accept", "image/*");
+    const picker = panel.getByText("画像をアップロード", { exact: true });
+    await expect(picker).toHaveCSS("background-color", "rgb(37, 99, 235)");
+    await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      panel.getByText("画像をアップロード", { exact: true }).tap(),
+      picker.tap(),
     ]);
     await chooser.setFiles({
       name: "toolbar.png",
@@ -93,6 +96,54 @@ test.describe("スマートフォンのブロック追加", () => {
     await expect(replacement.getByText("画像をアップロード", { exact: true })).toBeVisible();
   });
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`エディタ添付操作がブランド Primary と操作状態を継承する: ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.addInitScript((mode) => localStorage.setItem("veylo-theme", mode), theme);
+    await openSample(page);
+    await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
+    await page.getByText("最後の段落", { exact: true }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/");
+    await page.getByRole("listbox").getByRole("option", { name: /^画像/ }).click();
+
+    const panel = page.locator(".bn-panel");
+    const picker = panel.getByText("画像をアップロード", { exact: true });
+    const input = panel.getByLabel("画像をアップロード", { exact: true });
+    const primary = "rgb(37, 99, 235)";
+    const hover = theme === "dark" ? "rgb(45, 104, 235)" : "rgb(29, 78, 216)";
+    const focus = theme === "dark" ? "rgb(147, 197, 253)" : primary;
+
+    await expect(picker).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(picker).toHaveCSS("background-color", primary);
+    await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
+
+    await panel.getByRole("tab", { selected: true }).focus();
+    await page.keyboard.press("Tab");
+    await input.focus();
+    await expect(input).toBeFocused();
+    await expect(picker).toHaveCSS("outline-style", "solid");
+    await expect(picker).toHaveCSS("outline-color", focus);
+    await expect(picker).toHaveCSS("background-color", primary);
+
+    await picker.hover();
+    await expect(picker).toHaveCSS("background-color", hover);
+    await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
+    await page.mouse.down();
+    try {
+      await expect.poll(() => picker.evaluate((element) => element.matches(":active"))).toBe(true);
+      await expect(picker).toHaveCSS("background-color", hover);
+      await expect(picker).toHaveCSS("color", "rgb(255, 255, 255)");
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+    await expect(picker).toHaveCSS("background-color", primary);
+  });
+}
 
 test.describe("スマートフォンのキーボード表示", () => {
   test.use({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });

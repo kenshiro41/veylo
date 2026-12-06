@@ -1321,19 +1321,23 @@
   padding-inline: var(--space-3);
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary);
+  color: var(--on-primary);
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
 }
 
 .attachmentPicker:hover,
-.root :global(.bn-panel .bn-button:hover) {
-  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
+.attachmentPicker:active,
+.root :global(.bn-panel .bn-button:hover:not(:disabled):not([aria-disabled="true"])),
+.root :global(.bn-panel .bn-button:active:not(:disabled):not([aria-disabled="true"])) {
+  background: var(--primary-hover);
 }
 
-.attachmentPicker:has(input:focus-visible) {
+.attachmentPicker:has(input:focus-visible),
+.root :global(.bn-panel .bn-button:focus-visible),
+.root :global(.bn-panel .bn-button[data-focus-visible]) {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: var(--focus-offset);
 }
