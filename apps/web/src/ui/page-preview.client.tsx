@@ -58,8 +58,9 @@ function Inline({ content }: { content: unknown }) {
         </span>
       );
     }
-    if (node.type !== "text")
+    if (node.type !== "text") {
       return <span key={key}>未対応のインライン要素：{text(node.type) || "不明"}</span>;
+    }
     return <span key={key}>{styledText(node)}</span>;
   });
 }
@@ -342,8 +343,9 @@ function ListGroup({ group }: { group: BlockGroup }) {
 
 function Blocks({ blocks }: { blocks: unknown[] }) {
   return groupBlocks(blocks).map((group) => {
-    if (group.kind === "block")
+    if (group.kind === "block") {
       return group.entries.map(({ key, block }) => <BlockContent key={key} block={block} />);
+    }
     return <ListGroup key={group.entries[0].key} group={group} />;
   });
 }

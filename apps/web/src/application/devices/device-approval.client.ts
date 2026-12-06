@@ -66,8 +66,9 @@ function parseConfirmation(confirmation: string) {
     !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
     !v.safeParse(devicePublicKeySchema, encryptPublicKey).success ||
     !v.safeParse(fingerprintSchema, digest).success
-  )
+  ) {
     throw new Error("承認確認情報の形式が一致しません");
+  }
   return { id, signPublicKey, encryptPublicKey, digest };
 }
 
@@ -92,16 +93,19 @@ export async function verifyApprovalConfirmation(params: {
     grant.targetDeviceId !== request.deviceId ||
     claimed.approverSignPublicKey !== signPublicKey ||
     keys.bundle.id !== request.userId
-  )
+  ) {
     throw new Error("承認確認情報が一致しません。承認済みの端末でやり直してください");
-  if (accessKeyVersion(keys) !== grant.accessKeyVersion)
+  }
+  if (accessKeyVersion(keys) !== grant.accessKeyVersion) {
     throw new Error("端末の鍵共有世代が一致しません");
+  }
   const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
   const pin = { id, signPublicKey, encryptPublicKey, keyFingerprint };
   const { revoked } = await checkDevicePin(store, request.userId, pin);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
-  if ((await approvalDigest(request, pin, grant, keys)) !== digest)
+  if ((await approvalDigest(request, pin, grant, keys)) !== digest) {
     throw new Error("承認確認情報が古いか一致しません。承認済みの端末でやり直してください");
+  }
   return pin;
 }
 
@@ -120,8 +124,9 @@ export async function approvalConfirmation(input: {
   oob?: OobAuthorization;
 }) {
   const { request, approver, grant, keys, oob } = input;
-  if (!oob)
+  if (!oob) {
     return { confirmation: await formatApprovalConfirmation(request, approver, grant, keys) };
+  }
   return {
     confirmation: "",
     receipt: {

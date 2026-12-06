@@ -53,8 +53,9 @@ export async function checkDevicePin(store: LocalStore, userId: string, pin: Dev
       (known.signPublicKey !== pin.signPublicKey ||
         known.encryptPublicKey !== pin.encryptPublicKey ||
         known.keyFingerprint !== pin.keyFingerprint)
-    )
+    ) {
       throw new Error("照合済みの端末の公開鍵が一致しません");
+    }
   }
   return { ...trust, existing, pending };
 }
@@ -134,8 +135,9 @@ export function rejectDeviceApprovalPin(
 ) {
   return store.transaction("rw", store.meta, async () => {
     const trust = await loadDeviceTrust(store, userId);
-    if (trust.pins.some(({ id }) => id === deviceId))
+    if (trust.pins.some(({ id }) => id === deviceId)) {
       throw new Error("照合済みの端末を取り消すには端末を失効させてください");
+    }
     const uncertain = trust.pendingPins?.some(({ id }) => id === deviceId) ?? false;
     if (pendingOnly && !uncertain) throw new Error("未確定の端末承認がありません");
     await writeDeviceTrust(store, userId, revokedTrust(trust, [deviceId]));
@@ -209,8 +211,9 @@ export async function consumeApprovalRequest(
     !active ||
     active.method !== request.method ||
     formatApprovalRequest(active) !== formatApprovalRequest(request)
-  )
+  ) {
     throw new Error("端末の承認リクエストが変更されました。もう一度確認してください");
+  }
   const { revoked } = await loadDeviceTrust(store, request.userId);
   if (revoked.includes(request.deviceId)) throw new Error("この端末は失効済みです");
   assertCurrent?.();
@@ -227,13 +230,15 @@ export async function persistOobApprovalRequest(
 ) {
   return store.transaction("rw", store.meta, async () => {
     const existing = await loadApprovalRequest(store, session);
-    if (!existing || session.userId !== request.userId || session.deviceId !== request.deviceId)
+    if (!existing || session.userId !== request.userId || session.deviceId !== request.deviceId) {
       throw new Error("端末の承認リクエストが変更されました");
+    }
     if (
       automatic &&
       (existing.method === "oob" || existing.manualSelected || existing.nonce !== automatic.nonce)
-    )
+    ) {
       return false;
+    }
     automatic?.assertCurrent();
     await store.meta.put({ key: requestKey(request), value: request });
     return true;
@@ -250,8 +255,9 @@ export async function parsePeerDevicePin(input: string, session: Session): Promi
     !v.safeParse(idSchema, id).success ||
     !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
     !v.safeParse(devicePublicKeySchema, encryptPublicKey).success
-  )
+  ) {
     throw new Error("照合情報がこのアカウントの別端末と一致しません");
+  }
   const keyFingerprint = await computeDeviceFingerprint(id, signPublicKey, encryptPublicKey);
   return { id, signPublicKey, encryptPublicKey, keyFingerprint };
 }

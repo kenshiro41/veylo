@@ -128,12 +128,13 @@ function PasskeyList({ rows, busy }: { rows: PasskeyRow[]; busy: boolean }) {
 
 function RegisteredPasskeys() {
   const { rows, busy, load } = useRegisteredPasskeys();
-  if (!rows)
+  if (!rows) {
     return (
       <div className={styles.actions}>
         <Button label="登録済みパスキーを表示" onClick={load} busy={busy} />
       </div>
     );
+  }
   return <PasskeyList rows={rows} busy={busy} />;
 }
 

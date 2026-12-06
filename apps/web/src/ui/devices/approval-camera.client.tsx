@@ -57,8 +57,9 @@ function useApprovalCamera() {
         setSelectedId(result.requestId);
       }
     } catch {
-      if (!operation.signal.aborted)
+      if (!operation.signal.aborted) {
         setError("カメラで読み取れませんでした。承認リンクを使用できます。");
+      }
     } finally {
       if (owner.current === operation) {
         owner.current = null;

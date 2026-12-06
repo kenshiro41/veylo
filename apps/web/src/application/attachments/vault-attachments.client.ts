@@ -34,8 +34,9 @@ export class VaultAttachments {
       bytes.fill(0);
     }
     this.actions().assertOpenGeneration(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
     assertWorkspaceWritable();
     await store.attachments.put({ id: asset.id, asset, uploaded: 0 });
     return `veylo-file:${asset.id}`;
@@ -136,8 +137,9 @@ export class VaultAttachments {
   attachmentUrl = async (value: string) => {
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);
-    if (!/^veylo-file:[0-9a-f-]{36}$/.test(value))
+    if (!/^veylo-file:[0-9a-f-]{36}$/.test(value)) {
       throw new Error("外部ファイルの自動読み込みは無効です");
+    }
     const expectedVaultId = this.actions().notesVault()?.id;
     const { bytes } = await this.loadVerifiedAttachment(
       value.slice("veylo-file:".length),

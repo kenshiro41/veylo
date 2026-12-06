@@ -63,8 +63,9 @@ function maybeSignalChangedSpareName(params: {
   decrypted: string | undefined;
 }) {
   const { guard, rpId, previousEnvelope, serverEnvelope, decrypted } = params;
-  if (!serverEnvelope || !decrypted || sameDisplayNameEnvelope(previousEnvelope, serverEnvelope))
+  if (!serverEnvelope || !decrypted || sameDisplayNameEnvelope(previousEnvelope, serverEnvelope)) {
     return;
+  }
   schedulePasskeyDisplayNameSignal(guard, {
     rpId,
     userId: guard.bundleId,
@@ -137,8 +138,9 @@ async function applyPostSpareDisplayName(
   if (
     sameDisplayNameEnvelope(current.encryptedDisplayName, nextEnvelope) &&
     useVault.getState().accountDisplayName === decrypted
-  )
+  ) {
     return current;
+  }
   await cacheDisplayNameSafely(params.store, nextEnvelope);
   if (!isActiveApprovedCloudVault(params.guard)) return null;
   const { session: updated } = commitProfileDisplayNameState({

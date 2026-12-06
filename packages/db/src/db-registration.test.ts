@@ -159,7 +159,7 @@ it("removes only expired auth data and preserves devices, keys, and note history
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     for (const expiresAt of [now - 1, now, now + 1]) {
-      for (const purpose of ["register", "login", "reauth", "add-passkey"] as const)
+      for (const purpose of ["register", "login", "reauth", "add-passkey"] as const) {
         await accounts.addChallenge({
           id: crypto.randomUUID(),
           challenge: "random",
@@ -167,6 +167,7 @@ it("removes only expired auth data and preserves devices, keys, and note history
           deviceId: input.deviceId,
           expiresAt,
         });
+      }
       await accounts.startSession({
         id: crypto.randomUUID(),
         userId: input.bundle.id,

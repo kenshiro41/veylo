@@ -7,10 +7,12 @@ function assertConflictIdentity(
   local: LocalItem | undefined,
   current: Conflict | undefined,
 ) {
-  if (current?.version === version && current.remote.revisionId !== item.revisionId)
+  if (current?.version === version && current.remote.revisionId !== item.revisionId) {
     throw new Error("同期データの差し替えを検出しました");
-  if (local && local.item.vaultId !== item.vaultId)
+  }
+  if (local && local.item.vaultId !== item.vaultId) {
     throw new Error("アイテムの保管庫が一致しません");
+  }
 }
 
 // Conflict responses describe the current server head, unlike historical pull events.

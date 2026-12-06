@@ -114,12 +114,14 @@ export class VaultAccountAuth {
     const accountEpoch = this.runtime.accountGeneration;
     const session = useVault.getState().session;
     if (!session?.approved) throw new Error("同期にはパスキーでログインしてください");
-    if (await this.requiresApproval(store, session))
+    if (await this.requiresApproval(store, session)) {
       throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    }
     const credential = await this.reauthenticateAndSyncKeys(store, epoch);
     this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
     const { pendingKeys, bundle } = useVault.getState();
     const target = pendingKeys?.bundle ?? bundle;
     if (!target?.passkeyAccess) throw new Error("パスキー解除に対応していない保管庫です");
@@ -171,9 +173,11 @@ export class VaultAccountAuth {
     try {
       await withSessionChange(() => this.unlockApprovedSession(epoch));
     } catch (error) {
-      if (isDeviceRevokedError(error)) await this.related().session.lockRevokedDevice(true);
-      else if (error instanceof ApiError && error.status === 401)
+      if (isDeviceRevokedError(error)) {
+        await this.related().session.lockRevokedDevice(true);
+      } else if (error instanceof ApiError && error.status === 401) {
         this.related().session.clearCloudSession();
+      }
       throw error;
     }
     this.actions().syncInBackground();
@@ -183,8 +187,9 @@ export class VaultAccountAuth {
     const store = this.runtime.store;
     const { session } = useVault.getState();
     if (!store || !this.runtime.pendingPasskey || !session?.approved) return false;
-    if (await this.requiresApproval(store, session))
+    if (await this.requiresApproval(store, session)) {
       throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
+    }
     await this.finishLogin();
     return true;
   }
@@ -226,8 +231,9 @@ export class VaultAccountAuth {
       accountEpoch: p.accountEpoch,
       sealedVak: p.sealedVak,
     });
-    if (p.mode === "register")
+    if (p.mode === "register") {
       await saveLocalPasskeys(p.store, p.localRecord ? [p.localRecord] : []);
+    }
     await persistRegisteredDisplayName(p.store, p.encryptedDisplayName);
     if (p.accountEpoch === this.runtime.accountGeneration) {
       set({
@@ -254,8 +260,9 @@ export class VaultAccountAuth {
       p.devicePair.fingerprint,
       approvalRequest,
     );
-    if (p.mode === "login" && p.epoch === this.runtime.lockGeneration)
+    if (p.mode === "login" && p.epoch === this.runtime.lockGeneration) {
       this.related().session.rememberPendingUnlock(p.session, p.epoch, p.key);
+    }
     this.runtime.lockChannel?.postMessage("session");
     return p.session;
   }
@@ -407,8 +414,9 @@ export class VaultAccountAuth {
     if (!session || !session.approved) return;
     const target = state.pendingKeys ? state.pendingKeys.bundle : state.bundle;
     if (!target || !target.passkeyAccess) return;
-    if (proof.session.deviceId !== session.deviceId || proof.session.userId !== session.userId)
+    if (proof.session.deviceId !== session.deviceId || proof.session.userId !== session.userId) {
       return;
+    }
     return { proof, session, target };
   }
 }

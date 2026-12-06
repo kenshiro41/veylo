@@ -96,7 +96,7 @@ it("rejects expired, forged and differently signed human cookies on auth entrypo
     "veylo_human=forged",
     await humanCookie(env.TURNSTILE_SECRET_KEY, false, Date.now() - 1),
     await humanCookie("attacker-key", false),
-  ])
+  ]) {
     expect(
       (
         await call(
@@ -108,6 +108,7 @@ it("rejects expired, forged and differently signed human cookies on auth entrypo
         )
       ).status,
     ).toBe(403);
+  }
   expect(accounts.session).not.toHaveBeenCalled();
 });
 it("allows valid authenticated sessions on data and reauth APIs without Turnstile while enforcing expiry and reauth", async () => {
@@ -164,8 +165,9 @@ it("validates Turnstile on the server and grants a signed Secure cookie without 
     "Secure",
     "SameSite=Strict",
     "Path=/",
-  ])
+  ]) {
     expect(cookies()).toContain(attribute);
+  }
   expect(cookies()).not.toContain(env.TURNSTILE_SECRET_KEY);
   const human = cookies().split(";")[0];
   expect((await call("/turnstile/status", undefined, "GET", { Cookie: human }, false)).status).toBe(
@@ -219,8 +221,9 @@ it("rejects missing configuration and test keys outside local development", asyn
     env.APP_ORIGIN = origin;
     env.TURNSTILE_SITE_KEY = sitekey;
     env.TURNSTILE_SECRET_KEY = secret;
-    for (const path of ["/turnstile/verify", "/auth/login/options"])
+    for (const path of ["/turnstile/verify", "/auth/login/options"]) {
       expect((await call(path, { token: "token" }, "POST", {}, false)).status).toBe(503);
+    }
   }
   expect(fetch).not.toHaveBeenCalled();
   expect(accounts.addChallenge).not.toHaveBeenCalled();

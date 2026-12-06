@@ -143,8 +143,9 @@ it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
           if (field === "revision") event.item = { ...event.item, revisionId: crypto.randomUUID() };
           if (field === "item") event.item = { ...event.item, id: crypto.randomUUID() };
           if (field === "version") event.version++;
-          if (field === "ciphertext")
+          if (field === "ciphertext") {
             event.item = { ...event.item, content: { ...event.item.content, data: "AQAB" } };
+          }
           if (field === "vault") event.item = { ...event.item, vaultId: crypto.randomUUID() };
           return event;
         },

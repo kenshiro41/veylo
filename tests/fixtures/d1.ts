@@ -79,8 +79,9 @@ class Query implements D1PreparedStatement {
   raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
   raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
   raw(options?: { columnNames?: boolean }): Promise<unknown[]> {
-    if (options?.columnNames)
+    if (options?.columnNames) {
       return Promise.reject(new Error("Column headers are not used by the D1 fixture"));
+    }
     return prepareBound(getDatabase(), this.sql, this.params).raw();
   }
 }

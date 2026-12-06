@@ -92,15 +92,17 @@ authRoutes.post("/api/auth/reauth/options", async (c) => {
 });
 
 async function authenticate(c: Ctx, purpose: "login" | "reauth") {
-  if (purpose === "reauth")
+  if (purpose === "reauth") {
     await assertAuthNotThrottled(c, [
       await authFailureKey("reauth_account", currentSession(c).userId),
     ]);
+  }
   const ch = await consumeChallenge(c, purpose);
   const { response, deviceProof } = v.parse(loginVerifySchema, await c.req.json());
   const { credential, newCounter, rateLimitKeys } = await verifyAssertion(c, purpose, ch, response);
-  if (purpose === "reauth")
+  if (purpose === "reauth") {
     return finishReauth({ c, ch, deviceProof, credential, newCounter, rateLimitKeys });
+  }
   return loginSession({ c, ch, deviceProof, credential, newCounter });
 }
 

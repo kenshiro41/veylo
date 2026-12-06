@@ -46,8 +46,9 @@ it.each(["committed", "uncommitted", "disconnected"] as const)(
         if (outcome === "committed") throw new DOMException("response timed out", "TimeoutError");
         throw new TypeError("response lost");
       }
-      if (path === "/api/workspaces")
+      if (path === "/api/workspaces") {
         return Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []);
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       return Response.json({ events: [], cursor: 0, more: false });
     });
@@ -344,8 +345,9 @@ it("rejects pasted invitation links outside the invitation URL format before sen
     `${location.origin}/pages/#invite=${code}`,
     `${location.origin}/#invite=${code}.extra`,
   ];
-  for (const link of invalid)
+  for (const link of invalid) {
     await expect(joinWorkspace(link)).rejects.toThrow("招待リンクまたはコードが不正です");
+  }
   expect(fetch).not.toHaveBeenCalled();
 });
 

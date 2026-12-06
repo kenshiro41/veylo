@@ -145,8 +145,9 @@ export async function syncWatchPaths(
   if (matchesPaths(before, paths)) return "unchanged";
   productionSettings(await api(paths), target);
   const after = productionSettings(await api(), target);
-  if (!matchesPaths(after, paths))
+  if (!matchesPaths(after, paths)) {
     throw new SyncError("Cloudflare watch paths verification failed");
+  }
   return "updated";
 }
 

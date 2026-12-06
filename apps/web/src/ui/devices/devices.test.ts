@@ -185,12 +185,13 @@ it.each(["revoked", "unmatched"] as const)(
 function DialogFromLocation() {
   const { link, dismiss } = useAppLink();
   if (!link) return null;
-  if (link.kind === "workspace-invitation")
+  if (link.kind === "workspace-invitation") {
     return createElement(WorkspaceInvitationDialog, {
       invitation: link.code,
       close: dismiss,
       devices: dismiss,
     });
+  }
   if (link.kind !== "device-approval") return null;
   return createElement(DeviceApprovalDialog, {
     id: link.deviceId,
@@ -519,8 +520,9 @@ it("locks an open vault and clears plaintext UI when revoking the current device
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, peer]);
     if (url === "/api/sessions") return Response.json([{}, {}]);
-    if (url === "/api/auth/reauth/options")
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "challenge", deviceId: currentId });
+    }
     return Response.json({ ok: true });
   });
   const close = vi.fn();

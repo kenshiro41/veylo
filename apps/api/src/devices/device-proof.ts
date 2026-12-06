@@ -61,14 +61,16 @@ export async function assertDeviceProof(
     expectedKeys?: { signPublicKey: string; encryptPublicKey: string };
   },
 ) {
-  if (proof.deviceId !== params.expectedDeviceId)
+  if (proof.deviceId !== params.expectedDeviceId) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   if (
     params.expectedKeys &&
     (proof.signPublicKey !== params.expectedKeys.signPublicKey ||
       proof.encryptPublicKey !== params.expectedKeys.encryptPublicKey)
-  )
+  ) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   const valid = await verifyDeviceProof(proof.signPublicKey, proof.signature, {
     purpose: params.purpose,
     challenge: params.challenge,
@@ -114,8 +116,9 @@ export async function assertSignedGrant(params: {
     grant.approverDeviceId !== params.expectedApproverDeviceId ||
     grant.approverKind !== params.expectedKind ||
     grant.accessKeyVersion !== params.expectedAccessKeyVersion
-  )
+  ) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   const ok = await verifyDeviceGrantSignature({
     grant,
     userId: params.userId,

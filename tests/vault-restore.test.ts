@@ -500,11 +500,12 @@ it("preserves unsent attachments through viewer downgrade, backup, restore, and 
   const uploaded: string[] = [];
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces")
+    if (path === "/api/workspaces") {
       return Response.json([
         { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
         { ...shared, role: "editor" },
       ]);
+    }
     if (path === `/api/files/${attachmentId}` && init?.method === "PUT") {
       uploaded.push(path);
       return Response.json({ id: attachmentId });
@@ -583,8 +584,9 @@ it.each([
           const mutation = parse(mutationSchema, jsonBody(init));
           uploaded.push(mutation);
           const current = requireValue(events.at(-1));
-          if (mutation.baseVersion !== current.version)
+          if (mutation.baseVersion !== current.version) {
             return Response.json({ item: current.item, version: current.version }, { status: 409 });
+          }
           const ack = syncEvent(mutation.item, current.version + 1);
           events.push(ack);
           return Response.json(ack);
@@ -702,14 +704,16 @@ it.each([
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
         if (path === "/api/keys") return Response.json({ bundle, version: keyVersion });
-        if (path === "/api/workspaces")
+        if (path === "/api/workspaces") {
           return Response.json([{ id: vault.id, ownerId: bundle.id, metadata: null }]);
+        }
         if (path === "/api/sync" && init?.method === "POST") {
           const mutation = parse(mutationSchema, jsonBody(init));
           sent.push(mutation);
           const current = requireValue(events.at(-1));
-          if (mutation.baseVersion !== current.version)
+          if (mutation.baseVersion !== current.version) {
             return Response.json({ item: current.item, version: current.version }, { status: 409 });
+          }
           const ack = syncEvent(mutation.item, current.version + 1);
           events.push(ack);
           return Response.json(ack);
@@ -776,8 +780,9 @@ it.each([
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
         if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-        if (path === "/api/workspaces")
+        if (path === "/api/workspaces") {
           return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+        }
         if (path === "/api/sync" && init?.method === "POST") return push();
         return syncPullResponse(path, events);
       }),
@@ -874,8 +879,9 @@ it.each(["current", "legacy"] as const)(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
         if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-        if (path === "/api/workspaces")
+        if (path === "/api/workspaces") {
           return Response.json([{ id: vault.id, ownerId: initial.bundle.id, metadata: null }]);
+        }
         if (path === "/api/sync" && init?.method === "POST") {
           pushes.push(parse(mutationSchema, jsonBody(init)));
           return Response.json(event);

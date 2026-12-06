@@ -52,6 +52,7 @@
         "skipComments": true
       }
     ],
+    "eslint/curly": ["error", "multi-line", "consistent"],
     "eqeqeq": ["error", "always"],
     "no-debugger": "error",
     "no-console": "off",

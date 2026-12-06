@@ -52,10 +52,11 @@ it.each([false, true])(
       if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path.startsWith("/api/files/")) {
-        if (init?.method === "GET")
+        if (init?.method === "GET") {
           return alreadyUploaded
             ? Response.json(original)
             : Response.json({ error: "NOT_FOUND" }, { status: 404 });
+        }
         if (fail) throw new TypeError("upload interrupted");
         return Response.json({ id: original.id });
       }
@@ -91,12 +92,13 @@ it.each([false, true])(
     expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
       new Uint8Array([7, 8, 9]),
     );
-    if (alreadyUploaded)
+    if (alreadyUploaded) {
       expect(
         fetch.mock.calls.filter(
           ([path, init]) => path.startsWith("/api/files/") && init?.method === "PUT",
         ),
       ).toHaveLength(0);
+    }
   },
 );
 it("recovers an unacknowledged old-key write through a conflict after rotation", async () => {
@@ -114,8 +116,9 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
     if (init?.method === "POST") {
       const body = v.parse(mutationSchema, jsonBody(init));
       expect(body.item.keyVersion).toBe(2);
-      if (body.baseVersion === 0)
+      if (body.baseVersion === 0) {
         return Response.json({ item: original, version: 1 }, { status: 409 });
+      }
       expect(body.baseVersion).toBe(1);
       const event = { ...syncEvent(body.item), version: 2, cursor: 2 };
       events.push(event);
