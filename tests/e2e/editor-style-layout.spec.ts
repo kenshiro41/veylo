@@ -194,7 +194,7 @@ for (const width of [320, 390, 768]) {
       );
       expect(requireValue(menuBounds).y).toBeGreaterThanOrEqual(0);
       expect(requireValue(menuBounds).y + requireValue(menuBounds).height).toBeLessThanOrEqual(844);
-      await expect(page.getByRole("option", { name: /^見出し１/ })).toBeVisible();
+      await expect(page.getByRole("option", { name: /^見出し 1/ })).toBeVisible();
       await page.keyboard.press("Escape");
     });
   });
