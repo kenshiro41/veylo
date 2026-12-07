@@ -153,6 +153,7 @@ export function commitEditorBlockInsert(
       editor.setTextCursorPosition(next[0]);
       focusNextEditableBlock(editor);
     });
+    editor.focus();
     return;
   }
   const inserted = replaceTarget
@@ -162,6 +163,8 @@ export function commitEditorBlockInsert(
   focusNextEditableBlock(editor);
   if (options?.openFilePanel) {
     openInsertedFilePanel(editor, inserted.id);
+  } else {
+    editor.focus();
   }
 }
 
