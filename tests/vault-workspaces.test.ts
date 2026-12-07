@@ -45,7 +45,12 @@ import {
   unlock,
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
-import { backupSchema, mutationSchema, workspaceSchema, type SyncEvent } from "../packages/shared/src/index";
+import {
+  backupSchema,
+  mutationSchema,
+  workspaceSchema,
+  type SyncEvent,
+} from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
@@ -85,9 +90,10 @@ it.each(["rotation pending", "rejoined"] as const)(
     const asset = await encryptAttachment(key, workspace.id, 1, new Uint8Array([41, 42]));
     const row = { id: asset.id, asset, uploaded: 0 };
     await currentDb().attachments.put(row);
-    const fetch = vi.fn(async (path: string) => {
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([current]);
+      if (path === `/api/files/${asset.id}`) return Response.json({}, { status: 404 });
       return syncPullResponse(path, path.includes(workspace.id) ? [syncEvent(incoming)] : []);
     });
     vi.stubGlobal("fetch", fetch);
@@ -103,7 +109,9 @@ it.each(["rotation pending", "rejoined"] as const)(
     expect((await currentDb().conflicts.get(page.id))?.remote.revisionId).toBe(incoming.revisionId);
     expect(await currentDb().attachments.get(asset.id)).toEqual(row);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/sync");
-    expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`/api/files/${asset.id}`);
+    const attachmentCalls = fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`);
+    expect(attachmentCalls.length > 0).toBe(phase === "rejoined");
+    expect(attachmentCalls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   },
 );
 it("syncs unrelated current drafts while preserving a rejoined member's old drafts", async () => {
@@ -131,6 +139,9 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
       const event = syncEvent(item, baseVersion + 1, events.length + 1);
       events.push(event);
       return Response.json(event);
+    }
+    if (path === `/api/files/${oldAsset.id}` && init?.method !== "PUT") {
+      return Response.json({}, { status: 404 });
     }
     if (path.startsWith("/api/files/") && init?.method === "PUT") {
       return Response.json({ ok: true });
@@ -160,6 +171,90 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   expect((await currentDb().attachments.get(oldAsset.id))?.uploaded).toBe(0);
   expect((await currentDb().attachments.get(newAsset.id))?.uploaded).toBe(1);
 });
+
+it.each(["lost acknowledgement", "restored backup"] as const)(
+  "recovers registered historical attachments after %s without publishing unregistered ones",
+  async (source) => {
+    const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+    await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+    const oldKey = requireValue(initial.keys.get(workspace.id));
+    const registered = await encryptAttachment(oldKey, workspace.id, 1, new Uint8Array([1]));
+    const unregistered = await encryptAttachment(oldKey, workspace.id, 1, new Uint8Array([2]));
+    const page = {
+      ...createItem(),
+      blocks: [{ type: "paragraph", content: `veylo-file:${registered.id}` }],
+    };
+    const confirmed = await encryptItem(oldKey, workspace.id, 1, page.id, page);
+    const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+    await currentDb().meta.put({ key: "workspaces", value: [current] });
+    await currentDb().apply(syncEvent(confirmed));
+    await currentDb().attachments.bulkPut([
+      { id: registered.id, asset: registered, uploaded: source === "restored backup" ? 1 : 0 },
+      { id: unregistered.id, asset: unregistered, uploaded: 0 },
+    ]);
+    await switchWorkspace(workspace.id);
+    if (source === "restored backup") {
+      const { text } = await backup(initial.recoveryKey);
+      await lockVault();
+      closeAccountStore();
+      await deleteAllAccountStores();
+      useVault.reset({ phase: "setup" });
+      await restore(text, initial.recoveryKey);
+      await switchWorkspace(workspace.id);
+    }
+    expect((await currentDb().attachments.get(registered.id))?.uploaded).toBe(0);
+
+    await updatePage(page.id, { title: "Current edit" });
+    const held = {
+      ...createItem(),
+      blocks: [{ type: "paragraph", content: `veylo-file:${unregistered.id}` }],
+    };
+    const fresh = createItem();
+    await save(held);
+    await save(fresh);
+    const events = [syncEvent(confirmed)];
+    const uploaded: string[] = [];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([current]);
+      if (path === "/api/sync" && init?.method === "POST") {
+        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+        const event = syncEvent(item, baseVersion + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      }
+      if (path.startsWith("/api/files/")) {
+        if (init?.method === "PUT") {
+          uploaded.push(path);
+          return Response.json({ ok: true });
+        }
+        return path === `/api/files/${registered.id}`
+          ? Response.json(registered)
+          : Response.json({}, { status: 404 });
+      }
+      return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(events.slice(1).map(({ item }) => item.id).sort()).toEqual([page.id, fresh.id].sort());
+    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+      held.id,
+    ]);
+    expect(await currentDb().attachments.get(registered.id)).toEqual({
+      id: registered.id,
+      asset: registered,
+      uploaded: 1,
+    });
+    expect(await currentDb().attachments.get(unregistered.id)).toEqual({
+      id: unregistered.id,
+      asset: unregistered,
+      uploaded: 0,
+    });
+    expect(uploaded).toEqual([]);
+  },
+);
 
 it("preserves rejoined draft provenance across an authenticated backup and clean restore", async () => {
   const created = await newWorkspace(initial.bundle, initial.keys, "Shared");

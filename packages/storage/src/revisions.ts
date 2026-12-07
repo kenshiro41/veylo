@@ -1,5 +1,5 @@
 import { Dexie, type EntityTable, type Transaction } from "dexie";
-import { type EncryptedItem } from "@veylo/shared";
+import { type EncryptedItem, type Mutation } from "@veylo/shared";
 
 type HistoryOrderKey = [
   itemId: string,
@@ -110,6 +110,36 @@ export async function pendingDraftKeyVersion(
     if (row.version !== undefined || (row.localOrder ?? 0) < confirmedOrder) return version;
     return Math.min(version, row.draftKeyVersion ?? row.item.keyVersion);
   }, item.keyVersion);
+}
+
+async function nextDraftKeyVersion(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: EncryptedItem,
+  pending: Mutation | undefined,
+) {
+  if (!pending || item.keyVersion === 1) return item.keyVersion;
+  const revision = await revisions.get(pending.id);
+  if (revision?.version !== undefined) return item.keyVersion;
+  return Math.min(item.keyVersion, await pendingDraftKeyVersion(revisions, pending.item));
+}
+
+export async function createPendingRevision(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: EncryptedItem,
+  pending: Mutation | undefined,
+  baseVersion: number,
+  localOrder: number,
+): Promise<LocalRevision> {
+  const draftKeyVersion = await nextDraftKeyVersion(revisions, item, pending);
+  return withHistoryOrder({
+    id: item.revisionId,
+    itemId: item.id,
+    item,
+    baseVersion,
+    initialBaseVersion: baseVersion,
+    ...(item.keyVersion > 1 ? { draftKeyVersion } : {}),
+    localOrder,
+  });
 }
 
 export function latestConfirmedRevision(
