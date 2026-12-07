@@ -58,6 +58,9 @@ test.describe("スマートフォンのブロック追加", () => {
     await menu.getByRole("option", { name: /^画像/ }).tap();
     const panel = page.locator(".bn-panel");
     await expect(panel).toBeVisible();
+    await expect
+      .poll(() => panel.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
     const editorBackground = "rgb(0, 0, 0)";
     await expect(page.locator(".bn-editor")).toHaveCSS("background-color", editorBackground);
     await expect(panel).toHaveCSS("background-color", editorBackground);
@@ -395,6 +398,38 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
   await expect(probe).toHaveCount(0);
 });
 
+// BlockNote hides the side menu on ancestor scroll. Finish scrolling before moving
+// the pointer so a pending scroll event cannot dismiss a newly opened menu.
+async function hoverSideMenuTarget(target: Locator) {
+  await target.evaluate(async (element) => {
+    element.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  await target.hover();
+}
+
+test("SideMenu + の検索確定後に本文を続けて編集し Undo できる", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+  const editor = page.getByLabel("ページ本文");
+  const last = editor.getByText("最後の段落", { exact: true });
+  await hoverSideMenuTarget(last);
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "ブロックを検索", exact: true });
+  await expect(search).toBeFocused();
+  await search.fill("heading");
+  await page.keyboard.press("Enter");
+  await expect(search).toBeHidden();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("edit-probe");
+  await expect(editor.getByRole("heading", { name: "edit-probe", exact: true })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor.getByText("edit-probe", { exact: true })).toHaveCount(0);
+  await expect(last).toHaveText("最後の段落");
+});
+
 test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセル非破壊と両テーマ境界を満たす", async ({
   page,
 }) => {
@@ -405,7 +440,7 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   const countBlocks = () => page.locator(".bn-editor .bn-block-content").count();
 
   const last = page.getByText("最後の段落", { exact: true });
-  await last.hover();
+  await hoverSideMenuTarget(last);
   const initialCount = await countBlocks();
   await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
   const menu = page.getByRole("listbox", { name: "ブロックを挿入", exact: true });
@@ -481,6 +516,7 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await page.keyboard.type("divider");
   await expect(menu.getByRole("option", { name: /^区切り線/ })).toBeVisible();
   await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
   await expect(literalSlash).toHaveText("/");
   await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
     dividersBefore + 1,
