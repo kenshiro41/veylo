@@ -351,6 +351,10 @@ it("requires recent authentication for departure and notifies only after commit"
   const workspaceId = crypto.randomUUID();
   const membershipId = crypto.randomUUID();
   const path = `/workspaces/${workspaceId}/members/${membershipId}`;
+  expect((await call(path, {}, "DELETE")).status).toBe(404);
+  expect(accounts.leaveWorkspace).not.toHaveBeenCalled();
+  expect(notifyRoom).not.toHaveBeenCalled();
+  env.WORKSPACE_DEPARTURE_TEST_ENABLED = "1";
   accounts.session.mockResolvedValueOnce({
     session: { ...session, reauthAt: 0 },
     device: { status: "approved" },
