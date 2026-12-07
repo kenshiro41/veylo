@@ -385,10 +385,11 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   await lockVault();
   closeAccountStore();
   await deleteAllAccountStores();
-  const { backup } = await readBackup(backupJson, initial.recoveryKey);
+  const { backup, keys } = await readBackup(backupJson, initial.recoveryKey);
   const store = await openAccountStore(backup.bundle.id);
   registerAccount(backup.bundle.id, "local", true);
-  await restoreMissing(store, backup);
+  await restoreMissing(store, backup, keys);
+  keys.clear();
   await openVault(initial.recoveryKey);
   const titles = useVault.getState().items.map((page) => page.title);
   expect(titles).toEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));
