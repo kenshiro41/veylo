@@ -61,6 +61,7 @@ export async function readSaveBase(
   const pending = previous && (await store.queue.get(previous.item.revisionId));
   return {
     previous,
+    pending,
     baseVersion: pending?.baseVersion ?? previous?.version ?? 0,
     localOrder: (previous?.localOrder ?? 0) + 1,
   };

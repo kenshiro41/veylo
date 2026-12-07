@@ -18,6 +18,7 @@ import {
   assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
   nextAppliedLocalOrder,
+  pendingDraftKeyVersion,
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
@@ -31,6 +32,7 @@ export * from "./accounts";
 export { assertConflictVersion, saveConflictDraft, StaleLocalRevisionError } from "./conflicts";
 export {
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
   withHistoryOrder,
   type HistoryCursor,
   type LocalRevision,
@@ -208,11 +210,14 @@ export class LocalStore extends Dexie {
   }
   async save(item: EncryptedItem, expectedRevision?: string | null) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
-      const { previous, baseVersion, localOrder } = await readSaveBase(
+      const { previous, pending, baseVersion, localOrder } = await readSaveBase(
         this,
         item.id,
         expectedRevision,
       );
+      const draftKeyVersion = pending
+        ? await pendingDraftKeyVersion(this.revisions, pending.item)
+        : item.keyVersion;
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,
@@ -220,6 +225,7 @@ export class LocalStore extends Dexie {
           item,
           baseVersion,
           initialBaseVersion: baseVersion,
+          ...(draftKeyVersion < item.keyVersion ? { draftKeyVersion } : {}),
           localOrder,
         }),
       );
