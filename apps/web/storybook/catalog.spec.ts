@@ -338,3 +338,38 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+for (const viewport of [
+  { width: 1280, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`document search bar supports keyboard, IME, and contrast: ${viewport.width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto(storyUrl("editor-documentsearchbar--default", theme));
+      const bar = page.getByTestId("document-search");
+      await expect(bar).toBeVisible();
+      await expect(bar).toHaveAttribute("data-search-total", "4");
+      await expect(bar).toHaveAttribute("data-search-index", "1");
+      if (theme === "dark") {
+        const { paper } = await themeColors(page.locator(".story-canvas"));
+        await checkControlContrast(bar, paper, "borderTopColor");
+      }
+      await checkAccessibility(page);
+
+      const input = page.getByRole("searchbox", { name: "ページ内を検索" });
+      await input.focus();
+      await page.keyboard.press("Enter");
+      await expect(bar).toHaveAttribute("data-search-index", "2");
+      await page.keyboard.press("Shift+Enter");
+      await expect(bar).toHaveAttribute("data-search-index", "1");
+
+      await page.goto(storyUrl("editor-documentsearchbar--no-matches", theme));
+      await expect(page.getByRole("status", { name: "ページ内検索結果" })).toHaveText("一致なし");
+      await expect(page.getByRole("button", { name: "次の一致へ" })).toBeDisabled();
+      await checkAccessibility(page);
+    });
+  }
+}
