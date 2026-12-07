@@ -21,6 +21,7 @@ import {
   type Mutation,
   keyBundleSchema,
   workspaceSchema,
+  withoutWorkspaceMembership,
   navigationEventSchema,
 } from "@veylo/shared";
 import {
@@ -260,7 +261,7 @@ export async function writeBackup(
       keys,
       items,
       assets,
-      workspaces,
+      workspaces.map(withoutWorkspaceMembership),
       pendingPages,
       confirmedVersions,
       await collectKeyHistory(

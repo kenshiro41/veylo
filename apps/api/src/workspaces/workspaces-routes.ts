@@ -43,8 +43,16 @@ workspacesRoutes.get("/api/workspaces/:id/history/:generation", async (c) => {
 
 workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
-  const userId = await requireWorkspaceOwner(c, id);
-  return c.json(await accounts(c).listWorkspaceMembers(userId, id));
+  const userId = currentSession(c).userId;
+  const db = accounts(c);
+  const vault = await db.vault(userId, id);
+  if (vault?.kind !== "workspace" || vault.deleted) throw new HTTPException(403);
+  const members = await db.listWorkspaceMembers(userId, id);
+  return c.json(
+    vault.userId === userId
+      ? members
+      : members.map((member) => ({ userId: member.userId, role: member.role })),
+  );
 });
 workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
@@ -55,6 +63,17 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
     throw new HTTPException(404);
   }
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
+  return c.json({ ok: true });
+});
+workspacesRoutes.delete("/api/workspaces/:id/members/:memberId", async (c) => {
+  recent(c);
+  const id = v.parse(idSchema, c.req.param("id"));
+  const memberId = v.parse(idSchema, c.req.param("memberId"));
+  const userId = currentSession(c).userId;
+  if (!(await accounts(c, true).leaveWorkspace(userId, id, memberId))) {
+    throw new HTTPException(404);
+  }
+  c.executionCtx.waitUntil(Promise.all([notifyWorkspace(c, id, true), notifyWorkspace(c)]));
   return c.json({ ok: true });
 });
 

@@ -62,7 +62,9 @@ export class VaultSyncStatus {
     ]);
     const writableVaultIds = [
       ...(bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? []),
-      ...list.filter((w) => w.access && !w.revoked && w.role !== "viewer").map(({ id }) => id),
+      ...list
+        .filter((w) => w.access && !w.revoked && !w.rotationPending && w.role !== "viewer")
+        .map(({ id }) => id),
     ];
     const [keys, workspaces, pending] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),

@@ -1,5 +1,6 @@
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { type WorkspaceAccess } from "@veylo/shared";
+import { workspaceRotationReady } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
 import {
   keyHistorySegments,
@@ -39,6 +40,7 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
       ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}, ${input.role ?? "editor"}
       from vaults where id = ${input.workspaceId} and kind = 'workspace'
       and deleted = 0 and key_version = ${keyVersion}
+      and ${workspaceRotationReady(input.workspaceId)}
       and ${workspaceHistoryMatches(input.workspaceId, keyVersion, historyDigest)}
       and ${this.authorized(actorId ?? "")} ${actorId === undefined ? sql`` : sql`and user_id = ${actorId}`}`)
       .run();
@@ -101,6 +103,7 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
           sql`${workspaceInvitations.expiresAt} > ${databaseNow}`,
           eq(vaults.kind, "workspace"),
           eq(vaults.deleted, false),
+          eq(workspaces.rotationPending, false),
           userId === undefined ? undefined : this.authorized(userId),
         ),
       )
@@ -132,6 +135,7 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
         and ${this.authorized(userId)}
         and ${currentWorkspaceWrappingKey(userId, access)}
         and ${workspaceHistoryMatches(sql`workspace_invitations.workspace_id`, keyVersion, historyDigest)}
+        and ${workspaceRotationReady(sql`workspace_invitations.workspace_id`)}
         and exists (select 1 from vaults where id = workspace_invitations.workspace_id
           and kind = 'workspace' and deleted = 0 and key_version = ${keyVersion})
         `)

@@ -6,16 +6,36 @@ import { encryptedItem } from "../tests/fixtures/encrypted";
 const directory = new URL("../packages/db/migrations/", import.meta.url);
 const migration = "0008_medical_human_torch.sql";
 
-async function priorSchema(db: Database) {
+async function priorSchema(db: Database, nextMigration = migration) {
   db.exec("PRAGMA foreign_keys = ON");
   const files = (await readdir(directory)).filter((file) => file.endsWith(".sql")).toSorted();
-  for (const file of files.slice(0, files.indexOf(migration))) {
+  for (const file of files.slice(0, files.indexOf(nextMigration))) {
     db.exec(await Bun.file(new URL(file, directory)).text());
   }
   db.exec(`INSERT INTO users (id, bundle, created_at) VALUES ('owner', '{}', 0);
     INSERT INTO vaults (id, user_id, kind, key_version, updated_at) VALUES
       ('private', 'owner', 'notes', 1, 0), ('workspace', 'owner', 'workspace', 1, 0);`);
 }
+
+test("moves existing workspaces to the rotation state schema without changing access", async () => {
+  using db = new Database(":memory:");
+  const nextMigration = "0017_workspace_rotation_pending.sql";
+  await priorSchema(db, nextMigration);
+  db.exec(`INSERT INTO workspaces (id, owner_id, metadata) VALUES ('workspace', 'owner', '"name"');
+    INSERT INTO workspace_members (id, workspace_id, user_id, access, role)
+      VALUES ('membership', 'workspace', 'owner', '"wrapped-key"', 'editor');
+    INSERT INTO workspace_invitations (id, workspace_id, token_hash, encrypted_key, expires_at, role)
+      VALUES ('invitation', 'workspace', 'hash', '"encrypted-key"', 10, 'viewer');`);
+  const members = db.query("SELECT * FROM workspace_members").all();
+  const invitations = db.query("SELECT * FROM workspace_invitations").all();
+  db.exec(await Bun.file(new URL(nextMigration, directory)).text());
+  expect(db.query("SELECT * FROM workspaces").all()).toEqual([
+    { id: "workspace", owner_id: "owner", metadata: '"name"', rotation_pending: 0 },
+  ]);
+  expect(db.query("SELECT * FROM workspace_members").all()).toEqual(members);
+  expect(db.query("SELECT * FROM workspace_invitations").all()).toEqual(invitations);
+  expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+});
 
 function seedLegacyPage(db: Database, vaultId: string, edits: number) {
   const pageId = crypto.randomUUID();

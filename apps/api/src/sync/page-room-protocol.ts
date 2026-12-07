@@ -23,6 +23,7 @@ export const connectionSchema = checkedObject({
   sessionExpiresAt: v.pipe(v.number(), v.finite()),
   cursorNotifications: v.optional(v.boolean()),
   selective: v.optional(v.boolean()),
+  workspaceMembership: v.optional(v.boolean()),
   subscribedPage: v.optional(v.nullable(idSchema)),
   selection: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 });
@@ -36,6 +37,7 @@ export const notificationSchema = checkedObject({
 export const workspaceNotification = checkedObject({
   ...connectionSchema.pipe[1].entries,
   type: v.literal("workspace"),
+  memberLeft: v.optional(v.boolean()),
 });
 export type RoomRequest = {
   url: string;
@@ -77,6 +79,7 @@ export function connectionFromRequest(request: RoomRequest): Connection {
     sessionExpiresAt: Number(request.headers.get("X-Veylo-Session-Expires")),
     cursorNotifications: request.headers.get("X-Veylo-Notify") === "cursor",
     selective: request.headers.get("X-Veylo-Notify") === "selective",
+    workspaceMembership: request.headers.get("X-Veylo-Workspace-Membership") === "1",
   };
 }
 const repositoryErrorStatus = new Map([

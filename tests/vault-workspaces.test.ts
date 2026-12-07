@@ -17,6 +17,7 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
+  encryptAttachment,
   encryptItem,
   encryptWorkspaceName,
   decryptWorkspaceName,
@@ -39,6 +40,44 @@ import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
+it.each(["rotation pending", "rejoined"] as const)(
+  "keeps queued pages and attachments local while %s",
+  async (phase) => {
+    const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+    await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+    const current =
+      phase === "rejoined"
+        ? await rotateWorkspace(initial.bundle, initial.keys, workspace)
+        : { ...workspace, rotationPending: true };
+    await currentDb().meta.put({ key: "workspaces", value: [workspace] });
+    await switchWorkspace(workspace.id);
+    const key = requireValue(initial.keys.get(workspace.id));
+    const page = { ...createItem(), title: "Private draft" };
+    const queuedPage = await encryptItem(key, workspace.id, 1, page.id, page);
+    await currentDb().save(queuedPage);
+    const asset = await encryptAttachment(key, workspace.id, 1, new Uint8Array([41, 42]));
+    const row = { id: asset.id, asset, uploaded: 0 };
+    await currentDb().attachments.put(row);
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([current]);
+      return Response.json({ events: [], cursor: 0, more: false });
+    });
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ session: testSession() });
+    await syncNow();
+    expect(useVault.getState().workspaces.find(({ id }) => id === workspace.id)).toMatchObject(
+      current,
+    );
+    expect(await currentDb().queueByVault(workspace.id)).toEqual([
+      expect.objectContaining({ item: queuedPage }),
+    ]);
+    expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/sync");
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`/api/files/${asset.id}`);
+  },
+);
 it.each(["committed", "uncommitted", "disconnected"] as const)(
   "only opens a workspace confirmed after a lost creation response: %s",
   async (outcome) => {

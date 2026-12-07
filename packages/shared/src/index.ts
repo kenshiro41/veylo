@@ -108,7 +108,7 @@ export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
 export const workspaceRoleSchema = v.picklist(["viewer", "editor"]);
 export type WorkspaceRole = v.InferOutput<typeof workspaceRoleSchema>;
 export const workspaceMemberSchema = checkedObject({
-  id: idSchema,
+  id: v.optional(idSchema),
   userId: idSchema,
   role: workspaceRoleSchema,
 });
@@ -124,6 +124,8 @@ const workspaceFields = checkedObject({
   keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   history: v.optional(keyHistorySegmentSchema),
   revoked: v.optional(v.boolean()),
+  membershipId: v.optional(idSchema),
+  rotationPending: v.optional(v.boolean()),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
@@ -141,6 +143,13 @@ function validWorkspaceHistory({
 }
 export const workspaceSchema = v.pipe(...workspaceFields.pipe, v.check(validWorkspaceHistory));
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
+export function withoutWorkspaceMembership({
+  membershipId: _id,
+  rotationPending: _pending,
+  ...workspace
+}: Workspace) {
+  return workspace;
+}
 const workspaceInvitationPreviewFields = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),

@@ -266,6 +266,13 @@ export const api = {
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },
+        leave: async (workspaceId: string, memberId: string) => {
+          await request(
+            `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+            {},
+            "DELETE",
+          );
+        },
       },
       invitations: {
         list: async (workspaceId: string, signal?: AbortSignal) =>

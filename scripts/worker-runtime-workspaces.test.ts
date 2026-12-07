@@ -140,6 +140,101 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
   }
 }, 15000);
 
+test("leaving closes the member's socket and freezes shared writes until the owner rotates", async () => {
+  const leaver = await registerWorkspaceMember("leaver-token");
+  const editor = await registerWorkspaceMember("remaining-editor-token");
+  const { workspaceId, envelope, access, join } = await provisionSharedWorkspace(
+    leaver.memberHeaders,
+    leaver.memberVault,
+  );
+  const workspacePath = `/workspaces/${workspaceId}`;
+  const pending = { id: crypto.randomUUID(), token: "C".repeat(43), encryptedKey: envelope };
+  const invite = (input: typeof pending & { role?: string; keyVersion?: number }) =>
+    request(`${workspacePath}/invitations`, { method: "POST", body: JSON.stringify(input) });
+  const enter = (recipient: typeof leaver, offer: typeof pending, keyVersion = 1) =>
+    request("/workspaces/join", {
+      method: "POST",
+      headers: recipient.memberHeaders,
+      body: JSON.stringify({
+        id: offer.id,
+        token: offer.token,
+        keyVersion,
+        access: { ...join.access, vaultId: recipient.memberVault },
+      }),
+    });
+  expect((await invite({ ...pending, role: "editor" })).status).toBe(201);
+  expect((await enter(editor, pending)).status).toBe(200);
+  const unused = { ...pending, id: crypto.randomUUID() };
+  expect((await invite(unused)).status).toBe(201);
+  const leaverWorkspaces = v.parse(v.array(workspaceSchema), await (
+    await request("/workspaces", { headers: leaver.memberHeaders })
+  ).json());
+  const memberId = requireValue(leaverWorkspaces.find((w) => w.id === workspaceId)?.membershipId);
+  const leavePath = `${workspacePath}/members/${memberId}`;
+  const leave = { method: "DELETE", body: "{}" };
+  for (const headers of [undefined, editor.memberHeaders]) {
+    expect((await request(leavePath, { ...leave, headers })).status).toBe(404);
+  }
+  const leaverSession = await tokenHash("leaver-token");
+  await db.prepare("update sessions set reauth_at = 0 where id = ?").bind(leaverSession).run();
+  expect((await request(leavePath, { ...leave, headers: leaver.memberHeaders })).status).toBe(403);
+  await db.prepare("update sessions set reauth_at = ? where id = ?").bind(Date.now(), leaverSession).run();
+
+  const syncPath = `/sync?workspace=${workspaceId}`;
+  const legacySocketPath = `/sync/socket?workspace=${workspaceId}`;
+  const socket = await connect("leaver-token", legacySocketPath);
+  const retaining = await connect("remaining-editor-token", `${legacySocketPath}&notify=selective&membership=1`);
+  const item = encryptedItem({ vaultId: workspaceId });
+  const push = { method: "POST", body: JSON.stringify({ id: item.revisionId, baseVersion: 0, item }) };
+  const asset = { id: crypto.randomUUID(), vaultId: workspaceId, keyVersion: 1, wrappedKey: envelope, content: envelope };
+  const filePath = `/files/${asset.id}`;
+  try {
+    expect((await request("/sync", push)).status).toBe(200);
+    expect((await request(filePath, { method: "PUT", body: JSON.stringify(asset) })).status).toBe(200);
+    expect((await request(filePath, { headers: leaver.memberHeaders })).status).toBe(200);
+    const closed = new Promise<number>((resolve) => {
+      socket.addEventListener("close", ({ code }) => resolve(code), { once: true });
+    });
+    const status = receive(retaining, "status");
+    expect((await request(leavePath, { ...leave, headers: leaver.memberHeaders })).status).toBe(200);
+    expect(await closed).toBe(4004);
+    expect(v.parse(syncStatusSchema, JSON.parse(await status)).workspaceList).toContainEqual(
+      expect.objectContaining({ id: workspaceId, rotationPending: true, keyVersion: 1 }),
+    );
+    expect((await request(syncPath, { headers: leaver.memberHeaders })).status).toBe(404);
+    expect((await request(legacySocketPath, { headers: { ...leaver.memberHeaders, Upgrade: "websocket" } })).status).toBe(404);
+    expect((await request(filePath, { headers: leaver.memberHeaders })).status).toBe(404);
+    expect((await request(syncPath, { headers: editor.memberHeaders })).status).toBe(200);
+    expect((await request(filePath, { headers: editor.memberHeaders })).status).toBe(200);
+    expect((await enter(leaver, unused)).status).toBe(409);
+    expect((await invite({ ...unused, id: crypto.randomUUID() })).status).toBe(409);
+    expect((await request(workspacePath, { method: "PUT", body: JSON.stringify({ metadata: envelope, keyVersion: 1 }) })).status).toBe(409);
+    for (const headers of [undefined, editor.memberHeaders]) {
+      expect((await request("/sync", { ...push, headers })).status).toBe(403);
+      expect((await request(filePath, { method: "PUT", body: JSON.stringify(asset), headers })).status).toBe(403);
+    }
+    const rejected = receive(retaining, "error");
+    retaining.send(push.body);
+    expect(errorMessage(await rejected)).toMatchObject({ status: 403, data: { error: "WORKSPACE_READ_ONLY" } });
+    const personal = encryptedItem({ vaultId: legacy.bundle.vaults[0].id });
+    expect((await request("/sync", { ...push, body: JSON.stringify({ id: personal.revisionId, baseVersion: 0, item: personal }) })).status).toBe(200);
+
+    expect((await request(`${workspacePath}/stop-sharing`, {
+      method: "POST",
+      body: JSON.stringify({ baseVersion: 1, access, metadata: envelope }),
+    })).status).toBe(200);
+    expect((await request("/sync", push)).status).toBe(422);
+    const renewed = { ...unused, id: crypto.randomUUID(), keyVersion: 2 };
+    expect((await invite(renewed)).status).toBe(201);
+    expect((await enter(leaver, renewed, 2)).status).toBe(200);
+    expect((await request(leavePath, { ...leave, headers: leaver.memberHeaders })).status).toBe(404);
+    expect((await request(syncPath, { headers: leaver.memberHeaders })).status).toBe(200);
+  } finally {
+    socket.close(1000);
+    retaining.close(1000);
+  }
+}, 15000);
+
 async function registerWorkspaceMember(token = "member-token") {
   const memberId = crypto.randomUUID();
   const memberVault = crypto.randomUUID();
@@ -251,7 +346,9 @@ async function confirmViewerAndGrantEdit(
   const path = `/workspaces/${workspaceId}/members`;
   const rows = v.parse(v.array(workspaceMemberSchema), await (await request(path)).json());
   const memberPath = `${path}/${requireValue(rows[0]).id}`;
-  expect((await request(path, { headers })).status).toBe(403);
+  expect(await (await request(path, { headers })).json()).toEqual(
+    rows.map(({ userId, role }) => ({ userId, role })),
+  );
   const update = { method: "PUT", body: JSON.stringify({ role: "editor" }) };
   expect((await request(memberPath, { ...update, headers })).status).toBe(403);
   const item = encryptedItem({ vaultId: workspaceId });

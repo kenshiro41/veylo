@@ -73,6 +73,7 @@ function buildAccountGroup(
     renameWorkspace: workspaces.renameWorkspace,
     inviteToWorkspace: workspaces.inviteToWorkspace,
     stopSharing: workspaces.stopSharing,
+    leaveWorkspace: workspaces.leaveWorkspace,
     joinWorkspace: workspaces.joinWorkspace,
     connect: account.connect,
     approveDevice: devices.approveDevice,

@@ -234,6 +234,7 @@ export const workspaces = sqliteTable("workspaces", {
     .notNull()
     .references(() => users.id),
   metadata: text({ mode: "json" }).$type<Envelope>(),
+  rotationPending: integer({ mode: "boolean" }).notNull().default(false),
 });
 export const workspaceMembers = sqliteTable(
   "workspace_members",

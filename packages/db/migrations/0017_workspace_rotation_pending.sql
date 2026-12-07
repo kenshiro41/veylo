@@ -1,0 +1,1 @@
+ALTER TABLE `workspaces` ADD `rotation_pending` integer DEFAULT false NOT NULL;

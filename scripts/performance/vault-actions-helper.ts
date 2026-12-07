@@ -48,6 +48,7 @@ export function buildActions() {
     renameWorkspace: workspaces.renameWorkspace,
     inviteToWorkspace: workspaces.inviteToWorkspace,
     stopSharing: workspaces.stopSharing,
+    leaveWorkspace: workspaces.leaveWorkspace,
     joinWorkspace: workspaces.joinWorkspace,
     incomingCandidate: reading.incomingCandidate,
     assertPageIdentity: reading.assertPageIdentity,
