@@ -54,7 +54,11 @@ function heldAttachmentKey(id: string) {
   return `held-attachment:${id}`;
 }
 
-export async function holdWorkspaceAttachment(store: LocalStore, row: AttachmentRow, scope: string) {
+export async function holdWorkspaceAttachment(
+  store: LocalStore,
+  row: AttachmentRow,
+  scope: string,
+) {
   await store.meta.put({
     key: heldAttachmentKey(row.id),
     value: [scope, row.asset.keyVersion],
