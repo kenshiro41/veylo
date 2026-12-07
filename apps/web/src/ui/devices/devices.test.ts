@@ -369,7 +369,7 @@ it("disables conflicting sync actions until the current session action finishes"
     if (url === "/api/devices") return Response.json([current]);
     if (url === "/api/sessions") return Response.json([{}]);
     if (url === "/api/logout") return logoutResponse.promise;
-    throw new Error(`Unexpected request: ${String(url)}`);
+    throw new Error("Unexpected request");
   });
   const close = vi.fn();
   renderWithQuery(createElement(DeviceSettings, { close }));
