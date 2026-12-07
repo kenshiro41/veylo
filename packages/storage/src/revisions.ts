@@ -127,8 +127,7 @@ export async function createPendingRevision(
   revisions: EntityTable<LocalRevision, "id">,
   item: EncryptedItem,
   pending: Mutation | undefined,
-  baseVersion: number,
-  localOrder: number,
+  { baseVersion, localOrder }: { baseVersion: number; localOrder: number },
 ): Promise<LocalRevision> {
   const draftKeyVersion = await nextDraftKeyVersion(revisions, item, pending);
   return withHistoryOrder({
