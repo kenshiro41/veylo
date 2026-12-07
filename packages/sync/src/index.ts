@@ -9,7 +9,9 @@ import {
   encryptedItemSchema,
 } from "@veylo/shared";
 import { assertConflictVersion, type LocalStore, type LocalRevision } from "@veylo/storage";
-type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push">;
+type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push"> & {
+  canPush?: (item: EncryptedItem) => Promise<boolean>;
+};
 // Validation may inspect the current snapshot of this item before it is replaced.
 type ValidateItem = (item: EncryptedItem) => Promise<void | boolean | "unauthenticated">;
 type ValidatedEvent = { event: SyncEvent; validation: Awaited<ReturnType<ValidateItem>> };
@@ -116,7 +118,7 @@ function assertQueuedVault(
 }
 async function pushQueue(
   db: LocalStore,
-  transport: Pick<SyncTransport, "push">,
+  transport: Pick<SyncTransport, "push" | "canPush">,
   {
     bundle,
     vaultId,
@@ -140,13 +142,13 @@ async function pushQueue(
 }
 async function pushMutation(
   db: LocalStore,
-  transport: Pick<SyncTransport, "push">,
+  transport: Pick<SyncTransport, "push" | "canPush">,
   mutation: Mutation,
   options: { validate?: ValidateItem; changedIds: Set<string> },
 ) {
   const { validate, changedIds } = options;
   const queued = await db.queue.get(mutation.id);
-  if (!queued) return;
+  if (!queued || (transport.canPush && !(await transport.canPush(queued.item)))) return;
   try {
     const event = await transport.push(queued);
     assertAcknowledgement(queued, event);
@@ -327,7 +329,7 @@ export async function synchronize(
     const bundle = await db.bundle();
     const changedIds = new Set<string>();
     if (transport.push) {
-      await pushQueue(db, { push: transport.push }, { bundle, vaultId, validate, changedIds });
+      await pushQueue(db, { push: transport.push, canPush: transport.canPush }, { bundle, vaultId, validate, changedIds });
     }
     if (transport.pull) {
       await pullChanges(db, transport.pull, { bundle, vaultId, validate, changedIds });
