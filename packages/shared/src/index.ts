@@ -119,7 +119,9 @@ export const pendingWorkspaceInvitationSchema = checkedObject({
   expiresAt: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
 // Keep departure private until legacy PWA and socket revocation are safe.
-export const workspaceDepartureReleased = false;
+export function isWorkspaceDepartureReleased(): boolean {
+  return false;
+}
 
 const workspaceFields = checkedObject({
   id: idSchema,
