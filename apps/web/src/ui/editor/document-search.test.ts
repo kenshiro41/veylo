@@ -10,7 +10,6 @@ import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
 import {
   type EditorSearchTarget,
-  MAX_HIGHLIGHT_RANGES,
   SEARCH_ACTIVE_HIGHLIGHT,
   SEARCH_MATCH_HIGHLIGHT,
 } from "@/ui/editor/page-find-dom.client";
@@ -115,10 +114,23 @@ async function waitTick() {
   await new Promise((resolve) => setTimeout(resolve, 25));
 }
 
+function requireElement<T extends Element>(
+  container: ParentNode,
+  selector: string,
+  ctor: abstract new () => T,
+): T {
+  const element = container.querySelector(selector);
+  expect(element instanceof ctor).toBe(true);
+  if (!(element instanceof ctor)) throw new Error(`Expected element matching ${selector}`);
+  return element;
+}
+
 function firstActiveBodyText(): string {
   const active = Array.from(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT) ?? []);
   const first = active.at(0);
-  return first instanceof Range ? first.toString() : "";
+  expect(first instanceof Range).toBe(true);
+  if (!(first instanceof Range)) throw new Error("Expected active body Range");
+  return first.toString();
 }
 
 describe("in-page search browser integration", () => {
@@ -174,35 +186,36 @@ describe("in-page search browser integration", () => {
     const yUpdates = vi.fn();
     doc.on("update", yUpdates);
 
-    const titleInput = uiHost.querySelector<HTMLInputElement>("[data-editor-title]");
-    titleInput?.focus();
+    const titleInput = requireElement(uiHost, "[data-editor-title]", HTMLInputElement);
+    titleInput.focus();
 
     const ctrlF = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, cancelable: true });
     window.dispatchEvent(ctrlF);
     await waitTick();
     expect(ctrlF.defaultPrevented).toBe(true);
 
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
     expect(document.activeElement).toBe(searchInput);
-    if (!searchInput) return;
 
     await userEvent.fill(searchInput, "暗号化");
     await waitTick();
 
-    const searchBar = uiHost.querySelector('[data-testid="document-search"]');
-    expect(searchBar?.getAttribute("data-search-total")).toBe("3");
-    expect(searchBar?.getAttribute("data-search-index")).toBe("1");
-    expect(uiHost.querySelector('[data-search-title-match="active"]')?.textContent).toBe("暗号化");
+    const searchBar = requireElement(uiHost, '[data-testid="document-search"]', HTMLElement);
+    expect(searchBar.getAttribute("data-search-total")).toBe("3");
+    expect(searchBar.getAttribute("data-search-index")).toBe("1");
+    expect(
+      requireElement(uiHost, '[data-search-title-match="active"]', HTMLElement).textContent,
+    ).toBe("暗号化");
     expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(2);
 
     await userEvent.keyboard("{Enter}");
     await waitTick();
-    expect(searchBar?.getAttribute("data-search-index")).toBe("2");
+    expect(searchBar.getAttribute("data-search-index")).toBe("2");
     expect(firstActiveBodyText()).toBe("暗号化");
 
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     await waitTick();
-    expect(searchBar?.getAttribute("data-search-index")).toBe("1");
+    expect(searchBar.getAttribute("data-search-index")).toBe("1");
     expect(yUpdates).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
@@ -221,43 +234,38 @@ describe("in-page search browser integration", () => {
     flushSync(() => root.render(createElement(SearchHarness, { initialTitle: longTitle, target })));
     await waitTick();
 
-    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    const titleInput = uiHost.querySelector<HTMLInputElement>("[data-editor-title]");
-    if (!searchInput || !titleInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
+    const titleInput = requireElement(uiHost, "[data-editor-title]", HTMLInputElement);
     expect(titleInput.scrollWidth).toBeGreaterThan(titleInput.clientWidth);
 
     await userEvent.fill(searchInput, "目標");
     await waitTick();
     expect(document.activeElement).toBe(searchInput);
 
-    // Step to 2nd and 3rd off-screen title matches
     await userEvent.keyboard("{Enter}");
     await waitTick();
     const midScroll = titleInput.scrollLeft;
-    const backdrop = uiHost.querySelector<HTMLElement>("[data-search-title-backdrop]");
+    const backdrop = requireElement(uiHost, "[data-search-title-backdrop]", HTMLElement);
     expect(midScroll).toBeGreaterThan(0);
-    expect(backdrop?.scrollLeft).toBe(midScroll);
+    expect(backdrop.scrollLeft).toBe(midScroll);
 
     await userEvent.keyboard("{Enter}");
     await waitTick();
     const endScroll = titleInput.scrollLeft;
     expect(endScroll).toBeGreaterThan(midScroll);
-    expect(backdrop?.scrollLeft).toBe(endScroll);
+    expect(backdrop.scrollLeft).toBe(endScroll);
     expect(document.activeElement).toBe(searchInput);
 
-    const activeMark = backdrop?.querySelector<HTMLElement>('[data-search-title-match="active"]');
+    const activeMark = requireElement(backdrop, '[data-search-title-match="active"]', HTMLElement);
     const inputRect = titleInput.getBoundingClientRect();
-    const markRect = activeMark?.getBoundingClientRect();
-    expect(markRect).toBeDefined();
-    if (markRect) {
-      expect(markRect.left).toBeGreaterThanOrEqual(inputRect.left - 2);
-      expect(markRect.right).toBeLessThanOrEqual(inputRect.right + 2);
-    }
+    const markRect = activeMark.getBoundingClientRect();
+    expect(markRect.left).toBeGreaterThanOrEqual(inputRect.left - 2);
+    expect(markRect.right).toBeLessThanOrEqual(inputRect.right + 2);
   });
 
-  it("slides highlight window around active match when body matches exceed MAX_HIGHLIGHT_RANGES", async () => {
+  it("highlights all 1,050+ body matches including tail matches on manual scroll without an arbitrary cap", async () => {
     const blocks = Array.from({ length: 105 }, (_, blockIndex) => ({
       type: "paragraph" as const,
       content: Array.from(
@@ -272,34 +280,34 @@ describe("in-page search browser integration", () => {
     );
     await waitTick();
 
-    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    if (!searchInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
 
     await userEvent.fill(searchInput, "hit-");
     await waitTick();
-    const searchBar = uiHost.querySelector('[data-testid="document-search"]');
-    expect(searchBar?.getAttribute("data-search-total")).toBe("1050");
-    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(MAX_HIGHLIGHT_RANGES);
+    const searchBar = requireElement(uiHost, '[data-testid="document-search"]', HTMLElement);
+    expect(searchBar.getAttribute("data-search-total")).toBe("1050");
 
-    // Wrap to match #1050 via Shift+Enter -> window must shift to include #1050 and its neighbors
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await waitTick();
+    const matchRanges = Array.from(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT) ?? []);
+    expect(matchRanges).toHaveLength(1050);
+
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     await waitTick();
-    expect(searchBar?.getAttribute("data-search-index")).toBe("1050");
-    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(MAX_HIGHLIGHT_RANGES);
+    expect(searchBar.getAttribute("data-search-index")).toBe("1050");
     const activeRange = Array.from(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT) ?? []).at(0);
-    const matchRanges = Array.from(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT) ?? []);
     expect(activeRange instanceof Range).toBe(true);
-    if (activeRange instanceof Range) {
-      const hasSameRange = matchRanges.some(
+    if (!(activeRange instanceof Range)) throw new Error("Expected active body Range");
+    expect(
+      matchRanges.some(
         (candidate) =>
           candidate instanceof Range &&
           candidate.startContainer === activeRange.startContainer &&
           candidate.startOffset === activeRange.startOffset,
-      );
-      expect(hasSameRange).toBe(true);
-    }
+      ),
+    ).toBe(true);
   });
 
   it("does not pull manual scroll back on unrelated parent re-renders or body updates", async () => {
@@ -316,10 +324,9 @@ describe("in-page search browser integration", () => {
     );
     await waitTick();
 
-    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    if (!searchInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
 
     await userEvent.fill(searchInput, "一致ターゲット");
     await waitTick();
@@ -328,7 +335,6 @@ describe("in-page search browser integration", () => {
     const scrolledY = window.scrollY;
     expect(scrolledY).toBeGreaterThan(200);
 
-    // Unrelated parent re-render must not scroll back
     flushSync(() =>
       root.render(
         createElement(SearchHarness, { initialTitle: "スクロール保持", target, tick: 1 }),
@@ -337,11 +343,10 @@ describe("in-page search browser integration", () => {
     await waitTick();
     expect(window.scrollY).toBe(scrolledY);
 
-    // Unrelated body edit must not scroll back
     const lastBlock = editor.document.at(-1);
-    if (lastBlock) {
-      editor.updateBlock(lastBlock, { content: "末尾の無関係な編集" });
-    }
+    expect(lastBlock).toBeDefined();
+    if (!lastBlock) throw new Error("Expected last block");
+    editor.updateBlock(lastBlock, { content: "末尾の無関係な編集" });
     await waitTick();
     expect(window.scrollY).toBe(scrolledY);
   });
@@ -358,10 +363,9 @@ describe("in-page search browser integration", () => {
     );
     await waitTick();
 
-    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    if (!searchInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
 
     const inputStarted = performance.now();
     await userEvent.fill(searchInput, "応答性検証キーワード");
@@ -380,10 +384,11 @@ describe("in-page search browser integration", () => {
     const navElapsed = performance.now() - navStarted;
     expect(navElapsed).toBeLessThan(2000);
 
-    // Match highlight set must be reused without rebuilding on navigation within the window
     expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)).toBe(initialHighlight);
     expect(
-      uiHost.querySelector('[data-testid="document-search"]')?.getAttribute("data-search-index"),
+      requireElement(uiHost, '[data-testid="document-search"]', HTMLElement).getAttribute(
+        "data-search-index",
+      ),
     ).toBe("16");
   });
 
@@ -403,15 +408,16 @@ describe("in-page search browser integration", () => {
     );
     await waitTick();
 
-    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    if (!searchInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
 
     await userEvent.fill(searchInput, "知識暗号");
     await waitTick();
     expect(
-      uiHost.querySelector('[data-testid="document-search"]')?.getAttribute("data-search-total"),
+      requireElement(uiHost, '[data-testid="document-search"]', HTMLElement).getAttribute(
+        "data-search-total",
+      ),
     ).toBe("1");
     expect(firstActiveBodyText()).toBe("知識暗号");
   });
@@ -422,16 +428,19 @@ describe("in-page search browser integration", () => {
     flushSync(() => root.render(createElement(SearchHarness, { initialTitle: "テスト", target })));
     await waitTick();
 
-    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    const status = uiHost.querySelector<HTMLOutputElement>('output[aria-label="ページ内検索結果"]');
-    if (!searchInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
+    const status = requireElement(
+      uiHost,
+      'output[aria-label="ページ内検索結果"]',
+      HTMLOutputElement,
+    );
 
     searchInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     await userEvent.fill(searchInput, "存在しない語");
     await waitTick();
-    expect(status?.textContent).toBe("");
+    expect(status.textContent).toBe("");
 
     searchInput.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
@@ -441,13 +450,13 @@ describe("in-page search browser integration", () => {
 
     searchInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
     await waitTick();
-    expect(status?.textContent).toBe("一致なし");
+    expect(status.textContent).toBe("一致なし");
     expect(
-      uiHost.querySelector<HTMLButtonElement>('button[aria-label="次の一致へ"]')?.disabled,
+      requireElement(uiHost, 'button[aria-label="次の一致へ"]', HTMLButtonElement).disabled,
     ).toBe(true);
   });
 
-  it("updates matches live on remote Yjs sync in read-only mode and clears on unmount", async () => {
+  it("updates matches live on remote Yjs sync in read-only mode and clears on empty query or unmount", async () => {
     editor.isEditable = false;
     editor.replaceBlocks(editor.document, [{ type: "paragraph", content: "初期本文" }]);
     const target = createTarget(editor, doc);
@@ -462,13 +471,11 @@ describe("in-page search browser integration", () => {
       new KeyboardEvent("keydown", { key: "f", metaKey: true, cancelable: true }),
     );
     await waitTick();
-    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
-    if (!searchInput) return;
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
     await userEvent.fill(searchInput, "同期更新");
     await waitTick();
-    expect(
-      uiHost.querySelector('[data-testid="document-search"]')?.getAttribute("data-search-total"),
-    ).toBe("0");
+    const searchBar = requireElement(uiHost, '[data-testid="document-search"]', HTMLElement);
+    expect(searchBar.getAttribute("data-search-total")).toBe("0");
 
     const remoteDoc = new Y.Doc();
     const remoteHost = document.createElement("div");
@@ -487,11 +494,17 @@ describe("in-page search browser integration", () => {
     }
     await waitTick();
 
-    expect(
-      uiHost.querySelector('[data-testid="document-search"]')?.getAttribute("data-search-total"),
-    ).toBe("1");
+    expect(searchBar.getAttribute("data-search-total")).toBe("1");
     expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(1);
 
+    await userEvent.clear(searchInput);
+    await waitTick();
+    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)).toBeUndefined();
+    expect(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT)).toBeUndefined();
+
+    await userEvent.fill(searchInput, "同期更新");
+    await waitTick();
+    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(1);
     flushSync(() => root.render(null));
     await waitTick();
     expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)).toBeUndefined();

@@ -1,14 +1,8 @@
-import {
-  computeHighlightWindow,
-  type PageSearchMatch,
-  type ProseMirrorDocLike,
-} from "@/ui/editor/page-find";
+import { type PageSearchMatch, type ProseMirrorDocLike } from "@/ui/editor/page-find";
 
 export const SEARCH_MATCH_HIGHLIGHT = "veylo-search-match";
 export const SEARCH_ACTIVE_HIGHLIGHT = "veylo-search-active";
 
-export const MAX_HIGHLIGHT_RANGES = 1000;
-const WINDOW_EDGE_MARGIN = 150;
 const TOP_CLEARANCE = 128;
 const BOTTOM_CLEARANCE = 48;
 
@@ -18,12 +12,16 @@ export type EditorSearchTarget = {
   subscribe: (listener: () => void) => () => void;
 };
 
+type BodyHighlightSyncInput = {
+  target: EditorSearchTarget | null;
+  doc: ProseMirrorDocLike | null;
+  query: string;
+  matches: readonly PageSearchMatch[];
+  activeIndex: number;
+};
+
 export type BodyHighlightController = {
-  sync: (
-    target: EditorSearchTarget | null,
-    matches: readonly PageSearchMatch[],
-    activeIndex: number,
-  ) => void;
+  sync: (input: BodyHighlightSyncInput) => void;
   clear: () => void;
 };
 
@@ -60,15 +58,12 @@ function setHighlight(name: string, ranges: readonly Range[], priority: number) 
   CSS.highlights.set(name, highlight);
 }
 
-function collectWindowBodyRanges(
+function collectBodyRanges(
   target: EditorSearchTarget,
   matches: readonly PageSearchMatch[],
-  start: number,
-  end: number,
 ): Range[] {
   const ranges: Range[] = [];
-  for (let index = start; index < end; index++) {
-    const match = matches[index];
+  for (const match of matches) {
     if (match.kind !== "body") continue;
     const range = createBodyRange(target, match.from, match.to);
     if (range) ranges.push(range);
@@ -76,58 +71,42 @@ function collectWindowBodyRanges(
   return ranges;
 }
 
-function isWindowReusable(
-  activeIndex: number,
-  windowStart: number,
-  windowEnd: number,
-  total: number,
-): boolean {
-  if (activeIndex < windowStart || activeIndex >= windowEnd) return false;
-  const nearStart = windowStart > 0 && activeIndex < windowStart + WINDOW_EDGE_MARGIN;
-  const nearEnd = windowEnd < total && activeIndex >= windowEnd - WINDOW_EDGE_MARGIN;
-  return !nearStart && !nearEnd;
+function applyActiveHighlight(target: EditorSearchTarget, match: PageSearchMatch | undefined) {
+  const activeRange = match?.kind === "body" ? createBodyRange(target, match.from, match.to) : null;
+  setHighlight(SEARCH_ACTIVE_HIGHLIGHT, activeRange ? [activeRange] : [], 2);
+}
+
+function hasSearchableInput({ target, doc, query, matches }: BodyHighlightSyncInput): boolean {
+  return Boolean(target && doc && query.length > 0 && matches.length > 0);
 }
 
 export function createBodyHighlightController(): BodyHighlightController {
   let cachedTarget: EditorSearchTarget | null = null;
-  let cachedMatches: readonly PageSearchMatch[] | null = null;
-  let windowStart = 0;
-  let windowEnd = 0;
+  let cachedDoc: ProseMirrorDocLike | null = null;
+  let cachedQuery = "";
 
   const clear = () => {
     cachedTarget = null;
-    cachedMatches = null;
-    windowStart = 0;
-    windowEnd = 0;
+    cachedDoc = null;
+    cachedQuery = "";
     clearBodyHighlights();
   };
 
-  const sync = (
-    target: EditorSearchTarget | null,
-    matches: readonly PageSearchMatch[],
-    activeIndex: number,
-  ) => {
+  const sync = (input: BodyHighlightSyncInput) => {
     if (!supportsCssHighlights()) return;
-    if (!target || matches.length === 0) {
+    if (!hasSearchableInput(input) || !input.target) {
       clear();
       return;
     }
-    const sameSnapshot = target === cachedTarget && matches === cachedMatches;
-    const reuseWindow =
-      sameSnapshot && isWindowReusable(activeIndex, windowStart, windowEnd, matches.length);
-    if (!reuseWindow) {
-      const next = computeHighlightWindow(matches.length, activeIndex, MAX_HIGHLIGHT_RANGES);
-      const ranges = collectWindowBodyRanges(target, matches, next.start, next.end);
-      setHighlight(SEARCH_MATCH_HIGHLIGHT, ranges, 1);
+    const { target, doc, query, matches, activeIndex } = input;
+    const sameSnapshot = target === cachedTarget && doc === cachedDoc && query === cachedQuery;
+    if (!sameSnapshot) {
+      setHighlight(SEARCH_MATCH_HIGHLIGHT, collectBodyRanges(target, matches), 1);
       cachedTarget = target;
-      cachedMatches = matches;
-      windowStart = next.start;
-      windowEnd = next.end;
+      cachedDoc = doc;
+      cachedQuery = query;
     }
-    const active = matches.at(activeIndex);
-    const activeRange =
-      active?.kind === "body" ? createBodyRange(target, active.from, active.to) : null;
-    setHighlight(SEARCH_ACTIVE_HIGHLIGHT, activeRange ? [activeRange] : [], 2);
+    applyActiveHighlight(target, matches.at(activeIndex));
   };
 
   return { sync, clear };

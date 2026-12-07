@@ -1,9 +1,9 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   clampMatchIndex,
-  clearPageMatchCache,
-  findCachedPageMatches,
+  findPageMatches,
   type PageSearchMatch,
+  type ProseMirrorDocLike,
   stepMatchIndex,
   type TitleSearchMatch,
 } from "@/ui/editor/page-find";
@@ -73,6 +73,7 @@ function usePageFindShortcut({
 
 function useSearchEffects({
   state,
+  doc,
   matches,
   activeIndex,
   activeMatch,
@@ -82,6 +83,7 @@ function useSearchEffects({
   inputRef,
 }: {
   state: SearchState;
+  doc: ProseMirrorDocLike | null;
   matches: readonly PageSearchMatch[];
   activeIndex: number;
   activeMatch: PageSearchMatch | undefined;
@@ -93,19 +95,20 @@ function useSearchEffects({
   const lastScrolledTickRef = useRef(0);
 
   useEffect(() => {
-    if (!state.open || matches.length === 0) {
+    if (!state.open || state.query.length === 0 || matches.length === 0) {
       highlightController.clear();
       return;
     }
-    highlightController.sync(searchTarget, matches, activeIndex);
-  }, [state.open, searchTarget, matches, activeIndex, highlightController]);
+    highlightController.sync({
+      target: searchTarget,
+      doc,
+      query: state.query,
+      matches,
+      activeIndex,
+    });
+  }, [state.open, state.query, doc, searchTarget, matches, activeIndex, highlightController]);
 
-  useEffect(() => {
-    return () => {
-      highlightController.clear();
-      clearPageMatchCache();
-    };
-  }, [highlightController]);
+  useEffect(() => () => highlightController.clear(), [highlightController]);
 
   useEffect(() => {
     if (!state.open || state.scrollTick === 0) {
@@ -147,16 +150,16 @@ export function useDocumentSearch({ title, titleInputRef, triggerRef }: Document
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const docVersion = useSearchDocumentVersion(state.open, searchTarget);
 
-  const matches =
-    state.open && state.query.length > 0 && docVersion >= 0
-      ? findCachedPageMatches(title, searchTarget?.getDoc() ?? null, state.query)
-      : emptyMatches;
+  const active = state.open && state.query.length > 0;
+  const doc = active && docVersion >= 0 ? (searchTarget?.getDoc() ?? null) : null;
+  const matches = active ? findPageMatches(title, doc, state.query) : emptyMatches;
   const activeIndex = clampMatchIndex(state.rawIndex, matches.length);
   const activeMatch: PageSearchMatch | undefined = matches.at(activeIndex);
   const titleMatches = matches.filter((match): match is TitleSearchMatch => match.kind === "title");
 
   useSearchEffects({
     state,
+    doc,
     matches,
     activeIndex,
     activeMatch,
@@ -173,7 +176,6 @@ export function useDocumentSearch({ title, titleInputRef, triggerRef }: Document
   const closeSearch = () => {
     setState(initialState);
     highlightController.clear();
-    clearPageMatchCache();
     const target = returnFocusRef.current;
     returnFocusRef.current = null;
     restoreSearchFocus(target, triggerRef.current);

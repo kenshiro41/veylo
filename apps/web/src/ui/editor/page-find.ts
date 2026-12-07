@@ -29,26 +29,11 @@ export type TitleSegment = {
   readonly state: "plain" | "match" | "active";
 };
 
-export type HighlightWindow = {
-  readonly start: number;
-  readonly end: number;
-};
-
 type TextRun = {
   readonly start: number;
   readonly end: number;
   readonly docStart: number;
 };
-
-type PageMatchCache = {
-  title: string;
-  doc: ProseMirrorDocLike | null;
-  query: string;
-  matches: readonly PageSearchMatch[];
-};
-
-const EMPTY_MATCHES: readonly PageSearchMatch[] = [];
-let lastMatchCache: PageMatchCache | null = null;
 
 function buildLowerCaseMap(text: string): { lower: string; starts: number[]; ends: number[] } {
   let lower = "";
@@ -158,42 +143,6 @@ export function findPageMatches(
   const titleMatches = findTitleMatches(title, query);
   const bodyMatches = doc ? findBodyMatches(doc, query) : [];
   return [...titleMatches, ...bodyMatches];
-}
-
-export function findCachedPageMatches(
-  title: string,
-  doc: ProseMirrorDocLike | null,
-  query: string,
-): readonly PageSearchMatch[] {
-  if (query.length === 0) return EMPTY_MATCHES;
-  if (
-    lastMatchCache &&
-    lastMatchCache.title === title &&
-    lastMatchCache.doc === doc &&
-    lastMatchCache.query === query
-  ) {
-    return lastMatchCache.matches;
-  }
-  const matches = findPageMatches(title, doc, query);
-  lastMatchCache = { title, doc, query, matches };
-  return matches;
-}
-
-export function clearPageMatchCache() {
-  lastMatchCache = null;
-}
-
-export function computeHighlightWindow(
-  total: number,
-  activeIndex: number,
-  limit: number,
-): HighlightWindow {
-  if (total <= 0 || limit <= 0) return { start: 0, end: 0 };
-  if (total <= limit) return { start: 0, end: total };
-  const clamped = clampMatchIndex(activeIndex, total);
-  const half = Math.floor(limit / 2);
-  const start = Math.max(0, Math.min(clamped - half, total - limit));
-  return { start, end: start + limit };
 }
 
 export function clampMatchIndex(current: number, total: number): number {
