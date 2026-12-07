@@ -16,8 +16,8 @@ import {
   acknowledgeRevisionRecords,
   assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
+  createPendingRevision,
   nextAppliedLocalOrder,
-  pendingDraftKeyVersion,
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
@@ -207,29 +207,14 @@ export class LocalStore extends Dexie {
   acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
     return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
   }
-  private async draftKeyVersion(item: EncryptedItem, pending: Mutation | undefined) {
-    if (!pending || item.keyVersion === 1) return item.keyVersion;
-    const revision = await this.revisions.get(pending.id);
-    if (revision?.version !== undefined) return item.keyVersion;
-    return Math.min(item.keyVersion, await pendingDraftKeyVersion(this.revisions, pending.item));
-  }
   async save(item: EncryptedItem) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const previous = await this.items.get(item.id);
       const pending = previous && (await this.queue.get(previous.item.revisionId));
       const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
       const localOrder = (previous?.localOrder ?? 0) + 1;
-      const draftKeyVersion = await this.draftKeyVersion(item, pending);
       await this.revisions.put(
-        withHistoryOrder({
-          id: item.revisionId,
-          itemId: item.id,
-          item,
-          baseVersion,
-          initialBaseVersion: baseVersion,
-          ...(item.keyVersion > 1 ? { draftKeyVersion } : {}),
-          localOrder,
-        }),
+        await createPendingRevision(this.revisions, item, pending, baseVersion, localOrder),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
