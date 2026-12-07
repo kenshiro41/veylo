@@ -90,7 +90,11 @@ export class VaultSyncTransport {
     return upgradedIds;
   };
 
-  private async recoverRegisteredAttachment(row: PendingAttachment, store: LocalStore, accountEpoch: number) {
+  private async recoverRegisteredAttachment(
+    row: PendingAttachment,
+    store: LocalStore,
+    accountEpoch: number,
+  ) {
     try {
       const existing = await api.v1.files.get(row.id);
       if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, row.asset))) {
@@ -112,7 +116,11 @@ export class VaultSyncTransport {
     }
   }
 
-  private async reencryptAttachment(row: PendingAttachment, target: AttachmentTarget, accountEpoch: number) {
+  private async reencryptAttachment(
+    row: PendingAttachment,
+    target: AttachmentTarget,
+    accountEpoch: number,
+  ) {
     const { vaultId, version, store } = target;
     const epoch = this.runtime.generation;
     const bytes = await decryptAttachment(this.runtime.keys, row.asset);
@@ -185,9 +193,10 @@ export class VaultSyncTransport {
 
   private async prepareWrites(target: AttachmentTarget) {
     const { store, vaultId, version, scope } = target;
-    const changedIds = scope !== undefined
-      ? new Set<string>()
-      : await this.upgradeQueuedItems(vaultId, version, store);
+    const changedIds =
+      scope !== undefined
+        ? new Set<string>()
+        : await this.upgradeQueuedItems(vaultId, version, store);
     for (const row of await pendingWorkspaceAttachments(store, vaultId, scope)) {
       await this.uploadPendingAttachment(row, target);
     }
