@@ -29,6 +29,7 @@ import {
   type LocalItem,
   QUARANTINED_ATTACHMENT_PREFIX,
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
 } from "@veylo/storage";
 import { restoreMissingPages } from "./backup-pages.client";
 import { restoreWorkspaces } from "./backup-workspaces.client";
@@ -180,9 +181,10 @@ async function backupPendingPage(
   if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item)) {
     throw new Error("未送信ページと保存済みページが一致しません");
   }
-  const [confirmed, revision] = await Promise.all([
+  const [confirmed, revision, draftKeyVersion] = await Promise.all([
     latestConfirmedRevision(db.revisions, item),
     db.revisions.get(id),
+    pendingDraftKeyVersion(db.revisions, item),
   ]);
   return {
     id,
@@ -193,6 +195,7 @@ async function backupPendingPage(
           ? null
           : 0
         : revision.initialBaseVersion,
+    ...(draftKeyVersion < item.keyVersion ? { draftKeyVersion } : {}),
     ...(confirmed?.version !== undefined
       ? { confirmed: { item: confirmed.item, version: confirmed.version } }
       : {}),

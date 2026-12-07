@@ -23,6 +23,8 @@ export interface LocalRevision {
   baseVersion?: number;
   // Immutable earliest CAS base for this revision; null for a restored snapshot with unknown origin.
   initialBaseVersion?: number | null;
+  // Earliest key generation of an unconfirmed draft carried across local edits.
+  draftKeyVersion?: number;
   localOrder?: number;
   historyOrder: HistoryOrderKey;
 }
@@ -89,6 +91,25 @@ async function bumpHistoryEpochInMeta(
   const next = Number((await metaTable.get(key))?.value ?? 0) + 1;
   await metaTable.put({ key, value: next });
   return next;
+}
+
+export async function pendingDraftKeyVersion(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: EncryptedItem,
+): Promise<number> {
+  const revision = await revisions.get(item.revisionId);
+  if (revision?.version !== undefined || item.keyVersion === 1) return item.keyVersion;
+  if (revision?.draftKeyVersion !== undefined) return revision.draftKeyVersion;
+  // Recover provenance from revisions written before the explicit marker was introduced.
+  const history = await revisions.where("itemId").equals(item.id).toArray();
+  const confirmedOrder = history.reduce(
+    (order, row) => (row.version === undefined ? order : Math.max(order, row.localOrder ?? 0)),
+    0,
+  );
+  return history.reduce((version, row) => {
+    if (row.version !== undefined || (row.localOrder ?? 0) < confirmedOrder) return version;
+    return Math.min(version, row.draftKeyVersion ?? row.item.keyVersion);
+  }, item.keyVersion);
 }
 
 export function latestConfirmedRevision(

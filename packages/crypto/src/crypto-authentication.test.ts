@@ -208,6 +208,24 @@ it("authenticates a complete backup including encrypted attachments", async () =
     ).rejects.toThrow("確定ページ情報");
   }
 });
+it("authenticates pending draft key provenance and rejects impossible generations", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const item = await encryptItem(key, vault.id, 1, crypto.randomUUID(), "draft");
+  const entry = { id: item.revisionId, baseVersion: 0, draftKeyVersion: 1 };
+  const backup = await createBackup(initial.bundle, initial.keys, [item], [], [], [entry]);
+  const verified = await verifyBackup(backup, initial.recoveryKey);
+  expect(verified.backup.pendingPages).toEqual([entry]);
+  await expect(
+    verifyBackup(
+      { ...backup, pendingPages: [{ id: entry.id, baseVersion: entry.baseVersion }] },
+      initial.recoveryKey,
+    ),
+  ).rejects.toThrow("改ざん");
+  await expect(
+    createBackup(initial.bundle, initial.keys, [item], [], [], [{ ...entry, draftKeyVersion: 2 }]),
+  ).rejects.toThrow("未送信ページ情報");
+});
 it("preserves existing two-vault encrypted backups and recovery migration to passkey-first format", async () => {
   const { backup, keys } = await verifyBackup(legacyBackup, legacyRecoveryKey);
   expect(backup.bundle.vaults).toHaveLength(2);
