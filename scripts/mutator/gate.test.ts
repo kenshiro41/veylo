@@ -14,7 +14,7 @@ import {
 const gateScript = resolve(import.meta.dir, "gate.ts");
 const repoRoot = resolve(import.meta.dir, "../..");
 
-test("all 104 critical mutation targets and accepted equivalents match mutator.config.ts", async () => {
+test("all 105 critical mutation targets and accepted equivalents match mutator.config.ts", async () => {
   const result = Bun.spawnSync([process.execPath, gateScript], {
     cwd: repoRoot,
     stdout: "pipe",
@@ -25,7 +25,7 @@ test("all 104 critical mutation targets and accepted equivalents match mutator.c
     error: "",
   });
   expect(result.stdout.toString()).toBe(
-    "Validated 104 critical mutation targets (3 accepted)\n",
+    "Validated 105 critical mutation targets (3 accepted)\n",
   );
 });
 

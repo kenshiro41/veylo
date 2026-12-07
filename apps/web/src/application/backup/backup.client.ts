@@ -1,9 +1,11 @@
 import * as v from "valibot";
 import { assertNoUnappliedKeyState } from "@/application/account/key-state.client";
+import { writePersonalHistory } from "@/application/account/personal-history.client";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
+import { collectKeyHistory, writeKeyHistory } from "@/application/key-history.client";
 import {
   PENDING_ROTATION_KEY,
   parsePendingRotation,
@@ -17,6 +19,7 @@ import {
   type Attachment,
   type EncryptedItem,
   type Mutation,
+  type Workspace,
   keyBundleSchema,
   workspaceSchema,
   navigationEventSchema,
@@ -252,7 +255,19 @@ export async function writeBackup(
   const itemBytes = [...items, ...snapshots].reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
   const text = JSON.stringify(
-    await createBackup(bundle, keys, items, assets, workspaces, pendingPages, confirmedVersions),
+    await createBackup(
+      bundle,
+      keys,
+      items,
+      assets,
+      workspaces,
+      pendingPages,
+      confirmedVersions,
+      await collectKeyHistory(
+        db,
+        [...bundle.vaults, ...workspaces].flatMap(({ history }) => (history ? [history] : [])),
+      ),
+    ),
     null,
     2,
   );
@@ -299,9 +314,31 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
 async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
   const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
   if (!workspaces) return cached;
-  const merged = [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))];
+  const mergedById = new Map(cached.map((workspace) => [workspace.id, workspace]));
+  for (const workspace of workspaces) {
+    const existing = mergedById.get(workspace.id);
+    if (existing) {
+      assertRestorableWorkspace(existing, workspace);
+    } else {
+      mergedById.set(workspace.id, workspace);
+    }
+  }
+  const merged = [...mergedById.values()];
   await db.meta.put({ key: "workspaces", value: merged });
   return merged;
+}
+
+function assertRestorableWorkspace(existing: Workspace, incoming: Workspace) {
+  const current = existing.keyVersion ?? 1;
+  const archived = incoming.keyVersion ?? 1;
+  if (
+    archived > current ||
+    (archived === current && existing.history?.head.digest !== incoming.history?.head.digest)
+  ) {
+    throw new Error(
+      "既存の共有鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
+    );
+  }
 }
 async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   const existing = await db.bundle();
@@ -324,7 +361,12 @@ export async function restoreMissing(db: LocalStore, data: Backup) {
     [db.meta, db.items, db.queue, db.revisions, db.attachments, db.conflicts],
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
+      await writePersonalHistory(db, data.bundle, data.history ?? []);
       const workspaces = await restoreWorkspaces(db, data.workspaces);
+      await writeKeyHistory(
+        db,
+        workspaces.flatMap(({ history }) => (history ? [history] : [])),
+      );
       await restoreMissingPages(db, data, workspaces);
       for (const asset of data.attachments) {
         if (!(await db.attachments.get(asset.id))) {

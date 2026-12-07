@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { backupSchema } from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
 import { api, ApiError } from "./index";
 
@@ -9,6 +10,79 @@ const legacy = v.parse(backupSchema, legacyJson);
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("requests shared history as a member or with an unconsumed invitation", async () => {
+  const vaultId = crypto.randomUUID();
+  const segment: KeyHistorySegment = {
+    v: 1,
+    kind: "workspace",
+    vaultId,
+    head: { keyVersion: 2, digest: "A".repeat(43) },
+    previous: null,
+    keyVersions: [1],
+    envelope: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([{ ...segment, keyVersions: [2] }]));
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const invitation = {
+    id: crypto.randomUUID(),
+    token: "A".repeat(43),
+    keyVersion: 3,
+    atOrBelow: 2,
+  };
+  expect(await api.v1.workspaces.history(vaultId, 2, signal)).toEqual([segment]);
+  expect(await api.v1.workspaces.invitations.history(invitation)).toEqual([segment]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    `/api/workspaces/${vaultId}/history/2`,
+    expect.objectContaining({ signal }),
+  );
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    "/api/workspaces/invitations/history",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify(invitation),
+    }),
+  );
+  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow();
+});
+
+it("stages bounded key history and reads back a validated page", async () => {
+  const vaultId = legacy.bundle.vaults[0].id;
+  const segment: KeyHistorySegment = {
+    v: 1,
+    kind: "personal",
+    vaultId,
+    head: { keyVersion: 2, digest: "A".repeat(43) },
+    previous: null,
+    keyVersions: [1],
+    envelope: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([{ ...segment, previous: {} }]));
+  vi.stubGlobal("fetch", fetch);
+  await api.v1.auth.register.history(legacy.bundle.id, [segment]);
+  expect(fetch.mock.calls[0][0]).toBe("/api/auth/register/history");
+  expect(fetch.mock.calls[0][1]?.method).toBe("POST");
+  expect(fetch.mock.calls[0][1]?.body).toBe(
+    JSON.stringify({ bundleId: legacy.bundle.id, segments: [segment] }),
+  );
+  const controller = new AbortController();
+  expect(await api.v1.keys.history(vaultId, 2, controller.signal)).toEqual([segment]);
+  expect(fetch.mock.calls[1][0]).toBe(`/api/keys/history/${vaultId}/2`);
+  controller.abort();
+  expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  await expect(api.v1.keys.history(vaultId, 2)).rejects.toThrow();
 });
 
 function createEndpointFixtures() {

@@ -1,5 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
+import { keyHistoryDigestMatches } from "@veylo/crypto";
 import { type D1AccountRepository } from "@veylo/db";
 import { keyBundleSchema } from "@veylo/shared";
 import { type KeysUpdateBody } from "@veylo/shared/requests";
@@ -18,11 +19,16 @@ export async function updateAccountKeys(
   if (!validKeyBundleTransition(userId, previous, input.bundle)) {
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
   }
+  for (const vault of input.bundle.vaults) {
+    if (vault.history && !(await keyHistoryDigestMatches(vault.history))) {
+      throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
+    }
+  }
   await validateKeyUpdateOptions(db, { userId, deviceId, current, input });
   const result = await db.updateKeys(userId, input.bundle, input.baseVersion, {
     nextAccessKeyVersion: input.nextAccessKeyVersion,
     grants: input.grants,
   });
   if (!result) throw new HTTPException(409, { message: "KEY_CONFLICT" });
-  return { version: result.bundleVersion };
+  return { version: input.baseVersion + 1 };
 }

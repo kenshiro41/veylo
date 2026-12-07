@@ -107,6 +107,7 @@ const beforeEachFixture2 = () => {
     { id: "credential-id", transports: ["internal"] },
   ]);
   accounts.enrollDeviceKey.mockResolvedValue(true);
+  accounts.register.mockResolvedValue(true);
   accounts.hasBlockedAuthFailure.mockResolvedValue(false);
   accounts.reserveAuthFailure.mockResolvedValue(true);
   accounts.clearAuthFailures.mockImplementation(async () => {});

@@ -25,8 +25,13 @@ import {
   workspaceKeyBytes,
   encryptWorkspaceInvitation,
   encode,
+  itemKey,
+  generateRecoveryKey,
+  rotateWorkspace,
   rotateVaultWithNewAccessKey,
+  setupVault,
   unlock,
+  wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
 import { workspaceSchema } from "../packages/shared/src/index";
 import { jsonBody } from "./fixtures/http";
@@ -371,6 +376,87 @@ it("does not consume an invitation when its workspace metadata cannot be authent
   ).rejects.toThrow();
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces/invitations/preview"]);
   expect(useVault.getState().workspaces).toHaveLength(1);
+});
+
+it("retries an interrupted segmented invitation and opens its old draft after locking offline", async () => {
+  const owner = await setupVault(generateRecoveryKey());
+  const id = crypto.randomUUID();
+  const vaultId = crypto.randomUUID();
+  const raw = crypto.getRandomValues(new Uint8Array(32 * 101));
+  const legacy = {
+    id: vaultId,
+    ownerId: owner.bundle.id,
+    keyVersion: 101,
+    metadata: null,
+    access: await wrapWorkspaceKey(owner.bundle, owner.keys, vaultId, raw),
+  };
+  raw.fill(0);
+  owner.vakBytes.fill(0);
+  await unlockWorkspaces(owner.keys, owner.bundle, [legacy]);
+  const page = { ...createItem(), title: "Old offline workspace draft" };
+  const saved = await encryptItem(
+    itemKey(owner.keys, { vaultId, keyVersion: 1 }),
+    vaultId,
+    1,
+    page.id,
+    page,
+  );
+  await currentDb().save(saved);
+  const outbox = await currentDb().queue.toArray();
+  const migrated = await rotateWorkspace(owner.bundle, owner.keys, legacy);
+  const predecessor = requireValue(migrated.history);
+  await unlockWorkspaces(owner.keys, owner.bundle, [migrated]);
+  const current = await rotateWorkspace(owner.bundle, owner.keys, migrated);
+  const token = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const vmk = await workspaceKeyBytes(owner.keys, owner.bundle, current);
+  const encryptedKey = await encryptWorkspaceInvitation(vmk, vaultId, id, secret, current.history);
+  vmk.fill(0);
+  owner.keys.clear();
+  const preview = { ...current, role: "editor", encryptedKey };
+  const code = `${location.origin}/#invite=${id}.${token}.${secret}`;
+  let interrupted = true;
+  let published = false;
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/workspaces/invitations/preview") return Response.json(preview);
+    if (path === "/api/workspaces/invitations/history") {
+      if (interrupted) throw new TypeError("history transfer interrupted");
+      return Response.json([predecessor]);
+    }
+    if (path === "/api/workspaces/join") {
+      expect(jsonBody(init)).toMatchObject({
+        id,
+        token,
+        keyVersion: 103,
+        historyDigest: current.history?.head.digest,
+      });
+      published = true;
+      return Response.json({ ok: true });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") {
+      return Response.json((await currentDb().meta.get("workspaces"))?.value ?? []);
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  await expect(joinWorkspace(code)).rejects.toThrow("history transfer interrupted");
+  expect(published).toBe(false);
+  expect(await currentDb().queue.toArray()).toEqual(outbox);
+  interrupted = false;
+  await joinWorkspace(code);
+  expect(published).toBe(true);
+  expect(useVault.getState().workspaceId).toBe(vaultId);
+  expect(useVault.getState().items.map(({ title }) => title)).toContain(page.title);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    expect(useVault.getState().items.map(({ title }) => title)).toContain(page.title);
+  } finally {
+    online.mockRestore();
+  }
 });
 it("creates ordered siblings and children, selects new pages, and preserves edits across locking", async () => {
   await add();

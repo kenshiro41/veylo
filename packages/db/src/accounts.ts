@@ -1,7 +1,9 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import { grantUpdateConditions, keyUpdateSet, ownedVaultsCondition } from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
+import { stageRegistrationKeyHistory } from "./account-registration-history";
 import {
   type AuthFailureReserveInput,
   clearAuthFailures,
@@ -19,6 +21,7 @@ import {
   deviceKeyGrants,
   deviceApprovalRequests,
   workspaceInvitations,
+  registrationKeyHistory,
   authFailureLimits,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
@@ -100,6 +103,9 @@ export class D1AccountRepository extends D1PasskeyRepository {
   register(input: RegisterInput) {
     return registerAccount(this.db, input);
   }
+  stageRegistrationHistory(bundleId: string, challengeId: string, segments: KeyHistorySegment[]) {
+    return stageRegistrationKeyHistory(this.db, bundleId, challengeId, segments);
+  }
   async advanceCounter(id: string, old: number, next: number) {
     return (
       await this.db
@@ -175,6 +181,7 @@ export class D1AccountRepository extends D1PasskeyRepository {
     const now = Date.now();
     return this.db.batch([
       this.db.delete(challenges).where(lte(challenges.expiresAt, now)),
+      this.db.delete(registrationKeyHistory).where(lte(registrationKeyHistory.expiresAt, now)),
       this.db.delete(deviceApprovalRequests).where(lte(deviceApprovalRequests.expiresAt, now)),
       this.db.delete(sessions).where(lte(sessions.expiresAt, now)),
       this.db.delete(workspaceInvitations).where(lte(workspaceInvitations.expiresAt, now)),

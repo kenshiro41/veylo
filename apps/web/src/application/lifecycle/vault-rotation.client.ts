@@ -6,6 +6,7 @@ import {
   saveLocalPasskeys,
 } from "@/application/account/local-passkeys.client";
 import { assertPasskey } from "@/application/account/passkeys.client";
+import { readPersonalHistory } from "@/application/account/personal-history.client";
 import {
   createGrantsForDevices,
   sealRuntimeVak,
@@ -132,7 +133,11 @@ export class VaultRotation {
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
     let opened: Unlocked | undefined;
     try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(
+        rotated.bundle,
+        rotated.vakBytes,
+        readPersonalHistory(store),
+      );
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       this.assertSameScope(epoch, accountEpoch);
       const version = await this.uploadSyncedRotation({
@@ -180,7 +185,11 @@ export class VaultRotation {
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, verified.key);
     let opened: Unlocked | undefined;
     try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(
+        rotated.bundle,
+        rotated.vakBytes,
+        readPersonalHistory(store),
+      );
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       const now = Date.now();
       const rotatedRecords = records
@@ -231,22 +240,6 @@ export class VaultRotation {
         ),
       );
     }
-  }
-
-  private executeRotationStep(params: {
-    store: LocalStore;
-    bundle: KeyBundle;
-    vaultId: string;
-    recoveryKey: string;
-    confirmation?: RotationRecipients;
-    cloud: boolean;
-    epoch: number;
-    accountEpoch: number;
-    signal: AbortSignal;
-  }) {
-    return params.cloud
-      ? this.publishSyncedRotation({ ...params, confirmation: requireValue(params.confirmation) })
-      : this.publishLocalRotation(params);
   }
 
   private async prepareRotation(confirmation?: RotationRecipients) {
@@ -301,17 +294,14 @@ export class VaultRotation {
             );
           }
           set({ phase: "loading" });
-          const res = await this.executeRotationStep({
-            store,
-            bundle,
-            vaultId,
-            recoveryKey,
-            confirmation,
-            cloud,
-            epoch,
-            accountEpoch,
-            signal,
-          });
+          const rotation = { store, bundle, vaultId, recoveryKey, epoch, accountEpoch };
+          const res = cloud
+            ? await this.publishSyncedRotation({
+                ...rotation,
+                confirmation: requireValue(confirmation),
+                signal,
+              })
+            : await this.publishLocalRotation(rotation);
           opened = res.opened;
           this.assertSameScope(epoch, accountEpoch);
           const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));

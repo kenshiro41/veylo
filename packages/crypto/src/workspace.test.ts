@@ -1,9 +1,13 @@
+import { safeParse } from "valibot";
 import { beforeAll, expect, it, vi } from "vite-plus/test";
+import { workspaceInvitationPreviewSchema, workspaceSchema } from "@veylo/shared";
 import { requireValue } from "../../../tests/fixtures/required";
 import {
   generateRecoveryKey,
   setupVault,
   unlock,
+  createBackup,
+  verifyBackup,
   newWorkspace,
   unlockWorkspaces,
   workspaceKeyBytes,
@@ -12,6 +16,7 @@ import {
   openWorkspaceInvitation,
   decryptWorkspaceName,
   encryptWorkspaceName,
+  previousWorkspaceNameKeys,
   encryptItem,
   decryptItem,
   itemKey,
@@ -21,6 +26,8 @@ import {
   encryptAttachment,
   decryptAttachment,
 } from "./index";
+import { sealKeyHistorySegment } from "./key-history";
+import { aes, random } from "./primitives";
 let owner: Awaited<ReturnType<typeof setupVault>>;
 let member: Awaited<ReturnType<typeof setupVault>>;
 beforeAll(async () => {
@@ -86,7 +93,7 @@ it("rotates a shared key while retaining history and distributing all generation
     "Shared history",
   );
 });
-it("rotates the final supported workspace generation and rejects further rotation", async () => {
+it("rotates the final inline generation and migrates all 101 keys into the first segment", async () => {
   const workspace = await newWorkspace(owner.bundle, owner.keys, "Final generation");
   const raw = new Uint8Array(32 * 100);
   const current = await workspaceKeyBytes(owner.keys, owner.bundle, workspace);
@@ -122,11 +129,168 @@ it("rotates the final supported workspace generation and rejects further rotatio
       all.fill(0);
     }
     const before = structuredClone(next);
-    await expect(rotateWorkspace(owner.bundle, keys, next)).rejects.toThrow("更新上限");
+    const migrated = await rotateWorkspace(owner.bundle, keys, next);
+    expect(migrated.keyVersion).toBe(102);
+    const history = requireValue(migrated.history);
+    expect(history.previous).toBeNull();
+    expect(history.keyVersions).toEqual(Array.from({ length: 101 }, (_, i) => i + 1));
+    expect(migrated.access.wrappedKey.data).toHaveLength(64);
+    await unlockWorkspaces(keys, owner.bundle, [migrated]);
+    expect(await decryptWorkspaceName(requireValue(keys.get(next.id)), migrated)).toBe(
+      "Final generation",
+    );
     expect(next).toEqual(before);
   } finally {
     raw.fill(0);
     keys.clear();
+  }
+});
+it("joins a segmented workspace only after authenticating every generation", async () => {
+  const workspace = await newWorkspace(owner.bundle, owner.keys, "Long history");
+  const raw = crypto.getRandomValues(new Uint8Array(32 * 101));
+  const keys = new Map(owner.keys);
+  const id = workspace.id;
+  const legacy = {
+    ...workspace,
+    keyVersion: 101,
+    access: await wrapWorkspaceKey(owner.bundle, owner.keys, id, raw),
+    metadata: null,
+  };
+  raw.fill(0);
+  await unlockWorkspaces(keys, owner.bundle, [legacy]);
+  const revoked = requireValue(keys.get(id));
+  const oldAttachment = await encryptAttachment(
+    itemKey(keys, { vaultId: id, keyVersion: 1 }),
+    id,
+    1,
+    new Uint8Array([3, 1]),
+  );
+  const migrated = await rotateWorkspace(owner.bundle, keys, legacy);
+  const root = requireValue(migrated.history);
+  await unlockWorkspaces(keys, owner.bundle, [migrated]);
+  const latest = await rotateWorkspace(owner.bundle, keys, migrated);
+  const history = requireValue(latest.history);
+  expect(history.previous).toEqual(root.head);
+  expect(history.keyVersions).toEqual([102]);
+  expect(safeParse(workspaceSchema, latest).success).toBe(true);
+  expect(safeParse(workspaceSchema, { ...latest, history: undefined }).success).toBe(false);
+  expect(safeParse(workspaceSchema, { ...latest, history: root }).success).toBe(false);
+  const invitationId = crypto.randomUUID();
+  const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
+  const vmk = await workspaceKeyBytes(keys, owner.bundle, latest);
+  expect(vmk).toHaveLength(32);
+  const invitation = await encryptWorkspaceInvitation(vmk, id, invitationId, secret, history);
+  vmk.fill(0);
+  expect(invitation.data).toHaveLength(64);
+  expect(
+    safeParse(workspaceInvitationPreviewSchema, { ...latest, encryptedKey: invitation }).success,
+  ).toBe(true);
+  await expect(
+    openWorkspaceInvitation(invitation, id, invitationId, secret, root),
+  ).rejects.toThrow();
+  await expect(openWorkspaceInvitation(invitation, id, invitationId, secret)).rejects.toThrow();
+  const incoming = await openWorkspaceInvitation(invitation, id, invitationId, secret, history);
+  const joined = {
+    ...latest,
+    access: await wrapWorkspaceKey(member.bundle, member.keys, id, incoming, history),
+  };
+  incoming.fill(0);
+  const joinedKeys = new Map(member.keys);
+  const originalKeys = new Map(joinedKeys);
+  await expect(unlockWorkspaces(joinedKeys, member.bundle, [joined])).rejects.toThrow(
+    "鍵履歴を取得できません",
+  );
+  expect(joinedKeys).toEqual(originalKeys);
+  const load = vi
+    .fn(async () => root)
+    .mockRejectedValueOnce(new Error("history fetch interrupted"));
+  await expect(unlockWorkspaces(joinedKeys, member.bundle, [joined], load)).rejects.toThrow(
+    "history fetch interrupted",
+  );
+  expect(joinedKeys).toEqual(originalKeys);
+  const modified = {
+    ...root,
+    envelope: { ...root.envelope, data: "A".repeat(root.envelope.data.length) },
+  };
+  await expect(
+    unlockWorkspaces(joinedKeys, member.bundle, [joined], async () => modified),
+  ).rejects.toThrow("鍵履歴が一致しません");
+  expect(joinedKeys).toEqual(originalKeys);
+  await expect(
+    unlockWorkspaces(keys, owner.bundle, [{ ...latest, access: legacy.access }], async () => root),
+  ).rejects.toThrow();
+  await unlockWorkspaces(joinedKeys, member.bundle, [joined], load);
+  expect(load.mock.calls).toEqual([
+    [id, root.head],
+    [id, root.head],
+  ]);
+  expect(await decryptAttachment(joinedKeys, oldAttachment)).toEqual(new Uint8Array([3, 1]));
+  const item = await encryptItem(requireValue(joinedKeys.get(id)), id, 103, crypto.randomUUID(), {
+    title: "new",
+  });
+  expect(await decryptItem(itemKey(joinedKeys, item), item)).toEqual({ title: "new" });
+  await expect(decryptItem(revoked, item)).rejects.toThrow();
+  const backup = await createBackup(
+    member.bundle,
+    joinedKeys,
+    [item],
+    [oldAttachment],
+    [joined],
+    undefined,
+    undefined,
+    [root],
+  );
+  expect(backup.version).toBe(2);
+  const restored = await verifyBackup(backup, member.recoveryKey);
+  expect(await decryptAttachment(restored.keys, oldAttachment)).toEqual(new Uint8Array([3, 1]));
+  await expect(verifyBackup({ ...backup, history: [] }, member.recoveryKey)).rejects.toThrow();
+});
+it("rejects mis-scoped segmented wraps and keeps the last representable generation readable", async () => {
+  const workspace = await newWorkspace(owner.bundle, owner.keys, "Last generation");
+  const keyVersion = Number.MAX_SAFE_INTEGER;
+  const raw = random();
+  const retired = random();
+  try {
+    const history = await sealKeyHistorySegment(
+      await aes(raw),
+      {
+        kind: "workspace",
+        vaultId: workspace.id,
+        keyVersion,
+        previous: { keyVersion: keyVersion - 1, digest: "A".repeat(43) },
+      },
+      new Map([[keyVersion - 1, retired]]),
+    );
+    const { id } = workspace;
+    const access = await wrapWorkspaceKey(owner.bundle, owner.keys, id, raw, history);
+    const current = { ...workspace, keyVersion, history, access };
+    const opened = await workspaceKeyBytes(owner.keys, owner.bundle, current);
+    expect(opened).toEqual(raw);
+    opened.fill(0);
+    await expect(rotateWorkspace(owner.bundle, owner.keys, current)).rejects.toThrow(
+      "ワークスペースの鍵世代が不正です",
+    );
+    for (const invalid of [
+      { ...current, history: undefined },
+      { ...current, keyVersion: 101 },
+    ]) {
+      await expect(workspaceKeyBytes(owner.keys, owner.bundle, invalid)).rejects.toThrow(
+        "ワークスペースの鍵が不正です",
+      );
+    }
+    await expect(
+      wrapWorkspaceKey(owner.bundle, owner.keys, crypto.randomUUID(), raw, history),
+    ).rejects.toThrow("ワークスペースの鍵履歴が不正です");
+    const packedKeys = new Uint8Array(64);
+    await expect(
+      wrapWorkspaceKey(owner.bundle, owner.keys, id, packedKeys, history),
+    ).rejects.toThrow("ワークスペースの鍵が不正です");
+    await expect(
+      encryptWorkspaceInvitation(packedKeys, id, crypto.randomUUID(), encode(raw), history),
+    ).rejects.toThrow("招待コードが不正です");
+  } finally {
+    raw.fill(0);
+    retired.fill(0);
   }
 });
 it.each([0, 31, 33, 32 * 102])(
@@ -202,7 +366,7 @@ it("authenticates legacy personal names with retained keys and still rejects tam
   vakBytes.fill(0);
   const keys = await unlock(rotated, owner.recoveryKey);
   const current = requireValue(keys.get(vault.id));
-  const previous = [requireValue(keys.get(`${vault.id}:1`))];
+  const previous = previousWorkspaceNameKeys(keys, rotated, personal);
   await expect(decryptWorkspaceName(current, personal)).rejects.toThrow();
   expect(await decryptWorkspaceName(current, personal, previous)).toBe("Personal name");
   await expect(

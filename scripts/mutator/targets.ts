@@ -86,21 +86,21 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "b64"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "memory: v.literal(65536)",
     "mutator": "ValibotContracts",
     "original": "v.literal(65536)",
     "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "iterations: v.literal(3)",
     "mutator": "ValibotContracts",
     "original": "v.literal(3)",
     "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "parallelism: v.literal(1)",
     "mutator": "ValibotContracts",
     "original": "v.literal(1)",
@@ -125,6 +125,13 @@ export const criticalTargets: CriticalTarget[] = [
     "snippet": "prf.length !== 32",
     "mutator": "ConditionalExpression",
     "original": "prf.length !== 32",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/key-history.ts",
+    "snippet": "if (!(await keyHistoryDigestMatches(segment)))",
+    "mutator": "ConditionalExpression",
+    "original": "!(await keyHistoryDigestMatches(segment))",
     "replacement": "false"
   },
   {
@@ -192,7 +199,7 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "true"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "b.vaults.some((vault) => vault.kind === \"notes\")",
     "mutator": "ConditionalExpression",
     "original": "(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((vault) => vault.kind === \"notes\")",
@@ -200,7 +207,7 @@ export const criticalTargets: CriticalTarget[] = [
     "enclosing": true
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
     "mutator": "ConditionalExpression",
     "original": "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",

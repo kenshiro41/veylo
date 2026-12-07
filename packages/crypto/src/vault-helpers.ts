@@ -1,10 +1,32 @@
 import { type Envelope, type KeyBundle } from "@veylo/shared";
-import { aes, decode, open, seal, type Unlocked } from "./primitives";
+import { type KeyHistoryHead } from "@veylo/shared/key-history";
+import { openKeyHistory } from "./key-history";
+import { aes, decode, itemKey, open, seal, type Unlocked } from "./primitives";
 
 export type PasskeyKey = { id: string; key: CryptoKey };
 
-export const wrapAAD = (bundleId: string, vaultId: string, version: number, purpose: string) =>
-  JSON.stringify(["veylo", 1, "vmk", bundleId, vaultId, version, purpose]);
+type Vault = KeyBundle["vaults"][number];
+type HistoryBinding = Pick<Vault, "history" | "legacyRecovery">;
+export type PersonalHistoryReader = (vaultId: string, head: KeyHistoryHead) => Promise<unknown>;
+
+export function wrapAAD(
+  { bundleId, vaultId }: { bundleId: string; vaultId: string },
+  version: number,
+  purpose: string,
+  binding?: HistoryBinding,
+) {
+  const identity = ["veylo", 1, "vmk", bundleId, vaultId, version, purpose];
+  if (!binding?.history) return JSON.stringify(identity);
+  return JSON.stringify([
+    ...identity,
+    binding.history.head.digest,
+    binding.legacyRecovery?.map(({ keyVersion, recovery }) => [
+      keyVersion,
+      recovery.iv,
+      recovery.data,
+    ]),
+  ]);
+}
 
 export const accessAAD = (bundleId: string, credentialId: string | null, keyVersion = 1) =>
   keyVersion > 1
@@ -24,14 +46,14 @@ export async function recoveryWrappingKey(secret: string) {
 
 export async function unwrapVaultKey(
   key: CryptoKey,
-  { bundleId, vaultId }: { bundleId: string; vaultId: string },
-  wrapped: KeyBundle["vaults"][number]["previous"][number],
+  identity: { bundleId: string; vaultId: string },
+  wrapped: Vault["previous"][number] & HistoryBinding,
   purpose: "master" | "recovery",
 ) {
   const raw = await open(
     key,
     wrapped[purpose],
-    wrapAAD(bundleId, vaultId, wrapped.keyVersion, purpose),
+    wrapAAD(identity, wrapped.keyVersion, purpose, wrapped),
   );
   if (raw.length === 32) return raw;
   raw.fill(0);
@@ -41,7 +63,7 @@ export async function unwrapVaultKey(
 async function unlockVaultKeys(
   keys: Unlocked,
   { bundleId, key, recovery }: { bundleId: string; key: CryptoKey; recovery: boolean },
-  vault: KeyBundle["vaults"][number],
+  vault: Vault,
 ) {
   for (const wrapped of [...vault.previous, vault]) {
     const raw = await unwrapVaultKey(
@@ -60,11 +82,29 @@ async function unlockVaultKeys(
   }
 }
 
-export async function unlockWithKey(bundle: KeyBundle, key: CryptoKey, recovery = false) {
+async function unlockVaultHistory(keys: Unlocked, vault: Vault, load?: PersonalHistoryReader) {
+  const head = vault.history;
+  if (!head) return;
+  const history = await openKeyHistory(
+    itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
+    { kind: "personal", vaultId: vault.id },
+    head.head,
+    async (ref) => (ref.keyVersion === head.head.keyVersion ? head : load?.(vault.id, ref)),
+  );
+  for (const [keyVersion, historical] of history) keys.set(`${vault.id}:${keyVersion}`, historical);
+}
+
+export async function unlockWithKey(
+  bundle: KeyBundle,
+  key: CryptoKey,
+  recovery = false,
+  load?: PersonalHistoryReader,
+) {
   const keys: Unlocked = new Map();
   try {
     for (const vault of bundle.vaults) {
       await unlockVaultKeys(keys, { bundleId: bundle.id, key, recovery }, vault);
+      await unlockVaultHistory(keys, vault, load);
     }
     return keys;
   } catch (error) {
@@ -91,21 +131,13 @@ export async function accessKeyBytes(
 export async function rewrapVaults(bundle: KeyBundle, recovery: CryptoKey, next: CryptoKey) {
   return Promise.all(
     bundle.vaults.map(async (vault) => {
-      const rewrap = async (wrapped: (typeof vault.previous)[number]) => {
-        const raw = await unwrapVaultKey(
-          recovery,
-          { bundleId: bundle.id, vaultId: vault.id },
-          wrapped,
-          "recovery",
-        );
+      const rewrap = async (wrapped: Vault["previous"][number] & HistoryBinding) => {
+        const identity = { bundleId: bundle.id, vaultId: vault.id };
+        const raw = await unwrapVaultKey(recovery, identity, wrapped, "recovery");
         try {
           return {
             ...wrapped,
-            master: await seal(
-              next,
-              raw,
-              wrapAAD(bundle.id, vault.id, wrapped.keyVersion, "master"),
-            ),
+            master: await seal(next, raw, wrapAAD(identity, wrapped.keyVersion, "master", wrapped)),
           };
         } finally {
           raw.fill(0);
@@ -120,17 +152,15 @@ export async function rewrapVaults(bundle: KeyBundle, recovery: CryptoKey, next:
   );
 }
 
-export async function verifyKeysMatch(
-  bundle: KeyBundle,
-  candidate: Unlocked,
-  current: Unlocked,
-  getItemKey: (keys: Unlocked, item: { vaultId: string; keyVersion: number }) => CryptoKey,
-) {
+export async function verifyVaultWraps(bundle: KeyBundle, vak: Uint8Array, current: Unlocked) {
+  const key = await aes(vak);
   for (const vault of bundle.vaults) {
+    const candidate: Unlocked = new Map();
+    await unlockVaultKeys(candidate, { bundleId: bundle.id, key, recovery: false }, vault);
     for (const { keyVersion } of [...vault.previous, vault]) {
       const ref = { vaultId: vault.id, keyVersion };
-      const test = await seal(getItemKey(current, ref), new Uint8Array(0), "veylo:access-test");
-      await open(getItemKey(candidate, ref), test, "veylo:access-test");
+      const test = await seal(itemKey(current, ref), new Uint8Array(0), "veylo:access-test");
+      await open(itemKey(candidate, ref), test, "veylo:access-test");
     }
   }
 }
