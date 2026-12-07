@@ -37,7 +37,10 @@ export async function canPublishWorkspaceItem(
 
 type AttachmentRow = { id: string; asset: Attachment; uploaded: number };
 
-export function workspaceDraftScope(workspace: Workspace | undefined, accountId: string | undefined) {
+export function workspaceDraftScope(
+  workspace: Workspace | undefined,
+  accountId: string | undefined,
+) {
   if (!workspace || !requiresCurrentWorkspaceDrafts(workspace, accountId)) return;
   return JSON.stringify([workspace.id, workspace.keyVersion, workspace.membershipId, workspace.role]);
 }
@@ -57,11 +60,7 @@ export async function holdWorkspaceAttachment(
   });
 }
 
-export async function pendingWorkspaceAttachments(
-  store: LocalStore,
-  vaultId: string,
-  scope?: string,
-) {
+export async function pendingWorkspaceAttachments(store: LocalStore, vaultId: string, scope?: string) {
   const rows = await store.attachments
     .where("[asset.vaultId+uploaded]")
     .equals([vaultId, 0])
