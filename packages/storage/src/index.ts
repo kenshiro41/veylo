@@ -22,7 +22,6 @@ import {
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
-  withHistoryOrder,
   writeConfirmedRevisionRecord,
   type HistoryCursor,
   type LocalRevision,
