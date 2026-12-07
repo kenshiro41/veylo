@@ -447,8 +447,15 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
     headingsBefore + 1,
   );
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.locator(".bn-trailing-block")).toBeVisible();
-  await page.locator(".bn-trailing-block").click();
+  await expect(page.locator('.bn-editor [data-content-type="heading"]')).toHaveCount(
+    headingsBefore,
+  );
+  const trailingAfterUndo = page.locator(".bn-trailing-block");
+  if ((await trailingAfterUndo.count()) > 0) {
+    await trailingAfterUndo.click();
+  } else {
+    await editor.locator('[data-content-type="paragraph"]').last().click();
+  }
   await page.keyboard.type("/");
 
   await page.keyboard.type("zzz");
@@ -468,7 +475,12 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await literalSlash.hover();
   await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
   await expect(menu).toBeVisible();
-  await menu.getByRole("option", { name: /^区切り線/ }).click();
+  const insertSearch = page.getByRole("combobox", { name: "ブロックを検索", exact: true });
+  await expect(insertSearch).toBeVisible();
+  await expect(insertSearch).toBeFocused();
+  await page.keyboard.type("divider");
+  await expect(menu.getByRole("option", { name: /^区切り線/ })).toBeVisible();
+  await page.keyboard.press("Enter");
   await expect(literalSlash).toHaveText("/");
   await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
     dividersBefore + 1,
@@ -508,6 +520,7 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   const dividersAfterCodeBefore = await page
     .locator('.bn-editor [data-content-type="divider"]')
     .count();
+  await expect(menu.getByRole("option", { name: /^区切り線/ })).toBeVisible();
   await menu.getByRole("option", { name: /^区切り線/ }).click();
   await expect(menu).toHaveCount(0);
   await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
@@ -537,7 +550,7 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
   await expect(menu).toBeVisible();
   await menu.getByRole("option", { name: /^絵文字/ }).click();
-  const emojiSearch = page.getByRole("searchbox", { name: "絵文字を検索", exact: true });
+  const emojiSearch = page.getByRole("combobox", { name: "絵文字を検索", exact: true });
   await expect(emojiSearch).toBeVisible();
   await expect(emojiSearch).toBeFocused();
   await page.keyboard.press("Escape");
@@ -572,7 +585,9 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await expect(docSearchInput).toBeFocused();
   await expect(menu).toBeHidden();
   await page.keyboard.press("Escape");
+  await expect(docSearchInput).toBeHidden();
 
+  await last.scrollIntoViewIfNeeded();
   await last.hover();
   await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
   await expect(menu).toBeVisible();
@@ -636,6 +651,12 @@ test.describe("モバイル + ボタンの非破壊動作", () => {
     await toolbar.getByRole("button", { name: "ブロックを追加", exact: true }).tap();
     const menu = page.getByRole("listbox", { name: "ブロックを挿入", exact: true });
     await expect(menu).toBeVisible();
+    const insertSearch = page.getByRole("combobox", { name: "ブロックを検索", exact: true });
+    await expect(insertSearch).toBeVisible();
+    await expect(insertSearch).toBeFocused();
+    await page.keyboard.type("heading");
+    await expect(last).toHaveText("最後の段落");
+    await expect(menu.getByRole("option", { name: /^見出し 1/ })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     expect(await page.locator(".bn-editor .bn-block-content").count()).toBe(beforeCount);

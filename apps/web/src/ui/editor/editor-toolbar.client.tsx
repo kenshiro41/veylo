@@ -8,7 +8,7 @@ import {
   useComponentsContext,
   useVirtualKeyboard,
 } from "@blocknote/react";
-import { useEffect } from "react";
+import { type MouseEvent, useEffect } from "react";
 import {
   getEditorBlockTypeSelectItems,
   openEditorInsertMenu,
@@ -77,7 +77,10 @@ export function EditorFormattingToolbar() {
 }
 
 function useCompactAddBlock(editor: VeyloEditor) {
-  return () => openEditorInsertMenu(editor);
+  return (event: MouseEvent) => {
+    const origin = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    openEditorInsertMenu(editor, undefined, origin);
+  };
 }
 
 function CompactFormattingToolbar() {

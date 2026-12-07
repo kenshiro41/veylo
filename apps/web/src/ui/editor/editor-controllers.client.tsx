@@ -13,15 +13,16 @@ import {
   useExtensionState,
   usePortalElement,
 } from "@blocknote/react";
-import type { ComponentProps, DragEvent } from "react";
+import type { ComponentProps, DragEvent, MouseEvent } from "react";
 import { openEditorInsertMenu, type VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { Icon } from "@/ui/primitives/icon";
 
 const rotate90 = { transform: "rotate(90deg)" } as const;
 
 function useAddBlockClick(editor: VeyloEditor, blockId: string | undefined) {
-  return () => {
-    if (blockId) openEditorInsertMenu(editor, blockId);
+  return (event: MouseEvent) => {
+    const origin = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    if (blockId) openEditorInsertMenu(editor, blockId, origin);
   };
 }
 
@@ -131,6 +132,8 @@ type SideMenuFloatingOptions = NonNullable<
 >;
 
 export const sideMenuFloatingOptions: SideMenuFloatingOptions = {
+  useTransitionStylesProps: { duration: 0 },
+  useTransitionStatusProps: { duration: 0 },
   useFloatingOptions: {
     placement: "left",
     middleware: [

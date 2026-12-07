@@ -1711,7 +1711,8 @@
 
 .root
   :global(
-    .bn-ak-menu-item[aria-selected="true"] .bn-ak-suggestion-menu-item-section[data-position="left"]
+    .bn-ak-menu-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
+      .bn-ak-suggestion-menu-item-section[data-position="left"]
   ) {
   color: var(--accent);
 }
@@ -1739,6 +1740,24 @@
   margin: var(--space-2) auto;
   color: var(--muted);
   animation: editorSpin 1s linear infinite;
+}
+
+.root :global(.bn-insert-menu-search) {
+  width: 100%;
+  min-height: var(--control-row);
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+
+.root :global(.bn-insert-menu-search:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
 }
 
 .root :global(.bn-insert-emoji-picker) {
@@ -1796,6 +1815,14 @@
   background: var(--hover);
 }
 
+.root
+  :global(
+    .bn-insert-emoji-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
+  ) {
+  background: var(--wash);
+  color: var(--accent);
+}
+
 .root :global(.bn-insert-emoji-item:focus-visible) {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: -2px;
@@ -1807,6 +1834,15 @@
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: 1.4;
+}
+
+.root :global(.bn-insert-emoji-empty:empty) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Side menu */
@@ -1899,8 +1935,15 @@
   }
 
   .root :global(.bn-panel .bn-text-input),
-  .root :global(.bn-form input) {
+  .root :global(.bn-form input),
+  .root :global(.bn-insert-menu-search),
+  .root :global(.bn-insert-emoji-search) {
     font-size: 1rem;
+  }
+
+  .root :global(.bn-insert-menu-search),
+  .root :global(.bn-insert-emoji-search) {
+    min-height: var(--control-touch);
   }
 
   .root :global(.bn-suggestion-menu-shortcut) {

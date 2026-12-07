@@ -39,8 +39,13 @@ export type EditorBlockCommand = {
 
 export type EditorInsertMenuState =
   | { kind: "closed" }
-  | { kind: "commands"; targetBlockId: string }
-  | { kind: "emoji"; targetBlockId: string; mode: "after" | "inline" };
+  | { kind: "commands"; targetBlockId: string; returnFocusTo?: HTMLElement | null }
+  | {
+      kind: "emoji";
+      targetBlockId: string;
+      mode: "after" | "inline";
+      returnFocusTo?: HTMLElement | null;
+    };
 
 type InsertMenuStore = {
   state: EditorInsertMenuState;
@@ -133,8 +138,12 @@ export function commitEditorBlockInsert(
   blockSpec: EditorBlockSpec,
   options?: { targetBlockId?: string; openFilePanel?: boolean },
 ): void {
-  const resolved = options?.targetBlockId ? editor.getBlock(options.targetBlockId) : undefined;
-  const target = resolved ?? editor.getTextCursorPosition().block;
+  const explicitTargetId = options?.targetBlockId;
+  const target =
+    explicitTargetId !== undefined
+      ? editor.getBlock(explicitTargetId)
+      : editor.getTextCursorPosition().block;
+  if (!target) return;
   const replaceTarget = isEmptyInlineBlock(target);
   if (blockSpec.type === "divider") {
     editor.transact(() => {
@@ -157,11 +166,22 @@ export function commitEditorBlockInsert(
 }
 
 /** Open the block insert menu for targetBlockId without mutating content, selection, or Yjs history. */
-export function openEditorInsertMenu(editor: VeyloEditor, targetBlockId?: string): void {
-  const resolved = targetBlockId ? editor.getBlock(targetBlockId) : undefined;
-  const target = resolved ?? editor.getTextCursorPosition().block;
+export function openEditorInsertMenu(
+  editor: VeyloEditor,
+  targetBlockId?: string,
+  returnFocusTo?: HTMLElement | null,
+): void {
+  const target =
+    targetBlockId !== undefined
+      ? editor.getBlock(targetBlockId)
+      : editor.getTextCursorPosition().block;
+  if (!target) return;
   editor.getExtension(SuggestionMenu)?.closeMenu();
-  setInsertMenuState(editor, { kind: "commands", targetBlockId: target.id });
+  setInsertMenuState(editor, {
+    kind: "commands",
+    targetBlockId: target.id,
+    ...(returnFocusTo ? { returnFocusTo } : {}),
+  });
 }
 
 /** Open the emoji picker bound explicitly to targetBlockId without inserting ':' into the doc. */
@@ -171,7 +191,14 @@ function openEditorEmojiPicker(
   mode: "after" | "inline",
 ): void {
   if (!editor.getBlock(targetBlockId)) return;
-  setInsertMenuState(editor, { kind: "emoji", targetBlockId, mode });
+  const current = getInsertMenuStore(editor).state;
+  const returnFocusTo = current.kind !== "closed" ? current.returnFocusTo : undefined;
+  setInsertMenuState(editor, {
+    kind: "emoji",
+    targetBlockId,
+    mode,
+    ...(returnFocusTo ? { returnFocusTo } : {}),
+  });
 }
 
 /** Close the external insert/emoji menu without mutating document content or selection. */
@@ -188,13 +215,14 @@ export function commitEditorEmojiInsert(
   targetBlockId: string,
   mode: "after" | "inline",
 ): void {
+  const target = editor.getBlock(targetBlockId);
+  if (!target) return;
   if (mode === "inline") {
+    if (editor.getTextCursorPosition().block.id !== target.id) return;
     editor.insertInlineContent(emoji);
     editor.focus();
     return;
   }
-  const target = editor.getBlock(targetBlockId);
-  if (!target) return;
   if (isEmptyInlineBlock(target)) {
     editor.updateBlock(target, { content: emoji });
     editor.setTextCursorPosition(target, "end");

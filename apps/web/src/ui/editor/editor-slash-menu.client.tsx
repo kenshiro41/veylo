@@ -46,7 +46,7 @@ function preventMouseDown(event: MouseEvent<HTMLElement>) {
   event.preventDefault();
 }
 
-function groupSlashItems(items: readonly SlashMenuItemView[]): SlashMenuGroup[] {
+export function groupSlashItems(items: readonly SlashMenuItemView[]): SlashMenuGroup[] {
   const groups: SlashMenuGroup[] = [];
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
@@ -74,6 +74,32 @@ function scrollOptionIntoList(option: HTMLElement) {
   } else if (optionRect.bottom > listRect.bottom) {
     list.scrollTop += optionRect.bottom - listRect.bottom;
   }
+}
+
+/** Presentational icon + label + shortcut badge shared by Slash Menu and Insert Menu items. */
+export function SlashMenuItemContent({ item }: { item: SlashMenuItemView }) {
+  return (
+    <>
+      <span className="bn-ak-suggestion-menu-item-section" data-position="left" aria-hidden="true">
+        <Icon name={item.iconName} size={16} />
+      </span>
+      <span className="bn-ak-suggestion-menu-item-body">
+        <span className="bn-ak-suggestion-menu-item-title">{item.title}</span>
+        {item.subtext ? (
+          <span className="bn-ak-suggestion-menu-item-subtitle">{item.subtext}</span>
+        ) : null}
+      </span>
+      {item.badge ? (
+        <kbd
+          className="bn-ak-suggestion-menu-item-section bn-suggestion-menu-shortcut"
+          data-position="right"
+          aria-hidden="true"
+        >
+          {item.badge}
+        </kbd>
+      ) : null}
+    </>
+  );
 }
 
 function SlashMenuOption({
@@ -106,24 +132,7 @@ function SlashMenuOption({
       onMouseDown={preventMouseDown}
       onClick={handleClick}
     >
-      <span className="bn-ak-suggestion-menu-item-section" data-position="left" aria-hidden="true">
-        <Icon name={item.iconName} size={16} />
-      </span>
-      <span className="bn-ak-suggestion-menu-item-body">
-        <span className="bn-ak-suggestion-menu-item-title">{item.title}</span>
-        {item.subtext ? (
-          <span className="bn-ak-suggestion-menu-item-subtitle">{item.subtext}</span>
-        ) : null}
-      </span>
-      {item.badge ? (
-        <kbd
-          className="bn-ak-suggestion-menu-item-section bn-suggestion-menu-shortcut"
-          data-position="right"
-          aria-hidden="true"
-        >
-          {item.badge}
-        </kbd>
-      ) : null}
+      <SlashMenuItemContent item={item} />
     </ComboboxItem>
   );
 }

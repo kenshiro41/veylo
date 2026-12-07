@@ -6,11 +6,14 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import {
   closeEditorInsertMenu,
+  commitEditorBlockInsert,
+  commitEditorEmojiInsert,
   getEditorInsertMenuState,
   openEditorInsertMenu,
   type VeyloEditor,
@@ -38,12 +41,26 @@ function createCollaborativeEditor(doc: Y.Doc): VeyloEditor {
   );
 }
 
-function mountWithExternalInput(editor: VeyloEditor) {
+function mountWithExternalInput(editor: VeyloEditor, trigger?: { getTargetId: () => string }) {
   flushSync(() => {
     root.render(
       createElement(
         "div",
         null,
+        trigger
+          ? createElement(
+              "button",
+              {
+                type: "button",
+                "aria-label": "挿入トリガー",
+                onClick: (event) => {
+                  const id = trigger.getTargetId();
+                  if (id) openEditorInsertMenu(editor, id, event.currentTarget);
+                },
+              },
+              "+",
+            )
+          : null,
         createElement("input", { "aria-label": "外部入力" }),
         createElement(
           ComponentsContext.Provider,
@@ -81,10 +98,10 @@ async function waitForMenu(ms = 25) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForEmojiOption(): Promise<HTMLButtonElement> {
+async function waitForEmojiOption(): Promise<HTMLElement> {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const first = container.querySelector('.bn-insert-emoji-grid [role="option"]');
-    if (first instanceof HTMLButtonElement) return first;
+    if (first instanceof HTMLElement) return first;
     await waitForMenu(50);
   }
   throw new Error("Missing emoji option");
@@ -149,9 +166,10 @@ describe("all-codeBlock insert menu contract", () => {
     await waitForMenu();
     expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: codeB.id });
     expect(container.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("ブロックを検索");
     tracker.expectUnchanged();
 
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await userEvent.keyboard("{Escape}");
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     tracker.expectUnchanged();
@@ -208,7 +226,8 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
 
     const searchInput = container.querySelector('input[aria-label="絵文字を検索"]');
     if (!(searchInput instanceof HTMLInputElement)) throw new Error("Missing emoji search input");
-    searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.activeElement).toBe(searchInput);
+    await userEvent.keyboard("{Escape}");
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     tracker.expectUnchanged();
@@ -263,6 +282,187 @@ describe("non-cancel dismiss preserves user selection and focus", () => {
 
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     expect(document.activeElement).toBe(externalInput);
+    doc.destroy();
+  });
+});
+
+describe("remote target invalidation prevents fallback mutations", () => {
+  it("closes on remote deletion or reparenting and aborts explicit-target commits without mutating other blocks", async () => {
+    const doc1 = new Y.Doc();
+    const editor1 = createCollaborativeEditor(doc1);
+    mountWithExternalInput(editor1);
+
+    const blockA = editor1.document[0];
+    editor1.updateBlock(blockA, { content: "anchor-A" });
+    const blockB = editor1.insertBlocks(
+      [{ type: "paragraph", content: "target-B" }],
+      blockA,
+      "after",
+    )[0];
+
+    const doc2 = new Y.Doc();
+    Y.applyUpdate(doc2, Y.encodeStateAsUpdate(doc1));
+    const editor2 = createCollaborativeEditor(doc2);
+    const remoteContainer = document.createElement("div");
+    document.body.appendChild(remoteContainer);
+    const remoteRoot = createRoot(remoteContainer);
+    flushSync(() => {
+      remoteRoot.render(
+        createElement(
+          BlockNoteViewRaw<
+            typeof editorSchema.blockSchema,
+            typeof editorSchema.inlineContentSchema,
+            typeof editorSchema.styleSchema
+          >,
+          { editor: editor2, theme: "light" },
+        ),
+      );
+    });
+    await waitForMenu();
+
+    try {
+      // 1. Remote deletion closes open menu and explicit-target commits must not touch blockA or Undo
+      editor1.setTextCursorPosition(blockA, "end");
+      flushSync(() => openEditorInsertMenu(editor1, blockB.id));
+      await waitForMenu();
+      expect(getEditorInsertMenuState(editor1)).toEqual({
+        kind: "commands",
+        targetBlockId: blockB.id,
+      });
+
+      editor2.removeBlocks([blockB.id]);
+      Y.applyUpdate(doc1, Y.encodeStateAsUpdate(doc2));
+      await waitForMenu();
+
+      expect(getEditorInsertMenuState(editor1).kind).toBe("closed");
+      const tracker = trackDocAndUndo(doc1, editor1);
+      commitEditorBlockInsert(editor1, { type: "divider" }, { targetBlockId: blockB.id });
+      commitEditorEmojiInsert(editor1, "🎉", blockB.id, "after");
+      commitEditorEmojiInsert(editor1, "🎉", blockB.id, "inline");
+      expect(editor1.document).toHaveLength(1);
+      expect(editor1.document[0]?.content).toEqual([
+        { type: "text", text: "anchor-A", styles: {} },
+      ]);
+      tracker.expectUnchanged();
+
+      // Inline emoji must also abort when cursor no longer points at the explicit target block
+      const blockC = editor1.insertBlocks(
+        [{ type: "paragraph", content: "target-C" }],
+        blockA,
+        "after",
+      )[0];
+      editor1.setTextCursorPosition(blockC, "end");
+      commitEditorEmojiInsert(editor1, "🔥", blockA.id, "inline");
+      expect(editor1.document[0]?.content).toEqual([
+        { type: "text", text: "anchor-A", styles: {} },
+      ]);
+      expect(editor1.document[1]?.content).toEqual([
+        { type: "text", text: "target-C", styles: {} },
+      ]);
+
+      // 2. Remote reparenting invalidates open insert menu anchored to the moved block
+      Y.applyUpdate(doc2, Y.encodeStateAsUpdate(doc1));
+      await waitForMenu();
+      flushSync(() => openEditorInsertMenu(editor1, blockC.id));
+      await waitForMenu();
+      expect(getEditorInsertMenuState(editor1).kind).toBe("commands");
+
+      editor2.setTextCursorPosition(blockC.id, "end");
+      editor2.nestBlock();
+      Y.applyUpdate(doc1, Y.encodeStateAsUpdate(doc2));
+      await waitForMenu();
+      expect(getEditorInsertMenuState(editor1).kind).toBe("closed");
+    } finally {
+      flushSync(() => remoteRoot.unmount());
+      remoteContainer.remove();
+      doc1.destroy();
+      doc2.destroy();
+    }
+  });
+});
+
+describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
+  it("filters via combobox without touching Y.Doc and executes active item on Enter", async () => {
+    const doc = new Y.Doc();
+    const editor = createCollaborativeEditor(doc);
+    let targetId = "";
+    mountWithExternalInput(editor, { getTargetId: () => targetId });
+
+    const blockA = editor.document[0];
+    editor.updateBlock(blockA, { content: "keep-text" });
+    targetId = blockA.id;
+    await waitForMenu();
+
+    const triggerButton = container.querySelector('button[aria-label="挿入トリガー"]');
+    if (!(triggerButton instanceof HTMLButtonElement)) throw new Error("Missing trigger button");
+    const tracker = trackDocAndUndo(doc, editor);
+
+    editor.setTextCursorPosition(blockA, "end");
+    await userEvent.click(triggerButton);
+    await waitForMenu();
+
+    const combobox = container.querySelector('[role="combobox"][aria-label="ブロックを検索"]');
+    if (!(combobox instanceof HTMLInputElement)) throw new Error("Missing insert combobox");
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute("aria-controls")).toBe("bn-insert-menu");
+    expect(document.getElementById("bn-insert-menu")?.getAttribute("role")).toBe("listbox");
+
+    // Typing inside + menu filters options without mutating Y.Doc or paragraph text
+    await userEvent.keyboard("heading");
+    await waitForMenu();
+    tracker.expectUnchanged();
+    expect(editor.getBlock(blockA.id)?.content).toEqual([
+      { type: "text", text: "keep-text", styles: {} },
+    ]);
+
+    await userEvent.keyboard("{ArrowDown}");
+    await waitForMenu();
+    const activeId = combobox.getAttribute("aria-activedescendant");
+    expect(activeId).toBeTruthy();
+    const activeEl = activeId ? document.getElementById(activeId) : null;
+    expect(activeEl?.getAttribute("role")).toBe("option");
+    expect(activeEl?.textContent).toContain("見出し 2");
+
+    await userEvent.keyboard("{Enter}");
+    await waitForMenu();
+    expect(getEditorInsertMenuState(editor).kind).toBe("closed");
+    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[1]).toMatchObject({ type: "heading", props: { level: 2 } });
+
+    doc.destroy();
+  });
+
+  it("restores origin focus on Escape and closes cleanly when Tab exits the menu", async () => {
+    const doc = new Y.Doc();
+    const editor = createCollaborativeEditor(doc);
+    let targetId = "";
+    mountWithExternalInput(editor, { getTargetId: () => targetId });
+
+    const blockA = editor.document[0];
+    editor.updateBlock(blockA, { content: "keep-text" });
+    targetId = blockA.id;
+    await waitForMenu();
+
+    const triggerButton = container.querySelector('button[aria-label="挿入トリガー"]');
+    if (!(triggerButton instanceof HTMLButtonElement)) throw new Error("Missing trigger button");
+    const tracker = trackDocAndUndo(doc, editor);
+
+    await userEvent.click(triggerButton);
+    await waitForMenu();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("ブロックを検索");
+    await userEvent.keyboard("{Escape}");
+    await waitForMenu();
+    expect(getEditorInsertMenuState(editor).kind).toBe("closed");
+    expect(document.activeElement).toBe(triggerButton);
+    tracker.expectUnchanged();
+
+    await userEvent.click(triggerButton);
+    await waitForMenu();
+    await userEvent.keyboard("{Tab}");
+    await waitForMenu();
+    expect(getEditorInsertMenuState(editor).kind).toBe("closed");
+    tracker.expectUnchanged();
+
     doc.destroy();
   });
 });
