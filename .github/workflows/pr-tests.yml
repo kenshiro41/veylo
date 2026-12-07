@@ -466,9 +466,26 @@ jobs:
       - uses: ./.github/actions/setup-chromium
         with:
           only-shell: "true"
-      - run: bun run test:mutation:targets
+      # Scope snapshots to this PR and shard. Release verification always runs cold.
+      - name: Restore mutation snapshot
+        id: mutation-cache
+        if: needs.prepare.outputs.release != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mutator/scopes
+          key: mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-${{ github.sha }}
+          restore-keys: |
+            mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-
+      - run: bun run test:mutation:targets ${{ needs.prepare.outputs.release == 'true' && '--full-dry-run' || '' }}
         env:
           VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
+          VEYLO_MUTATION_SCOPED: ${{ needs.prepare.outputs.release != 'true' }}
+      - name: Save verified mutation snapshot
+        if: ${{ success() && needs.prepare.outputs.release != 'true' && steps.mutation-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mutator/scopes
+          key: ${{ steps.mutation-cache.outputs.cache-primary-key }}
 
   performance:
     needs: prepare
