@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import * as v from "valibot";
 import { tokenHash } from "../packages/auth/src/index";
+import { sealKeyHistorySegment } from "../packages/crypto/src/key-history";
 import { D1AccountRepository } from "../packages/db/src/index";
 import { keyBundleSchema } from "../packages/shared/src/index";
 import legacy from "../tests/fixtures/legacy-backup.json";
@@ -94,4 +95,62 @@ test("lists outstanding invitations and cancels them only in an owned workspace"
   expect((await request(path, { headers: memberHeaders })).status).toBe(403);
   expect((await cancel(path, next.id, memberHeaders)).status).toBe(403);
   expect((await post("/workspaces/invitations/preview", next, memberHeaders)).status).toBe(200);
+
+  const historyWorkspaceId = crypto.randomUUID();
+  expect((await create(historyWorkspaceId, owner.id, access)).status).toBe(201);
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const scope = { kind: "workspace", vaultId: historyWorkspaceId } as const;
+  const first = await sealKeyHistorySegment(
+    key,
+    { ...scope, keyVersion: 2, previous: null },
+    new Map([[1, new Uint8Array(32)]]),
+  );
+  const second = await sealKeyHistorySegment(
+    key,
+    { ...scope, keyVersion: 3, previous: first.head },
+    new Map([[2, new Uint8Array(32)]]),
+  );
+  for (const [baseVersion, history] of [[1, first], [2, second]] as const) {
+    expect(
+      (
+        await post(`/workspaces/${historyWorkspaceId}/stop-sharing`, {
+          baseVersion,
+          history,
+          access,
+          metadata: envelope,
+        })
+      ).status,
+    ).toBe(200);
+  }
+  const historyPath = `/workspaces/${historyWorkspaceId}/invitations`;
+  const historyOffer = {
+    ...offer,
+    id: crypto.randomUUID(),
+    keyVersion: 3,
+    historyDigest: second.head.digest,
+  };
+  expect((await post(historyPath, historyOffer)).status).toBe(201);
+  const historyRequest = { ...historyOffer, atOrBelow: 2 };
+  const fetchHistory = () =>
+    post("/workspaces/invitations/history", historyRequest, memberHeaders);
+  expect(await (await fetchHistory()).json()).toEqual([first]);
+  expect((await cancel(historyPath, historyOffer.id)).status).toBe(200);
+  expect((await fetchHistory()).status).toBe(404);
+
+  const raceOffer = { ...historyOffer, id: crypto.randomUUID() };
+  expect((await post(historyPath, raceOffer)).status).toBe(201);
+  const [cancelled, joined] = await Promise.all([
+    cancel(historyPath, raceOffer.id),
+    post("/workspaces/join", { ...raceOffer, access: memberAccess }, memberHeaders),
+  ]);
+  expect(cancelled.status).toBe(200);
+  expect([200, 409]).toContain(joined.status);
+  const members = await request(`/workspaces/${historyWorkspaceId}/members`);
+  expect(members.status).toBe(200);
+  expect(await members.json()).toHaveLength(joined.status === 200 ? 1 : 0);
+  expect(await (await request(historyPath)).json()).toEqual([]);
+  expect(
+    (await post("/workspaces/invitations/history", { ...raceOffer, atOrBelow: 2 }, memberHeaders))
+      .status,
+  ).toBe(404);
 });
