@@ -212,7 +212,10 @@ export class VaultSyncConflicts {
         if (!workspaceAllowsWrites(workspace)) return;
         const currentOnly = requiresCurrentWorkspaceDrafts(workspace, bundle?.id);
         for (const conflict of await store.conflictsByVault(vault.id)) {
-          if (currentOnly && !(await this.canMergeCurrentDraft(store, conflict, vault.keyVersion, currentKeys))) {
+          if (
+            currentOnly &&
+            !(await this.canMergeCurrentDraft(store, conflict, vault.keyVersion, currentKeys))
+          ) {
             continue;
           }
           touchedIds.add(conflict.id);
