@@ -4,6 +4,7 @@ import { type SyncWork } from "@/application/sync/sync-work.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { canPublishWorkspaceDrafts } from "@/application/workspaces/workspace-drafts.client";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, recordSchema, requireValue } from "@veylo/shared";
 import {
@@ -192,6 +193,9 @@ export class VaultSyncConflicts {
     const merge = this.runtime.writes
       .catch(() => {})
       .then(async () => {
+        const { bundle, workspaces } = useVault.getState();
+        const workspace = workspaces.find(({ id }) => id === vault.id);
+        if (!(await canPublishWorkspaceDrafts(store, workspace, bundle?.id))) return;
         for (const conflict of await store.conflictsByVault(vault.id)) {
           touchedIds.add(conflict.id);
           await this.mergeConflict(conflict, {
