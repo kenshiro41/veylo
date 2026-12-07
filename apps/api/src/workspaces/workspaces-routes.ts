@@ -2,18 +2,20 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
-import { idSchema } from "@veylo/shared";
+import { idSchema, isRecord } from "@veylo/shared";
+import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   invitationTokenSchema,
   workspaceCreateSchema,
   workspaceInvitationCreateSchema,
+  workspaceInvitationHistorySchema,
   workspaceJoinSchema,
   workspaceMemberUpdateSchema,
   workspaceStopSharingSchema,
   workspaceUpdateSchema,
 } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, recent } from "../context";
-import { requireWorkspaceOwner, validAccess } from "./workspace-access";
+import { requireWorkspaceOwner, requireCurrentAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
 import {
   createWorkspaceInvitation,
@@ -22,9 +24,22 @@ import {
 } from "./workspace-sharing";
 
 export const workspacesRoutes = new Hono<AppEnv>();
+
+function requireWorkspaceGeneration(body: unknown) {
+  if (isRecord(body) && !("keyVersion" in body)) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  return body;
+}
 workspacesRoutes.get("/api/workspaces", async (c) =>
   c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
 );
+
+workspacesRoutes.get("/api/workspaces/:id/history/:generation", async (c) => {
+  const id = v.parse(idSchema, c.req.param("id"));
+  const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
+  return c.json(await accounts(c).workspaceKeyHistory(currentSession(c).userId, id, generation));
+});
 
 workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
@@ -47,19 +62,30 @@ workspacesRoutes.post("/api/workspaces", async (c) => {
   const workspace = v.parse(workspaceCreateSchema, await c.req.json());
   const userId = currentSession(c).userId;
   if (workspace.ownerId !== userId) throw new HTTPException(400);
-  await validAccess(accounts(c), userId, workspace.access);
-  await accounts(c).createWorkspace(userId, workspace);
+  const db = accounts(c);
+  await requireCurrentAccess(db, userId, workspace.access);
+  if (!(await db.createWorkspace(userId, workspace))) {
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   return c.json({ ...workspace, keyVersion: 1, role: "editor" }, 201);
 });
 workspacesRoutes.put("/api/workspaces/:id", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
-  const { metadata } = v.parse(workspaceUpdateSchema, await c.req.json());
+  const input = v.parse(workspaceUpdateSchema, requireWorkspaceGeneration(await c.req.json()));
   const userId = currentSession(c).userId;
-  const vault = await accounts(c).vault(userId, id);
-  if (!vault || vault.userId !== userId || !["notes", "workspace"].includes(vault.kind)) {
+  const db = accounts(c);
+  const vault = await db.vault(userId, id);
+  if (
+    !vault ||
+    vault.deleted ||
+    vault.userId !== userId ||
+    !["notes", "workspace"].includes(vault.kind)
+  ) {
     throw new HTTPException(403);
   }
-  await accounts(c).renameWorkspace(userId, id, metadata);
+  if (vault.keyVersion !== input.keyVersion || !(await db.renameWorkspace(userId, id, input))) {
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   c.executionCtx.waitUntil(notifyWorkspace(c, vault.kind === "workspace" ? id : undefined));
   return c.json({ ok: true });
 });
@@ -81,12 +107,30 @@ workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
 });
 workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
   const { id, token } = v.parse(invitationTokenSchema, await c.req.json());
-  const invitation = await accounts(c).invitation(id, await tokenHash(token));
+  const invitation = await accounts(c).invitation(
+    id,
+    await tokenHash(token),
+    currentSession(c).userId,
+  );
   if (!invitation) throw new HTTPException(404, { message: "INVITATION_EXPIRED" });
   return c.json(invitation);
 });
+workspacesRoutes.post("/api/workspaces/invitations/history", async (c) => {
+  const { id, token, keyVersion, atOrBelow } = v.parse(
+    workspaceInvitationHistorySchema,
+    await c.req.json(),
+  );
+  const segments = await accounts(c).invitationKeyHistory(currentSession(c).userId, {
+    id,
+    hash: await tokenHash(token),
+    keyVersion,
+    atOrBelow,
+  });
+  if (segments.length === 0) throw new HTTPException(404, { message: "INVITATION_EXPIRED" });
+  return c.json(segments);
+});
 workspacesRoutes.post("/api/workspaces/join", async (c) => {
-  const input = v.parse(workspaceJoinSchema, await c.req.json());
+  const input = v.parse(workspaceJoinSchema, requireWorkspaceGeneration(await c.req.json()));
   await joinWorkspace(accounts(c), currentSession(c).userId, input);
   return c.json({ ok: true });
 });

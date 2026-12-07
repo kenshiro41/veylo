@@ -6,14 +6,52 @@ import {
   type Envelope,
   type Workspace,
 } from "@veylo/shared";
-import { encoder, random, aes, seal, open, itemKey, type Unlocked } from "./primitives";
+import {
+  MAX_LEGACY_KEYS,
+  type KeyHistoryHead,
+  type KeyHistorySegment,
+} from "@veylo/shared/key-history";
+import { openKeyHistory, sealKeyHistorySegment } from "./key-history";
+import {
+  encoder,
+  random,
+  aes,
+  seal,
+  open,
+  itemKey,
+  retiredKeyVersions,
+  type Unlocked,
+} from "./primitives";
 const workspaceAAD = (id: string, purpose: string) => `veylo:workspace:1:${id}:${purpose}`;
+
+function keyWrapAAD(id: string, purpose: string, history?: KeyHistorySegment) {
+  if (!history) return workspaceAAD(id, purpose);
+  if (history.kind !== "workspace" || history.vaultId !== id) {
+    throw new Error("ワークスペースの鍵履歴が不正です");
+  }
+  return JSON.stringify([
+    "veylo",
+    2,
+    "workspace",
+    id,
+    purpose,
+    history.head.keyVersion,
+    history.head.digest,
+  ]);
+}
+
+export type WorkspaceHistoryReader = (
+  workspaceId: string,
+  head: KeyHistoryHead,
+) => Promise<unknown>;
+
 export async function wrapWorkspaceKey(
   bundle: KeyBundle,
   keys: Unlocked,
   id: string,
-  raw: Uint8Array,
+  ...[raw, history]: [Uint8Array, KeyHistorySegment?]
 ) {
+  if (history && raw.length !== 32) throw new Error("ワークスペースの鍵が不正です");
   const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   return {
     vaultId: vault.id,
@@ -21,7 +59,7 @@ export async function wrapWorkspaceKey(
     wrappedKey: await seal(
       itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
       raw,
-      workspaceAAD(id, `member:${bundle.id}`),
+      keyWrapAAD(id, `member:${bundle.id}`, history),
     ),
   };
 }
@@ -32,25 +70,55 @@ export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, works
   ) {
     throw new Error("ワークスペースの鍵が不正です");
   }
+  const generation = workspace.keyVersion ?? 1;
+  const { history } = workspace;
+  if (history ? history.head.keyVersion !== generation : generation > MAX_LEGACY_KEYS) {
+    throw new Error("ワークスペースの鍵が不正です");
+  }
   const raw = await open(
     itemKey(keys, workspace.access),
     workspace.access.wrappedKey,
-    workspaceAAD(workspace.id, `member:${bundle.id}`),
+    keyWrapAAD(workspace.id, `member:${bundle.id}`, history),
   );
-  if (raw.length !== 32 * (workspace.keyVersion ?? 1)) {
+  if (raw.length !== (history ? 32 : 32 * generation)) {
     raw.fill(0);
     throw new Error("ワークスペースの鍵が不正です");
   }
   return raw;
 }
-async function importWorkspaceKeys(keys: Unlocked, id: string, raw: Uint8Array) {
+async function importWorkspaceKeys(
+  keys: Unlocked,
+  workspace: Workspace,
+  raw: Uint8Array,
+  load?: WorkspaceHistoryReader,
+) {
+  const { id, history } = workspace;
+  if (history) {
+    const current = await aes(raw);
+    const scope = { kind: "workspace" as const, vaultId: id };
+    const retired = await openKeyHistory(current, scope, history.head, async (head) => {
+      if (head.keyVersion === history.head.keyVersion) return history;
+      if (!load) throw new Error("ワークスペースの鍵履歴を取得できません");
+      return load(id, head);
+    });
+    for (const [version, key] of retired) keys.set(`${id}:${version}`, key);
+    keys.set(`${id}:${history.head.keyVersion}`, current);
+    keys.set(id, current);
+    return;
+  }
   for (let offset = 0; offset < raw.length; offset += 32) {
     const key = await aes(raw.subarray(offset, offset + 32));
     keys.set(`${id}:${offset / 32 + 1}`, key);
     if (offset + 32 === raw.length) keys.set(id, key);
   }
 }
-export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, workspaces: Workspace[]) {
+export async function unlockWorkspaces(
+  keys: Unlocked,
+  bundle: KeyBundle,
+  workspaces: Workspace[],
+  load?: WorkspaceHistoryReader,
+) {
+  const candidate: Unlocked = new Map();
   for (const workspace of workspaces) {
     if (!workspace.access) continue;
     if (bundle.vaults.some((vault) => vault.id === workspace.id)) {
@@ -58,14 +126,22 @@ export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, worksp
     }
     const raw = await workspaceKeyBytes(keys, bundle, workspace);
     try {
-      await importWorkspaceKeys(keys, workspace.id, raw);
+      await importWorkspaceKeys(candidate, workspace, raw, load);
     } finally {
       raw.fill(0);
     }
   }
+  for (const [id, key] of candidate) keys.set(id, key);
 }
 export async function encryptWorkspaceName(key: CryptoKey, id: string, name: string) {
   return seal(key, encoder.encode(v.parse(workspaceNameSchema, name)), workspaceAAD(id, "name"));
+}
+export function previousWorkspaceNameKeys(keys: Unlocked, bundle: KeyBundle, workspace: Workspace) {
+  const generation = workspace.access
+    ? (workspace.keyVersion ?? 1)
+    : requireValue(bundle.vaults.find(({ id }) => id === workspace.id)).keyVersion;
+  const versions = retiredKeyVersions(keys, workspace.id, generation);
+  return versions.map((keyVersion) => itemKey(keys, { vaultId: workspace.id, keyVersion }));
 }
 export async function decryptWorkspaceName(
   key: CryptoKey,
@@ -116,42 +192,86 @@ export async function newWorkspace(
 }
 export async function rotateWorkspace(bundle: KeyBundle, keys: Unlocked, workspace: Workspace) {
   const version = workspace.keyVersion ?? 1;
-  if (version >= 101) throw new Error("ワークスペースの鍵の更新上限に達しました");
+  if (!Number.isSafeInteger(version + 1)) throw new Error("ワークスペースの鍵世代が不正です");
   const previous = await workspaceKeyBytes(keys, bundle, workspace);
-  const raw = new Uint8Array(previous.length + 32);
   const next = random();
+  let legacy: Uint8Array | undefined;
   try {
-    raw.set(previous);
-    raw.set(next, previous.length);
-    const name = await decryptWorkspaceName(requireValue(keys.get(workspace.id)), workspace);
+    const name = await decryptWorkspaceName(
+      requireValue(keys.get(workspace.id)),
+      workspace,
+      previousWorkspaceNameKeys(keys, bundle, workspace),
+    );
+    const key = await aes(next);
+    const history =
+      workspace.history || version === MAX_LEGACY_KEYS
+        ? await rotateWorkspaceHistory(workspace, version, previous, key)
+        : undefined;
+    if (!history) {
+      legacy = new Uint8Array(previous.length + 32);
+      legacy.set(previous);
+      legacy.set(next, previous.length);
+    }
     return {
       ...workspace,
       keyVersion: version + 1,
-      metadata: await encryptWorkspaceName(await aes(next), workspace.id, name),
-      access: await wrapWorkspaceKey(bundle, keys, workspace.id, raw),
+      ...(history ? { history } : {}),
+      metadata: await encryptWorkspaceName(key, workspace.id, name),
+      access: await wrapWorkspaceKey(bundle, keys, workspace.id, legacy ?? next, history),
     };
   } finally {
     previous.fill(0);
     next.fill(0);
-    raw.fill(0);
+    legacy?.fill(0);
   }
 }
+
+function rotateWorkspaceHistory(
+  workspace: Workspace,
+  version: number,
+  raw: Uint8Array,
+  key: CryptoKey,
+) {
+  const retired = new Map<number, Uint8Array>();
+  if (workspace.history) {
+    retired.set(version, raw);
+  } else {
+    for (let i = 0; i < version; i++) retired.set(i + 1, raw.subarray(32 * i, 32 * (i + 1)));
+  }
+  return sealKeyHistorySegment(
+    key,
+    {
+      kind: "workspace",
+      vaultId: workspace.id,
+      keyVersion: version + 1,
+      previous: workspace.history?.head ?? null,
+    },
+    retired,
+  );
+}
+
 export async function encryptWorkspaceInvitation(
   raw: Uint8Array,
   id: string,
   invitationId: string,
-  secret: string,
+  ...[secret, history]: [string, KeyHistorySegment?]
 ) {
-  return seal(await aes(secret), raw, workspaceAAD(id, `invite:${invitationId}`));
+  if (history && raw.length !== 32) throw new Error("招待コードが不正です");
+  return seal(await aes(secret), raw, keyWrapAAD(id, `invite:${invitationId}`, history));
 }
 export async function openWorkspaceInvitation(
   encrypted: Envelope,
   id: string,
   invitationId: string,
-  secret: string,
+  ...[secret, history]: [string, KeyHistorySegment?]
 ) {
-  const raw = await open(await aes(secret), encrypted, workspaceAAD(id, `invite:${invitationId}`));
-  if (raw.length < 32 || raw.length > 32 * 101 || raw.length % 32 !== 0) {
+  const raw = await open(
+    await aes(secret),
+    encrypted,
+    keyWrapAAD(id, `invite:${invitationId}`, history),
+  );
+  const count = raw.length / 32;
+  if (history ? count !== 1 : count < 1 || count > MAX_LEGACY_KEYS || !Number.isInteger(count)) {
     raw.fill(0);
     throw new Error("招待コードが不正です");
   }

@@ -57,7 +57,12 @@
   border: 0;
   background: transparent;
   color: var(--ink);
+  caret-color: var(--ink);
   border-radius: 0;
+}
+
+.title:focus-visible {
+  outline: none;
 }
 
 .titleBackdrop {

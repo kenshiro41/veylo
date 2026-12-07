@@ -2,6 +2,7 @@ import * as v from "valibot";
 import {
   registerFixtureHooks,
   db,
+  connect,
   request,
   eventMessage,
   errorMessage,
@@ -13,13 +14,56 @@ import {
   syncStatusSchema,
   pageSocketMessageSchema,
   workspaceMemberSchema,
+  workspaceFingerprint,
+  workspaceInvitationPreviewSchema,
   workspaceSchema,
 } from "../packages/shared/src/index";
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
+import { sealKeyHistorySegment } from "../packages/crypto/src/key-history";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
 registerFixtureHooks();
+test("migrates shared keys beyond the old limit and fences member and invitation history in workerd", async () => {
+  const { memberVault, memberHeaders } = await registerWorkspaceMember("history-member-token");
+  const { workspaceId: id, envelope, access, join } = await provisionSharedWorkspace(memberHeaders, memberVault);
+  await db.prepare("update vaults set key_version = 101 where id = ?").bind(id).run();
+  const post = (path: string, body: unknown, headers?: Record<string, string>) =>
+    request(path, { method: "POST", headers, body: JSON.stringify(body) });
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const scope = { kind: "workspace", vaultId: id } as const;
+  const first = await sealKeyHistorySegment(key, { ...scope, keyVersion: 102, previous: null },
+    new Map(Array.from({ length: 101 }, (_, i) => [i + 1, new Uint8Array(32)])));
+  const second = await sealKeyHistorySegment(key, { ...scope, keyVersion: 103, previous: first.head }, new Map([[102, new Uint8Array(32)]]));
+  const update = (baseVersion: number, history: typeof first) => ({ baseVersion, history, access, metadata: envelope });
+  expect((await post(`/workspaces/${id}/stop-sharing`, update(101, first))).status).toBe(200);
+  expect((await post(`/workspaces/${id}/stop-sharing`, update(102, second))).status).toBe(200);
+  expect((await post(`/workspaces/${id}/stop-sharing`, update(102, second))).status).toBe(409);
+  const historyPath = `/workspaces/${id}/history/102`;
+  expect(await (await request(historyPath, { headers: memberHeaders })).json()).toEqual([]);
+  expect(await (await request(historyPath)).json()).toEqual([first]);
+  const socket = await connect("owner-token", `/sync/socket?workspace=${id}`);
+  try {
+    const statusMessage = receive(socket, "status");
+    socket.send("ping");
+    const status = v.parse(syncStatusSchema, JSON.parse(await statusMessage));
+    const workspaces = v.parse(v.array(workspaceSchema), await (await request("/workspaces")).json());
+    expect(workspaces.find((workspace) => workspace.id === id)?.history).toEqual(second);
+    expect(await workspaceFingerprint(workspaces)).toBe(status.workspaces);
+  } finally {
+    socket.close(1000);
+  }
+  const offer = { id: crypto.randomUUID(), token: "B".repeat(43), encryptedKey: envelope, keyVersion: 103, historyDigest: second.head.digest };
+  expect((await post(`/workspaces/${id}/invitations`, { ...offer, historyDigest: undefined })).status).toBe(409);
+  expect((await post(`/workspaces/${id}/invitations`, offer)).status).toBe(201);
+  const preview = await post("/workspaces/invitations/preview", offer, memberHeaders);
+  expect(v.parse(workspaceInvitationPreviewSchema, await preview.json()).history).toEqual(second);
+  const page = { ...offer, atOrBelow: 102 };
+  expect(await (await post("/workspaces/invitations/history", page, memberHeaders)).json()).toEqual([first]);
+  expect((await post("/workspaces/join", { ...offer, access: join.access }, memberHeaders)).status).toBe(200);
+  expect((await post("/workspaces/invitations/history", page, memberHeaders)).status).toBe(404);
+  expect(await (await request(historyPath, { headers: memberHeaders })).json()).toEqual([first]);
+});
 test("different accounts share only their joined workspace over HTTP, R2 and WebSocket", async () => {
   const { memberVault, memberHeaders } = await registerWorkspaceMember();
   const { workspaceId, envelope, access, join } = await provisionSharedWorkspace(
@@ -83,7 +127,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
         await request("/workspaces/join", {
           method: "POST",
           headers: memberHeaders,
-          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token }),
+          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token, keyVersion: renewed.keyVersion }),
         })
       ).status,
     ).toBe(200);
@@ -96,7 +140,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
   }
 }, 15000);
 
-async function registerWorkspaceMember() {
+async function registerWorkspaceMember(token = "member-token") {
   const memberId = crypto.randomUUID();
   const memberVault = crypto.randomUUID();
   const deviceId = crypto.randomUUID();
@@ -124,7 +168,7 @@ async function registerWorkspaceMember() {
         "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
       .bind(
-        await tokenHash("member-token"),
+        await tokenHash(token),
         memberId,
         deviceId,
         Date.now() + 600000,
@@ -132,7 +176,7 @@ async function registerWorkspaceMember() {
         Date.now(),
       ),
   ]);
-  const memberHeaders = { Cookie: "__Host-veylo_session=member-token" };
+  const memberHeaders = { Cookie: `__Host-veylo_session=${token}` };
   return { memberVault, memberHeaders };
 }
 
@@ -165,7 +209,7 @@ async function provisionSharedWorkspace(
       })
     ).status,
   ).toBe(201);
-  const join = { id, token, access: { ...access, vaultId: memberVault } };
+  const join = { id, token, access: { ...access, vaultId: memberVault }, keyVersion: 1 };
   expect(
     (
       await request("/workspaces/join", {
@@ -189,7 +233,7 @@ async function provisionSharedWorkspace(
       await request(`/workspaces/${workspaceId}`, {
         method: "PUT",
         headers: memberHeaders,
-        body: JSON.stringify({ metadata: envelope }),
+        body: JSON.stringify({ metadata: envelope, keyVersion: 1 }),
       })
     ).status,
   ).toBe(403);

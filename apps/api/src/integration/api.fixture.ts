@@ -107,10 +107,13 @@ const beforeEachFixture2 = () => {
     { id: "credential-id", transports: ["internal"] },
   ]);
   accounts.enrollDeviceKey.mockResolvedValue(true);
+  accounts.register.mockResolvedValue(true);
   accounts.hasBlockedAuthFailure.mockResolvedValue(false);
   accounts.reserveAuthFailure.mockResolvedValue(true);
   accounts.clearAuthFailures.mockImplementation(async () => {});
   accounts.startPasskeySession.mockResolvedValue(true);
+  accounts.createWorkspace.mockResolvedValue(true);
+  accounts.renameWorkspace.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId, writable: true });

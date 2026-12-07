@@ -1,9 +1,11 @@
 import * as v from "valibot";
 import { assertNoUnappliedKeyState } from "@/application/account/key-state.client";
+import { writePersonalHistory } from "@/application/account/personal-history.client";
 import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
+import { collectKeyHistory, writeKeyHistory } from "@/application/key-history.client";
 import {
   PENDING_ROTATION_KEY,
   parsePendingRotation,
@@ -28,6 +30,7 @@ import {
   latestConfirmedRevision,
 } from "@veylo/storage";
 import { restoreMissingPages } from "./backup-pages.client";
+import { restoreWorkspaces } from "./backup-workspaces.client";
 
 export const BACKUP_LIMIT_MIB = 64;
 
@@ -252,7 +255,19 @@ export async function writeBackup(
   const itemBytes = [...items, ...snapshots].reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
   const text = JSON.stringify(
-    await createBackup(bundle, keys, items, assets, workspaces, pendingPages, confirmedVersions),
+    await createBackup(
+      bundle,
+      keys,
+      items,
+      assets,
+      workspaces,
+      pendingPages,
+      confirmedVersions,
+      await collectKeyHistory(
+        db,
+        [...bundle.vaults, ...workspaces].flatMap(({ history }) => (history ? [history] : [])),
+      ),
+    ),
     null,
     2,
   );
@@ -296,13 +311,6 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
     }
   }
 }
-async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
-  const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
-  if (!workspaces) return cached;
-  const merged = [...cached, ...workspaces.filter((w) => !cached.some((c) => c.id === w.id))];
-  await db.meta.put({ key: "workspaces", value: merged });
-  return merged;
-}
 async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   const existing = await db.bundle();
   assertNoUnappliedKeyState({
@@ -318,13 +326,18 @@ async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   assertCompatible(existing, bundle);
   if (!existing) await db.meta.put({ key: "bundle", value: bundle });
 }
-export async function restoreMissing(db: LocalStore, data: Backup) {
+export async function restoreMissing(db: LocalStore, data: Backup, keys: Unlocked) {
   await db.transaction(
     "rw",
     [db.meta, db.items, db.queue, db.revisions, db.attachments, db.conflicts],
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
-      const workspaces = await restoreWorkspaces(db, data.workspaces);
+      const workspaces = await restoreWorkspaces(db, data, keys);
+      await writePersonalHistory(db, data.bundle, data.history ?? []);
+      await writeKeyHistory(
+        db,
+        workspaces.flatMap(({ history }) => (history ? [history] : [])),
+      );
       await restoreMissingPages(db, data, workspaces);
       for (const asset of data.attachments) {
         if (!(await db.attachments.get(asset.id))) {

@@ -11,6 +11,7 @@ import {
 } from "@veylo/shared";
 import { checkedObject } from "@veylo/shared/validation";
 import { decryptItem } from "./items";
+import { openKeyHistory } from "./key-history";
 import {
   compressBytes,
   decompressBytes,
@@ -21,6 +22,7 @@ import { encoder, encode, random, aes, seal, open, itemKey, type Unlocked } from
 import {
   accessKeyBytes,
   type PasskeyKey,
+  type PersonalHistoryReader,
   recoveryWrappingKey,
   unlockWithKey,
 } from "./vault-helpers";
@@ -33,6 +35,8 @@ export * from "./device-keys";
 export * from "./device-approval";
 export * from "./account-profile";
 export * from "./vault-access";
+export { type PersonalHistoryReader } from "./vault-helpers";
+export { keyHistoryDigestMatches } from "./key-history";
 
 export function generateRecoveryKey() {
   const recoveryRaw = random();
@@ -41,10 +45,14 @@ export function generateRecoveryKey() {
   return recoveryKey;
 }
 
-export async function unlock(input: unknown, recoveryKey: string): Promise<Unlocked> {
+export async function unlock(
+  input: unknown,
+  recoveryKey: string,
+  load?: PersonalHistoryReader,
+): Promise<Unlocked> {
   const bundle = v.parse(keyBundleSchema, input);
   const key = await recoveryWrappingKey(recoveryKey);
-  return unlockWithKey(bundle, key, true);
+  return unlockWithKey(bundle, key, true, load);
 }
 
 export async function derivePasskeyKey(prf: Uint8Array<ArrayBuffer>, credentialId: string) {
@@ -64,7 +72,11 @@ export async function derivePasskeyKey(prf: Uint8Array<ArrayBuffer>, credentialI
   );
 }
 
-export async function unlockWithPasskey(bundle: KeyBundle, credential: PasskeyKey) {
+export async function unlockWithPasskey(
+  bundle: KeyBundle,
+  credential: PasskeyKey,
+  load?: PersonalHistoryReader,
+) {
   const access = bundle.passkeyAccess;
   const wrap = access?.credentials.find(({ id }) => id === credential.id);
   if (!access || !wrap) {
@@ -81,7 +93,7 @@ export async function unlockWithPasskey(bundle: KeyBundle, credential: PasskeyKe
     throw new Error("パスキーと保管庫の鍵が一致しません。別のパスキーか復旧キーを使ってください");
   }
   try {
-    return await unlockWithKey(bundle, await aes(raw));
+    return await unlockWithKey(bundle, await aes(raw), false, load);
   } finally {
     raw.fill(0);
   }
@@ -172,25 +184,29 @@ function assertBackupConfirmedVersions(
 export async function createBackup(
   bundle: KeyBundle,
   keys: Unlocked,
-  ...[items, attachments, workspaces, pendingPages, confirmedVersions]: [
+  ...[items, attachments, workspaces, pendingPages, confirmedVersions, history]: [
     items: EncryptedItem[],
     attachments: Attachment[],
     workspaces?: Workspace[],
     pendingPages?: Backup["pendingPages"],
     confirmedVersions?: Backup["confirmedVersions"],
+    history?: Backup["history"],
   ]
 ): Promise<Backup> {
-  const body = v.parse(checkedObject(v.omit(backupSchema.pipe[1], ["manifest"]).entries), {
+  const extended = [...bundle.vaults, ...(workspaces ?? [])].some((vault) => vault.history);
+  const body = v.parse(checkedObject(v.omit(backupSchema.pipe[0].pipe[1], ["manifest"]).entries), {
     format: "veylo-backup",
-    version: 1,
+    version: extended ? 2 : 1,
     bundle,
     items,
     attachments,
     ...(workspaces?.length ? { workspaces } : {}),
     ...(pendingPages === undefined ? {} : { pendingPages }),
     ...(confirmedVersions === undefined ? {} : { confirmedVersions }),
+    ...(extended ? { history: history ?? [] } : {}),
   });
   assertBackupPendingPages(body);
+  await verifyBackupHistory(body, keys);
   const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),
@@ -200,20 +216,58 @@ export async function createBackup(
     manifest: await seal(
       itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
       digest,
-      `veylo:backup:1:${bundle.id}`,
+      `veylo:backup:${body.version}:${bundle.id}`,
     ),
+  };
+}
+async function verifyBackupHistory(body: Omit<Backup, "manifest">, keys: Unlocked) {
+  const archive = backupArchive(body.history);
+  for (const vault of [...body.bundle.vaults, ...(body.workspaces ?? [])]) {
+    if (!vault.history) continue;
+    const head = vault.history;
+    const key = itemKey(keys, { vaultId: vault.id, keyVersion: head.head.keyVersion });
+    await openKeyHistory(key, { vaultId: vault.id, kind: head.kind }, head.head, async (ref) =>
+      ref.keyVersion === head.head.keyVersion ? head : archive.load(vault.id, ref),
+    );
+  }
+  archive.assertComplete();
+}
+function backupArchive(segments: Backup["history"]) {
+  const unused = new Set<string>();
+  const archive = new Map(
+    (segments ?? []).map((segment) => {
+      const id = `${segment.vaultId}:${segment.head.keyVersion}`;
+      unused.add(id);
+      return [id, segment];
+    }),
+  );
+  if (archive.size !== (segments?.length ?? 0)) {
+    throw new Error("バックアップの鍵履歴が重複しています");
+  }
+  const load: PersonalHistoryReader = async (vaultId, head) => {
+    const id = `${vaultId}:${head.keyVersion}`;
+    unused.delete(id);
+    return archive.get(id);
+  };
+  return {
+    load,
+    assertComplete() {
+      if (unused.size) throw new Error("バックアップの鍵履歴の参照が不正です");
+    },
   };
 }
 export async function verifyBackup(input: unknown, recoveryKey: string) {
   const backup = v.parse(backupSchema, input);
-  const keys = await unlock(backup.bundle, recoveryKey);
-  await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? []);
+  const archive = backupArchive(backup.history);
+  const keys = await unlock(backup.bundle, recoveryKey, archive.load);
+  await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? [], archive.load);
+  archive.assertComplete();
   const { manifest, ...body } = backup;
   const vault = requireValue(backup.bundle.vaults.find((entry) => entry.kind === "notes"));
   const expected = await open(
     itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
     manifest,
-    `veylo:backup:1:${backup.bundle.id}`,
+    `veylo:backup:${backup.version}:${backup.bundle.id}`,
   );
   const actual = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(body))),

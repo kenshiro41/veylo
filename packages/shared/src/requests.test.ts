@@ -252,6 +252,12 @@ it("keeps grant limits and optional/default device fields", () => {
   expect(
     v.safeParse(keysUpdateSchema, {
       ...keyUpdate,
+      grants: Array.from({ length: 64 }, () => ({ ...grant })),
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(keysUpdateSchema, {
+      ...keyUpdate,
       grants: Array.from({ length: 65 }, () => ({ ...grant })),
     }).success,
   ).toBe(false);
@@ -288,8 +294,10 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   expect(v.safeParse(workspaceCreateSchema, { ...workspace, access: undefined }).success).toBe(
     false,
   );
-  expect(v.parse(workspaceUpdateSchema, { metadata: manifest })).toEqual({ metadata: manifest });
-  expect(v.safeParse(workspaceUpdateSchema, { metadata: null }).success).toBe(false);
+  const update = { metadata: manifest, keyVersion: 2 };
+  expect(v.parse(workspaceUpdateSchema, update)).toEqual(update);
+  expect(v.safeParse(workspaceUpdateSchema, { ...update, metadata: null }).success).toBe(false);
+  expect(v.safeParse(workspaceUpdateSchema, { metadata: manifest }).success).toBe(false);
   const stop = { access, metadata: manifest, baseVersion: 100 };
   expect(v.parse(workspaceStopSharingSchema, stop)).toEqual(stop);
   expect(v.safeParse(workspaceStopSharingSchema, { ...stop, baseVersion: 101 }).success).toBe(
@@ -299,10 +307,9 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   expect(v.safeParse(workspaceMemberUpdateSchema, { role: "owner" }).success).toBe(false);
   expect(v.parse(invitationTokenSchema, invitation)).toEqual(invitation);
   expect(v.safeParse(invitationTokenSchema, { ...invitation, token: "" }).success).toBe(false);
-  expect(v.parse(workspaceJoinSchema, { ...invitation, access })).toEqual({
-    ...invitation,
-    access,
-  });
+  const join = { ...invitation, access, keyVersion: 2 };
+  expect(v.parse(workspaceJoinSchema, join)).toEqual(join);
+  expect(v.safeParse(workspaceJoinSchema, { ...invitation, access }).success).toBe(false);
   const create = { ...invitation, encryptedKey: manifest };
   expect(v.parse(workspaceInvitationCreateSchema, create)).toEqual({
     ...create,

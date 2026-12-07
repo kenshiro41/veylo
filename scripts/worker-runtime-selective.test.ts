@@ -183,7 +183,7 @@ test("persists a workspace rename and pushes encrypted metadata to the open scop
     const delivered = receive(peer, "status");
     const response = await request(`/workspaces/${vaultId}`, {
       method: "PUT",
-      body: JSON.stringify({ metadata: renamed }),
+      body: JSON.stringify({ metadata: renamed, keyVersion: 1 }),
     });
     expect(response.status).toBe(200);
     expect(JSON.parse(await delivered)).toMatchObject({
