@@ -3,6 +3,10 @@ import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError } from "@/application/vault-core.client";
+import {
+  hasPublishableWorkspaceDrafts,
+  workspaceAllowsWrites,
+} from "@/application/workspaces/workspace-drafts.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import {
@@ -60,18 +64,20 @@ export class VaultSyncStatus {
       store.bundle(),
       this.actions().cachedWorkspaces(store),
     ]);
-    const writableVaultIds = [
-      ...(bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? []),
-      ...list
-        .filter((w) => w.access && !w.revoked && !w.rotationPending && w.role !== "viewer")
-        .map(({ id }) => id),
-    ];
-    const [keys, workspaces, pending] = await Promise.all([
+    const personalVaultIds =
+      bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? [];
+    const shared = list.filter((workspace) => workspace.access && workspaceAllowsWrites(workspace));
+    const [keys, workspaces, pending, sharedPending] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
       workspaceFingerprint(list),
-      store.hasPendingForVaults(writableVaultIds),
+      store.hasPendingForVaults(personalVaultIds),
+      Promise.all(
+        shared.map((workspace) =>
+          hasPublishableWorkspaceDrafts(store, workspace, bundle?.id, this.runtime.keys),
+        ),
+      ),
     ]);
-    return { keys, workspaces, pending, bundle };
+    return { keys, workspaces, pending: pending || sharedPending.some(Boolean), bundle };
   }
 
   syncStatus = async (status: SyncStatus, vaultId: string, workspaceId?: string) => {

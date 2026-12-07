@@ -4,7 +4,9 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import {
   canPublishWorkspaceItem,
-  requiresCurrentWorkspaceDrafts,
+  holdWorkspaceAttachment,
+  pendingWorkspaceAttachments,
+  workspaceDraftScope,
   workspaceAllowsWrites,
 } from "@/application/workspaces/workspace-drafts.client";
 import { api, ApiError } from "@veylo/api-client";
@@ -18,6 +20,9 @@ import {
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { synchronize } from "@veylo/sync";
+
+type PendingAttachment = { id: string; asset: Attachment; uploaded: number };
+type AttachmentTarget = { vaultId: string; version: number; store: LocalStore; scope?: string };
 
 export class VaultSyncTransport {
   constructor(
@@ -85,54 +90,72 @@ export class VaultSyncTransport {
     return upgradedIds;
   };
 
-  uploadPendingAttachment = async (
-    row: { id: string; asset: Attachment; uploaded: number },
-    vaultId: string,
-    version: number,
-    store: LocalStore = this.runtime.requireStore(),
-    currentOnly = false,
-  ) => {
-    const accountEpoch = this.runtime.accountGeneration;
-    let asset = row.asset;
-    if (asset.keyVersion !== version) {
-      // A lost upload response may leave an immutable historical file on the server.
-      try {
-        const existing = await api.v1.files.get(row.id);
-        if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, asset))) {
-          throw new Error("添付データの差し替えを検出しました");
-        }
-        if (accountEpoch !== this.runtime.accountGeneration) {
-          throw new Error("保管庫はロックされています");
-        }
-        await store.attachments.update(row.id, { uploaded: 1 });
-        return;
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 404) throw error;
-        if (currentOnly) return;
+  private async recoverRegisteredAttachment(
+    row: PendingAttachment,
+    store: LocalStore,
+    accountEpoch: number,
+  ) {
+    try {
+      const existing = await api.v1.files.get(row.id);
+      if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, row.asset))) {
+        throw new Error("添付データの差し替えを検出しました");
       }
-      const epoch = this.runtime.generation;
-      const bytes = await decryptAttachment(this.runtime.keys, asset);
-      try {
-        asset = await encryptAttachment(
-          requireValue(this.runtime.keys.get(vaultId)),
-          vaultId,
-          version,
-          bytes,
-          row.id,
-        );
-      } finally {
-        bytes.fill(0);
-      }
-      this.actions().assertOpenGeneration(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration) {
-        throw new Error("保管庫はロックされています");
-      }
-      await store.attachments.put({ ...row, asset });
+      this.assertAttachmentAccount(accountEpoch);
+      await store.attachments.update(row.id, { uploaded: 1 });
+      return true;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      this.assertAttachmentAccount(accountEpoch);
+      return false;
     }
-    await api.v1.files.put(row.id, asset);
+  }
+
+  private assertAttachmentAccount(accountEpoch: number) {
     if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
     }
+  }
+
+  private async reencryptAttachment(
+    row: PendingAttachment,
+    target: AttachmentTarget,
+    accountEpoch: number,
+  ) {
+    const { vaultId, version, store } = target;
+    const epoch = this.runtime.generation;
+    const bytes = await decryptAttachment(this.runtime.keys, row.asset);
+    let asset: Attachment;
+    try {
+      asset = await encryptAttachment(
+        requireValue(this.runtime.keys.get(vaultId)),
+        vaultId,
+        version,
+        bytes,
+        row.id,
+      );
+    } finally {
+      bytes.fill(0);
+    }
+    this.actions().assertOpenGeneration(epoch);
+    this.assertAttachmentAccount(accountEpoch);
+    await store.attachments.put({ ...row, asset });
+    return asset;
+  }
+
+  uploadPendingAttachment = async (row: PendingAttachment, target: AttachmentTarget) => {
+    const { store, version, scope } = target;
+    const accountEpoch = this.runtime.accountGeneration;
+    let asset = row.asset;
+    if (asset.keyVersion !== version) {
+      if (await this.recoverRegisteredAttachment(row, store, accountEpoch)) return;
+      if (scope !== undefined) {
+        await holdWorkspaceAttachment(store, row, scope);
+        return;
+      }
+      asset = await this.reencryptAttachment(row, target, accountEpoch);
+    }
+    await api.v1.files.put(row.id, asset);
+    this.assertAttachmentAccount(accountEpoch);
     await store.attachments.update(row.id, { uploaded: 1 });
   };
 
@@ -149,15 +172,15 @@ export class VaultSyncTransport {
       ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
     const writable = workspaceAllowsWrites(shared);
-    const currentOnly = requiresCurrentWorkspaceDrafts(shared, useVault.getState().bundle?.id);
+    const scope = workspaceDraftScope(shared, useVault.getState().bundle?.id);
     const changedIds = writable
-      ? await this.prepareWrites(store, vaultId, version, currentOnly)
+      ? await this.prepareWrites({ store, vaultId, version, scope })
       : new Set<string>();
     const synced = await synchronize(
       store,
       {
         ...this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
-        canPush: currentOnly
+        canPush: scope !== undefined
           ? (item) => canPublishWorkspaceItem(store, item, version, this.runtime.keys)
           : undefined,
       },
@@ -168,20 +191,14 @@ export class VaultSyncTransport {
     return changedIds;
   };
 
-  private async prepareWrites(
-    store: LocalStore,
-    vaultId: string,
-    version: number,
-    currentOnly: boolean,
-  ) {
-    const changedIds = currentOnly
-      ? new Set<string>()
-      : await this.upgradeQueuedItems(vaultId, version, store);
-    for (const row of await store.attachments
-      .where("[asset.vaultId+uploaded]")
-      .equals([vaultId, 0])
-      .toArray()) {
-      await this.uploadPendingAttachment(row, vaultId, version, store, currentOnly);
+  private async prepareWrites(target: AttachmentTarget) {
+    const { store, vaultId, version, scope } = target;
+    const changedIds =
+      scope !== undefined
+        ? new Set<string>()
+        : await this.upgradeQueuedItems(vaultId, version, store);
+    for (const row of await pendingWorkspaceAttachments(store, vaultId, scope)) {
+      await this.uploadPendingAttachment(row, target);
     }
     return changedIds;
   }
