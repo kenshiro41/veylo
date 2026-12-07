@@ -243,7 +243,9 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect(events.slice(1).map(({ item }) => item.id).toSorted()).toEqual([page.id, fresh.id].toSorted());
+    expect(events.slice(1).map(({ item }) => item.id).toSorted()).toEqual(
+      [page.id, fresh.id].toSorted(),
+    );
     expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
       held.id,
     ]);
