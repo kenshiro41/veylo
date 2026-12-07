@@ -285,9 +285,10 @@ export function ApprovedDevices({
           label="今すぐ同期"
           icon={<Icon name="sync" />}
           disabled={!readyToSync}
+          busy={busy}
           onClick={sync}
         />
-        <Button label="クラウド同期を停止" onClick={endSession} />
+        <Button label="クラウド同期を停止" busy={busy} onClick={endSession} />
       </div>
       <p>
         クラウド同期を停止しても、この端末で編集を続けられます（端末の承認も維持されます）。端末を失効すると、次回ログイン時に再承認が必要です。

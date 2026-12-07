@@ -37,8 +37,11 @@
   --faint: #5c6b7f;
   --line: #e2e8f0;
   --control-line: var(--line);
-  --accent: #2563eb;
-  --on-accent: #fff;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --on-primary: #fff;
+  --accent: var(--primary);
+  --on-accent: var(--on-primary);
   --danger: #b91c1c;
   --on-danger: #fff;
   --wash: #eaf1ff;
@@ -56,7 +59,8 @@
   --faint: #929292;
   --line: #242424;
   --control-line: #707070;
-  --accent: #a5b4fc;
+  --primary-hover: #2d68eb;
+  --accent: #93c5fd;
   --wash: #1e1e1e;
   --hover: #121212;
   --on-accent: #090909;
