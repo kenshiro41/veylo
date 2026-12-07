@@ -46,6 +46,7 @@ const beforeAllFixture1 = async () => {
           exports: { PageRoom: { type: "durable-object", storage: "sqlite" } },
           env: {
             APP_ORIGIN: { type: "json", value: origin },
+            WORKSPACE_DEPARTURE_TEST_ENABLED: { type: "json", value: "1" },
             RP_ID: { type: "json", value: new URL(origin).hostname },
             TURNSTILE_SITE_KEY: { type: "json", value: "0x4runtime-test" },
             TURNSTILE_SECRET_KEY: { type: "json", value: "runtime-test-secret" },
