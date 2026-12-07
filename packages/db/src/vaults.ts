@@ -1,5 +1,5 @@
 import { type D1Database } from "@cloudflare/workers-types";
-import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
+import { type SQL, and, desc, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   type Workspace,
@@ -307,6 +307,38 @@ export class D1VaultRepository {
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(actorId ?? "");
     return result;
+  }
+  listWorkspaceInvitations(userId: string, workspaceId: string) {
+    return this.db
+      .select({
+        id: workspaceInvitations.id,
+        role: workspaceInvitations.role,
+        expiresAt: workspaceInvitations.expiresAt,
+      })
+      .from(workspaceInvitations)
+      .where(
+        and(
+          eq(workspaceInvitations.workspaceId, workspaceId),
+          gt(workspaceInvitations.expiresAt, databaseNow),
+          this.ownedWorkspace(userId, workspaceId),
+          this.authorized(userId),
+        ),
+      )
+      .orderBy(desc(workspaceInvitations.expiresAt), workspaceInvitations.id);
+  }
+  async cancelWorkspaceInvitation(userId: string, workspaceId: string, id: string) {
+    const result = await this.db
+      .delete(workspaceInvitations)
+      .where(
+        and(
+          eq(workspaceInvitations.id, id),
+          eq(workspaceInvitations.workspaceId, workspaceId),
+          this.ownedWorkspace(userId, workspaceId),
+          this.authorized(userId),
+        ),
+      )
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
   }
   async invitation(id: string, hash: string, userId?: string) {
     if (this.sessionId && userId === undefined) return;

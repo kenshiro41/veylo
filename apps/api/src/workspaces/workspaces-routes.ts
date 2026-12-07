@@ -99,11 +99,23 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   return c.json({ ok: true });
 });
 
+workspacesRoutes.get("/api/workspaces/:id/invitations", async (c) => {
+  const workspaceId = v.parse(idSchema, c.req.param("id"));
+  const userId = await requireWorkspaceOwner(c, workspaceId);
+  return c.json(await accounts(c).listWorkspaceInvitations(userId, workspaceId));
+});
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = v.parse(idSchema, c.req.param("id"));
   const input = v.parse(workspaceInvitationCreateSchema, await c.req.json());
   const userId = await requireWorkspaceOwner(c, workspaceId);
   return c.json(await createWorkspaceInvitation(accounts(c), userId, workspaceId, input), 201);
+});
+workspacesRoutes.delete("/api/workspaces/:id/invitations/:invitationId", async (c) => {
+  const workspaceId = v.parse(idSchema, c.req.param("id"));
+  const id = v.parse(idSchema, c.req.param("invitationId"));
+  const userId = await requireWorkspaceOwner(c, workspaceId);
+  await accounts(c).cancelWorkspaceInvitation(userId, workspaceId, id);
+  return c.json({ ok: true });
 });
 workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
   const { id, token } = v.parse(invitationTokenSchema, await c.req.json());
