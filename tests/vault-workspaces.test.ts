@@ -42,7 +42,7 @@ import {
   unlock,
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
-import { workspaceSchema } from "../packages/shared/src/index";
+import { mutationSchema, workspaceSchema, type SyncEvent } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
@@ -102,6 +102,59 @@ it.each(["rotation pending", "rejoined"] as const)(
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`/api/files/${asset.id}`);
   },
 );
+it("syncs unrelated current drafts while preserving a rejoined member's old drafts", async () => {
+  const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+  await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+  const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+  await currentDb().meta.put({ key: "workspaces", value: [workspace] });
+  await switchWorkspace(workspace.id);
+  const old = { ...createItem(), title: "Old draft" };
+  await save(old);
+  const oldAsset = await encryptAttachment(
+    requireValue(initial.keys.get(workspace.id)),
+    workspace.id,
+    1,
+    new Uint8Array([1]),
+  );
+  await currentDb().attachments.put({ id: oldAsset.id, asset: oldAsset, uploaded: 0 });
+  const events: SyncEvent[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([current]);
+    if (path === "/api/sync" && init?.method === "POST") {
+      const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+      const event = syncEvent(item, baseVersion + 1, events.length + 1);
+      events.push(event);
+      return Response.json(event);
+    }
+    if (path.startsWith("/api/files/") && init?.method === "PUT") {
+      return Response.json({ ok: true });
+    }
+    return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  const fresh = { ...createItem(), title: "New draft" };
+  await save(fresh);
+  await updatePage(old.id, { title: "Still held" });
+  const currentKeys = new Map(initial.keys);
+  await unlockWorkspaces(currentKeys, initial.bundle, [current]);
+  const newAsset = await encryptAttachment(
+    requireValue(currentKeys.get(workspace.id)),
+    workspace.id,
+    current.keyVersion ?? 1,
+    new Uint8Array([2]),
+  );
+  await currentDb().attachments.put({ id: newAsset.id, asset: newAsset, uploaded: 0 });
+  await syncNow();
+  expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([old.id]);
+  expect((await currentDb().attachments.get(oldAsset.id))?.uploaded).toBe(0);
+  expect((await currentDb().attachments.get(newAsset.id))?.uploaded).toBe(1);
+});
+
 it.each(["committed", "uncommitted", "disconnected"] as const)(
   "only opens a workspace confirmed after a lost creation response: %s",
   async (outcome) => {
