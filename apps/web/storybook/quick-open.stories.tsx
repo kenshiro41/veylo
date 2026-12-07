@@ -1,0 +1,160 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { type ComponentProps, useRef, useState } from "react";
+import { fn } from "storybook/test";
+import { matchesPageSearch } from "@/application/pages/page-search.client";
+import { QuickOpenDialog } from "@/ui/pages/quick-open-dialog.client";
+import { Button } from "@/ui/primitives/button.client";
+import { type Item } from "@veylo/core";
+
+function samplePage(overrides: Partial<Item> & Pick<Item, "id" | "title">): Item {
+  return {
+    kind: "notes",
+    icon: "📄",
+    tags: [],
+    favorite: false,
+    parentId: null,
+    order: 0,
+    blocks: [],
+    ...overrides,
+  };
+}
+
+const defaultItems: Item[] = [
+  samplePage({
+    id: "page-root",
+    title: "製品ロードマップ",
+    icon: "📚",
+    favorite: true,
+    tags: ["計画"],
+    order: 1,
+    blocks: [{ type: "paragraph", content: "第4四半期の設計方針" }],
+  }),
+  samplePage({
+    id: "page-child",
+    title: "キーボード移動の仕様",
+    icon: "💡",
+    parentId: "page-root",
+    tags: ["ux", "search"],
+    order: 1,
+    blocks: [{ type: "paragraph", content: "クイックページ移動の操作手順" }],
+  }),
+  samplePage({
+    id: "page-recent",
+    title: "定例ミーティングメモ",
+    icon: "🌿",
+    order: 2,
+    blocks: [{ type: "paragraph", content: "今週の議論まとめ" }],
+  }),
+  samplePage({
+    id: "page-other",
+    title: "設計メモ",
+    icon: "📄",
+    order: 3,
+    blocks: [{ type: "paragraph", content: "ローカルファースト設計" }],
+  }),
+];
+
+const longJapaneseItems: Item[] = [
+  samplePage({
+    id: "long-parent",
+    title: "長い親階層タイトルが狭幅のモバイル画面でも折り返して識別できる確認用ページ",
+    icon: "📚",
+    order: 1,
+  }),
+  samplePage({
+    id: "long-child",
+    title:
+      "長い日本語のページタイトルがダイアログ一覧や選択状態で途切れずに折り返して読めることの確認用サンプル",
+    icon: "💡",
+    parentId: "long-parent",
+    favorite: true,
+    order: 1,
+  }),
+];
+
+function useQuickOpenStory(args: ComponentProps<typeof QuickOpenDialog>) {
+  const [open, setOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState(args.selectedId ?? null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const show = () => setOpen(true);
+  const close = () => {
+    setOpen(false);
+    args.close();
+  };
+  const onSelect = (id: string) => {
+    setSelectedId(id);
+    args.onSelect(id);
+    setOpen(false);
+  };
+  return { open, selectedId, triggerRef, show, close, onSelect };
+}
+
+function QuickOpenExample(args: ComponentProps<typeof QuickOpenDialog>) {
+  const { open, selectedId, triggerRef, show, close, onSelect } = useQuickOpenStory(args);
+  const currentTitle = args.items.find((item) => item.id === selectedId)?.title ?? "未選択";
+
+  return (
+    <div className="story-stack">
+      <p>現在のページ: {currentTitle}</p>
+      <Button ref={triggerRef} label="ページへ移動を開く" onClick={show} />
+      {open && (
+        <QuickOpenDialog
+          {...args}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          close={close}
+          finalFocus={triggerRef}
+        />
+      )}
+    </div>
+  );
+}
+
+const meta = {
+  title: "Pages/QuickOpenDialog",
+  component: QuickOpenDialog,
+  tags: ["autodocs"],
+  args: {
+    items: defaultItems,
+    uncachedIds: new Set<string>(),
+    selectedId: "page-root",
+    recentIds: ["page-recent", "page-root"],
+    matchesSearch: matchesPageSearch,
+    onSelect: fn(),
+    close: fn(),
+  },
+  render: QuickOpenExample,
+  parameters: {
+    docs: {
+      description: {
+        component:
+          "キーボード中心のクイックページ移動ダイアログ。最近開いたページ・お気に入り・階層パス・未取得本文の範囲明示・IME 制御を確認する。",
+      },
+    },
+  },
+} satisfies Meta<typeof QuickOpenDialog>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {};
+export const UncachedBodies: Story = {
+  args: {
+    uncachedIds: new Set(["page-recent", "page-other"]),
+  },
+};
+export const LongJapanese: Story = {
+  args: {
+    items: longJapaneseItems,
+    selectedId: "long-child",
+    recentIds: [],
+  },
+};
+export const Empty: Story = {
+  args: {
+    items: [],
+    selectedId: null,
+    recentIds: [],
+  },
+};
