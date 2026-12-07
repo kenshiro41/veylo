@@ -2,10 +2,6 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { runtime } from "@/application/vault-runtime.client";
 import {
-  pendingWorkspaceAttachments,
-  workspaceDraftScope,
-} from "@/application/workspaces/workspace-drafts.client";
-import {
   save,
   switchWorkspace,
   syncNow,
@@ -13,6 +9,10 @@ import {
   useVault,
   watchVault,
 } from "@/application/vault.client";
+import {
+  pendingWorkspaceAttachments,
+  workspaceDraftScope,
+} from "@/application/workspaces/workspace-drafts.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import {
   encryptAttachment,

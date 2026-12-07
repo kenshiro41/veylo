@@ -11,7 +11,6 @@ import {
   add,
   backup,
   closeAccountStore,
-  restore,
   createWorkspace,
   disconnect,
   renameWorkspace,
@@ -20,6 +19,7 @@ import {
   lockVault,
   movePage,
   openVault,
+  restore,
   save,
   updatePage,
   syncNow,
@@ -273,9 +273,9 @@ it("preserves rejoined draft provenance across an authenticated backup and clean
   const old = { ...createItem(), title: "Old offline draft" };
   await save(old);
   const events: SyncEvent[] = [];
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    return workspaceSyncResponse(path, init, current, events);
-  });
+  const fetch = vi.fn(async (path: string, init?: RequestInit) =>
+    workspaceSyncResponse(path, init, current, events),
+  );
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   await syncNow();
