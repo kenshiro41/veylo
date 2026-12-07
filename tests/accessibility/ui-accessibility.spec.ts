@@ -302,23 +302,28 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
+      const title = page.getByRole("textbox", { name: "ページタイトル", exact: true });
+      await title.focus();
+      await page.keyboard.press("End");
+      await expect(title).toBeFocused();
+      await expect(title).toHaveCSS("outline-style", "none");
+      await expect(title).toHaveCSS(
+        "caret-color",
+        await title.evaluate((element) => getComputedStyle(element).color),
+      );
       const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
       const parent = page.getByRole("button", { name: /^親ページ / });
       await parent.focus();
-      const unfocusedColor = await editor.evaluate(
-        (element) => getComputedStyle(element).borderInlineStartColor,
-      );
       await page.keyboard.press("Tab");
       await expect(editor).toBeFocused();
-      await expect(editor).not.toHaveCSS("border-inline-start-color", unfocusedColor);
+      await expect(editor).toHaveCSS("outline-style", "none");
+      await expect(editor).toHaveCSS("border-inline-start-width", "0px");
       await expect
         .poll(() =>
           editor.evaluate((element) => {
             const style = getComputedStyle(element);
             const selection = document.getSelection();
             return (
-              parseFloat(style.borderInlineStartWidth) > 0 &&
-              style.borderInlineStartStyle === "solid" &&
               style.caretColor === style.color &&
               selection?.isCollapsed === true &&
               element.contains(selection.anchorNode)

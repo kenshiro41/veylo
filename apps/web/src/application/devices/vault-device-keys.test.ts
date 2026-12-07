@@ -454,6 +454,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
           id: crypto.randomUUID(),
           ownerId: useVault.getState().bundle?.id,
           metadata: null,
+          keyVersion: 1,
           encryptedKey: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
         }),
     ],
@@ -1192,6 +1193,44 @@ it("stops rotation before wrapping grants when the approved device list differs 
     await rejected();
   }
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
+});
+
+it("asks the user to revoke devices when the current recipient count exceeds the grant limit", async () => {
+  const deviceId = crypto.randomUUID();
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(deviceId);
+  const fetchStub = createCloudStub(state);
+  vi.stubGlobal("fetch", fetchStub);
+  await createSyncedVault(recovery);
+  const identity = requireValue(await loadDeviceIdentity(currentDb()));
+  const peers = await Promise.all(
+    Array.from({ length: 64 }, () => generateDeviceKeyPair(crypto.randomUUID())),
+  );
+  state.devices = [
+    deviceRow(deviceId, "This device", "approved", identity),
+    ...peers.map((peer) => deviceRow(peer.deviceId, "Other device", "approved", peer)),
+  ];
+  const confirmation = await rotationRecipients();
+  const bundle = structuredClone(state.bundle);
+  const grants = new Map(state.grants);
+  const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+  fetchStub.mockClear();
+
+  await expect(rotate(bundle.vaults[0].id, recovery, confirmation)).rejects.toThrow(
+    "鍵を配布できる承認済み端末は64台までです。「アカウントと端末」で不要な端末を失効し、配布先を確認し直してください",
+  );
+  expect(
+    deriveBits.mock.calls.some(([algorithm]) =>
+      typeof algorithm === "string" ? algorithm === "ECDH" : algorithm.name === "ECDH",
+    ),
+  ).toBe(false);
+  expect(
+    fetchStub.mock.calls.some(([path, init]) => path === "/api/keys" && init?.method === "POST"),
+  ).toBe(false);
+  expect(await currentDb().bundle()).toEqual(bundle);
+  expect(state.bundle).toEqual(bundle);
+  expect(state.version).toBe(1);
+  expect(state.grants).toEqual(grants);
 });
 
 it("resolves a failed approval rejected by another device without trusting a hidden recipient", async () => {

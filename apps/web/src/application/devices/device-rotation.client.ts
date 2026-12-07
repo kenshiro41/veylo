@@ -7,6 +7,7 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
+import { MAX_KEY_UPDATE_GRANTS } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 
 export type RotationRecipients = {
@@ -121,6 +122,22 @@ export async function requireCurrentRotationTargets(
   return current;
 }
 
+function assertRotationRecipientLimit(devices: Awaited<ReturnType<typeof api.v1.devices.list>>) {
+  const enrolled = new Set(
+    devices
+      .filter(
+        ({ status, signPublicKey, encryptPublicKey }) =>
+          status === "approved" && signPublicKey && encryptPublicKey,
+      )
+      .map(({ id }) => id),
+  );
+  if (enrolled.size > MAX_KEY_UPDATE_GRANTS) {
+    throw new Error(
+      `鍵を配布できる承認済み端末は${MAX_KEY_UPDATE_GRANTS}台までです。「アカウントと端末」で不要な端末を失効し、配布先を確認し直してください`,
+    );
+  }
+}
+
 export async function verifyRotationRecipients(
   store: LocalStore,
   userId: string,
@@ -128,6 +145,7 @@ export async function verifyRotationRecipients(
 ) {
   if (confirmed.userId !== userId) throw new Error(recipientsChanged);
   const devices = await listDevicesAndRememberRevocations(store, userId);
+  assertRotationRecipientLimit(devices);
   const current = await requireCurrentRotationTargets(store, userId, confirmed);
   const expected = new Map(current.targets.map((target) => [target.id, target]));
   const seen = new Set<string>();

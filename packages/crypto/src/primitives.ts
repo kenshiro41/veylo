@@ -69,6 +69,14 @@ export async function open(key: CryptoKey, input: unknown, aad: string) {
   );
 }
 export type Unlocked = Map<string, CryptoKey>;
+export function retiredKeyVersions(keys: Unlocked, vaultId: string, current: number) {
+  const prefix = `${vaultId}:`;
+  return [...keys.keys()]
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => Number(key.slice(prefix.length)))
+    .filter((version) => version < current)
+    .toSorted((a, b) => b - a);
+}
 export function itemKey(keys: Unlocked, item: Pick<EncryptedItem, "vaultId" | "keyVersion">) {
   const key =
     keys.get(`${item.vaultId}:${item.keyVersion}`) ??

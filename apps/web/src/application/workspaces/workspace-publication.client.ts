@@ -1,0 +1,217 @@
+import * as v from "valibot";
+import { type fetchKeyHistory, writeKeyHistory } from "@/application/key-history.client";
+import { api, ApiError } from "@veylo/api-client";
+import {
+  decryptWorkspaceName,
+  encryptWorkspaceName,
+  itemKey,
+  previousWorkspaceNameKeys,
+  type Unlocked,
+} from "@veylo/crypto";
+import {
+  type KeyBundle,
+  requireValue,
+  type Workspace,
+  type WorkspaceAccess,
+  workspaceSchema,
+} from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
+import { type LocalStore } from "@veylo/storage";
+import {
+  assertWorkspaceGeneration,
+  assertWorkspaceHistoryContinues,
+  sharedGeneration,
+} from "./workspace-list.client";
+
+function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
+  return workspace.access
+    ? sharedGeneration(workspace)
+    : requireValue(bundle.vaults.find(({ id, kind }) => id === workspace.id && kind === "notes"))
+        .keyVersion;
+}
+
+export async function publishPendingWorkspaceName(
+  store: LocalStore,
+  bundle: KeyBundle,
+  keys: Unlocked,
+  assertScope: () => void,
+) {
+  const row = await store.meta.get("workspaceNamePending");
+  if (!row) return;
+  const pending = v.parse(workspaceSchema, row.value);
+  if (pending.access || pending.ownerId !== bundle.id) {
+    throw new Error("ワークスペースの識別情報が不正です");
+  }
+  const keyVersion = workspaceNameVersion(bundle, pending);
+  const key = itemKey(keys, { vaultId: pending.id, keyVersion });
+  const name = await decryptWorkspaceName(
+    key,
+    pending,
+    previousWorkspaceNameKeys(keys, bundle, pending),
+  );
+  const metadata = await encryptWorkspaceName(key, pending.id, name);
+  assertScope();
+  await api.v1.workspaces.update(pending.id, { metadata, keyVersion });
+  await store.transaction("rw", store.meta, async () => {
+    if (
+      JSON.stringify((await store.meta.get("workspaceNamePending"))?.value) ===
+      JSON.stringify(row.value)
+    ) {
+      await store.meta.delete("workspaceNamePending");
+    }
+  });
+}
+
+export async function cachedWorkspaceList(store: LocalStore) {
+  return v.parse(v.array(workspaceSchema), (await store.meta.get("workspaces"))?.value ?? []);
+}
+
+export async function saveWorkspaceName(
+  store: LocalStore,
+  {
+    workspace,
+    bundle,
+    keys,
+    name,
+    publish,
+    assertScope,
+  }: {
+    workspace: Workspace;
+    bundle: KeyBundle;
+    keys: Unlocked;
+    name: string;
+    publish: boolean;
+    assertScope: () => void;
+  },
+) {
+  const keyVersion = workspaceNameVersion(bundle, workspace);
+  const metadata = await encryptWorkspaceName(
+    itemKey(keys, { vaultId: workspace.id, keyVersion }),
+    workspace.id,
+    name,
+  );
+  const encrypted = { ...v.parse(workspaceSchema, workspace), metadata };
+  if (publish) {
+    assertScope();
+    await api.v1.workspaces.update(workspace.id, { metadata, keyVersion });
+    assertScope();
+    if (!workspace.access) await store.meta.delete("workspaceNamePending");
+  } else {
+    await store.meta.put({ key: "workspaceNamePending", value: encrypted });
+  }
+  const list = await cachedWorkspaceList(store);
+  await store.meta.put({
+    key: "workspaces",
+    value: [...list.filter((w) => w.id !== workspace.id), encrypted],
+  });
+}
+
+export async function rememberWorkspace(
+  store: LocalStore,
+  workspace: Workspace,
+  assertScope: () => void,
+  history: KeyHistorySegment[] = [],
+) {
+  await store.transaction("rw", store.meta, async () => {
+    assertScope();
+    const cached = v.parse(
+      v.array(workspaceSchema),
+      (await store.meta.get("workspaces"))?.value ?? [],
+    );
+    assertWorkspaceGeneration(
+      workspace,
+      cached.find(({ id }) => id === workspace.id),
+    );
+    await writeKeyHistory(store, workspace.history ? [...history, workspace.history] : history);
+    await store.meta.put({
+      key: "workspaces",
+      value: [...cached.filter((entry) => entry.id !== workspace.id), workspace],
+    });
+    assertScope();
+  });
+}
+
+function responseMayHaveBeenLost(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    error instanceof SyntaxError ||
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ApiError && (error.status === 408 || error.status >= 500))
+  );
+}
+
+function matchesPublication(workspace: Workspace, candidate: Workspace) {
+  const actual = workspace.access;
+  const expected = requireValue(candidate.access);
+  if (!actual || workspace.id !== candidate.id || workspace.ownerId !== candidate.ownerId) {
+    return false;
+  }
+  return (
+    sharedGeneration(workspace) === sharedGeneration(candidate) &&
+    workspace.history?.head.digest === candidate.history?.head.digest &&
+    matchesWorkspaceAccess(actual, expected)
+  );
+}
+
+function matchesWorkspaceAccess(actual: WorkspaceAccess, expected: WorkspaceAccess) {
+  return (
+    actual.vaultId === expected.vaultId &&
+    actual.keyVersion === expected.keyVersion &&
+    actual.wrappedKey.iv === expected.wrappedKey.iv &&
+    actual.wrappedKey.data === expected.wrappedKey.data
+  );
+}
+
+export async function publishWorkspace(
+  candidate: Workspace,
+  assertScope: () => void,
+  write: () => Promise<void>,
+) {
+  assertScope();
+  try {
+    await write();
+  } catch (error) {
+    if (!responseMayHaveBeenLost(error)) throw error;
+    assertScope();
+    const remote = await api.v1.workspaces.list().catch(() => null);
+    assertScope();
+    if (!remote?.some((workspace) => matchesPublication(workspace, candidate))) throw error;
+    return remote;
+  }
+  assertScope();
+}
+
+export async function persistRemoteWorkspaces(
+  store: LocalStore,
+  workspaces: Workspace[],
+  {
+    list,
+    cached,
+    history,
+    isCurrent,
+  }: {
+    list: Workspace[];
+    cached: Workspace[];
+    history?: ReturnType<typeof fetchKeyHistory>;
+    isCurrent: () => boolean;
+  },
+) {
+  if (!history) return;
+  assertWorkspaceHistoryContinues(list, cached, history.visited);
+  const next = v.parse(v.array(workspaceSchema), [...workspaces, ...list.filter((w) => w.revoked)]);
+  await store.transaction("rw", store.meta, async () => {
+    const current = v.parse(
+      v.array(workspaceSchema),
+      (await store.meta.get("workspaces"))?.value ?? [],
+    );
+    if (!isCurrent() || JSON.stringify(current) !== JSON.stringify(cached)) {
+      throw new Error("ワークスペースが更新されました。同期してからもう一度お試しください");
+    }
+    await writeKeyHistory(store, [
+      ...history.used,
+      ...next.flatMap(({ history: segment }) => (segment ? [segment] : [])),
+    ]);
+    await store.meta.put({ key: "workspaces", value: next });
+    if (!isCurrent()) throw new Error("保管庫はロックされています");
+  });
+}

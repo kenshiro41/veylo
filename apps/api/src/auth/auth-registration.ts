@@ -16,6 +16,7 @@ import {
   consumeChallenge,
   issueChallenge,
 } from "../devices/device-proof";
+import { assertRegistrationHistoryDigests } from "./auth-registration-history";
 import { lookupCookieDevices, upsertDeviceCookieToken } from "./device-cookie";
 import { registrationOptions, verifiedCredential } from "./passkey-credential";
 
@@ -52,6 +53,9 @@ export async function registerVerify(c: Ctx) {
     deviceGrant,
   } = v.parse(registrationVerifySchema, await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
+  await assertRegistrationHistoryDigests(
+    bundle.vaults.flatMap(({ history }) => (history ? [history] : [])),
+  );
   const credential = await verifiedCredential(c.env, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);
   const verifiedKeys = await assertDeviceProof(deviceProof, {
@@ -76,8 +80,9 @@ export async function registerVerify(c: Ctx) {
   const deviceToken = randomToken();
   const previous = getCookie(c, cookieName(c, "session"));
   const existingCookies = await lookupCookieDevices(c);
-  await accounts(c).register({
+  const registered = await accounts(c).register({
     bundle,
+    registrationChallengeId: ch.id,
     deviceId: ch.deviceId,
     deviceHash: await tokenHash(deviceToken),
     name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
@@ -91,6 +96,7 @@ export async function registerVerify(c: Ctx) {
     credential: { ...credential, name: passkeyName ?? "" },
     ...(encryptedDisplayName ? { encryptedDisplayName } : {}),
   });
+  if (!registered) throw new HTTPException(409, { message: "KEY_HISTORY_REGISTRATION_CONFLICT" });
   cookie(c, "session", sessionToken, SESSION_LIFETIME / 1000);
   upsertDeviceCookieToken(c, bundle.id, deviceToken, existingCookies);
   return c.json({

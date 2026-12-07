@@ -176,16 +176,18 @@ async function assertSessionWriteRejections({
     () => scoped.removeSessions(user.bundle.id),
     () => scoped.changeDevice(user.bundle.id, pending, "approve"),
     () => scoped.createWorkspace(user.bundle.id, { ...workspace, id: crypto.randomUUID() }),
-    () => scoped.renameWorkspace(user.bundle.id, workspace.id, vault.recovery),
+    () =>
+      scoped.renameWorkspace(user.bundle.id, workspace.id, {
+        metadata: vault.recovery,
+        keyVersion: 1,
+      }),
     () => scoped.stopSharing(user.bundle.id, { ...workspace, metadata: vault.recovery }, 1),
     () => scoped.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, user.bundle.id),
     () =>
-      scoped.joinWorkspace(
-        user.bundle.id,
-        invitation.id,
-        invitation.tokenHash,
-        requireValue(workspace.access),
-      ),
+      scoped.joinWorkspace(user.bundle.id, invitation.id, invitation.tokenHash, {
+        access: requireValue(workspace.access),
+        keyVersion: 1,
+      }),
     () => scoped.reauthenticate(user.sessionHash),
     () => scopedItems.push(user.bundle.id, mutation(vault.id)),
     () => scopedItems.push(user.bundle.id, change),

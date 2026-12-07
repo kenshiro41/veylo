@@ -12,6 +12,7 @@ import { verifyAssertion } from "./auth-assertion";
 import { authPasskeyRoutes } from "./auth-passkey-routes";
 import { assertAuthNotThrottled, authFailureKey } from "./auth-rate-limit";
 import { registerOptions, registerVerify } from "./auth-registration";
+import { registerHistory } from "./auth-registration-history";
 import { finishReauth, loginSession } from "./auth-session";
 import { pickLoginCookieDevice } from "./login-device";
 
@@ -41,6 +42,7 @@ function isAuthenticatorTransport(value: string): value is AllowedTransport {
 }
 
 authRoutes.post("/api/auth/register/options", registerOptions);
+authRoutes.post("/api/auth/register/history", registerHistory);
 authRoutes.post("/api/auth/register/verify", registerVerify);
 
 authRoutes.post("/api/auth/login/options", async (c) => {

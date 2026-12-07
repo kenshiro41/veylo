@@ -155,7 +155,7 @@ export class VaultAccountBackup {
         const target = await this.openRestoreStore(existingStore, data.bundle.id);
         openedNewStore = target.openedNewStore;
         createdNewDbId = target.createdNewDbId;
-        await restoreMissing(target.store, data);
+        await restoreMissing(target.store, data, restoredKeys);
         this.actions().assertNotLocked(epoch);
         if (openedNew) {
           const hadRegistry = readAccountRegistry().accounts.some((e) => e.id === data.bundle.id);

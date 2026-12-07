@@ -59,6 +59,7 @@ export async function verifyTurnstile(c: Ctx) {
 export function requiresTurnstileAlways(path: string) {
   return (
     path === "/api/turnstile/status" ||
+    path === "/api/auth/register/history" ||
     /^\/api\/auth\/(register|login)\/(options|verify)$/.test(path)
   );
 }

@@ -10,6 +10,7 @@
         "scripts/mutator/plugin.ts",
         "scripts/performance/crdt-sync-strategy.ts",
         "scripts/performance/d1-indexes.ts",
+        "scripts/performance/key-history.ts",
         "scripts/performance/local-refresh-harness.ts",
         "scripts/performance/local-refresh.ts",
         "scripts/performance/local-revisions-harness.ts",
@@ -25,7 +26,11 @@
       "ignoreBinaries": ["fc-match"],
       "ignoreDependencies": ["undici", "@vitejs/plugin-react"],
       "playwright": {
-        "config": ["playwright.config.ts", "playwright.preview.config.ts"]
+        "config": [
+          "playwright.config.ts",
+          "playwright.preview.config.ts",
+          "playwright.functional-preview.config.ts"
+        ]
       }
     },
     "apps/web": {

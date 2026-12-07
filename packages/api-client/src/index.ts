@@ -29,6 +29,7 @@ import {
   workspaceMemberSchema,
   workspaceSchema,
 } from "@veylo/shared";
+import { type KeyHistorySegment, keyHistoryPageSchema } from "@veylo/shared/key-history";
 import type {
   AccountDisplayNameUpdateBody,
   ApproveBody,
@@ -51,6 +52,7 @@ import type {
   SyncWorkspace,
   TurnstileVerifyBody,
   WorkspaceInvitationCreateBody,
+  WorkspaceInvitationHistoryBody,
   WorkspaceJoinBody,
   WorkspaceMemberUpdateBody,
   WorkspaceStopSharingBody,
@@ -107,6 +109,9 @@ export const api = {
           ),
         verify: async (body: RegisterVerifyBody, wait?: RequestOptions) =>
           v.parse(sessionSchema, await request("/auth/register/verify", body, "POST", wait)),
+        history: async (bundleId: string, segments: KeyHistorySegment[]) => {
+          await request("/auth/register/history", { bundleId, segments });
+        },
       },
       reauth: {
         options: async () =>
@@ -148,6 +153,11 @@ export const api = {
     },
     keys: {
       get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
+      history: async (vaultId: string, generation: number, signal?: AbortSignal) =>
+        v.parse(
+          keyHistoryPageSchema,
+          await get(`/keys/history/${encodeURIComponent(vaultId)}/${generation}`, signal),
+        ),
       update: async (body: KeysUpdateBody, signal?: AbortSignal) =>
         v.parse(keyVersionSchema, await request("/keys", body, "POST", signal)),
       fence: async (body: KeysFenceBody, signal?: AbortSignal) =>
@@ -229,6 +239,11 @@ export const api = {
     workspaces: {
       list: async (signal?: AbortSignal) =>
         v.parse(v.array(workspaceSchema), await get("/workspaces", signal)),
+      history: async (id: string, generation: number, signal?: AbortSignal) =>
+        v.parse(
+          keyHistoryPageSchema,
+          await get(`/workspaces/${encodeURIComponent(id)}/history/${generation}`, signal),
+        ),
       create: async (workspace: Workspace) => {
         await request("/workspaces", workspace);
       },
@@ -260,6 +275,8 @@ export const api = {
             workspaceInvitationPreviewSchema,
             await request("/workspaces/invitations/preview", body),
           ),
+        history: async (body: WorkspaceInvitationHistoryBody) =>
+          v.parse(keyHistoryPageSchema, await request("/workspaces/invitations/history", body)),
       },
     },
   },
