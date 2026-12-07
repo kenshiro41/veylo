@@ -27,6 +27,7 @@ import {
 import {
   type LocalStore,
   type LocalItem,
+  type LocalRevision,
   QUARANTINED_ATTACHMENT_PREFIX,
   latestConfirmedRevision,
   pendingDraftKeyVersion,
@@ -172,6 +173,11 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
   const skippedAttachments = await collectReferencedBackupAttachments(context, assets, collected);
   return { assets, skippedAttachments };
 }
+function initialBackupBase(revision: LocalRevision | undefined) {
+  if (revision?.initialBaseVersion !== undefined) return revision.initialBaseVersion;
+  return revision?.baseVersion === undefined ? null : 0;
+}
+
 async function backupPendingPage(
   db: LocalStore,
   { id, baseVersion, item }: Mutation,
@@ -189,12 +195,7 @@ async function backupPendingPage(
   return {
     id,
     baseVersion,
-    initialBaseVersion:
-      revision?.initialBaseVersion === undefined
-        ? revision?.baseVersion === undefined
-          ? null
-          : 0
-        : revision.initialBaseVersion,
+    initialBaseVersion: initialBackupBase(revision),
     ...(draftKeyVersion < item.keyVersion ? { draftKeyVersion } : {}),
     ...(confirmed?.version !== undefined
       ? { confirmed: { item: confirmed.item, version: confirmed.version } }
