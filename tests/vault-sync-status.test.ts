@@ -15,10 +15,13 @@ import {
   encryptItem,
   encryptPageMetadata,
   newWorkspace,
+  rotateWorkspace,
   unlockWorkspaces,
 } from "../packages/crypto/src/index";
 import {
   keyBundleSchema,
+  mutationSchema,
+  type SyncEvent,
   navigationEvent,
   streamRequestSchema,
   syncFingerprint,
@@ -27,6 +30,7 @@ import {
   type Workspace,
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -345,5 +349,62 @@ it.each([false, true])(
       stop();
       onlineSpy.mockRestore();
     }
+  },
+);
+
+it.each([false, true])(
+  "does not retry held drafts on unchanged WS status and syncs new edits (selective=%s)",
+  async (selective) => {
+    const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+    await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+    const oldKey = requireValue(initial.keys.get(workspace.id));
+    const old = createItem();
+    const draft = await encryptItem(oldKey, workspace.id, 1, old.id, old);
+    await currentDb().save(draft);
+    const asset = await encryptAttachment(oldKey, workspace.id, 1, new Uint8Array([1]));
+    await currentDb().attachments.put({ id: asset.id, asset, uploaded: 0 });
+    const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+    const list = [personalWorkspace(), current];
+    await currentDb().meta.put({ key: "workspaces", value: list });
+    await switchWorkspace(current.id);
+    await cloud(list);
+    const events: SyncEvent[] = [];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json(list);
+      if (path === `/api/files/${asset.id}`) return Response.json({}, { status: 404 });
+      if (path === "/api/sync" && init?.method === "POST") {
+        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+        const event = syncEvent(item, baseVersion + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      }
+      return syncPullResponse(path, events);
+    });
+    vi.stubGlobal("fetch", fetch);
+    await syncNow();
+    expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(1);
+    expect(await currentDb().queueByVault(workspace.id)).toHaveLength(1);
+
+    const base = await status(0, list);
+    const heartbeat = v.parse(syncStatusSchema, selective ? { ...base, selective: true } : base);
+    useVault.setState({ selected: null });
+    fetch.mockClear();
+    await syncStatus(heartbeat, current.id, current.id);
+    await syncStatus(heartbeat, current.id, current.id);
+    expect(runtime.syncDone).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const fresh = createItem();
+    await save(fresh);
+    await syncStatus(heartbeat, current.id, current.id);
+    await runtime.syncDone;
+    expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
+    expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(0);
+    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+      old.id,
+    ]);
+    expect((await currentDb().attachments.get(asset.id))?.uploaded).toBe(0);
   },
 );
