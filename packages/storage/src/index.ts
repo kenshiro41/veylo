@@ -215,7 +215,7 @@ export class LocalStore extends Dexie {
         expectedRevision,
       );
       await this.revisions.put(
-        await createPendingRevision(this.revisions, item, pending, baseVersion, localOrder),
+        await createPendingRevision(this.revisions, item, pending, { baseVersion, localOrder }),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
