@@ -50,6 +50,7 @@ import {
   mutationSchema,
   workspaceSchema,
   type SyncEvent,
+  type Workspace,
 } from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
@@ -58,6 +59,24 @@ import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
+
+function workspaceSyncResponse(
+  path: string,
+  init: RequestInit | undefined,
+  workspace: Workspace,
+  events: SyncEvent[],
+) {
+  if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+  if (path === "/api/workspaces") return Response.json([workspace]);
+  if (path === "/api/sync" && init?.method === "POST") {
+    const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+    const event = syncEvent(item, baseVersion + 1, events.length + 1);
+    events.push(event);
+    return Response.json(event);
+  }
+  return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+}
+
 it.each(["rotation pending", "rejoined"] as const)(
   "keeps queued pages and attachments local while %s",
   async (phase) => {
@@ -93,7 +112,9 @@ it.each(["rotation pending", "rejoined"] as const)(
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([current]);
-      if (path === `/api/files/${asset.id}`) return Response.json({}, { status: 404 });
+      if (path === `/api/files/${asset.id}` && init?.method !== "PUT") {
+        return Response.json({}, { status: 404 });
+      }
       return syncPullResponse(path, path.includes(workspace.id) ? [syncEvent(incoming)] : []);
     });
     vi.stubGlobal("fetch", fetch);
@@ -132,21 +153,13 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   await currentDb().attachments.put({ id: oldAsset.id, asset: oldAsset, uploaded: 0 });
   const events: SyncEvent[] = [];
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([current]);
-    if (path === "/api/sync" && init?.method === "POST") {
-      const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
-      const event = syncEvent(item, baseVersion + 1, events.length + 1);
-      events.push(event);
-      return Response.json(event);
-    }
     if (path === `/api/files/${oldAsset.id}` && init?.method !== "PUT") {
       return Response.json({}, { status: 404 });
     }
     if (path.startsWith("/api/files/") && init?.method === "PUT") {
       return Response.json({ ok: true });
     }
-    return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+    return workspaceSyncResponse(path, init, current, events);
   });
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
@@ -216,14 +229,6 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
     const events = [syncEvent(confirmed)];
     const uploaded: string[] = [];
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([current]);
-      if (path === "/api/sync" && init?.method === "POST") {
-        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
-        const event = syncEvent(item, baseVersion + 1, events.length + 1);
-        events.push(event);
-        return Response.json(event);
-      }
       if (path.startsWith("/api/files/")) {
         if (init?.method === "PUT") {
           uploaded.push(path);
@@ -233,12 +238,12 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
           ? Response.json(registered)
           : Response.json({}, { status: 404 });
       }
-      return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+      return workspaceSyncResponse(path, init, current, events);
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect(events.slice(1).map(({ item }) => item.id).sort()).toEqual([page.id, fresh.id].sort());
+    expect(events.slice(1).map(({ item }) => item.id).toSorted()).toEqual([page.id, fresh.id].toSorted());
     expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
       held.id,
     ]);
@@ -267,15 +272,7 @@ it("preserves rejoined draft provenance across an authenticated backup and clean
   await save(old);
   const events: SyncEvent[] = [];
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([current]);
-    if (path === "/api/sync" && init?.method === "POST") {
-      const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
-      const event = syncEvent(item, baseVersion + 1, events.length + 1);
-      events.push(event);
-      return Response.json(event);
-    }
-    return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+    return workspaceSyncResponse(path, init, current, events);
   });
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
