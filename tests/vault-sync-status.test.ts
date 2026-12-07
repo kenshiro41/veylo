@@ -2,6 +2,10 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { runtime } from "@/application/vault-runtime.client";
 import {
+  pendingWorkspaceAttachments,
+  workspaceDraftScope,
+} from "@/application/workspaces/workspace-drafts.client";
+import {
   save,
   switchWorkspace,
   syncNow,
@@ -406,5 +410,12 @@ it.each([false, true])(
       old.id,
     ]);
     expect((await currentDb().attachments.get(asset.id))?.uploaded).toBe(0);
+    const newScope = workspaceDraftScope(
+      { ...current, membershipId: crypto.randomUUID() },
+      initial.bundle.id,
+    );
+    expect(await pendingWorkspaceAttachments(currentDb(), current.id, newScope)).toEqual([
+      { id: asset.id, asset, uploaded: 0 },
+    ]);
   },
 );
