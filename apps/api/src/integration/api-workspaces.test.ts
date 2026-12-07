@@ -334,6 +334,26 @@ it("allows members to read the roster and reserves role assignment for the owner
   expect(accounts.changeWorkspaceRole).toHaveBeenLastCalledWith(userId, id, member.id, "editor");
   expect((await call(`${path}/${member.id}`, { role: "viewer" }, "PUT")).status).toBe(404);
 });
+it("requires recent authentication for departure and notifies only after commit", async () => {
+  const workspaceId = crypto.randomUUID();
+  const membershipId = crypto.randomUUID();
+  const path = `/workspaces/${workspaceId}/members/${membershipId}`;
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, reauthAt: 0 },
+    device: { status: "approved" },
+  });
+  expect((await call(path, {}, "DELETE")).status).toBe(403);
+  expect(accounts.leaveWorkspace).not.toHaveBeenCalled();
+  accounts.leaveWorkspace.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  expect((await call(path, {}, "DELETE")).status).toBe(404);
+  expect(notifyRoom).not.toHaveBeenCalled();
+  expect((await call(path, {}, "DELETE")).status).toBe(200);
+  expect(accounts.leaveWorkspace).toHaveBeenLastCalledWith(userId, workspaceId, membershipId);
+  expect(pages.idFromName.mock.calls.map(([room]) => room)).toEqual([
+    `workspace:${workspaceId}`,
+    `personal:${userId}`,
+  ]);
+});
 it("scopes shared sync to a membership and the workspace owner's stream", async () => {
   const ownerId = crypto.randomUUID();
   const workspaceId = crypto.randomUUID();
@@ -408,7 +428,7 @@ it.each(["workspace", "notes", undefined])(
       .fn<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
     pages.get.mockReturnValue({ fetch: forward });
-    const path = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
+    const path = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor&membership=1`;
     const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
     expect(response.status).toBe(kind === "workspace" ? 204 : 404);
     if (kind === "workspace") {
@@ -416,6 +436,7 @@ it.each(["workspace", "notes", undefined])(
       expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe("cursor");
       const request = forward.mock.calls[0][0];
       expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
+      expect(request.headers.get("X-Veylo-Workspace-Membership")).toBe("1");
       expect(request.headers.get("X-Veylo-User")).toBe(userId);
       expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
     } else {

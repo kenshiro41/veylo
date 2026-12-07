@@ -73,6 +73,13 @@ it("assigns the invitation role at join and gates storage writes on the current 
   expect(await accounts.changeWorkspaceRole(owner.id, id, row.id, "editor")).toBe(true);
   expect(await items.push(owner.id, page, member.id)).toMatchObject({ ok: true });
   expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(1);
+  expect(await accounts.leaveWorkspace(owner.id, id, row.id)).toBe(false);
+  expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(true);
+  expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(false);
+  const remaining = (await accounts.listWorkspaces(owner.id)).find((entry) => entry.id === id);
+  expect(remaining).toMatchObject({ rotationPending: true, keyVersion: 1 });
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([]);
+  await expect(items.push(owner.id, mutation(id))).rejects.toThrow("WORKSPACE_READ_ONLY");
 });
 it("isolates workspaces, grants membership once, and keeps account key rotation independent", async () => {
   const owner = await register();
