@@ -9,6 +9,9 @@ import {
 } from "@/application/pages/page-crdt.client";
 import {
   add,
+  backup,
+  closeAccountStore,
+  restore,
   createWorkspace,
   disconnect,
   renameWorkspace,
@@ -42,7 +45,8 @@ import {
   unlock,
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
-import { mutationSchema, workspaceSchema, type SyncEvent } from "../packages/shared/src/index";
+import { backupSchema, mutationSchema, workspaceSchema, type SyncEvent } from "../packages/shared/src/index";
+import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
@@ -155,6 +159,57 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   ]);
   expect((await currentDb().attachments.get(oldAsset.id))?.uploaded).toBe(0);
   expect((await currentDb().attachments.get(newAsset.id))?.uploaded).toBe(1);
+});
+
+it("preserves rejoined draft provenance across an authenticated backup and clean restore", async () => {
+  const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+  await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+  const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+  await currentDb().meta.put({ key: "workspaces", value: [workspace] });
+  await switchWorkspace(workspace.id);
+  const old = { ...createItem(), title: "Old offline draft" };
+  await save(old);
+  const events: SyncEvent[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([current]);
+    if (path === "/api/sync" && init?.method === "POST") {
+      const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+      const event = syncEvent(item, baseVersion + 1, events.length + 1);
+      events.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  await updatePage(old.id, { title: "Edited after rejoining" });
+  const queued = requireValue((await currentDb().queueByVault(workspace.id))[0]);
+  expect(queued.item.keyVersion).toBe(current.keyVersion);
+  expect((await currentDb().revisions.get(queued.id))?.draftKeyVersion).toBe(1);
+  const { text } = await backup(initial.recoveryKey);
+  const data = v.parse(backupSchema, JSON.parse(text));
+  expect(data.pendingPages?.find(({ id }) => id === queued.id)?.draftKeyVersion).toBe(1);
+
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  await restore(text, initial.recoveryKey);
+  await switchWorkspace(workspace.id);
+  expect((await currentDb().revisions.get(queued.id))?.draftKeyVersion).toBe(1);
+  expect(await currentDb().revisions.where("itemId").equals(old.id).count()).toBe(1);
+  await updatePage(old.id, { title: "Edited on the restored device" });
+  const fresh = { ...createItem(), title: "New device draft" };
+  await save(fresh);
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+    old.id,
+  ]);
 });
 
 it.each(["committed", "uncommitted", "disconnected"] as const)(
