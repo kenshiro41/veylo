@@ -18,6 +18,7 @@ import {
   keyVersionSchema,
   loginOptionsResponseSchema,
   passkeyRevokeResponseSchema,
+  pendingWorkspaceInvitationSchema,
   pullSchema,
   reauthOptionsResponseSchema,
   registerOptionsResponseSchema,
@@ -267,8 +268,20 @@ export const api = {
         },
       },
       invitations: {
+        list: async (workspaceId: string, signal?: AbortSignal) =>
+          v.parse(
+            v.array(pendingWorkspaceInvitationSchema),
+            await get(`/workspaces/${encodeURIComponent(workspaceId)}/invitations`, signal),
+          ),
         create: async (workspaceId: string, body: WorkspaceInvitationCreateBody) => {
           await request(`/workspaces/${workspaceId}/invitations`, body);
+        },
+        cancel: async (workspaceId: string, invitationId: string) => {
+          await request(
+            `/workspaces/${encodeURIComponent(workspaceId)}/invitations/${encodeURIComponent(invitationId)}`,
+            {},
+            "DELETE",
+          );
         },
         preview: async (body: InvitationTokenBody) =>
           v.parse(
