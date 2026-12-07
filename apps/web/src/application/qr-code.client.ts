@@ -1,13 +1,15 @@
 import * as qrModule from "qrcode-generator";
 
+// The v2 ESM entry point exposes a named export, while the declaration still uses export =.
+function hasQrCodeFactory(value: object): value is { qrcode: typeof qrModule.default } {
+  return "qrcode" in value && typeof value.qrcode === "function";
+}
+
 export function createQrCodeDataUrl(payload: string): string {
-  // v2 has a named ESM export, but upstream still declares a CommonJS export.
-  // https://github.com/kazuhikoarase/qrcode-generator/issues/120
-  if (!("qrcode" in qrModule) || typeof qrModule.qrcode !== "function") {
+  if (!hasQrCodeFactory(qrModule)) {
     throw new Error("qrcode-generator ESM export is unavailable");
   }
-  const createQrCode = qrModule.qrcode as typeof import("qrcode-generator");
-  const code = createQrCode(0, "M");
+  const code = qrModule.qrcode(0, "M");
   code.addData(payload, "Byte");
   code.make();
   return code.createDataURL(5, 20);
