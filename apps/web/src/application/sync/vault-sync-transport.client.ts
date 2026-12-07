@@ -2,7 +2,11 @@ import * as v from "valibot";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { canPublishWorkspaceDrafts } from "@/application/workspaces/workspace-drafts.client";
+import {
+  canPublishWorkspaceItem,
+  requiresCurrentWorkspaceDrafts,
+  workspaceAllowsWrites,
+} from "@/application/workspaces/workspace-drafts.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
 import {
@@ -142,13 +146,19 @@ export class VaultSyncTransport {
     const version = shared
       ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
-    const writable = await canPublishWorkspaceDrafts(store, shared, useVault.getState().bundle?.id);
+    const writable = workspaceAllowsWrites(shared);
+    const currentOnly = requiresCurrentWorkspaceDrafts(shared, useVault.getState().bundle?.id);
     const changedIds = writable
-      ? await this.prepareWrites(store, vaultId, version)
+      ? await this.prepareWrites(store, vaultId, version, currentOnly)
       : new Set<string>();
     const synced = await synchronize(
       store,
-      this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
+      {
+        ...this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
+        canPush: currentOnly
+          ? (item) => canPublishWorkspaceItem(store, item, version, this.runtime.keys)
+          : undefined,
+      },
       vaultId,
       this.validateSyncItem,
     );
@@ -156,12 +166,20 @@ export class VaultSyncTransport {
     return changedIds;
   };
 
-  private async prepareWrites(store: LocalStore, vaultId: string, version: number) {
-    const changedIds = await this.upgradeQueuedItems(vaultId, version, store);
+  private async prepareWrites(
+    store: LocalStore,
+    vaultId: string,
+    version: number,
+    currentOnly: boolean,
+  ) {
+    const changedIds = currentOnly
+      ? new Set<string>()
+      : await this.upgradeQueuedItems(vaultId, version, store);
     for (const row of await store.attachments
       .where("[asset.vaultId+uploaded]")
       .equals([vaultId, 0])
       .toArray()) {
+      if (currentOnly && row.asset.keyVersion !== version) continue;
       await this.uploadPendingAttachment(row, vaultId, version, store);
     }
     return changedIds;
