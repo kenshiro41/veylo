@@ -19,7 +19,6 @@ import {
   type Attachment,
   type EncryptedItem,
   type Mutation,
-  type Workspace,
   keyBundleSchema,
   workspaceSchema,
   navigationEventSchema,
@@ -31,6 +30,7 @@ import {
   latestConfirmedRevision,
 } from "@veylo/storage";
 import { restoreMissingPages } from "./backup-pages.client";
+import { restoreWorkspaces } from "./backup-workspaces.client";
 
 export const BACKUP_LIMIT_MIB = 64;
 
@@ -311,35 +311,6 @@ async function validateBackupPages(data: Backup, keys: Unlocked) {
     }
   }
 }
-async function restoreWorkspaces(db: LocalStore, workspaces: Backup["workspaces"]) {
-  const cached = v.parse(v.array(workspaceSchema), (await db.meta.get("workspaces"))?.value ?? []);
-  if (!workspaces) return cached;
-  const mergedById = new Map(cached.map((workspace) => [workspace.id, workspace]));
-  for (const workspace of workspaces) {
-    const existing = mergedById.get(workspace.id);
-    if (existing) {
-      assertRestorableWorkspace(existing, workspace);
-    } else {
-      mergedById.set(workspace.id, workspace);
-    }
-  }
-  const merged = [...mergedById.values()];
-  await db.meta.put({ key: "workspaces", value: merged });
-  return merged;
-}
-
-function assertRestorableWorkspace(existing: Workspace, incoming: Workspace) {
-  const current = existing.keyVersion ?? 1;
-  const archived = incoming.keyVersion ?? 1;
-  if (
-    archived > current ||
-    (archived === current && existing.history?.head.digest !== incoming.history?.head.digest)
-  ) {
-    throw new Error(
-      "既存の共有鍵とバックアップの鍵が異なります。空のブラウザプロファイルへ復元してください",
-    );
-  }
-}
 async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   const existing = await db.bundle();
   assertNoUnappliedKeyState({
@@ -355,14 +326,14 @@ async function assertRestoreTargetMeta(db: LocalStore, bundle: KeyBundle) {
   assertCompatible(existing, bundle);
   if (!existing) await db.meta.put({ key: "bundle", value: bundle });
 }
-export async function restoreMissing(db: LocalStore, data: Backup) {
+export async function restoreMissing(db: LocalStore, data: Backup, keys: Unlocked) {
   await db.transaction(
     "rw",
     [db.meta, db.items, db.queue, db.revisions, db.attachments, db.conflicts],
     async () => {
       await assertRestoreTargetMeta(db, data.bundle);
+      const workspaces = await restoreWorkspaces(db, data, keys);
       await writePersonalHistory(db, data.bundle, data.history ?? []);
-      const workspaces = await restoreWorkspaces(db, data.workspaces);
       await writeKeyHistory(
         db,
         workspaces.flatMap(({ history }) => (history ? [history] : [])),
