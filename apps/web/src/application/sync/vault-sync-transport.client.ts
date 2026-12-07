@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { canPublishWorkspaceDrafts } from "@/application/workspaces/workspace-drafts.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
 import {
@@ -141,7 +142,7 @@ export class VaultSyncTransport {
     const version = shared
       ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
-    const writable = await this.canPublishWorkspaceDrafts(store, shared, version);
+    const writable = await canPublishWorkspaceDrafts(store, shared, useVault.getState().bundle?.id);
     const changedIds = writable
       ? await this.prepareWrites(store, vaultId, version)
       : new Set<string>();
@@ -154,33 +155,6 @@ export class VaultSyncTransport {
     for (const id of synced.changedIds) changedIds.add(id);
     return changedIds;
   };
-
-  private async canPublishWorkspaceDrafts(
-    store: LocalStore,
-    workspace: Workspace | undefined,
-    version: number,
-  ) {
-    if (!workspace) return true;
-    if (workspace.role === "viewer" || workspace.rotationPending) return false;
-    if (version === 1 || workspace.ownerId === useVault.getState().bundle?.id) return true;
-    return !(await this.hasDraftsFromPreviousMembership(store, workspace.id, version));
-  }
-
-  private async hasDraftsFromPreviousMembership(
-    store: LocalStore,
-    vaultId: string,
-    version: number,
-  ) {
-    // Only the owner retains membership across a stop-sharing generation change.
-    const [queue, attachments] = await Promise.all([
-      store.queueByVault(vaultId),
-      store.attachments.where("[asset.vaultId+uploaded]").equals([vaultId, 0]).toArray(),
-    ]);
-    return (
-      queue.some(({ item }) => item.keyVersion < version) ||
-      attachments.some(({ asset }) => asset.keyVersion < version)
-    );
-  }
 
   private async prepareWrites(store: LocalStore, vaultId: string, version: number) {
     const changedIds = await this.upgradeQueuedItems(vaultId, version, store);

@@ -52,9 +52,11 @@ function useWorkspaceSharingModel({
   };
   const rows = members.map((member) => {
     const changeRole = (event: ChangeEvent<HTMLSelectElement>) => {
+      const memberId = member.id;
+      if (!memberId) return;
       const next = v.parse(workspaceRoleSchema, event.target.value);
       return perform(
-        () => updateRoleMutation.mutateAsync({ memberId: member.id, role: next }),
+        () => updateRoleMutation.mutateAsync({ memberId, role: next }),
         "メンバーの権限を変更しました",
       );
     };

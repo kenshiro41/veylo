@@ -1,6 +1,13 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
+  editPage,
+  loadPage,
+  prepareBody,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
+import {
   add,
   createWorkspace,
   disconnect,
@@ -17,6 +24,7 @@ import {
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
+  decryptItem,
   encryptAttachment,
   encryptItem,
   encryptWorkspaceName,
@@ -35,6 +43,7 @@ import {
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
 import { workspaceSchema } from "../packages/shared/src/index";
+import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
@@ -54,15 +63,28 @@ it.each(["rotation pending", "rejoined"] as const)(
     await switchWorkspace(workspace.id);
     const key = requireValue(initial.keys.get(workspace.id));
     const page = { ...createItem(), title: "Private draft" };
-    const queuedPage = await encryptItem(key, workspace.id, 1, page.id, page);
-    await currentDb().save(queuedPage);
+    await save(page);
+    const queuedPage = requireValue(await currentDb().items.get(page.id)).item;
+    const remote = loadPage(await decryptItem(key, queuedPage), queuedPage.revisionId);
+    prepareBody(remote);
+    editPage(remote, { ...readPage(remote), tags: ["remote"] });
+    const currentKeys = new Map(initial.keys);
+    await unlockWorkspaces(currentKeys, initial.bundle, [current]);
+    const incoming = await encryptItem(
+      requireValue(currentKeys.get(workspace.id)),
+      workspace.id,
+      current.keyVersion ?? 1,
+      page.id,
+      snapshotPage(remote),
+    );
+    remote.doc.destroy();
     const asset = await encryptAttachment(key, workspace.id, 1, new Uint8Array([41, 42]));
     const row = { id: asset.id, asset, uploaded: 0 };
     await currentDb().attachments.put(row);
     const fetch = vi.fn(async (path: string) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([current]);
-      return Response.json({ events: [], cursor: 0, more: false });
+      return syncPullResponse(path, path.includes(workspace.id) ? [syncEvent(incoming)] : []);
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
@@ -70,9 +92,11 @@ it.each(["rotation pending", "rejoined"] as const)(
     expect(useVault.getState().workspaces.find(({ id }) => id === workspace.id)).toMatchObject(
       current,
     );
-    expect(await currentDb().queueByVault(workspace.id)).toEqual([
-      expect.objectContaining({ item: queuedPage }),
+    const queue = await currentDb().queueByVault(workspace.id);
+    expect(queue.map(({ item }) => [item.revisionId, item.keyVersion])).toEqual([
+      [queuedPage.revisionId, queuedPage.keyVersion],
     ]);
+    expect((await currentDb().conflicts.get(page.id))?.remote.revisionId).toBe(incoming.revisionId);
     expect(await currentDb().attachments.get(asset.id)).toEqual(row);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/sync");
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`/api/files/${asset.id}`);
