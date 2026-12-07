@@ -3,7 +3,8 @@ import { prepareSavedSample } from "../fixtures/browser/ui-regression.fixture";
 import { createVaultOnPage } from "../fixtures/browser/veylo.fixture";
 import { verifyVisualEnvironment } from "./ui-visual-environment.fixture";
 
-test.describe.configure({ mode: "serial" });
+// Keep independent snapshots in one worker without skipping later cases after a failure.
+test.describe.configure({ mode: "default" });
 
 test.use({
   serviceWorkers: "block",

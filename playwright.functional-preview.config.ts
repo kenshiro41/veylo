@@ -1,0 +1,21 @@
+import { defineConfig } from "@playwright/test";
+import base from "./playwright.config";
+
+export default defineConfig({
+  ...base,
+  projects: [
+    {
+      name: "e2e",
+      testDir: "./tests/e2e",
+      // The editor-style fixture imports an application module from the Vite dev server.
+      testIgnore: "**/editor-style*.spec.ts",
+    },
+    { name: "accessibility", testDir: "./tests/accessibility" },
+  ],
+  webServer: {
+    command: "bun run db:migrate && bun run build && bun run preview",
+    url: "http://localhost:4317",
+    reuseExistingServer: false,
+    timeout: 60000,
+  },
+});
