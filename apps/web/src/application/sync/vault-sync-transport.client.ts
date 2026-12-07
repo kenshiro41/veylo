@@ -141,7 +141,7 @@ export class VaultSyncTransport {
     const version = shared
       ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
-    const writable = shared?.role !== "viewer";
+    const writable = await this.canPublishWorkspaceDrafts(store, shared, version);
     const changedIds = writable
       ? await this.prepareWrites(store, vaultId, version)
       : new Set<string>();
@@ -154,6 +154,33 @@ export class VaultSyncTransport {
     for (const id of synced.changedIds) changedIds.add(id);
     return changedIds;
   };
+
+  private async canPublishWorkspaceDrafts(
+    store: LocalStore,
+    workspace: Workspace | undefined,
+    version: number,
+  ) {
+    if (!workspace) return true;
+    if (workspace.role === "viewer" || workspace.rotationPending) return false;
+    if (version === 1 || workspace.ownerId === useVault.getState().bundle?.id) return true;
+    return !(await this.hasDraftsFromPreviousMembership(store, workspace.id, version));
+  }
+
+  private async hasDraftsFromPreviousMembership(
+    store: LocalStore,
+    vaultId: string,
+    version: number,
+  ) {
+    // Only the owner retains membership across a stop-sharing generation change.
+    const [queue, attachments] = await Promise.all([
+      store.queueByVault(vaultId),
+      store.attachments.where("[asset.vaultId+uploaded]").equals([vaultId, 0]).toArray(),
+    ]);
+    return (
+      queue.some(({ item }) => item.keyVersion < version) ||
+      attachments.some(({ asset }) => asset.keyVersion < version)
+    );
+  }
 
   private async prepareWrites(store: LocalStore, vaultId: string, version: number) {
     const changedIds = await this.upgradeQueuedItems(vaultId, version, store);

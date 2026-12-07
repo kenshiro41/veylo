@@ -15,6 +15,8 @@ import {
   streamRequestSchema,
   syncFingerprint,
   workspaceFingerprint,
+  type Workspace,
+  withoutWorkspaceMembership,
   workspaceSchema,
 } from "@veylo/shared";
 import { type Env } from "../context";
@@ -46,6 +48,13 @@ import {
 } from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
+
+function statusWorkspaceList(list: Workspace[], workspaceMembership?: boolean) {
+  return v.parse(
+    v.array(workspaceSchema),
+    workspaceMembership ? list : list.map(withoutWorkspaceMembership),
+  );
+}
 
 export class PageRoom {
   constructor(
@@ -90,17 +99,22 @@ export class PageRoom {
     const accepted = await broadcast({ ctx: this.ctx, env: this.env }, source, source);
     return new Response(null, { status: accepted ? 204 : 403 });
   }
-  private async notifyWorkspace(source: Connection) {
+  private async notifyWorkspace(source: v.InferOutput<typeof workspaceNotification>) {
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
-    if (!(await this.authorized(source))) return new Response(null, { status: 403 });
+    const authorization = source.memberLeft ? { ...source, workspaceId: undefined } : source;
+    if (!(await this.authorized(authorization))) return new Response(null, { status: 403 });
     for (const socket of this.ctx.getWebSockets()) {
       const connection = recipientConnection(socket);
-      if (!connection?.selective) continue;
+      if (!connection) continue;
       if (connection.sessionExpiresAt <= Date.now()) {
         socket.close(1008, "SESSION_EXPIRED");
         continue;
       }
-      await this.checkStatus(socket, connection, true);
+      if (connection.selective) {
+        await this.checkStatus(socket, connection, true);
+      } else if (source.memberLeft && !(await this.authorized(connection))) {
+        closeAccess(socket, connection);
+      }
     }
     return new Response(null, { status: 204 });
   }
@@ -125,7 +139,7 @@ export class PageRoom {
         ? repository.head(account.ownerId, workspaceId, { pageId: connection.subscribedPage })
         : undefined,
     ]);
-    const workspaceList = v.parse(v.array(workspaceSchema), list);
+    const workspaceList = statusWorkspaceList(list, connection.workspaceMembership);
     const workspaces = await workspaceFingerprint(workspaceList);
     const page = connection.subscribedPage ? { id: connection.subscribedPage, version } : undefined;
     if (includeWorkspaces && !(await this.authorized(connection))) {

@@ -56,9 +56,9 @@ it("assigns the invitation role at join and gates storage writes on the current 
       keyVersion: 1,
     }),
   ).toBe(true);
-  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([]);
   const row = requireValue((await accounts.listWorkspaceMembers(owner.id, id))[0]);
   expect(row).toMatchObject({ userId: member.id, role: "viewer" });
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([row]);
   expect(await accounts.changeWorkspaceRole(member.id, id, row.id, "editor")).toBe(false);
   const page = mutation(id);
   await expect(items.push(owner.id, page, member.id)).rejects.toThrow("WORKSPACE_READ_ONLY");
@@ -120,12 +120,16 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
     }),
   ).toBe(false);
   expect(await accounts.invitation(invite.id, invite.tokenHash)).toBeUndefined();
-  expect(await accounts.listWorkspaces(member.bundle.id)).toContainEqual({
+  const joined = (await accounts.listWorkspaces(member.bundle.id)).find(
+    ({ id }) => id === workspace.id,
+  );
+  expect(joined).toMatchObject({
     ...workspace,
     keyVersion: 1,
     access: memberAccess,
     role: "editor",
   });
+  expect(typeof joined?.membershipId).toBe("string");
   expect(await accounts.vault(member.bundle.id, workspace.id)).toMatchObject({
     userId: owner.bundle.id,
     kind: "workspace",

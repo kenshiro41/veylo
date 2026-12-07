@@ -140,6 +140,30 @@ function responseMayHaveBeenLost(error: unknown) {
   );
 }
 
+export async function publishWorkspaceDeparture(
+  store: LocalStore,
+  workspaceId: string,
+  membershipId: string,
+  assertScope: () => void,
+) {
+  try {
+    await api.v1.workspaces.members.leave(workspaceId, membershipId);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404) && !responseMayHaveBeenLost(error)) {
+      throw error;
+    }
+    assertScope();
+    const remote = await api.v1.workspaces.list().catch(() => null);
+    if (!remote || remote.some((w) => w.id === workspaceId && w.membershipId === membershipId)) {
+      throw error;
+    }
+    return remote;
+  }
+  // A successful DELETE already establishes the change if the browser goes offline.
+  assertScope();
+  return (await cachedWorkspaceList(store)).filter(({ id }) => id !== workspaceId);
+}
+
 function matchesPublication(workspace: Workspace, candidate: Workspace) {
   const actual = workspace.access;
   const expected = requireValue(candidate.access);

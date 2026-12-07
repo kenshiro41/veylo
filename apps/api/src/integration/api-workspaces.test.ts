@@ -311,17 +311,22 @@ it("validates workspace keys and ownership for creation, renaming and invitation
       .status,
   ).toBe(409);
 });
-it("only allows a workspace owner to list members and assign valid member roles", async () => {
+it("allows members to read the roster and reserves role assignment for the owner", async () => {
   const id = crypto.randomUUID();
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
   const path = `/workspaces/${id}/members`;
-  accounts.vault.mockResolvedValue({ userId: member.userId, kind: "workspace", deleted: false });
+  accounts.vault.mockResolvedValue(undefined);
   expect((await call(path)).status).toBe(403);
-  expect((await call(`${path}/${member.id}`, { role: "editor" }, "PUT")).status).toBe(403);
   expect(accounts.listWorkspaceMembers).not.toHaveBeenCalled();
+  accounts.vault.mockResolvedValue({ userId: member.userId, kind: "workspace", deleted: false });
+  accounts.listWorkspaceMembers.mockResolvedValue([member]);
+  expect(await result(await call(path))).toEqual({
+    status: 200,
+    body: [{ userId: member.userId, role: member.role }],
+  });
+  expect((await call(`${path}/${member.id}`, { role: "editor" }, "PUT")).status).toBe(403);
   expect(accounts.changeWorkspaceRole).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValue({ userId, kind: "workspace", deleted: false });
-  accounts.listWorkspaceMembers.mockResolvedValue([member]);
   expect(await result(await call(path))).toEqual({ status: 200, body: [member] });
   expect((await call(`${path}/${member.id}`, { role: "owner" }, "PUT")).status).toBe(400);
   accounts.changeWorkspaceRole.mockResolvedValueOnce(true).mockResolvedValueOnce(false);

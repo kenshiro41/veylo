@@ -35,6 +35,7 @@ import {
   persistRemoteWorkspaces,
   publishPendingWorkspaceName,
   publishWorkspace,
+  publishWorkspaceDeparture,
   rememberWorkspace,
   saveWorkspaceName,
 } from "./workspace-publication.client";
@@ -327,6 +328,33 @@ export class VaultWorkspaces {
       );
       await this.loadWorkspaces(true, remote);
       return workspace.id;
+    });
+  };
+  leaveWorkspace = async (workspaceId: string, membershipId: string) => {
+    this.requireWorkspaceCloud();
+    await this.updateWorkspaces(async () => {
+      const store = this.runtime.requireStore();
+      const assertScope = this.workspaceScope(store);
+      const state = useVault.getState();
+      const bundle = requireValue(state.bundle);
+      const workspace = state.workspaces.find((w) => w.id === workspaceId);
+      if (
+        state.workspaceId !== workspaceId ||
+        state.session?.userId !== bundle.id ||
+        !workspace?.access ||
+        workspace.ownerId === bundle.id ||
+        workspace.membershipId !== membershipId
+      ) {
+        throw new Error("ワークスペースの参加状態が変わりました");
+      }
+      this.actions().assertSaved();
+      await reauthenticate(store);
+      assertScope();
+      const list = await publishWorkspaceDeparture(store, workspaceId, membershipId, assertScope);
+      assertScope();
+      await this.loadWorkspaces(true, list);
+      assertScope();
+      return requireValue(this.actions().personalVault()).id;
     });
   };
   joinWorkspace = async (code: string) => {
