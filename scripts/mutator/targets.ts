@@ -427,9 +427,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/account/key-update-validation.ts",
-    "snippet": "n.keyVersion <= vault.keyVersion + 1",
+    "snippet": "n.keyVersion <= vault.keyVersion + allowedVaultAdvance",
     "mutator": "ConditionalExpression",
-    "original": "n.keyVersion <= vault.keyVersion + 1",
+    "original": "n.keyVersion <= vault.keyVersion + allowedVaultAdvance",
     "replacement": "true"
   },
   {

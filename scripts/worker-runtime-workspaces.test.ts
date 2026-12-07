@@ -83,7 +83,7 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
         await request("/workspaces/join", {
           method: "POST",
           headers: memberHeaders,
-          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token }),
+          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token, keyVersion: renewed.keyVersion }),
         })
       ).status,
     ).toBe(200);
@@ -165,7 +165,7 @@ async function provisionSharedWorkspace(
       })
     ).status,
   ).toBe(201);
-  const join = { id, token, access: { ...access, vaultId: memberVault } };
+  const join = { id, token, access: { ...access, vaultId: memberVault }, keyVersion: 1 };
   expect(
     (
       await request("/workspaces/join", {
@@ -189,7 +189,7 @@ async function provisionSharedWorkspace(
       await request(`/workspaces/${workspaceId}`, {
         method: "PUT",
         headers: memberHeaders,
-        body: JSON.stringify({ metadata: envelope }),
+        body: JSON.stringify({ metadata: envelope, keyVersion: 1 }),
       })
     ).status,
   ).toBe(403);

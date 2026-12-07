@@ -276,7 +276,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
       );
     }
     if (path === "/api/workspaces/invitations/preview") {
-      return { ...created, encryptedKey: requireValue(invitation).encryptedKey };
+      return { ...created, keyVersion: 1, encryptedKey: requireValue(invitation).encryptedKey };
     }
     return {};
   });

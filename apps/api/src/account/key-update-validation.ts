@@ -61,12 +61,17 @@ async function verifyRotationGrants(
 }
 
 export function validKeyBundleTransition(userId: string, previous: KeyBundle, next: KeyBundle) {
+  const advancesAccessKey =
+    (next.passkeyAccess?.keyVersion ?? 1) > (previous.passkeyAccess?.keyVersion ?? 1);
+  const allowedVaultAdvance = !previous.passkeyAccess || advancesAccessKey ? 1 : 0;
   return (
     next.id === userId &&
     preservesPasskeyAccess(previous, next) &&
     preservesRecoveryKeys(previous, next) &&
     previous.vaults.every((vault) =>
-      next.vaults.some((n) => n.id === vault.id && n.keyVersion <= vault.keyVersion + 1),
+      next.vaults.some(
+        (n) => n.id === vault.id && n.keyVersion <= vault.keyVersion + allowedVaultAdvance,
+      ),
     )
   );
 }

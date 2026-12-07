@@ -67,6 +67,15 @@ export async function unlockWorkspaces(keys: Unlocked, bundle: KeyBundle, worksp
 export async function encryptWorkspaceName(key: CryptoKey, id: string, name: string) {
   return seal(key, encoder.encode(v.parse(workspaceNameSchema, name)), workspaceAAD(id, "name"));
 }
+export function previousWorkspaceNameKeys(keys: Unlocked, bundle: KeyBundle, workspace: Workspace) {
+  const generation = workspace.keyVersion ?? 1;
+  const versions = workspace.access
+    ? Array.from({ length: generation - 1 }, (_, index) => generation - 1 - index)
+    : requireValue(bundle.vaults.find(({ id }) => id === workspace.id)).previous.map(
+        ({ keyVersion }) => keyVersion,
+      );
+  return versions.map((keyVersion) => itemKey(keys, { vaultId: workspace.id, keyVersion }));
+}
 export async function decryptWorkspaceName(
   key: CryptoKey,
   workspace: Workspace,
@@ -123,7 +132,11 @@ export async function rotateWorkspace(bundle: KeyBundle, keys: Unlocked, workspa
   try {
     raw.set(previous);
     raw.set(next, previous.length);
-    const name = await decryptWorkspaceName(requireValue(keys.get(workspace.id)), workspace);
+    const name = await decryptWorkspaceName(
+      requireValue(keys.get(workspace.id)),
+      workspace,
+      previousWorkspaceNameKeys(keys, bundle, workspace),
+    );
     return {
       ...workspace,
       keyVersion: version + 1,

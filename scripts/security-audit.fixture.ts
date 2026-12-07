@@ -288,7 +288,7 @@ export async function workspaceChange(user: User, target: string) {
       workspace,
       path: "/workspaces/join",
       method: "POST",
-      body: { id, token, access: { ...access, vaultId: user.bundle.vaults[0].id } },
+      body: { id, token, access: { ...access, vaultId: user.bundle.vaults[0].id }, keyVersion: 1 },
     };
   if (target === "invite")
     return {
@@ -308,7 +308,7 @@ export async function workspaceChange(user: User, target: string) {
     workspace,
     path: `/workspaces/${workspace.id}`,
     method: "PUT",
-    body: { metadata: vault.recovery },
+    body: { metadata: vault.recovery, keyVersion: 1 },
   };
 }
 export function registerFixtureHooks() {

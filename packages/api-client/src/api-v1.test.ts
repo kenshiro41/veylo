@@ -203,7 +203,10 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`GET /api/workspaces/${f.workspaceId}/members`, [f.member]],
     [`PUT /api/workspaces/${f.workspaceId}/members/${f.memberId}`, { ok: true }],
     [`POST /api/workspaces/${f.workspaceId}/invitations`, { expiresAt: 1 }],
-    ["POST /api/workspaces/invitations/preview", { ...f.workspace, encryptedKey: legacy.manifest }],
+    [
+      "POST /api/workspaces/invitations/preview",
+      { ...f.workspace, keyVersion: 1, encryptedKey: legacy.manifest },
+    ],
   ]);
   vi.stubGlobal(
     "fetch",
@@ -335,7 +338,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   await api.v1.files.put(f.fileId, f.asset);
   expect(await api.v1.workspaces.list(signal)).toEqual([f.workspace]);
   await api.v1.workspaces.create(f.workspace);
-  await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest });
+  await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest, keyVersion: 1 });
   await api.v1.workspaces.stopSharing(f.workspaceId, {
     access: f.workspace.access,
     metadata: legacy.manifest,
@@ -345,6 +348,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
     id: f.invitationId,
     token: "t".repeat(43),
     access: f.workspace.access,
+    keyVersion: 1,
   });
   expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);
   await api.v1.workspaces.members.update(f.workspaceId, f.memberId, { role: "viewer" });
@@ -357,7 +361,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   });
   expect(
     await api.v1.workspaces.invitations.preview({ id: f.invitationId, token: "t".repeat(43) }),
-  ).toEqual({ ...f.workspace, encryptedKey: legacy.manifest });
+  ).toEqual({ ...f.workspace, keyVersion: 1, encryptedKey: legacy.manifest });
 
   const aborted = AbortSignal.abort();
   await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });

@@ -214,6 +214,7 @@ export const workspaceSchema = checkedObject({
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
 export const workspaceInvitationPreviewSchema = checkedObject({
   ...workspaceSchema.pipe[1].entries,
+  keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),
   encryptedKey: envelopeSchema,
 });
 export const syncStatusSchema = checkedObject({

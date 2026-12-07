@@ -86,8 +86,7 @@ it.each([false, true])(
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
-    if (lostResponse) await expect(stopSharing()).rejects.toThrow("response lost");
-    else await stopSharing();
+    await stopSharing();
     await syncNow();
     expect(passkey.authentication).toHaveBeenCalledTimes(1);
     const publication = fetch.mock.calls.map(([path]) => path);
