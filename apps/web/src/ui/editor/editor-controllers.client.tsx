@@ -165,6 +165,7 @@ export const linkToolbarFloatingOptions = {
 };
 
 export const filePanelFloatingOptions = {
+  focusManagerProps: { disabled: false, modal: false, returnFocus: false },
   elementProps: { style: { zIndex: "var(--layer-popover)" } },
 };
 
