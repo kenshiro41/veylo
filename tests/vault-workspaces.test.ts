@@ -45,7 +45,12 @@ import {
   unlock,
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
-import { backupSchema, mutationSchema, workspaceSchema, type SyncEvent } from "../packages/shared/src/index";
+import {
+  backupSchema,
+  mutationSchema,
+  workspaceSchema,
+  type SyncEvent,
+} from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
@@ -88,6 +93,7 @@ it.each(["rotation pending", "rejoined"] as const)(
     const fetch = vi.fn(async (path: string) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([current]);
+      if (path === `/api/files/${asset.id}`) return Response.json({}, { status: 404 });
       return syncPullResponse(path, path.includes(workspace.id) ? [syncEvent(incoming)] : []);
     });
     vi.stubGlobal("fetch", fetch);
@@ -103,7 +109,9 @@ it.each(["rotation pending", "rejoined"] as const)(
     expect((await currentDb().conflicts.get(page.id))?.remote.revisionId).toBe(incoming.revisionId);
     expect(await currentDb().attachments.get(asset.id)).toEqual(row);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/sync");
-    expect(fetch.mock.calls.map(([path]) => path)).not.toContain(`/api/files/${asset.id}`);
+    expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(
+      phase === "rejoined" ? 1 : 0,
+    );
   },
 );
 it("syncs unrelated current drafts while preserving a rejoined member's old drafts", async () => {
@@ -131,6 +139,9 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
       const event = syncEvent(item, baseVersion + 1, events.length + 1);
       events.push(event);
       return Response.json(event);
+    }
+    if (path === `/api/files/${oldAsset.id}` && init?.method !== "PUT") {
+      return Response.json({}, { status: 404 });
     }
     if (path.startsWith("/api/files/") && init?.method === "PUT") {
       return Response.json({ ok: true });
