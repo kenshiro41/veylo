@@ -1,6 +1,6 @@
 import { decryptItem, itemKey, type Unlocked } from "@veylo/crypto";
 import { type EncryptedItem, type Workspace } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 
 export function workspaceAllowsWrites(workspace: Workspace | undefined) {
   return !(
@@ -23,22 +23,7 @@ export async function canPublishWorkspaceItem(
   keys: Unlocked,
 ) {
   if (item.keyVersion !== version) return false;
-  // A later local edit must not make an unconfirmed draft from a previous membership publishable.
-  const revisions = await store.revisions.where("itemId").equals(item.id).toArray();
-  const confirmedOrder = revisions.reduce(
-    (order, row) => (row.version === undefined ? order : Math.max(order, row.localOrder ?? 0)),
-    0,
-  );
-  if (
-    revisions.some(
-      (row) =>
-        row.version === undefined &&
-        row.item.keyVersion < version &&
-        (row.localOrder ?? 0) >= confirmedOrder,
-    )
-  ) {
-    return false;
-  }
+  if ((await pendingDraftKeyVersion(store.revisions, item)) < version) return false;
   const oldAttachments = await store.attachments
     .where("[asset.vaultId+uploaded]")
     .equals([item.vaultId, 0])
