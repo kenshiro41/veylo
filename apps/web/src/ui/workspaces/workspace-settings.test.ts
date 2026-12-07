@@ -266,9 +266,7 @@ it.each(["forbidden", "network"] as const)(
     } else {
       first.reject(new TypeError("Network error"));
     }
-    await expect
-      .element(page.getByText("メンバー一覧を取得できませんでした。"))
-      .toBeVisible();
+    await expect.element(page.getByText("メンバー一覧を取得できませんでした。")).toBeVisible();
     await expect.element(owner).not.toBeInTheDocument();
     await page.getByRole("button", { name: "メンバー一覧を更新" }).click();
     await expect.element(owner).toBeVisible();
