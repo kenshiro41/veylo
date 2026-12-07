@@ -98,6 +98,7 @@ export async function pendingDraftKeyVersion(
   item: EncryptedItem,
 ): Promise<number> {
   const revision = await revisions.get(item.revisionId);
+  if (revision?.version !== undefined || item.keyVersion === 1) return item.keyVersion;
   if (revision?.draftKeyVersion !== undefined) return revision.draftKeyVersion;
   // Recover provenance from revisions written before the explicit marker was introduced.
   const history = await revisions.where("itemId").equals(item.id).toArray();
