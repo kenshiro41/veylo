@@ -17,6 +17,7 @@ import {
   assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
   nextAppliedLocalOrder,
+  pendingDraftKeyVersion,
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
@@ -30,6 +31,7 @@ export * from "./accounts";
 export { assertConflictVersion } from "./conflicts";
 export {
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
   withHistoryOrder,
   type HistoryCursor,
   type LocalRevision,
@@ -211,6 +213,9 @@ export class LocalStore extends Dexie {
       const pending = previous && (await this.queue.get(previous.item.revisionId));
       const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
       const localOrder = (previous?.localOrder ?? 0) + 1;
+      const draftKeyVersion = pending
+        ? await pendingDraftKeyVersion(this.revisions, pending.item)
+        : item.keyVersion;
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,
@@ -218,6 +223,7 @@ export class LocalStore extends Dexie {
           item,
           baseVersion,
           initialBaseVersion: baseVersion,
+          ...(draftKeyVersion < item.keyVersion ? { draftKeyVersion } : {}),
           localOrder,
         }),
       );
