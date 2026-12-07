@@ -11,6 +11,30 @@ const nodeTestPatterns = [
   "packages/{crypto,storage,sync}/src/**/*.node.test.ts",
   "tests/**/*.node.test.ts",
 ];
+const nodeIsolatedTestPatterns = [
+  "apps/api/src/devices/device-room.test.ts",
+  "apps/api/src/integration/**/*.test.ts",
+  "apps/api/src/sync/page-room.test.ts",
+  "apps/web/src/router.node.test.ts",
+  "apps/web/src/server.test.ts",
+];
+const browserPackageTestPatterns = ["packages/{crypto,storage,sync}/src/**/*.test.ts"];
+const createBrowserProjectConfig = () => ({
+  resolve: { alias: { "@": webAlias } },
+  plugins: [mutatorBrowserSetupPlugin()],
+  server: { preTransformRequests: false },
+  optimizeDeps: {
+    entries: ["apps/web/src/ui/**/*.tsx"],
+    exclude: ["@tanstack/react-start/server-entry"],
+    include: ["fast-check"],
+  },
+});
+const createBrowserRuntimeConfig = () => ({
+  enabled: true,
+  headless: true,
+  provider: playwright(),
+  instances: [{ browser: "chromium" as const, viewport: { width: 1280, height: 900 } }],
+});
 
 export default defineConfig({
   fmt: {
@@ -73,41 +97,49 @@ export default defineConfig({
           name: "node",
           environment: "node",
           pool: "threads",
+          isolate: false,
           testTimeout: 30000,
           include: [
             "apps/api/src/**/*.test.ts",
-            "apps/web/src/server.test.ts",
             ...nodeTestPatterns,
             "scripts/css-modules.test.ts",
             "scripts/css-modules-build.test.ts",
             "packages/{api-client,auth,core,db,shared}/src/**/*.test.ts",
           ],
+          exclude: nodeIsolatedTestPatterns,
         },
       },
       {
         resolve: { alias: { "@": webAlias } },
-        plugins: [mutatorBrowserSetupPlugin()],
-        server: { preTransformRequests: false },
-        optimizeDeps: {
-          entries: ["apps/web/src/ui/**/*.tsx"],
-          exclude: ["@tanstack/react-start/server-entry"],
-          include: ["fast-check"],
+        test: {
+          name: "node-isolated",
+          environment: "node",
+          pool: "threads",
+          isolate: true,
+          testTimeout: 30000,
+          include: nodeIsolatedTestPatterns,
         },
+      },
+      {
+        ...createBrowserProjectConfig(),
+        test: {
+          name: "browser-packages",
+          isolate: false,
+          testTimeout: 30000,
+          include: browserPackageTestPatterns,
+          exclude: nodeTestPatterns,
+          browser: createBrowserRuntimeConfig(),
+        },
+      },
+      {
+        ...createBrowserProjectConfig(),
         test: {
           name: "browser",
+          isolate: true,
           testTimeout: 30000,
-          include: [
-            "apps/web/src/{application,ui}/**/*.test.ts",
-            "packages/{crypto,storage,sync}/src/**/*.test.ts",
-            "tests/**/*.test.ts",
-          ],
+          include: ["apps/web/src/{application,ui}/**/*.test.ts", "tests/**/*.test.ts"],
           exclude: nodeTestPatterns,
-          browser: {
-            enabled: true,
-            headless: true,
-            provider: playwright(),
-            instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
-          },
+          browser: createBrowserRuntimeConfig(),
         },
       },
     ],

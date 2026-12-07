@@ -18,6 +18,7 @@
     "typecheck": "bun check",
     "test": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun vp test run --config vite.config.ts",
     "test:coverage": "bun run test --coverage",
+    "test:doctor": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun vp test doctor --config vite.config.ts",
     "perf": "VEYLO_PERFORMANCE=1 bun run build >&2 && bun --preload ./scripts/bun-compat.ts scripts/performance/run.ts",
     "test:mutation": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun --bun scripts/mutator/cli.ts",
     "test:mutation:targets": "bun scripts/mutator/gate.ts --run",
