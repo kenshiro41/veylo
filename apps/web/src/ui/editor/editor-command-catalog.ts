@@ -8,7 +8,7 @@ export type CommandFilterEntry = {
   aliases: readonly string[];
 };
 
-export type CommandBlockSpec =
+type CommandBlockSpec =
   | { type: "paragraph" }
   | { type: "heading"; props: { level: 1 | 2 | 3 | 4 | 5 | 6; isToggleable?: boolean } }
   | { type: "bulletListItem" }
@@ -344,7 +344,31 @@ function rankCommand(item: CommandFilterEntry, query: string, compactQuery: stri
   return scoreField(item.group, query, compactQuery) < 4 ? 3 : 4;
 }
 
-/** Filter and rank block commands across Japanese, English, kana, and Markdown aliases. */
+const EDITOR_COMMAND_GROUPS: readonly EditorCommandGroup[] = ["基本", "メディア", "高度なブロック"];
+
+function collectGroupBuckets<T extends CommandFilterEntry>(
+  items: readonly T[],
+  query: string,
+  compactQuery: string,
+) {
+  const byGroup = new Map<
+    EditorCommandGroup,
+    { bestRank: number; buckets: [T[], T[], T[], T[]] }
+  >();
+  for (const group of EDITOR_COMMAND_GROUPS) {
+    byGroup.set(group, { bestRank: 4, buckets: [[], [], [], []] });
+  }
+  for (const item of items) {
+    const rank = rankCommand(item, query, compactQuery);
+    const entry = byGroup.get(item.group);
+    if (rank >= 4 || !entry) continue;
+    entry.buckets[rank].push(item);
+    if (rank < entry.bestRank) entry.bestRank = rank;
+  }
+  return byGroup;
+}
+
+/** Filter and rank block commands within each group so groups stay contiguous and unique. */
 export function filterEditorBlockCommands<T extends CommandFilterEntry>(
   items: readonly T[],
   query: string,
@@ -352,10 +376,18 @@ export function filterEditorBlockCommands<T extends CommandFilterEntry>(
   const normalized = normalizeCommandQuery(query);
   if (!normalized) return [...items];
   const compactQuery = normalized.replaceAll(" ", "");
-  const buckets: [T[], T[], T[], T[]] = [[], [], [], []];
-  for (const item of items) {
-    const rank = rankCommand(item, normalized, compactQuery);
-    if (rank < 4) buckets[rank].push(item);
+  const byGroup = collectGroupBuckets(items, normalized, compactQuery);
+  const matchingGroups = EDITOR_COMMAND_GROUPS.map((group) => ({
+    entry: byGroup.get(group),
+  }))
+    .filter((item): item is { entry: { bestRank: number; buckets: [T[], T[], T[], T[]] } } =>
+      Boolean(item.entry && item.entry.bestRank < 4),
+    )
+    .toSorted((a, b) => a.entry.bestRank - b.entry.bestRank);
+
+  const result: T[] = [];
+  for (const { entry } of matchingGroups) {
+    result.push(...entry.buckets[0], ...entry.buckets[1], ...entry.buckets[2], ...entry.buckets[3]);
   }
-  return [...buckets[0], ...buckets[1], ...buckets[2], ...buckets[3]];
+  return result;
 }

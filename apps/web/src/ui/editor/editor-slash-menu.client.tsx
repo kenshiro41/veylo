@@ -189,7 +189,7 @@ function useSlashSelectHandler(onItemClick?: (item: SlashMenuItemView) => void) 
 }
 
 /** BlockNote Slash Menu adapter that protects IME composition keys. */
-export function EditorSlashMenu({
+function EditorSlashMenu({
   items,
   loadingState,
   selectedIndex,

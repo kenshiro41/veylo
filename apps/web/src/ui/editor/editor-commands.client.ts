@@ -11,17 +11,22 @@ import {
 } from "@blocknote/core/extensions";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { createElement } from "react";
+import {
+  absolutePositionToRelativePosition,
+  ProsemirrorBinding,
+  relativePositionToAbsolutePosition,
+  ySyncPluginKey,
+} from "y-prosemirror";
 import type { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import {
   BLOCK_TYPE_DEFINITIONS,
   type CommandDefinition,
   type EditorCommandGroup,
   filterEditorBlockCommands,
-  normalizeCommandQuery,
 } from "@/ui/editor/editor-command-catalog";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 
-export { filterEditorBlockCommands, normalizeCommandQuery, type EditorCommandGroup };
+export { filterEditorBlockCommands, type EditorCommandGroup };
 
 export type VeyloEditor = typeof editorSchema.BlockNoteEditor;
 
@@ -38,10 +43,20 @@ export type EditorBlockCommand = {
   execute: (editor: VeyloEditor, targetBlockId?: string) => void;
 };
 
+type SelectionBookmark = ReturnType<VeyloEditor["prosemirrorState"]["selection"]["getBookmark"]>;
+
+type SavedSelection = {
+  bookmark: SelectionBookmark;
+  anchor: number;
+  head: number;
+  blockId: string;
+  relativeAnchor: unknown;
+  relativeHead: unknown;
+};
+
 type PendingInsertState = {
   targetBlockId: string;
-  restoreBlockId?: string;
-  restoreOffset?: number;
+  savedSelection: SavedSelection;
 };
 
 const pendingInsertTargets = new WeakMap<object, PendingInsertState>();
@@ -63,13 +78,7 @@ function toBlockSpec(def: CommandDefinition): EditorBlockSpec | undefined {
 function isEmptyInlineBlock(
   block: ReturnType<VeyloEditor["getTextCursorPosition"]>["block"],
 ): boolean {
-  if (!Array.isArray(block.content)) return false;
-  if (block.content.length === 0) return true;
-  if (block.content.length !== 1) return false;
-  const first = block.content[0];
-  return (
-    typeof first === "object" && "type" in first && first.type === "text" && first.text === "/"
-  );
+  return Array.isArray(block.content) && block.content.length === 0;
 }
 
 function focusNextEditableBlock(editor: VeyloEditor): void {
@@ -141,33 +150,150 @@ function selectTargetBlockForMenu(editor: VeyloEditor, targetBlockId: string): b
   return true;
 }
 
+function getYSyncBinding(state: VeyloEditor["prosemirrorState"]): ProsemirrorBinding | undefined {
+  const syncState: unknown = ySyncPluginKey.getState(state);
+  if (typeof syncState === "object" && syncState !== null && "binding" in syncState) {
+    if (syncState.binding instanceof ProsemirrorBinding) return syncState.binding;
+  }
+  return undefined;
+}
+
+function captureRelativePos(binding: ProsemirrorBinding | undefined, pos: number): unknown {
+  if (!binding) return undefined;
+  try {
+    return absolutePositionToRelativePosition(pos, binding.type, binding.mapping);
+  } catch {
+    return undefined;
+  }
+}
+
+function captureSelectionSnapshot(editor: VeyloEditor): SavedSelection {
+  const { prosemirrorState } = editor;
+  const { selection } = prosemirrorState;
+  const binding = getYSyncBinding(prosemirrorState);
+  return {
+    bookmark: selection.getBookmark(),
+    anchor: selection.anchor,
+    head: selection.head,
+    blockId: editor.getTextCursorPosition().block.id,
+    relativeAnchor: captureRelativePos(binding, selection.anchor),
+    relativeHead: captureRelativePos(binding, selection.head),
+  };
+}
+
+function resolveRelativePos(
+  binding: ProsemirrorBinding,
+  relPos: unknown,
+  docSize: number,
+): number | undefined {
+  if (relPos === undefined || relPos === null) return undefined;
+  try {
+    const pos = relativePositionToAbsolutePosition(
+      binding.doc,
+      binding.type,
+      relPos,
+      binding.mapping,
+    );
+    if (pos === null || pos < 0 || pos > docSize) return undefined;
+    return pos;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveRestoredPositions(
+  editor: VeyloEditor,
+  saved: SavedSelection,
+): { anchor: number; head: number } | undefined {
+  if (!editor.getBlock(saved.blockId)) return undefined;
+  const state = editor.prosemirrorState;
+  const docSize = state.doc.content.size;
+  const binding = getYSyncBinding(state);
+  if (binding && saved.relativeAnchor !== undefined && saved.relativeHead !== undefined) {
+    const anchor = resolveRelativePos(binding, saved.relativeAnchor, docSize);
+    const head = resolveRelativePos(binding, saved.relativeHead, docSize);
+    if (anchor === undefined || head === undefined) return undefined;
+    return { anchor, head };
+  }
+  return {
+    anchor: Math.max(0, Math.min(docSize, saved.anchor)),
+    head: Math.max(0, Math.min(docSize, saved.head)),
+  };
+}
+
+function createSavedSelectionMappable(
+  saved: SavedSelection,
+  nextAnchor: number,
+  nextHead: number,
+  docSize: number,
+): Parameters<SelectionBookmark["map"]>[0] {
+  const map = (pos: number) => {
+    if (pos === saved.anchor) return nextAnchor;
+    if (pos === saved.head) return nextHead;
+    return Math.max(0, Math.min(docSize, pos));
+  };
+  return {
+    map,
+    mapResult: (pos: number) => ({
+      pos: map(pos),
+      deleted: false,
+      deletedBefore: false,
+      deletedAfter: false,
+      deletedAcross: false,
+    }),
+  };
+}
+
+function fallbackSelectionRestore(editor: VeyloEditor, blockId: string): void {
+  const block = editor.getBlock(blockId);
+  if (block) {
+    editor.setTextCursorPosition(block, "end");
+  }
+}
+
+function restoreSelectionSnapshot(editor: VeyloEditor, saved: SavedSelection): void {
+  const resolved = resolveRestoredPositions(editor, saved);
+  if (!resolved) {
+    fallbackSelectionRestore(editor, saved.blockId);
+    return;
+  }
+  try {
+    editor.transact((tr) => {
+      const docSize = tr.doc.content.size;
+      const nextAnchor = Math.max(0, Math.min(docSize, resolved.anchor));
+      const nextHead = Math.max(0, Math.min(docSize, resolved.head));
+      const mappable = createSavedSelectionMappable(saved, nextAnchor, nextHead, docSize);
+      tr.setSelection(saved.bookmark.map(mappable).resolve(tr.doc));
+    });
+  } catch {
+    fallbackSelectionRestore(editor, saved.blockId);
+  }
+}
+
 /** Open the block insert menu without mutating document content or Yjs history. */
 export function openEditorInsertMenu(editor: VeyloEditor, targetBlockId?: string): void {
   const currentBlock = editor.getTextCursorPosition().block;
   const target = (targetBlockId ? editor.getBlock(targetBlockId) : undefined) ?? currentBlock;
   const { selection } = editor.prosemirrorState;
   const inCodeBlock = selection.$from.parent.type.spec.code === true;
-  const restoreBlockId = inCodeBlock ? currentBlock.id : undefined;
-  const restoreOffset = inCodeBlock ? selection.$from.parentOffset : undefined;
-  if (target.id !== currentBlock.id || inCodeBlock || !Array.isArray(target.content)) {
-    if (!selectTargetBlockForMenu(editor, target.id)) return;
+  const savedSelection = captureSelectionSnapshot(editor);
+  const needsSelectionMove =
+    target.id !== currentBlock.id ||
+    inCodeBlock ||
+    !Array.isArray(target.content) ||
+    !selection.empty;
+  if (needsSelectionMove && !selectTargetBlockForMenu(editor, target.id)) {
+    return;
   }
-  pendingInsertTargets.set(editor, {
-    targetBlockId: target.id,
-    restoreBlockId,
-    restoreOffset,
-  });
+  pendingInsertTargets.set(editor, { targetBlockId: target.id, savedSelection });
   editor.getExtension(SuggestionMenu)?.openSuggestionMenu("/");
 }
 
-/** Clear pending insert metadata on dismiss/cancel without modifying document text. */
+/** Restore pre-open selection on dismiss/cancel without modifying document text. */
 export function cancelEditorInsertMenu(editor: VeyloEditor): void {
   const pending = pendingInsertTargets.get(editor);
   pendingInsertTargets.delete(editor);
-  if (!pending?.restoreBlockId) return;
-  const block = editor.getBlock(pending.restoreBlockId);
-  if (!block) return;
-  editor.setTextCursorPosition(block, "end");
+  if (pending) restoreSelectionSnapshot(editor, pending.savedSelection);
 }
 
 /** Consume the target block ID stored when opening the insert menu via `+` button. */

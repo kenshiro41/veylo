@@ -431,6 +431,26 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await expect(menu.getByRole("option", { name: /^表/ })).toBeVisible();
   for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
 
+  const headingsBefore = await page.locator('.bn-editor [data-content-type="heading"]').count();
+  await page.keyboard.type("a");
+  await expect(menu.getByText("基本", { exact: true })).toHaveCount(1);
+  await expect(menu.getByText("メディア", { exact: true })).toHaveCount(1);
+  await expect(menu.getByText("高度なブロック", { exact: true })).toHaveCount(1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  const highlighted = menu.locator('[role="option"][aria-selected="true"]');
+  await expect(highlighted).toHaveCount(1);
+  await expect(highlighted).toContainText("見出し 1");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(page.locator('.bn-editor [data-content-type="heading"]')).toHaveCount(
+    headingsBefore + 1,
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".bn-trailing-block")).toBeVisible();
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.type("/");
+
   await page.keyboard.type("zzz");
   await expect(page.getByRole("status", { name: "検索結果", exact: true })).toHaveText(
     "一致するブロックがありません",
@@ -438,6 +458,23 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await expect(editor).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
+
+  // Literal "/" text must be preserved when opening SideMenu "+" and inserting divider after it.
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.insertText("/");
+  const literalSlash = editor.locator("p", { hasText: /^\/$/ }).last();
+  await expect(literalSlash).toBeVisible();
+  const dividersBefore = await page.locator('.bn-editor [data-content-type="divider"]').count();
+  await literalSlash.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("option", { name: /^区切り線/ }).click();
+  await expect(literalSlash).toHaveText("/");
+  await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
+    dividersBefore + 1,
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("Backspace");
 
   await page.keyboard.press("Enter");
   await page.keyboard.type("/");

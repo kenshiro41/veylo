@@ -37,10 +37,22 @@ describe("filterEditorBlockCommands", () => {
     expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "```")[0]?.key).toBe("code_block");
   });
 
-  it("ranks exact alias matches before prefix and substring matches", () => {
+  it("ranks exact alias matches before prefix and substring matches within each group", () => {
     const h2 = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "h2");
     expect(h2[0]?.key).toBe("heading_2");
     expect(h2.map((item) => item.key)).toContain("toggle_heading_2");
+  });
+
+  it("keeps each group contiguous without duplicates on partial queries", () => {
+    for (const query of ["a", "h", "list", "見出し"]) {
+      const matches = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, query);
+      const seenGroups: string[] = [];
+      for (const item of matches) {
+        if (seenGroups.at(-1) !== item.group) seenGroups.push(item.group);
+      }
+      expect(seenGroups.length).toBeGreaterThan(0);
+      expect(new Set(seenGroups).size).toBe(seenGroups.length);
+    }
   });
 
   it("returns an empty array when nothing matches", () => {
