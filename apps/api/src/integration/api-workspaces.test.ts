@@ -33,6 +33,19 @@ import {
   result,
 } from "./api.fixture";
 registerFixtureHooks();
+it("restricts listing and cancelling pending invitations to the workspace owner", async () => {
+  const workspaceId = crypto.randomUUID();
+  const invite = { id: crypto.randomUUID(), role: "viewer", expiresAt: Date.now() + 60000 };
+  const path = `/workspaces/${workspaceId}/invitations`;
+  accounts.vault.mockResolvedValue({ userId: crypto.randomUUID(), kind: "workspace" });
+  expect((await call(path)).status).toBe(403);
+  expect((await call(`${path}/${invite.id}`, {}, "DELETE")).status).toBe(403);
+  accounts.vault.mockResolvedValue({ userId, kind: "workspace" });
+  accounts.listWorkspaceInvitations.mockResolvedValue([invite]);
+  expect(await result(await call(path))).toEqual({ status: 200, body: [invite] });
+  expect((await call(`${path}/${invite.id}`, {}, "DELETE")).status).toBe(200);
+  expect(accounts.cancelWorkspaceInvitation).toHaveBeenCalledWith(userId, workspaceId, invite.id);
+});
 it("fences segmented stop-sharing, invitation publication, join and paged reads", async () => {
   const id = crypto.randomUUID();
   const invitationId = crypto.randomUUID();

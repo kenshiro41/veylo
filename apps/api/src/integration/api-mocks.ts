@@ -65,6 +65,8 @@ export const { accounts, items, webauthn } = {
     createWorkspace: vi.fn(),
     renameWorkspace: vi.fn(),
     addInvitation: vi.fn(),
+    listWorkspaceInvitations: vi.fn(),
+    cancelWorkspaceInvitation: vi.fn(),
     invitation: vi.fn(),
     invitationKeyHistory: vi.fn(),
     joinWorkspace: vi.fn(),

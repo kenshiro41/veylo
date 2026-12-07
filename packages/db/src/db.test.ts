@@ -34,6 +34,32 @@ it("indexes body versions separately from workspace navigation and preserves leg
   );
   await expect(items.pullStream(bundle.id, list.cursor - 1)).rejects.toThrow("SYNC_ROLLBACK");
 });
+it("lists and idempotently cancels pending invitations in an owned workspace", async () => {
+  const { bundle: owner } = await register();
+  const { bundle: outsider } = await register();
+  const id = crypto.randomUUID();
+  const metadata = owner.vaults[0].master;
+  const access = { vaultId: owner.vaults[0].id, keyVersion: 1, wrappedKey: metadata };
+  await accounts.createWorkspace(owner.id, { id, ownerId: owner.id, metadata, access });
+  const inviteId = crypto.randomUUID();
+  const expiresAt = Date.now() + 60000;
+  await accounts.addInvitation({
+    id: inviteId,
+    workspaceId: id,
+    tokenHash: "invite",
+    encryptedKey: metadata,
+    expiresAt,
+    role: "editor",
+  });
+  expect(await accounts.listWorkspaceInvitations(outsider.id, id)).toEqual([]);
+  await accounts.cancelWorkspaceInvitation(outsider.id, id, inviteId);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([
+    { id: inviteId, role: "editor", expiresAt },
+  ]);
+  await accounts.cancelWorkspaceInvitation(owner.id, id, inviteId);
+  await accounts.cancelWorkspaceInvitation(owner.id, id, inviteId);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([]);
+});
 it("assigns the invitation role at join and gates storage writes on the current role", async () => {
   const owner = (await register()).bundle;
   const member = (await register()).bundle;
