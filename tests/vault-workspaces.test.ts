@@ -144,13 +144,15 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   const newAsset = await encryptAttachment(
     requireValue(currentKeys.get(workspace.id)),
     workspace.id,
-    current.keyVersion ?? 1,
+    current.keyVersion,
     new Uint8Array([2]),
   );
   await currentDb().attachments.put({ id: newAsset.id, asset: newAsset, uploaded: 0 });
   await syncNow();
   expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
-  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([old.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+    old.id,
+  ]);
   expect((await currentDb().attachments.get(oldAsset.id))?.uploaded).toBe(0);
   expect((await currentDb().attachments.get(newAsset.id))?.uploaded).toBe(1);
 });
