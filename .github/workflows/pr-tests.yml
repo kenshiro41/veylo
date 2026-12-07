@@ -201,7 +201,7 @@ jobs:
           RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
           SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '4' }}
           WORKERS: ${{ vars.NATIVE_CI_E2E_WORKERS || '2' }}
-          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '2' }}
+          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '4' }}
         run: |
           set -euo pipefail
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
@@ -473,6 +473,11 @@ jobs:
   performance:
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.perf == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release candidates retain the original three consecutive samples on one VM.
+        sample: ${{ fromJSON(needs.prepare.outputs.release == 'true' && '[0]' || '[1,2,3]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -481,7 +486,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run perf
+        env:
+          PERF_SAMPLES: ${{ matrix.sample == 0 && '3' || '1' }}
 
   native-required:
     name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}
