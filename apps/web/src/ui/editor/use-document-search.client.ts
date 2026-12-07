@@ -1,14 +1,15 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   clampMatchIndex,
-  findPageMatches,
+  clearPageMatchCache,
+  findCachedPageMatches,
   type PageSearchMatch,
   stepMatchIndex,
   type TitleSearchMatch,
 } from "@/ui/editor/page-find";
 import {
-  applyBodyHighlights,
-  clearBodyHighlights,
+  type BodyHighlightController,
+  createBodyHighlightController,
   type EditorSearchTarget,
   hasOpenModalDialog,
   isPageFindShortcut,
@@ -37,6 +38,8 @@ const initialState: SearchState = {
   scrollTick: 0,
   focusTick: 0,
 };
+
+const emptyMatches: readonly PageSearchMatch[] = [];
 
 function usePageFindShortcut({
   open,
@@ -70,35 +73,47 @@ function usePageFindShortcut({
 
 function useSearchEffects({
   state,
-  title,
-  docVersion,
+  matches,
   activeIndex,
   activeMatch,
   searchTarget,
+  highlightController,
   titleInputRef,
   inputRef,
 }: {
   state: SearchState;
-  title: string;
-  docVersion: number;
+  matches: readonly PageSearchMatch[];
   activeIndex: number;
   activeMatch: PageSearchMatch | undefined;
   searchTarget: EditorSearchTarget | null;
+  highlightController: BodyHighlightController;
   titleInputRef: RefObject<HTMLInputElement | null>;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
-  useEffect(() => {
-    if (!state.open || state.query.length === 0 || docVersion < 0) {
-      clearBodyHighlights();
-      return clearBodyHighlights;
-    }
-    const matches = findPageMatches(title, searchTarget?.getDoc() ?? null, state.query);
-    applyBodyHighlights(searchTarget, matches, activeIndex);
-    return clearBodyHighlights;
-  }, [state.open, state.query, title, docVersion, activeIndex, searchTarget]);
+  const lastScrolledTickRef = useRef(0);
 
   useEffect(() => {
-    if (!state.open || state.scrollTick === 0 || !activeMatch) return;
+    if (!state.open || matches.length === 0) {
+      highlightController.clear();
+      return;
+    }
+    highlightController.sync(searchTarget, matches, activeIndex);
+  }, [state.open, searchTarget, matches, activeIndex, highlightController]);
+
+  useEffect(() => {
+    return () => {
+      highlightController.clear();
+      clearPageMatchCache();
+    };
+  }, [highlightController]);
+
+  useEffect(() => {
+    if (!state.open || state.scrollTick === 0) {
+      lastScrolledTickRef.current = 0;
+      return;
+    }
+    if (state.scrollTick === lastScrolledTickRef.current || !activeMatch) return;
+    lastScrolledTickRef.current = state.scrollTick;
     scrollToActiveMatch({
       match: activeMatch,
       target: searchTarget,
@@ -127,25 +142,26 @@ function useSearchDocumentVersion(open: boolean, searchTarget: EditorSearchTarge
 export function useDocumentSearch({ title, titleInputRef, triggerRef }: DocumentSearchOptions) {
   const [state, setState] = useState<SearchState>(initialState);
   const [searchTarget, setSearchTarget] = useState<EditorSearchTarget | null>(null);
+  const [highlightController] = useState(createBodyHighlightController);
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const docVersion = useSearchDocumentVersion(state.open, searchTarget);
 
   const matches =
     state.open && state.query.length > 0 && docVersion >= 0
-      ? findPageMatches(title, searchTarget?.getDoc() ?? null, state.query)
-      : [];
+      ? findCachedPageMatches(title, searchTarget?.getDoc() ?? null, state.query)
+      : emptyMatches;
   const activeIndex = clampMatchIndex(state.rawIndex, matches.length);
   const activeMatch: PageSearchMatch | undefined = matches.at(activeIndex);
   const titleMatches = matches.filter((match): match is TitleSearchMatch => match.kind === "title");
 
   useSearchEffects({
     state,
-    title,
-    docVersion,
+    matches,
     activeIndex,
     activeMatch,
     searchTarget,
+    highlightController,
     titleInputRef,
     inputRef,
   });
@@ -156,7 +172,8 @@ export function useDocumentSearch({ title, titleInputRef, triggerRef }: Document
 
   const closeSearch = () => {
     setState(initialState);
-    clearBodyHighlights();
+    highlightController.clear();
+    clearPageMatchCache();
     const target = returnFocusRef.current;
     returnFocusRef.current = null;
     restoreSearchFocus(target, triggerRef.current);

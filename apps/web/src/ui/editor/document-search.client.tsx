@@ -203,7 +203,12 @@ export function PageTitleInput({
   return (
     <div className={documentStyles.titleWrap}>
       {segments.length > 0 && (
-        <div ref={backdropRef} className={documentStyles.titleBackdrop} aria-hidden="true">
+        <div
+          ref={backdropRef}
+          data-search-title-backdrop=""
+          className={documentStyles.titleBackdrop}
+          aria-hidden="true"
+        >
           {segments.map((segment) =>
             segment.state === "plain" ? (
               segment.text

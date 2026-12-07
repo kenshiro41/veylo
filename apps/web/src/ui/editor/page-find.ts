@@ -29,11 +29,26 @@ export type TitleSegment = {
   readonly state: "plain" | "match" | "active";
 };
 
+export type HighlightWindow = {
+  readonly start: number;
+  readonly end: number;
+};
+
 type TextRun = {
   readonly start: number;
   readonly end: number;
   readonly docStart: number;
 };
+
+type PageMatchCache = {
+  title: string;
+  doc: ProseMirrorDocLike | null;
+  query: string;
+  matches: readonly PageSearchMatch[];
+};
+
+const EMPTY_MATCHES: readonly PageSearchMatch[] = [];
+let lastMatchCache: PageMatchCache | null = null;
 
 function buildLowerCaseMap(text: string): { lower: string; starts: number[]; ends: number[] } {
   let lower = "";
@@ -50,6 +65,19 @@ function buildLowerCaseMap(text: string): { lower: string; starts: number[]; end
   return { lower, starts, ends };
 }
 
+function scanLowerMatches(lowerText: string, lowerQuery: string): { start: number; end: number }[] {
+  const matches: { start: number; end: number }[] = [];
+  let cursor = 0;
+  while (cursor <= lowerText.length - lowerQuery.length) {
+    const index = lowerText.indexOf(lowerQuery, cursor);
+    if (index === -1) break;
+    const end = index + lowerQuery.length;
+    matches.push({ start: index, end });
+    cursor = end;
+  }
+  return matches;
+}
+
 export function findTextMatches(text: string, query: string): { start: number; end: number }[] {
   if (query.length === 0 || text.length === 0) return [];
   const lowerQuery = query.toLowerCase();
@@ -64,19 +92,6 @@ export function findTextMatches(text: string, query: string): { start: number; e
     start: mapped.starts[start] ?? 0,
     end: mapped.ends[end - 1] ?? text.length,
   }));
-}
-
-function scanLowerMatches(lowerText: string, lowerQuery: string): { start: number; end: number }[] {
-  const matches: { start: number; end: number }[] = [];
-  let cursor = 0;
-  while (cursor <= lowerText.length - lowerQuery.length) {
-    const index = lowerText.indexOf(lowerQuery, cursor);
-    if (index === -1) break;
-    const end = index + lowerQuery.length;
-    matches.push({ start: index, end });
-    cursor = end;
-  }
-  return matches;
 }
 
 export function findTitleMatches(title: string, query: string): TitleSearchMatch[] {
@@ -143,6 +158,42 @@ export function findPageMatches(
   const titleMatches = findTitleMatches(title, query);
   const bodyMatches = doc ? findBodyMatches(doc, query) : [];
   return [...titleMatches, ...bodyMatches];
+}
+
+export function findCachedPageMatches(
+  title: string,
+  doc: ProseMirrorDocLike | null,
+  query: string,
+): readonly PageSearchMatch[] {
+  if (query.length === 0) return EMPTY_MATCHES;
+  if (
+    lastMatchCache &&
+    lastMatchCache.title === title &&
+    lastMatchCache.doc === doc &&
+    lastMatchCache.query === query
+  ) {
+    return lastMatchCache.matches;
+  }
+  const matches = findPageMatches(title, doc, query);
+  lastMatchCache = { title, doc, query, matches };
+  return matches;
+}
+
+export function clearPageMatchCache() {
+  lastMatchCache = null;
+}
+
+export function computeHighlightWindow(
+  total: number,
+  activeIndex: number,
+  limit: number,
+): HighlightWindow {
+  if (total <= 0 || limit <= 0) return { start: 0, end: 0 };
+  if (total <= limit) return { start: 0, end: total };
+  const clamped = clampMatchIndex(activeIndex, total);
+  const half = Math.floor(limit / 2);
+  const start = Math.max(0, Math.min(clamped - half, total - limit));
+  return { start, end: start + limit };
 }
 
 export function clampMatchIndex(current: number, total: number): number {

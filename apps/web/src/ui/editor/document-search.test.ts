@@ -10,6 +10,7 @@ import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
 import {
   type EditorSearchTarget,
+  MAX_HIGHLIGHT_RANGES,
   SEARCH_ACTIVE_HIGHLIGHT,
   SEARCH_MATCH_HIGHLIGHT,
 } from "@/ui/editor/page-find-dom.client";
@@ -65,15 +66,17 @@ function SearchHarness({
   initialTitle,
   target,
   readOnly = false,
+  tick = 0,
 }: {
   initialTitle: string;
   target: EditorSearchTarget | null;
   readOnly?: boolean;
+  tick?: number;
 }) {
   const { title, onTitleChange, search } = useHarnessModel(initialTitle, target);
   return createElement(
     "div",
-    null,
+    { "data-render-tick": tick },
     createElement(
       "button",
       {
@@ -145,6 +148,7 @@ describe("in-page search browser integration", () => {
     doc.destroy();
     titleInputRef.current = null;
     triggerRef.current = null;
+    window.scrollTo(0, 0);
   });
 
   it("opens via Ctrl+F, highlights title & body without CRDT mutations, navigates, and restores focus on Escape", async () => {
@@ -208,6 +212,179 @@ describe("in-page search browser integration", () => {
     expect(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT)).toBeUndefined();
     expect(document.activeElement).toBe(titleInput);
     expect(yUpdates).not.toHaveBeenCalled();
+  });
+
+  it("scrolls off-screen matches in a long title horizontally and keeps backdrop synced while retaining search focus", async () => {
+    uiHost.style.width = "220px";
+    const longTitle = `${"あ".repeat(12)}目標${"い".repeat(35)}目標${"う".repeat(35)}目標`;
+    const target = createTarget(editor, doc);
+    flushSync(() => root.render(createElement(SearchHarness, { initialTitle: longTitle, target })));
+    await waitTick();
+
+    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    await waitTick();
+    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
+    const titleInput = uiHost.querySelector<HTMLInputElement>("[data-editor-title]");
+    if (!searchInput || !titleInput) return;
+    expect(titleInput.scrollWidth).toBeGreaterThan(titleInput.clientWidth);
+
+    await userEvent.fill(searchInput, "目標");
+    await waitTick();
+    expect(document.activeElement).toBe(searchInput);
+
+    // Step to 2nd and 3rd off-screen title matches
+    await userEvent.keyboard("{Enter}");
+    await waitTick();
+    const midScroll = titleInput.scrollLeft;
+    const backdrop = uiHost.querySelector<HTMLElement>("[data-search-title-backdrop]");
+    expect(midScroll).toBeGreaterThan(0);
+    expect(backdrop?.scrollLeft).toBe(midScroll);
+
+    await userEvent.keyboard("{Enter}");
+    await waitTick();
+    const endScroll = titleInput.scrollLeft;
+    expect(endScroll).toBeGreaterThan(midScroll);
+    expect(backdrop?.scrollLeft).toBe(endScroll);
+    expect(document.activeElement).toBe(searchInput);
+
+    const activeMark = backdrop?.querySelector<HTMLElement>('[data-search-title-match="active"]');
+    const inputRect = titleInput.getBoundingClientRect();
+    const markRect = activeMark?.getBoundingClientRect();
+    expect(markRect).toBeDefined();
+    if (markRect) {
+      expect(markRect.left).toBeGreaterThanOrEqual(inputRect.left - 2);
+      expect(markRect.right).toBeLessThanOrEqual(inputRect.right + 2);
+    }
+  });
+
+  it("slides highlight window around active match when body matches exceed MAX_HIGHLIGHT_RANGES", async () => {
+    const blocks = Array.from({ length: 105 }, (_, blockIndex) => ({
+      type: "paragraph" as const,
+      content: Array.from(
+        { length: 10 },
+        (_token, tokenIndex) => `hit-${blockIndex}-${tokenIndex}`,
+      ).join(" "),
+    }));
+    editor.replaceBlocks(editor.document, blocks);
+    const target = createTarget(editor, doc);
+    flushSync(() =>
+      root.render(createElement(SearchHarness, { initialTitle: "大量一致ページ", target })),
+    );
+    await waitTick();
+
+    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    await waitTick();
+    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!searchInput) return;
+
+    await userEvent.fill(searchInput, "hit-");
+    await waitTick();
+    const searchBar = uiHost.querySelector('[data-testid="document-search"]');
+    expect(searchBar?.getAttribute("data-search-total")).toBe("1050");
+    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(MAX_HIGHLIGHT_RANGES);
+
+    // Wrap to match #1050 via Shift+Enter -> window must shift to include #1050 and its neighbors
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await waitTick();
+    expect(searchBar?.getAttribute("data-search-index")).toBe("1050");
+    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(MAX_HIGHLIGHT_RANGES);
+    const activeRange = Array.from(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT) ?? []).at(0);
+    const matchRanges = Array.from(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT) ?? []);
+    expect(activeRange instanceof Range).toBe(true);
+    if (activeRange instanceof Range) {
+      const hasSameRange = matchRanges.some(
+        (candidate) =>
+          candidate instanceof Range &&
+          candidate.startContainer === activeRange.startContainer &&
+          candidate.startOffset === activeRange.startOffset,
+      );
+      expect(hasSameRange).toBe(true);
+    }
+  });
+
+  it("does not pull manual scroll back on unrelated parent re-renders or body updates", async () => {
+    const blocks = Array.from({ length: 80 }, (_, index) => ({
+      type: "paragraph" as const,
+      content: index === 0 ? "先頭の一致ターゲット" : `ダミー行 ${index}`,
+    }));
+    editor.replaceBlocks(editor.document, blocks);
+    const target = createTarget(editor, doc);
+    flushSync(() =>
+      root.render(
+        createElement(SearchHarness, { initialTitle: "スクロール保持", target, tick: 0 }),
+      ),
+    );
+    await waitTick();
+
+    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    await waitTick();
+    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!searchInput) return;
+
+    await userEvent.fill(searchInput, "一致ターゲット");
+    await waitTick();
+
+    window.scrollTo(0, 600);
+    const scrolledY = window.scrollY;
+    expect(scrolledY).toBeGreaterThan(200);
+
+    // Unrelated parent re-render must not scroll back
+    flushSync(() =>
+      root.render(
+        createElement(SearchHarness, { initialTitle: "スクロール保持", target, tick: 1 }),
+      ),
+    );
+    await waitTick();
+    expect(window.scrollY).toBe(scrolledY);
+
+    // Unrelated body edit must not scroll back
+    const lastBlock = editor.document.at(-1);
+    if (lastBlock) {
+      editor.updateBlock(lastBlock, { content: "末尾の無関係な編集" });
+    }
+    await waitTick();
+    expect(window.scrollY).toBe(scrolledY);
+  });
+
+  it("reuses match highlight set and navigates quickly across a long BlockNote document", async () => {
+    const blocks = Array.from({ length: 160 }, (_, index) => ({
+      type: "paragraph" as const,
+      content: `長文ブロック ${index}: 応答性検証キーワードを含むテキスト`,
+    }));
+    editor.replaceBlocks(editor.document, blocks);
+    const target = createTarget(editor, doc);
+    flushSync(() =>
+      root.render(createElement(SearchHarness, { initialTitle: "長文応答性", target })),
+    );
+    await waitTick();
+
+    uiHost.querySelector<HTMLButtonElement>('button[aria-label="ページ内を検索"]')?.click();
+    await waitTick();
+    const searchInput = uiHost.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!searchInput) return;
+
+    const inputStarted = performance.now();
+    await userEvent.fill(searchInput, "応答性検証キーワード");
+    await waitTick();
+    const inputElapsed = performance.now() - inputStarted;
+    expect(inputElapsed).toBeLessThan(2000);
+
+    const initialHighlight = CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT);
+    expect(initialHighlight?.size).toBe(160);
+
+    const navStarted = performance.now();
+    for (let step = 0; step < 15; step++) {
+      await userEvent.keyboard("{Enter}");
+    }
+    await waitTick();
+    const navElapsed = performance.now() - navStarted;
+    expect(navElapsed).toBeLessThan(2000);
+
+    // Match highlight set must be reused without rebuilding on navigation within the window
+    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)).toBe(initialHighlight);
+    expect(
+      uiHost.querySelector('[data-testid="document-search"]')?.getAttribute("data-search-index"),
+    ).toBe("16");
   });
 
   it("highlights matches split across inline formatting boundaries", async () => {

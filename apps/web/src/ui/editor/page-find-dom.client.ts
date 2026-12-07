@@ -1,9 +1,14 @@
-import { type PageSearchMatch, type ProseMirrorDocLike } from "@/ui/editor/page-find";
+import {
+  computeHighlightWindow,
+  type PageSearchMatch,
+  type ProseMirrorDocLike,
+} from "@/ui/editor/page-find";
 
 export const SEARCH_MATCH_HIGHLIGHT = "veylo-search-match";
 export const SEARCH_ACTIVE_HIGHLIGHT = "veylo-search-active";
 
-const MAX_HIGHLIGHT_RANGES = 1000;
+export const MAX_HIGHLIGHT_RANGES = 1000;
+const WINDOW_EDGE_MARGIN = 150;
 const TOP_CLEARANCE = 128;
 const BOTTOM_CLEARANCE = 48;
 
@@ -11,6 +16,15 @@ export type EditorSearchTarget = {
   getDoc: () => ProseMirrorDocLike;
   domAtPos: (pos: number) => { node: Node; offset: number };
   subscribe: (listener: () => void) => () => void;
+};
+
+export type BodyHighlightController = {
+  sync: (
+    target: EditorSearchTarget | null,
+    matches: readonly PageSearchMatch[],
+    activeIndex: number,
+  ) => void;
+  clear: () => void;
 };
 
 function supportsCssHighlights(): boolean {
@@ -30,30 +44,10 @@ function createBodyRange(target: EditorSearchTarget, from: number, to: number): 
   }
 }
 
-export function clearBodyHighlights() {
+function clearBodyHighlights() {
   if (!supportsCssHighlights()) return;
   CSS.highlights.delete(SEARCH_MATCH_HIGHLIGHT);
   CSS.highlights.delete(SEARCH_ACTIVE_HIGHLIGHT);
-}
-
-function collectBodyRanges(
-  target: EditorSearchTarget,
-  matches: readonly PageSearchMatch[],
-  activeIndex: number,
-): { matchRanges: Range[]; activeRange: Range | null } {
-  const matchRanges: Range[] = [];
-  let activeRange: Range | null = null;
-  for (let index = 0; index < matches.length; index++) {
-    const match = matches[index];
-    if (match.kind !== "body") continue;
-    const isActive = index === activeIndex;
-    if (!isActive && matchRanges.length >= MAX_HIGHLIGHT_RANGES) continue;
-    const range = createBodyRange(target, match.from, match.to);
-    if (!range) continue;
-    if (isActive) activeRange = range;
-    if (matchRanges.length < MAX_HIGHLIGHT_RANGES) matchRanges.push(range);
-  }
-  return { matchRanges, activeRange };
 }
 
 function setHighlight(name: string, ranges: readonly Range[], priority: number) {
@@ -66,19 +60,106 @@ function setHighlight(name: string, ranges: readonly Range[], priority: number) 
   CSS.highlights.set(name, highlight);
 }
 
-export function applyBodyHighlights(
-  target: EditorSearchTarget | null,
+function collectWindowBodyRanges(
+  target: EditorSearchTarget,
   matches: readonly PageSearchMatch[],
+  start: number,
+  end: number,
+): Range[] {
+  const ranges: Range[] = [];
+  for (let index = start; index < end; index++) {
+    const match = matches[index];
+    if (match.kind !== "body") continue;
+    const range = createBodyRange(target, match.from, match.to);
+    if (range) ranges.push(range);
+  }
+  return ranges;
+}
+
+function isWindowReusable(
   activeIndex: number,
-) {
-  if (!supportsCssHighlights()) return;
-  if (!target || matches.length === 0) {
+  windowStart: number,
+  windowEnd: number,
+  total: number,
+): boolean {
+  if (activeIndex < windowStart || activeIndex >= windowEnd) return false;
+  const nearStart = windowStart > 0 && activeIndex < windowStart + WINDOW_EDGE_MARGIN;
+  const nearEnd = windowEnd < total && activeIndex >= windowEnd - WINDOW_EDGE_MARGIN;
+  return !nearStart && !nearEnd;
+}
+
+export function createBodyHighlightController(): BodyHighlightController {
+  let cachedTarget: EditorSearchTarget | null = null;
+  let cachedMatches: readonly PageSearchMatch[] | null = null;
+  let windowStart = 0;
+  let windowEnd = 0;
+
+  const clear = () => {
+    cachedTarget = null;
+    cachedMatches = null;
+    windowStart = 0;
+    windowEnd = 0;
     clearBodyHighlights();
+  };
+
+  const sync = (
+    target: EditorSearchTarget | null,
+    matches: readonly PageSearchMatch[],
+    activeIndex: number,
+  ) => {
+    if (!supportsCssHighlights()) return;
+    if (!target || matches.length === 0) {
+      clear();
+      return;
+    }
+    const sameSnapshot = target === cachedTarget && matches === cachedMatches;
+    const reuseWindow =
+      sameSnapshot && isWindowReusable(activeIndex, windowStart, windowEnd, matches.length);
+    if (!reuseWindow) {
+      const next = computeHighlightWindow(matches.length, activeIndex, MAX_HIGHLIGHT_RANGES);
+      const ranges = collectWindowBodyRanges(target, matches, next.start, next.end);
+      setHighlight(SEARCH_MATCH_HIGHLIGHT, ranges, 1);
+      cachedTarget = target;
+      cachedMatches = matches;
+      windowStart = next.start;
+      windowEnd = next.end;
+    }
+    const active = matches.at(activeIndex);
+    const activeRange =
+      active?.kind === "body" ? createBodyRange(target, active.from, active.to) : null;
+    setHighlight(SEARCH_ACTIVE_HIGHLIGHT, activeRange ? [activeRange] : [], 2);
+  };
+
+  return { sync, clear };
+}
+
+function scrollTitleMatchIntoView(titleInput: HTMLInputElement | null) {
+  if (!titleInput) return;
+  titleInput.scrollIntoView({ block: "center", inline: "nearest" });
+  const backdrop = titleInput.parentElement?.querySelector<HTMLElement>(
+    "[data-search-title-backdrop]",
+  );
+  const activeMark = backdrop?.querySelector<HTMLElement>('[data-search-title-match="active"]');
+  if (!backdrop || !activeMark) return;
+  const maxScroll = Math.max(0, titleInput.scrollWidth - titleInput.clientWidth);
+  if (maxScroll === 0) {
+    titleInput.scrollLeft = 0;
+    backdrop.scrollLeft = 0;
     return;
   }
-  const { matchRanges, activeRange } = collectBodyRanges(target, matches, activeIndex);
-  setHighlight(SEARCH_MATCH_HIGHLIGHT, matchRanges, 1);
-  setHighlight(SEARCH_ACTIVE_HIGHLIGHT, activeRange ? [activeRange] : [], 2);
+  const markLeft = activeMark.offsetLeft;
+  const markRight = markLeft + activeMark.offsetWidth;
+  const viewWidth = titleInput.clientWidth;
+  const margin = Math.min(24, Math.floor(viewWidth / 4));
+  let nextScroll = titleInput.scrollLeft;
+  if (markLeft < nextScroll + margin || markRight > nextScroll + viewWidth - margin) {
+    nextScroll = Math.max(
+      0,
+      Math.min(maxScroll, Math.round(markLeft + activeMark.offsetWidth / 2 - viewWidth / 2)),
+    );
+  }
+  titleInput.scrollLeft = nextScroll;
+  backdrop.scrollLeft = titleInput.scrollLeft;
 }
 
 function scrollRangeIntoView(range: Range) {
@@ -106,7 +187,7 @@ export function scrollToActiveMatch({
 }) {
   if (!match) return;
   if (match.kind === "title") {
-    titleInput?.scrollIntoView({ block: "center", inline: "nearest" });
+    scrollTitleMatchIntoView(titleInput);
     return;
   }
   if (!target) return;

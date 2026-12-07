@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   clampMatchIndex,
+  clearPageMatchCache,
+  computeHighlightWindow,
   findBodyMatches,
+  findCachedPageMatches,
   findPageMatches,
   findTextMatches,
   findTitleMatches,
@@ -84,7 +87,7 @@ describe("findTextMatches", () => {
   });
 });
 
-describe("findBodyMatches and findPageMatches", () => {
+describe("findBodyMatches, findPageMatches, and match caching", () => {
   it("matches strings split across inline formatting nodes within a single textblock", () => {
     // Simulates: **暗号**化ノート (pos=10, contentStart=11)
     const doc = mockDoc([
@@ -120,6 +123,29 @@ describe("findBodyMatches and findPageMatches", () => {
     ]);
   });
 
+  it("reuses cached matches for identical (title, doc, query) snapshots and invalidates on change or clear", () => {
+    clearPageMatchCache();
+    let calls = 0;
+    const doc: ProseMirrorDocLike = {
+      descendants(callback) {
+        calls++;
+        callback(textblockNode([textNode("キャッシュ検証")]), 1);
+      },
+    };
+    const first = findCachedPageMatches("タイトル", doc, "検証");
+    const second = findCachedPageMatches("タイトル", doc, "検証");
+    expect(second).toBe(first);
+    expect(calls).toBe(1);
+
+    const changedQuery = findCachedPageMatches("タイトル", doc, "キャッシュ");
+    expect(changedQuery).not.toBe(first);
+    expect(calls).toBe(2);
+
+    clearPageMatchCache();
+    findCachedPageMatches("タイトル", doc, "キャッシュ");
+    expect(calls).toBe(3);
+  });
+
   it("searches 1,000 blocks quickly without excessive latency", () => {
     const blocks = Array.from({ length: 1000 }, (_, index) => ({
       pos: index * 100 + 1,
@@ -136,7 +162,7 @@ describe("findBodyMatches and findPageMatches", () => {
   });
 });
 
-describe("navigation and title highlight splitting", () => {
+describe("navigation, highlight windowing, and title highlight splitting", () => {
   it("clamps and wraps match indices cleanly", () => {
     expect(clampMatchIndex(5, 3)).toBe(2);
     expect(clampMatchIndex(-1, 3)).toBe(0);
@@ -146,6 +172,14 @@ describe("navigation and title highlight splitting", () => {
     expect(stepMatchIndex(2, 3, 1)).toBe(0);
     expect(stepMatchIndex(0, 3, -1)).toBe(2);
     expect(stepMatchIndex(0, 0, 1)).toBe(0);
+  });
+
+  it("centers highlight windows around activeIndex when matches exceed limit", () => {
+    expect(computeHighlightWindow(50, 10, 1000)).toEqual({ start: 0, end: 50 });
+    expect(computeHighlightWindow(1500, 10, 1000)).toEqual({ start: 0, end: 1000 });
+    expect(computeHighlightWindow(1500, 1002, 1000)).toEqual({ start: 500, end: 1500 });
+    expect(computeHighlightWindow(2000, 1002, 1000)).toEqual({ start: 502, end: 1502 });
+    expect(computeHighlightWindow(0, 0, 1000)).toEqual({ start: 0, end: 0 });
   });
 
   it("splits title text into plain, match, and active segments", () => {
