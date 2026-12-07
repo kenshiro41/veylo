@@ -53,7 +53,8 @@ function setHighlight(name: string, ranges: readonly Range[], priority: number) 
     CSS.highlights.delete(name);
     return;
   }
-  const highlight = new Highlight(...ranges);
+  const highlight = new Highlight();
+  for (const range of ranges) highlight.add(range);
   highlight.priority = priority;
   CSS.highlights.set(name, highlight);
 }

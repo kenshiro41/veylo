@@ -265,6 +265,40 @@ describe("in-page search browser integration", () => {
     expect(markRect.right).toBeLessThanOrEqual(inputRect.right + 2);
   });
 
+  it("adds 10,000+ body match ranges iteratively without constructor spread RangeError and remains responsive", async () => {
+    const blocks = Array.from({ length: 100 }, () => ({
+      type: "paragraph" as const,
+      content: "a ".repeat(100).trim(),
+    }));
+    editor.replaceBlocks(editor.document, blocks);
+    const target = createTarget(editor, doc);
+    flushSync(() =>
+      root.render(createElement(SearchHarness, { initialTitle: "大量反復ページ", target })),
+    );
+    await waitTick();
+
+    requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
+    await waitTick();
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
+
+    const started = performance.now();
+    await userEvent.fill(searchInput, "a");
+    await waitTick();
+    const searchElapsed = performance.now() - started;
+
+    const searchBar = requireElement(uiHost, '[data-testid="document-search"]', HTMLElement);
+    expect(searchBar.getAttribute("data-search-total")).toBe("10000");
+    expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)?.size).toBe(10000);
+    expect(searchElapsed).toBeLessThan(3000);
+
+    const navStarted = performance.now();
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await waitTick();
+    const navElapsed = performance.now() - navStarted;
+    expect(searchBar.getAttribute("data-search-index")).toBe("10000");
+    expect(navElapsed).toBeLessThan(1000);
+  });
+
   it("highlights all 1,050+ body matches including tail matches on manual scroll without an arbitrary cap", async () => {
     const blocks = Array.from({ length: 105 }, (_, blockIndex) => ({
       type: "paragraph" as const,
