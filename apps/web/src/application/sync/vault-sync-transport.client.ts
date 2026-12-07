@@ -6,8 +6,8 @@ import {
   canPublishWorkspaceItem,
   holdWorkspaceAttachment,
   pendingWorkspaceAttachments,
-  workspaceDraftScope,
   workspaceAllowsWrites,
+  workspaceDraftScope,
 } from "@/application/workspaces/workspace-drafts.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
@@ -180,9 +180,10 @@ export class VaultSyncTransport {
       store,
       {
         ...this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
-        canPush: scope !== undefined
-          ? (item) => canPublishWorkspaceItem(store, item, version, this.runtime.keys)
-          : undefined,
+        canPush:
+          scope !== undefined
+            ? (item) => canPublishWorkspaceItem(store, item, version, this.runtime.keys)
+            : undefined,
       },
       vaultId,
       this.validateSyncItem,
