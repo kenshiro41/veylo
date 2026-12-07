@@ -208,6 +208,12 @@ export class LocalStore extends Dexie {
   acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
     return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
   }
+  private async draftKeyVersion(item: EncryptedItem, pending: Mutation | undefined) {
+    if (!pending || item.keyVersion === 1) return item.keyVersion;
+    const revision = await this.revisions.get(pending.id);
+    if (revision?.version !== undefined) return item.keyVersion;
+    return Math.min(item.keyVersion, await pendingDraftKeyVersion(this.revisions, pending.item));
+  }
   async save(item: EncryptedItem, expectedRevision?: string | null) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
       const { previous, pending, baseVersion, localOrder } = await readSaveBase(
@@ -215,9 +221,7 @@ export class LocalStore extends Dexie {
         item.id,
         expectedRevision,
       );
-      const draftKeyVersion = pending
-        ? await pendingDraftKeyVersion(this.revisions, pending.item)
-        : item.keyVersion;
+      const draftKeyVersion = await this.draftKeyVersion(item, pending);
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,
@@ -225,7 +229,7 @@ export class LocalStore extends Dexie {
           item,
           baseVersion,
           initialBaseVersion: baseVersion,
-          ...(draftKeyVersion < item.keyVersion ? { draftKeyVersion } : {}),
+          ...(item.keyVersion > 1 ? { draftKeyVersion } : {}),
           localOrder,
         }),
       );
