@@ -4,8 +4,9 @@ import { type Ctx, assertRequestOrigin } from "../context";
 import { correlationId } from "../observability/log-failure";
 
 function isAuthRateLimitedPath(path: string) {
+  // Registration pages share the API limit; each append is also bounded by its live challenge.
   return (
-    path.startsWith("/api/auth/") ||
+    (path.startsWith("/api/auth/") && path !== "/api/auth/register/history") ||
     path === "/api/turnstile/verify" ||
     path.startsWith("/api/devices/recover/") ||
     path.startsWith("/api/account/recovery-key/")

@@ -11,18 +11,15 @@ import {
   type SuggestionMenuProps,
   useBlockNoteEditor,
   useEditorDOMElement,
-  useExtension,
   useExtensionState,
 } from "@blocknote/react";
-import { type ComponentProps, type MouseEvent, useEffect, useRef } from "react";
+import { type MouseEvent, useEffect, useRef } from "react";
 import {
-  cancelEditorInsertMenu,
-  consumePendingInsertTarget,
+  closeEditorInsertMenu,
   type EditorBlockCommand,
   type EditorCommandGroup,
   filterEditorBlockCommands,
   getEditorBlockCommands,
-  suppressInsertMenuRestore,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
@@ -131,7 +128,7 @@ function SlashMenuOption({
   );
 }
 
-/** Presentational Slash Menu shared by Editor and Storybook. */
+/** Presentational Slash Menu shared by Editor, Insert Menu, and Storybook. */
 export function EditorSlashMenuView({
   items,
   selectedIndex,
@@ -220,25 +217,15 @@ function EditorSlashMenu({
   );
 }
 
-function useSlashMenuFloatingOptions(
-  editor: VeyloEditor,
-  suggestionMenu: ReturnType<typeof useExtension<typeof SuggestionMenu>>,
-): NonNullable<ComponentProps<typeof SuggestionMenuController>["floatingUIOptions"]> {
-  return {
-    focusManagerProps: { disabled: true },
-    useFloatingOptions: {
-      onOpenChange: (open, _event, reason) => {
-        if (open) return;
-        if (reason !== "escape-key") suppressInsertMenuRestore(editor);
-        suggestionMenu.closeMenu();
-      },
-    },
-    elementProps: {
-      onMouseDownCapture: preventMouseDown,
-      style: { zIndex: "var(--layer-popover)" },
-    },
-  };
-}
+const slashMenuFloatingOptions = {
+  useTransitionStylesProps: { duration: 0 },
+  useTransitionStatusProps: { duration: 0 },
+  focusManagerProps: { disabled: true },
+  elementProps: {
+    onMouseDownCapture: preventMouseDown,
+    style: { zIndex: "var(--layer-popover)" },
+  },
+};
 
 function shouldOpenSlashMenu(
   transaction: Parameters<
@@ -263,44 +250,22 @@ function useSlashMenuHandlers(editor: VeyloEditor) {
   };
 
   const handleItemClick = (item: SlashMenuItemView) => {
-    const targetBlockId = consumePendingInsertTarget(editor);
-    item.command?.execute(editor, targetBlockId);
+    item.command?.execute(editor);
   };
 
   return { getItems, handleItemClick };
 }
 
-/** Controller wiring `/` and mobile `+` through the shared non-mutating command contract. */
+/** Controller wiring `/` typing commands while dismissing any open `+` menu. */
 export function EditorSlashMenuController() {
   const editor: VeyloEditor = useBlockNoteEditor();
-  const domElement = useEditorDOMElement();
-  const suggestionMenu = useExtension(SuggestionMenu, { editor });
   const suggestionState = useExtensionState(SuggestionMenu, { editor });
-  const wasOpenRef = useRef(false);
-
   const isSlashOpen = Boolean(suggestionState?.show && suggestionState.triggerCharacter === "/");
   useEffect(() => {
-    if (wasOpenRef.current && !isSlashOpen) cancelEditorInsertMenu(editor);
-    wasOpenRef.current = isSlashOpen;
+    if (isSlashOpen) closeEditorInsertMenu(editor);
   }, [editor, isSlashOpen]);
 
-  useEffect(() => {
-    if (!isSlashOpen) return;
-    const handlePointerOrBlur = () => suppressInsertMenuRestore(editor);
-    const unsubscribeSelection = editor.onSelectionChange(() => {
-      if (!suggestionMenu.shown()) suppressInsertMenuRestore(editor);
-    });
-    domElement?.addEventListener("pointerdown", handlePointerOrBlur, true);
-    domElement?.addEventListener("blur", handlePointerOrBlur);
-    return () => {
-      unsubscribeSelection();
-      domElement?.removeEventListener("pointerdown", handlePointerOrBlur, true);
-      domElement?.removeEventListener("blur", handlePointerOrBlur);
-    };
-  }, [domElement, editor, isSlashOpen, suggestionMenu]);
-
   const { getItems, handleItemClick } = useSlashMenuHandlers(editor);
-  const floatingUIOptions = useSlashMenuFloatingOptions(editor, suggestionMenu);
 
   return (
     <SuggestionMenuController
@@ -309,7 +274,7 @@ export function EditorSlashMenuController() {
       getItems={getItems}
       onItemClick={handleItemClick}
       suggestionMenuComponent={EditorSlashMenu}
-      floatingUIOptions={floatingUIOptions}
+      floatingUIOptions={slashMenuFloatingOptions}
     />
   );
 }

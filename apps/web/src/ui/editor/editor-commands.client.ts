@@ -18,11 +18,6 @@ import {
   type EditorCommandGroup,
   filterEditorBlockCommands,
 } from "@/ui/editor/editor-command-catalog";
-import {
-  captureSelectionSnapshot,
-  restoreSelectionSnapshot,
-  type SavedSelection,
-} from "@/ui/editor/editor-selection-restore.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 
 export { filterEditorBlockCommands, type EditorCommandGroup };
@@ -42,14 +37,48 @@ export type EditorBlockCommand = {
   execute: (editor: VeyloEditor, targetBlockId?: string) => void;
 };
 
-type PendingInsertState = {
-  targetBlockId: string;
-  savedSelection: SavedSelection;
-  suppressRestore: boolean;
+export type EditorInsertMenuState =
+  | { kind: "closed" }
+  | { kind: "commands"; targetBlockId: string }
+  | { kind: "emoji"; targetBlockId: string; mode: "after" | "inline" };
+
+type InsertMenuStore = {
+  state: EditorInsertMenuState;
+  listeners: Set<() => void>;
 };
 
-const pendingInsertTargets = new WeakMap<object, PendingInsertState>();
+const CLOSED_INSERT_STATE: EditorInsertMenuState = { kind: "closed" };
+const insertMenuStores = new WeakMap<object, InsertMenuStore>();
 const catalogByKey = new Map(BLOCK_TYPE_DEFINITIONS.map((def) => [def.key, def]));
+
+function getInsertMenuStore(editor: VeyloEditor): InsertMenuStore {
+  let store = insertMenuStores.get(editor);
+  if (!store) {
+    store = { state: CLOSED_INSERT_STATE, listeners: new Set() };
+    insertMenuStores.set(editor, store);
+  }
+  return store;
+}
+
+function setInsertMenuState(editor: VeyloEditor, next: EditorInsertMenuState): void {
+  const store = getInsertMenuStore(editor);
+  store.state = next;
+  for (const listener of store.listeners) listener();
+}
+
+/** Subscribe to external `+` insert/emoji menu state changes for the given editor. */
+export function subscribeEditorInsertMenu(editor: VeyloEditor, listener: () => void): () => void {
+  const store = getInsertMenuStore(editor);
+  store.listeners.add(listener);
+  return () => {
+    store.listeners.delete(listener);
+  };
+}
+
+/** Read current external `+` insert/emoji menu state. */
+export function getEditorInsertMenuState(editor: VeyloEditor): EditorInsertMenuState {
+  return getInsertMenuStore(editor).state;
+}
 
 function toBlockSpec(def: CommandDefinition): EditorBlockSpec | undefined {
   if (def.kind === "table") {
@@ -127,112 +156,57 @@ export function commitEditorBlockInsert(
   }
 }
 
-type VeyloBlock = VeyloEditor["document"][number];
-
-function flattenBlocks(blocks: readonly VeyloBlock[]): VeyloBlock[] {
-  const result: VeyloBlock[] = [];
-  for (const block of blocks) {
-    result.push(block);
-    if (block.children.length > 0) result.push(...flattenBlocks(block.children));
-  }
-  return result;
-}
-
-function findNearestBlock(
-  flat: readonly VeyloBlock[],
-  targetIndex: number,
-  predicate: (block: VeyloBlock) => boolean,
-): VeyloBlock | undefined {
-  for (let delta = 1; delta < flat.length; delta += 1) {
-    const prevIdx = targetIndex - delta;
-    if (prevIdx >= 0 && predicate(flat[prevIdx])) return flat[prevIdx];
-    const nextIdx = targetIndex + delta;
-    if (nextIdx < flat.length && predicate(flat[nextIdx])) return flat[nextIdx];
-  }
-  return undefined;
-}
-
-function findNonCodeAnchorBlock(editor: VeyloEditor, targetId: string): VeyloBlock | undefined {
-  const flat = flattenBlocks(editor.document);
-  const index = flat.findIndex((block) => block.id === targetId);
-  if (index < 0) return undefined;
-  return (
-    findNearestBlock(flat, index, (b) => b.type !== "codeBlock" && Array.isArray(b.content)) ??
-    findNearestBlock(flat, index, (b) => b.type !== "codeBlock")
-  );
-}
-
-function selectTargetBlockForMenu(editor: VeyloEditor, targetBlockId: string): boolean {
-  const target = editor.getBlock(targetBlockId);
-  if (!target) return false;
-  if (target.type === "codeBlock") {
-    const anchor = findNonCodeAnchorBlock(editor, target.id);
-    if (!anchor) return false;
-    editor.setTextCursorPosition(anchor, "end");
-    return true;
-  }
-  editor.setTextCursorPosition(target, "end");
-  return true;
-}
-
-function shouldRestoreOnClose(editor: VeyloEditor, pending: PendingInsertState): boolean {
-  if (pending.suppressRestore) return false;
-  const dom = editor.domElement;
-  if (!dom) return true;
-  const active = dom.ownerDocument.activeElement;
-  return active === null || active === dom.ownerDocument.body || dom.contains(active);
-}
-
-/** Open the block insert menu without mutating document content or Yjs history. */
+/** Open the block insert menu for targetBlockId without mutating content, selection, or Yjs history. */
 export function openEditorInsertMenu(editor: VeyloEditor, targetBlockId?: string): void {
-  const suggestionMenu = editor.getExtension(SuggestionMenu);
-  if (!suggestionMenu) return;
-  const currentBlock = editor.getTextCursorPosition().block;
-  const target = (targetBlockId ? editor.getBlock(targetBlockId) : undefined) ?? currentBlock;
-  const { selection } = editor.prosemirrorState;
-  const inCodeBlock = selection.$from.parent.type.spec.code === true;
-  const savedSelection = captureSelectionSnapshot(editor);
-  const needsSelectionMove =
-    target.id !== currentBlock.id ||
-    inCodeBlock ||
-    !Array.isArray(target.content) ||
-    !selection.empty;
-  if (needsSelectionMove && !selectTargetBlockForMenu(editor, target.id)) return;
-  pendingInsertTargets.set(editor, {
-    targetBlockId: target.id,
-    savedSelection,
-    suppressRestore: false,
-  });
-  suggestionMenu.openSuggestionMenu("/");
-  if (!suggestionMenu.shown()) {
-    pendingInsertTargets.delete(editor);
-    restoreSelectionSnapshot(editor, savedSelection);
+  const resolved = targetBlockId ? editor.getBlock(targetBlockId) : undefined;
+  const target = resolved ?? editor.getTextCursorPosition().block;
+  editor.getExtension(SuggestionMenu)?.closeMenu();
+  setInsertMenuState(editor, { kind: "commands", targetBlockId: target.id });
+}
+
+/** Open the emoji picker bound explicitly to targetBlockId without inserting ':' into the doc. */
+function openEditorEmojiPicker(
+  editor: VeyloEditor,
+  targetBlockId: string,
+  mode: "after" | "inline",
+): void {
+  if (!editor.getBlock(targetBlockId)) return;
+  setInsertMenuState(editor, { kind: "emoji", targetBlockId, mode });
+}
+
+/** Close the external insert/emoji menu without mutating document content or selection. */
+export function closeEditorInsertMenu(editor: VeyloEditor): void {
+  const store = getInsertMenuStore(editor);
+  if (store.state.kind === "closed") return;
+  setInsertMenuState(editor, CLOSED_INSERT_STATE);
+}
+
+/** Insert chosen emoji inline at cursor or as a paragraph after targetBlockId. */
+export function commitEditorEmojiInsert(
+  editor: VeyloEditor,
+  emoji: string,
+  targetBlockId: string,
+  mode: "after" | "inline",
+): void {
+  if (mode === "inline") {
+    editor.insertInlineContent(emoji);
+    editor.focus();
+    return;
   }
-}
-
-/** Mark pending insert state to keep user's new selection instead of restoring old selection. */
-export function suppressInsertMenuRestore(editor: VeyloEditor): void {
-  const pending = pendingInsertTargets.get(editor);
-  if (pending) pending.suppressRestore = true;
-}
-
-/** Restore pre-open selection on explicit cancel without modifying document text. */
-export function cancelEditorInsertMenu(editor: VeyloEditor): void {
-  const pending = pendingInsertTargets.get(editor);
-  pendingInsertTargets.delete(editor);
-  if (pending && shouldRestoreOnClose(editor, pending)) {
-    restoreSelectionSnapshot(editor, pending.savedSelection);
+  const target = editor.getBlock(targetBlockId);
+  if (!target) return;
+  if (isEmptyInlineBlock(target)) {
+    editor.updateBlock(target, { content: emoji });
+    editor.setTextCursorPosition(target, "end");
+    editor.focus();
+    return;
   }
+  const [inserted] = editor.insertBlocks([{ type: "paragraph", content: emoji }], target, "after");
+  editor.setTextCursorPosition(inserted, "end");
+  editor.focus();
 }
 
-/** Consume the target block ID stored when opening the insert menu via `+` button. */
-export function consumePendingInsertTarget(editor: VeyloEditor): string | undefined {
-  const pending = pendingInsertTargets.get(editor);
-  pendingInsertTargets.delete(editor);
-  return pending?.targetBlockId;
-}
-
-/** Build the canonical list of block insertion commands for Slash Menu and mobile `+`. */
+/** Build the canonical list of block insertion commands for Slash Menu and mobile/side `+`. */
 export function getEditorBlockCommands(editor: VeyloEditor): EditorBlockCommand[] {
   const ctrlLabel = editor.dictionary.generic.ctrl_shortcut;
   return BLOCK_TYPE_DEFINITIONS.map((def) => ({
@@ -245,10 +219,15 @@ export function getEditorBlockCommands(editor: VeyloEditor): EditorBlockCommand[
     iconName: def.iconName,
     execute: (activeEditor, targetBlockId) => {
       if (def.kind === "emoji") {
-        activeEditor.getExtension(SuggestionMenu)?.openSuggestionMenu(":", {
-          deleteTriggerCharacter: true,
-          ignoreQueryLength: true,
-        });
+        if (targetBlockId) {
+          openEditorEmojiPicker(activeEditor, targetBlockId, "after");
+        } else {
+          openEditorEmojiPicker(
+            activeEditor,
+            activeEditor.getTextCursorPosition().block.id,
+            "inline",
+          );
+        }
         return;
       }
       const blockSpec = toBlockSpec(def);

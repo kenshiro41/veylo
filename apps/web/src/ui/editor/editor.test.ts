@@ -52,6 +52,7 @@ vi.mock("@/application/vault.client", () => ({
 vi.mock("@blocknote/react", () => ({
   BlockNoteViewRaw: ({ editable }: { editable: boolean }) =>
     createElement("div", { contentEditable: editable }),
+  BlockPopover: () => null,
   ComponentsContext: createContext(undefined),
   DesktopFormattingToolbarController: () => null,
   DragHandleMenu: () => null,

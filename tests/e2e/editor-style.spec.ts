@@ -522,6 +522,67 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
     ),
   ).toBe(true);
   for (let i = 0; i < 5; i++) await page.keyboard.press("ControlOrMeta+z");
+
+  // Consecutive codeBlock -> SideMenu "+" -> EmojiPicker cancel leaves adjacent paragraph unchanged, and picking an emoji inserts right after target codeBlock.
+  await editor.locator('[data-content-type="paragraph"]').last().click();
+  await page.keyboard.type("/code");
+  await menu.getByRole("option", { name: /^コードブロック/ }).click();
+  await page.keyboard.insertText("const emojiCode = 1;");
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.insertText("keep-tail");
+  const tailPara = editor.getByText("keep-tail", { exact: true });
+  const emojiCodeBlock = editor.locator('[data-content-type="codeBlock"]').last();
+  await emojiCodeBlock.scrollIntoViewIfNeeded();
+  await emojiCodeBlock.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("option", { name: /^絵文字/ }).click();
+  const emojiSearch = page.getByRole("searchbox", { name: "絵文字を検索", exact: true });
+  await expect(emojiSearch).toBeVisible();
+  await expect(emojiSearch).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(emojiSearch).toBeHidden();
+  await expect(tailPara).toHaveText("keep-tail");
+
+  await emojiCodeBlock.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("option", { name: /^絵文字/ }).click();
+  const firstEmoji = page.locator('.bn-insert-emoji-grid [role="option"]').first();
+  await expect(firstEmoji).toBeVisible();
+  const emojiChar = await firstEmoji.textContent();
+  await firstEmoji.click();
+  await expect(emojiSearch).toBeHidden();
+  expect(
+    await emojiCodeBlock.evaluate((el, expected) => {
+      const sibling = el.closest(".bn-block-outer")?.nextElementSibling;
+      return sibling ? sibling.textContent.trim() === expected?.trim() : false;
+    }, emojiChar),
+  ).toBe(true);
+  await expect(tailPara).toHaveText("keep-tail");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ControlOrMeta+z");
+
+  // Opening Ctrl+F or Ctrl+K while "+" menu is open dismisses menu without focus conflict.
+  await last.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+f");
+  const docSearchInput = page.getByRole("searchbox", { name: "ページ内を検索" });
+  await expect(docSearchInput).toBeVisible();
+  await expect(docSearchInput).toBeFocused();
+  await expect(menu).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  await last.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const quickOpenSearch = page.getByRole("combobox", { name: "移動先のページを検索" });
+  await expect(quickOpenSearch).toBeVisible();
+  await expect(quickOpenSearch).toBeFocused();
+  await expect(menu).toBeHidden();
+  await page.keyboard.press("Escape");
+
   await editor.locator('[data-content-type="paragraph"]').last().click();
 
   await page.keyboard.press("Enter");

@@ -70,7 +70,14 @@ export function validKeyBundleTransition(userId: string, previous: KeyBundle, ne
     preservesRecoveryKeys(previous, next) &&
     previous.vaults.every((vault) =>
       next.vaults.some(
-        (n) => n.id === vault.id && n.keyVersion <= vault.keyVersion + allowedVaultAdvance,
+        (n) =>
+          n.id === vault.id &&
+          n.keyVersion <= vault.keyVersion + allowedVaultAdvance &&
+          (vault.history ||
+            !n.history ||
+            (n.keyVersion === vault.keyVersion + 1 &&
+              n.history.previous === null &&
+              n.legacyRecovery?.length === vault.previous.length + 1)),
       ),
     )
   );

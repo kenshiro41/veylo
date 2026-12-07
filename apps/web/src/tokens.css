@@ -49,6 +49,10 @@
   --on-danger: #fff;
   --wash: #eaf1ff;
   --hover: #edf3ff;
+  --search-match: #fef08a;
+  --search-match-ink: #1e293b;
+  --search-active: #fb923c;
+  --search-active-ink: #0f172a;
 }
 
 :root[data-mode="dark"],
@@ -70,5 +74,9 @@
   --danger: #f87171;
   --on-danger: #090909;
   --shadow-popover: 0 8px 24px #00000066;
+  --search-match: #713f12;
+  --search-match-ink: #fef9c3;
+  --search-active: #c2410c;
+  --search-active-ink: #ffffff;
   color-scheme: dark;
 }

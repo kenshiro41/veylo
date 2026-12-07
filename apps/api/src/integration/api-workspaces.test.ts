@@ -13,7 +13,9 @@ vi.mock("@veylo/db", async () => {
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import { type Request as WorkerRequest } from "@cloudflare/workers-types";
+import { tokenHash } from "@veylo/auth";
 import { recordSchema } from "@veylo/shared";
+import { sealKeyHistorySegment } from "../../../../packages/crypto/src/key-history";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { requireValue } from "../../../../tests/fixtures/required";
 import { app } from "../index";
@@ -31,6 +33,97 @@ import {
   result,
 } from "./api.fixture";
 registerFixtureHooks();
+it("fences segmented stop-sharing, invitation publication, join and paged reads", async () => {
+  const id = crypto.randomUUID();
+  const invitationId = crypto.randomUUID();
+  const token = "A".repeat(43);
+  const personal = bundle.vaults[0];
+  const access = {
+    vaultId: personal.id,
+    keyVersion: personal.keyVersion,
+    wrappedKey: personal.master,
+  };
+  const current = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+  ]);
+  const history = await sealKeyHistorySegment(
+    current,
+    { kind: "workspace", vaultId: id, keyVersion: 102, previous: null },
+    new Map(Array.from({ length: 101 }, (_, i) => [i + 1, new Uint8Array(32)])),
+  );
+  accounts.vault.mockImplementation(async (_actor, vaultId) =>
+    vaultId === id
+      ? { id, userId, kind: "workspace", deleted: false, keyVersion: 101 }
+      : { ...personal, userId, deleted: false },
+  );
+  accounts.stopSharing.mockResolvedValue(true);
+  const stop = { access, metadata: personal.recovery, baseVersion: 101, history };
+  expect(
+    (await call(`/workspaces/${id}/stop-sharing`, { ...stop, history: undefined })).status,
+  ).toBe(400);
+  expect(
+    (
+      await call(`/workspaces/${id}/stop-sharing`, {
+        ...stop,
+        history: { ...history, head: { ...history.head, digest: token } },
+      })
+    ).status,
+  ).toBe(400);
+  expect(accounts.stopSharing).not.toHaveBeenCalled();
+  expect((await call(`/workspaces/${id}/stop-sharing`, stop)).status).toBe(200);
+  expect(accounts.stopSharing).toHaveBeenCalledWith(
+    userId,
+    { id, ownerId: userId, access, metadata: personal.recovery, history },
+    101,
+  );
+
+  accounts.workspaceKeyHistory.mockResolvedValue([history]);
+  expect(await result(await call(`/workspaces/${id}/history/102`))).toEqual({
+    status: 200,
+    body: [history],
+  });
+  expect(accounts.workspaceKeyHistory).toHaveBeenCalledWith(userId, id, 102);
+  expect((await call(`/workspaces/${id}/history/1`)).status).toBe(400);
+  const offer = { id: invitationId, token, keyVersion: 102, historyDigest: history.head.digest };
+  expect(
+    (
+      await call(`/workspaces/${id}/invitations`, {
+        ...offer,
+        encryptedKey: { ...personal.master, data: "A" },
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (await call(`/workspaces/${id}/invitations`, { ...offer, encryptedKey: personal.master }))
+      .status,
+  ).toBe(201);
+  expect(accounts.addInvitation.mock.calls.at(-1)?.slice(1)).toEqual([
+    102,
+    userId,
+    history.head.digest,
+  ]);
+  accounts.invitationKeyHistory.mockResolvedValueOnce([history]).mockResolvedValueOnce([]);
+  const page = { id: invitationId, token, keyVersion: 102, atOrBelow: 102 };
+  expect(await result(await call("/workspaces/invitations/history", page))).toEqual({
+    status: 200,
+    body: [history],
+  });
+  expect(accounts.invitationKeyHistory).toHaveBeenCalledWith(userId, {
+    id: invitationId,
+    hash: await tokenHash(token),
+    keyVersion: 102,
+    atOrBelow: 102,
+  });
+  expect((await call("/workspaces/invitations/history", page)).status).toBe(404);
+  accounts.joinWorkspace.mockResolvedValue(true);
+  expect((await call("/workspaces/join", { ...offer, access })).status).toBe(200);
+  expect(accounts.joinWorkspace).toHaveBeenCalledWith(
+    userId,
+    invitationId,
+    await tokenHash(token),
+    { access, keyVersion: 102, historyDigest: history.head.digest },
+  );
+});
 it.each(["notes", "workspace"])(
   "publishes a saved %s rename and tolerates notification failure",
   async (kind) => {
@@ -184,6 +277,7 @@ it("validates workspace keys and ownership for creation, renaming and invitation
     }) as unknown,
     1,
     userId,
+    undefined,
   );
   expect(v.parse(recordSchema, accounts.addInvitation.mock.calls[0][0]).tokenHash).not.toBe(
     invitation.token,

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./key-history": "./src/key-history.ts",
     "./requests": "./src/requests.ts",
     "./validation": "./src/validation.ts"
   },

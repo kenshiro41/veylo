@@ -38,11 +38,13 @@ import {
   sideMenuFloatingOptions,
 } from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
+import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
   CompactFormattingToolbarController,
   EditorFormattingToolbar,
 } from "@/ui/editor/editor-toolbar.client";
+import { type EditorSearchTarget } from "@/ui/editor/page-find-dom.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/editor.module.css";
@@ -141,17 +143,55 @@ function useEditorSave(
   }, [doc, editor, itemId, readOnly]);
 }
 
+function useEditorSearchTarget(
+  editor: ReturnType<typeof usePageEditor>["editor"],
+  doc: Y.Doc,
+  onSearchTargetChange?: (target: EditorSearchTarget | null) => void,
+) {
+  useEffect(() => {
+    if (!onSearchTargetChange) return;
+    const target: EditorSearchTarget = {
+      getDoc: () => editor.prosemirrorState.doc,
+      domAtPos: (pos) => editor.prosemirrorView.domAtPos(pos),
+      subscribe: (listener) => {
+        let scheduled = false;
+        let active = true;
+        const notify = () => {
+          if (scheduled || !active) return;
+          scheduled = true;
+          queueMicrotask(() => {
+            scheduled = false;
+            if (active) listener();
+          });
+        };
+        const unsubscribeEditor = editor.onChange(notify, true);
+        doc.on("afterTransaction", notify);
+        return () => {
+          active = false;
+          unsubscribeEditor();
+          doc.off("afterTransaction", notify);
+        };
+      },
+    };
+    onSearchTargetChange(target);
+    return () => onSearchTargetChange(null);
+  }, [doc, editor, onSearchTargetChange]);
+}
+
 export default function Editor({
   item,
   dark,
   readOnly,
+  onSearchTargetChange,
 }: {
   item: Pick<Item, "id">;
   dark: boolean;
   readOnly: boolean;
+  onSearchTargetChange?: (target: EditorSearchTarget | null) => void;
 }) {
   const { editor, doc } = usePageEditor(item);
   useEditorSave(editor, doc, item.id, readOnly);
+  useEditorSearchTarget(editor, doc, onSearchTargetChange);
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <ComponentsContext.Provider value={editorComponents}>
@@ -171,6 +211,7 @@ export default function Editor({
         {!readOnly ? (
           <>
             <EditorSlashMenuController />
+            <EditorInsertMenuController />
             <EmojiPickerController
               triggerCharacter=":"
               floatingUIOptions={emojiPickerFloatingOptions}

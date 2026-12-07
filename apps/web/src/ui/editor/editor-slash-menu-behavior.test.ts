@@ -1,5 +1,4 @@
 import { BlockNoteEditor } from "@blocknote/core";
-import { SuggestionMenu } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
@@ -10,8 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
-import { openEditorInsertMenu, type VeyloEditor } from "@/ui/editor/editor-commands.client";
+import {
+  closeEditorInsertMenu,
+  openEditorInsertMenu,
+  type VeyloEditor,
+} from "@/ui/editor/editor-commands.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
+import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import css from "@/styles.css?inline";
 import styles from "@/ui/editor/editor.module.css";
@@ -58,6 +62,7 @@ function mountEditor(editor: VeyloEditor) {
             emojiPicker: false,
           },
           createElement(EditorSlashMenuController),
+          createElement(EditorInsertMenuController),
         ),
       ),
     );
@@ -190,17 +195,19 @@ describe("selection restoration on cancel", () => {
     const updates: Uint8Array[] = [];
     doc.on("update", (u: Uint8Array) => updates.push(u));
 
-    // 1. Mid-codeBlock caret (offset 6 inside "const alpha = 1;")
+    // 1. Mid-codeBlock caret (offset 6 inside "const alpha = 1;") stays untouched when menu opens & cancels
     setSelectionOffset(editor, 1, 6);
     expect(editor.prosemirrorState.selection.$from.parentOffset).toBe(6);
     flushSync(() => openEditorInsertMenu(editor, code.id));
     await waitForMenu();
-    flushSync(() => editor.getExtension(SuggestionMenu)?.closeMenu());
+    expect(editor.getTextCursorPosition().block.id).toBe(code.id);
+    expect(editor.prosemirrorState.selection.$from.parentOffset).toBe(6);
+    flushSync(() => closeEditorInsertMenu(editor));
     await waitForMenu();
     expect(editor.getTextCursorPosition().block.id).toBe(code.id);
     expect(editor.prosemirrorState.selection.$from.parentOffset).toBe(6);
 
-    // 2. Range selection in para while SideMenu + targets code block
+    // 2. Range selection in para while SideMenu + targets code block stays intact throughout
     setSelectionOffset(editor, 0, 2, 5);
     const getSelectedText = () => {
       const { doc: pmDoc, selection } = editor.prosemirrorState;
@@ -209,7 +216,8 @@ describe("selection restoration on cancel", () => {
     expect(getSelectedText()).toBe("llo");
     flushSync(() => openEditorInsertMenu(editor, code.id));
     await waitForMenu();
-    flushSync(() => editor.getExtension(SuggestionMenu)?.closeMenu());
+    expect(getSelectedText()).toBe("llo");
+    flushSync(() => closeEditorInsertMenu(editor));
     await waitForMenu();
 
     expect(editor.getTextCursorPosition().block.id).toBe(para.id);
@@ -251,7 +259,7 @@ describe("selection restoration on cancel", () => {
     Y.applyUpdate(doc1, Y.encodeStateAsUpdate(doc2));
     await waitForMenu();
 
-    flushSync(() => editor1.getExtension(SuggestionMenu)?.closeMenu());
+    flushSync(() => closeEditorInsertMenu(editor1));
     await waitForMenu();
     expect(
       editor1.prosemirrorState.doc.textBetween(
@@ -267,7 +275,7 @@ describe("selection restoration on cancel", () => {
     Y.applyUpdate(doc1, Y.encodeStateAsUpdate(doc2));
     await waitForMenu();
 
-    expect(() => flushSync(() => editor1.getExtension(SuggestionMenu)?.closeMenu())).not.toThrow();
+    expect(() => flushSync(() => closeEditorInsertMenu(editor1))).not.toThrow();
     await waitForMenu();
     expect(editor1.document.length).toBeGreaterThan(0);
     doc1.destroy();

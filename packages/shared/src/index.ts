@@ -1,110 +1,21 @@
 import * as v from "valibot";
 import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
 import { devicePublicKeySchema, deviceStatusSchema, fingerprintSchema } from "./device-auth";
-import {
-  accountDisplayNameEnvelopeSchema,
-  b64,
-  credentialIdSchema,
-  type Envelope,
-  envelopeSchema,
-  idSchema,
-} from "./primitives";
-import { checkedObject, checkedVariant, hasValidPreviousKeyVersions } from "./validation";
+import { keyBundleSchema } from "./key-bundle";
+import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
+import { accountDisplayNameEnvelopeSchema, b64, envelopeSchema, idSchema } from "./primitives";
+import { checkedObject, checkedVariant } from "./validation";
 export * from "./primitives";
 export * from "./device-auth";
 export * from "./device-approval";
-export const kdfSchema = checkedObject({
-  algorithm: v.literal("argon2id"),
-  salt: b64,
-  memory: v.literal(65536),
-  iterations: v.literal(3),
-  parallelism: v.literal(1),
-});
-const wrappedVaultSchema = checkedObject({
-  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-  master: envelopeSchema,
-  recovery: envelopeSchema,
-});
-export const vaultKeySchema = v.pipe(
-  checkedObject({
-    ...wrappedVaultSchema.pipe[1].entries,
-    id: idSchema, // Retain retired vault keys so existing encrypted backups remain recoverable.
-    kind: v.picklist(["notes", "passwords"]),
-    previous: v.optional(v.pipe(v.array(wrappedVaultSchema), v.maxLength(100)), () => []),
-  }),
-  v.check((vault) => hasValidPreviousKeyVersions(vault)),
-);
-const keyEnvelopeSchema = checkedObject({
-  ...envelopeSchema.pipe[1].entries,
-  data: v.pipe(b64, v.length(64)),
-});
-const passkeyAccessSchema = checkedObject({
-  v: v.literal(1),
-  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
-  recovery: keyEnvelopeSchema,
-  credentials: v.pipe(
-    v.array(checkedObject({ id: credentialIdSchema, key: keyEnvelopeSchema })),
-    v.maxLength(16),
-    v.check((entries) => new Set(entries.map(({ id }) => id)).size === entries.length),
-  ),
-});
-export const keyBundleSchema = v.pipe(
-  checkedObject({
-    v: v.literal(1),
-    id: idSchema,
-    kdf: v.nullable(kdfSchema),
-    vaults: v.pipe(v.array(vaultKeySchema), v.minLength(1), v.maxLength(2)),
-    passkeyAccess: v.optional(passkeyAccessSchema),
-  }),
-  v.check(
-    (b) =>
-      (b.kdf === null) === Boolean(b.passkeyAccess) &&
-      b.vaults.some((vault) => vault.kind === "notes") &&
-      new Set(b.vaults.map((vault) => vault.kind)).size === b.vaults.length &&
-      new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length,
-  ),
-);
-export type KeyBundle = v.InferOutput<typeof keyBundleSchema>;
-function sameRecoveryEnvelope(previous: Envelope, next?: Envelope) {
-  return next?.iv === previous.iv && next.data === previous.data;
-}
-export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
-  const access = previous.passkeyAccess;
-  if (!access) return true;
-  const updated = next.passkeyAccess;
-  if (!updated) return false;
-  const prevVersion = access.keyVersion ?? 1;
-  const nextVersion = updated.keyVersion ?? 1;
-  if (nextVersion === prevVersion + 1) return true;
-  if (nextVersion !== prevVersion) return false;
-  if (!sameRecoveryEnvelope(access.recovery, updated.recovery)) return false;
-  return access.credentials.every(({ id, key }) =>
-    sameRecoveryEnvelope(key, updated.credentials.find((entry) => entry.id === id)?.key),
-  );
-}
-export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
-  if (next.vaults.length !== previous.vaults.length) return false;
-  if (new Set(next.vaults.map((vault) => vault.id)).size !== next.vaults.length) return false;
-  return previous.vaults.every((vault) => {
-    const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
-    if (
-      !updated ||
-      updated.keyVersion < vault.keyVersion ||
-      !hasValidPreviousKeyVersions(updated)
-    ) {
-      return false;
-    }
-    const history = new Map(updated.previous.map((key) => [key.keyVersion, key.recovery]));
-    const current =
-      updated.keyVersion === vault.keyVersion ? updated.recovery : history.get(vault.keyVersion);
-    return (
-      sameRecoveryEnvelope(vault.recovery, current) &&
-      vault.previous.every(({ keyVersion, recovery }) =>
-        sameRecoveryEnvelope(recovery, history.get(keyVersion)),
-      )
-    );
-  });
-}
+export {
+  kdfSchema,
+  keyBundleSchema,
+  vaultKeySchema,
+  preservesPasskeyAccess,
+  preservesRecoveryKeys,
+  type KeyBundle,
+} from "./key-bundle";
 export const pageMetadataSchema = checkedObject({
   ...envelopeSchema.pipe[1].entries,
   data: v.pipe(b64, v.maxLength(8192)),
@@ -202,21 +113,38 @@ export const workspaceMemberSchema = checkedObject({
   role: workspaceRoleSchema,
 });
 export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
-export const workspaceSchema = checkedObject({
+const workspaceFields = checkedObject({
   id: idSchema,
   ownerId: idSchema,
-  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(101))),
+  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  history: v.optional(keyHistorySegmentSchema),
   revoked: v.optional(v.boolean()),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
 });
+function validWorkspaceHistory({
+  id,
+  keyVersion = 1,
+  history,
+}: v.InferOutput<typeof workspaceFields>) {
+  return history
+    ? history.kind === "workspace" &&
+        history.vaultId === id &&
+        history.head.keyVersion === keyVersion
+    : keyVersion <= MAX_LEGACY_KEYS;
+}
+export const workspaceSchema = v.pipe(...workspaceFields.pipe, v.check(validWorkspaceHistory));
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
-export const workspaceInvitationPreviewSchema = checkedObject({
+const workspaceInvitationPreviewFields = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),
   encryptedKey: envelopeSchema,
 });
+export const workspaceInvitationPreviewSchema = v.pipe(
+  ...workspaceInvitationPreviewFields.pipe,
+  v.check((preview) => validWorkspaceHistory(preview)),
+);
 export const syncStatusSchema = checkedObject({
   type: v.literal("status"),
   selective: v.optional(v.boolean()),
@@ -290,7 +218,10 @@ export async function syncFingerprint(value: unknown) {
 }
 export function workspaceFingerprint(workspaces: Workspace[]) {
   return syncFingerprint(
-    workspaces.filter((entry) => !entry.revoked).toSorted((a, b) => a.id.localeCompare(b.id)),
+    workspaces
+      .filter((entry) => !entry.revoked)
+      .map((entry) => v.parse(workspaceSchema, entry))
+      .toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 }
 export const workspaceNameSchema = v.pipe(
@@ -299,17 +230,27 @@ export const workspaceNameSchema = v.pipe(
   v.minLength(1, "名前を入力してください"),
   v.maxLength(100, "名前は100文字以内にしてください"),
 );
-export const backupSchema = checkedObject({
-  format: v.literal("veylo-backup"),
-  version: v.literal(1),
-  bundle: keyBundleSchema,
-  items: v.pipe(v.array(encryptedItemSchema), v.maxLength(10000)),
-  attachments: v.array(attachmentSchema),
-  workspaces: v.optional(v.pipe(v.array(workspaceSchema), v.maxLength(1000))),
-  pendingPages: pendingBackupPagesSchema(encryptedItemSchema),
-  confirmedVersions: confirmedBackupVersionsSchema,
-  manifest: envelopeSchema,
-});
+export const backupSchema = v.pipe(
+  checkedObject({
+    format: v.literal("veylo-backup"),
+    version: v.picklist([1, 2]),
+    bundle: keyBundleSchema,
+    items: v.pipe(v.array(encryptedItemSchema), v.maxLength(10000)),
+    attachments: v.array(attachmentSchema),
+    workspaces: v.optional(v.pipe(v.array(workspaceSchema), v.maxLength(1000))),
+    pendingPages: pendingBackupPagesSchema(encryptedItemSchema),
+    confirmedVersions: confirmedBackupVersionsSchema,
+    history: v.optional(v.pipe(v.array(keyHistorySegmentSchema), v.maxLength(262_144))),
+    manifest: envelopeSchema,
+  }),
+  v.check(({ version, bundle, history }) =>
+    version === 1 ? !history && !bundle.vaults.some((vault) => vault.history) : Boolean(history),
+  ),
+  v.check(
+    ({ version, workspaces }) =>
+      version === 2 || !workspaces?.some((workspace) => workspace.history),
+  ),
+);
 export type Backup = v.InferOutput<typeof backupSchema>;
 export const conflictSchema = checkedObject({
   item: encryptedItemSchema,

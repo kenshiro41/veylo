@@ -252,6 +252,12 @@ it("keeps grant limits and optional/default device fields", () => {
   expect(
     v.safeParse(keysUpdateSchema, {
       ...keyUpdate,
+      grants: Array.from({ length: 64 }, () => ({ ...grant })),
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(keysUpdateSchema, {
+      ...keyUpdate,
       grants: Array.from({ length: 65 }, () => ({ ...grant })),
     }).success,
   ).toBe(false);

@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { requireValue } from "@veylo/shared";
+import { idSchema, requireValue } from "@veylo/shared";
+import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   accountDisplayNameUpdateSchema,
   keysFenceSchema,
@@ -15,6 +16,12 @@ export const accountRoutes = new Hono<AppEnv>();
 accountRoutes.get("/api/keys", async (c) => {
   const row = await accounts(c).account(currentSession(c).userId);
   return c.json({ bundle: requireValue(row).bundle, version: requireValue(row).bundleVersion });
+});
+
+accountRoutes.get("/api/keys/history/:id/:generation", async (c) => {
+  const id = v.parse(idSchema, c.req.param("id"));
+  const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
+  return c.json(await accounts(c).personalKeyHistory(currentSession(c).userId, id, generation));
 });
 
 accountRoutes.post("/api/keys", async (c) => {

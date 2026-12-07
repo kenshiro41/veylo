@@ -326,6 +326,8 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 | `sessions`                 | セッショントークンのハッシュ、有効期限、再認証日時、端末 ID、credential ID                                        |
 | `vaults`                   | 所有者、`notes` / `workspace` 種別、暗号/鍵バージョン、更新日時、削除状態                                         |
 | `vault_keys`               | 各世代の KEK / 復旧鍵でラップした VMK                                                                             |
+| `key_history_segments`     | 個人・共有 VMK の認証付き履歴セグメント。保管庫 ID と世代で特定し、追加後は履歴を保持する                         |
+| `registration_key_history` | ローカル保管庫の同期登録で仮保存する個人鍵履歴。登録チャレンジの期限を持つ                                        |
 | `sync_events`              | 各版の暗号文、ページ版、同期カーソル、mutation ID、一覧変更フラグ                                                 |
 | `auth_challenges`          | 目的・ユーザー/セッションに束縛した使い捨て challenge                                                             |
 | `device_key_grants`        | 承認済み端末ごとの署名付き ECDH 鍵共有（VAK ラップ）                                                              |

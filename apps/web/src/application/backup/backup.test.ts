@@ -1,6 +1,7 @@
 const fail = () => {
   throw new Error("Attachment storage failed");
 };
+import * as v from "valibot";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import {
   BACKUP_LIMIT_MIB,
@@ -9,6 +10,7 @@ import {
   restoreMissing,
   writeBackup,
 } from "@/application/backup/backup.client";
+import { readKeyHistory, writeKeyHistory } from "@/application/key-history.client";
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
@@ -22,9 +24,11 @@ import {
   encode,
   itemKey,
   newWorkspace,
+  rotateWorkspace,
   unlockWorkspaces,
+  wrapWorkspaceKey,
 } from "@veylo/crypto";
-import { type Backup } from "@veylo/shared";
+import { type Backup, workspaceSchema } from "@veylo/shared";
 import { LocalStore, QUARANTINED_ATTACHMENT_PREFIX } from "@veylo/storage";
 import { requireValue } from "../../../../../tests/fixtures/required";
 import { deleteOwnedTestStore } from "../../../../../tests/fixtures/storage";
@@ -70,15 +74,154 @@ it("prevents an incomplete backup while an accessible page has only its navigati
 });
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
-  await restoreMissing(db, verified.backup);
+  await restoreMissing(db, verified.backup, verified.keys);
   const current = { ...data.items[0], revisionId: crypto.randomUUID() };
   await db.items.put({ id: current.id, item: current, version: 5, localOrder: 0 });
-  await restoreMissing(db, verified.backup);
+  await restoreMissing(db, verified.backup, verified.keys);
   expect((await db.items.get(current.id))?.item).toEqual(current);
   expect(await db.items.count()).toBe(1);
   expect(await db.queue.count()).toBe(1);
   expect(await db.revisions.count()).toBe(1);
   expect(await db.attachments.count()).toBe(1);
+});
+it("restores a newer shared history only where its committed descriptor can be stored", async () => {
+  const id = crypto.randomUUID();
+  const raw = crypto.getRandomValues(new Uint8Array(32 * 101));
+  const legacy = {
+    id,
+    ownerId: initial.bundle.id,
+    keyVersion: 101,
+    metadata: null,
+    access: await wrapWorkspaceKey(initial.bundle, initial.keys, id, raw),
+  };
+  raw.fill(0);
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [legacy]);
+  const migrated = await rotateWorkspace(initial.bundle, keys, legacy);
+  const root = requireValue(migrated.history);
+  await unlockWorkspaces(keys, initial.bundle, [migrated]);
+  const updated = await rotateWorkspace(initial.bundle, keys, migrated);
+  const fork = await rotateWorkspace(initial.bundle, keys, migrated);
+  await unlockWorkspaces(keys, initial.bundle, [updated], async () => root);
+  const latestKey = itemKey(keys, { vaultId: id, keyVersion: 103 });
+  const page = { ...createItem(), title: "Restored after shared key migration" };
+  const item = await encryptItem(latestKey, id, 103, page.id, page);
+  const asset = await encryptAttachment(latestKey, id, 103, new Uint8Array([6, 2]));
+  const backup = await createBackup(
+    initial.bundle,
+    keys,
+    [item],
+    [asset],
+    [updated],
+    undefined,
+    undefined,
+    [root],
+  );
+  const verified = await readBackup(JSON.stringify(backup), initial.recoveryKey);
+  await db.meta.put({ key: "bundle", value: initial.bundle });
+  for (const existing of [legacy, fork]) {
+    await db.meta.put({ key: "workspaces", value: [existing] });
+    await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow(
+      "空のブラウザプロファイル",
+    );
+    expect((await db.meta.get("workspaces"))?.value).toEqual([existing]);
+    expect(await db.items.count()).toBe(0);
+    expect(await db.attachments.count()).toBe(0);
+    expect(await db.queue.count()).toBe(0);
+    expect(await readKeyHistory(db)(id, root.head)).toBeUndefined();
+  }
+  // A locally authenticated descendant of a different 103-generation fork must
+  // not accept the archive, even though its generation is newer.
+  await unlockWorkspaces(keys, initial.bundle, [fork], async () => root);
+  const forkDescendant = await rotateWorkspace(initial.bundle, keys, fork);
+  await db.meta.put({ key: "workspaces", value: [forkDescendant] });
+  await writeKeyHistory(db, [root, requireValue(fork.history)]);
+  const before = await db.meta.toArray();
+  await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow(
+    "空のブラウザプロファイル",
+  );
+  expect(await db.meta.toArray()).toEqual(before);
+  for (const table of [db.items, db.attachments, db.queue, db.revisions, db.conflicts]) {
+    expect(await table.count()).toBe(0);
+  }
+
+  // The same archive is valid when generation 103 is an authenticated ancestor.
+  await unlockWorkspaces(keys, initial.bundle, [updated], async () => root);
+  const descendant = await rotateWorkspace(initial.bundle, keys, updated);
+  await db.meta.put({ key: "workspaces", value: [descendant] });
+  await writeKeyHistory(db, [root, requireValue(updated.history)]);
+  await restoreMissing(db, verified.backup, verified.keys);
+  expect((await db.meta.get("workspaces"))?.value).toEqual([descendant]);
+  const targetKeys = new Map(initial.keys);
+  await unlockWorkspaces(targetKeys, initial.bundle, [descendant], readKeyHistory(db));
+  const restoredItem = requireValue(await db.items.get(page.id)).item;
+  expect(await decryptItem(itemKey(targetKeys, restoredItem), restoredItem)).toEqual(page);
+  expect(
+    await decryptAttachment(targetKeys, requireValue(await db.attachments.get(asset.id)).asset),
+  ).toEqual(new Uint8Array([6, 2]));
+  expect(await db.queue.count()).toBe(1);
+  targetKeys.clear();
+
+  const empty = new LocalStore(`backup-history-${crypto.randomUUID()}`);
+  try {
+    await restoreMissing(empty, verified.backup, verified.keys);
+    const reopened = new Map(initial.keys);
+    const workspaces = v.parse(
+      v.array(workspaceSchema),
+      (await empty.meta.get("workspaces"))?.value,
+    );
+    await unlockWorkspaces(reopened, initial.bundle, workspaces, readKeyHistory(empty));
+    const restored = requireValue(await empty.items.get(page.id)).item;
+    expect(await decryptItem(itemKey(reopened, restored), restored)).toEqual(page);
+    expect(
+      await decryptAttachment(reopened, requireValue(await empty.attachments.get(asset.id)).asset),
+    ).toEqual(new Uint8Array([6, 2]));
+  } finally {
+    await deleteOwnedTestStore(empty);
+  }
+});
+it("checks actual legacy VMKs for same-generation and older shared backups", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Legacy");
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [shared]);
+  const archived = await rotateWorkspace(initial.bundle, keys, shared);
+  const fork = await rotateWorkspace(initial.bundle, keys, shared);
+  await unlockWorkspaces(keys, initial.bundle, [archived]);
+  const key = itemKey(keys, { vaultId: shared.id, keyVersion: 2 });
+  const page = createItem();
+  const item = await encryptItem(key, shared.id, 2, page.id, page);
+  const asset = await encryptAttachment(key, shared.id, 2, new Uint8Array([3]));
+  const backup = await createBackup(initial.bundle, keys, [item], [asset], [archived]);
+  const verified = await readBackup(JSON.stringify(backup), initial.recoveryKey);
+
+  await unlockWorkspaces(keys, initial.bundle, [fork]);
+  const forkDescendant = await rotateWorkspace(initial.bundle, keys, fork);
+  await db.meta.put({ key: "bundle", value: initial.bundle });
+  for (const existing of [fork, forkDescendant]) {
+    await db.meta.put({ key: "workspaces", value: [existing] });
+    const before = await db.meta.toArray();
+    await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow(
+      "空のブラウザプロファイル",
+    );
+    expect(await db.meta.toArray()).toEqual(before);
+    for (const table of [db.items, db.attachments, db.queue, db.revisions, db.conflicts]) {
+      expect(await table.count()).toBe(0);
+    }
+  }
+
+  await unlockWorkspaces(keys, initial.bundle, [archived]);
+  const descendant = await rotateWorkspace(initial.bundle, keys, archived);
+  await db.meta.put({ key: "workspaces", value: [descendant] });
+  await restoreMissing(db, verified.backup, verified.keys);
+  expect((await db.meta.get("workspaces"))?.value).toEqual([descendant]);
+  await unlockWorkspaces(keys, initial.bundle, [descendant]);
+  const restoredItem = requireValue(await db.items.get(page.id)).item;
+  expect(await decryptItem(itemKey(keys, restoredItem), restoredItem)).toEqual(page);
+  expect(
+    await decryptAttachment(keys, requireValue(await db.attachments.get(asset.id)).asset),
+  ).toEqual(new Uint8Array([3]));
+  keys.clear();
+  verified.keys.clear();
 });
 it("estimates a small backup and restores the page, its uncached attachment, and a cached attachment", async () => {
   const cached = data.attachments[0];
@@ -104,7 +247,7 @@ it("estimates a small backup and restores the page, its uncached attachment, and
   const verified = await readBackup(text, initial.recoveryKey);
   const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
   try {
-    await restoreMissing(restored, verified.backup);
+    await restoreMissing(restored, verified.backup, verified.keys);
     const restoredItem = requireValue(await restored.items.get(item.id)).item;
     expect(await decryptItem(itemKey(verified.keys, restoredItem), restoredItem)).toEqual(page);
     expect(await restored.attachments.count()).toBe(2);
@@ -155,7 +298,7 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
     (await db.attachments.toArray()).map((row) => row.asset),
   );
   await db.attachments.clear();
-  await restoreMissing(db, verified.backup);
+  await restoreMissing(db, verified.backup, verified.keys);
   expect(await db.attachments.count()).toBe(1001);
   const restored = await db.attachments.bulkGet(assets.map((asset) => asset.id));
   expect(restored.map((row) => row?.asset)).toEqual(assets);
@@ -163,7 +306,9 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
 it("rolls back the whole restore if attachment storage fails", async () => {
   db.attachments.hook("creating", fail);
   try {
-    await expect(restoreMissing(db, data)).rejects.toThrow("Attachment storage failed");
+    await expect(restoreMissing(db, data, initial.keys)).rejects.toThrow(
+      "Attachment storage failed",
+    );
   } finally {
     db.attachments.hook("creating").unsubscribe(fail);
   }
@@ -175,7 +320,7 @@ it("rolls back the whole restore if attachment storage fails", async () => {
 it("checks key compatibility again at commit time if the stored bundle has changed", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
   await db.meta.put({ key: "bundle", value: { ...initial.bundle, id: crypto.randomUUID() } });
-  await expect(restoreMissing(db, verified.backup)).rejects.toThrow("別の保管庫");
+  await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow("別の保管庫");
   expect(await db.items.count()).toBe(0);
   expect(await db.attachments.count()).toBe(0);
 });
@@ -233,7 +378,7 @@ it("preserves unknown keyVersion attachments when backup fails and clears attach
     key: `${QUARANTINED_ATTACHMENT_PREFIX}${asset.id}`,
     value: { id: asset.id, asset, reason: "corrupt", quarantinedAt: 1 },
   });
-  await restoreMissing(db, data);
+  await restoreMissing(db, data, initial.keys);
   expect(await db.quarantinedAttachments()).toEqual([]);
   expect((await db.attachments.get(asset.id))?.uploaded).toBe(0);
 });

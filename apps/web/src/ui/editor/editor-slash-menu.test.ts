@@ -1,5 +1,4 @@
 import { BlockNoteEditor } from "@blocknote/core";
-import { SuggestionMenu } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
@@ -11,11 +10,14 @@ import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import {
+  closeEditorInsertMenu,
   commitEditorBlockInsert,
+  getEditorInsertMenuState,
   openEditorInsertMenu,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
+import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
 import {
   EditorSlashMenuController,
   EditorSlashMenuView,
@@ -92,6 +94,7 @@ function mountEditor(editor: VeyloEditor, dark: boolean) {
             emojiPicker: false,
           },
           createElement(EditorSlashMenuController),
+          createElement(EditorInsertMenuController),
         ),
       ),
     );
@@ -138,27 +141,27 @@ describe("non-mutating insert menu contract", () => {
     // 1. Open on non-empty paragraph and cancel
     editor.setTextCursorPosition(first, "end");
     flushSync(() => openEditorInsertMenu(editor, first.id));
-    expect(editor.getExtension(SuggestionMenu)?.shown()).toBe(true);
+    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: first.id });
     expect(docUpdateSpy).not.toHaveBeenCalled();
     expect(JSON.stringify(editor.document)).toBe(beforeSnapshot);
-    flushSync(() => editor.getExtension(SuggestionMenu)?.closeMenu());
-    expect(editor.getExtension(SuggestionMenu)?.shown()).toBe(false);
+    flushSync(() => closeEditorInsertMenu(editor));
+    expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     expect(docUpdateSpy).not.toHaveBeenCalled();
 
     // 2. Open on empty paragraph and cancel
     editor.setTextCursorPosition(empty, "end");
     flushSync(() => openEditorInsertMenu(editor, empty.id));
-    expect(editor.getExtension(SuggestionMenu)?.shown()).toBe(true);
+    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: empty.id });
     expect(docUpdateSpy).not.toHaveBeenCalled();
-    flushSync(() => editor.getExtension(SuggestionMenu)?.closeMenu());
+    flushSync(() => closeEditorInsertMenu(editor));
     expect(docUpdateSpy).not.toHaveBeenCalled();
 
-    // 3. Open on codeBlock and cancel (restores cursor without mutating doc)
+    // 3. Open on codeBlock and cancel (keeps cursor untouched without mutating doc)
     editor.setTextCursorPosition(code, "end");
     flushSync(() => openEditorInsertMenu(editor, code.id));
-    expect(editor.getExtension(SuggestionMenu)?.shown()).toBe(true);
+    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: code.id });
     expect(docUpdateSpy).not.toHaveBeenCalled();
-    flushSync(() => editor.getExtension(SuggestionMenu)?.closeMenu());
+    flushSync(() => closeEditorInsertMenu(editor));
     expect(docUpdateSpy).not.toHaveBeenCalled();
     expect(JSON.stringify(editor.document)).toBe(beforeSnapshot);
     expect(undoManager?.undoStack.length ?? 0).toBe(initialUndoLen);
