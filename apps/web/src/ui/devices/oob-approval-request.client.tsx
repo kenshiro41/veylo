@@ -1,7 +1,7 @@
 import { useSelector } from "@tanstack/react-store";
-import qrcode from "qrcode-generator";
 import { useEffect, useRef } from "react";
 import { formatOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
+import { createQrCodeDataUrl } from "@/application/qr-code.client";
 import { runtime } from "@/application/vault-runtime.client";
 import {
   confirmDeviceApproval,
@@ -17,10 +17,7 @@ import { Notice } from "@/ui/primitives/notice.client";
 import { type OobApprovalPayload } from "@veylo/shared";
 
 function qrImage(payload: OobApprovalPayload) {
-  const code = qrcode(0, "M");
-  code.addData(formatOobApprovalPayload(location.origin, payload), "Byte");
-  code.make();
-  return code.createDataURL(5, 20);
+  return createQrCodeDataUrl(formatOobApprovalPayload(location.origin, payload));
 }
 
 function useOobRequest() {

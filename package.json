@@ -80,8 +80,8 @@
     "yjs": "13.6.33"
   },
   "overrides": {
-    "@cloudflare/vite-plugin@1.70.1>ws": "8.23.0",
-    "@storybook/react-vite@10.6.8>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1",
+    "@cloudflare/vite-plugin>ws": "8.23.0",
+    "@storybook/react-vite>@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1",
     "esbuild": "0.28.2",
     "miniflare>ws": "8.23.0",
     "prosemirror-view": "1.42.9",
@@ -94,9 +94,9 @@
   "packageManager": "bun@1.4.5",
   "catalog": {
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vitest": "5.1.2",
+    "vitest": "5.1.1",
     "vite-plus": "1.8.0",
-    "@vitest/browser-playwright": "5.1.2",
-    "@vitest/coverage-v8": "5.1.2"
+    "@vitest/browser-playwright": "5.1.1",
+    "@vitest/coverage-v8": "5.1.1"
   }
 }
