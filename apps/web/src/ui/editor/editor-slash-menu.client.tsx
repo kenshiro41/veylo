@@ -11,9 +11,10 @@ import {
   type SuggestionMenuProps,
   useBlockNoteEditor,
   useEditorDOMElement,
+  useExtension,
   useExtensionState,
 } from "@blocknote/react";
-import { type MouseEvent, useEffect, useRef } from "react";
+import { type ComponentProps, type MouseEvent, useEffect, useRef } from "react";
 import {
   cancelEditorInsertMenu,
   consumePendingInsertTarget,
@@ -21,6 +22,7 @@ import {
   type EditorCommandGroup,
   filterEditorBlockCommands,
   getEditorBlockCommands,
+  suppressInsertMenuRestore,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
@@ -218,13 +220,25 @@ function EditorSlashMenu({
   );
 }
 
-const slashMenuFloatingOptions = {
-  focusManagerProps: { disabled: true },
-  elementProps: {
-    onMouseDownCapture: preventMouseDown,
-    style: { zIndex: "var(--layer-popover)" },
-  },
-};
+function useSlashMenuFloatingOptions(
+  editor: VeyloEditor,
+  suggestionMenu: ReturnType<typeof useExtension<typeof SuggestionMenu>>,
+): NonNullable<ComponentProps<typeof SuggestionMenuController>["floatingUIOptions"]> {
+  return {
+    focusManagerProps: { disabled: true },
+    useFloatingOptions: {
+      onOpenChange: (open, _event, reason) => {
+        if (open) return;
+        if (reason !== "escape-key") suppressInsertMenuRestore(editor);
+        suggestionMenu.closeMenu();
+      },
+    },
+    elementProps: {
+      onMouseDownCapture: preventMouseDown,
+      style: { zIndex: "var(--layer-popover)" },
+    },
+  };
+}
 
 function shouldOpenSlashMenu(
   transaction: Parameters<
@@ -259,6 +273,8 @@ function useSlashMenuHandlers(editor: VeyloEditor) {
 /** Controller wiring `/` and mobile `+` through the shared non-mutating command contract. */
 export function EditorSlashMenuController() {
   const editor: VeyloEditor = useBlockNoteEditor();
+  const domElement = useEditorDOMElement();
+  const suggestionMenu = useExtension(SuggestionMenu, { editor });
   const suggestionState = useExtensionState(SuggestionMenu, { editor });
   const wasOpenRef = useRef(false);
 
@@ -268,7 +284,23 @@ export function EditorSlashMenuController() {
     wasOpenRef.current = isSlashOpen;
   }, [editor, isSlashOpen]);
 
+  useEffect(() => {
+    if (!isSlashOpen) return;
+    const handlePointerOrBlur = () => suppressInsertMenuRestore(editor);
+    const unsubscribeSelection = editor.onSelectionChange(() => {
+      if (!suggestionMenu.shown()) suppressInsertMenuRestore(editor);
+    });
+    domElement?.addEventListener("pointerdown", handlePointerOrBlur, true);
+    domElement?.addEventListener("blur", handlePointerOrBlur);
+    return () => {
+      unsubscribeSelection();
+      domElement?.removeEventListener("pointerdown", handlePointerOrBlur, true);
+      domElement?.removeEventListener("blur", handlePointerOrBlur);
+    };
+  }, [domElement, editor, isSlashOpen, suggestionMenu]);
+
   const { getItems, handleItemClick } = useSlashMenuHandlers(editor);
+  const floatingUIOptions = useSlashMenuFloatingOptions(editor, suggestionMenu);
 
   return (
     <SuggestionMenuController
@@ -277,7 +309,7 @@ export function EditorSlashMenuController() {
       getItems={getItems}
       onItemClick={handleItemClick}
       suggestionMenuComponent={EditorSlashMenu}
-      floatingUIOptions={slashMenuFloatingOptions}
+      floatingUIOptions={floatingUIOptions}
     />
   );
 }

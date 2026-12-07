@@ -476,6 +476,54 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.press("Backspace");
 
+  // Clicking another paragraph while SideMenu "+" menu is open dismisses menu without restoring prior selection.
+  await last.click();
+  await page.keyboard.press("End");
+  await last.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  const introParagraph = page.getByText("通常の本文。", { exact: false }).first();
+  await introParagraph.click();
+  await expect(menu).toBeHidden();
+  await page.keyboard.insertText("[click]");
+  await expect(introParagraph).toContainText("[click]");
+  await page.keyboard.press("ControlOrMeta+z");
+
+  // Consecutive code blocks allow SideMenu "+" to open and insert after target code block.
+  await editor.locator('[data-content-type="paragraph"]').last().click();
+  await page.keyboard.type("/code");
+  await menu.getByRole("option", { name: /^コードブロック/ }).click();
+  await page.keyboard.insertText("const first = 1;");
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.type("/code");
+  await menu.getByRole("option", { name: /^コードブロック/ }).click();
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.insertText("const second = 2;");
+  const secondCodeBlock = editor.locator('[data-content-type="codeBlock"]').last();
+  await page.locator(".bn-trailing-block").scrollIntoViewIfNeeded();
+  await secondCodeBlock.scrollIntoViewIfNeeded();
+  await secondCodeBlock.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  const dividersAfterCodeBefore = await page
+    .locator('.bn-editor [data-content-type="divider"]')
+    .count();
+  await menu.getByRole("option", { name: /^区切り線/ }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
+    dividersAfterCodeBefore + 1,
+  );
+  expect(
+    await secondCodeBlock.evaluate(
+      (el) =>
+        el
+          .closest(".bn-block-outer")
+          ?.nextElementSibling?.querySelector('[data-content-type="divider"]') !== null,
+    ),
+  ).toBe(true);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ControlOrMeta+z");
+  await editor.locator('[data-content-type="paragraph"]').last().click();
+
   await page.keyboard.press("Enter");
   await page.keyboard.type("/");
   await expect(menu).toBeVisible();
