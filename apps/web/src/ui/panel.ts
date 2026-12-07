@@ -21,7 +21,12 @@ export type PanelReturn = { origin: HTMLElement };
 export type SidebarPanel = (panel: Panel, origin: HTMLButtonElement) => void;
 export type OpenPanel = (panel: Panel, returnTo?: PanelReturn) => void;
 
-export function sessionInvalidated(previous: Session | null, next: Session | null): boolean {
+export type SessionBoundary = Pick<Session, "userId" | "deviceId" | "approved">;
+
+export function sessionInvalidated(
+  previous: SessionBoundary | null,
+  next: SessionBoundary | null,
+): boolean {
   if (!previous) return false;
   return (
     !next ||
@@ -31,12 +36,18 @@ export function sessionInvalidated(previous: Session | null, next: Session | nul
   );
 }
 
-type ScopeSnapshot = Pick<
-  VaultState,
-  "phase" | "selected" | "workspaceId" | "accountId" | "session"
->;
+export type QuickOpenScopeBoundary = {
+  accountId?: string;
+  workspaceId: string | null;
+  session: SessionBoundary | null;
+};
 
-function quickOpenScopeChanged(previous: ScopeSnapshot, state: ScopeSnapshot): boolean {
+type ScopeSnapshot = Pick<VaultState, "phase" | "selected"> & QuickOpenScopeBoundary;
+
+export function quickOpenScopeChanged(
+  previous: QuickOpenScopeBoundary,
+  state: QuickOpenScopeBoundary,
+): boolean {
   return (
     state.workspaceId !== previous.workspaceId ||
     state.accountId !== previous.accountId ||

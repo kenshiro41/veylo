@@ -1,4 +1,5 @@
 import { buildPageTree } from "@/ui/pages/page-tree-model";
+import { type QuickOpenScopeBoundary, quickOpenScopeChanged, sessionInvalidated } from "@/ui/panel";
 import { type Item } from "@veylo/core";
 
 export const MAX_QUICK_OPEN_RESULTS = 50;
@@ -18,12 +19,9 @@ export type QuickOpenResult = {
   uncachedCount: number;
 };
 
-type QuickOpenScopeState = {
+type QuickOpenScopeState = QuickOpenScopeBoundary & {
   phase: "loading" | "setup" | "locked" | "open";
-  accountId?: string;
-  workspaceId: string | null;
   selected: string | null;
-  session: { userId: string } | null;
 };
 
 export type RecentPageHistory = {
@@ -152,36 +150,75 @@ export function buildQuickOpenResults(input: {
   };
 }
 
-function scopeOf(state: QuickOpenScopeState): string {
-  if (state.phase !== "open") return "";
-  return `${state.accountId ?? ""}:${state.workspaceId ?? ""}:${state.session?.userId ?? ""}`;
+function cloneScopeState(state: QuickOpenScopeState): QuickOpenScopeState {
+  return {
+    phase: state.phase,
+    accountId: state.accountId,
+    workspaceId: state.workspaceId,
+    selected: state.selected,
+    session: state.session
+      ? {
+          userId: state.session.userId,
+          deviceId: state.session.deviceId,
+          approved: state.session.approved,
+        }
+      : null,
+  };
+}
+
+function isSessionInvalidatedInSameWorkspace(
+  previous: QuickOpenScopeState,
+  next: QuickOpenScopeState,
+): boolean {
+  return (
+    sessionInvalidated(previous.session, next.session) &&
+    next.accountId === previous.accountId &&
+    next.workspaceId === previous.workspaceId
+  );
+}
+
+function initialRecentIds(selected: string | null): string[] {
+  return selected ? [selected] : [];
 }
 
 export function createRecentPageHistory(max = 20): RecentPageHistory {
-  let scope = "";
+  let lastState: QuickOpenScopeState | null = null;
   let recentIds: string[] = [];
 
   const clear = () => {
-    scope = "";
+    lastState = null;
     recentIds = [];
   };
 
   const record = (state: QuickOpenScopeState) => {
-    const nextScope = scopeOf(state);
-    if (!nextScope) {
+    if (state.phase !== "open") {
       clear();
       return;
     }
-    if (nextScope !== scope) {
-      scope = nextScope;
-      recentIds = state.selected ? [state.selected] : [];
+    if (!lastState) {
+      lastState = cloneScopeState(state);
+      recentIds = initialRecentIds(state.selected);
       return;
     }
-    if (!state.selected || recentIds[0] === state.selected) return;
+    if (quickOpenScopeChanged(lastState, state)) {
+      const invalidatedSameWorkspace = isSessionInvalidatedInSameWorkspace(lastState, state);
+      clear();
+      lastState = cloneScopeState(state);
+      recentIds = invalidatedSameWorkspace ? [] : initialRecentIds(state.selected);
+      return;
+    }
+    const previousSelected = lastState.selected;
+    lastState = cloneScopeState(state);
+    if (!state.selected || state.selected === previousSelected) return;
     recentIds = [state.selected, ...recentIds.filter((id) => id !== state.selected)].slice(0, max);
   };
 
-  const ids = (state: QuickOpenScopeState) => (scopeOf(state) === scope ? [...recentIds] : []);
+  const ids = (state: QuickOpenScopeState) => {
+    if (state.phase !== "open" || !lastState || quickOpenScopeChanged(lastState, state)) {
+      return [];
+    }
+    return [...recentIds];
+  };
 
   return { record, ids, clear };
 }

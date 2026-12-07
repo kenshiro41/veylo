@@ -58,26 +58,36 @@ function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
     sessionInvalidated(previous.session, next.session)
   );
 }
+function useRecentPageHistory(): RecentPageHistory {
+  const [recentHistory] = useState(() => createRecentPageHistory());
+  useEffect(() => {
+    recentHistory.record(useVault.getState());
+    const unsubscribe = useVault.subscribe((state) => {
+      recentHistory.record(state);
+    });
+    return () => {
+      unsubscribe();
+      recentHistory.clear();
+    };
+  }, [recentHistory]);
+  return recentHistory;
+}
 function useVaultSubscriptions({
   queryClient,
   setPanel,
   resetNotifications,
-  recentHistory,
   onLeaveOpen,
 }: {
   queryClient: QueryClient;
   setPanel: Dispatch<SetStateAction<Panel>>;
   resetNotifications: () => void;
-  recentHistory: RecentPageHistory;
   onLeaveOpen: () => void;
 }) {
   useEffect(() => {
     let last = useVault.getState();
-    recentHistory.record(last);
-    const unsubscribe = useVault.subscribe((state) => {
+    return useVault.subscribe((state) => {
       const previous = last;
       last = state;
-      recentHistory.record(state);
       if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
       if (shouldResetPanel(state, previous)) {
         setPanel((current) => resetPanelOnChange(current, state, previous));
@@ -89,11 +99,7 @@ function useVaultSubscriptions({
         queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
       }
     });
-    return () => {
-      unsubscribe();
-      recentHistory.clear();
-    };
-  }, [queryClient, setPanel, resetNotifications, recentHistory, onLeaveOpen]);
+  }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
 function VaultScreen({
   dark,
@@ -230,7 +236,7 @@ function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
   const accountId = useVault((state) => state.accountId);
   const workspaceId = useVault((state) => state.workspaceId);
-  const [recentHistory] = useState(() => createRecentPageHistory());
+  const recentHistory = useRecentPageHistory();
   const { panel, finalFocus, recentPageIds, setPanel, openPanel, navigationFocus } =
     usePanelRequest(recentHistory);
   const reviewRef = useRef<HTMLButtonElement>(null);
@@ -248,7 +254,6 @@ function useAppModel(queryClient: QueryClient) {
     queryClient,
     setPanel,
     resetNotifications: notifications.reset,
-    recentHistory,
     onLeaveOpen: markLeaveOpen,
   });
   const onLocked = () => {

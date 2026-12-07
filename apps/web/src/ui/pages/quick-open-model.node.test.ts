@@ -134,14 +134,14 @@ it("formats multi-level hierarchy paths, tolerates missing parents and cycles, a
   expect(largeResult.entries).toHaveLength(MAX_QUICK_OPEN_RESULTS);
 });
 
-it("tracks unlocked recent page IDs and clears them on lock, workspace switch, account switch, or session change", () => {
+it("tracks unlocked recent page IDs and clears them on lock, workspace switch, account switch, or session invalidation", () => {
   const history = createRecentPageHistory(3);
   const base = {
     phase: "open" as const,
     accountId: "acc-1",
     workspaceId: "ws-1",
     selected: "p-1",
-    session: { userId: "acc-1" },
+    session: { userId: "acc-1", deviceId: "dev-1", approved: true },
   };
 
   history.record(base);
@@ -151,6 +151,46 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
   history.record({ ...base, selected: "p-4" });
   expect(history.ids(base)).toEqual(["p-4", "p-1", "p-3"]);
 
+  // Same user but deviceId change invalidates session and clears history synchronously
+  const otherDevice = {
+    ...base,
+    selected: "p-4",
+    session: { userId: "acc-1", deviceId: "dev-2", approved: true },
+  };
+  expect(history.ids(otherDevice)).toEqual([]);
+  history.record(otherDevice);
+  expect(history.ids(otherDevice)).toEqual([]);
+  history.record(otherDevice);
+  expect(history.ids(otherDevice)).toEqual([]);
+  history.record({ ...otherDevice, selected: "p-5" });
+  expect(history.ids(otherDevice)).toEqual(["p-5"]);
+
+  // Same user and device but approved true -> false invalidates session and clears history synchronously
+  const revoked = {
+    ...otherDevice,
+    selected: "p-5",
+    session: { userId: "acc-1", deviceId: "dev-2", approved: false },
+  };
+  expect(history.ids(revoked)).toEqual([]);
+  history.record(revoked);
+  expect(history.ids(revoked)).toEqual([]);
+
+  // Same user and device becoming approved (false -> true) does not drop newly recorded history
+  history.record({ ...revoked, selected: "p-6" });
+  const reapproved = {
+    ...revoked,
+    selected: "p-6",
+    session: { userId: "acc-1", deviceId: "dev-2", approved: true },
+  };
+  history.record(reapproved);
+  expect(history.ids(reapproved)).toEqual(["p-6"]);
+
+  // Dropping session to null while open clears history synchronously
+  const signedOut = { ...reapproved, session: null };
+  expect(history.ids(signedOut)).toEqual([]);
+  history.record(signedOut);
+  expect(history.ids(signedOut)).toEqual([]);
+
   // Workspace switch resets history immediately
   const ws2 = { ...base, workspaceId: "ws-2", selected: "p-9" };
   expect(history.ids(ws2)).toEqual([]);
@@ -158,7 +198,12 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
   expect(history.ids(ws2)).toEqual(["p-9"]);
 
   // Account switch resets history
-  const acc2 = { ...ws2, accountId: "acc-2", session: { userId: "acc-2" }, selected: "p-10" };
+  const acc2 = {
+    ...ws2,
+    accountId: "acc-2",
+    session: { userId: "acc-2", deviceId: "dev-9", approved: true },
+    selected: "p-10",
+  };
   expect(history.ids(acc2)).toEqual([]);
   history.record(acc2);
   expect(history.ids(acc2)).toEqual(["p-10"]);

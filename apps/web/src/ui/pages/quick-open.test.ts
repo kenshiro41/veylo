@@ -297,3 +297,122 @@ it("handles viewer workspaces, deleted pages, uncached page bodies, and overlay 
     await page.viewport(previousWidth, previousHeight);
   }
 });
+
+it("preserves non-favorite MRU page order across dialog toggles and AppShell re-renders, and clears it on session invalidation", async () => {
+  await workspace();
+  const wsId = useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
+  const pages = [
+    {
+      ...createItem(),
+      id: "00000000-0000-4000-8000-000000000101",
+      title: "Page One",
+      favorite: false,
+      order: 1,
+    },
+    {
+      ...createItem(),
+      id: "00000000-0000-4000-8000-000000000102",
+      title: "Page Two",
+      favorite: false,
+      order: 2,
+    },
+    {
+      ...createItem(),
+      id: "00000000-0000-4000-8000-000000000103",
+      title: "Page Three",
+      favorite: false,
+      order: 3,
+    },
+    {
+      ...createItem(),
+      id: "00000000-0000-4000-8000-000000000104",
+      title: "Page Four",
+      favorite: false,
+      order: 4,
+    },
+  ];
+  const baseSession = {
+    userId: initial.bundle.id,
+    deviceId: "device-primary",
+    approved: true,
+    csrfToken: "csrf-1",
+    expiresAt: Date.now() + 60_000,
+  };
+  flushSync(() => {
+    useVault.setState({
+      workspaceId: wsId,
+      items: pages,
+      selected: pages[2].id,
+      session: baseSession,
+    });
+  });
+
+  // Visit non-favorite pages in non-hierarchy order: Three -> One -> Four -> Two
+  for (const target of [pages[0], pages[3], pages[1]]) {
+    flushSync(() => {
+      useVault.setState({ selected: target.id });
+    });
+  }
+
+  // Trigger unrelated AppShell re-renders (Quick Open open/close, theme toggle, Settings open/close)
+  await userEvent.keyboard("{Control>}k{/Control}");
+  const dialog = page.getByRole("dialog", { name: "ページへ移動" });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByRole("dialog", { name: "設定とセキュリティ" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  // Reopen Quick Open: MRU order (Four -> One -> Three, then current Two) must survive
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await expect.element(dialog).toBeVisible();
+  const list = page.getByRole("listbox", { name: "移動先のページ" });
+  const options = list.getByRole("option");
+  await expect.element(options).toHaveLength(4);
+  await expect.element(options.nth(0)).toMatchTextContent(/Page Four/);
+  await expect.element(options.nth(1)).toMatchTextContent(/Page One/);
+  await expect.element(options.nth(2)).toMatchTextContent(/Page Three/);
+  await expect.element(options.nth(3)).toMatchTextContent(/Page Two/);
+
+  // Same user deviceId change closes Quick Open and clears MRU synchronously
+  flushSync(() => {
+    useVault.setState({
+      session: { ...baseSession, deviceId: "device-secondary" },
+    });
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await expect.element(dialog).toBeVisible();
+  await expect.element(options.nth(0)).toMatchTextContent(/Page One/);
+  await expect.element(options.nth(1)).toMatchTextContent(/Page Two/);
+  await expect.element(options.nth(2)).toMatchTextContent(/Page Three/);
+  await expect.element(options.nth(3)).toMatchTextContent(/Page Four/);
+  await userEvent.keyboard("{Escape}");
+
+  // Rebuild MRU then revoke approval (approved true -> false) while phase stays open
+  flushSync(() => {
+    useVault.setState({ selected: pages[3].id });
+  });
+  flushSync(() => {
+    useVault.setState({ selected: pages[0].id });
+  });
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await expect.element(dialog).toBeVisible();
+  await expect.element(options.nth(0)).toMatchTextContent(/Page Four/);
+
+  flushSync(() => {
+    useVault.setState({
+      session: { ...baseSession, deviceId: "device-secondary", approved: false },
+    });
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await expect.element(dialog).toBeVisible();
+  await expect.element(options.nth(0)).toMatchTextContent(/Page One/);
+  await expect.element(options.nth(1)).toMatchTextContent(/Page Two/);
+  await expect.element(options.nth(2)).toMatchTextContent(/Page Three/);
+  await expect.element(options.nth(3)).toMatchTextContent(/Page Four/);
+});
