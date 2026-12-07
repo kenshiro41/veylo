@@ -380,9 +380,7 @@ it("disables conflicting sync actions until the current session action finishes"
   await expect.element(sync).toBeEnabled();
   await stop.click();
   try {
-    await vi.waitFor(() =>
-      expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/logout"),
-    );
+    await vi.waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/logout"));
     await expect.element(stop).toBeDisabled();
     await expect.element(sync).toBeDisabled();
     expect(useVault.getState().session).toEqual(session);
