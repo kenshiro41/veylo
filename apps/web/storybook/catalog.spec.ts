@@ -274,4 +274,102 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto(storyUrl("forms-recoverykeyfield--disabled", theme));
     await expect(page.getByLabel("復旧キー", { exact: true })).toBeDisabled();
   });
+
+  for (const viewport of [
+    { width: 1280, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`quick open dialog supports keyboard search, IME, and focus return: ${theme} ${viewport.width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto(storyUrl("pages-quickopendialog--default", theme));
+      const trigger = page.getByRole("button", { name: "ページへ移動を開く", exact: true });
+      await trigger.click();
+
+      const dialog = page.getByRole("dialog", { name: "ページへ移動" });
+      const search = page.getByRole("combobox", { name: "移動先のページを検索" });
+      const result = dialog.getByRole("status", { name: "検索結果" });
+      await expect(dialog).toBeVisible();
+      await expect(search).toBeFocused();
+      await checkAccessibility(page);
+
+      await search.dispatchEvent("compositionstart");
+      await search.fill("該当なし");
+      await expect(result).toHaveText("");
+      await search.dispatchEvent("compositionend", { data: "該当なし" });
+      await expect(result).toHaveText("該当するページが見つかりません");
+
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+
+      await trigger.click();
+      await search.fill("キーボード");
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(page.getByText("現在のページ: キーボード移動の仕様")).toBeVisible();
+
+      await page.goto(storyUrl("pages-quickopendialog--uncached-bodies", theme));
+      await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
+      await expect(
+        page
+          .getByRole("dialog", { name: "ページへ移動" })
+          .getByText("未取得のページ本文（2件）はタイトルとタグのみ検索対象です"),
+      ).toBeVisible();
+      await checkAccessibility(page);
+
+      await page.goto(storyUrl("pages-quickopendialog--long-japanese", theme));
+      await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
+      await expect(
+        page
+          .getByRole("dialog", { name: "ページへ移動" })
+          .getByText(
+            "長い日本語のページタイトルがダイアログ一覧や選択状態で途切れずに折り返して読めることの確認用サンプル",
+            { exact: true },
+          ),
+      ).toBeVisible();
+      await checkAccessibility(page);
+
+      await page.goto(storyUrl("pages-quickopendialog--empty", theme));
+      await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
+      await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("ページがありません");
+      await checkAccessibility(page);
+    });
+  }
+}
+
+for (const viewport of [
+  { width: 1280, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`document search bar supports keyboard, IME, and contrast: ${viewport.width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto(storyUrl("editor-documentsearchbar--default", theme));
+      const bar = page.getByTestId("document-search");
+      await expect(bar).toBeVisible();
+      await expect(bar).toHaveAttribute("data-search-total", "4");
+      await expect(bar).toHaveAttribute("data-search-index", "1");
+      if (theme === "dark") {
+        const { paper } = await themeColors(page.locator(".story-canvas"));
+        await checkControlContrast(bar, paper, "borderTopColor");
+      }
+      await checkAccessibility(page);
+
+      const input = page.getByRole("searchbox", { name: "ページ内を検索" });
+      await input.focus();
+      await page.keyboard.press("Enter");
+      await expect(bar).toHaveAttribute("data-search-index", "2");
+      await page.keyboard.press("Shift+Enter");
+      await expect(bar).toHaveAttribute("data-search-index", "1");
+
+      await page.goto(storyUrl("editor-documentsearchbar--no-matches", theme));
+      await expect(page.getByRole("status", { name: "ページ内検索結果" })).toHaveText("一致なし");
+      await expect(page.getByRole("button", { name: "次の一致へ" })).toBeDisabled();
+      await checkAccessibility(page);
+    });
+  }
 }

@@ -70,6 +70,15 @@
   flex: 1 1 14rem;
 }
 
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
 @media (max-width: 960px) {
   .workspace {
     display: block;
@@ -90,8 +99,14 @@
 
   .topbar {
     min-height: 52px;
+    flex-wrap: nowrap;
     gap: var(--space-1);
     padding: var(--space-1) var(--space-3);
+  }
+
+  .breadcrumbs {
+    min-width: 0;
+    flex: 1 1 0;
   }
 
   .workspace:has([data-editor-title]:focus, :global(.bn-editor):focus) .topbar {
