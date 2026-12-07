@@ -276,6 +276,11 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/workspaces/join", { ok: true }],
     [`GET /api/workspaces/${f.workspaceId}/members`, [f.member]],
     [`PUT /api/workspaces/${f.workspaceId}/members/${f.memberId}`, { ok: true }],
+    [
+      `GET /api/workspaces/${f.workspaceId}/invitations`,
+      [{ id: f.invitationId, role: "editor", expiresAt: 1 }],
+    ],
+    [`DELETE /api/workspaces/${f.workspaceId}/invitations/${f.invitationId}`, { ok: true }],
     [`POST /api/workspaces/${f.workspaceId}/invitations`, { expiresAt: 1 }],
     [
       "POST /api/workspaces/invitations/preview",
@@ -426,6 +431,10 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   });
   expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);
   await api.v1.workspaces.members.update(f.workspaceId, f.memberId, { role: "viewer" });
+  expect(await api.v1.workspaces.invitations.list(f.workspaceId, signal)).toEqual([
+    { id: f.invitationId, role: "editor", expiresAt: 1 },
+  ]);
+  await api.v1.workspaces.invitations.cancel(f.workspaceId, f.invitationId);
   await api.v1.workspaces.invitations.create(f.workspaceId, {
     id: f.invitationId,
     token: "t".repeat(43),
