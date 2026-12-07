@@ -4,7 +4,11 @@ import { type SyncWork } from "@/application/sync/sync-work.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { canPublishWorkspaceDrafts } from "@/application/workspaces/workspace-drafts.client";
+import {
+  canPublishWorkspaceItem,
+  requiresCurrentWorkspaceDrafts,
+  workspaceAllowsWrites,
+} from "@/application/workspaces/workspace-drafts.client";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
 import { type EncryptedItem, recordSchema, requireValue } from "@veylo/shared";
 import {
@@ -181,6 +185,16 @@ export class VaultSyncConflicts {
     }
   };
 
+  private async canMergeCurrentDraft(
+    store: LocalStore,
+    conflict: Conflict,
+    version: number,
+    keys: Unlocked,
+  ) {
+    const row = await store.items.get(conflict.id);
+    return row && (await canPublishWorkspaceItem(store, row.item, version, keys));
+  }
+
   mergeConflicts = async (): Promise<Set<string>> => {
     const touchedIds = new Set<string>();
     if (useVault.getState().phase !== "open") return touchedIds;
@@ -195,8 +209,12 @@ export class VaultSyncConflicts {
       .then(async () => {
         const { bundle, workspaces } = useVault.getState();
         const workspace = workspaces.find(({ id }) => id === vault.id);
-        if (!(await canPublishWorkspaceDrafts(store, workspace, bundle?.id))) return;
+        if (!workspaceAllowsWrites(workspace)) return;
+        const currentOnly = requiresCurrentWorkspaceDrafts(workspace, bundle?.id);
         for (const conflict of await store.conflictsByVault(vault.id)) {
+          if (currentOnly && !(await this.canMergeCurrentDraft(store, conflict, vault.keyVersion, currentKeys))) {
+            continue;
+          }
           touchedIds.add(conflict.id);
           await this.mergeConflict(conflict, {
             epoch,
