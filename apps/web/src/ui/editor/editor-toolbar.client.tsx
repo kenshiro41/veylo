@@ -1,5 +1,3 @@
-import { components } from "@blocknote/ariakit";
-import { SuggestionMenu } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import {
   DesktopFormattingToolbarController,
@@ -7,10 +5,16 @@ import {
   getFormattingToolbarItems,
   MobileFormattingToolbarController,
   useBlockNoteEditor,
-  useExtension,
+  useComponentsContext,
   useVirtualKeyboard,
 } from "@blocknote/react";
 import { useEffect } from "react";
+import {
+  getEditorBlockTypeSelectItems,
+  openEditorInsertMenu,
+  type VeyloEditor,
+} from "@/ui/editor/editor-commands.client";
+import { formattingToolbarFloatingOptions } from "@/ui/editor/editor-controllers.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
 
@@ -53,7 +57,10 @@ export function CompactFormattingToolbarController() {
   return touch && keyboardOpen ? (
     <MobileFormattingToolbarController formattingToolbar={MobileCompactFormattingToolbar} />
   ) : (
-    <DesktopFormattingToolbarController formattingToolbar={CompactFormattingToolbar} />
+    <DesktopFormattingToolbarController
+      formattingToolbar={CompactFormattingToolbar}
+      floatingUIOptions={formattingToolbarFloatingOptions}
+    />
   );
 }
 
@@ -62,32 +69,34 @@ function MobileCompactFormattingToolbar() {
   return <CompactFormattingToolbar />;
 }
 
-function useOpenBlockMenu() {
-  const editor = useBlockNoteEditor();
-  const suggestionMenu = useExtension(SuggestionMenu);
+/** Shared formatting toolbar with unified Veylo block type labels and icons. */
+export function EditorFormattingToolbar() {
+  const editor: VeyloEditor = useBlockNoteEditor();
+  const blockTypeItems = getEditorBlockTypeSelectItems(editor);
+  return <FormattingToolbar blockTypeSelectItems={blockTypeItems} />;
+}
 
-  return () => {
-    const { block } = editor.getTextCursorPosition();
-    const target =
-      Array.isArray(block.content) && block.content.length === 0
-        ? block
-        : editor.insertBlocks([{ type: "paragraph" }], block, "after")[0];
-    editor.setTextCursorPosition(target);
-    suggestionMenu.openSuggestionMenu("/");
-  };
+function useCompactAddBlock(editor: VeyloEditor) {
+  return () => openEditorInsertMenu(editor);
 }
 
 function CompactFormattingToolbar() {
-  const openBlockMenu = useOpenBlockMenu();
+  const editor: VeyloEditor = useBlockNoteEditor();
+  const ui = useComponentsContext();
+  const blockTypeItems = getEditorBlockTypeSelectItems(editor);
+  const handleAddBlock = useCompactAddBlock(editor);
+
   return (
     <FormattingToolbar>
-      <components.FormattingToolbar.Button
-        label={ja.side_menu.add_block_label}
-        mainTooltip={ja.side_menu.add_block_label}
-        icon={<Icon name="plus" size={16} />}
-        onClick={openBlockMenu}
-      />
-      {getFormattingToolbarItems()}
+      {ui ? (
+        <ui.FormattingToolbar.Button
+          label={ja.side_menu.add_block_label}
+          mainTooltip={ja.side_menu.add_block_label}
+          icon={<Icon name="plus" size={16} />}
+          onClick={handleAddBlock}
+        />
+      ) : null}
+      {getFormattingToolbarItems(blockTypeItems)}
     </FormattingToolbar>
   );
 }

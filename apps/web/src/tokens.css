@@ -22,11 +22,14 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --border-width: 1px;
+  --disabled-opacity: 0.55;
+  --layer-editor-chrome: 15;
   --layer-notification: 40;
   --layer-backdrop: 50;
   --layer-sidebar: 60;
   --layer-popover: 70;
   --layer-modal: 80;
+  --shadow-popover: 0 6px 20px #0f172a1f;
   --focus-ring: 2px;
   --focus-offset: 3px;
   --paper: #fff;
@@ -66,5 +69,6 @@
   --on-accent: #090909;
   --danger: #f87171;
   --on-danger: #090909;
+  --shadow-popover: 0 8px 24px #00000066;
   color-scheme: dark;
 }
