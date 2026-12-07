@@ -90,6 +90,7 @@ export class VaultSyncTransport {
     vaultId: string,
     version: number,
     store: LocalStore = this.runtime.requireStore(),
+    currentOnly = false,
   ) => {
     const accountEpoch = this.runtime.accountGeneration;
     let asset = row.asset;
@@ -107,6 +108,7 @@ export class VaultSyncTransport {
         return;
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        if (currentOnly) return;
       }
       const epoch = this.runtime.generation;
       const bytes = await decryptAttachment(this.runtime.keys, asset);
@@ -179,8 +181,7 @@ export class VaultSyncTransport {
       .where("[asset.vaultId+uploaded]")
       .equals([vaultId, 0])
       .toArray()) {
-      if (currentOnly && row.asset.keyVersion !== version) continue;
-      await this.uploadPendingAttachment(row, vaultId, version, store);
+      await this.uploadPendingAttachment(row, vaultId, version, store, currentOnly);
     }
     return changedIds;
   }
