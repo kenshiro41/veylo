@@ -42,25 +42,30 @@ export function workspaceDraftScope(
   accountId: string | undefined,
 ) {
   if (!workspace || !requiresCurrentWorkspaceDrafts(workspace, accountId)) return;
-  return JSON.stringify([workspace.id, workspace.keyVersion, workspace.membershipId, workspace.role]);
+  return JSON.stringify([
+    workspace.id,
+    workspace.keyVersion,
+    workspace.membershipId,
+    workspace.role,
+  ]);
 }
 
 function heldAttachmentKey(id: string) {
   return `held-attachment:${id}`;
 }
 
-export async function holdWorkspaceAttachment(
-  store: LocalStore,
-  row: AttachmentRow,
-  scope: string,
-) {
+export async function holdWorkspaceAttachment(store: LocalStore, row: AttachmentRow, scope: string) {
   await store.meta.put({
     key: heldAttachmentKey(row.id),
     value: [scope, row.asset.keyVersion],
   });
 }
 
-export async function pendingWorkspaceAttachments(store: LocalStore, vaultId: string, scope?: string) {
+export async function pendingWorkspaceAttachments(
+  store: LocalStore,
+  vaultId: string,
+  scope?: string,
+) {
   const rows = await store.attachments
     .where("[asset.vaultId+uploaded]")
     .equals([vaultId, 0])
