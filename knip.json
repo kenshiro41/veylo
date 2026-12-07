@@ -25,7 +25,11 @@
       "ignoreBinaries": ["fc-match"],
       "ignoreDependencies": ["undici", "@vitejs/plugin-react"],
       "playwright": {
-        "config": ["playwright.config.ts", "playwright.preview.config.ts"]
+        "config": [
+          "playwright.config.ts",
+          "playwright.preview.config.ts",
+          "playwright.functional-preview.config.ts"
+        ]
       }
     },
     "apps/web": {
