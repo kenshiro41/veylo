@@ -157,10 +157,14 @@ function assertBackupPendingPages(
 ) {
   const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
   const pending = new Set<string>();
-  for (const { id, confirmed, baseVersion, initialBaseVersion } of backup.pendingPages ?? []) {
+  for (const entry of backup.pendingPages ?? []) {
+    const { id, confirmed, baseVersion, initialBaseVersion, draftKeyVersion } = entry;
     const draft = revisions.get(id);
     if (!draft || pending.has(id)) throw new Error("バックアップの未送信ページ情報が不正です");
     assertBackupInitialBase(initialBaseVersion, baseVersion);
+    if (draftKeyVersion !== undefined && draftKeyVersion > draft.keyVersion) {
+      throw new Error("バックアップの未送信ページ情報が不正です");
+    }
     if (confirmed) assertBackupConfirmedPage(draft, confirmed.item);
     pending.add(id);
   }
