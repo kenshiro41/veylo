@@ -3,7 +3,10 @@ import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError } from "@/application/vault-core.client";
-import { hasPublishableWorkspaceDrafts, workspaceAllowsWrites } from "@/application/workspaces/workspace-drafts.client";
+import {
+  hasPublishableWorkspaceDrafts,
+  workspaceAllowsWrites,
+} from "@/application/workspaces/workspace-drafts.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import {
@@ -68,9 +71,11 @@ export class VaultSyncStatus {
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
       workspaceFingerprint(list),
       store.hasPendingForVaults(personalVaultIds),
-      Promise.all(shared.map((workspace) =>
-        hasPublishableWorkspaceDrafts(store, workspace, bundle?.id, this.runtime.keys),
-      )),
+      Promise.all(
+        shared.map((workspace) =>
+          hasPublishableWorkspaceDrafts(store, workspace, bundle?.id, this.runtime.keys),
+        ),
+      ),
     ]);
     return { keys, workspaces, pending: pending || sharedPending.some(Boolean), bundle };
   }
