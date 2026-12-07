@@ -199,9 +199,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
-          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '2' }}
+          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '4' }}
           WORKERS: ${{ vars.NATIVE_CI_E2E_WORKERS || '2' }}
-          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '2' }}
+          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '4' }}
         run: |
           set -euo pipefail
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
@@ -265,6 +265,9 @@ jobs:
         run: |
           bun run test:e2e --list
           bun run test:ui:a11y --list
+          bun run test:e2e --config=playwright.functional-preview.config.ts --list
+          bun run test:ui:a11y --config=playwright.functional-preview.config.ts --list
+          bun run test:e2e 'editor-style.*\.spec\.ts$' --list
           bun run test:preview --project=pwa --list
           bun run test:preview --project=visual --list
           bun run test:preview --project=production --list
@@ -332,12 +335,15 @@ jobs:
           fi
 
   e2e:
+    name: e2e (${{ matrix.shard.index == 0 && 'editor-dev' || format('{0}, {1}', matrix.shard.index, matrix.shard.total) }})
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.e2e == 'true') }}
     strategy:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.prepare.outputs.e2e_shards || '[{"index":1,"total":1}]') }}
+        include:
+          - shard: { index: 0, total: 1 }
     runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',e2e,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
@@ -348,7 +354,14 @@ jobs:
       - uses: ./.github/actions/setup-chromium
         with:
           only-shell: "true"
-      - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS"
+      - name: Run functional E2E against the built app
+        if: matrix.shard.index != 0
+        run: bun run test:e2e --config=playwright.functional-preview.config.ts --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS" --reporter=list
+        env:
+          WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
+      - name: Run editor layout E2E against the development server
+        if: matrix.shard.index == 0
+        run: bun run test:e2e 'editor-style.*\.spec\.ts$' --workers="$WORKERS" --reporter=list
         env:
           WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
       - name: Preserve failed E2E diagnostics
@@ -376,7 +389,7 @@ jobs:
       - uses: ./.github/actions/setup-chromium
         with:
           only-shell: "true"
-      - run: bun run test:ui:a11y
+      - run: bun run test:ui:a11y --config=playwright.functional-preview.config.ts
 
   preview:
     needs: prepare
@@ -460,6 +473,11 @@ jobs:
   performance:
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.perf == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release candidates retain the original three consecutive samples on one VM.
+        sample: ${{ fromJSON(needs.prepare.outputs.release == 'true' && '[0]' || '[1,2,3]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -468,7 +486,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run perf
+        env:
+          PERF_SAMPLES: ${{ matrix.sample == 0 && '3' || '1' }}
 
   native-required:
     name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}

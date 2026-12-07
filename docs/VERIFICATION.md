@@ -53,7 +53,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 リリース前や広範囲の変更では `bun run check:release` を実行します。実行できなかった項目がある場合は項目と理由を明記します。E2E / PWA 実行前には起動中の dev / preview サーバーを終了してください。
 
-通常の E2E は dev サーバーで実行し、本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
+ローカルの E2E・アクセシビリティは dev サーバーで実行します。PR CI では機能 E2E・アクセシビリティをローカル D1 の移行とビルド後の Preview で実行し、開発モジュールを直接読み込む editor-style E2E は独立した dev ジョブで実行します。本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
 
 リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は [mutator.config.ts](../mutator.config.ts) に対する重要変異 104 件と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査・不正対象の拒否検査・合否判定契約の単体検査であり、いずれも変異の検出能力そのものを検証するものではありません。`bun run test:mutation:targets` は `Killed` または根拠を登録した等価判定（`mutator.accepted.json`）のみを合格とし、`Timeout`・`RuntimeError`・`CompileError`・`NoCoverage`・未実行・欠落・古いレポートによる偽の成功を拒否します。
 
@@ -98,7 +98,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 ## UI 回帰とアクセシビリティ
 
-- Playwright は責務別ディレクトリと project で選択します。開発サーバーは `playwright.config.ts` の `e2e`（`tests/e2e/`）と `accessibility`（`tests/accessibility/`）、本番 Preview は `playwright.preview.config.ts` の `pwa`（`tests/pwa/`）、`visual`（`tests/visual/`）、`production`（`tests/production/`）を使います。専用 fixture・snapshot は同じディレクトリに置き、複数 suite で使用する browser fixture は `tests/fixtures/browser/` に置きます。`bun run test:e2e` / `bun run test:ui:a11y` / `bun run test:pwa` / `bun run test:visual` / `bun run test:production` を個別に実行できます。Preview のビルド済み成果物を再利用する場合は `bun run test:preview --project=<name>`、全 Preview suite は `bun run test:release:preview` で実行します。suite の選択は config/project で行い、環境変数による spec の skip は不要です。Visual の既存基準画像と環境 manifest は維持します。PR CI の対象変更時は全 project の `--list` でテスト探索を確認します。
+- Playwright は責務別ディレクトリと project で選択します。開発サーバーは `playwright.config.ts` の `e2e`（`tests/e2e/`）と `accessibility`（`tests/accessibility/`）、CI の機能 E2E・アクセシビリティは `playwright.functional-preview.config.ts`（editor-style の spec は dev で別途実行）、本番 Preview 専用の検査は `playwright.preview.config.ts` の `pwa`（`tests/pwa/`）、`visual`（`tests/visual/`）、`production`（`tests/production/`）を使います。専用 fixture・snapshot は同じディレクトリに置き、複数 suite で使用する browser fixture は `tests/fixtures/browser/` に置きます。`bun run test:e2e` / `bun run test:ui:a11y` / `bun run test:pwa` / `bun run test:visual` / `bun run test:production` を個別に実行できます。Preview のビルド済み成果物を再利用する場合は `bun run test:preview --project=<name>`、全 Preview suite は `bun run test:release:preview` で実行します。suite の選択は config/project で行い、環境変数による spec の skip は不要です。Visual の既存基準画像と環境 manifest は維持します。PR CI の対象変更時は全 project の `--list` でテスト探索を確認します。
 
 - Browser Mode の `ui.fixture.ts` と Playwright の `tests/fixtures/browser/veylo.fixture.ts` を各ランナーの保管庫作成・後始末の正本とします。設定のタブ操作、入力エラー、削除・復元等は既存 Browser Mode、レスポンシブ・オフライン・エディタの操作は既存 E2E と `editor-style` を利用します。設定ダイアログのフォーカス循環と axe の画面監査は実ブラウザテストで検証します。エディタのサンプルデータは `editor-style.fixture.ts` を維持し、本番プレビューで内部モジュールをロードしません。
 - `bun run test:ui:a11y` はライト・ダークの初期画面、復旧キーの入力エラー、編集、設定、オフラインを axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査します。違反は失敗とし、一律のルール無効化は行いません。添付 JSON の incomplete は手動で確認します。
@@ -122,7 +122,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 PR tests は自動整形、候補 merge SHA の準備と差分判定、独立した検証 Job、集約ゲートで構成します。全 Job は同一候補を checkout します。自動整形による push が発生した旧候補は検証対象外とし、新候補で再実行します。フォークには書き込み権限や secrets を渡しません。
 
-差分判定で選択された Vitest と Coverage は1回の実行へ統合し、既存閾値を維持します。E2E、A11y、Storybook、Preview（Visual/PWA/production/dry-run はビルド共有）、Mutation、Performance、Code analysis は独立して実行します。Visual は Ubuntu 24.04 x64 と既存のフォントを使用し、snapshot の自動更新は行いません。
+差分判定で選択された Vitest と Coverage は1回の実行へ統合し、既存閾値を維持します。E2E、A11y、Storybook、Preview（Visual/PWA/production/dry-run はビルド共有）、Mutation、Performance、Code analysis は独立して実行します。機能 E2E は既定で 4 シャード・各 2 workers とし、`NATIVE_CI_E2E_SHARDS`（1/2/4）と `NATIVE_CI_E2E_WORKERS`（2/4）で調整できます。editor-style は E2E の追加 matrix ジョブとして集約ゲートに含めます。Mutation は既定で 4 シャードとし、`NATIVE_CI_MUTATION_SHARDS`（1/2/4）で調整できます。通常 PR の Performance は独立したランナーで 1 サンプルずつ 3 回実行し、全 matrix ジョブの成功を要求します。各ログの計測値はランナーごとの独立した結果として扱い、統合したパーセンタイルは算出しません。リリース候補・ローカル・定期検証では従来どおり同じランナーで 3 サンプルを実行します。PR CI の Performance は headless shell と OS 依存のみを導入します。Visual は Ubuntu 24.04 x64 と既存のフォントを使用し、snapshot の自動更新は行いません。
 
 release-candidate ラベルがある場合は同じ DAG で全検証を選択します。明示的なリリース候補の証跡は live label・対象 SHA・最新 attempt の全検証成功を要求します。通常 PR の成功はこの証跡に代用できません。通常の main 更新からの Workers Builds 自動公開は従来どおりです。週次は dependency-audit.yml で依存監査、静的検証、コード分析、重要変異、性能を検査します。
 
