@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
-import { idSchema, isRecord, workspaceDepartureReleased } from "@veylo/shared";
+import { idSchema, isRecord, isWorkspaceDepartureReleased } from "@veylo/shared";
 import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   invitationTokenSchema,
@@ -66,7 +66,7 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   return c.json({ ok: true });
 });
 workspacesRoutes.delete("/api/workspaces/:id/members/:memberId", async (c) => {
-  if (!workspaceDepartureReleased && c.env.WORKSPACE_DEPARTURE_TEST_ENABLED !== "1") {
+  if (!isWorkspaceDepartureReleased() && c.env.WORKSPACE_DEPARTURE_TEST_ENABLED !== "1") {
     throw new HTTPException(404);
   }
   recent(c);
