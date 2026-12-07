@@ -1,22 +1,48 @@
-import { type Workspace } from "@veylo/shared";
+import { decryptItem, itemKey, type Unlocked } from "@veylo/crypto";
+import { type EncryptedItem, type Workspace } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
-export async function canPublishWorkspaceDrafts(
-  store: LocalStore,
+export function workspaceAllowsWrites(workspace: Workspace | undefined) {
+  return !workspace || !(workspace.role === "viewer" || workspace.rotationPending || workspace.revoked);
+}
+
+export function requiresCurrentWorkspaceDrafts(
   workspace: Workspace | undefined,
   accountId: string | undefined,
 ) {
-  if (!workspace) return true;
-  if (workspace.role === "viewer" || workspace.rotationPending || workspace.revoked) return false;
-  const version = workspace.keyVersion ?? 1;
-  if (version === 1 || workspace.ownerId === accountId) return true;
-  // Only the owner retains membership across a stop-sharing generation change.
-  const [queue, attachments] = await Promise.all([
-    store.queueByVault(workspace.id),
-    store.attachments.where("[asset.vaultId+uploaded]").equals([workspace.id, 0]).toArray(),
-  ]);
-  return (
-    queue.every(({ item }) => item.keyVersion >= version) &&
-    attachments.every(({ asset }) => asset.keyVersion >= version)
+  return Boolean(workspace && (workspace.keyVersion ?? 1) > 1 && workspace.ownerId !== accountId);
+}
+
+export async function canPublishWorkspaceItem(
+  store: LocalStore,
+  item: EncryptedItem,
+  version: number,
+  keys: Unlocked,
+) {
+  if (item.keyVersion !== version) return false;
+  // A later local edit must not make an unconfirmed draft from a previous membership publishable.
+  const revisions = await store.revisions.where("itemId").equals(item.id).toArray();
+  const confirmedOrder = Math.max(
+    0,
+    ...revisions.filter((row) => row.version !== undefined).map((row) => row.localOrder ?? 0),
   );
+  if (
+    revisions.some(
+      (row) =>
+        row.version === undefined &&
+        row.item.keyVersion < version &&
+        (row.localOrder ?? 0) >= confirmedOrder,
+    )
+  ) {
+    return false;
+  }
+  const oldAttachments = await store.attachments
+    .where("[asset.vaultId+uploaded]")
+    .equals([item.vaultId, 0])
+    .filter(({ asset }) => asset.keyVersion < version)
+    .toArray();
+  if (!oldAttachments.length) return true;
+  const value = JSON.stringify(await decryptItem(itemKey(keys, item), item));
+  // Do not publish pages that refer to a held attachment.
+  return oldAttachments.every(({ id }) => !value.includes(id));
 }
