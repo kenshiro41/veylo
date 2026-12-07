@@ -329,7 +329,11 @@ export async function synchronize(
     const bundle = await db.bundle();
     const changedIds = new Set<string>();
     if (transport.push) {
-      await pushQueue(db, { push: transport.push, canPush: transport.canPush }, { bundle, vaultId, validate, changedIds });
+      await pushQueue(
+        db,
+        { push: transport.push, canPush: transport.canPush },
+        { bundle, vaultId, validate, changedIds },
+      );
     }
     if (transport.pull) {
       await pullChanges(db, transport.pull, { bundle, vaultId, validate, changedIds });
