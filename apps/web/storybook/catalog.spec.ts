@@ -242,7 +242,31 @@ for (const theme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(storyUrl("foundations-tokens--catalog", theme));
     await expect(page.getByRole("heading", { name: "操作サイズ" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "影・無効状態・レイヤー" })).toBeVisible();
     await checkAccessibility(page);
+
+    for (const story of [
+      "editor-slashmenu--default",
+      "editor-slashmenu--long-labels",
+      "editor-slashmenu--empty",
+    ]) {
+      await page.goto(storyUrl(story, theme));
+      await expect(page.locator(".bn-suggestion-menu")).toBeVisible();
+      if (story === "editor-slashmenu--empty") {
+        await expect(
+          page.getByRole("listbox", { name: "ブロックを挿入", exact: true }),
+        ).toHaveCount(1);
+        await expect(page.getByRole("status", { name: "検索結果", exact: true })).toHaveText(
+          "一致するブロックがありません",
+        );
+      } else {
+        await expect(
+          page.getByRole("listbox", { name: "ブロックを挿入", exact: true }),
+        ).toBeVisible();
+        await expect(page.getByRole("option").first()).toBeVisible();
+      }
+      await checkAccessibility(page);
+    }
 
     for (const [story, expected] of [
       ["primitives-iconbutton--small", 28],
