@@ -113,6 +113,11 @@ export const workspaceMemberSchema = checkedObject({
   role: workspaceRoleSchema,
 });
 export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
+export const pendingWorkspaceInvitationSchema = checkedObject({
+  id: idSchema,
+  role: workspaceRoleSchema,
+  expiresAt: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
 const workspaceFields = checkedObject({
   id: idSchema,
   ownerId: idSchema,

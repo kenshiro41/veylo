@@ -381,6 +381,14 @@ describe("remote target invalidation prevents fallback mutations", () => {
   });
 });
 
+function requireActiveOption(combobox: HTMLInputElement): HTMLElement {
+  const activeId = combobox.getAttribute("aria-activedescendant");
+  if (!activeId) throw new Error("Missing aria-activedescendant");
+  const activeEl = document.getElementById(activeId);
+  if (!activeEl) throw new Error("Missing active option element");
+  return activeEl;
+}
+
 describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
   it("filters via combobox without touching Y.Doc and executes active item on Enter", async () => {
     const doc = new Y.Doc();
@@ -405,35 +413,35 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     if (!(combobox instanceof HTMLInputElement)) throw new Error("Missing insert combobox");
     expect(document.activeElement).toBe(combobox);
     expect(combobox.getAttribute("aria-controls")).toBe("bn-insert-menu");
-    expect(document.getElementById("bn-insert-menu")?.getAttribute("role")).toBe("listbox");
+    const menuEl = document.getElementById("bn-insert-menu");
+    expect(menuEl ? menuEl.getAttribute("role") : null).toBe("listbox");
 
     // Typing inside + menu filters options without mutating Y.Doc or paragraph text
     await userEvent.keyboard("heading");
     await waitForMenu();
     tracker.expectUnchanged();
-    expect(editor.getBlock(blockA.id)?.content).toEqual([
+    const keptBlock = editor.getBlock(blockA.id);
+    expect(keptBlock ? keptBlock.content : []).toEqual([
       { type: "text", text: "keep-text", styles: {} },
     ]);
 
     await userEvent.keyboard("{ArrowDown}");
     await waitForMenu();
-    const activeId = combobox.getAttribute("aria-activedescendant");
-    expect(activeId).toBeTruthy();
-    const activeEl = activeId ? document.getElementById(activeId) : null;
-    expect(activeEl?.getAttribute("role")).toBe("option");
-    expect(activeEl?.textContent).toContain("見出し 2");
+    const activeEl = requireActiveOption(combobox);
+    expect(activeEl.getAttribute("role")).toBe("option");
+    expect(activeEl.textContent).toContain("見出し 2");
 
     await userEvent.keyboard("{Enter}");
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
     expect(editor.document[1]).toMatchObject({ type: "heading", props: { level: 2 } });
     expect(editor.isFocused()).toBe(true);
     await userEvent.keyboard("edit-probe");
-    expect(editor.document[1]?.content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
+    expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
     await userEvent.keyboard("{Control>}z{/Control}");
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
-    expect(editor.document[1]?.content ?? []).toEqual([]);
+    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[1].content).toEqual([]);
 
     doc.destroy();
   });
