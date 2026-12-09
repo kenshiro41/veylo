@@ -14,9 +14,11 @@ import { D1AccountRepository } from "./accounts";
 import { sessionCondition, vaultAccessCondition } from "./authorization";
 import * as schema from "./schema";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
+export type { AuthFailureScope } from "./auth-rate-limits";
 function assertReplay(event: SyncEvent, mutation: Mutation) {
-  if (JSON.stringify(event.item) !== JSON.stringify(mutation.item))
+  if (JSON.stringify(event.item) !== JSON.stringify(mutation.item)) {
     throw new Error("MUTATION_REUSE");
+  }
 }
 const pageEventLimit = 100;
 const pageByteLimit = 1_000_000;
@@ -50,8 +52,9 @@ function assertHistoryAccess(
   if (state?.approved !== 1) throw new Error("SESSION_EXPIRED");
   if (state.ownerId === null) throw new Error("ITEM_NOT_FOUND");
   if (cursor === 0) return;
-  if (state.checkpoint === null || (filter && state.checkpoint !== cursor))
+  if (state.checkpoint === null || (filter && state.checkpoint !== cursor)) {
     throw new Error("SYNC_ROLLBACK");
+  }
 }
 function historyResult<Item>(
   rows: {
@@ -223,11 +226,12 @@ export class D1ItemRepository implements ItemRepository {
     vaultId?: string,
     pageId?: string | null,
   ): Promise<{ events: (SyncEvent | NavigationEvent)[]; cursor: number; more: boolean }> {
-    if (pageId)
+    if (pageId) {
       return this.pullHistory(userId, cursor, vaultId, {
         filter: { pageId },
         item: historyItem,
       });
+    }
     const page = await this.pullHistory(userId, cursor, vaultId, {
       filter: "navigation",
       item: navigationItem,

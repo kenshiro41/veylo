@@ -38,11 +38,12 @@ async function copyPasskey(
   await destination.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: destination.authenticatorId,
   });
-  for (const credential of credentials)
+  for (const credential of credentials) {
     await destination.cdp.send("WebAuthn.addCredential", {
       authenticatorId: destination.authenticatorId,
       credential,
     });
+  }
 }
 test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({ page, browser }) => {
   const { recovery, auth, mutation, keyResponse, bundle, asset } = await publishEncryptedPage(page);
@@ -332,10 +333,11 @@ async function mergeAndReorderOnBothDevices(page: Page, newPage: Page, second: B
         (await page.getByLabel("ページタイトル").inputValue()),
     )
     .toBe(true);
-  for (const device of [page, newPage])
+  for (const device of [page, newPage]) {
     await expect(device.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName(
       "同期済み",
     );
+  }
   const converged = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor; // Wait past the save debounce to detect remote updates being sent back as local edits.
   await page.waitForTimeout(1200);
   expect(v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor).toBe(converged);
@@ -362,10 +364,11 @@ async function editsOnDifferentPages(first: Page, second: Page) {
   const original = await first.getByLabel("ページタイトル").inputValue();
   await expect(pageLink(first, "Another page")).toBeVisible();
   const requests: string[] = [];
-  for (const device of [first, second])
+  for (const device of [first, second]) {
     device.on("request", (request) => {
       if (new URL(request.url()).pathname === "/api/sync") requests.push(request.method());
     });
+  }
   await Promise.all([
     addParagraph(first, "First page only"),
     addParagraph(second, "Second page only"),

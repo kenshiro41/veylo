@@ -32,16 +32,19 @@ async function authenticateSession(c: Ctx, value: string) {
     throw new HTTPException(401, { message: code });
   }
   if (row.device.status === "revoked") throw new HTTPException(401, { message: "DEVICE_REVOKED" });
-  if (row.device.status === "rejected")
+  if (row.device.status === "rejected") {
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
+  }
   c.set("session", row.session);
   c.set("device", row.device);
   const name = deviceName(c.req.header("User-Agent"));
-  if (name && name !== row.device.name)
+  if (name && name !== row.device.name) {
     await accounts(c).updateDeviceName(row.session.userId, row.device.id, name);
+  }
   c.set("approved", row.device.status === "approved");
-  if (row.device.status !== "approved" && !pendingAllowedPaths.has(c.req.path))
+  if (row.device.status !== "approved" && !pendingAllowedPaths.has(c.req.path)) {
     throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  }
 }
 
 export async function authenticateRequest(c: Ctx, next: Next) {

@@ -3,12 +3,18 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { evaluateTargetReport, resolveCriticalTargets, selectMutationShard, type ResolvedTarget } from "./gate";
+import {
+  evaluateTargetReport,
+  mutationTargetArgs,
+  resolveCriticalTargets,
+  selectMutationShard,
+  type ResolvedTarget,
+} from "./gate";
 
 const gateScript = resolve(import.meta.dir, "gate.ts");
 const repoRoot = resolve(import.meta.dir, "../..");
 
-test("all 104 critical mutation targets and accepted equivalents match mutator.config.ts", async () => {
+test("all 105 critical mutation targets and accepted equivalents match mutator.config.ts", async () => {
   const result = Bun.spawnSync([process.execPath, gateScript], {
     cwd: repoRoot,
     stdout: "pipe",
@@ -19,7 +25,7 @@ test("all 104 critical mutation targets and accepted equivalents match mutator.c
     error: "",
   });
   expect(result.stdout.toString()).toBe(
-    "Validated 104 critical mutation targets (3 accepted)\n",
+    "Validated 105 critical mutation targets (3 accepted)\n",
   );
 });
 
@@ -101,6 +107,34 @@ describe("evaluateTargetReport", () => {
       replacement: "a.order + b.order",
     },
   };
+
+  test("scopes instrumentation to unique target files without dropping mutation keys", () => {
+    const secondTarget: ResolvedTarget = {
+      ...sampleTarget,
+      index: 2,
+      mutant: { ...sampleTarget.mutant, key: "k2" },
+    };
+    const thirdTarget: ResolvedTarget = {
+      ...sampleTarget,
+      index: 3,
+      spec: { ...sampleTarget.spec, file: "apps/api/src/auth/auth-session.ts" },
+      mutant: { ...sampleTarget.mutant, file: "/repo/apps/api/src/auth/auth-session.ts", key: "k3" },
+    };
+    const targets = [sampleTarget, secondTarget, thirdTarget];
+    expect(mutationTargetArgs(targets, false)).toEqual(["--only", "k1", "--only", "k2", "--only", "k3"]);
+    expect(mutationTargetArgs(targets, true)).toEqual([
+      "--include",
+      "apps/api/src/auth/auth-session.ts",
+      "--include",
+      "packages/core/src/index.ts",
+      "--only",
+      "k1",
+      "--only",
+      "k2",
+      "--only",
+      "k3",
+    ]);
+  });
 
   test("accepts Killed and validly accepted Ignored targets", () => {
     const secondTarget: ResolvedTarget = {

@@ -33,7 +33,9 @@ export function useAsyncAction() {
         if (onError) {
           report(error, { notify: false });
           if (active.current) onError(error);
-        } else report(error);
+        } else {
+          report(error);
+        }
       },
       () => {
         running.current = false;

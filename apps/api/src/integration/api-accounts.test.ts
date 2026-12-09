@@ -49,11 +49,12 @@ it("requires recent authentication for key and device changes at the exact expir
       ["/sessions/revoke", {}],
       [`/devices/${deviceId}/approve`, {}],
       [`/devices/${deviceId}/revoke`, {}],
-    ] as const)
+    ] as const) {
       expect(await result(await call(path, body))).toEqual({
         status: 403,
         body: { error: "REAUTH_REQUIRED" },
       });
+    }
     accounts.session.mockResolvedValue({
       session: { ...session, reauthAt: now - REAUTH_LIFETIME },
       device: { status: "approved" },
@@ -180,10 +181,11 @@ it.each(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
     const changed = structuredClone(bundle);
     if (kind === "account") changed.id = crypto.randomUUID();
     if (kind === "vault-id") changed.vaults[0].id = crypto.randomUUID();
-    if (kind === "vault-kind")
+    if (kind === "vault-kind") {
       (changed.vaults = changed.vaults.toReversed()).forEach((v, i) => {
         v.kind = i === 0 ? "notes" : "passwords";
       });
+    }
     if (kind === "missing-vault") changed.vaults.pop();
     if (kind === "history-loss") {
       changed.vaults = changed.vaults.map((v) => ({ ...v, keyVersion: 2, previous: [] }));
@@ -290,8 +292,9 @@ it("logs only a fixed failure code when a database write error contains private 
     correlation_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
     status: 500,
   });
-  for (const secret of [userId, item.id, item.content.data, "private database diagnostic"])
+  for (const secret of [userId, item.id, item.content.data, "private database diagnostic"]) {
     expect(rawLog).not.toContain(secret);
+  }
 });
 
 it("fences a baseVersion via POST /api/keys/fence without requiring recent reauth", async () => {

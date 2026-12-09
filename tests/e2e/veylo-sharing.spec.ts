@@ -179,11 +179,19 @@ async function joinAndEditSharedWorkspace({
   const rows = v.parse(v.array(workspaceSchema), (await api(member, "/workspaces")).body);
   const joined = requireValue(rows.find((w) => w.id === sharedId));
   expect(
-    (await api(member, `/workspaces/${sharedId}`, { metadata: joined.metadata }, "PUT")).status,
+    (
+      await api(
+        member,
+        `/workspaces/${sharedId}`,
+        { metadata: joined.metadata, keyVersion: 1 },
+        "PUT",
+      )
+    ).status,
   ).toBe(403);
-  expect((await api(member, "/workspaces/join", { id, token, access: joined.access })).status).toBe(
-    409,
-  );
+  expect(
+    (await api(member, "/workspaces/join", { id, token, access: joined.access, keyVersion: 1 }))
+      .status,
+  ).toBe(409);
   const personalEvents = v.parse(pullSchema, (await api(member, "/sync?cursor=0")).body).events;
   expect(
     personalEvents.every(

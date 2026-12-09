@@ -4,6 +4,7 @@ import {
   withSessionChange,
   type PasskeyKey,
 } from "@/application/account/passkeys.client";
+import { deviceScopeChanged, sessionChanged } from "@/application/account/session-changes.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
 import { incomingApproval } from "@/application/devices/approval-secret.client";
@@ -98,8 +99,9 @@ export class VaultAccountSession {
       performance.now() < proof.deadline &&
       proof.session.deviceId === session.deviceId &&
       proof.session.userId === session.userId
-    )
+    ) {
       return proof;
+    }
   }
 
   async acceptSession(store: LocalStore, session: Session) {
@@ -211,12 +213,17 @@ export class VaultAccountSession {
     const { session, sessionEpoch, accountEpoch, expectedSession } = params;
     const openedUnbound = this.runtime.store === null;
     const store = this.runtime.store ?? (await this.openBoundStoreForSession(session));
-    if (!openedUnbound && this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+    if (!openedUnbound && this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)) {
       return null;
+    }
     if (!(await this.acceptSession(store, session))) {
       if (openedUnbound) this.runtime.closeStore();
-      if (openedUnbound || !this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+      if (
+        openedUnbound ||
+        !this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)
+      ) {
         this.clearCloudSession();
+      }
       throw new Error("このローカル保管庫は別のアカウントに接続されています");
     }
     return { store, openedUnbound };
@@ -228,8 +235,9 @@ export class VaultAccountSession {
     accountEpoch: number,
     expectedSession: Session | null,
   ): Promise<SessionRefreshResult> {
-    if (this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession))
+    if (this.isStaleSessionRefresh(sessionEpoch, accountEpoch, expectedSession)) {
       return { status: "stale" };
+    }
     const accepted = await this.acceptRefreshedStoreSession({
       session,
       sessionEpoch,
@@ -246,8 +254,9 @@ export class VaultAccountSession {
         openedUnbound: accepted.openedUnbound,
         expectedSession,
       })
-    )
+    ) {
       return { status: "stale" };
+    }
     const previousSession = useVault.getState().session;
     this.syncSessionState(session, fingerprint, request);
     await reconcileSessionDisplayName(this.runtime, accepted.store, session, previousSession);
@@ -391,33 +400,4 @@ export class VaultAccountSession {
       ...(!state.bundle && !state.pendingKeys ? { accountId: undefined } : {}),
     });
   };
-}
-
-function sessionEnvelopeKey(session: Session) {
-  const envelope = session.encryptedDisplayName;
-  return envelope ? `${envelope.iv}:${envelope.data}` : "";
-}
-
-function deviceScopeChanged(previous: Session | null, next: Session) {
-  return (
-    previous !== null && (previous.userId !== next.userId || previous.deviceId !== next.deviceId)
-  );
-}
-
-function sessionChanged(previous: Session | null, next: Session) {
-  if (!previous) return true;
-  const fields: (keyof Session)[] = [
-    "userId",
-    "deviceId",
-    "approved",
-    "deviceKeyEnrolled",
-    "hasGrant",
-    "hasRecoveryKey",
-    "keyFingerprint",
-    "rpId",
-  ];
-  return (
-    fields.some((field) => previous[field] !== next[field]) ||
-    sessionEnvelopeKey(previous) !== sessionEnvelopeKey(next)
-  );
 }

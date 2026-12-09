@@ -176,8 +176,9 @@ it.each(["removed", "conflicted"])(
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json(condition === "removed" ? [] : [shared]);
-      if (init?.method === "POST")
+      if (init?.method === "POST") {
         return Response.json({ item: queued.item, version: 1 }, { status: 409 });
+      }
       return Response.json({ events: [], cursor: 0, more: false });
     });
     vi.stubGlobal("fetch", fetch);
@@ -268,13 +269,15 @@ it("creates, renames and invites to a shared workspace, then joins with another 
     if (path === "/api/keys") return { bundle: useVault.getState().bundle, version: 1 };
     if (path.startsWith("/api/sync")) return { events: [], cursor: 0, more: false };
     if (path === "/api/workspaces") created = v.parse(workspaceSchema, body);
-    if (path.endsWith("/invitations"))
+    if (path.endsWith("/invitations")) {
       invitation = v.parse(
         checkedObject({ id: idSchema, token: v.string(), encryptedKey: envelopeSchema }),
         body,
       );
-    if (path === "/api/workspaces/invitations/preview")
-      return { ...created, encryptedKey: requireValue(invitation).encryptedKey };
+    }
+    if (path === "/api/workspaces/invitations/preview") {
+      return { ...created, keyVersion: 1, encryptedKey: requireValue(invitation).encryptedKey };
+    }
     return {};
   });
   useVault.setState({ session: testSession() });

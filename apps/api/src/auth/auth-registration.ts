@@ -16,6 +16,7 @@ import {
   consumeChallenge,
   issueChallenge,
 } from "../devices/device-proof";
+import { assertRegistrationHistoryDigests } from "./auth-registration-history";
 import { lookupCookieDevices, upsertDeviceCookieToken } from "./device-cookie";
 import { registrationOptions, verifiedCredential } from "./passkey-credential";
 
@@ -23,14 +24,16 @@ const registrationVerifySchema = registerVerifySchema<RegistrationResponseJSON>(
 
 function assertInitialPasskeyAccess(bundle: SyncedKeyBundle, credentialId: string) {
   const creds = bundle.passkeyAccess.credentials;
-  if (creds.length > 1 || (creds.length === 1 && creds[0]?.id !== credentialId))
+  if (creds.length > 1 || (creds.length === 1 && creds[0]?.id !== credentialId)) {
     throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
+  }
 }
 
 export async function registerOptions(c: Ctx) {
   const { bundleId, displayName } = v.parse(registerOptionsSchema, await c.req.json());
-  if (await accounts(c).account(bundleId))
+  if (await accounts(c).account(bundleId)) {
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
+  }
   const options = await registrationOptions(c.env, bundleId, undefined, displayName);
   const { deviceId, expiresAt } = await issueChallenge(c, "register", options.challenge, {
     userId: bundleId,
@@ -50,6 +53,9 @@ export async function registerVerify(c: Ctx) {
     deviceGrant,
   } = v.parse(registrationVerifySchema, await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
+  await assertRegistrationHistoryDigests(
+    bundle.vaults.flatMap(({ history }) => (history ? [history] : [])),
+  );
   const credential = await verifiedCredential(c.env, response, ch.challenge);
   assertInitialPasskeyAccess(bundle, credential.id);
   const verifiedKeys = await assertDeviceProof(deviceProof, {
@@ -74,8 +80,9 @@ export async function registerVerify(c: Ctx) {
   const deviceToken = randomToken();
   const previous = getCookie(c, cookieName(c, "session"));
   const existingCookies = await lookupCookieDevices(c);
-  await accounts(c).register({
+  const registered = await accounts(c).register({
     bundle,
+    registrationChallengeId: ch.id,
     deviceId: ch.deviceId,
     deviceHash: await tokenHash(deviceToken),
     name: deviceName(c.req.header("User-Agent")) ?? "OS不明 · ブラウザ不明",
@@ -89,6 +96,7 @@ export async function registerVerify(c: Ctx) {
     credential: { ...credential, name: passkeyName ?? "" },
     ...(encryptedDisplayName ? { encryptedDisplayName } : {}),
   });
+  if (!registered) throw new HTTPException(409, { message: "KEY_HISTORY_REGISTRATION_CONFLICT" });
   cookie(c, "session", sessionToken, SESSION_LIFETIME / 1000);
   upsertDeviceCookieToken(c, bundle.id, deviceToken, existingCookies);
   return c.json({

@@ -77,12 +77,13 @@ test("検索ボックスまでのサイドバー上部・タグ・下部操作�
       scrollHeight: element.scrollHeight,
     }));
     expect(sidebar.scrollHeight).toBe(sidebar.height);
-    if (height === 900)
+    if (height === 900) {
       expect(
         await page
           .locator('nav[aria-label="ページ一覧"]')
           .evaluate((element) => element.clientHeight),
       ).toBeGreaterThanOrEqual(300);
+    }
   }
   await page.setViewportSize({ width: 1440, height: 1200 });
   await page.addStyleTag({

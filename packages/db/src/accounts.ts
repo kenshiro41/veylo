@@ -1,7 +1,15 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
-import { grantUpdateConditions, keyUpdateSet } from "./account-keys";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
+import { grantUpdateConditions, keyUpdateSet, ownedVaultsCondition } from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
+import { stageRegistrationKeyHistory } from "./account-registration-history";
+import {
+  type AuthFailureReserveInput,
+  clearAuthFailures,
+  hasBlockedAuthFailure,
+  reserveAuthFailureAttempt,
+} from "./auth-rate-limits";
 import { sessionIdsCondition } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
 import {
@@ -13,6 +21,8 @@ import {
   deviceKeyGrants,
   deviceApprovalRequests,
   workspaceInvitations,
+  registrationKeyHistory,
+  authFailureLimits,
 } from "./schema";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
 function canChangeDevice(status: string, action: "approve" | "revoke") {
@@ -93,6 +103,9 @@ export class D1AccountRepository extends D1PasskeyRepository {
   register(input: RegisterInput) {
     return registerAccount(this.db, input);
   }
+  stageRegistrationHistory(bundleId: string, challengeId: string, segments: KeyHistorySegment[]) {
+    return stageRegistrationKeyHistory(this.db, bundleId, challengeId, segments);
+  }
   async advanceCounter(id: string, old: number, next: number) {
     return (
       await this.db
@@ -168,9 +181,11 @@ export class D1AccountRepository extends D1PasskeyRepository {
     const now = Date.now();
     return this.db.batch([
       this.db.delete(challenges).where(lte(challenges.expiresAt, now)),
+      this.db.delete(registrationKeyHistory).where(lte(registrationKeyHistory.expiresAt, now)),
       this.db.delete(deviceApprovalRequests).where(lte(deviceApprovalRequests.expiresAt, now)),
       this.db.delete(sessions).where(lte(sessions.expiresAt, now)),
       this.db.delete(workspaceInvitations).where(lte(workspaceInvitations.expiresAt, now)),
+      this.db.delete(authFailureLimits).where(lte(authFailureLimits.windowEndsAt, now)),
     ]);
   }
   async startSession(input: typeof sessions.$inferInsert) {
@@ -226,13 +241,7 @@ export class D1AccountRepository extends D1PasskeyRepository {
         where not exists (select 1 from passkeys
           where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
       )`,
-      sql`not exists (
-        select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
-        where not exists (select 1 from vaults
-          where id = json_extract(entry.value, '$.id')
-            and user_id = ${userId}
-            and kind <> 'workspace')
-      )`,
+      ownedVaultsCondition(userId, bundle),
     );
     if (!options?.grants) {
       const result = (
@@ -379,5 +388,14 @@ export class D1AccountRepository extends D1PasskeyRepository {
       })
       .from(sessions)
       .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, Date.now())));
+  }
+  hasBlockedAuthFailure(keyHashes: string[], now?: number) {
+    return hasBlockedAuthFailure(this.db, keyHashes, now);
+  }
+  reserveAuthFailure(input: AuthFailureReserveInput) {
+    return reserveAuthFailureAttempt(this.db, input);
+  }
+  clearAuthFailures(keyHashes: string[]) {
+    return clearAuthFailures(this.db, keyHashes);
   }
 }

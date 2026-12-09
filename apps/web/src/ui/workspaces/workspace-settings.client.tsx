@@ -166,8 +166,9 @@ function WorkspaceConnection({
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
   const { session, loginOrCheck } = useWorkspaceConnection(perform);
-  if (session?.approved)
+  if (session?.approved) {
     return <Notice>クラウドの鍵で保管庫を解除すると、作成・招待・参加ができます。</Notice>;
+  }
   return (
     <Notice block>
       <p>

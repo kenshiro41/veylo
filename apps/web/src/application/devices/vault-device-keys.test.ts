@@ -170,7 +170,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
         approverSignPub = proof.signPublicKey;
         targetEncryptPub = proof.encryptPublicKey;
       }
-      if (path.startsWith("/api/auth/") && path.endsWith("/verify"))
+      if (path.startsWith("/api/auth/") && path.endsWith("/verify")) {
         return Response.json({
           userId: storedBundle.id,
           deviceId,
@@ -179,6 +179,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
           hasGrant: true,
           hasRecoveryKey: true,
         });
+      }
       if (path === "/api/sync" && init?.method === "POST") {
         const mutation = v.parse(mutationSchema, jsonBody(init));
         const event = {
@@ -362,8 +363,9 @@ it("recovers a pending device after losing all devices and keeps independent pas
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options"))
+      if (path.endsWith("/options")) {
         return Response.json({ challenge: "ch-rec", deviceId: pendingDeviceId });
+      }
       return handlers.get(path)?.(init) ?? Response.json({ events: [], cursor: 0, more: false });
     }),
   );
@@ -452,6 +454,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
           id: crypto.randomUUID(),
           ownerId: useVault.getState().bundle?.id,
           metadata: null,
+          keyVersion: 1,
           encryptedKey: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
         }),
     ],
@@ -467,8 +470,9 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
         remoteBundle = v.parse(keyBundleSchema, rotatePayload.bundle);
         return Response.json({ version: ++remoteVersion });
       }
-      if (path === "/api/keys")
+      if (path === "/api/keys") {
         return Response.json({ bundle: remoteBundle, version: remoteVersion });
+      }
       if (path === "/api/sync" && init?.method === "POST") {
         const mutation = v.parse(mutationSchema, jsonBody(init));
         const event = {
@@ -641,8 +645,9 @@ it("pins self-grant approver keys and rejects version/target/recovery spoofing o
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
-      if (path === "/api/devices/grant/options")
+      if (path === "/api/devices/grant/options") {
         return Response.json({ challenge: "ch-claim", deviceId: optsDeviceId });
+      }
       if (path === "/api/devices/grant/claim") return Response.json(claimResponse);
       throw new Error(`Unexpected path: ${path}`);
     }),
@@ -726,9 +731,10 @@ it("requires a locally pinned rotation signer even when the passkey can unwrap t
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
-      if (path === "/api/devices/grant/options")
+      if (path === "/api/devices/grant/options") {
         return Response.json({ challenge: "ch-claim", deviceId: recipient.deviceId });
-      if (path === "/api/devices/grant/claim")
+      }
+      if (path === "/api/devices/grant/claim") {
         return Response.json({
           grant,
           approverSignPublicKey,
@@ -736,6 +742,7 @@ it("requires a locally pinned rotation signer even when the passkey can unwrap t
           targetSignPublicKey: recipient.signPublicKey,
           targetEncryptPublicKey: recipient.encryptPublicKey,
         });
+      }
       throw new Error(`Unexpected path: ${path}`);
     }),
   );
@@ -795,11 +802,13 @@ function stubSyncPost(state: CloudStubState, init?: RequestInit) {
   }
   const mutation = v.parse(mutationSchema, jsonBody(init));
   const vault = state.bundle.vaults[0];
-  if (mutation.item.vaultId === vault.id && mutation.item.keyVersion !== vault.keyVersion)
+  if (mutation.item.vaultId === vault.id && mutation.item.keyVersion !== vault.keyVersion) {
     return Response.json({ error: "KEY_REFRESH_REQUIRED" }, { status: 422 });
+  }
   const latest = state.events.toReversed().find((e) => e.item.id === mutation.item.id);
-  if (latest && mutation.baseVersion !== latest.version)
+  if (latest && mutation.baseVersion !== latest.version) {
     return Response.json({ item: latest.item, version: latest.version }, { status: 409 });
+  }
   const event: SyncEvent = {
     item: mutation.item,
     mutationId: mutation.id,
@@ -818,8 +827,9 @@ function stubFiles(state: CloudStubState, path: string, init?: RequestInit) {
   }
   const body = v.parse(recordSchema, jsonBody(init));
   const vault = state.bundle.vaults[0];
-  if (body.vaultId === vault.id && Number(body.keyVersion) !== vault.keyVersion)
+  if (body.vaultId === vault.id && Number(body.keyVersion) !== vault.keyVersion) {
     return Response.json({ error: "KEY_REFRESH_REQUIRED" }, { status: 422 });
+  }
   state.files.set(id, body);
   return Response.json({ id });
 }
@@ -831,12 +841,14 @@ function stubKeysPost(state: CloudStubState, init?: RequestInit) {
     return res;
   }
   const body = jsonBody(init);
-  if (Number(body.baseVersion) !== state.version)
+  if (Number(body.baseVersion) !== state.version) {
     return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+  }
   state.bundle = v.parse(keyBundleSchema, body.bundle);
   state.version++;
-  for (const grant of v.parse(v.array(deviceKeyGrantSchema), body.grants ?? []))
+  for (const grant of v.parse(v.array(deviceKeyGrantSchema), body.grants ?? [])) {
     state.grants.set(grant.targetDeviceId, grant);
+  }
   return Response.json({ version: state.version });
 }
 
@@ -898,8 +910,9 @@ function stubDynamicRoute(
 ) {
   if (path.endsWith("/options")) return Response.json(regOptions(state.activeDeviceId));
   if (path.startsWith("/api/files/")) return stubFiles(state, path, init);
-  if (path.startsWith(`/api/workspaces/${state.bundle.vaults[0].id}`) && init?.method === "PUT")
+  if (path.startsWith(`/api/workspaces/${state.bundle.vaults[0].id}`) && init?.method === "PUT") {
     return stubWorkspaceRename(state, path, init);
+  }
   return routes.get(path)?.(init) ?? stubSyncPull(state, path);
 }
 
@@ -1182,6 +1195,44 @@ it("stops rotation before wrapping grants when the approved device list differs 
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
 });
 
+it("asks the user to revoke devices when the current recipient count exceeds the grant limit", async () => {
+  const deviceId = crypto.randomUUID();
+  const recovery = generateRecoveryKey();
+  const state = emptyCloudState(deviceId);
+  const fetchStub = createCloudStub(state);
+  vi.stubGlobal("fetch", fetchStub);
+  await createSyncedVault(recovery);
+  const identity = requireValue(await loadDeviceIdentity(currentDb()));
+  const peers = await Promise.all(
+    Array.from({ length: 64 }, () => generateDeviceKeyPair(crypto.randomUUID())),
+  );
+  state.devices = [
+    deviceRow(deviceId, "This device", "approved", identity),
+    ...peers.map((peer) => deviceRow(peer.deviceId, "Other device", "approved", peer)),
+  ];
+  const confirmation = await rotationRecipients();
+  const bundle = structuredClone(state.bundle);
+  const grants = new Map(state.grants);
+  const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+  fetchStub.mockClear();
+
+  await expect(rotate(bundle.vaults[0].id, recovery, confirmation)).rejects.toThrow(
+    "鍵を配布できる承認済み端末は64台までです。「アカウントと端末」で不要な端末を失効し、配布先を確認し直してください",
+  );
+  expect(
+    deriveBits.mock.calls.some(([algorithm]) =>
+      typeof algorithm === "string" ? algorithm === "ECDH" : algorithm.name === "ECDH",
+    ),
+  ).toBe(false);
+  expect(
+    fetchStub.mock.calls.some(([path, init]) => path === "/api/keys" && init?.method === "POST"),
+  ).toBe(false);
+  expect(await currentDb().bundle()).toEqual(bundle);
+  expect(state.bundle).toEqual(bundle);
+  expect(state.version).toBe(1);
+  expect(state.grants).toEqual(grants);
+});
+
 it("resolves a failed approval rejected by another device without trusting a hidden recipient", async () => {
   const dev1 = crypto.randomUUID();
   const dev2 = crypto.randomUUID();
@@ -1193,8 +1244,9 @@ it("resolves a failed approval rejected by another device without trusting a hid
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === `/api/devices/${dev2}/approve`)
+      if (path === `/api/devices/${dev2}/approve`) {
         return Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 });
+      }
       if (path === `/api/devices/${dev2}/reject`) {
         rejected = true;
         state.devices = state.devices.map((device) =>
@@ -1421,8 +1473,9 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
         await blockedSync;
         syncReleased = true;
       }
-      if (path === "/api/keys" && init?.method === "POST" && !syncReleased)
+      if (path === "/api/keys" && init?.method === "POST" && !syncReleased) {
         rotateCallsBeforeSyncEnds++;
+      }
       return baseFetch(path, init);
     }),
   );
@@ -1492,11 +1545,12 @@ it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay
     "fetch",
     vi.fn(async (path: string) => {
       if (path.endsWith("/options")) return Response.json(regOptions(dev1));
-      if (path === "/api/auth/login/verify" || path === "/api/me")
+      if (path === "/api/auth/login/verify" || path === "/api/me") {
         return Response.json({ userId: synced.bundle.id, deviceId: dev1, approved: true });
+      }
       if (path === "/api/keys") return Response.json({ bundle: v2.bundle, version: 2 });
       if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/devices/grant/claim")
+      if (path === "/api/devices/grant/claim") {
         return Response.json({
           grant: v1Grant,
           approverSignPublicKey: pair1.signPublicKey,
@@ -1504,6 +1558,7 @@ it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay
           targetSignPublicKey: pair1.signPublicKey,
           targetEncryptPublicKey: pair1.encryptPublicKey,
         });
+      }
       return syncPullResponse(path, []);
     }),
   );
@@ -1627,8 +1682,9 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/login/options"))
+      if (path.endsWith("/login/options")) {
         return Response.json({ challenge: "login-ch", deviceId: activeDevId });
+      }
       return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
     }),
   );
@@ -1699,19 +1755,22 @@ it("keeps server-approved vault locked without user-provided confirmation", asyn
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
-      if (path.endsWith("/login/options"))
+      if (path.endsWith("/login/options")) {
         return Response.json({ challenge: "login-ch", deviceId: devId });
-      if (path === "/api/auth/login/verify" || path === "/api/me")
+      }
+      if (path === "/api/auth/login/verify" || path === "/api/me") {
         return Response.json({
           userId: synced.bundle.id,
           deviceId: devId,
           approved,
           hasGrant: true,
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/devices/grant/options")
+      if (path === "/api/devices/grant/options") {
         return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+      }
       return syncPullResponse(path, []);
     }),
   );
@@ -1799,11 +1858,12 @@ it.each([false, true])(
     const targetStore = await openAccountStore(synced.bundle.id);
     registerAccount(synced.bundle.id, "cloud", true);
     await targetStore.meta.put({ key: "deviceIdentity", value: target });
-    if (prf)
+    if (prf) {
       passkey.authentication.mockResolvedValueOnce({
         id: "cred-1",
         clientExtensionResults: { prf: { results: { first: new Uint8Array(32).fill(7).buffer } } },
       });
+    }
 
     await connect("login");
     const request = requireValue(await loadApprovalRequest(targetStore, session));
@@ -1882,8 +1942,9 @@ it.each(["closed", "expired"] as const)(
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init?: RequestInit) => {
-        if (path === `/api/devices/approval/${payload.requestId}`)
+        if (path === `/api/devices/approval/${payload.requestId}`) {
           return Response.json({ request, requestMac });
+        }
         if (path === `/api/devices/${peer.deviceId}/approve`) {
           approveCalls++;
           return Response.json({ ok: true });
@@ -1939,19 +2000,22 @@ it.each([false, true])(
     ]);
     const registrations: unknown[] = [];
     const request = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/auth/login/options")
+      if (path === "/api/auth/login/options") {
         return Response.json({ challenge: "login-ch", deviceId: target.deviceId });
+      }
       if (path === "/api/auth/login/verify") return Response.json(session);
-      if (path === "/api/devices/approval/options")
+      if (path === "/api/devices/approval/options") {
         return Response.json({
           challenge: "approval-ch",
           deviceId: target.deviceId,
           previousRequestId: null,
         });
+      }
       if (path === "/api/devices/approval/register") {
         registrations.push(await new Response(init?.body).text());
-        if (loseResponse && registrations.length === 1)
+        if (loseResponse && registrations.length === 1) {
           return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
+        }
         return Response.json({ ok: true });
       }
       throw new Error(`Unexpected request ${path}`);

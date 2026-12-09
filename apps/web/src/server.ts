@@ -36,10 +36,12 @@ export default {
     headers.set("Referrer-Policy", "no-referrer");
     headers.set("X-Frame-Options", "DENY");
     headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
-    if (!development)
+    if (!development) {
       headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
-    if (headers.get("Content-Type")?.includes("text/html"))
+    }
+    if (headers.get("Content-Type")?.includes("text/html")) {
       headers.set("Cache-Control", "no-store");
+    }
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,

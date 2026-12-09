@@ -1,5 +1,12 @@
 import { sql } from "drizzle-orm";
-import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  sqliteTable,
+  text,
+  integer,
+  index,
+  primaryKey,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import type {
   Workspace,
   Envelope,
@@ -8,6 +15,7 @@ import type {
   OobApprovalRequest,
   OobApprovalReceipt,
 } from "@veylo/shared";
+import type { KeyHistorySegment } from "@veylo/shared/key-history";
 
 export const users = sqliteTable("users", {
   id: text().primaryKey(),
@@ -99,6 +107,17 @@ export const vaultKeys = sqliteTable(
   },
   (t) => [uniqueIndex("vault_keys_version").on(t.vaultId, t.keyVersion)],
 );
+export const keyHistorySegments = sqliteTable(
+  "key_history_segments",
+  {
+    vaultId: text()
+      .notNull()
+      .references(() => vaults.id),
+    keyVersion: integer().notNull(),
+    segment: text({ mode: "json" }).$type<KeyHistorySegment>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.vaultId, t.keyVersion] })],
+);
 export const syncEvents = sqliteTable(
   "sync_events",
   {
@@ -143,6 +162,20 @@ export const challenges = sqliteTable("auth_challenges", {
   deviceId: text().notNull(),
   expiresAt: integer().notNull(),
 });
+export const registrationKeyHistory = sqliteTable(
+  "registration_key_history",
+  {
+    challengeId: text().notNull(),
+    vaultId: text().notNull(),
+    keyVersion: integer().notNull(),
+    segment: text({ mode: "json" }).$type<KeyHistorySegment>().notNull(),
+    expiresAt: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.challengeId, t.vaultId, t.keyVersion] }),
+    index("registration_key_history_expiry").on(t.expiresAt),
+  ],
+);
 export const deviceKeyGrants = sqliteTable(
   "device_key_grants",
   {
@@ -234,3 +267,22 @@ export const workspaceInvitations = sqliteTable("workspace_invitations", {
     .notNull()
     .default("editor"),
 });
+export const authFailureLimits = sqliteTable(
+  "auth_failure_limits",
+  {
+    keyHash: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    scope: text({
+      enum: ["reauth_account", "reauth_passkey", "device_recover", "recovery_key_register"],
+    }).notNull(),
+    failures: integer().notNull(),
+    windowEndsAt: integer().notNull(),
+    blockedUntil: integer().notNull(),
+  },
+  (t) => [
+    index("auth_failure_limits_user").on(t.userId),
+    index("auth_failure_limits_expiry").on(t.windowEndsAt),
+  ],
+);

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-import { api, ApiError, setTurnstileHandler } from "./index";
+import { api, ApiError, isApiErrorCode, setTurnstileHandler } from "./index";
 import { request } from "./transport";
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -45,10 +45,11 @@ it.each([
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
     const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
       const signal = init?.signal;
-      if (stage === "headers")
+      if (stage === "headers") {
         return new Promise<Response>((_resolve, reject) => {
           signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
+      }
       return new Response(
         new ReadableStream({
           start(stream) {
@@ -381,4 +382,39 @@ it("requests explicit manual retry instead of automatic challenge when a bounded
   } finally {
     unregister();
   }
+});
+
+it("normalizes structured error codes on ApiError and checks them safely with isApiErrorCode", () => {
+  const revoked = new ApiError(401, { error: "DEVICE_REVOKED" });
+  expect(revoked.code).toBe("DEVICE_REVOKED");
+  expect(isApiErrorCode(revoked, "DEVICE_REVOKED")).toBe(true);
+  expect(isApiErrorCode(revoked, "DEVICE_REVOKED", 401)).toBe(true);
+  expect(isApiErrorCode(revoked, "DEVICE_REVOKED", 403)).toBe(false);
+  expect(isApiErrorCode(revoked, ["AUTH_RETRY", "DEVICE_REVOKED"], 401)).toBe(true);
+  expect(isApiErrorCode(revoked, ["AUTH_RETRY", "DEVICE_SWITCH_RETRY"], 401)).toBe(false);
+
+  const unknownCode = new ApiError(400, { error: "FUTURE_UNKNOWN_CODE" });
+  expect(unknownCode.code).toBe("FUTURE_UNKNOWN_CODE");
+  expect(isApiErrorCode(unknownCode, "FUTURE_UNKNOWN_CODE", 400)).toBe(true);
+
+  for (const data of [
+    null,
+    undefined,
+    "plain text",
+    [],
+    {},
+    { error: "" },
+    { error: 123 },
+    { error: null },
+  ]) {
+    const err = new ApiError(500, data);
+    expect(err.code).toBeUndefined();
+    expect(isApiErrorCode(err, "")).toBe(false);
+    expect(isApiErrorCode(err, "REQUEST_FAILED", 500)).toBe(false);
+  }
+
+  expect(isApiErrorCode(new Error("DEVICE_REVOKED"), "DEVICE_REVOKED")).toBe(false);
+  expect(
+    isApiErrorCode({ status: 401, data: { error: "DEVICE_REVOKED" } }, "DEVICE_REVOKED", 401),
+  ).toBe(false);
 });

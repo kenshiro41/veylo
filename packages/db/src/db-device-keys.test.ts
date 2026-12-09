@@ -556,6 +556,40 @@ function buildRotatedBundle(bundle: KeyBundle, vaultVersion: number, accessKeyVe
   });
 }
 
+it("rejects rollback and skipped personal key generations at the D1 commit boundary", async () => {
+  const { userId, personalVaultId, dev1, session1, syncedBundle } =
+    await setupSyncedAccountForRotation();
+  const db = new D1AccountRepository(d1, session1, 300_000);
+  const current = buildRotatedBundle(syncedBundle, 2, 2);
+  const committed = await db.updateKeys(userId, current, 1, {
+    nextAccessKeyVersion: 2,
+    grants: [makeGrant(dev1, dev1, 2)],
+  });
+  expect(committed).toMatchObject({ bundleVersion: 2, accessKeyVersion: 2 });
+  const originalGrant = await db.getDeviceGrant(userId, dev1);
+  const nextOptions = { nextAccessKeyVersion: 3, grants: [makeGrant(dev1, dev1, 3)] };
+  for (const version of [1, 4]) {
+    const rejected = buildRotatedBundle(current, version, 3);
+    expect(await db.updateKeys(userId, rejected, 2, nextOptions)).toBeUndefined();
+  }
+  const next = buildRotatedBundle(current, 3, 3);
+  expect(await db.updateKeys(userId, next, 2, { nextAccessKeyVersion: 3 })).toBeUndefined();
+  expect(
+    await db.updateKeys(userId, next, 2, {
+      ...nextOptions,
+      grants: [makeGrant(dev1, dev1, 2)],
+    }),
+  ).toBeUndefined();
+  expect(await db.updateKeys(userId, current, 2, nextOptions)).toBeUndefined();
+  expect(
+    (await d1.prepare("update users set access_key_version = ? where id = ?").bind(1, userId).run())
+      .meta.changes,
+  ).toBe(0);
+  expect(await db.account(userId)).toEqual(committed);
+  expect((await db.vault(userId, personalVaultId))?.keyVersion).toBe(2);
+  expect(await db.getDeviceGrant(userId, dev1)).toEqual(originalGrant);
+});
+
 it("synchronizes vault projections, grant lifecycle, item/attachment guards, and VAK-only updates on rotation", async () => {
   const { userId, personalVaultId, dev1, session1, syncedBundle } =
     await setupSyncedAccountForRotation();
@@ -573,6 +607,8 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
   });
 
   const rotatedV2 = buildRotatedBundle(syncedBundle, 2, 2);
+  expect(await db1.updateKeys(userId, buildRotatedBundle(syncedBundle, 2, 1), 1)).toBeUndefined();
+  expect((await db1.vault(userId, personalVaultId))?.keyVersion).toBe(1);
   expect(
     await db1.updateKeys(userId, rotatedV2, 1, {
       nextAccessKeyVersion: 2,
@@ -973,7 +1009,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
   const foreignBundle = {
     ...userA.bundle,
     vaults: [
-      vaultA,
+      ...userA.bundle.vaults,
       {
         ...vaultB,
         kind: "passwords" as const,
@@ -986,7 +1022,10 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
 
   const missingBundle = {
     ...userA.bundle,
-    vaults: [vaultA, { ...vaultA, id: crypto.randomUUID(), kind: "passwords" as const }],
+    vaults: [
+      ...userA.bundle.vaults,
+      { ...vaultA, id: crypto.randomUUID(), kind: "passwords" as const },
+    ],
   };
   expect(await dbA.updateKeys(userA.bundle.id, missingBundle, 1)).toBeUndefined();
 
@@ -1026,6 +1065,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
           },
         ],
       },
+      ...userA.bundle.vaults.slice(1),
     ],
   };
   await expect(
@@ -1046,6 +1086,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
           { keyVersion: 1, master: tamperedEnvelope, recovery: tamperedEnvelope },
         ],
       },
+      ...userA.bundle.vaults.slice(1),
     ],
   };
   await expect(

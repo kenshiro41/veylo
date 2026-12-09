@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useVault, remove } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { VaultQuickOpenDialog } from "@/ui/pages/vault-quick-open-dialog.client";
 import { revisionScope, type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
@@ -16,13 +17,18 @@ export default function Panels({
   close,
   open,
   finalFocus,
+  recentPageIds,
 }: {
   panel: Exclude<Panel, null>;
   close: () => void;
   open: (panel: Panel) => void;
   finalFocus?: PanelFocus;
+  recentPageIds?: readonly string[];
 }) {
-  if (panel === "import")
+  if (panel === "quick-open") {
+    return <VaultQuickOpenDialog close={close} finalFocus={finalFocus} recentIds={recentPageIds} />;
+  }
+  if (panel === "import") {
     return (
       <Modal title="Notionからインポート" close={close} finalFocus={finalFocus}>
         <Suspense fallback={<p>読み込んでいます…</p>}>
@@ -30,12 +36,15 @@ export default function Panels({
         </Suspense>
       </Modal>
     );
+  }
   if (panel === "restore") return <RestoreDialog close={close} finalFocus={finalFocus} />;
-  if (panel === "rotation")
+  if (panel === "rotation") {
     return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
+  }
   if (panel === "delete") return <DeleteDialog close={close} />;
-  if (panel === "history" || panel === "conflicts")
+  if (panel === "history" || panel === "conflicts") {
     return <RevisionPanelLoader key={panel} panel={panel} close={close} finalFocus={finalFocus} />;
+  }
   return (
     <SettingsPanel
       initialSection={panel === "settings" ? "general" : panel}

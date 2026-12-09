@@ -9,6 +9,9 @@ const colors = [
   "faint",
   "line",
   "control-line",
+  "primary",
+  "primary-hover",
+  "on-primary",
   "accent",
   "on-accent",
   "danger",
@@ -30,6 +33,14 @@ const spacing = [
 const controls = ["control-sm", "control-row", "control-md", "control-touch"];
 const icons = ["icon-sm", "icon-md"];
 const radii = ["radius-sm", "radius-md", "radius-lg"];
+const layers = [
+  "layer-editor-chrome",
+  "layer-notification",
+  "layer-backdrop",
+  "layer-sidebar",
+  "layer-popover",
+  "layer-modal",
+];
 const varName = (name: string) => `var(--${name})`;
 const colorSamples = colors.map((name) => ({ name, style: { background: varName(name) } }));
 const typographySamples = typography.map((name) => ({ name, style: { fontSize: varName(name) } }));
@@ -54,6 +65,12 @@ const radiusSamples = radii.map((name) => ({
   name,
   style: { borderRadius: varName(name), background: "var(--wash)" },
 }));
+const shadowStyle = {
+  boxShadow: "var(--shadow-popover)",
+  background: "var(--paper)",
+  border: "var(--border-width) solid var(--line)",
+};
+const disabledStyle = { opacity: "var(--disabled-opacity)" };
 
 function Colors() {
   return (
@@ -149,6 +166,24 @@ function Tokens() {
       <IconSizes />
       <h2>角丸</h2>
       <Radii />
+      <h2>影・無効状態・レイヤー</h2>
+      <ul className="token-grid">
+        <li className="token-card">
+          <span className="token-swatch" style={shadowStyle} />
+          <code>--shadow-popover</code>
+        </li>
+        <li className="token-card">
+          <button type="button" disabled style={disabledStyle}>
+            無効状態
+          </button>
+          <code>--disabled-opacity</code>
+        </li>
+        {layers.map((name) => (
+          <li key={name} className="token-card">
+            <code>--{name}</code>
+          </li>
+        ))}
+      </ul>
       <h2>境界線・フォーカス</h2>
       <div className="token-card">
         <code>--border-width / --focus-ring / --focus-offset</code>

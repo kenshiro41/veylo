@@ -1,12 +1,10 @@
-import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { type SyncEvent } from "@veylo/shared";
 import { type AppEnv } from "../context";
 import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
+import { notifyRoomBestEffort } from "../room-bridge";
 import { roomName, scopeRoom } from "./page-room-protocol";
 
-declare const Request: typeof WorkerRequest;
-
-export async function notifySaved(
+export function notifySaved(
   env: AppEnv["Bindings"],
   notification: Parameters<typeof roomName>[0] & {
     itemId: string;
@@ -18,15 +16,11 @@ export async function notifySaved(
   },
   context: ObservabilityLogContext,
 ) {
-  try {
-    const response = await env.PAGES.get(env.PAGES.idFromName(roomName(notification))).fetch(
-      new Request(`https://page.internal/${scopeRoom}`, {
-        method: "POST",
-        body: JSON.stringify(notification),
-      }),
-    );
-    if (!response.ok && response.status !== 403) logFailure("SYNC_NOTIFICATION_FAILED", context);
-  } catch {
-    logFailure("SYNC_NOTIFICATION_FAILED", context);
-  }
+  return notifyRoomBestEffort(env.PAGES, {
+    room: roomName(notification),
+    path: `/${scopeRoom}`,
+    body: notification,
+    ignoreStatuses: [403],
+    onFailure: () => logFailure("SYNC_NOTIFICATION_FAILED", context),
+  });
 }

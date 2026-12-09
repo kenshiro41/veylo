@@ -86,8 +86,7 @@ it.each([false, true])(
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
-    if (lostResponse) await expect(stopSharing()).rejects.toThrow("response lost");
-    else await stopSharing();
+    await stopSharing();
     await syncNow();
     expect(passkey.authentication).toHaveBeenCalledTimes(1);
     const publication = fetch.mock.calls.map(([path]) => path);
@@ -113,14 +112,16 @@ it.each(["register", "login"] as const)(
     let remoteBundle: KeyBundle = initial.bundle;
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith("/options")) return Response.json(authOpts());
-      if (path === "/api/auth/register/verify")
+      if (path === "/api/auth/register/verify") {
         remoteBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-      if (path.endsWith("/verify"))
+      }
+      if (path.endsWith("/verify")) {
         return Response.json({
           userId: initial.bundle.id,
           approved: true,
           deviceId: crypto.randomUUID(),
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: remoteBundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return Response.json({ events: [], cursor: 0, more: false });
@@ -164,12 +165,13 @@ it("returns to login after a revoked session is detected, preserves local keys, 
   const fetch = vi
     .fn(async (path: string) => {
       if (path.endsWith("/options")) return Response.json(authOpts());
-      if (path.endsWith("/verify"))
+      if (path.endsWith("/verify")) {
         return Response.json({
           userId: initial.bundle.id,
           approved: true,
           deviceId: crypto.randomUUID(),
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return Response.json({ events: [], cursor: 0, more: false });

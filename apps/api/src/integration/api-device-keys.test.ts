@@ -573,6 +573,25 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
   };
   const rotate = (grants: (typeof g1)[]) =>
     call("/keys", { bundle: nextSyncedBundle, baseVersion: 1, nextAccessKeyVersion: 2, grants });
+  const current = {
+    ...nextSyncedBundle,
+    passkeyAccess: { ...nextSyncedBundle.passkeyAccess, keyVersion: 1 },
+  };
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle: current,
+    bundleVersion: 1,
+    accessKeyVersion: 1,
+  });
+  const vault = current.vaults[0];
+  expect(
+    await result(
+      await call("/keys", {
+        bundle: { ...current, vaults: [{ ...vault, keyVersion: 2, previous: [vault] }] },
+        baseVersion: 1,
+      }),
+    ),
+  ).toEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
   accounts.deviceById.mockResolvedValueOnce(null);
   expect(await result(await rotate([g1]))).toEqual({
     status: 403,
@@ -684,7 +703,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
 
   accounts.deviceById.mockImplementation(async (_u: string, id: string) => {
-    if (id === pendingId)
+    if (id === pendingId) {
       return {
         id: pendingId,
         userId,
@@ -693,7 +712,8 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: pending.encryptPublicKey,
         keyFingerprint: pending.fingerprint,
       };
-    if (id === deviceId)
+    }
+    if (id === deviceId) {
       return {
         id: deviceId,
         userId,
@@ -702,6 +722,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: approver.encryptPublicKey,
         keyFingerprint: approver.fingerprint,
       };
+    }
     return undefined;
   });
 

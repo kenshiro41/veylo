@@ -71,8 +71,13 @@ export function correlationId(candidate?: string | null): string {
 
 export function operationForPath(path: string, method: string): ObservabilityOperation {
   if (path === "/api/turnstile/verify") return "turnstile_verify";
-  if (path.startsWith("/api/auth/") || path.startsWith("/api/devices/recover/"))
+  if (
+    path.startsWith("/api/auth/") ||
+    path.startsWith("/api/devices/recover/") ||
+    path.startsWith("/api/account/recovery-key/")
+  ) {
     return "auth_verify";
+  }
   if (path === "/api/sync") return method === "POST" ? "sync_push" : "sync_pull";
   if (path.endsWith("/socket")) return "ws_connect";
   return "api_request";

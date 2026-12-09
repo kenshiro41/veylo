@@ -46,14 +46,16 @@ function writeBody(page: PageDocument, blocks: unknown[]) {
 }
 function readPageBlocks(page: PageDocument) {
   const fields = page.doc.getMap("page");
-  if (fields.get("richText"))
+  if (fields.get("richText")) {
     return yXmlFragmentToBlocks(editor(), page.doc.getXmlFragment("body"));
+  }
   return fields.get("blocks");
 }
 export function readPage(page: PageDocument): Item {
   const fields = page.doc.getMap("page").toJSON();
-  if (fields.richText)
+  if (fields.richText) {
     fields.blocks = yXmlFragmentToBlocks(editor(), page.doc.getXmlFragment("body"));
+  }
   const item = v.parse(itemSchema, fields);
   if (item.id !== page.id) throw new Error("CRDT のページIDが一致しません");
   return item;
@@ -67,8 +69,9 @@ function assertSnapshotState(
     (version !== 1 && version !== 2) ||
     !v.safeParse(idSchema, base).success ||
     !validSnapshotBytes(bytes)
-  )
+  ) {
     throw new Error("CRDT の形式が不正です");
+  }
 }
 function validSnapshotBytes(state: unknown): state is string {
   return (
@@ -98,16 +101,18 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
       assertSnapshotState(state);
       base = state.base;
       applySnapshotState(doc, state); // Wire values are full snapshots; unresolved operations could poison a later merge.
-      if (doc.store.pendingStructs || doc.store.pendingDs)
+      if (doc.store.pendingStructs || doc.store.pendingDs) {
         throw new Error("CRDT の依存する履歴が欠落しています");
+      }
     } else {
       // All devices migrating the same legacy revision must share the same seed operations.
       const clientId = doc.clientID;
       doc.clientID = 0;
       doc.transact(() => {
         const fields = doc.getMap("page");
-        for (const [candidateKey, candidateValue] of Object.entries(item))
+        for (const [candidateKey, candidateValue] of Object.entries(item)) {
           fields.set(candidateKey, candidateValue);
+        }
         fields.set("deleted", deleted);
         writeBody({ doc, id: item.id, base: revisionId }, item.blocks);
       });
@@ -159,8 +164,9 @@ export function editPage(page: PageDocument, item: Item, previous?: Item, delete
       const value = item[key];
       if (previous && equal(previous[key], value)) continue;
       if (key === "blocks" && !equal(readPageBlocks(page), value)) writeBody(page, item.blocks);
-      if ((key !== "blocks" || !fields.get("richText")) && !equal(fields.get(key), value))
+      if ((key !== "blocks" || !fields.get("richText")) && !equal(fields.get(key), value)) {
         fields.set(key, value);
+      }
     } // Deleting a page must not be undone by an offline content edit.
     if (deleted) fields.set("deleted", true);
   });
@@ -169,8 +175,9 @@ function assertSnapshotFits(page: PageDocument) {
   const payload = encodeItemPayload(snapshotPage(page));
   try {
     // AES-GCM adds a 16-byte tag before the payload is base64url encoded.
-    if (payload.byteLength + 16 > (maxContentLength * 3) / 4)
+    if (payload.byteLength + 16 > (maxContentLength * 3) / 4) {
       throw new Error("CRDT のページが大きすぎます。複数のページに分けてください");
+    }
   } finally {
     payload.fill(0);
   }

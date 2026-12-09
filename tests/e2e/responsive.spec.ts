@@ -35,8 +35,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         "font-family",
         await editor.evaluate((element) => getComputedStyle(element).fontFamily),
       );
-      if (width <= 600)
+      if (width <= 600) {
         await expect(page.locator('[data-testid="document"]')).toHaveCSS("padding-inline", "12px");
+      }
       for (const selector of [
         "html",
         '[data-testid="workspace"]',
@@ -48,8 +49,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         for (const element of await page.locator(selector).all()) await expectContentFits(element);
       }
       await expect(editor).toHaveCSS("font-size", "16px");
-      for (const label of await page.locator('[data-testid="property-label"]').all())
+      for (const label of await page.locator('[data-testid="property-label"]').all()) {
         await expect(label).toHaveCSS("font-size", "14px");
+      }
       if (width <= 960) {
         await expect(page.locator('[data-testid="sidebar"]')).toBeHidden();
         await page.getByRole("button", { name: "メニュー", exact: true }).click();
@@ -148,11 +150,21 @@ test.describe("スマートフォンのヘッダー", () => {
     await createVault(page);
     const topbar = page.locator('[data-testid="topbar"]');
     const sync = topbar.getByRole("button", { name: /^同期ステータス/ });
+    const quickOpen = topbar.getByRole("button", { name: "ページへ移動", exact: true });
     const menu = topbar.getByRole("button", { name: "メニュー", exact: true });
+    const menuBounds = requireValue(await menu.boundingBox());
+    const quickOpenBounds = requireValue(await quickOpen.boundingBox());
     const syncBounds = requireValue(await sync.boundingBox());
-    expect(syncBounds.y).toBeCloseTo(requireValue(await menu.boundingBox()).y, 0);
+    expect(quickOpenBounds.y).toBeCloseTo(menuBounds.y, 0);
+    expect(syncBounds.y).toBeCloseTo(menuBounds.y, 0);
+    expect(menuBounds.width).toBeGreaterThanOrEqual(44);
+    expect(menuBounds.height).toBeGreaterThanOrEqual(44);
+    expect(quickOpenBounds.width).toBeGreaterThanOrEqual(44);
+    expect(quickOpenBounds.height).toBeGreaterThanOrEqual(44);
     expect(syncBounds.width).toBeGreaterThanOrEqual(44);
+    expect(syncBounds.height).toBeGreaterThanOrEqual(44);
     expect(syncBounds.x + syncBounds.width).toBeGreaterThan(300);
+    await expectContentFits(topbar);
     await expect(sync).toHaveText("");
     await context.setOffline(true);
     await expect(sync).toHaveAccessibleName("同期ステータス（オフライン）");
@@ -199,6 +211,43 @@ test.describe("スマートフォンのヘッダー", () => {
     await title.fill("モバイルで編集できる");
     await expect(title).toHaveValue("モバイルで編集できる");
   });
+
+  for (const width of [320, 390]) {
+    test(`長いパンくずでも ${width}px でトップバー操作が1行に収まり44pxタップ領域を保つ`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await createVault(page);
+      const parentTitle = "とても長い親ページ名".repeat(6);
+      const title = page.getByLabel("ページタイトル");
+      await title.fill(parentTitle);
+      await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+      await page.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+      await title.fill("さらにとても長い子ページタイトル".repeat(6));
+      await page.getByRole("button", { name: /^親ページ / }).click();
+      await page.getByRole("option", { name: parentTitle, exact: true }).tap();
+
+      const topbar = page.locator('[data-testid="topbar"]');
+      const menu = topbar.getByRole("button", { name: "メニュー", exact: true });
+      const quickOpen = topbar.getByRole("button", { name: "ページへ移動", exact: true });
+      const sync = topbar.getByRole("button", { name: /^同期ステータス/ });
+
+      const menuBounds = requireValue(await menu.boundingBox());
+      const quickOpenBounds = requireValue(await quickOpen.boundingBox());
+      const syncBounds = requireValue(await sync.boundingBox());
+
+      expect(quickOpenBounds.y).toBeCloseTo(menuBounds.y, 0);
+      expect(syncBounds.y).toBeCloseTo(menuBounds.y, 0);
+      for (const bounds of [menuBounds, quickOpenBounds, syncBounds]) {
+        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(syncBounds.x + syncBounds.width).toBeLessThanOrEqual(width);
+      await expectContentFits(topbar);
+      await expectContentFits(page.locator("html"));
+    });
+  }
 });
 
 test("画面幅とメニューの開閉を往復しても検索・フィルター・編集状態を保持する", async ({ page }) => {

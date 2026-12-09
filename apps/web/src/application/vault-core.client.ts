@@ -13,26 +13,18 @@ import {
   type VaultRuntime,
   useVault,
 } from "@/application/vault-state.client";
-import { ApiError } from "@veylo/api-client";
-import { isRecord, idSchema } from "@veylo/shared";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
+import { idSchema } from "@veylo/shared";
 const set = useVault.setState;
 const validSelectedId = (selected: string | null) =>
   selected && v.safeParse(idSchema, selected).success ? selected : null;
 export const DEVICE_REVOKED_NOTICE =
   "この端末は失効されたため保管庫をロックしました。同期するにはパスキーでログインして再承認してください。";
-function isApiErrorCode(error: unknown, status: number, code: string) {
-  return (
-    error instanceof ApiError &&
-    error.status === status &&
-    isRecord(error.data) &&
-    error.data.error === code
-  );
-}
-export const isDeviceRevokedError = (e: unknown) => isApiErrorCode(e, 401, "DEVICE_REVOKED");
-export const isReauthRequiredError = (e: unknown) => isApiErrorCode(e, 403, "REAUTH_REQUIRED");
+export const isDeviceRevokedError = (e: unknown) => isApiErrorCode(e, "DEVICE_REVOKED", 401);
+export const isReauthRequiredError = (e: unknown) => isApiErrorCode(e, "REAUTH_REQUIRED", 403);
 const unavailableInvitation =
   "この招待は無効、期限切れ、または使用済みです。新しい招待リンクを受け取ってください";
-const apiErrorMessages = new Map<unknown, string>([
+const apiErrorMessages = new Map<string, string>([
   ["LAST_APPROVED_DEVICE", "最後の承認済み端末は失効できません。先に別の端末を承認してください"],
   ["DEVICE_REVOKED", DEVICE_REVOKED_NOTICE],
   ["INVITATION_EXPIRED", unavailableInvitation],
@@ -60,6 +52,7 @@ const apiErrorMessages = new Map<unknown, string>([
   ],
   ["ACCOUNT_EXISTS", "この保管庫は登録済みです。パスキーでログインしてください"],
   ["KEY_CONFLICT", "別の端末で鍵が更新されました。同期してから再試行してください"],
+  ["CLIENT_UPDATE_REQUIRED", "アプリを再読み込みしてから操作をやり直してください"],
   [
     "DEVICE_KEY_MISMATCH",
     "端末の暗号鍵または確認コードを確認できませんでした。操作をやり直してください",
@@ -88,8 +81,9 @@ const browserErrorMessages = new Map([
 ]);
 function browserErrorMessage(error: unknown) {
   if (error instanceof DOMException) return browserErrorMessages.get(error.name) ?? error.message;
-  if (error instanceof Error && error.cause instanceof DOMException)
+  if (error instanceof Error && error.cause instanceof DOMException) {
     return browserErrorMessages.get(error.cause.name) ?? error.message;
+  }
 }
 const validationMessages = new Set([
   "タグ名は40文字以内で入力してください。",
@@ -133,8 +127,9 @@ export class VaultCore {
     this.report(error);
   };
   assertSaved = () => {
-    if (this.runtime.dirtyPages.size)
+    if (this.runtime.dirtyPages.size) {
       throw new Error("この端末に保存できていない変更があります。保存を再試行してください");
+    }
   };
   hasPageDocument = (id: string) => this.runtime.pageDocuments.has(id);
   pageDocument = (id: string) => {
@@ -164,8 +159,9 @@ export class VaultCore {
           if (this.runtime.socket === connection) this.report(error);
         },
         accessChanged: () => {
-          if (this.runtime.socket === connection)
+          if (this.runtime.socket === connection) {
             this.actions().syncInBackground({ work: { workspaces: true, pull: true } });
+          }
         },
         fallback: () => {
           if (this.runtime.socket === connection && navigator.onLine) this.actions().pollSync();
@@ -199,8 +195,9 @@ export class VaultCore {
       state.approvalRequest ||
       state.phase !== "open" ||
       !state.workspaceId
-    )
+    ) {
       return;
+    }
     const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
     const vaultId = state.workspaceId;
     const connection = this.createVaultSocket(vaultId, workspaceId);
@@ -335,8 +332,9 @@ export class VaultCore {
     }
   };
   runTeardown = (work: () => Promise<void> | void): Promise<void> => {
-    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration)
+    if (this.runtime.transition && this.runtime.transition.epoch !== this.runtime.lockGeneration) {
       this.runtime.transition.abort.abort();
+    }
     const prior = this.runtime.locking;
     if (!prior && !this.runtime.hasPendingWrites) {
       const result = work();
@@ -370,8 +368,9 @@ export class VaultCore {
   report = (e: unknown, options?: { notify?: boolean }) => {
     if (isDeviceRevokedError(e)) {
       reportFrontendException(e);
-      if (useVault.getState().session)
+      if (useVault.getState().session) {
         this.actions().lockRevokedDevice(true).catch(reportFrontendException);
+      }
       return;
     }
     if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
@@ -379,15 +378,16 @@ export class VaultCore {
     if (options?.notify !== false) set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
-    if (error instanceof v.ValiError)
+    if (error instanceof v.ValiError) {
       return validationMessages.has(error.message) ? error.message : "入力データの形式が不正です";
-    if (!(error instanceof ApiError))
+    }
+    if (!(error instanceof ApiError)) {
       return (
         browserErrorMessage(error) ??
         (error instanceof Error ? error.message : "処理に失敗しました")
       );
-    const code = isRecord(error.data) ? error.data.error : undefined;
-    const message = apiErrorMessages.get(code);
+    }
+    const message = error.code ? apiErrorMessages.get(error.code) : undefined;
     if (message) return message;
     if (error.status === 401) return "同期にはパスキーでログインしてください";
     if (error.status === 403) return "端末承認またはパスキーでの再認証が必要です";

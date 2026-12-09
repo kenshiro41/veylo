@@ -11,13 +11,9 @@ import { type AppLink } from "@/application/app-link.client";
 import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
+import { AppLinkDialog } from "@/ui/app-link-dialog.client";
 import { Brand } from "@/ui/brand";
-import {
-  DeviceApprovalBanner,
-  DeviceApprovalDialog,
-  PendingApprovalModal,
-} from "@/ui/devices/device-approval.client";
-import { OobApprovalLinkDialog } from "@/ui/devices/oob-approval-review.client";
+import { DeviceApprovalBanner, PendingApprovalModal } from "@/ui/devices/device-approval.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
 import { ErrorNotice } from "@/ui/error-notice.client";
 import { useAppLifecycle } from "@/ui/hooks/use-app-lifecycle";
@@ -25,13 +21,20 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { useDeviceNotifications } from "@/ui/hooks/use-device-notifications";
 import { usePageNavigation } from "@/ui/hooks/use-page-navigation";
 import { useTheme } from "@/ui/hooks/use-theme";
-import { type OpenPanel, type Panel, type PanelFocus, type PanelReturn } from "@/ui/panel";
+import { createRecentPageHistory, type RecentPageHistory } from "@/ui/pages/quick-open-model";
+import {
+  type OpenPanel,
+  type Panel,
+  type PanelFocus,
+  resetPanelOnChange,
+  resolvePanelFocus,
+  sessionInvalidated,
+  shouldResetPanel,
+} from "@/ui/panel";
 import Panels from "@/ui/panels.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { createQueryClient, queryKeys } from "@/ui/query-client";
-import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import Workspace from "@/ui/workspaces/workspace.client";
-import { type Session } from "@veylo/shared";
 import gateStyles from "@/ui/account/gate.module.css";
 import loadingStyles from "@/ui/loading.module.css";
 
@@ -45,29 +48,8 @@ export function RoutedApp() {
   return <App />;
 }
 type VaultSnapshot = ReturnType<typeof useVault.getState>;
-function sessionInvalidated(previous: Session | null, next: Session | null) {
-  if (!previous) return false;
-  return (
-    !next ||
-    next.userId !== previous.userId ||
-    next.deviceId !== previous.deviceId ||
-    (previous.approved && !next.approved)
-  );
-}
 function visiblePanel(panel: Panel, phase: VaultSnapshot["phase"]): Panel {
   return panel === "restore" || phase === "open" ? panel : null;
-}
-function shouldResetPanel(state: VaultSnapshot, previous: VaultSnapshot) {
-  return (
-    (previous.phase === "open" && state.phase !== "open") || state.selected !== previous.selected
-  );
-}
-function resetPanelOnChange(current: Panel, state: VaultSnapshot, previous: VaultSnapshot): Panel {
-  if (previous.phase === "open" && state.phase !== "open")
-    return current === "restore" ? current : null;
-  if (state.selected !== previous.selected && (current === "delete" || current === "history"))
-    return null;
-  return current;
 }
 function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
   return (
@@ -76,25 +58,46 @@ function shouldClearQueryCache(previous: VaultSnapshot, next: VaultSnapshot) {
     sessionInvalidated(previous.session, next.session)
   );
 }
-function useVaultSubscriptions(
-  queryClient: QueryClient,
-  setPanel: Dispatch<SetStateAction<Panel>>,
-  resetNotifications: () => void,
-  onLeaveOpen: () => void,
-) {
+function useRecentPageHistory(): RecentPageHistory {
+  const [recentHistory] = useState(() => createRecentPageHistory());
+  useEffect(() => {
+    recentHistory.record(useVault.getState());
+    const unsubscribe = useVault.subscribe((state) => {
+      recentHistory.record(state);
+    });
+    return () => {
+      unsubscribe();
+      recentHistory.clear();
+    };
+  }, [recentHistory]);
+  return recentHistory;
+}
+function useVaultSubscriptions({
+  queryClient,
+  setPanel,
+  resetNotifications,
+  onLeaveOpen,
+}: {
+  queryClient: QueryClient;
+  setPanel: Dispatch<SetStateAction<Panel>>;
+  resetNotifications: () => void;
+  onLeaveOpen: () => void;
+}) {
   useEffect(() => {
     let last = useVault.getState();
     return useVault.subscribe((state) => {
       const previous = last;
       last = state;
       if (previous.phase === "open" && state.phase !== "open") onLeaveOpen();
-      if (shouldResetPanel(state, previous))
+      if (shouldResetPanel(state, previous)) {
         setPanel((current) => resetPanelOnChange(current, state, previous));
+      }
       if (shouldClearQueryCache(previous, state)) {
         queryClient.clear();
         resetNotifications();
-      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId)
+      } else if (previous.workspaceId && state.workspaceId !== previous.workspaceId) {
         queryClient.removeQueries({ queryKey: queryKeys.workspacesRoot });
+      }
     });
   }, [queryClient, setPanel, resetNotifications, onLeaveOpen]);
 }
@@ -107,6 +110,8 @@ function VaultScreen({
   showError,
   focusGateHeading,
   navigationFocus,
+  quickOpenOpen,
+  overlayBusy,
 }: {
   dark: boolean;
   toggleDark: () => void;
@@ -116,10 +121,12 @@ function VaultScreen({
   showError: boolean;
   focusGateHeading: boolean;
   navigationFocus: RefObject<HTMLButtonElement | null>;
+  quickOpenOpen: boolean;
+  overlayBusy: boolean;
 }) {
   const phase = useVault((state) => state.phase);
   const workspaceId = useVault((state) => state.workspaceId);
-  if (phase === "loading")
+  if (phase === "loading") {
     return (
       <div className={loadingStyles.loading}>
         <Brand />
@@ -127,7 +134,8 @@ function VaultScreen({
         {showError && <ErrorNotice />}
       </div>
     );
-  if (phase !== "open")
+  }
+  if (phase !== "open") {
     return (
       <Gate
         onRestore={onRestore}
@@ -136,6 +144,7 @@ function VaultScreen({
         focusInitialHeading={focusGateHeading}
       />
     );
+  }
   return (
     <>
       <Workspace
@@ -144,10 +153,15 @@ function VaultScreen({
         toggleDark={toggleDark}
         panel={panel}
         navigationFocus={navigationFocus}
+        quickOpenOpen={quickOpenOpen}
+        overlayBusy={overlayBusy}
       />
       {showError && <ErrorNotice />}
     </>
   );
+}
+function isOtherPanelOpen(panel: Panel) {
+  return panel !== null && panel !== "quick-open";
 }
 function deriveOverlayVisibility({
   phase,
@@ -170,43 +184,61 @@ function deriveOverlayVisibility({
       showError: !currentPanel,
       showApprovalBanner: false,
       showApprovalModal: false,
+      overlayBusy: false,
     };
   }
   const activeLink = !currentPanel && !modalOpen ? link : null;
+  const blocked = Boolean(activeLink) || modalOpen;
   return {
     currentPanel,
     activeLink,
-    showError: !currentPanel && !activeLink && !modalOpen,
-    showApprovalBanner: hasPending && !currentPanel && !modalOpen && !activeLink,
+    showError: !currentPanel && !blocked,
+    showApprovalBanner: hasPending && !currentPanel && !blocked,
     showApprovalModal: modalOpen,
+    overlayBusy: blocked || isOtherPanelOpen(currentPanel),
   };
 }
 
-function usePanelRequest() {
+function usePanelRequest(recentHistory: RecentPageHistory) {
   const navigationFocus = useRef<HTMLButtonElement>(null);
-  const [request, setRequest] = useState<{ panel: Panel; finalFocus?: PanelFocus }>({
-    panel: null,
-  });
+  const [request, setRequest] = useState<{
+    panel: Panel;
+    finalFocus?: PanelFocus;
+    recentPageIds?: string[];
+  }>({ panel: null });
   const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
     setRequest((current) => {
       const panel = typeof update === "function" ? update(current.panel) : update;
       if (panel === current.panel) return current;
-      return { panel, finalFocus: panel ? current.finalFocus : undefined };
+      return {
+        panel,
+        finalFocus: panel ? current.finalFocus : undefined,
+        recentPageIds: panel === "quick-open" ? current.recentPageIds : undefined,
+      };
     });
   };
   const openPanel: OpenPanel = (panel, returnTo) => {
     setRequest({
       panel,
       finalFocus: panel ? resolvePanelFocus(returnTo, navigationFocus) : undefined,
+      recentPageIds: panel === "quick-open" ? recentHistory.ids(useVault.getState()) : undefined,
     });
   };
   return { ...request, setPanel, openPanel, navigationFocus };
 }
 
+function panelCacheKey(panel: Panel, accountId: string | undefined, workspaceId: string | null) {
+  if (panel === "restore" || panel === "rotation") return panel;
+  return `${panel}:${accountId ?? ""}:${workspaceId ?? ""}`;
+}
+
 function useAppModel(queryClient: QueryClient) {
   const phase = useVault((state) => state.phase);
+  const accountId = useVault((state) => state.accountId);
   const workspaceId = useVault((state) => state.workspaceId);
-  const { panel, finalFocus, setPanel, openPanel, navigationFocus } = usePanelRequest();
+  const recentHistory = useRecentPageHistory();
+  const { panel, finalFocus, recentPageIds, setPanel, openPanel, navigationFocus } =
+    usePanelRequest(recentHistory);
   const reviewRef = useRef<HTMLButtonElement>(null);
   const [approvalFinalFocus] = useState<PanelFocus>(() => ({
     get current() {
@@ -218,138 +250,100 @@ function useAppModel(queryClient: QueryClient) {
   const { dark, toggleDark } = useTheme();
   const notifications = useDeviceNotifications(queryClient);
   const markLeaveOpen = () => setFocusGateHeading(true);
-  useVaultSubscriptions(queryClient, setPanel, notifications.reset, markLeaveOpen);
+  useVaultSubscriptions({
+    queryClient,
+    setPanel,
+    resetNotifications: notifications.reset,
+    onLeaveOpen: markLeaveOpen,
+  });
   const onLocked = () => {
     queryClient.clear();
     notifications.reset();
+    recentHistory.clear();
     setPanel(null);
     clear();
   };
   useAppLifecycle(onLocked);
-  const { currentPanel, activeLink, showError, showApprovalBanner, showApprovalModal } =
-    deriveOverlayVisibility({
-      phase,
-      panel,
-      link,
-      modalOpen: notifications.modalOpen,
-      hasPending: notifications.pendingDevices.length > 0,
-    });
-  const linkNotice = link ? linkNotices[link.kind] : undefined;
-  const openDevices = () => setPanel("devices");
-  const openRestore = () => openPanel("restore");
-  const closePanel = () => setPanel(null);
-  return {
-    dark,
-    toggleDark,
-    setPanel,
-    openPanel,
-    finalFocus,
-    navigationFocus,
-    reviewRef,
-    approvalFinalFocus,
+  const overlay = deriveOverlayVisibility({
     phase,
-    panel: currentPanel,
-    panelKey:
-      currentPanel === "restore" || currentPanel === "rotation"
-        ? currentPanel
-        : `${currentPanel}:${workspaceId}`,
-    closePanel,
-    linkNotice,
-    activeLink,
-    dismissLink: dismiss,
-    showError,
-    focusGateHeading,
-    openDevices,
-    openRestore,
-    notifications,
-    showApprovalBanner,
-    showApprovalModal,
-  };
-}
-function resolvePanelFocus(
-  returnTo: PanelReturn | undefined,
-  navigationFocus: RefObject<HTMLButtonElement | null>,
-): PanelFocus | undefined {
-  if (!returnTo) return undefined;
-  const { origin } = returnTo;
+    panel,
+    link,
+    modalOpen: notifications.modalOpen,
+    hasPending: notifications.pendingDevices.length > 0,
+  });
   return {
-    get current() {
-      if (
-        origin.isConnected &&
-        !origin.disabled &&
-        origin.getClientRects().length > 0 &&
-        getComputedStyle(origin).visibility === "visible"
-      ) {
-        return origin;
-      }
-      return navigationFocus.current;
+    refs: { finalFocus, navigationFocus, reviewRef, approvalFinalFocus },
+    state: {
+      dark,
+      toggleDark,
+      setPanel,
+      openPanel,
+      recentPageIds,
+      phase,
+      overlay,
+      panelKey: panelCacheKey(overlay.currentPanel, accountId, workspaceId),
+      closePanel: () => setPanel(null),
+      linkNotice: link ? linkNotices[link.kind] : undefined,
+      dismissLink: dismiss,
+      focusGateHeading,
+      openDevices: () => setPanel("devices"),
+      openRestore: () => openPanel("restore"),
+      notifications,
     },
   };
 }
 function AppShell() {
   const queryClient = useQueryClient();
+  const { refs, state } = useAppModel(queryClient);
+  const { overlay, notifications } = state;
   const {
-    dark,
-    toggleDark,
-    setPanel,
-    openPanel,
-    finalFocus,
-    navigationFocus,
-    reviewRef,
-    approvalFinalFocus,
-    phase,
-    panel,
-    panelKey,
-    closePanel,
-    linkNotice,
+    currentPanel: panel,
     activeLink,
-    dismissLink,
     showError,
-    focusGateHeading,
-    openDevices,
-    openRestore,
-    notifications,
     showApprovalBanner,
     showApprovalModal,
-  } = useAppModel(queryClient);
+  } = overlay;
   return (
-    <div className={`app ${dark ? "dark" : ""}`}>
+    <div className={`app ${state.dark ? "dark" : ""}`}>
       <TurnstileChallenge>
         <VaultScreen
-          dark={dark}
-          toggleDark={toggleDark}
-          panel={openPanel}
-          onRestore={openRestore}
-          linkNotice={linkNotice}
+          dark={state.dark}
+          toggleDark={state.toggleDark}
+          panel={state.openPanel}
+          onRestore={state.openRestore}
+          linkNotice={state.linkNotice}
           showError={showError}
-          focusGateHeading={focusGateHeading}
-          navigationFocus={navigationFocus}
+          focusGateHeading={state.focusGateHeading}
+          navigationFocus={refs.navigationFocus}
+          quickOpenOpen={panel === "quick-open"}
+          overlayBusy={overlay.overlayBusy}
         />
-        {phase !== "open" && (
+        {state.phase !== "open" && (
           <IconButton
-            name={dark ? "sun" : "moon"}
+            name={state.dark ? "sun" : "moon"}
             label="テーマ切り替え"
             className={gateStyles.themeSwitch}
-            onClick={toggleDark}
+            onClick={state.toggleDark}
           />
         )}
         {panel && (
           <Panels
-            key={panelKey}
+            key={state.panelKey}
             panel={panel}
-            close={closePanel}
-            open={setPanel}
-            finalFocus={finalFocus}
+            close={state.closePanel}
+            open={state.setPanel}
+            finalFocus={refs.finalFocus}
+            recentPageIds={state.recentPageIds}
           />
         )}
         {activeLink && (
-          <AppLinkDialog link={activeLink} close={dismissLink} devices={openDevices} />
+          <AppLinkDialog link={activeLink} close={state.dismissLink} devices={state.openDevices} />
         )}
         {showApprovalBanner && (
           <DeviceApprovalBanner
             pendingDevices={notifications.pendingDevices}
             onReview={notifications.openModal}
-            reviewRef={reviewRef}
+            reviewRef={refs.reviewRef}
           />
         )}
         {showApprovalModal && (
@@ -357,7 +351,7 @@ function AppShell() {
             pendingDevices={notifications.pendingDevices}
             isLoading={notifications.isLoading}
             close={notifications.closeModal}
-            finalFocus={approvalFinalFocus}
+            finalFocus={refs.approvalFinalFocus}
           />
         )}
       </TurnstileChallenge>
@@ -373,29 +367,5 @@ export default function App() {
         <AppShell />
       </QueryClientProvider>
     </AppErrorBoundary>
-  );
-}
-
-function AppLinkDialog({
-  link,
-  close,
-  devices,
-}: {
-  link: AppLink;
-  close: () => void;
-  devices: () => void;
-}) {
-  if (link.kind === "workspace-invitation")
-    return <WorkspaceInvitationDialog invitation={link.code} close={close} devices={devices} />;
-  if (link.kind === "oob-approval")
-    return <OobApprovalLinkDialog key={link.requestId} requestId={link.requestId} close={close} />;
-  return (
-    <DeviceApprovalDialog
-      key={link.request ?? link.deviceId}
-      id={link.deviceId}
-      request={link.request}
-      close={close}
-      devices={devices}
-    />
   );
 }

@@ -319,13 +319,14 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   const fetch = mockApi((path, body) => {
     if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
     if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
-    if (body)
+    if (body) {
       return {
         item: body.item,
         mutationId: body.id,
         version: v.parse(mutationSchema, body).baseVersion + 1,
         cursor: 1,
       };
+    }
     return { events: [], cursor: 0, more: false };
   });
   await syncNow();

@@ -47,11 +47,12 @@ async function copyCredentials(source: AuthHandle, destination: AuthHandle) {
   await destination.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: destination.authenticatorId,
   });
-  for (const credential of credentials)
+  for (const credential of credentials) {
     await destination.cdp.send("WebAuthn.addCredential", {
       authenticatorId: destination.authenticatorId,
       credential,
     });
+  }
 }
 
 async function openNewDeviceContext(
@@ -141,11 +142,12 @@ async function addLocalPasskey(page: Page, auth: AuthHandle, name: string, hasPr
     authenticatorId: currentAuth.authenticatorId,
   });
   const restored = await passkey(page, true);
-  for (const credential of saved.credentials)
+  for (const credential of saved.credentials) {
     await restored.cdp.send("WebAuthn.addCredential", {
       authenticatorId: restored.authenticatorId,
       credential,
     });
+  }
   return restored;
 }
 
@@ -356,8 +358,9 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
 });
 
 async function syncAndUnlockWithPasskey(page: Page, expectedTitle: string) {
-  if (await page.locator('[data-testid="sync-status-button"]').isVisible())
+  if (await page.locator('[data-testid="sync-status-button"]').isVisible()) {
     await runSyncStatusAction(page);
+  }
   await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue(expectedTitle);
@@ -935,8 +938,9 @@ async function verifyInterruptedRecoveryAndReissue(params: {
   const { page, device2Page, device3Page, recovery } = params;
   let capturedVerifyPayload: unknown;
   device3Page.on("request", (req) => {
-    if (req.url().endsWith("/api/devices/recover/verify") && req.method() === "POST")
+    if (req.url().endsWith("/api/devices/recover/verify") && req.method() === "POST") {
       capturedVerifyPayload = req.postDataJSON();
+    }
   });
   await device3Page.route(
     "**/api/devices/grant/self",
@@ -1130,8 +1134,9 @@ test("preserves an existing QR across tabs and requires explicit renewal after a
     const sibling = await peer.ctx.newPage();
     for (const tab of [target, sibling]) {
       tab.on("request", (request) => {
-        if (request.url().endsWith("/api/devices/approval/register"))
+        if (request.url().endsWith("/api/devices/approval/register")) {
           registrations.push(request.url());
+        }
       });
     }
     await sibling.goto("/");

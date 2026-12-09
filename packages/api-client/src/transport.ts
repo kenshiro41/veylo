@@ -1,3 +1,5 @@
+import { isRecord } from "@veylo/shared";
+
 export class TurnstileWaitError extends Error {}
 
 export type TurnstileWait =
@@ -21,23 +23,41 @@ export function setTurnstileHandler(handler: TurnstileHandler) {
     if (turnstileHandler === handler) turnstileHandler = undefined;
   };
 }
+
+function extractApiErrorCode(data: unknown): string | undefined {
+  if (!isRecord(data) || typeof data.error !== "string" || data.error.length === 0) {
+    return undefined;
+  }
+  return data.error;
+}
+
 export class ApiError extends Error {
+  readonly code: string | undefined;
   constructor(
     public status: number,
     public data: unknown,
   ) {
     super(`API: ${status}`);
+    this.code = extractApiErrorCode(data);
   }
 }
+
+export function isApiErrorCode(
+  error: unknown,
+  code: string | readonly string[],
+  status?: number,
+): boolean {
+  if (!(error instanceof ApiError) || error.code === undefined) return false;
+  if (status !== undefined && error.status !== status) return false;
+  return typeof code === "string" ? error.code === code : code.includes(error.code);
+}
+
 function turnstileChallenge(
   data: unknown,
 ): data is { error: "TURNSTILE_REQUIRED"; sitekey: string } {
   return (
-    !!data &&
-    typeof data === "object" &&
-    "error" in data &&
-    data.error === "TURNSTILE_REQUIRED" &&
-    "sitekey" in data &&
+    extractApiErrorCode(data) === "TURNSTILE_REQUIRED" &&
+    isRecord(data) &&
     typeof data.sitekey === "string"
   );
 }
@@ -80,13 +100,15 @@ async function send(path: string, init: RequestInit, signal?: AbortSignal) {
 }
 
 function requiredSitekey(path: string, { response, data }: Awaited<ReturnType<typeof send>>) {
-  if (path !== "/turnstile/verify" && response.status === 403 && turnstileChallenge(data))
+  if (path !== "/turnstile/verify" && response.status === 403 && turnstileChallenge(data)) {
     return data.sitekey;
+  }
 }
 
 function assertWaitDeadline(wait: TurnstileWait) {
-  if (wait.kind === "bounded" && wait.deadline <= performance.now())
+  if (wait.kind === "bounded" && wait.deadline <= performance.now()) {
     throw new TurnstileWaitError("登録の安全確認期限が切れました");
+  }
 }
 
 function turnstileWait(

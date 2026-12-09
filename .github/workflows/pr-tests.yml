@@ -199,9 +199,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
-          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '2' }}
+          SHARDS: ${{ vars.NATIVE_CI_E2E_SHARDS || '4' }}
           WORKERS: ${{ vars.NATIVE_CI_E2E_WORKERS || '2' }}
-          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '2' }}
+          MUTATION_SHARDS: ${{ vars.NATIVE_CI_MUTATION_SHARDS || '4' }}
         run: |
           set -euo pipefail
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
@@ -265,6 +265,9 @@ jobs:
         run: |
           bun run test:e2e --list
           bun run test:ui:a11y --list
+          bun run test:e2e --config=playwright.functional-preview.config.ts --list
+          bun run test:ui:a11y --config=playwright.functional-preview.config.ts --list
+          bun run test:e2e 'editor-style.*\.spec\.ts$' --list
           bun run test:preview --project=pwa --list
           bun run test:preview --project=visual --list
           bun run test:preview --project=production --list
@@ -332,12 +335,15 @@ jobs:
           fi
 
   e2e:
+    name: e2e (${{ matrix.shard.index == 0 && 'editor-dev' || format('{0}, {1}', matrix.shard.index, matrix.shard.total) }})
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.e2e == 'true') }}
     strategy:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.prepare.outputs.e2e_shards || '[{"index":1,"total":1}]') }}
+        include:
+          - shard: { index: 0, total: 1 }
     runs-on: ${{ contains(format(',{0},', vars.NATIVE_CI_ARM_JOBS), ',e2e,') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
@@ -348,9 +354,27 @@ jobs:
       - uses: ./.github/actions/setup-chromium
         with:
           only-shell: "true"
-      - run: bun run test:e2e --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS"
+      - name: Run functional E2E against the built app
+        if: matrix.shard.index != 0
+        run: bun run test:e2e --config=playwright.functional-preview.config.ts --shard=${{ matrix.shard.index }}/${{ matrix.shard.total }} --workers="$WORKERS" --reporter=list
         env:
           WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
+      - name: Run editor layout E2E against the development server
+        if: matrix.shard.index == 0
+        run: bun run test:e2e 'editor-style.*\.spec\.ts$' --workers="$WORKERS" --reporter=list
+        env:
+          WORKERS: ${{ needs.prepare.outputs.e2e_workers }}
+      - name: Preserve failed E2E diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-failure-${{ matrix.shard.index }}-${{ github.run_attempt }}
+          path: |
+            test-results/**/*.png
+            test-results/**/error-context.md
+            test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
 
   a11y:
     needs: prepare
@@ -365,7 +389,7 @@ jobs:
       - uses: ./.github/actions/setup-chromium
         with:
           only-shell: "true"
-      - run: bun run test:ui:a11y
+      - run: bun run test:ui:a11y --config=playwright.functional-preview.config.ts
 
   preview:
     needs: prepare
@@ -397,6 +421,17 @@ jobs:
           bun run test:preview "${projects[@]}" --update-snapshots=none
       - run: bun run cf deploy --dry-run
         if: needs.prepare.outputs.preview == 'true'
+      - name: Preserve failed preview diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-failure-${{ github.run_attempt }}
+          path: |
+            test-results/**/*.png
+            test-results/**/error-context.md
+            test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
 
   storybook:
     needs: prepare
@@ -431,13 +466,35 @@ jobs:
       - uses: ./.github/actions/setup-chromium
         with:
           only-shell: "true"
-      - run: bun run test:mutation:targets
+      # Scope snapshots to this PR and shard. Release verification always runs cold.
+      - name: Restore mutation snapshot
+        id: mutation-cache
+        if: needs.prepare.outputs.release != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mutator/scopes
+          key: mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-${{ github.sha }}
+          restore-keys: |
+            mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-
+      - run: bun run test:mutation:targets ${{ needs.prepare.outputs.release == 'true' && '--full-dry-run' || '' }}
         env:
           VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
+          VEYLO_MUTATION_SCOPED: ${{ needs.prepare.outputs.release != 'true' }}
+      - name: Save verified mutation snapshot
+        if: ${{ success() && needs.prepare.outputs.release != 'true' && steps.mutation-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .mutator/scopes
+          key: ${{ steps.mutation-cache.outputs.cache-primary-key }}
 
   performance:
     needs: prepare
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.perf == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release candidates retain the original three consecutive samples on one VM.
+        sample: ${{ fromJSON(needs.prepare.outputs.release == 'true' && '[0]' || '[1,2,3]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -446,7 +503,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
       - uses: ./.github/actions/setup-chromium
+        with:
+          only-shell: "true"
       - run: bun run perf
+        env:
+          PERF_SAMPLES: ${{ matrix.sample == 0 && '3' || '1' }}
 
   native-required:
     name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'release-candidate') || (github.event.action == 'edited' && !github.event.changes.base.ref.from)) && 'ignored-native-required' || 'native-required' }}
@@ -468,14 +529,11 @@ jobs:
       - name: Reject cancellation
         if: ${{ cancelled() }}
         run: exit 1
-      - name: Require public repository and fresh complete attempt
+      - name: Require public repository
         if: ${{ !cancelled() }}
         env:
           PUBLIC: ${{ !github.event.repository.private }}
-          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
-        run: |
-          test "$PUBLIC" = true
-          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+        run: test "$PUBLIC" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !cancelled() && success() }}
         with:
@@ -484,6 +542,8 @@ jobs:
         if: ${{ !cancelled() && success() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+          RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'release-candidate') }}
         run: node --experimental-strip-types .github/ci/native-verification.cli.ts
       - name: Require full release verification
         if: ${{ !cancelled() && success() && contains(github.event.pull_request.labels.*.name, 'release-candidate') }}

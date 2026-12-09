@@ -185,12 +185,13 @@ it.each(["revoked", "unmatched"] as const)(
 function DialogFromLocation() {
   const { link, dismiss } = useAppLink();
   if (!link) return null;
-  if (link.kind === "workspace-invitation")
+  if (link.kind === "workspace-invitation") {
     return createElement(WorkspaceInvitationDialog, {
       invitation: link.code,
       close: dismiss,
       devices: dismiss,
     });
+  }
   if (link.kind !== "device-approval") return null;
   return createElement(DeviceApprovalDialog, {
     id: link.deviceId,
@@ -357,6 +358,43 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
 });
 
+it("disables conflicting sync actions until the current session action finishes", async () => {
+  const current = device("approved");
+  const session = testSession(true, current.id);
+  await openAccountStore(session.userId);
+  registerAccount(session.userId, "cloud", true);
+  useVault.setState({ session, accountKind: "cloud" });
+  const logoutResponse = Promise.withResolvers<Response>();
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/devices") return Response.json([current]);
+    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/logout") return logoutResponse.promise;
+    throw new Error("Unexpected request");
+  });
+  const close = vi.fn();
+  renderWithQuery(createElement(DeviceSettings, { close }));
+  await expect.element(page.getByText("有効なセッション 1件")).toBeVisible();
+  const stop = page.getByRole("button", { name: "クラウド同期を停止", exact: true });
+  const sync = page.getByRole("button", { name: "今すぐ同期", exact: true });
+  await expect.element(stop).toBeEnabled();
+  await expect.element(sync).toBeEnabled();
+  await stop.click();
+  try {
+    await vi.waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/logout"));
+    await expect.element(stop).toBeDisabled();
+    await expect.element(sync).toBeDisabled();
+    expect(useVault.getState().session).toEqual(session);
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    logoutResponse.resolve(Response.json({ ok: true }));
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  }
+  expect(useVault.getState().session).toBeNull();
+  await expect
+    .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
+    .toBeEnabled();
+});
+
 it("lets a pending device stop cloud sync and return to reconnect or account switch choices", async () => {
   const session = testSession(false);
   useVault.setState({ session, accountKind: "cloud" });
@@ -519,8 +557,9 @@ it("locks an open vault and clears plaintext UI when revoking the current device
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, peer]);
     if (url === "/api/sessions") return Response.json([{}, {}]);
-    if (url === "/api/auth/reauth/options")
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "challenge", deviceId: currentId });
+    }
     return Response.json({ ok: true });
   });
   const close = vi.fn();
