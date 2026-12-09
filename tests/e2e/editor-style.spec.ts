@@ -58,6 +58,9 @@ test.describe("スマートフォンのブロック追加", () => {
     await menu.getByRole("option", { name: /^画像/ }).tap();
     const panel = page.locator(".bn-panel");
     await expect(panel).toBeVisible();
+    await expect
+      .poll(() => panel.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
     const editorBackground = "rgb(0, 0, 0)";
     await expect(page.locator(".bn-editor")).toHaveCSS("background-color", editorBackground);
     await expect(panel).toHaveCSS("background-color", editorBackground);
@@ -393,4 +396,306 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
   await unlockPasskey(page);
   await expect(page.getByText("最後の段落", { exact: true })).toBeVisible();
   await expect(probe).toHaveCount(0);
+});
+
+// BlockNote hides the side menu on ancestor scroll. Finish scrolling before moving
+// the pointer so a pending scroll event cannot dismiss a newly opened menu.
+async function hoverSideMenuTarget(target: Locator) {
+  await target.evaluate(async (element) => {
+    element.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  await target.hover();
+}
+
+test("SideMenu + の検索確定後に本文を続けて編集し Undo できる", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+  const editor = page.getByLabel("ページ本文");
+  const last = editor.getByText("最後の段落", { exact: true });
+  await hoverSideMenuTarget(last);
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "ブロックを検索", exact: true });
+  await expect(search).toBeFocused();
+  await search.fill("heading");
+  await page.keyboard.press("Enter");
+  await expect(search).toBeHidden();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("edit-probe");
+  await expect(editor.getByRole("heading", { name: "edit-probe", exact: true })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor.getByText("edit-probe", { exact: true })).toHaveCount(0);
+  await expect(last).toHaveText("最後の段落");
+});
+
+test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセル非破壊と両テーマ境界を満たす", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openSample(page);
+
+  const editor = page.getByLabel("ページ本文");
+  const countBlocks = () => page.locator(".bn-editor .bn-block-content").count();
+
+  const last = page.getByText("最後の段落", { exact: true });
+  await hoverSideMenuTarget(last);
+  const initialCount = await countBlocks();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  const menu = page.getByRole("listbox", { name: "ブロックを挿入", exact: true });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByText("基本", { exact: true })).toBeVisible();
+  await expect(menu.getByText("メディア", { exact: true })).toBeVisible();
+  await expect(menu.getByText("高度なブロック", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  expect(await countBlocks()).toBe(initialCount);
+
+  await page.locator(".bn-trailing-block").click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("/");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator("kbd").first()).toBeVisible();
+
+  await page.keyboard.type("emoji");
+  await expect(menu.getByRole("option", { name: /^絵文字/ })).toBeVisible();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Backspace");
+
+  await page.keyboard.type("てーぶる");
+  await expect(menu.getByRole("option", { name: /^表/ })).toBeVisible();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
+
+  const headingsBefore = await page.locator('.bn-editor [data-content-type="heading"]').count();
+  await page.keyboard.type("a");
+  await expect(menu.getByText("基本", { exact: true })).toHaveCount(1);
+  await expect(menu.getByText("メディア", { exact: true })).toHaveCount(1);
+  await expect(menu.getByText("高度なブロック", { exact: true })).toHaveCount(1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  const highlighted = menu.locator('[role="option"][aria-selected="true"]');
+  await expect(highlighted).toHaveCount(1);
+  await expect(highlighted).toContainText("見出し 1");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(page.locator('.bn-editor [data-content-type="heading"]')).toHaveCount(
+    headingsBefore + 1,
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator('.bn-editor [data-content-type="heading"]')).toHaveCount(
+    headingsBefore,
+  );
+  const trailingAfterUndo = page.locator(".bn-trailing-block");
+  if ((await trailingAfterUndo.count()) > 0) {
+    await trailingAfterUndo.click();
+  } else {
+    await editor.locator('[data-content-type="paragraph"]').last().click();
+  }
+  await page.keyboard.type("/");
+
+  await page.keyboard.type("zzz");
+  await expect(page.getByRole("status", { name: "検索結果", exact: true })).toHaveText(
+    "一致するブロックがありません",
+  );
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // Literal "/" text must be preserved when opening SideMenu "+" and inserting divider after it.
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.insertText("/");
+  const literalSlash = editor.locator("p", { hasText: /^\/$/ }).last();
+  await expect(literalSlash).toBeVisible();
+  const dividersBefore = await page.locator('.bn-editor [data-content-type="divider"]').count();
+  await literalSlash.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  const insertSearch = page.getByRole("combobox", { name: "ブロックを検索", exact: true });
+  await expect(insertSearch).toBeVisible();
+  await expect(insertSearch).toBeFocused();
+  await page.keyboard.type("divider");
+  await expect(menu.getByRole("option", { name: /^区切り線/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(literalSlash).toHaveText("/");
+  await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
+    dividersBefore + 1,
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("Backspace");
+
+  // Clicking another paragraph while SideMenu "+" menu is open dismisses menu without restoring prior selection.
+  await last.click();
+  await page.keyboard.press("End");
+  await last.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  const introParagraph = page.getByText("通常の本文。", { exact: false }).first();
+  await introParagraph.click();
+  await expect(menu).toBeHidden();
+  await page.keyboard.insertText("[click]");
+  await expect(introParagraph).toContainText("[click]");
+  await page.keyboard.press("ControlOrMeta+z");
+
+  // Consecutive code blocks allow SideMenu "+" to open and insert after target code block.
+  await editor.locator('[data-content-type="paragraph"]').last().click();
+  await page.keyboard.type("/code");
+  await menu.getByRole("option", { name: /^コードブロック/ }).click();
+  await page.keyboard.insertText("const first = 1;");
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.type("/code");
+  await menu.getByRole("option", { name: /^コードブロック/ }).click();
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.insertText("const second = 2;");
+  const secondCodeBlock = editor.locator('[data-content-type="codeBlock"]').last();
+  await page.locator(".bn-trailing-block").scrollIntoViewIfNeeded();
+  await secondCodeBlock.scrollIntoViewIfNeeded();
+  await secondCodeBlock.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  const dividersAfterCodeBefore = await page
+    .locator('.bn-editor [data-content-type="divider"]')
+    .count();
+  await expect(menu.getByRole("option", { name: /^区切り線/ })).toBeVisible();
+  await menu.getByRole("option", { name: /^区切り線/ }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.bn-editor [data-content-type="divider"]')).toHaveCount(
+    dividersAfterCodeBefore + 1,
+  );
+  expect(
+    await secondCodeBlock.evaluate(
+      (el) =>
+        el
+          .closest(".bn-block-outer")
+          ?.nextElementSibling?.querySelector('[data-content-type="divider"]') !== null,
+    ),
+  ).toBe(true);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ControlOrMeta+z");
+
+  // Consecutive codeBlock -> SideMenu "+" -> EmojiPicker cancel leaves adjacent paragraph unchanged, and picking an emoji inserts right after target codeBlock.
+  await editor.locator('[data-content-type="paragraph"]').last().click();
+  await page.keyboard.type("/code");
+  await menu.getByRole("option", { name: /^コードブロック/ }).click();
+  await page.keyboard.insertText("const emojiCode = 1;");
+  await page.locator(".bn-trailing-block").click();
+  await page.keyboard.insertText("keep-tail");
+  const tailPara = editor.getByText("keep-tail", { exact: true });
+  const emojiCodeBlock = editor.locator('[data-content-type="codeBlock"]').last();
+  await emojiCodeBlock.scrollIntoViewIfNeeded();
+  await emojiCodeBlock.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("option", { name: /^絵文字/ }).click();
+  const emojiSearch = page.getByRole("combobox", { name: "絵文字を検索", exact: true });
+  await expect(emojiSearch).toBeVisible();
+  await expect(emojiSearch).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(emojiSearch).toBeHidden();
+  await expect(tailPara).toHaveText("keep-tail");
+
+  await emojiCodeBlock.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await menu.getByRole("option", { name: /^絵文字/ }).click();
+  const firstEmoji = page.locator('.bn-insert-emoji-grid [role="option"]').first();
+  await expect(firstEmoji).toBeVisible();
+  const emojiChar = await firstEmoji.textContent();
+  await firstEmoji.click();
+  await expect(emojiSearch).toBeHidden();
+  expect(
+    await emojiCodeBlock.evaluate((el, expected) => {
+      const sibling = el.closest(".bn-block-outer")?.nextElementSibling;
+      return sibling ? sibling.textContent.trim() === expected?.trim() : false;
+    }, emojiChar),
+  ).toBe(true);
+  await expect(tailPara).toHaveText("keep-tail");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ControlOrMeta+z");
+
+  // Opening Ctrl+F or Ctrl+K while "+" menu is open dismisses menu without focus conflict.
+  await last.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+f");
+  const docSearchInput = page.getByRole("searchbox", { name: "ページ内を検索" });
+  await expect(docSearchInput).toBeVisible();
+  await expect(docSearchInput).toBeFocused();
+  await expect(menu).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(docSearchInput).toBeHidden();
+
+  await last.scrollIntoViewIfNeeded();
+  await last.hover();
+  await page.getByRole("button", { name: "ブロックを追加", exact: true }).click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const quickOpenSearch = page.getByRole("combobox", { name: "移動先のページを検索" });
+  await expect(quickOpenSearch).toBeVisible();
+  await expect(quickOpenSearch).toBeFocused();
+  await expect(menu).toBeHidden();
+  await page.keyboard.press("Escape");
+
+  await editor.locator('[data-content-type="paragraph"]').last().click();
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await expect(menu).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", {
+    text: "みだし",
+    selectionStart: 3,
+    selectionEnd: 3,
+  });
+  await page.keyboard.press("ArrowDown");
+  await expect(menu).toBeVisible();
+  await cdp.send("Input.insertText", { text: "見出し" });
+  await expect(menu.getByRole("option", { name: /^見出し 1/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  for (const dark of [false, true]) {
+    if (dark) await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
+    await page.locator(".bn-trailing-block").click();
+    await page.keyboard.type("/");
+    await expect(menu).toBeVisible();
+    const expectedBg = dark ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
+    await expect(menu.locator("..")).toHaveCSS("background-color", expectedBg);
+    await expect(menu.locator("..")).toHaveCSS("box-shadow", /rgb/);
+    await page.keyboard.press("Escape");
+
+    await selectSampleText(page);
+    const boldBtn = page.getByRole("button", { name: "太字", exact: true });
+    await boldBtn.hover();
+    const tooltip = page.getByRole("tooltip");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveCSS("background-color", expectedBg);
+    await expect(editor).toHaveCSS("outline-style", "none");
+  }
+});
+
+test.describe("モバイル + ボタンの非破壊動作", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("モバイルツールバーの + で開いてキャンセルしても文書とブロック数を変更しない", async ({
+    page,
+  }) => {
+    await openSample(page);
+    const last = page.getByText("最後の段落", { exact: true });
+    await last.tap();
+    await page.keyboard.press("End");
+    await page.setViewportSize({ width: 390, height: 500 });
+    const beforeCount = await page.locator(".bn-editor .bn-block-content").count();
+    const toolbar = page.locator(".bn-mobile-formatting-toolbar");
+    await toolbar.getByRole("button", { name: "ブロックを追加", exact: true }).tap();
+    const menu = page.getByRole("listbox", { name: "ブロックを挿入", exact: true });
+    await expect(menu).toBeVisible();
+    const insertSearch = page.getByRole("combobox", { name: "ブロックを検索", exact: true });
+    await expect(insertSearch).toBeVisible();
+    await expect(insertSearch).toBeFocused();
+    await page.keyboard.type("heading");
+    await expect(last).toHaveText("最後の段落");
+    await expect(menu.getByRole("option", { name: /^見出し 1/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    expect(await page.locator(".bn-editor .bn-block-content").count()).toBe(beforeCount);
+    await expect(last).toHaveText("最後の段落");
+  });
 });
