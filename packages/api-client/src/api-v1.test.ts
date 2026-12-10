@@ -423,10 +423,12 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
     metadata: legacy.manifest,
     baseVersion: 1,
   });
+  const joinMembershipId = crypto.randomUUID();
   await api.v1.workspaces.join({
     id: f.invitationId,
     token: "t".repeat(43),
-    access: f.workspace.access,
+    membershipId: joinMembershipId,
+    access: { ...f.workspace.access, membershipId: joinMembershipId },
     keyVersion: 1,
   });
   expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);

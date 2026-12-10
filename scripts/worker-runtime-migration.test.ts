@@ -17,7 +17,7 @@ async function priorSchema(db: Database, nextMigration = migration) {
       ('private', 'owner', 'notes', 1, 0), ('workspace', 'owner', 'workspace', 1, 0);`);
 }
 
-test("moves existing workspaces to the rotation state schema without changing access", async () => {
+test("moves existing workspaces and member rows cleanly across migrations 0017 and 0018", async () => {
   using db = new Database(":memory:");
   const nextMigration = "0017_workspace_rotation_pending.sql";
   await priorSchema(db, nextMigration);
@@ -26,13 +26,22 @@ test("moves existing workspaces to the rotation state schema without changing ac
       VALUES ('membership', 'workspace', 'owner', '"wrapped-key"', 'editor');
     INSERT INTO workspace_invitations (id, workspace_id, token_hash, encrypted_key, expires_at, role)
       VALUES ('invitation', 'workspace', 'hash', '"encrypted-key"', 10, 'viewer');`);
-  const members = db.query("SELECT * FROM workspace_members").all();
   const invitations = db.query("SELECT * FROM workspace_invitations").all();
   db.exec(await Bun.file(new URL(nextMigration, directory)).text());
+  db.exec(await Bun.file(new URL("0018_workspace_membership_fence.sql", directory)).text());
   expect(db.query("SELECT * FROM workspaces").all()).toEqual([
     { id: "workspace", owner_id: "owner", metadata: '"name"', rotation_pending: 0 },
   ]);
-  expect(db.query("SELECT * FROM workspace_members").all()).toEqual(members);
+  expect(db.query("SELECT * FROM workspace_members").all()).toEqual([
+    {
+      id: "membership",
+      workspace_id: "workspace",
+      user_id: "owner",
+      access: '"wrapped-key"',
+      role: "editor",
+      joined_key_version: 1,
+    },
+  ]);
   expect(db.query("SELECT * FROM workspace_invitations").all()).toEqual(invitations);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });

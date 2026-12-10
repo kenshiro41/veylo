@@ -250,6 +250,7 @@ export const workspaceMembers = sqliteTable(
     role: text({ enum: ["viewer", "editor"] })
       .notNull()
       .default("editor"),
+    joinedKeyVersion: integer().notNull().default(1),
   },
   (t) => [
     uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),

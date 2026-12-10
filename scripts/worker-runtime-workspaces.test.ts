@@ -60,7 +60,20 @@ test("migrates shared keys beyond the old limit and fences member and invitation
   expect(v.parse(workspaceInvitationPreviewSchema, await preview.json()).history).toEqual(second);
   const page = { ...offer, atOrBelow: 102 };
   expect(await (await post("/workspaces/invitations/history", page, memberHeaders)).json()).toEqual([first]);
-  expect((await post("/workspaces/join", { ...offer, access: join.access }, memberHeaders)).status).toBe(200);
+  const membershipId = crypto.randomUUID();
+  expect(
+    (
+      await post(
+        "/workspaces/join",
+        {
+          ...offer,
+          membershipId,
+          access: { ...join.access, membershipId },
+        },
+        memberHeaders,
+      )
+    ).status,
+  ).toBe(200);
   expect((await post("/workspaces/invitations/history", page, memberHeaders)).status).toBe(404);
   expect(await (await request(historyPath, { headers: memberHeaders })).json()).toEqual([first]);
 });
@@ -122,12 +135,20 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
         })
       ).status,
     ).toBe(201);
+    const membershipId = crypto.randomUUID();
     expect(
       (
         await request("/workspaces/join", {
           method: "POST",
           headers: memberHeaders,
-          body: JSON.stringify({ ...join, id: renewed.id, token: renewed.token, keyVersion: renewed.keyVersion }),
+          body: JSON.stringify({
+            ...join,
+            id: renewed.id,
+            token: renewed.token,
+            keyVersion: renewed.keyVersion,
+            membershipId,
+            access: { ...join.access, membershipId },
+          }),
         })
       ).status,
     ).toBe(200);
@@ -151,17 +172,20 @@ test("leaving closes the member's socket and freezes shared writes until the own
   const pending = { id: crypto.randomUUID(), token: "C".repeat(43), encryptedKey: envelope };
   const invite = (input: typeof pending & { role?: string; keyVersion?: number }) =>
     request(`${workspacePath}/invitations`, { method: "POST", body: JSON.stringify(input) });
-  const enter = (recipient: typeof leaver, offer: typeof pending, keyVersion = 1) =>
-    request("/workspaces/join", {
+  const enter = (recipient: typeof leaver, offer: typeof pending, keyVersion = 1) => {
+    const membershipId = crypto.randomUUID();
+    return request("/workspaces/join", {
       method: "POST",
       headers: recipient.memberHeaders,
       body: JSON.stringify({
         id: offer.id,
         token: offer.token,
         keyVersion,
-        access: { ...join.access, vaultId: recipient.memberVault },
+        membershipId,
+        access: { ...join.access, vaultId: recipient.memberVault, membershipId },
       }),
     });
+  };
   expect((await invite({ ...pending, role: "editor" })).status).toBe(201);
   expect((await enter(editor, pending)).status).toBe(200);
   const unused = { ...pending, id: crypto.randomUUID() };
@@ -304,7 +328,27 @@ async function provisionSharedWorkspace(
       })
     ).status,
   ).toBe(201);
-  const join = { id, token, access: { ...access, vaultId: memberVault }, keyVersion: 1 };
+  const legacySocket = await request(`/pages/${crypto.randomUUID()}/socket?workspace=${workspaceId}`, {
+    headers: { Upgrade: "websocket" },
+  });
+  expect(legacySocket.status).toBe(409);
+  const joinMembershipId = crypto.randomUUID();
+  const join = {
+    id,
+    token,
+    membershipId: joinMembershipId,
+    access: { ...access, vaultId: memberVault, membershipId: joinMembershipId },
+    keyVersion: 1,
+  };
+  expect(
+    (
+      await request("/workspaces/join", {
+        method: "POST",
+        headers: memberHeaders,
+        body: JSON.stringify({ ...join, membershipId: undefined }),
+      })
+    ).status,
+  ).toBe(409);
   expect(
     (
       await request("/workspaces/join", {
@@ -500,6 +544,11 @@ async function rotateWorkspaceAfterRevocation({
       })
     ).status,
   ).toBe(201);
+  const closed = new Promise<number>((resolve) =>
+    member.addEventListener("close", (candidateEvent2) => resolve(candidateEvent2.code), {
+      once: true,
+    }),
+  );
   expect(
     (
       await request(`/workspaces/${workspaceId}/stop-sharing`, {
@@ -517,12 +566,19 @@ async function rotateWorkspaceAfterRevocation({
       })
     ).status,
   ).toBe(404);
+  const unusedMembership = crypto.randomUUID();
   expect(
     (
       await request("/workspaces/join", {
         method: "POST",
         headers: memberHeaders,
-        body: JSON.stringify({ ...join, id: unused.id, token: unused.token }),
+        body: JSON.stringify({
+          ...join,
+          id: unused.id,
+          token: unused.token,
+          membershipId: unusedMembership,
+          access: { ...join.access, membershipId: unusedMembership },
+        }),
       })
     ).status,
   ).toBe(409);
@@ -544,12 +600,6 @@ async function rotateWorkspaceAfterRevocation({
       })
     ).status,
   ).toBe(404);
-  const closed = new Promise<number>((resolve) =>
-    member.addEventListener("close", (candidateEvent2) => resolve(candidateEvent2.code), {
-      once: true,
-    }),
-  );
-  member.send("ping");
   expect(await closed).toBe(4004);
   const fresh = { ...item, keyVersion: 2, revisionId: crypto.randomUUID() };
   const nextAck = receive(owner, "ack");

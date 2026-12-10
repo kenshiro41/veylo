@@ -69,7 +69,9 @@ export class PageRoom {
       (connection.pageId === scopeRoom || v.safeParse(idSchema, connection.pageId).success) &&
       Number.isFinite(connection.sessionExpiresAt) &&
       connection.sessionExpiresAt > Date.now() &&
-      (!connection.workspaceId || v.safeParse(idSchema, connection.workspaceId).success) &&
+      (!connection.workspaceId ||
+        (connection.pageId === scopeRoom &&
+          v.safeParse(idSchema, connection.workspaceId).success)) &&
       this.ctx.id.equals(this.env.PAGES.idFromName(roomName(connection)))
     );
   }
@@ -112,7 +114,7 @@ export class PageRoom {
       }
       if (connection.selective) {
         await this.checkStatus(socket, connection, true);
-      } else if (source.memberLeft && !(await this.authorized(connection))) {
+      } else if (!(await this.authorized(connection))) {
         closeAccess(socket, connection);
       }
     }
@@ -213,6 +215,14 @@ export class PageRoom {
       data: { error: code },
     });
   }
+  private readConnection(socket: RoomSocket): Connection | null {
+    const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
+    if (!parsed.success || (parsed.output.workspaceId && parsed.output.pageId !== scopeRoom)) {
+      socket.close(1012, "SYNC_REQUIRED");
+      return null;
+    }
+    return parsed.output;
+  }
   async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     const deviceConnection = isDeviceSocketAttachment(socket.deserializeAttachment());
     if (deviceConnection) {
@@ -224,12 +234,8 @@ export class PageRoom {
     const startedAt = Date.now();
     const correlation = correlationId();
     try {
-      const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
-      if (!parsed.success) {
-        socket.close(1012, "SYNC_REQUIRED");
-        return;
-      }
-      const connection = parsed.output;
+      const connection = this.readConnection(socket);
+      if (!connection) return;
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);

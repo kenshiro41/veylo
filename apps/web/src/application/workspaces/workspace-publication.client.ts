@@ -167,7 +167,12 @@ export async function publishWorkspaceDeparture(
 function matchesPublication(workspace: Workspace, candidate: Workspace) {
   const actual = workspace.access;
   const expected = requireValue(candidate.access);
-  if (!actual || workspace.id !== candidate.id || workspace.ownerId !== candidate.ownerId) {
+  if (
+    !actual ||
+    workspace.id !== candidate.id ||
+    workspace.ownerId !== candidate.ownerId ||
+    (candidate.membershipId && workspace.membershipId !== candidate.membershipId)
+  ) {
     return false;
   }
   return (
@@ -181,6 +186,7 @@ function matchesWorkspaceAccess(actual: WorkspaceAccess, expected: WorkspaceAcce
   return (
     actual.vaultId === expected.vaultId &&
     actual.keyVersion === expected.keyVersion &&
+    actual.membershipId === expected.membershipId &&
     actual.wrappedKey.iv === expected.wrappedKey.iv &&
     actual.wrappedKey.data === expected.wrappedKey.data
   );

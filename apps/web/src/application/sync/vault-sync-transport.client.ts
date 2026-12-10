@@ -7,6 +7,7 @@ import {
   holdWorkspaceAttachment,
   pendingWorkspaceAttachments,
   workspaceAllowsWrites,
+  workspaceDraftFloor,
   workspaceDraftScope,
 } from "@/application/workspaces/workspace-drafts.client";
 import { api, ApiError } from "@veylo/api-client";
@@ -18,11 +19,17 @@ import {
   requireValue,
   attachmentSchema,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 import { synchronize } from "@veylo/sync";
 
 type PendingAttachment = { id: string; asset: Attachment; uploaded: number };
-type AttachmentTarget = { vaultId: string; version: number; store: LocalStore; scope?: string };
+type AttachmentTarget = {
+  vaultId: string;
+  version: number;
+  floor?: number;
+  store: LocalStore;
+  scope?: string;
+};
 
 export class VaultSyncTransport {
   constructor(
@@ -57,6 +64,7 @@ export class VaultSyncTransport {
     vaultId: string,
     version: number,
     store: LocalStore = this.runtime.requireStore(),
+    floor = 1,
   ): Promise<Set<string>> => {
     const accountEpoch = this.runtime.accountGeneration;
     const upgradedIds = new Set<string>();
@@ -68,6 +76,9 @@ export class VaultSyncTransport {
           if (queued.item.keyVersion === version) continue;
           if (queued.item.keyVersion > version) {
             throw new Error("鍵バージョンの巻き戻しを検出しました");
+          }
+          if (floor > 1 && (await pendingDraftKeyVersion(store.revisions, queued.item)) < floor) {
+            continue;
           }
           await this.actions().validateIncomingItem(queued.item);
           const value = await decryptItem(itemKey(this.runtime.keys, queued.item), queued.item);
@@ -143,12 +154,12 @@ export class VaultSyncTransport {
   }
 
   uploadPendingAttachment = async (row: PendingAttachment, target: AttachmentTarget) => {
-    const { store, version, scope } = target;
+    const { store, version, floor = version, scope } = target;
     const accountEpoch = this.runtime.accountGeneration;
     let asset = row.asset;
     if (asset.keyVersion !== version) {
       if (await this.recoverRegisteredAttachment(row, store, accountEpoch)) return;
-      if (scope !== undefined) {
+      if (scope !== undefined && asset.keyVersion < floor) {
         await holdWorkspaceAttachment(store, row, scope);
         return;
       }
@@ -172,9 +183,11 @@ export class VaultSyncTransport {
       ? (shared.keyVersion ?? 1)
       : requireValue(this.actions().personalVault()).keyVersion;
     const writable = workspaceAllowsWrites(shared);
-    const scope = workspaceDraftScope(shared, useVault.getState().bundle?.id);
+    const accountId = useVault.getState().bundle?.id;
+    const floor = workspaceDraftFloor(shared, accountId);
+    const scope = workspaceDraftScope(shared, accountId);
     const changedIds = writable
-      ? await this.prepareWrites({ store, vaultId, version, scope })
+      ? await this.prepareWrites({ store, vaultId, version, floor, scope })
       : new Set<string>();
     const synced = await synchronize(
       store,
@@ -182,7 +195,7 @@ export class VaultSyncTransport {
         ...this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
         canPush:
           scope !== undefined
-            ? (item) => canPublishWorkspaceItem(store, item, version, this.runtime.keys)
+            ? (item) => canPublishWorkspaceItem(store, item, this.runtime.keys, { version, floor })
             : undefined,
       },
       vaultId,
@@ -193,11 +206,8 @@ export class VaultSyncTransport {
   };
 
   private async prepareWrites(target: AttachmentTarget) {
-    const { store, vaultId, version, scope } = target;
-    const changedIds =
-      scope !== undefined
-        ? new Set<string>()
-        : await this.upgradeQueuedItems(vaultId, version, store);
+    const { store, vaultId, version, floor = 1, scope } = target;
+    const changedIds = await this.upgradeQueuedItems(vaultId, version, store, floor);
     for (const row of await pendingWorkspaceAttachments(store, vaultId, scope)) {
       await this.uploadPendingAttachment(row, target);
     }

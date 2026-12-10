@@ -128,13 +128,17 @@ it("fences segmented stop-sharing, invitation publication, join and paged reads"
     atOrBelow: 102,
   });
   expect((await call("/workspaces/invitations/history", page)).status).toBe(404);
+  const membershipId = crypto.randomUUID();
+  const memberAccess = { ...access, membershipId };
   accounts.joinWorkspace.mockResolvedValue(true);
-  expect((await call("/workspaces/join", { ...offer, access })).status).toBe(200);
+  expect(
+    (await call("/workspaces/join", { ...offer, membershipId, access: memberAccess })).status,
+  ).toBe(200);
   expect(accounts.joinWorkspace).toHaveBeenCalledWith(
     userId,
     invitationId,
     await tokenHash(token),
-    { access, keyVersion: 102, historyDigest: history.head.digest },
+    { membershipId, access: memberAccess, keyVersion: 102, historyDigest: history.head.digest },
   );
 });
 it.each(["notes", "workspace"])(
@@ -220,6 +224,9 @@ it("requires a generation for metadata writes and invitation acceptance", async 
   expect(await result(await call("/workspaces/join", { id, token: "A".repeat(43) }))).toEqual(
     upgrade,
   );
+  expect(
+    await result(await call("/workspaces/join", { id, token: "A".repeat(43), keyVersion: 1 })),
+  ).toEqual(upgrade);
   expect((await call(path, null, "PUT")).status).toBe(400);
   expect(accounts.joinWorkspace).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValue({
@@ -314,15 +321,39 @@ it("validates workspace keys and ownership for creation, renaming and invitation
   });
   expect((await call("/workspaces/invitations/preview", invitation)).status).toBe(200);
   accounts.joinWorkspace.mockResolvedValue(true);
+  const joinMembershipId = crypto.randomUUID();
+  const joinAccess = { ...workspace.access, membershipId: joinMembershipId };
   expect(
-    (await call("/workspaces/join", { ...invitation, access: workspace.access, keyVersion: 1 }))
-      .status,
+    (
+      await call("/workspaces/join", {
+        ...invitation,
+        membershipId: joinMembershipId,
+        access: joinAccess,
+        keyVersion: 1,
+      })
+    ).status,
   ).toBe(200);
   accounts.joinWorkspace.mockResolvedValue(false);
   expect(
-    (await call("/workspaces/join", { ...invitation, access: workspace.access, keyVersion: 1 }))
-      .status,
+    (
+      await call("/workspaces/join", {
+        ...invitation,
+        membershipId: joinMembershipId,
+        access: joinAccess,
+        keyVersion: 1,
+      })
+    ).status,
   ).toBe(409);
+  expect(
+    (
+      await call("/workspaces/join", {
+        ...invitation,
+        membershipId: joinMembershipId,
+        access: { ...workspace.access, membershipId: crypto.randomUUID() },
+        keyVersion: 1,
+      })
+    ).status,
+  ).toBe(400);
 });
 it("allows members to read the roster and reserves role assignment for the owner", async () => {
   const id = crypto.randomUUID();
@@ -351,16 +382,13 @@ it("requires recent authentication for departure and notifies only after commit"
   const workspaceId = crypto.randomUUID();
   const membershipId = crypto.randomUUID();
   const path = `/workspaces/${workspaceId}/members/${membershipId}`;
-  expect((await call(path, {}, "DELETE")).status).toBe(404);
-  expect(accounts.leaveWorkspace).not.toHaveBeenCalled();
-  expect(notifyRoom).not.toHaveBeenCalled();
-  env.WORKSPACE_DEPARTURE_TEST_ENABLED = "1";
   accounts.session.mockResolvedValueOnce({
     session: { ...session, reauthAt: 0 },
     device: { status: "approved" },
   });
   expect((await call(path, {}, "DELETE")).status).toBe(403);
   expect(accounts.leaveWorkspace).not.toHaveBeenCalled();
+  expect(notifyRoom).not.toHaveBeenCalled();
   accounts.leaveWorkspace.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   expect((await call(path, {}, "DELETE")).status).toBe(404);
   expect(notifyRoom).not.toHaveBeenCalled();
@@ -436,7 +464,7 @@ it("acknowledges a durable sync event when notification delivery fails", async (
   expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
 });
 it.each(["workspace", "notes", undefined])(
-  "checks workspace membership before forwarding a shared socket: %s",
+  "checks workspace membership and rejects legacy per-page shared sockets: %s",
   async (kind) => {
     const id = crypto.randomUUID();
     const workspaceId = crypto.randomUUID();
@@ -445,12 +473,19 @@ it.each(["workspace", "notes", undefined])(
       .fn<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
     pages.get.mockReturnValue({ fetch: forward });
-    const path = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor&membership=1`;
+    const legacy = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor&membership=1`;
+    expect(await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" }))).toEqual({
+      status: 409,
+      body: { error: "CLIENT_UPDATE_REQUIRED" },
+    });
+    const path = `/sync/socket?workspace=${workspaceId}&notify=selective&membership=1`;
     const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
     expect(response.status).toBe(kind === "workspace" ? 204 : 404);
     if (kind === "workspace") {
-      expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${id}`);
-      expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe("cursor");
+      expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`workspace:${workspaceId}`);
+      expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe(
+        "selective",
+      );
       const request = forward.mock.calls[0][0];
       expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
       expect(request.headers.get("X-Veylo-Workspace-Membership")).toBe("1");

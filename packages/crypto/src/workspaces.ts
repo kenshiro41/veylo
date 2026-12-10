@@ -45,40 +45,51 @@ export type WorkspaceHistoryReader = (
   head: KeyHistoryHead,
 ) => Promise<unknown>;
 
+const memberWrapPurpose = (userId: string, membershipId?: string) =>
+  membershipId ? `member:${userId}:${membershipId}` : `member:${userId}`;
+
 export async function wrapWorkspaceKey(
   bundle: KeyBundle,
   keys: Unlocked,
   id: string,
-  ...[raw, history]: [Uint8Array, KeyHistorySegment?]
+  ...[raw, history, membershipId]: [Uint8Array, KeyHistorySegment?, string?]
 ) {
   if (history && raw.length !== 32) throw new Error("ワークスペースの鍵が不正です");
   const vault = requireValue(bundle.vaults.find((entry) => entry.kind === "notes"));
   return {
     vaultId: vault.id,
     keyVersion: vault.keyVersion,
+    ...(membershipId ? { membershipId } : {}),
     wrappedKey: await seal(
       itemKey(keys, { vaultId: vault.id, keyVersion: vault.keyVersion }),
       raw,
-      keyWrapAAD(id, `member:${bundle.id}`, history),
+      keyWrapAAD(id, memberWrapPurpose(bundle.id, membershipId), history),
     ),
   };
 }
-export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, workspace: Workspace) {
-  if (
-    !workspace.access ||
-    !bundle.vaults.some((vault) => vault.id === requireValue(workspace.access).vaultId)
-  ) {
+function assertWorkspaceKeyAccess(bundle: KeyBundle, workspace: Workspace) {
+  if (!workspace.access) throw new Error("ワークスペースの鍵が不正です");
+  if (!bundle.vaults.some((vault) => vault.id === requireValue(workspace.access).vaultId)) {
     throw new Error("ワークスペースの鍵が不正です");
   }
+  const boundMembership = workspace.access.membershipId;
+  if (boundMembership && workspace.membershipId && boundMembership !== workspace.membershipId) {
+    throw new Error("ワークスペースの鍵が不正です");
+  }
+  return workspace.access;
+}
+
+export async function workspaceKeyBytes(keys: Unlocked, bundle: KeyBundle, workspace: Workspace) {
+  const access = assertWorkspaceKeyAccess(bundle, workspace);
   const generation = workspace.keyVersion ?? 1;
   const { history } = workspace;
   if (history ? history.head.keyVersion !== generation : generation > MAX_LEGACY_KEYS) {
     throw new Error("ワークスペースの鍵が不正です");
   }
   const raw = await open(
-    itemKey(keys, workspace.access),
-    workspace.access.wrappedKey,
-    keyWrapAAD(workspace.id, `member:${bundle.id}`, history),
+    itemKey(keys, access),
+    access.wrappedKey,
+    keyWrapAAD(workspace.id, memberWrapPurpose(bundle.id, access.membershipId), history),
   );
   if (raw.length !== (history ? 32 : 32 * generation)) {
     raw.fill(0);

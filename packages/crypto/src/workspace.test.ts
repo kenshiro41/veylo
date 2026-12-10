@@ -390,12 +390,29 @@ it("shares only the invited workspace key and binds its ciphertext to the recipi
   const incoming = await openWorkspaceInvitation(encrypted, workspace.id, id, secret);
   expect(incoming).toEqual(raw);
   raw.fill(0);
+  const membershipId = crypto.randomUUID();
   const joined = {
     ...workspace,
-    access: await wrapWorkspaceKey(member.bundle, member.keys, workspace.id, incoming),
+    membershipId,
+    access: await wrapWorkspaceKey(
+      member.bundle,
+      member.keys,
+      workspace.id,
+      incoming,
+      undefined,
+      membershipId,
+    ),
   };
   incoming.fill(0);
   await unlockWorkspaces(member.keys, member.bundle, [joined]);
+  await expect(
+    unlockWorkspaces(member.keys, member.bundle, [
+      { ...joined, membershipId: crypto.randomUUID() },
+    ]),
+  ).rejects.toThrow("鍵が不正");
+  await expect(
+    workspaceKeyBytes(member.keys, member.bundle, { ...joined, access: undefined }),
+  ).rejects.toThrow("鍵が不正");
   expect(await decryptWorkspaceName(requireValue(member.keys.get(workspace.id)), joined)).toBe(
     "Shared team",
   );

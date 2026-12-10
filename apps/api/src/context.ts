@@ -35,7 +35,6 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY: string;
   POSTHOG_HOST?: string;
-  WORKSPACE_DEPARTURE_TEST_ENABLED?: string;
   RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   AUTH_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
