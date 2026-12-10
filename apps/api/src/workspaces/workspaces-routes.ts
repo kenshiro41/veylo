@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
-import { idSchema, isRecord, isWorkspaceDepartureReleased } from "@veylo/shared";
+import { idSchema, isRecord } from "@veylo/shared";
 import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   invitationTokenSchema,
@@ -27,6 +27,12 @@ export const workspacesRoutes = new Hono<AppEnv>();
 
 function requireWorkspaceGeneration(body: unknown) {
   if (isRecord(body) && !("keyVersion" in body)) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  return body;
+}
+function requireWorkspaceJoinClient(body: unknown) {
+  if (isRecord(body) && (!("keyVersion" in body) || !("membershipId" in body))) {
     throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
   }
   return body;
@@ -66,9 +72,6 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   return c.json({ ok: true });
 });
 workspacesRoutes.delete("/api/workspaces/:id/members/:memberId", async (c) => {
-  if (!isWorkspaceDepartureReleased() && c.env.WORKSPACE_DEPARTURE_TEST_ENABLED !== "1") {
-    throw new HTTPException(404);
-  }
   recent(c);
   const id = v.parse(idSchema, c.req.param("id"));
   const memberId = v.parse(idSchema, c.req.param("memberId"));
@@ -164,7 +167,7 @@ workspacesRoutes.post("/api/workspaces/invitations/history", async (c) => {
   return c.json(segments);
 });
 workspacesRoutes.post("/api/workspaces/join", async (c) => {
-  const input = v.parse(workspaceJoinSchema, requireWorkspaceGeneration(await c.req.json()));
+  const input = v.parse(workspaceJoinSchema, requireWorkspaceJoinClient(await c.req.json()));
   await joinWorkspace(accounts(c), currentSession(c).userId, input);
   return c.json({ ok: true });
 });

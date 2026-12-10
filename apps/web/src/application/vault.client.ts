@@ -20,7 +20,13 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
+import {
+  copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
+  listHeldWorkspaceDrafts as listHeldDrafts,
+  publishHeldWorkspaceDrafts as publishHeldDrafts,
+} from "@/application/workspaces/workspace-held-drafts.client";
 import { type Item } from "@veylo/core";
+import { requireValue } from "@veylo/shared";
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
 const readingActions = new VaultReading(runtime, () => actions);
@@ -176,6 +182,49 @@ const actions: VaultActions = {
   report: coreActions.report,
   errorMessage: coreActions.errorMessage,
 };
+export function listHeldWorkspaceDrafts() {
+  const state = useVault.getState();
+  if (state.phase !== "open" || !state.bundle) return Promise.resolve([]);
+  return listHeldDrafts({
+    store: runtime.requireStore(),
+    bundle: state.bundle,
+    keys: runtime.keys,
+  });
+}
+
+export async function copyHeldWorkspaceDraftsToPersonal(workspaceId: string) {
+  const store = runtime.requireStore();
+  const epoch = runtime.generation;
+  const bundle = requireValue(useVault.getState().bundle);
+  const result = await copyHeldDrafts({
+    store,
+    bundle,
+    keys: runtime.keys,
+    workspaceId,
+    assertOpen: () => actions.assertOpenGeneration(epoch),
+  });
+  await actions.refresh();
+  actions.syncInBackground();
+  return result;
+}
+
+export async function publishHeldWorkspaceDrafts(workspaceId: string) {
+  workspacesActions.requireWorkspaceCloud();
+  const store = runtime.requireStore();
+  const epoch = runtime.generation;
+  const bundle = requireValue(useVault.getState().bundle);
+  const result = await publishHeldDrafts({
+    store,
+    bundle,
+    keys: runtime.keys,
+    workspaceId,
+    assertOpen: () => actions.assertOpenGeneration(epoch),
+  });
+  await actions.refresh();
+  actions.syncInBackground();
+  return result;
+}
+
 export const {
   markPageDirty,
   hasPageDocument,
