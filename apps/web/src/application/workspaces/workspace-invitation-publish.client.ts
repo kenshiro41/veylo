@@ -54,6 +54,26 @@ export async function publishWorkspaceInvitation(
   }
 }
 
+async function verifyCandidateWorkspace(params: {
+  bundle: KeyBundle;
+  keys: Unlocked;
+  candidate: Workspace;
+  loadHistory: Parameters<typeof unlockWorkspaces>[3];
+}) {
+  const { bundle, keys, candidate, loadHistory } = params;
+  const candidateKeys = new Map(keys);
+  try {
+    await unlockWorkspaces(candidateKeys, bundle, [candidate], loadHistory);
+    await decryptWorkspaceName(
+      requireValue(candidateKeys.get(candidate.id)),
+      candidate,
+      previousWorkspaceNameKeys(candidateKeys, bundle, candidate),
+    );
+  } finally {
+    candidateKeys.clear();
+  }
+}
+
 export async function joinInvitedWorkspace(params: {
   invitation: { id: string; token: string; secret: string };
   store: LocalStore;
@@ -79,6 +99,7 @@ export async function joinInvitedWorkspace(params: {
     );
   }
   if (joined(workspace.id)) throw new Error("このワークスペースには既に参加しています");
+  const membershipId = crypto.randomUUID();
   const raw = await openWorkspaceInvitation(
     preview.encryptedKey,
     workspace.id,
@@ -87,8 +108,15 @@ export async function joinInvitedWorkspace(params: {
     workspace.history,
   );
   try {
-    const access = await wrapWorkspaceKey(bundle, keys, workspace.id, raw, workspace.history);
-    const candidate = { ...workspace, access };
+    const access = await wrapWorkspaceKey(
+      bundle,
+      keys,
+      workspace.id,
+      raw,
+      workspace.history,
+      membershipId,
+    );
+    const candidate = { ...workspace, membershipId, joinedKeyVersion: preview.keyVersion, access };
     const history = fetchKeyHistory(store, {
       kind: "workspace",
       page: (_, atOrBelow) =>
@@ -99,21 +127,12 @@ export async function joinInvitedWorkspace(params: {
           atOrBelow,
         }),
     });
-    const candidateKeys = new Map(keys);
-    try {
-      await unlockWorkspaces(candidateKeys, bundle, [candidate], history.load);
-      await decryptWorkspaceName(
-        requireValue(candidateKeys.get(workspace.id)),
-        candidate,
-        previousWorkspaceNameKeys(candidateKeys, bundle, candidate),
-      );
-    } finally {
-      candidateKeys.clear();
-    }
+    await verifyCandidateWorkspace({ bundle, keys, candidate, loadHistory: history.load });
     const remote = await publishWorkspace(candidate, assertScope, () =>
       api.v1.workspaces.join({
         id,
         token,
+        membershipId,
         access,
         keyVersion: preview.keyVersion,
         historyDigest: workspace.history?.head.digest,

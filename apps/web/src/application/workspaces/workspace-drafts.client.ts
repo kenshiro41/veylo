@@ -9,25 +9,35 @@ export function workspaceAllowsWrites(workspace: Workspace | undefined) {
   );
 }
 
+export function workspaceDraftFloor(
+  workspace: Workspace | undefined,
+  accountId: string | undefined,
+) {
+  if (!workspace || workspace.ownerId === accountId) return 1;
+  return workspace.joinedKeyVersion ?? workspace.keyVersion ?? 1;
+}
+
 export function requiresCurrentWorkspaceDrafts(
   workspace: Workspace | undefined,
   accountId: string | undefined,
 ) {
-  return Boolean(workspace && (workspace.keyVersion ?? 1) > 1 && workspace.ownerId !== accountId);
+  return workspaceDraftFloor(workspace, accountId) > 1;
 }
 
 export async function canPublishWorkspaceItem(
   store: LocalStore,
   item: EncryptedItem,
-  version: number,
   keys: Unlocked,
+  target: number | { version: number; floor?: number },
 ) {
+  const version = typeof target === "number" ? target : target.version;
+  const floor = typeof target === "number" ? version : (target.floor ?? version);
   if (item.keyVersion !== version) return false;
-  if ((await pendingDraftKeyVersion(store.revisions, item)) < version) return false;
+  if ((await pendingDraftKeyVersion(store.revisions, item)) < floor) return false;
   const oldAttachments = await store.attachments
     .where("[asset.vaultId+uploaded]")
     .equals([item.vaultId, 0])
-    .filter(({ asset }) => asset.keyVersion < version)
+    .filter(({ asset }) => asset.keyVersion < floor)
     .toArray();
   if (!oldAttachments.length) return true;
   const value = JSON.stringify(await decryptItem(itemKey(keys, item), item));
@@ -41,13 +51,9 @@ export function workspaceDraftScope(
   workspace: Workspace | undefined,
   accountId: string | undefined,
 ) {
-  if (!workspace || !requiresCurrentWorkspaceDrafts(workspace, accountId)) return;
-  return JSON.stringify([
-    workspace.id,
-    workspace.keyVersion,
-    workspace.membershipId,
-    workspace.role,
-  ]);
+  const floor = workspaceDraftFloor(workspace, accountId);
+  if (!workspace || floor <= 1) return;
+  return JSON.stringify([workspace.id, floor, workspace.membershipId, workspace.role]);
 }
 
 function heldAttachmentKey(id: string) {
@@ -91,8 +97,12 @@ export async function hasPublishableWorkspaceDrafts(
   const scope = workspaceDraftScope(workspace, accountId);
   if (scope === undefined) return store.hasPendingForVaults([workspace.id]);
   if ((await pendingWorkspaceAttachments(store, workspace.id, scope)).length) return true;
+  const floor = workspaceDraftFloor(workspace, accountId);
+  const version = workspace.keyVersion ?? 1;
   for (const { item } of await store.queueByVault(workspace.id)) {
-    if (await canPublishWorkspaceItem(store, item, workspace.keyVersion ?? 1, keys)) return true;
+    if (await canPublishWorkspaceItem(store, item, keys, { version, floor })) {
+      return true;
+    }
   }
   return false;
 }

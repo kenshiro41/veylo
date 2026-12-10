@@ -449,3 +449,61 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
     logged.mockRestore();
   }
 });
+
+test("closes hibernated per-page workspace sockets and revokes unauthorized non-selective workspace sockets", async () => {
+  const workspaceId = crypto.randomUUID();
+  const legacySocket = socket("approved", Date.now() + 3600000, false);
+  legacySocket.serializeAttachment({
+    sessionId: "approved",
+    userId,
+    pageId,
+    workspaceId,
+    sessionExpiresAt: Date.now() + 3600000,
+    cursorNotifications: true,
+    selective: false,
+  });
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `${workspaceId}:${pageId}` },
+      getWebSockets: () => [legacySocket],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  await room.webSocketMessage(legacySocket, "ping");
+  expect(legacySocket.close).toHaveBeenCalledWith(1012, "SYNC_REQUIRED");
+  expect(legacySocket.send).not.toHaveBeenCalled();
+
+  const nonSelective = socket("revoked", Date.now() + 3600000, false);
+  nonSelective.serializeAttachment({
+    sessionId: "revoked",
+    userId,
+    pageId: "scope",
+    workspaceId,
+    sessionExpiresAt: Date.now() + 3600000,
+    selective: false,
+  });
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => [nonSelective],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  const response = await room.fetch(
+    new Request("https://internal/scope", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "workspace",
+        sessionId: "approved",
+        userId,
+        workspaceId,
+        pageId: "scope",
+        sessionExpiresAt: Date.now() + 10000,
+      }),
+    }),
+  );
+  expect(response.status).toBe(204);
+  expect(nonSelective.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
+});

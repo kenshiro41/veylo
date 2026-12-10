@@ -161,6 +161,7 @@ export class D1VaultRepository {
         access: workspaceMembers.access,
         role: workspaceMembers.role,
         membershipId: workspaceMembers.id,
+        joinedKeyVersion: workspaceMembers.joinedKeyVersion,
         rotationPending: workspaces.rotationPending,
         history: keyHistorySegments.segment,
       })
@@ -177,12 +178,14 @@ export class D1VaultRepository {
       );
     return [
       { id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null },
-      ...shared.map(({ history, membershipId, rotationPending, ...workspace }) => ({
-        ...workspace,
-        ...(history ? { history } : {}),
-        ...(workspace.ownerId !== userId ? { membershipId } : {}),
-        ...(rotationPending ? { rotationPending } : {}),
-      })),
+      ...shared.map(
+        ({ history, membershipId, joinedKeyVersion, rotationPending, ...workspace }) => ({
+          ...workspace,
+          ...(history ? { history } : {}),
+          ...(workspace.ownerId !== userId ? { membershipId, joinedKeyVersion } : {}),
+          ...(rotationPending ? { rotationPending } : {}),
+        }),
+      ),
     ];
   }
   async createWorkspace(userId: string, workspace: Workspace) {
@@ -198,7 +201,7 @@ export class D1VaultRepository {
       this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
         ${JSON.stringify(workspace.metadata)}, 0 where changes() = 1`),
       this.db.insert(workspaceMembers).select(sql`select ${crypto.randomUUID()}, ${workspace.id},
-        ${userId}, ${JSON.stringify(workspace.access)}, 'editor' where changes() = 1`),
+        ${userId}, ${JSON.stringify(workspace.access)}, 'editor', 1 where changes() = 1`),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;

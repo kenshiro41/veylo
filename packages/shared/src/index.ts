@@ -102,6 +102,7 @@ export type Attachment = v.InferOutput<typeof attachmentSchema>;
 export const workspaceAccessSchema = checkedObject({
   vaultId: idSchema,
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  membershipId: v.optional(idSchema),
   wrappedKey: envelopeSchema,
 });
 export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
@@ -118,10 +119,6 @@ export const pendingWorkspaceInvitationSchema = checkedObject({
   role: workspaceRoleSchema,
   expiresAt: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
-// Keep departure private until legacy PWA and socket revocation are safe.
-export function isWorkspaceDepartureReleased(): boolean {
-  return false;
-}
 
 const workspaceFields = checkedObject({
   id: idSchema,
@@ -130,6 +127,7 @@ const workspaceFields = checkedObject({
   history: v.optional(keyHistorySegmentSchema),
   revoked: v.optional(v.boolean()),
   membershipId: v.optional(idSchema),
+  joinedKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   rotationPending: v.optional(v.boolean()),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
@@ -150,6 +148,7 @@ export const workspaceSchema = v.pipe(...workspaceFields.pipe, v.check(validWork
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
 export function withoutWorkspaceMembership({
   membershipId: _id,
+  joinedKeyVersion: _joined,
   rotationPending: _pending,
   ...workspace
 }: Workspace) {

@@ -57,13 +57,21 @@ export async function createWorkspaceInvitation(
 export async function joinWorkspace(
   db: D1AccountRepository,
   userId: string,
-  { id, token, access, keyVersion, historyDigest }: WorkspaceJoinBody,
+  { id, token, membershipId, access, keyVersion, historyDigest }: WorkspaceJoinBody,
 ) {
-  if (historyDigest && access.wrappedKey.data.length !== 64) {
+  if (
+    (historyDigest && access.wrappedKey.data.length !== 64) ||
+    access.membershipId !== membershipId
+  ) {
     throw new HTTPException(400, { message: "VAULT_IDENTITY_MISMATCH" });
   }
   await requireCurrentAccess(db, userId, access);
-  const input = { access, keyVersion, ...(historyDigest ? { historyDigest } : {}) };
+  const input = {
+    membershipId,
+    access,
+    keyVersion,
+    ...(historyDigest ? { historyDigest } : {}),
+  };
   if (await db.joinWorkspace(userId, id, await tokenHash(token), input)) return;
   await requireCurrentAccess(db, userId, access);
   throw new HTTPException(409, { message: "INVITATION_UNAVAILABLE" });

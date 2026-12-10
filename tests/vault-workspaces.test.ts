@@ -12,13 +12,16 @@ import {
   backup,
   closeAccountStore,
   createWorkspace,
+  copyHeldWorkspaceDraftsToPersonal,
   disconnect,
   renameWorkspace,
   switchWorkspace,
   joinWorkspace,
+  listHeldWorkspaceDrafts,
   lockVault,
   movePage,
   openVault,
+  publishHeldWorkspaceDrafts,
   restore,
   save,
   updatePage,
@@ -243,9 +246,12 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect(events.slice(1).map(({ item }) => item.id).toSorted()).toEqual(
-      [page.id, fresh.id].toSorted(),
-    );
+    expect(
+      events
+        .slice(1)
+        .map(({ item }) => item.id)
+        .toSorted(),
+    ).toEqual([page.id, fresh.id].toSorted());
     expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
       held.id,
     ]);
@@ -845,4 +851,127 @@ it("publishes a personal name saved offline under the current generation after r
     decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspace),
   ).rejects.toThrow();
   expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
+});
+
+it("recovers held workspace drafts to personal vault and publishes re-encrypted drafts", async () => {
+  const created = await newWorkspace(initial.bundle, initial.keys, "Team drafts");
+  const ownerId = crypto.randomUUID();
+  const membershipId = crypto.randomUUID();
+  const baseWorkspace = {
+    ...created,
+    ownerId,
+    role: "editor" as const,
+    membershipId,
+    joinedKeyVersion: 1,
+    access: await wrapWorkspaceKey(
+      initial.bundle,
+      initial.keys,
+      created.id,
+      await workspaceKeyBytes(initial.keys, initial.bundle, created),
+      undefined,
+      membershipId,
+    ),
+  };
+  await unlockWorkspaces(initial.keys, initial.bundle, [baseWorkspace]);
+  const v1Key = requireValue(initial.keys.get(created.id));
+  const oldAsset = await encryptAttachment(v1Key, created.id, 1, new Uint8Array([9, 8, 7]));
+  const heldPage = {
+    ...createItem(),
+    title: "Held draft page",
+    blocks: [{ type: "paragraph", content: `veylo-file:${oldAsset.id}` }],
+  };
+  const v1Item = await encryptItem(v1Key, created.id, 1, heldPage.id, heldPage);
+  await currentDb().attachments.put({ id: oldAsset.id, asset: oldAsset, uploaded: 0 });
+  await currentDb().save(v1Item);
+
+  // Rejoined at keyVersion 2 -> v1 draft + attachment become held.
+  const rotated = await rotateWorkspace(initial.bundle, initial.keys, baseWorkspace);
+  const newMembership = crypto.randomUUID();
+  const rejoined: Workspace = {
+    ...rotated,
+    role: "editor",
+    membershipId: newMembership,
+    joinedKeyVersion: 2,
+    access: await wrapWorkspaceKey(
+      initial.bundle,
+      initial.keys,
+      created.id,
+      await workspaceKeyBytes(initial.keys, initial.bundle, rotated),
+      rotated.history,
+      newMembership,
+    ),
+  };
+  await currentDb().meta.put({ key: "workspaces", value: [rejoined] });
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  const list = await listHeldWorkspaceDrafts();
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({
+    workspaceId: created.id,
+    workspaceName: "Team drafts",
+    revoked: false,
+    canPublish: true,
+    draftCount: 1,
+    attachmentCount: 1,
+    pages: [{ id: heldPage.id, title: "Held draft page" }],
+  });
+
+  // 1) Test publishHeldWorkspaceDrafts path under writable keyVersion 2.
+  const publishedEvents: SyncEvent[] = [];
+  const uploadedFiles: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/api/files/") && init?.method === "PUT") {
+        uploadedFiles.push(path);
+        return Response.json({ ok: true });
+      }
+      if (path.startsWith("/api/files/")) return Response.json({}, { status: 404 });
+      return workspaceSyncResponse(path, init, rejoined, publishedEvents);
+    }),
+  );
+  useVault.setState({ session: testSession() });
+  expect(await publishHeldWorkspaceDrafts(created.id)).toEqual({
+    publishedPages: 1,
+    publishedAttachments: 1,
+  });
+  await syncNow();
+  expect(publishedEvents).toHaveLength(1);
+  expect(uploadedFiles).toEqual([`/api/files/${oldAsset.id}`]);
+  expect(await listHeldWorkspaceDrafts()).toEqual([]);
+
+  // 2) Test copyHeldWorkspaceDraftsToPersonal when revoked.
+  await unlockWorkspaces(initial.keys, initial.bundle, [rejoined]);
+  const revokedAsset = await encryptAttachment(
+    requireValue(initial.keys.get(created.id)),
+    created.id,
+    2,
+    new Uint8Array([3, 4]),
+  );
+  const revokedPage = {
+    ...createItem(),
+    title: "Revoked held draft",
+    blocks: [{ type: "paragraph", content: `veylo-file:${revokedAsset.id}` }],
+  };
+  await currentDb().attachments.put({ id: revokedAsset.id, asset: revokedAsset, uploaded: 0 });
+  await currentDb().save(
+    await encryptItem(
+      requireValue(initial.keys.get(created.id)),
+      created.id,
+      2,
+      revokedPage.id,
+      revokedPage,
+    ),
+  );
+  await currentDb().meta.put({ key: "workspaces", value: [{ ...rejoined, revoked: true }] });
+  const personalId = initial.bundle.vaults[0].id;
+  await switchWorkspace(personalId);
+  expect(await copyHeldWorkspaceDraftsToPersonal(created.id)).toEqual({
+    copiedPages: 1,
+    copiedAttachments: 1,
+  });
+  expect(await listHeldWorkspaceDrafts()).toEqual([]);
+  expect(await currentDb().queueByVault(created.id)).toEqual([]);
+  expect(useVault.getState().items.map((item) => item.title)).toContain("Revoked held draft");
+  expect((await currentDb().queueByVault(personalId)).length).toBeGreaterThanOrEqual(1);
 });

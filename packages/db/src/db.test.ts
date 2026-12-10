@@ -460,6 +460,8 @@ it("preserves saved wraps and invitations when a personal generation advances be
   const newWorkspace = { ...workspace, id: crypto.randomUUID() };
   const memberAccess = { ...access, vaultId: member.vaults[0].id };
   const nextMemberAccess = { ...memberAccess, keyVersion: 2 };
+  const joinMembershipId = crypto.randomUUID();
+  const boundMemberAccess = { ...nextMemberAccess, membershipId: joinMembershipId };
   expect(
     await accounts.renameWorkspace(bundle.id, vault.id, { metadata: vault.master, keyVersion: 1 }),
   ).toBe(false);
@@ -472,6 +474,13 @@ it("preserves saved wraps and invitations when a personal generation advances be
   expect(await accounts.createWorkspace(bundle.id, newWorkspace)).toBe(false);
   expect(await accounts.vault(bundle.id, newWorkspace.id)).toBeUndefined();
   expect(await accounts.stopSharing(bundle.id, workspace, 1)).toBe(false);
+  expect(
+    await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, {
+      membershipId: joinMembershipId,
+      access: { ...nextMemberAccess, membershipId: crypto.randomUUID() },
+      keyVersion: 1,
+    }),
+  ).toBe(false);
   expect(
     await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, {
       access: memberAccess,
@@ -492,10 +501,19 @@ it("preserves saved wraps and invitations when a personal generation advances be
   });
   expect(
     await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, {
-      access: nextMemberAccess,
+      membershipId: joinMembershipId,
+      access: boundMemberAccess,
       keyVersion: 1,
     }),
   ).toBe(true);
+  expect(await accounts.listWorkspaces(member.id)).toContainEqual({
+    ...workspace,
+    keyVersion: 1,
+    role: "editor",
+    membershipId: joinMembershipId,
+    joinedKeyVersion: 1,
+    access: boundMemberAccess,
+  });
   expect(
     await accounts.stopSharing(
       bundle.id,
