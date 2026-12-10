@@ -147,7 +147,7 @@ test("lists outstanding invitations and cancels them only in an owned workspace"
   expect((await post(historyPath, raceOffer)).status).toBe(201);
   const [cancelled, joined] = await Promise.all([
     cancel(historyPath, raceOffer.id),
-    post("/workspaces/join", { ...raceOffer, access: memberAccess }, memberHeaders),
+    join(raceOffer.id),
   ]);
   expect(cancelled.status).toBe(200);
   expect([200, 409]).toContain(joined.status);
