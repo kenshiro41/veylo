@@ -15,8 +15,9 @@ import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
+import { HeldWorkspaceDraftsNotice } from "@/ui/workspaces/workspace-held-drafts.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
-import { type Workspace, isWorkspaceDepartureReleased } from "@veylo/shared";
+import { type Workspace } from "@veylo/shared";
 import styles from "@/ui/primitives/surface.module.css";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
@@ -185,12 +186,13 @@ function WorkspaceManagement({
           workspaceId={current.id}
           membershipId={current.membershipId}
           name={current.name}
-          connected={online && isWorkspaceDepartureReleased()}
+          connected={online}
           busy={busy}
           perform={perform}
           onLeft={focusCurrent}
         />
       )}
+      <HeldWorkspaceDraftsNotice connected={online} busy={busy} perform={perform} />
     </>
   );
 }
@@ -238,7 +240,6 @@ function WorkspaceLeave(props: WorkspaceLeaveProps) {
   return (
     <>
       <SectionHeading>脱退</SectionHeading>
-      {!isWorkspaceDepartureReleased() && <Notice>脱退機能は準備中です。</Notice>}
       <Button
         ref={trigger}
         label="ワークスペースから脱退"

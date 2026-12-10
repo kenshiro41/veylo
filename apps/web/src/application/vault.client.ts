@@ -184,9 +184,9 @@ const actions: VaultActions = {
 };
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();
-  if (state.phase !== "open" || !state.bundle) return Promise.resolve([]);
+  if (state.phase !== "open" || !state.bundle || !runtime.store) return Promise.resolve([]);
   return listHeldDrafts({
-    store: runtime.requireStore(),
+    store: runtime.store,
     bundle: state.bundle,
     keys: runtime.keys,
   });
