@@ -9,6 +9,8 @@ import {
 } from "drizzle-orm/sqlite-core";
 import type {
   Workspace,
+  WorkspaceCheckpoint,
+  WorkspaceKeyGrant,
   Envelope,
   KeyBundle,
   EncryptedItem,
@@ -151,6 +153,7 @@ export const challenges = sqliteTable("auth_challenges", {
       "reauth",
       "add-passkey",
       "device-grant",
+      "workspace-grant",
       "device-approval-request",
       "device-recover",
       "device-enroll",
@@ -235,7 +238,40 @@ export const workspaces = sqliteTable("workspaces", {
     .references(() => users.id),
   metadata: text({ mode: "json" }).$type<Envelope>(),
   rotationPending: integer({ mode: "boolean" }).notNull().default(false),
+  lastRotationCommit: text(),
+  lastRotationDigest: text(),
+  lastRotationCheckpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>(),
 });
+export const workspaceKeyGrants = sqliteTable(
+  "workspace_key_grants",
+  {
+    id: text().primaryKey(),
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    keyVersion: integer().notNull(),
+    membershipId: text().notNull(),
+    targetUserId: text()
+      .notNull()
+      .references(() => users.id),
+    targetDeviceId: text()
+      .notNull()
+      .references(() => devices.id),
+    targetKeyFingerprint: text().notNull(),
+    approverDeviceId: text().notNull(),
+    approverSignPublicKey: text().notNull(),
+    approverKeyFingerprint: text().notNull(),
+    suite: text().$type<WorkspaceKeyGrant["suite"]>().notNull(),
+    ephemeralPublicKey: text().notNull(),
+    wrappedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+    signature: text().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [
+    uniqueIndex("workspace_key_grants_target").on(t.workspaceId, t.targetDeviceId),
+    index("workspace_key_grants_membership").on(t.workspaceId, t.membershipId),
+  ],
+);
 export const workspaceMembers = sqliteTable(
   "workspace_members",
   {

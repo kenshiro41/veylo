@@ -27,7 +27,10 @@ import {
   sessionSchema,
   streamPageSchema,
   workspaceInvitationPreviewSchema,
+  workspaceKeyGrantResponseSchema,
   workspaceMemberSchema,
+  workspaceRecipientDeviceSchema,
+  workspaceRotateResponseSchema,
   workspaceSchema,
 } from "@veylo/shared";
 import { type KeyHistorySegment, keyHistoryPageSchema } from "@veylo/shared/key-history";
@@ -52,10 +55,12 @@ import type {
   SyncStreamBody,
   SyncWorkspace,
   TurnstileVerifyBody,
+  WorkspaceGrantClaimBody,
   WorkspaceInvitationCreateBody,
   WorkspaceInvitationHistoryBody,
   WorkspaceJoinBody,
   WorkspaceMemberUpdateBody,
+  WorkspaceRotateBody,
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
@@ -254,6 +259,26 @@ export const api = {
       stopSharing: async (id: string, body: WorkspaceStopSharingBody) => {
         await request(`/workspaces/${id}/stop-sharing`, body);
       },
+      recipients: async (id: string, signal?: AbortSignal) =>
+        v.parse(
+          v.array(workspaceRecipientDeviceSchema),
+          await get(`/workspaces/${encodeURIComponent(id)}/recipients`, signal),
+        ),
+      rotate: async (id: string, body: WorkspaceRotateBody) =>
+        v.parse(
+          workspaceRotateResponseSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/rotate`, body),
+        ),
+      grantOptions: async (id: string) =>
+        v.parse(
+          deviceChallengeSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/grant/options`, {}),
+        ),
+      claimGrant: async (id: string, body: WorkspaceGrantClaimBody) =>
+        v.parse(
+          workspaceKeyGrantResponseSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/grant`, body),
+        ),
       join: async (body: WorkspaceJoinBody) => {
         await request("/workspaces/join", body);
       },

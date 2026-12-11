@@ -18,6 +18,7 @@ import {
   workspaces,
   workspaceMembers,
   workspaceInvitations,
+  workspaceKeyGrants,
 } from "./schema";
 import {
   currentWorkspaceHistory,
@@ -163,6 +164,7 @@ export class D1VaultRepository {
         membershipId: workspaceMembers.id,
         joinedKeyVersion: workspaceMembers.joinedKeyVersion,
         rotationPending: workspaces.rotationPending,
+        grantRequired: sql<boolean>`${workspaces.lastRotationCheckpoint} is not null`,
         history: keyHistorySegments.segment,
       })
       .from(workspaceMembers)
@@ -179,10 +181,21 @@ export class D1VaultRepository {
     return [
       { id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null },
       ...shared.map(
-        ({ history, membershipId, joinedKeyVersion, rotationPending, ...workspace }) => ({
+        ({
+          history,
+          membershipId,
+          joinedKeyVersion,
+          rotationPending,
+          grantRequired,
+          access,
+          ...workspace
+        }) => ({
           ...workspace,
           ...(history ? { history } : {}),
-          ...(workspace.ownerId !== userId ? { membershipId, joinedKeyVersion } : {}),
+          ...(workspace.ownerId !== userId || grantRequired
+            ? { membershipId, joinedKeyVersion }
+            : {}),
+          ...(grantRequired ? { grantRequired: true } : { access }),
           ...(rotationPending ? { rotationPending } : {}),
         }),
       ),
@@ -199,7 +212,7 @@ export class D1VaultRepository {
         and ${currentWorkspaceWrappingKey(userId, access)}`)
         .onConflictDoNothing(),
       this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
-        ${JSON.stringify(workspace.metadata)}, 0 where changes() = 1`),
+        ${JSON.stringify(workspace.metadata)}, 0, null, null, null where changes() = 1`),
       this.db.insert(workspaceMembers).select(sql`select ${crypto.randomUUID()}, ${workspace.id},
         ${userId}, ${JSON.stringify(workspace.access)}, 'editor', 1 where changes() = 1`),
     ]);
@@ -277,6 +290,17 @@ export class D1VaultRepository {
       this.db
         .delete(workspaceInvitations)
         .where(and(eq(workspaceInvitations.workspaceId, id), sql`changes() = 1`)),
+      this.db
+        .delete(workspaceKeyGrants)
+        .where(
+          and(
+            eq(workspaceKeyGrants.workspaceId, id),
+            eq(workspaceKeyGrants.membershipId, memberId),
+            eq(workspaceKeyGrants.targetUserId, userId),
+            this.authorized(userId),
+            sql`not exists (select 1 from workspace_members where id = ${memberId})`,
+          ),
+        ),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
@@ -289,7 +313,7 @@ export class D1VaultRepository {
     const { metadata, keyVersion } = input;
     const result = await this.db
       .insert(workspaces)
-      .select(sql`select ${id}, ${userId}, ${JSON.stringify(metadata)}, 0
+      .select(sql`select ${id}, ${userId}, ${JSON.stringify(metadata)}, 0, null, null, null
         from vaults where id = ${id} and user_id = ${userId} and deleted = 0
         and kind in ('notes', 'workspace') and key_version = ${keyVersion}
         and ${this.authorized(userId)} and ${workspaceRotationReady(id)}`)

@@ -102,7 +102,7 @@ export async function verifyDeviceProof(
   return verifyEcdsaSignature(signPublicKey, signature, deviceProofTranscript(params));
 }
 
-async function verifyEcdsaSignature(
+export async function verifyEcdsaSignature(
   publicKeyB64: string,
   signatureB64: string,
   transcript: string,
@@ -120,10 +120,30 @@ async function verifyEcdsaSignature(
   }
 }
 
-async function deriveGrantAesKey(
+export async function signEcdsaTranscript(
+  signPrivateKey: CryptoKey,
+  transcript: string,
+): Promise<string> {
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(ECDSA_SIGN, signPrivateKey, encoder.encode(transcript)),
+  );
+  return v.parse(signatureSchema, encode(sig));
+}
+
+export async function generateEphemeralEcdhPair() {
+  const ephemeral = await crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]);
+  const spki = await crypto.subtle.exportKey("spki", ephemeral.publicKey);
+  return {
+    privateKey: ephemeral.privateKey,
+    publicKey: v.parse(devicePublicKeySchema, encode(new Uint8Array(spki))),
+  };
+}
+
+export async function deriveGrantAesKey(
   privateKey: CryptoKey,
   peerSpkiB64: string,
   aad: string,
+  salt = "veylo:device-grant:1",
 ): Promise<CryptoKey> {
   const peerPublicKey = await crypto.subtle.importKey(
     "spki",
@@ -141,7 +161,7 @@ async function deriveGrantAesKey(
       {
         name: "HKDF",
         hash: "SHA-256",
-        salt: encoder.encode("veylo:device-grant:1"),
+        salt: encoder.encode(salt),
         info: encoder.encode(aad),
       },
       hkdf,
