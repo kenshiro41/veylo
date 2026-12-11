@@ -11,7 +11,6 @@ export * from "./device-auth";
 export * from "./device-approval";
 export {
   WORKSPACE_GRANT_SUITE,
-  MAX_WORKSPACE_ROTATION_DEVICES,
   type WorkspaceGrantPayload,
   workspaceCheckpointBodySchema,
   workspaceCheckpointSchema,
