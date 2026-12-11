@@ -17,10 +17,11 @@ export function assertWorkspaceGeneration(workspace: Workspace, previous: Worksp
 
 export function reconcileWorkspaces(list: Workspace[], cached: Workspace[]) {
   for (const workspace of list) {
-    assertWorkspaceGeneration(
-      workspace,
-      cached.find((w) => w.id === workspace.id),
-    );
+    const previous = cached.find((w) => w.id === workspace.id);
+    assertWorkspaceGeneration(workspace, previous);
+    if (previous?.grantRequired && !workspace.grantRequired) {
+      throw new Error("ワークスペースの鍵配布方式が以前の状態に戻りました");
+    }
   }
   const active = new Set(list.map((w) => w.id));
   return [
@@ -52,8 +53,20 @@ export function ensurePersonalWorkspace(bundle: KeyBundle, list: Workspace[]) {
   if (!list.some((w) => w.id === personal.id)) {
     list.unshift({ id: personal.id, ownerId: bundle.id, metadata: null });
   }
-  if (list.some((w) => !w.access && (w.id !== personal.id || w.ownerId !== bundle.id))) {
+  if (
+    list.some(
+      (w) => !w.access && !w.grantRequired && (w.id !== personal.id || w.ownerId !== bundle.id),
+    )
+  ) {
     throw new Error("ワークスペースの識別情報が不正です");
   }
   return personal;
+}
+
+export function preservePendingWorkspaces(cached: Workspace[], current: Workspace[]) {
+  const pending = current.filter(({ keyPending }) => keyPending);
+  return [
+    ...cached.filter(({ id }) => !pending.some((workspace) => workspace.id === id)),
+    ...pending,
+  ];
 }

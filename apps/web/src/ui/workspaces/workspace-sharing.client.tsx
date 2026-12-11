@@ -19,6 +19,11 @@ import {
   type WorkspaceRole,
   workspaceRoleSchema,
 } from "@veylo/shared";
+import {
+  LegacyWorkspaceStopSharing,
+  WorkspaceDeviceVerification,
+  WorkspaceKeyRotation,
+} from "./workspace-key-settings.client";
 import styles from "./workspace.module.css";
 import surface from "@/ui/primitives/surface.module.css";
 
@@ -34,6 +39,7 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
   const userId = useVault((state) => state.session?.userId);
   const deviceId = useVault((state) => state.session?.deviceId);
   const queryClient = useQueryClient();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const queryKey = queryKeys.workspaceMembers(userId, deviceId, workspace.id);
   const membersQuery = useQuery({
     queryKey: connected ? queryKey : queryKeys.disabledWorkspaceMembers(workspace.id),
@@ -61,13 +67,22 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
     );
   };
   const clearMembers = () => queryClient.setQueryData<WorkspaceMember[]>(queryKey, []);
+  const refresh = () => membersQuery.refetch({ throwOnError: true });
   const rows = (connected ? (membersQuery.data ?? []) : []).map((member) => ({
     ...member,
+    selected: member.id ? selectedIds.includes(member.id) : false,
+    toggleSelected: () => {
+      const id = member.id;
+      if (!id) return;
+      setSelectedIds((current) =>
+        current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+      );
+    },
     changeRole: (event: ChangeEvent<HTMLSelectElement>) =>
       member.id && changeRole(member.id, event),
   }));
   const revoke = () => perform(stopSharing, "共有を停止して鍵を更新しました", clearMembers);
-  return { userId, rows, reload, revoke, membersQuery };
+  return { userId, rows, reload, refresh, revoke, membersQuery };
 }
 
 function RoleOptions() {
@@ -87,7 +102,8 @@ function WorkspaceMemberList({
   connected,
   busy,
   model,
-}: WorkspaceSharingProps & { model: MembersModel }) {
+  reviewKeys,
+}: WorkspaceSharingProps & { model: MembersModel; reviewKeys: boolean }) {
   const { userId, rows, membersQuery } = model;
   if (!connected) return <Notice>接続するとメンバー一覧を取得できます。</Notice>;
   if (membersQuery.isError) {
@@ -102,15 +118,28 @@ function WorkspaceMemberList({
       {rows.map((member) => (
         <li key={member.userId}>
           {owner ? (
-            <Field label={`アカウント ${member.userId}`}>
-              <select
-                value={member.role}
-                onChange={member.changeRole}
-                disabled={!member.id || !connected || busy}
-              >
-                <RoleOptions />
-              </select>
-            </Field>
+            <>
+              {reviewKeys && member.id && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={member.selected}
+                    onChange={member.toggleSelected}
+                    disabled={busy}
+                  />
+                  <span>アカウント {member.userId} を選択</span>
+                </label>
+              )}
+              <Field label={`アカウント ${member.userId}`}>
+                <select
+                  value={member.role}
+                  onChange={member.changeRole}
+                  disabled={!member.id || !connected || busy}
+                >
+                  <RoleOptions />
+                </select>
+              </Field>
+            </>
           ) : (
             <>
               アカウント {member.userId}
@@ -126,53 +155,93 @@ function WorkspaceMemberList({
 export function WorkspaceSharing(props: WorkspaceSharingProps) {
   const { workspace, owner, connected, busy, perform } = props;
   const model = useWorkspaceMembers(props);
-  const { reload, revoke, membersQuery } = model;
+  const { reload, rows, membersQuery } = model;
+  const reviewKeys = import.meta.env.DEV;
   return (
     <>
-      {workspace.rotationPending && <WorkspaceRotationNotice owner={owner} role={workspace.role} />}
+      {workspace.rotationPending && (
+        <WorkspaceRotationNotice owner={owner} role={workspace.role} reviewKeys={reviewKeys} />
+      )}
+      {workspace.keyPending && (
+        <Notice>共有鍵を受け取るには所有者の端末を照合してください。</Notice>
+      )}
       <SectionHeading>メンバー</SectionHeading>
-      <WorkspaceMemberList {...props} model={model} />
+      <WorkspaceMemberList {...props} model={model} reviewKeys={reviewKeys} />
       <Button
         label="メンバー一覧を更新"
         disabled={!connected || busy || membersQuery.isFetching}
         onClick={reload}
       />
-      {owner && (
-        <>
-          {!workspace.rotationPending && (
-            <WorkspaceInvitations
-              key={workspace.keyVersion ?? 1}
-              workspaceId={workspace.id}
-              connected={connected}
-              busy={busy}
-              perform={perform}
-            />
-          )}
-          <SectionHeading>共有を停止</SectionHeading>
-          <p>
-            自分以外の全メンバーのアクセス権と未使用の招待を無効化し、今後の編集に使う鍵を更新します。
-            必要なメンバーは新しいリンクで再招待してください。すでに取得された復号済みデータ・暗号文・過去の鍵は回収できません。
-          </p>
-          <Button
-            label="全員への共有を停止して鍵を更新"
-            variant="destructive"
-            busy={busy}
-            disabled={!connected}
-            onClick={revoke}
-          />
-        </>
+      {reviewKeys && connected && (
+        <WorkspaceDeviceVerification
+          workspace={workspace}
+          owner={owner}
+          members={rows}
+          busy={busy}
+          perform={perform}
+        />
+      )}
+      {owner && <OwnerWorkspaceSharing {...props} model={model} reviewKeys={reviewKeys} />}
+    </>
+  );
+}
+
+function OwnerWorkspaceSharing({
+  workspace,
+  connected,
+  busy,
+  perform,
+  model,
+  reviewKeys,
+}: WorkspaceSharingProps & { model: MembersModel; reviewKeys: boolean }) {
+  const { rows, refresh, revoke } = model;
+  const selected = rows.filter((member) => member.selected);
+  return (
+    <>
+      {!workspace.rotationPending && !workspace.grantRequired && (
+        <WorkspaceInvitations
+          key={workspace.keyVersion ?? 1}
+          workspaceId={workspace.id}
+          connected={connected}
+          busy={busy}
+          perform={perform}
+        />
+      )}
+      {reviewKeys && workspace.access && (
+        <WorkspaceKeyRotation
+          workspaceId={workspace.id}
+          selected={selected}
+          connected={connected}
+          busy={busy}
+          perform={perform}
+          reload={refresh}
+          allowStop={Boolean(workspace.grantRequired)}
+        />
+      )}
+      {!workspace.grantRequired && (
+        <LegacyWorkspaceStopSharing busy={busy} connected={connected} revoke={revoke} />
       )}
     </>
   );
 }
 
-function WorkspaceRotationNotice({ owner, role }: { owner: boolean; role?: WorkspaceRole }) {
+function WorkspaceRotationNotice({
+  owner,
+  role,
+  reviewKeys,
+}: {
+  owner: boolean;
+  role?: WorkspaceRole;
+  reviewKeys: boolean;
+}) {
   return (
     <Notice>
       メンバーが脱退したため、共有鍵の更新までクラウドへの書き込みを停止しています。
       {role !== "viewer" && "新しい編集はこの端末に保存されます。"}
       {owner
-        ? "下の「全員への共有を停止して鍵を更新」で再開できます。"
+        ? reviewKeys
+          ? "共有鍵を更新すると再開できます。"
+          : "下の「全員への共有を停止して鍵を更新」で再開できます。"
         : "所有者が鍵を更新するまでお待ちください。"}
     </Notice>
   );

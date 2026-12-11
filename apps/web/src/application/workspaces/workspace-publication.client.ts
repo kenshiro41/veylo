@@ -131,7 +131,7 @@ export async function rememberWorkspace(
   });
 }
 
-function responseMayHaveBeenLost(error: unknown) {
+export function responseMayHaveBeenLost(error: unknown) {
   return (
     error instanceof TypeError ||
     error instanceof SyntaxError ||
@@ -140,7 +140,45 @@ function responseMayHaveBeenLost(error: unknown) {
   );
 }
 
-export async function publishWorkspaceDeparture(
+export async function departSharedWorkspace(params: {
+  store: LocalStore;
+  bundleId: string;
+  sessionUserId: string | undefined;
+  workspace: Workspace | undefined;
+  workspaceId: string;
+  membershipId: string;
+  assertSaved: () => void;
+  reauthenticate: (store: LocalStore) => Promise<unknown>;
+  assertScope: () => void;
+}) {
+  const {
+    store,
+    bundleId,
+    sessionUserId,
+    workspace,
+    workspaceId,
+    membershipId,
+    assertSaved,
+    reauthenticate,
+    assertScope,
+  } = params;
+  if (
+    sessionUserId !== bundleId ||
+    (!workspace?.access && !workspace?.grantRequired) ||
+    workspace.ownerId === bundleId ||
+    workspace.membershipId !== membershipId
+  ) {
+    throw new Error("ワークスペースの参加状態が変わりました");
+  }
+  assertSaved();
+  await reauthenticate(store);
+  assertScope();
+  const list = await publishWorkspaceDeparture(store, workspaceId, membershipId, assertScope);
+  assertScope();
+  return list;
+}
+
+async function publishWorkspaceDeparture(
   store: LocalStore,
   workspaceId: string,
   membershipId: string,
@@ -227,8 +265,14 @@ export async function persistRemoteWorkspaces(
   },
 ) {
   if (!history) return;
-  assertWorkspaceHistoryContinues(list, cached, history.visited);
-  const next = v.parse(v.array(workspaceSchema), [...workspaces, ...list.filter((w) => w.revoked)]);
+  const pending = new Set(workspaces.filter((w) => w.keyPending).map((w) => w.id));
+  const ready = workspaces.filter((w) => !pending.has(w.id));
+  assertWorkspaceHistoryContinues(ready, cached, history.visited);
+  const next = v.parse(v.array(workspaceSchema), [
+    ...ready,
+    ...cached.filter((w) => pending.has(w.id)),
+    ...list.filter((w) => w.revoked),
+  ]);
   await store.transaction("rw", store.meta, async () => {
     const current = v.parse(
       v.array(workspaceSchema),
@@ -238,7 +282,7 @@ export async function persistRemoteWorkspaces(
       throw new Error("ワークスペースが更新されました。同期してからもう一度お試しください");
     }
     await writeKeyHistory(store, [
-      ...history.used,
+      ...history.used.filter(({ vaultId }) => !pending.has(vaultId)),
       ...next.flatMap(({ history: segment }) => (segment ? [segment] : [])),
     ]);
     await store.meta.put({ key: "workspaces", value: next });
