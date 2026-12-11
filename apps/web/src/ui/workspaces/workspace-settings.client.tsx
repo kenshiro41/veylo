@@ -158,6 +158,7 @@ function WorkspaceManagement({
   devices,
 }: WorkspaceManagementProps) {
   const { currentHeading, online, focusCurrent } = useWorkspaceManagement(connected);
+  const shared = current?.access || current?.grantRequired ? current : undefined;
   return (
     <>
       <section ref={currentHeading} tabIndex={-1} aria-label="現在のワークスペース">
@@ -165,27 +166,28 @@ function WorkspaceManagement({
           key={`name:${currentKey}`}
           current={current}
           owner={owner}
+          shared={Boolean(shared)}
           busy={busy}
           perform={perform}
         />
       </section>
       {!connected && <WorkspaceConnection devices={devices} busy={busy} perform={perform} />}
-      {current?.access && (
+      {shared && (
         <WorkspaceSharing
-          key={current.id}
-          workspace={current}
+          key={shared.id}
+          workspace={shared}
           owner={owner}
           connected={online}
           busy={busy}
           perform={perform}
         />
       )}
-      {current?.access && !owner && current.membershipId && (
+      {shared?.membershipId && !owner && (
         <WorkspaceLeave
-          key={current.membershipId}
-          workspaceId={current.id}
-          membershipId={current.membershipId}
-          name={current.name}
+          key={shared.membershipId}
+          workspaceId={shared.id}
+          membershipId={shared.membershipId}
+          name={shared.name}
           connected={online}
           busy={busy}
           perform={perform}
@@ -330,14 +332,22 @@ function useWorkspaceNameModel({
     setName(e.target.value);
   return { current, owner, handleSubmit3, name, handleChange3, busy };
 }
+function workspaceNameScope(shared: boolean, owner: boolean, role: Workspace["role"]) {
+  if (!shared) return "個人ワークスペース · 自分専用";
+  if (owner) return "共有ワークスペース · 所有者";
+  return `共有ワークスペース · ${role === "viewer" ? "閲覧のみ" : "編集可"}`;
+}
+
 function WorkspaceName({
   current,
   owner,
+  shared,
   busy,
   perform,
 }: {
   current: (Workspace & { name: string }) | undefined;
   owner: boolean;
+  shared: boolean;
   busy: boolean;
   perform: ReturnType<typeof useAsyncAction>["perform"];
 }) {
@@ -347,16 +357,11 @@ function WorkspaceName({
     busy,
     perform,
   });
+  const pending = Boolean(current?.rotationPending || current?.keyPending);
   return (
     <>
       <SectionHeading first>現在のワークスペース</SectionHeading>
-      <p>
-        {current?.access
-          ? owner
-            ? "共有ワークスペース · 所有者"
-            : `共有ワークスペース · ${current.role === "viewer" ? "閲覧のみ" : "編集可"}`
-          : "個人ワークスペース · 自分専用"}
-      </p>
+      <p>{workspaceNameScope(shared, owner, current?.role)}</p>
       <form onSubmit={handleSubmit3}>
         <Field label="ワークスペース名">
           <input
@@ -364,16 +369,11 @@ function WorkspaceName({
             onChange={handleChange3}
             required
             maxLength={100}
-            disabled={!owner || busy || current?.rotationPending}
+            disabled={!owner || busy || pending}
           />
         </Field>
         {owner ? (
-          <Button
-            label="名前を保存"
-            type="submit"
-            busy={busy}
-            disabled={current?.rotationPending}
-          />
+          <Button label="名前を保存" type="submit" busy={busy} disabled={pending} />
         ) : (
           <p className={styles.muted}>名前は所有者が変更できます。</p>
         )}

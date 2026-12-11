@@ -411,3 +411,33 @@ it("displays held workspace drafts notice and invokes copy or publish recovery a
   await expect.element(page.getByText("退会後の下書き")).not.toBeInTheDocument();
   expect(useVault.getState().items.map((item) => item.title)).toContain("退会後の下書き");
 });
+
+it("requires a selection and offers a keyboard-cancellable confirmation for batch removal", async () => {
+  const members = ["viewer", "editor"].map((role) => ({
+    id: crypto.randomUUID(),
+    userId: crypto.randomUUID(),
+    role,
+  }));
+  const fetch = vi.fn(async () => Response.json(members));
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ workspaces: [workspace] });
+  mount();
+
+  const remove = page.getByRole("button", { name: "選択したメンバーを削除" });
+  await expect.element(remove).toBeDisabled();
+  for (const member of members) {
+    await page.getByRole("checkbox", { name: `アカウント ${member.userId} を選択` }).click();
+  }
+  await remove.click();
+  await expect
+    .element(
+      page.getByText(`アクセスを失うアカウント ${members.map(({ userId }) => userId).join("、")}`),
+    )
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("button", { name: "パスキーで確認して鍵を更新" }))
+    .not.toBeInTheDocument();
+  await expect.element(remove).toHaveFocus();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
