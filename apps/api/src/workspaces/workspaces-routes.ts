@@ -14,9 +14,15 @@ import {
   workspaceStopSharingSchema,
   workspaceUpdateSchema,
 } from "@veylo/shared/requests";
-import { currentSession, type AppEnv, accounts, recent } from "../context";
+import { currentSession, type AppEnv, type Ctx, accounts, recent } from "../context";
 import { requireWorkspaceOwner, requireCurrentAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
+import {
+  claimWorkspaceGrantHandler,
+  listWorkspaceRecipientsHandler,
+  rotateWorkspaceHandler,
+  workspaceGrantOptionsHandler,
+} from "./workspace-rotation";
 import {
   createWorkspaceInvitation,
   joinWorkspace,
@@ -37,9 +43,10 @@ function requireWorkspaceJoinClient(body: unknown) {
   }
   return body;
 }
-workspacesRoutes.get("/api/workspaces", async (c) =>
-  c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
-);
+workspacesRoutes.get("/api/workspaces", async (c) => {
+  const { userId } = currentSession(c);
+  return c.json(await accounts(c).listWorkspaces(userId));
+});
 
 workspacesRoutes.get("/api/workspaces/:id/history/:generation", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
@@ -123,6 +130,26 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
+function reviewKeyDistribution(handler: (c: Ctx) => Promise<Response>) {
+  return (c: Ctx) => {
+    if (c.env.WORKSPACE_KEY_DISTRIBUTION !== "review") throw new HTTPException(404);
+    return handler(c);
+  };
+}
+
+workspacesRoutes.get(
+  "/api/workspaces/:id/recipients",
+  reviewKeyDistribution(listWorkspaceRecipientsHandler),
+);
+workspacesRoutes.post("/api/workspaces/:id/rotate", reviewKeyDistribution(rotateWorkspaceHandler));
+workspacesRoutes.post(
+  "/api/workspaces/:id/grant/options",
+  reviewKeyDistribution(workspaceGrantOptionsHandler),
+);
+workspacesRoutes.post(
+  "/api/workspaces/:id/grant",
+  reviewKeyDistribution(claimWorkspaceGrantHandler),
+);
 
 workspacesRoutes.get("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = v.parse(idSchema, c.req.param("id"));

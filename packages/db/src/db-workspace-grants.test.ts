@@ -1,0 +1,389 @@
+import { expect, it } from "vite-plus/test";
+import {
+  WORKSPACE_GRANT_SUITE,
+  type WorkspaceCheckpoint,
+  type WorkspaceRecipientDevice,
+} from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
+import { d1 } from "../../../tests/fixtures/d1";
+import { register, registerFixtureHooks } from "./db.fixture";
+import { D1AccountRepository, database, eq, schema } from "./index";
+import { type RotateWorkspaceMembersInput } from "./workspace-grants";
+
+registerFixtureHooks();
+
+const pub = "A".repeat(88);
+const fp = "B".repeat(43);
+const sig = "C".repeat(86);
+
+function makeHistorySegment(vaultId: string, baseVersion: number, marker = "D"): KeyHistorySegment {
+  return {
+    v: 1,
+    kind: "workspace",
+    vaultId,
+    head: { keyVersion: baseVersion + 1, digest: marker.repeat(43) },
+    previous: null,
+    keyVersions: Array.from({ length: baseVersion }, (_, index) => index + 1),
+    envelope: { v: 1, iv: "A".repeat(16), data: marker.repeat(64) },
+  };
+}
+
+function makeRotation(
+  f: Awaited<ReturnType<typeof setupSharedFixture>>,
+  recipients: WorkspaceRecipientDevice[],
+  history: KeyHistorySegment,
+) {
+  const rotationId = crypto.randomUUID();
+  const removedMembershipIds: string[] = [f.membership2];
+  const members = [
+    ...new Map(
+      recipients.map(({ membershipId, userId, role }) => [
+        membershipId,
+        { membershipId, userId, role },
+      ]),
+    ).values(),
+  ];
+  const checkpoint: WorkspaceCheckpoint = {
+    v: 1,
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId: f.workspaceId,
+    ownerId: f.owner.bundle.id,
+    ownerDeviceId: f.owner.deviceId,
+    ownerSignPublicKey: pub,
+    ownerEncryptPublicKey: pub,
+    ownerKeyFingerprint: fp,
+    keyVersion: history.head.keyVersion,
+    historyDigest: history.head.digest,
+    rotationId,
+    metadata: history.envelope,
+    removedMembershipIds,
+    members,
+    recipients,
+    rotatedAt: Date.now(),
+    signature: sig,
+  };
+  const grants = recipients.map((recipient) => ({
+    id: crypto.randomUUID(),
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId: f.workspaceId,
+    keyVersion: checkpoint.keyVersion,
+    historyDigest: checkpoint.historyDigest,
+    membershipId: recipient.membershipId,
+    targetUserId: recipient.userId,
+    targetDeviceId: recipient.deviceId,
+    targetKeyFingerprint: recipient.keyFingerprint,
+    approverDeviceId: checkpoint.ownerDeviceId,
+    approverSignPublicKey: pub,
+    approverKeyFingerprint: fp,
+    ephemeralPublicKey: pub,
+    wrappedKey: { v: 1 as const, iv: "A".repeat(16), data: "E".repeat(64) },
+    signature: sig,
+    createdAt: Date.now(),
+  }));
+  return {
+    rotationId,
+    requestDigest: "A".repeat(43),
+    baseVersion: history.head.keyVersion - 1,
+    baseMetadata: f.ownerAccess.wrappedKey,
+    metadata: history.envelope,
+    history,
+    removedMembershipIds,
+    checkpoint,
+    grants,
+  };
+}
+
+async function setupSharedFixture() {
+  const [owner, member, secondMember] = await Promise.all([register(), register(), register()]);
+  const ownerDb = new D1AccountRepository(d1, owner.sessionHash, 60_000);
+  const memberDb = new D1AccountRepository(d1, member.sessionHash);
+  const secondDb = new D1AccountRepository(d1, secondMember.sessionHash);
+
+  expect(
+    await ownerDb.enrollDeviceKey(owner.bundle.id, owner.deviceId, {
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    }),
+  ).toBe(true);
+  expect(
+    await memberDb.enrollDeviceKey(member.bundle.id, member.deviceId, {
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: fp,
+    }),
+  ).toBe(true);
+
+  const workspaceId = crypto.randomUUID();
+  const [ownerVault] = owner.bundle.vaults;
+  const ownerAccess = { vaultId: ownerVault.id, keyVersion: 1, wrappedKey: ownerVault.master };
+  expect(
+    await ownerDb.createWorkspace(owner.bundle.id, {
+      id: workspaceId,
+      ownerId: owner.bundle.id,
+      metadata: ownerVault.master,
+      access: ownerAccess,
+    }),
+  ).toBe(true);
+
+  const invite1 = {
+    id: crypto.randomUUID(),
+    workspaceId,
+    tokenHash: crypto.randomUUID(),
+    encryptedKey: ownerVault.master,
+    expiresAt: Date.now() + 60_000,
+    role: "editor" as const,
+  };
+  const invite2 = {
+    id: crypto.randomUUID(),
+    workspaceId,
+    tokenHash: crypto.randomUUID(),
+    encryptedKey: ownerVault.master,
+    expiresAt: Date.now() + 60_000,
+    role: "viewer" as const,
+  };
+  await ownerDb.addInvitation(invite1, 1, owner.bundle.id);
+  await ownerDb.addInvitation(invite2, 1, owner.bundle.id);
+
+  const membership1 = crypto.randomUUID();
+  const membership2 = crypto.randomUUID();
+  const memberAccess1 = {
+    vaultId: member.bundle.vaults[0].id,
+    keyVersion: 1,
+    membershipId: membership1,
+    wrappedKey: member.bundle.vaults[0].master,
+  };
+  const memberAccess2 = {
+    vaultId: secondMember.bundle.vaults[0].id,
+    keyVersion: 1,
+    membershipId: membership2,
+    wrappedKey: secondMember.bundle.vaults[0].master,
+  };
+  expect(
+    await memberDb.joinWorkspace(member.bundle.id, invite1.id, invite1.tokenHash, {
+      membershipId: membership1,
+      access: memberAccess1,
+      keyVersion: 1,
+    }),
+  ).toBe(true);
+  expect(
+    await secondDb.joinWorkspace(secondMember.bundle.id, invite2.id, invite2.tokenHash, {
+      membershipId: membership2,
+      access: memberAccess2,
+      keyVersion: 1,
+    }),
+  ).toBe(true);
+
+  return {
+    owner,
+    member,
+    secondMember,
+    ownerDb,
+    memberDb,
+    secondDb,
+    workspaceId,
+    ownerAccess,
+    membership1,
+    membership2,
+    memberAccess1,
+  };
+}
+
+it("commits a shared rotation exactly once and keeps per-device grants available for retries", async () => {
+  const f = await setupSharedFixture();
+  const ownerId = f.owner.bundle.id;
+  const recipients = await f.ownerDb.listWorkspaceRecipients(ownerId, f.workspaceId);
+  expect(recipients.map(({ deviceId }) => deviceId).toSorted()).toEqual(
+    [f.owner.deviceId, f.member.deviceId].toSorted(),
+  );
+  expect(await f.memberDb.listWorkspaceRecipients(f.member.bundle.id, f.workspaceId)).toEqual([]);
+  const history = makeHistorySegment(f.workspaceId, 1);
+  const rotation = makeRotation(f, recipients, history);
+  const rotate = (input: RotateWorkspaceMembersInput = rotation) =>
+    f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, input);
+
+  expect(
+    await rotate({ ...rotation, removedMembershipIds: recipients.map((r) => r.membershipId) }),
+  ).toBe("conflict");
+  expect(await rotate({ ...rotation, removedMembershipIds: [crypto.randomUUID()] })).toBe(
+    "conflict",
+  );
+  expect(await rotate({ ...rotation, baseVersion: 99 })).toBe("conflict");
+  expect(await rotate({ ...rotation, baseMetadata: null })).toBe("conflict");
+  expect(await rotate({ ...rotation, grants: [] })).toBe("conflict");
+  expect(await rotate({ ...rotation, checkpoint: { ...rotation.checkpoint, members: [] } })).toBe(
+    "conflict",
+  );
+  expect(
+    await rotate({
+      ...rotation,
+      grants: rotation.grants.map((grant) => ({ ...grant, targetKeyFingerprint: "Z".repeat(43) })),
+    }),
+  ).toBe("conflict");
+  expect(
+    await rotate({
+      ...rotation,
+      checkpoint: {
+        ...rotation.checkpoint,
+        members: [
+          ...rotation.checkpoint.members,
+          { membershipId: f.membership2, userId: f.secondMember.bundle.id, role: "viewer" },
+        ],
+      },
+    }),
+  ).toBe("conflict");
+
+  expect((await Promise.all([rotate(), rotate()])).toSorted()).toEqual(["committed", "replayed"]);
+  expect(await rotate()).toBe("replayed");
+  expect(await rotate({ ...rotation, requestDigest: "Z".repeat(43) })).toBe("conflict");
+  expect(await f.secondDb.vault(f.secondMember.bundle.id, f.workspaceId)).toBeUndefined();
+
+  for (const [repository, account] of [
+    [f.ownerDb, f.owner],
+    [f.memberDb, f.member],
+  ] as const) {
+    const list = await repository.listWorkspaces(account.bundle.id);
+    const entry = list.find((w) => w.id === f.workspaceId);
+    expect(entry).toMatchObject({ grantRequired: true, keyVersion: 2 });
+    expect(entry?.access).toBeUndefined();
+    const grant = rotation.grants.find((g) => g.targetDeviceId === account.deviceId);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(
+        await repository.claimWorkspaceKeyGrant(account.bundle.id, account.deviceId, f.workspaceId),
+      ).toEqual({ ...grant, checkpoint: rotation.checkpoint });
+    }
+  }
+  expect(
+    await f.secondDb.claimWorkspaceKeyGrant(
+      f.secondMember.bundle.id,
+      f.secondMember.deviceId,
+      f.workspaceId,
+    ),
+  ).toBeUndefined();
+
+  // The legacy sharing stop cannot silently replace the device-only format.
+  expect(
+    await f.ownerDb.stopSharing(
+      ownerId,
+      {
+        id: f.workspaceId,
+        ownerId,
+        keyVersion: 3,
+        access: f.ownerAccess,
+        metadata: history.envelope,
+        history: {
+          ...makeHistorySegment(f.workspaceId, 2),
+          previous: history.head,
+          keyVersions: [2],
+        },
+      },
+      2,
+    ),
+  ).toBe(false);
+  const invitation = await f.ownerDb.addInvitation(
+    {
+      id: crypto.randomUUID(),
+      workspaceId: f.workspaceId,
+      tokenHash: crypto.randomUUID(),
+      encryptedKey: f.ownerAccess.wrappedKey,
+      expiresAt: Date.now() + 60_000,
+      role: "editor",
+    },
+    2,
+    ownerId,
+    history.head.digest,
+  );
+  expect(invitation.meta.changes).toBe(0);
+});
+
+it("retires individual grants on device revocation, recovery, and member departure", async () => {
+  const f = await setupSharedFixture();
+  const extraDeviceId = crypto.randomUUID();
+  const db = database(d1);
+  await f.memberDb.addDevice({
+    id: extraDeviceId,
+    userId: f.member.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "secondary device",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  await db
+    .update(schema.devices)
+    .set({
+      status: "approved",
+      approvedAt: Date.now(),
+      approvedByDeviceId: f.member.deviceId,
+      signPublicKey: pub,
+      encryptPublicKey: pub,
+      keyFingerprint: "H".repeat(43),
+    })
+    .where(eq(schema.devices.id, extraDeviceId));
+
+  const recipients = await f.ownerDb.listWorkspaceRecipients(f.owner.bundle.id, f.workspaceId);
+  expect(recipients).toHaveLength(3);
+  const history = makeHistorySegment(f.workspaceId, 1, "J");
+  expect(
+    await f.ownerDb.rotateWorkspaceMembers(
+      f.owner.bundle.id,
+      f.workspaceId,
+      makeRotation(f, recipients, history),
+    ),
+  ).toBe("committed");
+
+  expect(
+    await f.memberDb.claimWorkspaceKeyGrant(f.member.bundle.id, extraDeviceId, f.workspaceId),
+  ).toBeUndefined();
+  // Revoking secondary device deletes its workspace key grant cleanly.
+  expect(await f.memberDb.changeDevice(f.member.bundle.id, extraDeviceId, "revoke")).toBe(true);
+  expect(
+    await f.memberDb.claimWorkspaceKeyGrant(f.member.bundle.id, extraDeviceId, f.workspaceId),
+  ).toBeUndefined();
+  expect(
+    await f.memberDb.claimWorkspaceKeyGrant(f.member.bundle.id, f.member.deviceId, f.workspaceId),
+  ).toBeDefined();
+
+  // Recovery revoking other devices also clears workspace key grants on revoked devices.
+  const recoveryDeviceId = crypto.randomUUID();
+  const recoverySessionHash = crypto.randomUUID();
+  await f.memberDb.addDevice({
+    id: recoveryDeviceId,
+    userId: f.member.bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "recovery device",
+    status: "pending",
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  await db.insert(schema.sessions).values({
+    id: recoverySessionHash,
+    userId: f.member.bundle.id,
+    deviceId: recoveryDeviceId,
+    expiresAt: Date.now() + 60_000,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
+  });
+  const recoveryRepo = new D1AccountRepository(d1, recoverySessionHash, 60_000);
+  expect(
+    await recoveryRepo.recoverPendingDevice(f.member.bundle.id, recoveryDeviceId, {
+      sessionId: recoverySessionHash,
+      recentFor: 60_000,
+      revokeOtherDevices: true,
+    }),
+  ).toBe(true);
+  const remainingGrants = await db
+    .select()
+    .from(schema.workspaceKeyGrants)
+    .where(eq(schema.workspaceKeyGrants.workspaceId, f.workspaceId));
+  expect(remainingGrants.map(({ targetDeviceId }) => targetDeviceId)).toEqual([f.owner.deviceId]);
+  expect(await recoveryRepo.leaveWorkspace(f.member.bundle.id, f.workspaceId, f.membership1)).toBe(
+    true,
+  );
+  expect(await recoveryRepo.leaveWorkspace(f.member.bundle.id, f.workspaceId, f.membership1)).toBe(
+    false,
+  );
+  expect(
+    (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId),
+  ).toMatchObject({ rotationPending: true, keyVersion: 2 });
+});

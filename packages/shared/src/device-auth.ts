@@ -87,6 +87,7 @@ const deviceProofPurposeSchema = v.picklist([
   "login",
   "reauth",
   "device-grant",
+  "workspace-grant",
   "device-approval-request",
   "device-recover",
   "device-enroll",

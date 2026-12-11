@@ -1,0 +1,195 @@
+import * as v from "valibot";
+import { devicePublicKeySchema, fingerprintSchema, signatureSchema } from "./device-auth";
+import { keyHistoryDigestSchema } from "./key-history";
+import { envelopeSchema, idSchema } from "./primitives";
+import { checkedObject } from "./validation";
+
+export const WORKSPACE_GRANT_SUITE = "ecdh-p256-hkdf-sha256-aes256gcm-ecdsa-p256-v1" as const;
+export const MAX_WORKSPACE_ROTATION_DEVICES = 64;
+const workspaceGrantSuiteSchema = v.literal(WORKSPACE_GRANT_SUITE);
+
+export const workspaceRoleSchema = v.picklist(["viewer", "editor"]);
+export type WorkspaceRole = v.InferOutput<typeof workspaceRoleSchema>;
+
+const workspaceCheckpointMemberSchema = checkedObject({
+  membershipId: idSchema,
+  userId: idSchema,
+  role: workspaceRoleSchema,
+});
+
+export const workspaceRecipientDeviceSchema = checkedObject({
+  membershipId: idSchema,
+  userId: idSchema,
+  role: workspaceRoleSchema,
+  deviceId: idSchema,
+  keyFingerprint: fingerprintSchema,
+  signPublicKey: devicePublicKeySchema,
+  encryptPublicKey: devicePublicKeySchema,
+});
+export type WorkspaceRecipientDevice = v.InferOutput<typeof workspaceRecipientDeviceSchema>;
+
+export const workspaceCheckpointBodySchema = checkedObject({
+  v: v.literal(1),
+  suite: workspaceGrantSuiteSchema,
+  workspaceId: idSchema,
+  ownerId: idSchema,
+  ownerDeviceId: idSchema,
+  ownerSignPublicKey: devicePublicKeySchema,
+  ownerEncryptPublicKey: devicePublicKeySchema,
+  ownerKeyFingerprint: fingerprintSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
+  historyDigest: keyHistoryDigestSchema,
+  rotationId: idSchema,
+  metadata: envelopeSchema,
+  removedMembershipIds: v.pipe(v.array(idSchema), v.maxLength(256)),
+  members: v.pipe(
+    v.array(workspaceCheckpointMemberSchema),
+    v.maxLength(MAX_WORKSPACE_ROTATION_DEVICES),
+  ),
+  recipients: v.pipe(
+    v.array(workspaceRecipientDeviceSchema),
+    v.maxLength(MAX_WORKSPACE_ROTATION_DEVICES),
+  ),
+  rotatedAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+});
+export type WorkspaceCheckpointBody = v.InferOutput<typeof workspaceCheckpointBodySchema>;
+
+export const workspaceCheckpointSchema = checkedObject({
+  ...workspaceCheckpointBodySchema.pipe[1].entries,
+  signature: signatureSchema,
+});
+export type WorkspaceCheckpoint = v.InferOutput<typeof workspaceCheckpointSchema>;
+
+export const workspaceGrantPayloadSchema = checkedObject({
+  id: idSchema,
+  suite: workspaceGrantSuiteSchema,
+  workspaceId: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
+  historyDigest: v.nullable(keyHistoryDigestSchema),
+  membershipId: idSchema,
+  targetUserId: idSchema,
+  targetDeviceId: idSchema,
+  targetKeyFingerprint: fingerprintSchema,
+  approverDeviceId: idSchema,
+  approverSignPublicKey: devicePublicKeySchema,
+  approverKeyFingerprint: fingerprintSchema,
+  ephemeralPublicKey: devicePublicKeySchema,
+  wrappedKey: envelopeSchema,
+  signature: signatureSchema,
+  createdAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+});
+export const workspaceKeyGrantSchema = checkedObject({
+  ...workspaceGrantPayloadSchema.pipe[1].entries,
+  checkpoint: workspaceCheckpointSchema,
+});
+export type WorkspaceGrantPayload = v.InferOutput<typeof workspaceGrantPayloadSchema>;
+export type WorkspaceKeyGrant = v.InferOutput<typeof workspaceKeyGrantSchema>;
+
+export const workspaceRotateResponseSchema = checkedObject({
+  ok: v.literal(true),
+  replayed: v.boolean(),
+});
+
+export const workspaceKeyGrantResponseSchema = checkedObject({
+  grant: workspaceKeyGrantSchema,
+});
+
+export function workspaceCheckpointTranscript(checkpoint: WorkspaceCheckpointBody): string {
+  const members = checkpoint.members
+    .toSorted((a, b) => a.membershipId.localeCompare(b.membershipId, "en"))
+    .map((m) => [m.membershipId, m.userId, m.role]);
+  const recipients = checkpoint.recipients
+    .toSorted((a, b) =>
+      a.membershipId === b.membershipId
+        ? a.deviceId.localeCompare(b.deviceId, "en")
+        : a.membershipId.localeCompare(b.membershipId, "en"),
+    )
+    .map((r) => [
+      r.membershipId,
+      r.userId,
+      r.role,
+      r.deviceId,
+      r.keyFingerprint,
+      r.signPublicKey,
+      r.encryptPublicKey,
+    ]);
+  return JSON.stringify([
+    "veylo-workspace-checkpoint",
+    checkpoint.v,
+    checkpoint.suite,
+    checkpoint.workspaceId,
+    checkpoint.ownerId,
+    checkpoint.ownerDeviceId,
+    checkpoint.ownerSignPublicKey,
+    checkpoint.ownerEncryptPublicKey,
+    checkpoint.ownerKeyFingerprint,
+    checkpoint.keyVersion,
+    checkpoint.historyDigest,
+    checkpoint.rotationId,
+    [checkpoint.metadata.v, checkpoint.metadata.iv, checkpoint.metadata.data],
+    checkpoint.removedMembershipIds.toSorted(),
+    members,
+    recipients,
+    checkpoint.rotatedAt,
+  ]);
+}
+
+export function workspaceGrantAAD(params: {
+  suite: WorkspaceKeyGrant["suite"];
+  workspaceId: string;
+  keyVersion: number;
+  historyDigest: string | null;
+  membershipId: string;
+  targetUserId: string;
+  targetDeviceId: string;
+  targetKeyFingerprint: string;
+  approverDeviceId: string;
+  approverSignPublicKey: string;
+  approverKeyFingerprint: string;
+  ephemeralPublicKey: string;
+  checkpointDigest: string;
+}): string {
+  return JSON.stringify([
+    "veylo-workspace-grant-aad",
+    params.suite,
+    params.workspaceId,
+    params.keyVersion,
+    params.historyDigest,
+    params.membershipId,
+    params.targetUserId,
+    params.targetDeviceId,
+    params.targetKeyFingerprint,
+    params.approverDeviceId,
+    params.approverSignPublicKey,
+    params.approverKeyFingerprint,
+    params.ephemeralPublicKey,
+    params.checkpointDigest,
+  ]);
+}
+
+export function workspaceGrantSignTranscript(
+  grant: Omit<WorkspaceKeyGrant, "checkpoint" | "signature">,
+  checkpointDigest: string,
+): string {
+  return JSON.stringify([
+    "veylo-workspace-grant-sign",
+    grant.id,
+    grant.suite,
+    grant.workspaceId,
+    grant.keyVersion,
+    grant.historyDigest,
+    grant.membershipId,
+    grant.targetUserId,
+    grant.targetDeviceId,
+    grant.targetKeyFingerprint,
+    grant.approverDeviceId,
+    grant.approverSignPublicKey,
+    grant.approverKeyFingerprint,
+    grant.ephemeralPublicKey,
+    grant.wrappedKey.v,
+    grant.wrappedKey.iv,
+    grant.wrappedKey.data,
+    checkpointDigest,
+    grant.createdAt,
+  ]);
+}

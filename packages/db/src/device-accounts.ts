@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type OobApprovalCommit } from "@veylo/shared";
 import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
+import { revokeOtherDevicesStatements } from "./device-revocation-queries";
 import { deviceRoomSession, hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 
@@ -200,34 +201,6 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
     return true;
   }
 
-  private revokeOtherDevicesOps(userId: string, deviceId: string, guard: ReturnType<typeof sql>) {
-    return [
-      this.db
-        .update(devices)
-        .set({ status: "revoked" })
-        .where(
-          and(
-            eq(devices.userId, userId),
-            ne(devices.id, deviceId),
-            ne(devices.status, "revoked"),
-            guard,
-          ),
-        ),
-      this.db
-        .delete(sessions)
-        .where(and(eq(sessions.userId, userId), ne(sessions.deviceId, deviceId), guard)),
-      this.db
-        .delete(deviceKeyGrants)
-        .where(
-          and(
-            eq(deviceKeyGrants.userId, userId),
-            ne(deviceKeyGrants.targetDeviceId, deviceId),
-            guard,
-          ),
-        ),
-    ] as const;
-  }
-
   async recoverPendingDevice(
     userId: string,
     deviceId: string,
@@ -266,12 +239,12 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
       : [];
     const results = input.revokeOtherDevices
       ? await this.db.batch([
-          ...this.revokeOtherDevicesOps(userId, deviceId, recoverGuard),
+          ...revokeOtherDevicesStatements(this.db, { userId, deviceId, guard: recoverGuard }),
           approveStmt,
           ...grantOps,
         ])
       : await this.db.batch([approveStmt, ...grantOps]);
-    const approveIndex = input.revokeOtherDevices ? 3 : 0;
+    const approveIndex = input.revokeOtherDevices ? 4 : 0;
     return (results[approveIndex]?.meta.changes ?? 0) === 1;
   }
 

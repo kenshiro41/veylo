@@ -12,6 +12,7 @@ import {
   keyHistorySegments,
   vaults,
   workspaceInvitations,
+  workspaceKeyGrants,
   workspaceMembers,
   workspaces,
 } from "./schema";
@@ -107,7 +108,7 @@ export async function stopWorkspaceSharing(
   const access = JSON.stringify(wrappingKey);
   const ownsCurrent = sql`exists (select 1 from vaults where id = ${workspace.id}
     and user_id = ${userId} and kind = 'workspace' and deleted = 0
-    and key_version = ${baseVersion} and exists (select 1 from workspace_members
+    and key_version = ${baseVersion} and not exists (select 1 from workspaces w where w.id = ${workspace.id} and w.last_rotation_checkpoint is not null) and exists (select 1 from workspace_members
       where workspace_id = ${workspace.id} and user_id = ${userId}))`;
   const metadata = workspace.metadata && JSON.stringify(workspace.metadata);
   const metadataMatches = sql`exists (select 1 from workspaces where id = ${workspace.id}
@@ -158,6 +159,9 @@ export async function stopWorkspaceSharing(
     db
       .delete(workspaceInvitations)
       .where(and(eq(workspaceInvitations.workspaceId, workspace.id), ownsNext)),
+    db
+      .delete(workspaceKeyGrants)
+      .where(and(eq(workspaceKeyGrants.workspaceId, workspace.id), ownsNext)),
   ]);
   return result[0].meta.changes === 1;
 }

@@ -253,7 +253,13 @@ export async function authenticator() {
 }
 export async function workspaceState(id: string) {
   const rows = await db.batch(
-    ["vaults", "workspaces", "workspace_members", "workspace_invitations"].map((table) =>
+    [
+      "vaults",
+      "workspaces",
+      "workspace_members",
+      "workspace_invitations",
+      "workspace_key_grants",
+    ].map((table) =>
       db
         .prepare(
           `SELECT * FROM ${table} WHERE ${table.startsWith("workspace_") ? "workspace_id" : "id"} = ? ORDER BY id`,
