@@ -66,6 +66,7 @@ import {
   type SyncEvent,
   type Workspace,
 } from "../packages/shared/src/index";
+import { type KeyHistorySegment } from "../packages/shared/src/key-history";
 import { workspaceRotateSchema } from "../packages/shared/src/requests";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
@@ -1143,6 +1144,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
 });
 
 it("auto-claims pending grants via syncNow and fails closed per workspace on invalid grant without locking personal vault", async () => {
+  const personalPage = { ...createItem(), title: "Personal page" };
+  await save(personalPage);
+  await currentDb().queue.clear();
   const owner = await setupVault(generateRecoveryKey());
   const ownerDevice = await generateDeviceKeyPair(crypto.randomUUID());
   const memberDeviceId = crypto.randomUUID();
@@ -1180,7 +1184,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     recipients: [recipientB],
     rotatedAt: Date.now(),
   });
-  const [grant] = await createWorkspaceKeyGrants({
+  let [grant] = await createWorkspaceKeyGrants({
     workspaceKeyBytes: rotatedSource.currentKeyBytes,
     checkpoint,
     approverDevice: ownerDevice,
@@ -1189,7 +1193,10 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   rotatedSource.currentKeyBytes.fill(0);
 
   let returnBadGrant = false;
-  const memberV1Entry: Workspace = {
+  let publishHistory = false;
+  const missedHistory = new Map<number, KeyHistorySegment>();
+  const sharedPulls: string[] = [];
+  const memberEntry: Workspace = {
     ...created,
     keyVersion: 2,
     membershipId: membershipB,
@@ -1204,7 +1211,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     "fetch",
     vi.fn(async (url: string) => {
       if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (url === "/api/workspaces") return Response.json([memberV1Entry]);
+      if (url === "/api/workspaces") return Response.json([memberEntry]);
       if (url === `/api/workspaces/${created.id}/grant/options`) {
         return Response.json({ challenge: "wg", deviceId: memberDevice.deviceId });
       }
@@ -1213,7 +1220,15 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
           grant: returnBadGrant ? { ...grant, signature: "A".repeat(86) } : grant,
         });
       }
-      if (url.startsWith("/api/sync")) return Response.json({ events: [], cursor: 0, more: false });
+      if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
+        return Response.json(publishHistory ? [...missedHistory.values()] : []);
+      }
+      if (url.startsWith("/api/sync")) {
+        if (new URL(url, location.origin).searchParams.get("workspace") === created.id) {
+          sharedPulls.push(url);
+        }
+        return Response.json({ events: [], cursor: 0, more: false });
+      }
       return Response.json({ ok: true });
     }),
   );
@@ -1226,6 +1241,9 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   expect(useVault.getState().phase).toBe("open");
 
   await switchWorkspace(created.id);
+  await syncNow();
+  expect(useVault.getState().workspaceId).toBe(created.id);
+  expect(useVault.getState().items.map(({ id }) => id)).not.toContain(personalPage.id);
   const ownerCode = formatWorkspaceVerificationCode({
     workspaceId: created.id,
     userId: owner.bundle.id,
@@ -1240,4 +1258,53 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   const recoveredEntry = useVault.getState().workspaces.find((w) => w.id === created.id);
   expect(recoveredEntry?.keyPending).toBeUndefined();
   expect(recoveredEntry?.name).toBe("Member Distributed");
+
+  let latest = rotatedSource.nextWorkspace;
+  for (let version = 3; version <= 4; version++) {
+    const currentHistory = requireValue(latest.history);
+    await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
+      missedHistory.get(head.keyVersion),
+    );
+    missedHistory.set(currentHistory.head.keyVersion, currentHistory);
+    const next = await rotateWorkspaceForMembers(owner.bundle, owner.keys, latest);
+    latest = next.nextWorkspace;
+    const history = requireValue(latest.history);
+    const metadata = requireValue(latest.metadata);
+    const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+      ...checkpoint,
+      rotationId: crypto.randomUUID(),
+      keyVersion: version,
+      metadata,
+      historyDigest: history.head.digest,
+    });
+    try {
+      [grant] = await createWorkspaceKeyGrants({
+        workspaceKeyBytes: next.currentKeyBytes,
+        checkpoint: nextCheckpoint,
+        approverDevice: ownerDevice,
+        recipients: [recipientB],
+      });
+    } finally {
+      next.currentKeyBytes.fill(0);
+    }
+    Object.assign(memberEntry, { keyVersion: version, history, metadata });
+  }
+
+  sharedPulls.length = 0;
+  await syncNow();
+  expect(sharedPulls).toEqual([]);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
+  const cached = v.parse(
+    v.array(workspaceSchema),
+    (await currentDb().meta.get("workspaces"))?.value,
+  );
+  expect(cached.find((w) => w.id === created.id)?.keyVersion).toBe(2);
+
+  publishHistory = true;
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyVersion: 4,
+    name: "Member Distributed",
+    grantDeviceId: memberDeviceId,
+  });
 });

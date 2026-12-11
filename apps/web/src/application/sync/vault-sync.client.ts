@@ -11,6 +11,7 @@ import { VaultSyncStatus, selectedPageId } from "@/application/sync/vault-sync-s
 import { VaultSyncTransport } from "@/application/sync/vault-sync-transport.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
+import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { ApiError, isApiErrorCode } from "@veylo/api-client";
 import { type Session, type Workspace, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -266,12 +267,14 @@ export class VaultSync {
     const store = this.runtime.requireStore(session?.userId);
     const scope = { lockEpoch, epoch: this.runtime.generation, accountEpoch, session };
     const currentVaultId = requireValue(this.actions().notesVault()).id;
-    const workspaces = await this.actions().cachedWorkspaces(store);
+    const cached = await this.actions().cachedWorkspaces(store);
+    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
     const socket = this.runtime.socket?.selective ? this.runtime.socket : undefined;
     const pull = await this.shouldPullWorkspace(work, workspaces, currentVaultId, Boolean(socket));
     const changedIds = await this.syncVaults({ store, currentVaultId, workspaces, pull }, scope);
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return;
     this.status.assertOpenSyncScope(lockEpoch, scope.epoch);
+    if (workspaces.some(({ id, keyPending }) => id === currentVaultId && keyPending)) return;
     if (!socket) {
       return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()), changedIds);
     }

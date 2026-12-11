@@ -201,7 +201,7 @@ export class VaultWorkspaces {
       syncStatus: "この端末に保存",
     });
     await store.meta.put({ key: "workspaceId", value: id });
-    await this.actions().refresh();
+    if (this.runtime.keys.has(id)) await this.actions().refresh();
     return switched;
   }
   private syncAfterWorkspaceUpdate(switched: boolean, returnedId: string | undefined) {

@@ -10,6 +10,7 @@ import {
   workspaceDraftFloor,
   workspaceDraftScope,
 } from "@/application/workspaces/workspace-drafts.client";
+import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
 import {
@@ -44,7 +45,8 @@ export class VaultSyncTransport {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);
-    const workspaces = await this.actions().cachedWorkspaces(store);
+    const cached = await this.actions().cachedWorkspaces(store);
+    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
     for (const { id, access, revoked, keyPending } of workspaces) {
       if (revoked || keyPending) continue;
       this.actions().assertOpenGeneration(epoch);
