@@ -8,6 +8,7 @@ import {
   hasPublishableWorkspaceDrafts,
   workspaceAllowsWrites,
 } from "@/application/workspaces/workspace-drafts.client";
+import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { ApiError } from "@veylo/api-client";
 import {
   type Session,
@@ -16,6 +17,7 @@ import {
   syncFingerprint,
   workspaceFingerprint,
   type StreamUpdate,
+  type Workspace,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
@@ -33,6 +35,17 @@ async function reportedWorkspaces(status: SyncStatus, pendingName: unknown) {
     throw new Error("ワークスペースの同期応答が一致しません");
   }
   return status.workspaceList;
+}
+
+function syncWorkspaceMetadata(workspace: Workspace) {
+  if (!workspace.grantRequired) return workspace;
+  const {
+    access: _access,
+    grantDeviceId: _grantDevice,
+    keyPending: _pending,
+    ...metadata
+  } = workspace;
+  return metadata;
 }
 
 export class VaultSyncStatus {
@@ -66,10 +79,12 @@ export class VaultSyncStatus {
     ]);
     const personalVaultIds =
       bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? [];
-    const shared = list.filter((workspace) => workspace.access && workspaceAllowsWrites(workspace));
+    const shared = preservePendingWorkspaces(list, useVault.getState().workspaces).filter(
+      (workspace) => workspace.access && workspaceAllowsWrites(workspace),
+    );
     const [keys, workspaces, pending, sharedPending] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
-      workspaceFingerprint(list),
+      workspaceFingerprint(list.map(syncWorkspaceMetadata)),
       store.hasPendingForVaults(personalVaultIds),
       Promise.all(
         shared.map((workspace) =>
