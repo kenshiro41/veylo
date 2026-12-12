@@ -419,7 +419,7 @@ export class VaultSync {
       do {
         if (!(await this.runIteration(lockEpoch, session, accountEpoch))) return;
       } while (this.shouldSyncAgain());
-      await this.status.publishSyncResult(lockEpoch, session, accountEpoch);
+      await this.status.publishSyncResult(lockEpoch, session, accountEpoch, this.hasPendingSync);
     } catch (e) {
       await this.status.handleRunSyncError(e, session, lockEpoch, accountEpoch);
       throw e;
