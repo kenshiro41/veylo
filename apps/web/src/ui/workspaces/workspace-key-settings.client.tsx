@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import {
+  departedWorkspaceMembers,
   removeWorkspaceMembers,
   rotateWorkspaceKeys,
   stopSharing,
@@ -177,6 +178,52 @@ export function WorkspaceKeyRotation(
               onKeyDown={escape}
             />
           </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function WorkspaceDepartureRecovery({
+  workspaceId,
+  busy,
+  perform,
+  reload,
+}: Actions & { workspaceId: string; reload: () => Promise<unknown> }) {
+  const [departed, setDeparted] = useState<Awaited<ReturnType<typeof departedWorkspaceMembers>>>();
+  const inspect = () => perform(() => departedWorkspaceMembers(workspaceId), "", setDeparted);
+  const cancel = () => setDeparted(undefined);
+  const apply = () =>
+    perform(
+      async () => {
+        await removeWorkspaceMembers(
+          workspaceId,
+          (departed ?? []).map(({ membershipId }) => membershipId),
+        );
+        await reload();
+      },
+      "共有鍵を更新しました",
+      cancel,
+    );
+  return (
+    <section aria-label="脱退済みメンバーの確認">
+      <Button label="脱退済みの参加資格を確認" busy={busy} onClick={inspect} />
+      {departed && (
+        <>
+          {departed.length === 0 ? (
+            <Notice>確認できる脱退済みの参加資格はありません。</Notice>
+          ) : (
+            <>
+              <p>署名済みの参加資格から次のアカウントを除外します。</p>
+              <ul>
+                {departed.map(({ membershipId, userId }) => (
+                  <li key={membershipId}>{userId} · {membershipId}</li>
+                ))}
+              </ul>
+              <Button label="パスキーで確認して除外・鍵更新" busy={busy} onClick={apply} />
+            </>
+          )}
+          <Button label="キャンセル" disabled={busy} onClick={cancel} />
         </>
       )}
     </section>
