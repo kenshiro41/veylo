@@ -41,11 +41,7 @@ function sameIdentities(left: string[], right: string[]) {
   return JSON.stringify(left.toSorted()) === JSON.stringify(right.toSorted());
 }
 
-function rosterMatches(
-  checkpoint: RotationRoster,
-  roster: RotationRoster,
-  removedIds: string[],
-) {
+function rosterMatches(checkpoint: RotationRoster, roster: RotationRoster, removedIds: string[]) {
   const retained = (entry: { membershipId: string }) => !removedIds.includes(entry.membershipId);
   return (
     removedIds.every((id) => checkpoint.members.some((member) => member.membershipId === id)) &&
