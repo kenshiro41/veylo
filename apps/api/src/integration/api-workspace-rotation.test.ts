@@ -125,6 +125,14 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
     body: [recipient],
   });
 
+  accounts.workspaceCheckpointAt.mockResolvedValueOnce(checkpoint);
+  expect(await result(await call(`/workspaces/${workspaceId}/checkpoints/2`))).toEqual({
+    status: 200,
+    body: checkpoint,
+  });
+  accounts.workspaceCheckpointAt.mockResolvedValueOnce(undefined);
+  expect((await call(`/workspaces/${workspaceId}/checkpoints/2`)).status).toBe(404);
+
   const rotateBody = {
     rotationId: checkpoint.rotationId,
     baseVersion: 1,
@@ -264,4 +272,5 @@ it("keeps key distribution endpoints off without the review binding", async () =
   const route = `/workspaces/${crypto.randomUUID()}`;
   expect((await call(`${route}/recipients`)).status).toBe(404);
   expect((await call(`${route}/rotate`, {})).status).toBe(404);
+  expect((await call(`${route}/checkpoints/2`)).status).toBe(404);
 });

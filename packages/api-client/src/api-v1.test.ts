@@ -329,6 +329,7 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
       `POST /api/workspaces/${f.workspaceId}/grant/options`,
       { challenge: "wg", deviceId: f.deviceId },
     ],
+    [`GET /api/workspaces/${f.workspaceId}/checkpoints/2`, f.workspaceGrant.checkpoint],
     [`POST /api/workspaces/${f.workspaceId}/grant`, { grant: f.workspaceGrant }],
     [`GET /api/workspaces/${f.workspaceId}/members`, [f.member]],
     [`PUT /api/workspaces/${f.workspaceId}/members/${f.memberId}`, { ok: true }],
@@ -508,6 +509,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
       grants: [f.workspaceGrant],
     }),
   ).toEqual({ ok: true, replayed: false });
+  expect(await api.v1.workspaces.checkpoint(f.workspaceId, 2)).toEqual(f.workspaceGrant.checkpoint);
   expect(await api.v1.workspaces.grantOptions(f.workspaceId)).toEqual({
     challenge: "wg",
     deviceId: f.deviceId,
