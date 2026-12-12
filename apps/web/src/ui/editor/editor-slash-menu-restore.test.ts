@@ -115,6 +115,14 @@ function findOption(labelPrefix: string): HTMLElement {
   return option;
 }
 
+function expectActiveOption(combobox: HTMLInputElement, label: string) {
+  const activeId = combobox.getAttribute("aria-activedescendant");
+  if (!activeId) throw new Error("Missing active option ID");
+  const activeOption = document.getElementById(activeId);
+  expect(activeOption?.getAttribute("role")).toBe("option");
+  expect(activeOption?.textContent).toContain(label);
+}
+
 function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
   const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
   undoManager?.stopCapturing();
@@ -417,11 +425,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
 
     await userEvent.keyboard("{ArrowDown}");
     await waitForMenu();
-    const activeId = combobox.getAttribute("aria-activedescendant");
-    expect(activeId).toBeTruthy();
-    const activeEl = activeId ? document.getElementById(activeId) : null;
-    expect(activeEl?.getAttribute("role")).toBe("option");
-    expect(activeEl?.textContent).toContain("見出し 2");
+    expectActiveOption(combobox, "見出し 2");
 
     await userEvent.keyboard("{Enter}");
     await waitForMenu();
