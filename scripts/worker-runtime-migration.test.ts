@@ -17,7 +17,7 @@ async function priorSchema(db: Database, nextMigration = migration) {
       ('private', 'owner', 'notes', 1, 0), ('workspace', 'owner', 'workspace', 1, 0);`);
 }
 
-test("moves existing workspaces and member rows cleanly across migrations 0017 through 0019", async () => {
+test("preserves workspace data and backfills joined generations across migrations 0017 through 0019", async () => {
   using db = new Database(":memory:");
   const nextMigration = "0017_workspace_rotation_pending.sql";
   await priorSchema(db, nextMigration);
