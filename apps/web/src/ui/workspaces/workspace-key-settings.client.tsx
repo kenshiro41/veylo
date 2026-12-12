@@ -76,6 +76,7 @@ export function WorkspaceDeviceVerification(props: VerificationProps) {
 }
 
 type RotationKind = "keep" | "remove" | "stop";
+type RotationPreview = Awaited<ReturnType<typeof previewWorkspaceRosterChange>>;
 
 function useWorkspaceKeyRotation({
   workspaceId,
@@ -86,11 +87,11 @@ function useWorkspaceKeyRotation({
   allowStop,
 }: RotationProps) {
   const [confirming, setConfirming] = useState<RotationKind>();
-  const [preview, setPreview] =
-    useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
+  const [preview, setPreview] = useState<RotationPreview>();
   const trigger = useRef<HTMLButtonElement>(null);
   const open = (kind: RotationKind, event: MouseEvent<HTMLButtonElement>) => {
     trigger.current = event.currentTarget;
+    setPreview(undefined);
     setConfirming(kind);
   };
   const keep = (event: MouseEvent<HTMLButtonElement>) => open("keep", event);
@@ -172,8 +173,8 @@ export function WorkspaceKeyRotation(props: RotationProps) {
 
 function WorkspaceRotationControls(props: RotationProps) {
   const { busy, connected, selected, allowStop } = props;
-  const { confirming, keep, remove, stop, cancel, apply, escape, preview } =
-    useWorkspaceKeyRotation(props);
+  const controls = useWorkspaceKeyRotation(props);
+  const { confirming, keep, remove, stop, escape } = controls;
   return (
     <section aria-label="共有鍵">
       <SectionHeading>共有鍵</SectionHeading>
@@ -199,37 +200,48 @@ function WorkspaceRotationControls(props: RotationProps) {
           />
         )}
       </div>
-      {confirming && (
+      {confirming && <WorkspaceRotationConfirmation {...props} controls={controls} />}
+    </section>
+  );
+}
+
+function WorkspaceRotationConfirmation({
+  busy,
+  connected,
+  selected,
+  allowStop,
+  controls,
+}: RotationProps & { controls: ReturnType<typeof useWorkspaceKeyRotation> }) {
+  const { confirming, cancel, apply, escape, preview } = controls;
+  const label = allowStop || preview ? "パスキーで確認して鍵を更新" : "配布先を確認";
+  return (
+    <>
+      {confirming === "remove" && (
+        <p>アクセスを失うアカウント {selected.map(({ userId }) => userId).join("、")}</p>
+      )}
+      {confirming === "stop" && <p>自分以外の全メンバーがアクセスを失います。</p>}
+      <Notice>
+        未使用の招待は無効になります。取得済みのデータや過去の鍵は回収できません。
+      </Notice>
+      {preview && (
         <>
-          {confirming === "remove" && (
-            <p>アクセスを失うアカウント {selected.map(({ userId }) => userId).join("、")}</p>
-          )}
-          {confirming === "stop" && <p>自分以外の全メンバーがアクセスを失います。</p>}
-          <Notice>
-            未使用の招待は無効になります。取得済みのデータや過去の鍵は回収できません。
-          </Notice>
-          {preview && (
-            <>
-              <RosterSummary label="初回配布先" roster={preview.approval.roster} />
-              <Notice>
-                参加ID、権限、端末を本人と確認し、配布先として承認してください。
-              </Notice>
-            </>
-          )}
-          <div className={surface.actionsCompact}>
-            <Button label="キャンセル" disabled={busy} onClick={cancel} onKeyDown={escape} />
-            <Button
-              label={allowStop || preview ? "パスキーで確認して鍵を更新" : "配布先を確認"}
-              variant={confirming === "keep" ? "primary" : "destructive"}
-              busy={busy}
-              disabled={!connected}
-              onClick={apply}
-              onKeyDown={escape}
-            />
-          </div>
+          <RosterSummary label="初回配布先" roster={preview.approval.roster} />
+          <p>除外する参加ID: {preview.approval.removedIds.join("、")}</p>
+          <Notice>参加ID、権限、端末を本人と確認し、配布先として承認してください。</Notice>
         </>
       )}
-    </section>
+      <div className={surface.actionsCompact}>
+        <Button label="キャンセル" disabled={busy} onClick={cancel} onKeyDown={escape} />
+        <Button
+          label={label}
+          variant={confirming === "keep" ? "primary" : "destructive"}
+          busy={busy}
+          disabled={!connected}
+          onClick={apply}
+          onKeyDown={escape}
+        />
+      </div>
+    </>
   );
 }
 
@@ -334,7 +346,8 @@ export function RosterSummary({
       <ul>
         {roster.members.map((member) => (
           <li key={member.membershipId}>
-            {member.userId} · {member.membershipId} · {member.role === "editor" ? "編集可" : "閲覧のみ"}
+            {member.userId} · {member.membershipId} ·{" "}
+            {member.role === "editor" ? "編集可" : "閲覧のみ"}
             <ul>
               {roster.recipients
                 .filter((device) => device.membershipId === member.membershipId)

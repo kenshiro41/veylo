@@ -17,9 +17,10 @@ import styles from "./workspace.module.css";
 import surface from "@/ui/primitives/surface.module.css";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
 
-type InvitationProps = { connected: boolean } & Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform"> & {
+type InvitationProps = {
+  connected: boolean;
   workspaceId: string;
-};
+} & Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
 
 function useWorkspaceInvitations({ workspaceId, perform }: InvitationProps) {
   const userId = useVault((state) => state.session?.userId);

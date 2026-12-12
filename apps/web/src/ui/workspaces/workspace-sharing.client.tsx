@@ -215,7 +215,11 @@ function WorkspaceRoleConfirmation({
   model,
   busy,
   enabled,
-}: { model: MembersModel; busy: boolean; enabled: boolean }) {
+}: {
+  model: MembersModel;
+  busy: boolean;
+  enabled: boolean;
+}) {
   const { rolePreview, applyRoleChange, cancelRoleChange } = model;
   if (!enabled || !rolePreview?.previous) return null;
   return (
@@ -223,7 +227,11 @@ function WorkspaceRoleConfirmation({
       <RosterSummary label="変更前" roster={rolePreview.previous} />
       <RosterSummary label="変更後" roster={rolePreview.approval.roster} />
       <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。</Notice>
-      <Button label="パスキーで権限変更を承認して鍵を更新" busy={busy} onClick={applyRoleChange} />
+      <Button
+        label="パスキーで権限変更を承認して鍵を更新"
+        busy={busy}
+        onClick={applyRoleChange}
+      />
       <Button label="キャンセル" disabled={busy} onClick={cancelRoleChange} />
     </section>
   );

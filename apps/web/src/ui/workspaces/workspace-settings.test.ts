@@ -475,10 +475,9 @@ it("requires a selection and offers a keyboard-cancellable confirmation for batc
       page.getByText(`アクセスを失うアカウント ${members.map(({ userId }) => userId).join("、")}`),
     )
     .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "配布先を確認" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
-  await expect
-    .element(page.getByRole("button", { name: "パスキーで確認して鍵を更新" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "配布先を確認" })).not.toBeInTheDocument();
   await expect.element(remove).toHaveFocus();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
