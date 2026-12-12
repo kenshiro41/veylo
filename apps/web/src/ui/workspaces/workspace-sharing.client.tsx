@@ -21,7 +21,6 @@ import {
 } from "@veylo/shared";
 import {
   LegacyWorkspaceStopSharing,
-  WorkspaceDepartureRecovery,
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
@@ -208,15 +207,6 @@ function OwnerWorkspaceSharing({
           perform={perform}
         />
       )}
-      {reviewKeys && workspace.grantRequired && workspace.rotationPending && connected && (
-        <WorkspaceDepartureRecovery
-          key={workspace.keyVersion}
-          workspaceId={workspace.id}
-          busy={busy}
-          perform={perform}
-          reload={refresh}
-        />
-      )}
       {reviewKeys && workspace.access && (
         <WorkspaceKeyRotation
           workspaceId={workspace.id}
@@ -226,6 +216,7 @@ function OwnerWorkspaceSharing({
           perform={perform}
           reload={refresh}
           allowStop={Boolean(workspace.grantRequired)}
+          rotationPending={workspace.rotationPending}
         />
       )}
       {!workspace.grantRequired && (

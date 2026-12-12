@@ -413,8 +413,6 @@ it("retires individual grants on device revocation, recovery, and member departu
   expect(
     (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId),
   ).toMatchObject({ keyVersion: 3, grantRequired: true });
-  expect(
-    (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId)
-      ?.rotationPending,
-  ).toBeUndefined();
+  const updated = await f.ownerDb.listWorkspaces(f.owner.bundle.id);
+  expect(updated.find((w) => w.id === f.workspaceId)?.rotationPending).toBeUndefined();
 });
