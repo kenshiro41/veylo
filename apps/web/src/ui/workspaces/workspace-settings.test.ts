@@ -250,6 +250,36 @@ it("reports a failed member list request and allows refetching members", async (
   expect(memberAttempt).toBe(2);
 });
 
+it.each(["forbidden", "network"] as const)(
+  "distinguishes loading, %s failure and an empty successful member list",
+  async (failure) => {
+    const first = Promise.withResolvers<Response>();
+    const fetch = vi.fn(async () => Response.json([]));
+    fetch.mockImplementationOnce(() => first.promise);
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ workspaces: [workspace] });
+    mount();
+    const owner = page.getByText(`アカウント ${workspace.ownerId} · 所有者（自分）`);
+    await expect.element(page.getByText("メンバー一覧を取得しています…")).toBeVisible();
+    await expect.element(owner).not.toBeInTheDocument();
+    if (failure === "forbidden") {
+      first.resolve(Response.json({ error: "forbidden" }, { status: 403 }));
+    } else {
+      first.reject(new TypeError("Network error"));
+    }
+    await expect
+      .element(page.getByText("メンバー一覧を取得できませんでした。"))
+      .toBeVisible();
+    await expect.element(owner).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "メンバー一覧を更新" }).click();
+    await expect.element(owner).toBeVisible();
+    await expect
+      .element(page.getByText("メンバー一覧を取得できませんでした。"))
+      .not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  },
+);
+
 it("preserves members query and invitation link across workspace renames without duplicate fetches", async () => {
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
   const membersPath = `/api/workspaces/${workspaceId}/members`;
