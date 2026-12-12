@@ -11,6 +11,7 @@ import {
   type WorkspaceCheckpoint,
   type WorkspaceMember,
   type WorkspaceRecipientDevice,
+  type WorkspaceRole,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import {
@@ -22,7 +23,9 @@ import {
 } from "./workspace-trust.client";
 
 export type RotationRoster = Pick<WorkspaceCheckpoint, "members" | "recipients">;
+export type WorkspaceRoleChange = { membershipId: string; role: WorkspaceRole };
 export type WorkspaceRosterApproval = {
+  roleChange?: WorkspaceRoleChange;
   baseDigest: string;
   removedIds: string[];
   roster: RotationRoster;
@@ -134,7 +137,9 @@ export async function assertAuthorizedRoster(
     throw new Error("検証済みの参加資格と鍵世代が一致しません");
   }
   assertRosterTransition(previous, roster, removedIds);
-  if (rosterMatches(previous, roster, removedIds, pendingDeviceIds)) return;
+  if (!approval?.roleChange && rosterMatches(previous, roster, removedIds, pendingDeviceIds)) {
+    return;
+  }
   await assertRosterApproval(previous, roster, removedIds, approval);
 }
 
@@ -235,7 +240,9 @@ export async function workspaceRotationRoster(
     removedIds: requestedRemovals,
     previous,
     pendingRemovals,
+    roleChange,
   }: {
+    roleChange?: WorkspaceRoleChange;
     ownerId: string;
     removedIds?: string[];
     previous: WorkspaceCheckpoint | undefined;
@@ -274,7 +281,31 @@ export async function workspaceRotationRoster(
     .filter((m) => m.id && !removedIds.includes(m.id))
     .map((m) => ({ membershipId: requireValue(m.id), userId: m.userId, role: m.role }));
   assertCoveredRoster(retainedMembers, retainedRecipients);
-  return { roster: { members: retainedMembers, recipients: retainedRecipients }, removedIds };
+  const roster = { members: retainedMembers, recipients: retainedRecipients };
+  return { roster: applyRoleChange(roster, ownerId, roleChange), removedIds };
+}
+
+function applyRoleChange(
+  roster: RotationRoster,
+  ownerId: string,
+  change?: WorkspaceRoleChange,
+): RotationRoster {
+  if (!change) return roster;
+  if (
+    !roster.members.some(
+      (member) => member.membershipId === change.membershipId && member.userId !== ownerId,
+    )
+  ) {
+    throw new Error("権限変更の対象メンバーを確認できません");
+  }
+  return {
+    members: roster.members.map((member) =>
+      member.membershipId === change.membershipId ? { ...member, role: change.role } : member,
+    ),
+    recipients: roster.recipients.map((device) =>
+      device.membershipId === change.membershipId ? { ...device, role: change.role } : device,
+    ),
+  };
 }
 
 export async function previewWorkspaceRosterChange(
@@ -282,6 +313,7 @@ export async function previewWorkspaceRosterChange(
   workspace: Workspace,
   sessionDeviceId: string | undefined,
   assertScope: () => void,
+  roleChange?: WorkspaceRoleChange,
 ) {
   const previous = await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
   const identity = await loadDeviceIdentity(store);
@@ -293,9 +325,15 @@ export async function previewWorkspaceRosterChange(
     ownerId: workspace.ownerId,
     previous,
     pendingRemovals,
+    roleChange,
   });
   assertRosterTransition(previous, roster, removedIds);
-  const approval = { baseDigest: await workspaceCheckpointDigest(previous), removedIds, roster };
+  const approval = {
+    baseDigest: await workspaceCheckpointDigest(previous),
+    removedIds,
+    roster,
+    roleChange,
+  };
   await assertAuthorizedRoster(previous, workspace, roster, {
     removedIds,
     approval,

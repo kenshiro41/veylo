@@ -286,7 +286,7 @@ function WorkspaceRosterChange(props: RotationProps) {
   );
 }
 
-function RosterSummary({
+export function RosterSummary({
   label,
   roster,
 }: {

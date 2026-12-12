@@ -69,6 +69,7 @@ async function signAndStageRotation(params: {
     removedIds,
     previous,
     pendingRemovals: params.pendingRemovals,
+    roleChange: approval?.roleChange,
   });
   await assertAuthorizedRoster(previous, workspace, roster, {
     removedIds,

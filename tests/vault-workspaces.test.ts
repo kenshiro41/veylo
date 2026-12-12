@@ -1393,6 +1393,10 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
       return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
     }
     markRemoved(body.removedMembershipIds);
+    const signedMember = body.checkpoint.members.find(
+      ({ membershipId }) => membershipId === membershipB,
+    );
+    if (signedMember) memberRole = signedMember.role;
     segments.set(body.history.head.keyVersion, body.history);
     ownerGrant = {
       ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
@@ -1476,10 +1480,24 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   expect(ownerVerifyCode.startsWith("wsverify1.")).toBe(true);
 
   // A role change must be explicitly approved against the previous signed roster.
-  memberRole = "viewer";
-  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("変更を確認");
-  const approval = await previewWorkspaceRosterChange(created.id);
+  const approval = await previewWorkspaceRosterChange(created.id, {
+    membershipId: membershipB,
+    role: "viewer",
+  });
+  expect(memberRole).toBe("editor");
+  expect(approval.approval.roster.members).toContainEqual({
+    membershipId: membershipB,
+    userId: member.bundle.id,
+    role: "viewer",
+  });
+  await expect(
+    rotateWorkspaceKeys(created.id, {
+      ...approval.approval,
+      roleChange: { membershipId: membershipB, role: "editor" },
+    }),
+  ).rejects.toThrow("変更を確認");
   await rotateWorkspaceKeys(created.id, approval.approval);
+  expect(memberRole).toBe("viewer");
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
 
   // An approved device exclusion survives a forged conflict and an old signed grant.

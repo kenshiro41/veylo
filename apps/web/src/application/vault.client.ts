@@ -321,8 +321,10 @@ export const {
   closeLocalAccount,
 } = actions;
 
-export const previewWorkspaceRosterChange = (workspaceId: string) =>
-  workspaceRosterActions.preview(workspaceId);
+export const previewWorkspaceRosterChange = (
+  workspaceId: string,
+  roleChange?: Parameters<typeof workspaceRosterActions.preview>[1],
+) => workspaceRosterActions.preview(workspaceId, roleChange);
 export const departedWorkspaceMembers = (workspaceId: string) =>
   workspaceRosterActions.departed(workspaceId);
 
