@@ -323,6 +323,10 @@ jobs:
           only-shell: "true"
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
+      - name: Verify Vitest project discovery
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/veylo-playwright
+        run: bun run test:projects
       - name: Run Vitest once with coverage when selected
         env:
           COVERAGE: ${{ needs.prepare.outputs.coverage == 'true' }}
@@ -473,9 +477,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mutator/scopes
-          key: mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-${{ github.sha }}
+          key: mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'scripts/vitest-projects.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-${{ github.sha }}
           restore-keys: |
-            mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-
+            mutation-v1-${{ runner.os }}-${{ runner.arch }}-pr${{ github.event.pull_request.number }}-${{ matrix.shard.index }}-${{ matrix.shard.total }}-${{ hashFiles('bun.lock', '**/package.json', '**/tsconfig*.json', 'bunfig.toml', 'vite.config.ts', 'scripts/vitest-projects.ts', 'mutator.config.ts', 'mutator.accepted.json', 'scripts/mutator/**', 'scripts/bun-compat.ts', '.github/actions/setup-bun/action.yml', '.github/actions/setup-chromium/action.yml') }}-
       - run: bun run test:mutation:targets ${{ needs.prepare.outputs.release == 'true' && '--full-dry-run' || '' }}
         env:
           VEYLO_MUTATION_SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.total }}
