@@ -12,6 +12,14 @@ import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/r
 import { type LocalStore } from "@veylo/storage";
 
 const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
+const removalsKey = (workspaceId: string) => `workspace-rotation-removals:${workspaceId}`;
+
+export async function loadPendingWorkspaceRemovals(store: LocalStore, workspaceId: string) {
+  return v.parse(
+    v.array(idSchema),
+    (await store.meta.get(removalsKey(workspaceId)))?.value ?? [],
+  );
+}
 
 export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId: string) {
   return v.parse(
@@ -23,9 +31,10 @@ export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId
 // An uncertain request is retried with the original signed body, never inferred to be committed.
 export async function stageWorkspaceRotation(
   store: LocalStore,
-  { previous, staged, payload }: {
+  { previous, staged, pendingRemovals, payload }: {
     previous: WorkspaceCheckpoint | undefined;
     staged: WorkspaceRotateBody | undefined;
+    pendingRemovals: string[];
     payload: WorkspaceRotateBody;
   },
   assertScope: () => void,
@@ -35,11 +44,20 @@ export async function stageWorkspaceRotation(
     assertScope();
     const current = await loadStagedWorkspaceRotation(store, workspaceId);
     const confirmed = await loadConfirmedWorkspaceCheckpoint(store, workspaceId);
+    const removals = await loadPendingWorkspaceRemovals(store, workspaceId);
     if (
+      JSON.stringify(removals) !== JSON.stringify(pendingRemovals) ||
       JSON.stringify(current) !== JSON.stringify(staged) ||
       JSON.stringify(confirmed) !== JSON.stringify(previous)
     ) {
       throw new Error("共有鍵の配布状態が更新されました");
+    }
+    const approved = [...new Set([...removals, ...payload.removedMembershipIds])].toSorted();
+    if (approved.some((id) => !payload.removedMembershipIds.includes(id))) {
+      throw new Error("承認済みの失効対象が更新候補に含まれていません");
+    }
+    if (approved.length) {
+      await store.meta.put({ key: removalsKey(workspaceId), value: approved });
     }
     await store.meta.put({ key: rotationKey(workspaceId), value: payload });
     assertScope();
@@ -72,6 +90,20 @@ export async function commitVerifiedWorkspaceCheckpoint(
   }
   await store.meta.put({ key: checkpointKey(next.workspaceId), value: next });
   const staged = await loadStagedWorkspaceRotation(store, next.workspaceId);
+  if (!previous || next.keyVersion > previous.keyVersion) {
+    const pending = await loadPendingWorkspaceRemovals(store, next.workspaceId);
+    const retained = pending.filter(
+      (id) => next.members.some((member) => member.membershipId === id) ||
+        next.recipients.some((recipient) => recipient.membershipId === id),
+    );
+    if (retained.length !== pending.length) {
+      if (retained.length) {
+        await store.meta.put({ key: removalsKey(next.workspaceId), value: retained });
+      } else {
+        await store.meta.delete(removalsKey(next.workspaceId));
+      }
+    }
+  }
   if (staged && staged.checkpoint.keyVersion <= next.keyVersion) {
     await store.meta.delete(rotationKey(next.workspaceId));
   }

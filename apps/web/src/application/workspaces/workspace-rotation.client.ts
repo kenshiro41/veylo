@@ -26,6 +26,7 @@ import { type LocalStore } from "@veylo/storage";
 import { publishWorkspace, responseMayHaveBeenLost } from "./workspace-publication.client";
 import {
   loadStagedWorkspaceRotation,
+  loadPendingWorkspaceRemovals,
   loadConfirmedWorkspaceCheckpoint,
   stageWorkspaceRotation,
   discardRejectedRotation,
@@ -41,6 +42,7 @@ async function signAndStageRotation(params: {
   removedIds: string[];
   previous: WorkspaceCheckpoint | undefined;
   staged: WorkspaceRotateBody | undefined;
+  pendingRemovals: string[];
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
@@ -95,7 +97,7 @@ async function signAndStageRotation(params: {
       checkpoint,
       grants: grants.map(({ checkpoint: _checkpoint, ...grant }) => grant),
     };
-    await stageWorkspaceRotation(store, { previous, staged, payload }, assertScope);
+    await stageWorkspaceRotation(store, { previous, staged, pendingRemovals: params.pendingRemovals, payload }, assertScope);
     return payload;
   } finally {
     currentKeyBytes.fill(0);
@@ -153,7 +155,7 @@ async function buildOrReuseRotation(params: {
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
-  const { store, workspace, sessionDeviceId, removedIds } = params;
+  const { store, workspace, sessionDeviceId } = params;
   const identity = await loadDeviceIdentity(store);
   if (!identity || identity.deviceId !== sessionDeviceId) {
     throw new Error("承認済み端末の鍵が見つかりません。この端末を再承認してください");
@@ -162,16 +164,18 @@ async function buildOrReuseRotation(params: {
   const previous = await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
   if (previous) await assertLocalRotation(previous, workspace, identity);
   const staged = await loadStagedWorkspaceRotation(store, workspace.id);
+  const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
+  const removedIds = [...new Set([...params.removedIds, ...pendingRemovals])].toSorted();
   if (staged?.baseVersion === baseVersion) {
     await assertStagedRotation(staged, identity, { previous, workspace, removedIds });
     await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
       removedIds,
       approval: params.approval,
     });
-    params.assertScope();
+    await stageWorkspaceRotation(store, { previous, staged, pendingRemovals, payload: staged }, params.assertScope);
     return staged;
   }
-  return signAndStageRotation({ ...params, identity, previous, staged });
+  return signAndStageRotation({ ...params, removedIds, identity, previous, staged, pendingRemovals });
 }
 
 export async function stopSharedWorkspace(params: {
