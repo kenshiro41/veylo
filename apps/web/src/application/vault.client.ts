@@ -1,3 +1,4 @@
+import { previewWorkspaceRosterChange as previewRosterChange } from "./workspaces/workspace-rotation-roster.client";
 import { estimateBackupSize } from "@/application/backup/backup.client";
 import {
   listDevicesAndRememberRevocations as listAccountDevices,
@@ -284,7 +285,14 @@ export const {
   closeLocalAccount,
 } = actions;
 
-export const previewWorkspaceRosterChange = workspacesActions.previewWorkspaceRosterChange;
+export async function previewWorkspaceRosterChange(workspaceId: string) {
+  workspacesActions.requireWorkspaceCloud();
+  const store = runtime.requireStore();
+  const state = useVault.getState();
+  const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
+  if (workspace.ownerId !== state.bundle?.id) throw new Error("所有者だけが参加資格を変更できます");
+  return previewRosterChange(store, workspace, state.session?.deviceId, workspacesActions.workspaceScope(store));
+}
 
 export async function departedWorkspaceMembers(workspaceId: string) {
   const store = runtime.requireStore();

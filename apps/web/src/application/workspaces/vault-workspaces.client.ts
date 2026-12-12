@@ -1,16 +1,15 @@
 import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
-import { fetchKeyHistory, readKeyHistory } from "@/application/key-history.client";
+import { fetchKeyHistory } from "@/application/key-history.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
 import {
-  ensurePersonalWorkspace,
   reconcileWorkspaces,
   preservePendingWorkspaces,
 } from "@/application/workspaces/workspace-list.client";
 import { api, isApiErrorCode } from "@veylo/api-client";
-import { type Unlocked, type WorkspaceHistoryReader, newWorkspace, workspaceCheckpointDigest } from "@veylo/crypto";
+import { type Unlocked, type WorkspaceHistoryReader, newWorkspace } from "@veylo/crypto";
 import {
   type KeyBundle,
   requireValue,
@@ -23,7 +22,6 @@ import { type LocalStore } from "@veylo/storage";
 import {
   claimPendingWorkspaceGrants,
   workspaceGrantSessionDeviceId,
-  unlockAndNameWorkspaces,
 } from "./workspace-grant-claim.client";
 import {
   joinInvitedWorkspace,
@@ -39,8 +37,9 @@ import {
   saveWorkspaceName,
 } from "./workspace-publication.client";
 import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation.client";
+import { loadWorkspaceState } from "./workspace-state.client";
 import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
-import { type WorkspaceRosterApproval, previewWorkspaceRosterChange } from "./workspace-rotation-roster.client";
+import { type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
@@ -79,14 +78,7 @@ export class VaultWorkspaces {
   }) {
     const { store, state, list, cached, history, currentKeys, isCurrent, verified, expected } = params;
     if (!isCurrent()) return false;
-    if (expected) {
-      const accepted = verified.get(expected.workspaceId)?.next;
-      const ready = state.workspaces.some((workspace) => workspace.id === expected.workspaceId && !workspace.keyPending);
-      if (!accepted || !ready || (await workspaceCheckpointDigest(accepted)) !== (await workspaceCheckpointDigest(expected))) {
-        throw new Error("共有鍵の確定応答を検証できません");
-      }
-    }
-    await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent, verified });
+    await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent, verified, expected });
     if (!isCurrent()) return false;
     await this.flushBeforeRoleChange(state);
     if (!isCurrent()) return false;
@@ -144,6 +136,7 @@ export class VaultWorkspaces {
       });
     } finally {
       if (!committed) currentKeys.clear();
+      if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
     }
   };
   private async flushBeforeRoleChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
@@ -181,25 +174,10 @@ export class VaultWorkspaces {
     list: Workspace[],
     options: { cached?: Workspace[]; store?: LocalStore; load?: WorkspaceHistoryReader } = {},
   ) => {
-    const cached = options.cached ?? [];
-    const store = options.store ?? this.runtime.requireStore();
-    const personal = ensurePersonalWorkspace(bundle, list);
-    const { workspaces, namesFailed } = await unlockAndNameWorkspaces({
-      bundle,
-      currentKeys,
-      list,
-      cached,
-      loadHistory: options.load ?? readKeyHistory(store),
+    return loadWorkspaceState(bundle, currentKeys, list, {
+      ...options,
+      store: options.store ?? this.runtime.requireStore(),
     });
-    const selected =
-      useVault.getState().workspaceId ?? (await store.meta.get("workspaceId"))?.value;
-    return {
-      workspaces,
-      workspaceId: workspaces.find((w) => w.id === selected)?.id ?? personal.id,
-      ...(namesFailed
-        ? { error: "一部のワークスペース名を復号できません。所有者に確認してください" }
-        : {}),
-    };
   };
   private async activateWorkspace(store: LocalStore, id: string) {
     if (!useVault.getState().workspaces.some((w) => w.id === id)) {
@@ -265,7 +243,7 @@ export class VaultWorkspaces {
     if (!state.session.approved) throw new Error("別の承認済み端末でこの端末を承認してください");
     if (state.pendingKeys) throw new Error("クラウドの鍵で保管庫を解除してから操作してください");
   };
-  private workspaceScope(store: LocalStore) {
+  workspaceScope(store: LocalStore) {
     const { lockGeneration, sessionGeneration } = this.runtime;
     return () => {
       this.actions().assertNotLocked(lockGeneration);
@@ -351,14 +329,6 @@ export class VaultWorkspaces {
       return workspace.id;
     });
   }
-  previewWorkspaceRosterChange = async (workspaceId: string) => {
-    this.requireWorkspaceCloud();
-    const store = this.runtime.requireStore();
-    const state = useVault.getState();
-    const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
-    if (workspace.ownerId !== state.bundle?.id) throw new Error("所有者だけが参加資格を変更できます");
-    return previewWorkspaceRosterChange(store, workspace, state.session?.deviceId, this.workspaceScope(store));
-  };
   rotateWorkspaceKeys = (workspaceId: string, approval?: WorkspaceRosterApproval) =>
     this.rotateMembers(workspaceId, approval?.removedIds ?? [], approval);
   removeWorkspaceMembers = (workspaceId: string, memberIds: string[]) =>

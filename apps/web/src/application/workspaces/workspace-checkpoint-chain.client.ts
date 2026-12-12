@@ -15,22 +15,28 @@ import {
 
 type AnchorIdentity = { userId: string; deviceId: string; fingerprint: string };
 
+async function rootFingerprint(
+  store: LocalStore,
+  checkpoint: WorkspaceCheckpoint,
+  identity: AnchorIdentity,
+) {
+  if (checkpoint.ownerId === identity.userId && checkpoint.ownerDeviceId === identity.deviceId) {
+    return identity.fingerprint;
+  }
+  const pins = await loadWorkspaceTrust(store, checkpoint.workspaceId);
+  const pin = pins[checkpoint.ownerDeviceId];
+  return pin?.userId === checkpoint.ownerId ? pin.keyFingerprint : undefined;
+}
+
 async function verifyRoot(
   store: LocalStore,
   checkpoint: WorkspaceCheckpoint,
   identity: AnchorIdentity,
 ) {
-  const pins = await loadWorkspaceTrust(store, checkpoint.workspaceId);
-  const pin = pins[checkpoint.ownerDeviceId];
-  const trusted =
-    checkpoint.ownerId === identity.userId && checkpoint.ownerDeviceId === identity.deviceId
-      ? identity.fingerprint
-      : pin?.userId === checkpoint.ownerId
-        ? pin.keyFingerprint
-        : undefined;
+  const trusted = await rootFingerprint(store, checkpoint, identity);
   if (
     trusted !== checkpoint.ownerKeyFingerprint ||
-    checkpoint.previousCheckpointDigest != null ||
+    typeof checkpoint.previousCheckpointDigest === "string" ||
     checkpoint.retiredDeviceIds?.length ||
     !(await verifyWorkspaceCheckpoint(checkpoint))
   ) {
@@ -52,7 +58,7 @@ async function checkpointPath(
 ) {
   const chain = [next];
   let current = next;
-  while (current.previousCheckpointDigest != null) {
+  while (typeof current.previousCheckpointDigest === "string") {
     if (chain.length >= 4096) throw new Error("共有鍵の履歴が長すぎます");
     if (current.keyVersion <= (previous?.keyVersion ?? 2)) break;
     const prior =
