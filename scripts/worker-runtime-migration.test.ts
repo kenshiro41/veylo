@@ -17,7 +17,7 @@ async function priorSchema(db: Database, nextMigration = migration) {
       ('private', 'owner', 'notes', 1, 0), ('workspace', 'owner', 'workspace', 1, 0);`);
 }
 
-test("preserves workspaces and backfills the joined generation of existing members", async () => {
+test("preserves workspace data and backfills joined generations across migrations 0017 through 0019", async () => {
   using db = new Database(":memory:");
   const nextMigration = "0017_workspace_rotation_pending.sql";
   await priorSchema(db, nextMigration);
@@ -54,6 +54,45 @@ test("preserves workspaces and backfills the joined generation of existing membe
     },
   ]);
   expect(db.query("SELECT * FROM workspace_invitations").all()).toEqual(invitations);
+  const memberships = db.query("SELECT * FROM workspace_members").all();
+  db.exec(await Bun.file(new URL("0019_workspace_key_distribution.sql", directory)).text());
+  expect(db.query("SELECT * FROM workspace_members").all()).toEqual(memberships);
+  expect(db.query("SELECT * FROM workspace_invitations").all()).toEqual(invitations);
+  expect(db.query("SELECT * FROM workspace_key_grants").all()).toEqual([]);
+  expect(db.query("SELECT * FROM workspaces").all()).toEqual([
+    {
+      id: "workspace",
+      owner_id: "owner",
+      metadata: '"name"',
+      rotation_pending: 0,
+      last_rotation_commit: null,
+      last_rotation_digest: null,
+      last_rotation_checkpoint: null,
+    },
+  ]);
+  expect(
+    db
+      .query(
+        "SELECT name FROM pragma_table_info('workspace_key_grants') ORDER BY cid",
+      )
+      .values(),
+  ).toEqual([
+    ["id"],
+    ["workspace_id"],
+    ["key_version"],
+    ["membership_id"],
+    ["target_user_id"],
+    ["target_device_id"],
+    ["target_key_fingerprint"],
+    ["approver_device_id"],
+    ["approver_sign_public_key"],
+    ["approver_key_fingerprint"],
+    ["suite"],
+    ["ephemeral_public_key"],
+    ["wrapped_key"],
+    ["signature"],
+    ["created_at"],
+  ]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 

@@ -41,6 +41,8 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
       from vaults where id = ${input.workspaceId} and kind = 'workspace'
       and deleted = 0 and key_version = ${keyVersion}
       and ${workspaceRotationReady(input.workspaceId)}
+      and not exists (select 1 from workspaces w where w.id = ${input.workspaceId}
+        and w.last_rotation_checkpoint is not null)
       and ${workspaceHistoryMatches(input.workspaceId, keyVersion, historyDigest)}
       and ${this.authorized(actorId ?? "")} ${actorId === undefined ? sql`` : sql`and user_id = ${actorId}`}`)
       .run();

@@ -5,9 +5,29 @@ import { keyBundleSchema } from "./key-bundle";
 import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import { accountDisplayNameEnvelopeSchema, b64, envelopeSchema, idSchema } from "./primitives";
 import { checkedObject, checkedVariant } from "./validation";
+import { workspaceRoleSchema } from "./workspace-grants";
 export * from "./primitives";
 export * from "./device-auth";
 export * from "./device-approval";
+export {
+  WORKSPACE_GRANT_SUITE,
+  type WorkspaceGrantPayload,
+  workspaceCheckpointBodySchema,
+  workspaceCheckpointSchema,
+  workspaceKeyGrantResponseSchema,
+  workspaceKeyGrantSchema,
+  workspaceRecipientDeviceSchema,
+  workspaceRoleSchema,
+  workspaceRotateResponseSchema,
+  workspaceCheckpointTranscript,
+  workspaceGrantAAD,
+  workspaceGrantSignTranscript,
+  type WorkspaceCheckpoint,
+  type WorkspaceCheckpointBody,
+  type WorkspaceKeyGrant,
+  type WorkspaceRecipientDevice,
+  type WorkspaceRole,
+} from "./workspace-grants";
 export {
   kdfSchema,
   keyBundleSchema,
@@ -106,8 +126,6 @@ export const workspaceAccessSchema = checkedObject({
   wrappedKey: envelopeSchema,
 });
 export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
-export const workspaceRoleSchema = v.picklist(["viewer", "editor"]);
-export type WorkspaceRole = v.InferOutput<typeof workspaceRoleSchema>;
 export const workspaceMemberSchema = checkedObject({
   id: v.optional(idSchema),
   userId: idSchema,
@@ -129,6 +147,9 @@ const workspaceFields = checkedObject({
   membershipId: v.optional(idSchema),
   joinedKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   rotationPending: v.optional(v.boolean()),
+  keyPending: v.optional(v.boolean()),
+  grantRequired: v.optional(v.boolean()),
+  grantDeviceId: v.optional(idSchema),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
@@ -150,6 +171,9 @@ export function withoutWorkspaceMembership({
   membershipId: _id,
   joinedKeyVersion: _joined,
   rotationPending: _pending,
+  keyPending: _keyPending,
+  grantRequired: _grant,
+  grantDeviceId: _grantDevice,
   ...workspace
 }: Workspace) {
   return workspace;

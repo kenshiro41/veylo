@@ -237,7 +237,7 @@ export async function rotateWorkspace(bundle: KeyBundle, keys: Unlocked, workspa
   }
 }
 
-function rotateWorkspaceHistory(
+export function rotateWorkspaceHistory(
   workspace: Workspace,
   version: number,
   raw: Uint8Array,

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { backupSchema } from "@veylo/shared";
+import { backupSchema, WORKSPACE_GRANT_SUITE } from "@veylo/shared";
 import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
 import { api, ApiError } from "./index";
@@ -186,6 +186,53 @@ function createEndpointFixtures() {
     keyFingerprint: fp,
     sessionCount: 1,
   };
+  const recipient = {
+    membershipId: memberId,
+    userId,
+    role: "editor" as const,
+    deviceId,
+    keyFingerprint: fp,
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+  };
+  const checkpoint = {
+    v: 1 as const,
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId,
+    ownerId: userId,
+    ownerDeviceId: deviceId,
+    ownerSignPublicKey: pub,
+    ownerEncryptPublicKey: pub,
+    rotationId: crypto.randomUUID(),
+    metadata: legacy.manifest,
+    removedMembershipIds: [],
+    ownerKeyFingerprint: fp,
+    keyVersion: 2,
+    historyDigest: fp,
+    members: [{ membershipId: memberId, userId, role: "editor" as const }],
+    recipients: [recipient],
+    rotatedAt: 1,
+    signature: sig,
+  };
+  const workspaceGrant = {
+    id: crypto.randomUUID(),
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId,
+    keyVersion: 2,
+    historyDigest: fp,
+    membershipId: memberId,
+    targetUserId: userId,
+    targetDeviceId: deviceId,
+    targetKeyFingerprint: fp,
+    approverDeviceId: deviceId,
+    approverSignPublicKey: pub,
+    approverKeyFingerprint: fp,
+    ephemeralPublicKey: pub,
+    wrappedKey: legacy.manifest,
+    checkpoint,
+    signature: sig,
+    createdAt: 1,
+  };
   return {
     userId,
     deviceId,
@@ -199,6 +246,8 @@ function createEndpointFixtures() {
     passkeyResponse,
     deviceProof,
     grant,
+    recipient,
+    workspaceGrant,
     session,
     authOptions,
     regOptions,
@@ -274,6 +323,13 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`PUT /api/workspaces/${f.workspaceId}`, { ok: true }],
     [`POST /api/workspaces/${f.workspaceId}/stop-sharing`, { ok: true }],
     ["POST /api/workspaces/join", { ok: true }],
+    [`GET /api/workspaces/${f.workspaceId}/recipients`, [f.recipient]],
+    [`POST /api/workspaces/${f.workspaceId}/rotate`, { ok: true, replayed: false }],
+    [
+      `POST /api/workspaces/${f.workspaceId}/grant/options`,
+      { challenge: "wg", deviceId: f.deviceId },
+    ],
+    [`POST /api/workspaces/${f.workspaceId}/grant`, { grant: f.workspaceGrant }],
     [`GET /api/workspaces/${f.workspaceId}/members`, [f.member]],
     [`PUT /api/workspaces/${f.workspaceId}/members/${f.memberId}`, { ok: true }],
     [
@@ -431,6 +487,36 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
     access: { ...f.workspace.access, membershipId: joinMembershipId },
     keyVersion: 1,
   });
+  expect(await api.v1.workspaces.recipients(f.workspaceId, signal)).toEqual([f.recipient]);
+  expect(
+    await api.v1.workspaces.rotate(f.workspaceId, {
+      rotationId: f.workspaceGrant.checkpoint.rotationId,
+      baseVersion: 1,
+      baseMetadata: f.workspace.metadata,
+      metadata: legacy.manifest,
+      history: {
+        v: 1,
+        kind: "workspace",
+        vaultId: f.workspaceId,
+        head: { keyVersion: 2, digest: f.fp },
+        previous: null,
+        keyVersions: [1],
+        envelope: legacy.manifest,
+      },
+      removedMembershipIds: [],
+      checkpoint: f.workspaceGrant.checkpoint,
+      grants: [f.workspaceGrant],
+    }),
+  ).toEqual({ ok: true, replayed: false });
+  expect(await api.v1.workspaces.grantOptions(f.workspaceId)).toEqual({
+    challenge: "wg",
+    deviceId: f.deviceId,
+  });
+  expect(await api.v1.workspaces.claimGrant(f.workspaceId, { deviceProof: f.deviceProof })).toEqual(
+    {
+      grant: f.workspaceGrant,
+    },
+  );
   expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);
   await api.v1.workspaces.members.update(f.workspaceId, f.memberId, { role: "viewer" });
   expect(await api.v1.workspaces.invitations.list(f.workspaceId, signal)).toEqual([
