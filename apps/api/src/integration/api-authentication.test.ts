@@ -387,6 +387,10 @@ it("refuses reauthentication with another account or session and updates only th
       ),
     ),
   ).toEqual({ status: 400, body: { error: "SESSION_CHANGED" } });
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, familyId: "original-hash" },
+    device: { id: deviceId, status: "approved" },
+  });
   expect(
     await result(
       await call(
@@ -397,6 +401,7 @@ it("refuses reauthentication with another account or session and updates only th
       ),
     ),
   ).toEqual({ status: 200, body: { ok: true } });
+  expect(cookies()).toMatch(/veylo_session=[\w-]{43}\.original-hash;/u);
   expect(accounts.rotateSession).toHaveBeenCalledWith(
     expect.objectContaining({ userId, deviceId, newCounter: 2 }) as unknown,
   );

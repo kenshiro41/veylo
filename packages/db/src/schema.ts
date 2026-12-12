@@ -75,11 +75,11 @@ export const sessions = sqliteTable(
     createdAt: integer().notNull(),
     credentialId: text(),
     lastActivityAt: integer(),
-    previousId: text(),
+    familyId: text(),
   },
   (t) => [
     index("sessions_user_expires").on(t.userId, t.expiresAt),
-    index("sessions_previous").on(t.previousId),
+    index("sessions_family").on(t.familyId),
   ],
 );
 export const vaults = sqliteTable(

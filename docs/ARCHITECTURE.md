@@ -323,7 +323,7 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 | `users`                    | アカウント ID、ラップ済み鍵束、`bundleVersion` CAS、`accessKeyVersion`、復旧公開鍵                                |
 | `devices`                  | 端末トークンのハッシュ、承認/失効状態、表示名、ECDSA / ECDH 公開鍵、フィンガープリント                            |
 | `passkeys`                 | credential ID、公開鍵、counter、transports、表示名、種別、バックアップ状態                                        |
-| `sessions`                 | 現行・直前（失効用）のハッシュ、認証・操作時刻、絶対期限、端末 ID、credential ID                                  |
+| `sessions`                 | 現行のハッシュ・ログアウト用の系列 ID、認証・操作時刻、絶対期限、端末 ID、credential ID                           |
 | `vaults`                   | 所有者、`notes` / `workspace` 種別、暗号/鍵バージョン、更新日時、削除状態                                         |
 | `vault_keys`               | 各世代の KEK / 復旧鍵でラップした VMK                                                                             |
 | `key_history_segments`     | 個人・共有 VMK の認証付き履歴セグメント。保管庫 ID と世代で特定し、追加後は履歴を保持する                         |

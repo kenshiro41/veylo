@@ -209,7 +209,11 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
   const logout = await call("/logout", {});
   expect(logout.status).toBe(200);
   expect(cookies()).toContain("veylo_session=;");
-  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"), undefined);
+  expect(accounts.removeSession).toHaveBeenCalledWith(
+    await tokenHash("session-token"),
+    undefined,
+    undefined,
+  );
   for (const [path, body] of [
     [`/devices/${deviceId}/approve`, {}],
     ["/auth/reauth/options", {}],
@@ -253,12 +257,13 @@ it("records activity only for the approved Cookie identity and never requests hu
 it("logs out over HTTPS and expires the Secure host session cookie", async () => {
   env.APP_ORIGIN = "https://vault.example.org";
   const response = await call("/logout", {}, "POST", {
-    Cookie: "__Host-veylo_session=session-token; __Host-veylo_device=active.other",
+    Cookie: "__Host-veylo_session=session-token.family; __Host-veylo_device=active.other",
   });
   expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
   expect(accounts.removeSession).toHaveBeenCalledWith(
-    await tokenHash("session-token"),
+    await tokenHash("session-token.family"),
     await tokenHash("active"),
+    "family",
   );
   for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"]) {
     expect(cookies()).toContain(attribute);

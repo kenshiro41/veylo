@@ -21,7 +21,7 @@ import {
 import { requireValue } from "../tests/fixtures/required";
 import { tokenHash } from "../packages/auth/src/index";
 
-registerFixtureHooks();
+registerFixtureHooks(new URL("./worker-runtime-ping.worker.ts", import.meta.url));
 type Socket = Awaited<ReturnType<typeof connect>>;
 const path = "/sync/socket?notify=selective";
 const vaultId = legacy.bundle.vaults[0].id;
@@ -155,6 +155,34 @@ test("a reconnect reads only the requested page's missed versions in bounded bat
       more: false,
       events: [expect.objectContaining({ version: 101 })],
     });
+  } finally {
+    peer.close(1000);
+  }
+});
+
+test("a session expiring during a ping closes before any status can be sent", async () => {
+  const token = "expire-during-ping";
+  const id = await tokenHash(token);
+  const now = Date.now();
+  await db
+    .prepare(
+      "INSERT INTO sessions (id, user_id, device_id, expires_at, reauth_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id, legacy.bundle.id, peerDevice, now + 600000, now, now)
+    .run();
+  const peer = await connect(token, path);
+  try {
+    const frame = new Promise((resolve) =>
+      peer.addEventListener("message", () => resolve("unexpected data frame"), { once: true }),
+    );
+    const outcome = Promise.race([nextClose(peer), frame]);
+    peer.send("ping");
+    expect(await outcome).toEqual({ code: 1008, reason: "SESSION_EXPIRED" });
+    const expiry = await db
+      .prepare("SELECT expires_at FROM sessions WHERE id = ?")
+      .bind(id)
+      .first("expires_at");
+    expect(expiry).toBe(0);
   } finally {
     peer.close(1000);
   }

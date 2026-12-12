@@ -120,7 +120,7 @@ export class D1SessionRepository extends D1PasskeyRepository {
         .update(sessions)
         .set({
           id: nextId,
-          previousId: id,
+          familyId: sql`coalesce(${sessions.familyId}, ${sessions.id})`,
           credentialId: credential.id,
           createdAt: databaseNow,
           reauthAt: databaseNow,
@@ -184,12 +184,13 @@ export class D1SessionRepository extends D1PasskeyRepository {
     if (!result.meta.changes) await this.assertAuthorized(userId);
     return result.meta.changes;
   }
-  removeSession(hash: string, deviceHash?: string) {
-    // A logout sent before rotation may arrive afterwards. Only the device can retire the successor.
+  removeSession(hash: string, deviceHash?: string, familyId = hash) {
+    // The initial token hash identifies the family across any number of rotations.
+    // Only logout may use it, and only alongside the matching device cookie.
     const successor =
       deviceHash &&
       and(
-        eq(sessions.previousId, hash),
+        eq(sessions.familyId, familyId),
         sql`exists (select 1 from devices d where d.id = sessions.device_id
         and d.user_id = sessions.user_id and d.token_hash = ${deviceHash})`,
       );

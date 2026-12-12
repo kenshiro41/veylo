@@ -626,7 +626,7 @@ it.each([
 
 const expired = () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
 
-it.each(["rotated", "expired"] as const)(
+it.each(["rotated", "expired", "offline", "503", "changed"] as const)(
   "retains encrypted edits across a %s session and retries only in the same account",
   async (reason) => {
     await save(createItem());
@@ -635,9 +635,23 @@ it.each(["rotated", "expired"] as const)(
     const queued = await currentDb().queue.toArray();
     expect(queued).toHaveLength(1);
     const events: SyncEvent[] = [];
+    let verified = false;
+    let first = true;
+    const probe = () => {
+      if (reason === "expired") return expired();
+      if (first) {
+        first = false;
+        if (reason === "offline") throw new TypeError("offline");
+        if (reason === "503" || reason === "changed") return new Response(null, { status: 503 });
+      }
+      if (reason === "changed") return Response.json(testSession());
+      verified = true;
+      return Response.json(session);
+    };
     const fetch = vi
       .fn(async (path: string, init?: RequestInit) => {
-        if (path === "/api/me") return reason === "rotated" ? Response.json(session) : expired();
+        if (path === "/api/me") return probe();
+        if (!verified) throw new Error("sync resumed before session verification");
         if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
         if (path === "/api/workspaces") return Response.json([]);
         if (path === "/api/sync" && init?.method === "POST") {
@@ -653,10 +667,20 @@ it.each(["rotated", "expired"] as const)(
     await expect(syncNow()).rejects.toThrow();
     expect(useVault.getState()).toMatchObject({
       phase: "open",
-      session: reason === "rotated" ? session : null,
+      session: reason === "expired" ? null : session,
     });
     expect(await currentDb().queue.toArray()).toEqual(queued);
-    if (reason === "expired") useVault.setState({ session });
+    if (reason === "changed") {
+      await expect(syncNow()).rejects.toMatchObject({ status: 401 });
+      expect(useVault.getState().session).toBeNull();
+      expect(await currentDb().queue.toArray()).toEqual(queued);
+      expect(events).toHaveLength(0);
+      return;
+    }
+    if (reason === "expired") {
+      verified = true;
+      useVault.setState({ session });
+    }
     await syncNow();
     expect(events).toHaveLength(1);
     expect(await currentDb().queue.count()).toBe(0);

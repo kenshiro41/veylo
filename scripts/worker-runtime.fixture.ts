@@ -17,7 +17,7 @@ export let runtime: Miniflare | undefined;
 export let db: D1Database;
 export let peerDevice: string;
 export const runtimeLogs: string[] = [];
-const beforeAllFixture1 = async () => {
+const beforeAllFixture1 = async (entrypoint: URL) => {
   const config = v.parse(
     workerRuntimeConfigSchema,
     Bun.JSONC.parse(
@@ -25,7 +25,7 @@ const beforeAllFixture1 = async () => {
     ),
   );
   const build = await Bun.build({
-    entrypoints: [new URL("../apps/api/src/index.ts", import.meta.url).pathname],
+    entrypoints: [entrypoint.pathname],
     target: "browser",
     format: "esm",
   });
@@ -124,8 +124,10 @@ export function receive(socket: Awaited<ReturnType<typeof connect>>, type: strin
     socket.addEventListener("message", listener);
   });
 }
-export function registerFixtureHooks() {
-  beforeAll(beforeAllFixture1, 30000);
+export function registerFixtureHooks(
+  entrypoint = new URL("../apps/api/src/index.ts", import.meta.url),
+) {
+  beforeAll(() => beforeAllFixture1(entrypoint), 30000);
   afterAll(afterAllFixture2);
 }
 

@@ -35,7 +35,7 @@ export async function finishReauth(params: {
 }) {
   const { c, ch, deviceProof, credential, newCounter, rateLimitKeys } = params;
   const db = accounts(c);
-  const { userId, deviceId } = currentSession(c);
+  const { userId, deviceId, familyId, id } = currentSession(c);
   const device = await ensureReauthDevice(db, userId, deviceId);
   const verifiedKeys = await assertDeviceProof(deviceProof, {
     purpose: "reauth",
@@ -44,7 +44,8 @@ export async function finishReauth(params: {
     expectedKeys: expectedDeviceKeys(device),
   });
   await resetAuthFailures(c, rateLimitKeys);
-  const raw = randomToken();
+  // Hash the entire cookie for authentication. The suffix is a logout handle only.
+  const raw = `${randomToken()}.${familyId ?? id}`;
   const rotated = await db.rotateSession({
     userId,
     deviceId,

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { deviceScopeChanged } from "@/application/account/session-changes.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -190,27 +191,39 @@ export class VaultSyncStatus {
     });
   }
 
-  async checkSessionFailure(error: unknown, session: Session | null, accountEpoch: number) {
+  // Logout can hold the session lock while draining sync. Probe without taking that lock.
+  async verifySession(work: SyncWork, session: Session | null) {
+    const current = await api.v1.me().catch((cause: unknown) => {
+      if (cause instanceof ApiError && cause.status === 401) throw cause;
+      throw new TypeError("Session verification unavailable", { cause });
+    });
+    if (!session || !current.approved || deviceScopeChanged(session, current)) {
+      throw new ApiError(401, { error: "SESSION_CHANGED" });
+    }
+    work.verifySession = false;
+  }
+
+  async checkSessionFailure(
+    error: unknown,
+    session: Session | null,
+    accountEpoch: number,
+    work: SyncWork,
+  ) {
     if (
+      work.verifySession ||
       !isApiErrorCode(error, "SESSION_EXPIRED", 401) ||
       !this.isSameApprovedSession(session, accountEpoch)
     ) {
       return error;
     }
-    // Logout can hold the session lock while draining sync. Probe without taking that lock.
+    // Keep the check on the requeued work until the cookie's scope is known.
+    work.verifySession = true;
     try {
-      const current = await api.v1.me();
-      if (
-        current.approved &&
-        current.userId === session?.userId &&
-        current.deviceId === session.deviceId
-      ) {
-        return new TypeError("Session changed during sync", { cause: error });
-      }
+      await this.verifySession(work, session);
+      return new TypeError("Session changed during sync", { cause: error });
     } catch (cause) {
-      if (isDeviceRevokedError(cause)) return cause;
+      return cause;
     }
-    return error;
   }
 
   async handleRunSyncError(
@@ -224,7 +237,7 @@ export class VaultSyncStatus {
         await this.actions().lockRevokedDevice(true);
       }
     } else if (e instanceof ApiError && e.status === 401) {
-      if (accountEpoch === this.runtime.accountGeneration) this.actions().clearCloudSession();
+      if (this.isSameApprovedSession(session, accountEpoch)) this.actions().clearCloudSession();
     } else if (
       this.isSameApprovedSession(session, accountEpoch) &&
       lockEpoch === this.runtime.lockGeneration

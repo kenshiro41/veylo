@@ -20,7 +20,7 @@ const SESSION: Session = {
   createdAt: 1_899_990_000_000,
   credentialId: null,
   lastActivityAt: null,
-  previousId: null,
+  familyId: null,
 };
 
 function createTestApp(

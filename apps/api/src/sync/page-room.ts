@@ -128,7 +128,7 @@ export class PageRoom {
     const workspaceList = v.parse(v.array(workspaceSchema), list);
     const workspaces = await workspaceFingerprint(workspaceList);
     const page = connection.subscribedPage ? { id: connection.subscribedPage, version } : undefined;
-    if (includeWorkspaces && !(await this.authorized(connection))) {
+    if (!(await this.authorized(connection))) {
       closeAccess(socket, connection);
       return;
     }

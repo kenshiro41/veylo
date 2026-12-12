@@ -265,8 +265,16 @@ it("rotates once even with a counterless authenticator and retires the successor
     expiresAt: session.createdAt + 86_400_000,
     lastActivityAt: null,
   });
-  await accounts.removeSession(user.sessionHash, user.deviceHash);
+  const next = { ...rotation(user), enroll: false };
+  expect(await new D1AccountRepository(d1, winner.nextId).rotateSession(next)).toBe(true);
   expect(await accounts.session(winner.nextId)).toBeUndefined();
+  const independentId = crypto.randomUUID();
+  await accounts.startSession({ ...session, id: independentId, familyId: null });
+  await accounts.removeSession(user.sessionHash, "wrong-device");
+  expect(await accounts.session(next.nextId)).toBeDefined();
+  await accounts.removeSession(user.sessionHash, user.deviceHash);
+  expect(await accounts.session(next.nextId)).toBeUndefined();
+  expect(await accounts.session(independentId)).toBeDefined();
 });
 
 it("records explicit activity once, never slides freshness or absolute expiry, and fails closed at both limits", async () => {

@@ -762,8 +762,8 @@
           "notNull": false,
           "autoincrement": false
         },
-        "previous_id": {
-          "name": "previous_id",
+        "family_id": {
+          "name": "family_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -776,9 +776,9 @@
           "columns": ["user_id", "expires_at"],
           "isUnique": false
         },
-        "sessions_previous": {
-          "name": "sessions_previous",
-          "columns": ["previous_id"],
+        "sessions_family": {
+          "name": "sessions_family",
+          "columns": ["family_id"],
           "isUnique": false
         }
       },

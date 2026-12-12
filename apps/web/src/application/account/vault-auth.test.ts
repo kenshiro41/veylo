@@ -164,6 +164,7 @@ it("returns to login after a revoked session is detected, preserves local keys, 
   await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   const fetch = vi
     .fn(async (path: string) => {
+      if (path === "/api/me") return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
       if (path.endsWith("/options")) return Response.json(authOpts());
       if (path.endsWith("/verify")) {
         return Response.json({

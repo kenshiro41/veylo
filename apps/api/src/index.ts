@@ -47,6 +47,7 @@ app.post("/api/logout", async (c) => {
     await accounts(c).removeSession(
       await tokenHash(raw),
       device ? await tokenHash(device) : undefined,
+      raw.split(".")[1],
     );
   }
   for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
