@@ -8,6 +8,7 @@ import {
   previousWorkspaceNameKeys,
   unlockWorkspaces,
   wrapWorkspaceKey,
+  workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import {
   type KeyBundle,
@@ -18,7 +19,7 @@ import {
 import { type KeyHistoryHead } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
 import { assertWorkspaceHistoryContinues } from "./workspace-list.client";
-import { loadWorkspaceTrust } from "./workspace-trust.client";
+import { loadAuthorizedWorkspaceRotation, loadWorkspaceTrust } from "./workspace-trust.client";
 
 const PENDING_WORKSPACE_LABEL = "鍵の更新待ちワークスペース";
 const historyRef = (id: string, head: KeyHistoryHead) =>
@@ -67,6 +68,14 @@ async function claimWorkspaceGrant(params: {
   const { grant } = await api.v1.workspaces.claimGrant(workspace.id, { deviceProof });
   const { checkpoint } = grant;
   if (!isCurrent() || !grantMatchesWorkspace(workspace, grant)) {
+    return { ...workspace, keyPending: true };
+  }
+  const authorized = await loadAuthorizedWorkspaceRotation(store, workspace.id);
+  if (
+    authorized &&
+    (await workspaceCheckpointDigest(checkpoint)) !==
+      (await workspaceCheckpointDigest(authorized.checkpoint))
+  ) {
     return { ...workspace, keyPending: true };
   }
   const trust = await loadWorkspaceTrust(store, workspace.id);

@@ -1,13 +1,13 @@
-import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
-import { api, isApiErrorCode } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
   createWorkspaceKeyGrants,
   rotateWorkspace,
   rotateWorkspaceForMembers,
   signWorkspaceCheckpoint,
+  verifyWorkspaceCheckpoint,
   type Unlocked,
 } from "@veylo/crypto";
 import {
@@ -18,12 +18,54 @@ import {
   type WorkspaceRecipientDevice,
   WORKSPACE_GRANT_SUITE,
 } from "@veylo/shared";
-import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/requests";
+import { type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 import { publishWorkspace, responseMayHaveBeenLost } from "./workspace-publication.client";
-import { loadWorkspaceTrust } from "./workspace-trust.client";
+import {
+  loadAuthorizedWorkspaceRotation,
+  loadWorkspaceTrust,
+  rememberAuthorizedWorkspaceRotation,
+} from "./workspace-trust.client";
 
-const rotationMetaKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
+type RotationRoster = Pick<WorkspaceRotateBody["checkpoint"], "members" | "recipients">;
+
+function memberIdentity(member: RotationRoster["members"][number]) {
+  return JSON.stringify([member.membershipId, member.userId, member.role]);
+}
+
+function recipientIdentity(recipient: WorkspaceRecipientDevice) {
+  return JSON.stringify([memberIdentity(recipient), recipient.deviceId, recipient.keyFingerprint]);
+}
+
+function sameIdentities(left: string[], right: string[]) {
+  return JSON.stringify(left.toSorted()) === JSON.stringify(right.toSorted());
+}
+
+function assertAuthorizedRoster(
+  previous: WorkspaceRotateBody | undefined,
+  workspace: Workspace,
+  roster: RotationRoster,
+  removedIds: string[],
+) {
+  if (!previous && !workspace.grantRequired) return;
+  if (!previous) throw new Error("検証済みの参加資格がありません");
+  const checkpoint = previous.checkpoint;
+  if (
+    !workspace.grantRequired ||
+    checkpoint.keyVersion !== workspace.keyVersion ||
+    checkpoint.historyDigest !== workspace.history?.head.digest
+  ) {
+    throw new Error("検証済みの参加資格と鍵世代が一致しません");
+  }
+  const retained = (entry: { membershipId: string }) => !removedIds.includes(entry.membershipId);
+  if (
+    removedIds.some((id) => !checkpoint.members.some((member) => member.membershipId === id)) ||
+    !sameIdentities(checkpoint.members.filter(retained).map(memberIdentity), roster.members.map(memberIdentity)) ||
+    !sameIdentities(checkpoint.recipients.filter(retained).map(recipientIdentity), roster.recipients.map(recipientIdentity))
+  ) {
+    throw new Error("検証済みの参加資格または配布先と一致しません");
+  }
+}
 
 function validateRemovedMembers(members: WorkspaceMember[], ownerId: string, removedIds: string[]) {
   for (const id of removedIds) {
@@ -102,14 +144,16 @@ async function signAndStageRotation(params: {
   workspace: Workspace;
   identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>;
   removedIds: string[];
+  previous: WorkspaceRotateBody | undefined;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
-  const { store, bundle, keys, workspace, identity, removedIds, assertScope } = params;
+  const { store, bundle, keys, workspace, identity, removedIds, previous, assertScope } = params;
   const baseVersion = workspace.keyVersion ?? 1;
   const roster = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: bundle.id,
     removedIds,
   });
+  assertAuthorizedRoster(previous, workspace, roster, removedIds);
   const rotationId = crypto.randomUUID();
   const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
     bundle,
@@ -151,11 +195,7 @@ async function signAndStageRotation(params: {
       checkpoint,
       grants: grants.map(({ checkpoint: _checkpoint, ...grant }) => grant),
     };
-    assertScope();
-    await store.meta.put({
-      key: rotationMetaKey(workspace.id),
-      value: payload,
-    });
+    await rememberAuthorizedWorkspaceRotation(store, workspace.id, previous, payload, assertScope);
     return payload;
   } finally {
     currentKeyBytes.fill(0);
@@ -177,17 +217,27 @@ async function buildOrReuseRotation(params: {
     throw new Error("承認済み端末の鍵が見つかりません。この端末を再承認してください");
   }
   const baseVersion = workspace.keyVersion ?? 1;
-  const existingRow = await store.meta.get(rotationMetaKey(workspace.id));
-  const staged = v.safeParse(workspaceRotateSchema, existingRow?.value);
-  if (
-    staged.success &&
-    staged.output.baseVersion === baseVersion &&
-    JSON.stringify(staged.output.removedMembershipIds) === JSON.stringify(removedIds) &&
-    staged.output.checkpoint.ownerDeviceId === identity.deviceId
-  ) {
-    return staged.output;
+  const previous = await loadAuthorizedWorkspaceRotation(store, workspace.id);
+  if (previous) {
+    const checkpoint = previous.checkpoint;
+    if (
+      checkpoint.workspaceId !== workspace.id ||
+      checkpoint.ownerId !== params.bundle.id ||
+      checkpoint.ownerDeviceId !== identity.deviceId ||
+      checkpoint.ownerKeyFingerprint !== identity.fingerprint ||
+      !(await verifyWorkspaceCheckpoint(checkpoint))
+    ) {
+      throw new Error("検証済みの共有鍵配布状態が一致しません");
+    }
+    if (
+      previous.baseVersion === baseVersion &&
+      JSON.stringify(previous.removedMembershipIds) === JSON.stringify(removedIds)
+    ) {
+      params.assertScope();
+      return previous;
+    }
   }
-  return signAndStageRotation({ ...params, identity });
+  return signAndStageRotation({ ...params, identity, previous });
 }
 
 export async function stopSharedWorkspace(params: {
@@ -209,6 +259,9 @@ export async function stopSharedWorkspace(params: {
       workspace,
       removedMembershipIds: members.map(({ id }) => requireValue(id)),
     });
+  }
+  if (await loadAuthorizedWorkspaceRotation(store, workspace.id)) {
+    throw new Error("署名済みの共有鍵配布状態を確認してください");
   }
   const next = await rotateWorkspace(bundle, keys, workspace);
   assertScope();
@@ -238,6 +291,8 @@ export async function rotateSharedWorkspace(params: {
     throw new Error("共有鍵を更新できるのは所有者だけです");
   }
   const removedIds = [...new Set(removedMembershipIds)].toSorted();
+  await reauthenticate(store);
+  assertScope();
   const staged = await buildOrReuseRotation({
     store,
     bundle,
@@ -247,20 +302,8 @@ export async function rotateSharedWorkspace(params: {
     removedIds,
     assertScope,
   });
-  await reauthenticate(store);
   assertScope();
-  try {
-    const remote = await publishWorkspaceRotation(workspace.id, staged, assertScope);
-
-    assertScope();
-    await store.meta.delete(rotationMetaKey(workspace.id));
-    return remote;
-  } catch (error) {
-    if (isApiErrorCode(error, "KEY_CONFLICT", 409)) {
-      await store.meta.delete(rotationMetaKey(workspace.id));
-    }
-    throw error;
-  }
+  return publishWorkspaceRotation(workspace.id, staged, assertScope);
 }
 
 async function publishWorkspaceRotation(

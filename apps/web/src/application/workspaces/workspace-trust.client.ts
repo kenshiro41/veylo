@@ -2,7 +2,34 @@ import * as v from "valibot";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { formatWorkspaceVerificationCode, parseWorkspaceVerificationCode } from "@veylo/crypto";
 import { fingerprintSchema, idSchema, type WorkspaceRecipientDevice } from "@veylo/shared";
+import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
+
+const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
+
+export async function loadAuthorizedWorkspaceRotation(store: LocalStore, workspaceId: string) {
+  return v.parse(v.optional(workspaceRotateSchema), (await store.meta.get(rotationKey(workspaceId)))?.value);
+}
+
+// Retain the last locally signed candidate even after acknowledgement. An API response
+// cannot undo an observed removal or authorize signing a second candidate from the same base.
+export async function rememberAuthorizedWorkspaceRotation(
+  store: LocalStore,
+  workspaceId: string,
+  previous: WorkspaceRotateBody | undefined,
+  next: WorkspaceRotateBody,
+  assertScope: () => void,
+) {
+  await store.transaction("rw", store.meta, async () => {
+    assertScope();
+    const current = await loadAuthorizedWorkspaceRotation(store, workspaceId);
+    if (JSON.stringify(current) !== JSON.stringify(previous)) {
+      throw new Error("共有鍵の配布状態が更新されました");
+    }
+    await store.meta.put({ key: rotationKey(workspaceId), value: next });
+    assertScope();
+  });
+}
 
 const pinSchema = v.object({ userId: idSchema, keyFingerprint: fingerprintSchema });
 const trustSchema = v.record(idSchema, pinSchema);
