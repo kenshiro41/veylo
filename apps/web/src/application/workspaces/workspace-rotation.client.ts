@@ -1,5 +1,5 @@
 import { reauthenticate } from "@/application/account/passkeys.client";
-import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
+import { buildDeviceProof, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { api } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
@@ -8,6 +8,7 @@ import {
   rotateWorkspaceForMembers,
   signWorkspaceCheckpoint,
   verifyWorkspaceCheckpoint,
+  workspaceCheckpointDigest,
   type Unlocked,
 } from "@veylo/crypto";
 import {
@@ -320,14 +321,42 @@ export async function rotateSharedWorkspace(params: {
     assertScope,
   });
   assertScope();
-  return publishWorkspaceRotation(workspace.id, staged, assertScope);
+  return publishWorkspaceRotation(store, staged, assertScope);
 }
 
-async function publishWorkspaceRotation(
-  workspaceId: string,
+async function confirmWorkspaceRotation(
+  store: LocalStore,
   payload: WorkspaceRotateBody,
   assertScope: () => void,
 ) {
+  const { workspaceId, ownerDeviceId } = payload.checkpoint;
+  const identity = await loadDeviceIdentity(store);
+  const expected = payload.grants.find((grant) => grant.targetDeviceId === ownerDeviceId);
+  if (!identity || identity.deviceId !== ownerDeviceId || !expected) return false;
+  assertScope();
+  const { challenge } = await api.v1.workspaces.grantOptions(workspaceId);
+  const deviceProof = await buildDeviceProof(identity, "workspace-grant", challenge);
+  assertScope();
+  const { grant } = await api.v1.workspaces.claimGrant(workspaceId, { deviceProof });
+  const { checkpoint, ...received } = grant;
+  const [actualDigest, expectedDigest] = await Promise.all([
+    workspaceCheckpointDigest(checkpoint),
+    workspaceCheckpointDigest(payload.checkpoint),
+  ]);
+  assertScope();
+  return (
+    actualDigest === expectedDigest &&
+    checkpoint.signature === payload.checkpoint.signature &&
+    JSON.stringify(received) === JSON.stringify(expected)
+  );
+}
+
+async function publishWorkspaceRotation(
+  store: LocalStore,
+  payload: WorkspaceRotateBody,
+  assertScope: () => void,
+) {
+  const { workspaceId } = payload.checkpoint;
   try {
     await api.v1.workspaces.rotate(workspaceId, payload);
   } catch (error) {
@@ -345,6 +374,9 @@ async function publishWorkspaceRotation(
           workspace.history?.head.digest === payload.checkpoint.historyDigest,
       )
     ) {
+      throw error;
+    }
+    if (!(await confirmWorkspaceRotation(store, payload, assertScope).catch(() => false))) {
       throw error;
     }
     return remote;
