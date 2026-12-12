@@ -52,9 +52,27 @@ vi.mock("@/application/vault.client", () => ({
 vi.mock("@blocknote/react", () => ({
   BlockNoteViewRaw: ({ editable }: { editable: boolean }) =>
     createElement("div", { contentEditable: editable }),
+  BlockPopover: () => null,
   ComponentsContext: createContext(undefined),
+  DesktopFormattingToolbarController: () => null,
+  DragHandleMenu: () => null,
+  EmojiPickerController: () => null,
+  ExtendButton: () => null,
+  FilePanelController: () => null,
+  FormattingToolbar: () => null,
   FormattingToolbarController: () => null,
+  LinkToolbarController: () => null,
+  MobileFormattingToolbarController: () => null,
+  SideMenu: () => null,
   SideMenuController: () => null,
+  SuggestionMenuController: () => null,
+  TableCellButton: () => null,
+  TableHandle: () => null,
+  TableHandlesController: () => null,
+  getFormattingToolbarItems: () => [],
+  preventFocusOnTap: () => {},
+  useBlockNoteEditor: () => lifecycle.editor,
+  useComponentsContext: () => undefined,
   useCreateBlockNote: (
     options?: { resolveFileUrl?: (value: string) => Promise<string> },
     deps?: readonly unknown[],
@@ -65,8 +83,21 @@ vi.mock("@blocknote/react", () => ({
       ? lifecycle.nextEditor
       : lifecycle.editor;
   },
+  useEditorDOMElement: () => null,
+  useExtension: () => ({}),
+  useExtensionState: () => undefined,
+  usePortalElement: () => null,
+  useVirtualKeyboard: () => false,
 }));
-vi.mock("@blocknote/ariakit", () => ({ components: { FilePanel: {} } }));
+vi.mock("@blocknote/ariakit", () => ({
+  components: {
+    FormattingToolbar: {},
+    LinkToolbar: {},
+    FilePanel: {},
+    SuggestionMenu: {},
+    Generic: { Toolbar: {}, Form: {}, Menu: {} },
+  },
+}));
 let root: Root;
 let container: HTMLDivElement;
 let page: PageDocument;

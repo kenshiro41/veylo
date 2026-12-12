@@ -4,21 +4,17 @@ import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
 import oxlintConfig from "./.oxlintrc.json";
 import { mutatorBrowserSetupPlugin } from "./scripts/mutator/browser-setup-plugin";
+import {
+  browserIncludes,
+  browserNonIsolated,
+  nodeIncludes,
+  nodeNonIsolated,
+  nodeTestPatterns,
+} from "./scripts/vitest-projects";
 
 const webAlias = fileURLToPath(new URL("./apps/web/src", import.meta.url));
-const nodeTestPatterns = [
-  "apps/web/src/**/*.node.test.ts",
-  "packages/{crypto,storage,sync}/src/**/*.node.test.ts",
-  "tests/**/*.node.test.ts",
-];
-const nodeIsolatedTestPatterns = [
-  "apps/api/src/devices/device-room.test.ts",
-  "apps/api/src/integration/**/*.test.ts",
-  "apps/api/src/sync/page-room.test.ts",
-  "apps/web/src/router.node.test.ts",
-  "apps/web/src/server.test.ts",
-];
-const browserPackageTestPatterns = ["packages/{crypto,storage,sync}/src/**/*.test.ts"];
+// Mutator setup collects coverage per file and cannot share cached modules.
+const mutationIsolation = process.env.VEYLO_MUTATION_ISOLATE === "1";
 const createBrowserProjectConfig = () => ({
   resolve: { alias: { "@": webAlias } },
   plugins: [mutatorBrowserSetupPlugin()],
@@ -97,16 +93,9 @@ export default defineConfig({
           name: "node",
           environment: "node",
           pool: "threads",
-          isolate: false,
+          isolate: mutationIsolation,
           testTimeout: 30000,
-          include: [
-            "apps/api/src/**/*.test.ts",
-            ...nodeTestPatterns,
-            "scripts/css-modules.test.ts",
-            "scripts/css-modules-build.test.ts",
-            "packages/{api-client,auth,core,db,shared}/src/**/*.test.ts",
-          ],
-          exclude: nodeIsolatedTestPatterns,
+          include: nodeNonIsolated,
         },
       },
       {
@@ -117,17 +106,17 @@ export default defineConfig({
           pool: "threads",
           isolate: true,
           testTimeout: 30000,
-          include: nodeIsolatedTestPatterns,
+          include: nodeIncludes,
+          exclude: nodeNonIsolated,
         },
       },
       {
         ...createBrowserProjectConfig(),
         test: {
           name: "browser-packages",
-          isolate: false,
+          isolate: mutationIsolation,
           testTimeout: 30000,
-          include: browserPackageTestPatterns,
-          exclude: nodeTestPatterns,
+          include: browserNonIsolated,
           browser: createBrowserRuntimeConfig(),
         },
       },
@@ -137,8 +126,8 @@ export default defineConfig({
           name: "browser",
           isolate: true,
           testTimeout: 30000,
-          include: ["apps/web/src/{application,ui}/**/*.test.ts", "tests/**/*.test.ts"],
-          exclude: nodeTestPatterns,
+          include: browserIncludes,
+          exclude: [...nodeTestPatterns, ...browserNonIsolated],
           browser: createBrowserRuntimeConfig(),
         },
       },

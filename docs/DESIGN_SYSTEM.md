@@ -2,7 +2,7 @@
 
 ## トークン
 
-`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤーも共通変数から選ぶ。エディタの独立したテーマ境界は BlockNote の `data-color-scheme` を利用する。共通 UI とエディタは同じトークンを参照し、BlockNote の既定テーマより優先されるセレクタで色を対応付ける。Primary ボタンはアプリアイコンの背景色と同じ `--primary` を両テーマで使用し、`--on-primary` と `--primary-hover` で文字色と操作状態を表現する。選択文字・フォーカス等の `--accent` はライトでは `--primary`、ダークでは可読性の高い同系色を使用する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
+`apps/web/src/tokens.css` を共通トークンの正本とする。色は用途（paper、canvas、ink、muted、accent、line、wash、hover）で選び、ライト・ダークで同じ変数名を使う。文字サイズ・余白・角丸・境界線・フォーカス・レイヤー（`--layer-editor-chrome`、`--layer-notification`、`--layer-backdrop`、`--layer-sidebar`、`--layer-popover`、`--layer-modal`）・浮動要素の影（`--shadow-popover`）・無効状態の透過度（`--disabled-opacity`）も共通変数から選ぶ。エディタの独立したテーマ境界は BlockNote の `data-color-scheme` を利用する。共通 UI とエディタは同じトークンを参照し、BlockNote の既定テーマより優先されるセレクタで色を対応付ける。Primary ボタンはアプリアイコンの背景色と同じ `--primary` を両テーマで使用し、`--on-primary` と `--primary-hover` で文字色と操作状態を表現する。選択文字・フォーカス等の `--accent` はライトでは `--primary`、ダークでは可読性の高い同系色を使用する。状態は `accent`、`wash`、`hover`、`focus-ring`、`focus-offset` を使用する。装飾的な区切りや面の境界には `line`、入力欄やボタンなど操作部品の識別に必要な境界には `control-line` を用いる。ダークテーマでは操作部品の境界・フォーカスと隣接色のコントラスト比 3:1 以上を確保する。
 
 ### サイズ体系・整列・状態表現
 
@@ -43,6 +43,13 @@ Storybook は `http://127.0.0.1:6006` で起動し、静的出力は `apps/web/s
 トークン値の正本は tokens.css、Props と実行可能な使用例は Story の Autodocs、使用方針は本書を正本とする。共通 UI 変更時は適用可能なバリアント・状態を Story に反映する。ライト / ダーク、PC / モバイルの viewport を切り替え、hover、Tab / Shift+Tab、Enter、Escape、フォーカス表示を確認する。操作ボタンには意味のあるラベル、アイコンボタンには accessible name、入力エラーには説明との関連付けを用いる。
 
 単一選択は SearchSelect、タグの複数選択・追加は TagSelect、入力ラベルは Field、確認を伴うモーダルは Dialog（通常幅は `size="md"`、競合比較など広い表示には `size="lg"` (`min(92vw, 920px)`) を指定し、起点が非表示になる画面遷移では、パネルの寿命を包含する所有者が現在の復帰先を参照する `finalFocus` を指定）、補足説明には IconTooltip を利用する。ネイティブ input を Field に組み合わせる。復旧キー入力は RecoveryKeyField を使い、必須・任意・無効化の条件と秘密値の所有・破棄は各フォームが担当する。独立した共通 Menu は存在する場合にカタログへ追加する。
+
+### エディタの浮動 UI・Slash Menu・コマンド契約
+
+- **Portal 境界とテーマ継承**: BlockNote の `ComponentsContext` / 拡張コントローラー（Formatting Toolbar、Link Toolbar / Form Popover、Color Picker、Side / Block Menu、Table Handles / Menus、File Panel、Slash Menu、Emoji Picker、Tooltip）はすべて `usePortalElement()` が指す `.veylo-editor[data-color-scheme]` 配下へポータルし、`--shadow-popover`、`--layer-popover` 以下、`--disabled-opacity`、および `apps/web/src/ui/primitives/icon.tsx` のストロークアイコン体系へ統一する。ツールバー内ボタンの Tooltip も同様にポータルし、横スクロールコンテナで切り取られないようにする。
+- **Slash Menu の分類と検索**: `apps/web/src/ui/editor/editor-command-catalog.ts` と `editor-commands.client.ts` を正本とし、`基本` / `メディア` / `高度なブロック` の 3 群で構成する。冗長な説明文（subtext）を省き、左アイコン・ラベル・右ショートカットバッジ（タッチ端末では非表示）に整理する。検索は `NFKC`・小文字化・カタカナ→ひらがな正規化で日本語/英語/Markdown 別名に一致させ、空結果はフォーカスを奪わずに `role="status"`（`一致するブロックがありません`）で通知する。IME 変換中の `Arrow` / `Enter` / `Escape` はエディタ側へ通し、候補確定を妨げない。
+- **非破壊オープン契約**: `/` 入力はインラインの `EditorSlashMenuController` を用い、PC Side Menu `+` とモバイルツールバー `+` は `openEditorInsertMenu` / `EditorInsertMenuController`（対象ブロックに追従する検索可能な Ariakit `Combobox` と絵文字ピッカー）を用いる。どちらも開くだけでは文書・Yjs 履歴・Undo スタックを変更せず、項目確定時のみ 1 回の挿入・置換をコミットし、対象ブロックのリモート削除・親ブロック移動時は操作を中断して閉じる。`Escape` キャンセル時は起動元（接続・可視な `+` ボタンまたはエディタ）へフォーカスを戻し、検索入力やキーボード操作は `+` メニュー自身のフォーカス境界内で完結させる。文書の編集領域自体は `--ink` キャレット主体でフォーカスを表示し、メニュー・ツールバー・パネル内の操作部品は `--focus-ring` の `--accent` アウトラインを維持する。
+- **Storybook**: `Editor/SlashMenu`（`Default` / `LongLabels` / `Empty` / `Loading`）で両テーマ・長文折り返し・空結果・a11y を確認する。
 
 Story のデータは架空の値とローカル状態に限定する。認証・ストレージ・同期・ネットワークへの接続は行わない。Autodocs と a11y パネルは単体の確認、Storybook 用 Playwright はカタログの実際の描画・テーマ・操作・axe の検証を担当する。アプリの状態遷移や統合操作は既存 Browser Mode / E2E を正本とし、同じケースを Story に網羅的に複製しない。PR 標準 CI には Storybook 検証を含めず、カタログ変更時に上記コマンドと関連テスト・本番ビルドを個別に実行する。
 

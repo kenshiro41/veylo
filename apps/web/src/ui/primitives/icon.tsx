@@ -26,16 +26,64 @@ const paths: Record<string, string> = {
   download: "M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5",
   upload: "M12 15V3 m-5 5 5-5 5 5 M4 16v5h16v-5",
   order: "M7 15l5 5 5-5 M7 9l5-5 5 5",
-};
+  text: "M4 7V5h16v2 M12 5v14 M9 19h6",
+  heading1: "M4 5v14 M12 5v14 M4 12h8 M16 10l2-2v11 M16 19h4",
+  heading2: "M4 5v14 M11 5v14 M4 12h7 M15 10a2.5 2.5 0 0 1 5 0c0 2.5-5 4-5 9h5",
+  heading3:
+    "M4 5v14 M11 5v14 M4 12h7 M15 9.5a2.5 2.5 0 0 1 4.5 1.5c0 1.4-1.2 2-2.5 2 1.5 0 2.8.8 2.8 2.4A2.6 2.6 0 0 1 15 18",
+  heading4: "M4 5v14 M11 5v14 M4 12h7 M19 19V8l-4 7h5",
+  heading5: "M4 5v14 M11 5v14 M4 12h7 M20 8h-4l-.5 4.5a3 3 0 1 1 0 5.5",
+  heading6:
+    "M4 5v14 M11 5v14 M4 12h7 M19 8.5A3 3 0 0 0 15 11v5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0",
+  bulletList: "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
+  numberedList: "M10 6h10 M10 12h10 M10 18h10 M4 6h1v4 M4 10h2 M4 14h2l-2 3h2",
+  checkList: "M3 5h5v5H3z M12 7h9 M3 14l2 2 4-4 M12 16h9",
+  toggleList: "m4 8 5 4-5 4z M12 7h9 M12 12h9 M12 17h9",
+  quote: "M6 17h3l2-4V7H5v6h3z M15 17h3l2-4V7h-6v6h3z",
+  code: "m16 18 6-6-6-6 M8 6l-6 6 6 6",
+  divider: "M4 12h16 M7 7h10 M7 17h10",
+  table: "M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14",
+  image: "M3 5h18v14H3z M8.5 10a1.5 1.5 0 1 0 0-.01 M21 15l-5-5L5 19",
+  video: "M3 6h13v12H3z m13 4 5-3v10l-5-3",
+  audio: "M9 18V5l10-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6",
+  emoji: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18 M9 10h.01 M15 10h.01 M8.5 14a4 4 0 0 0 7 0",
+  grip: "M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01",
+  bold: "M6 4h8a4 4 0 0 1 0 8H6z M6 12h9a4 4 0 0 1 0 8H6z",
+  italic: "M19 4h-9 M14 20H5 M15 4 9 20",
+  underline: "M6 4v7a6 6 0 0 0 12 0V4 M4 20h16",
+  strike:
+    "M4 12h16 M16 7.5c0-2-1.8-3.5-4-3.5s-4 1.3-4 3.2c0 1.4.8 2.3 2.5 3 M8 16.5c.4 2 2 3.5 4.2 3.5 2.4 0 4.3-1.4 4.3-3.5",
+  inlineCode: "m16 18 6-6-6-6 M8 6l-6 6 6 6",
+  alignLeft: "M4 6h16 M4 12h10 M4 18h14",
+  alignCenter: "M4 6h16 M7 12h10 M5 18h14",
+  alignRight: "M4 6h16 M10 12h10 M6 18h14",
+  indent: "M3 6h18 M11 12h10 M3 18h18 M3 9l4 3-4 3",
+  outdent: "M3 6h18 M11 12h10 M3 18h18 M7 9l-4 3 4 3",
+  link: "M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7l-1.5 1.5 M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5",
+  unlink:
+    "M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7l-1.5 1.5 M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5 M3 3l18 18",
+  externalLink: "M15 3h6v6 M10 14 21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+  edit: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+  caption: "M4 6h16v12H4z M8 14h8",
+  replace: "M3 12a9 9 0 0 1 15-6.7L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15 6.7L3 16 M3 21v-5h5",
+  eye: "M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6 M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6",
+  mergeCells: "M3 5h18v14H3z M9 5v14 M15 5v14 M8 12h8",
+  loader: "M12 3a9 9 0 1 1-6.4 2.6",
+} as const satisfies Record<string, string>;
+
+export type IconName = keyof typeof paths;
+
 export function Icon({
   name,
   size = 16,
   style,
 }: {
-  name: string;
+  name: IconName | (string & {});
   size?: number;
   style?: CSSProperties;
 }) {
+  const pathMap: Record<string, string> = paths;
   return (
     <svg
       aria-hidden="true"
@@ -49,7 +97,7 @@ export function Icon({
       strokeLinejoin="round"
       style={style}
     >
-      <path d={paths[name] ?? paths.note} />
+      <path d={pathMap[name] ?? paths.note} />
     </svg>
   );
 }

@@ -1,32 +1,51 @@
-import { components } from "@blocknote/ariakit";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import {
   BlockNoteViewRaw,
-  type Components,
   ComponentsContext,
+  DesktopFormattingToolbarController,
+  EmojiPickerController,
+  FilePanelController,
+  LinkToolbarController,
   SideMenuController,
+  TableHandlesController,
   useCreateBlockNote,
 } from "@blocknote/react";
-import { type ChangeEvent, type ComponentProps, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { prepareBody } from "@/application/pages/page-crdt.client";
 import {
-  updatePage,
-  report,
-  uploadAttachment,
   attachmentUrl,
-  releaseAttachmentUrl,
-  pageDocument,
-  useVault,
   markPageDirty,
+  pageDocument,
+  releaseAttachmentUrl,
+  report,
+  updatePage,
+  uploadAttachment,
+  useVault,
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import { editorComponents } from "@/ui/editor/editor-components.client";
+import {
+  EditorSideMenu,
+  EditorTableCellHandle,
+  EditorTableExtendButton,
+  EditorTableHandle,
+  emojiPickerFloatingOptions,
+  filePanelFloatingOptions,
+  formattingToolbarFloatingOptions,
+  linkToolbarFloatingOptions,
+  sideMenuFloatingOptions,
+} from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
-import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
+import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
+import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
+import {
+  CompactFormattingToolbarController,
+  EditorFormattingToolbar,
+} from "@/ui/editor/editor-toolbar.client";
 import { type EditorSearchTarget } from "@/ui/editor/page-find-dom.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
-import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/editor.module.css";
 
@@ -182,61 +201,45 @@ export default function Editor({
         editable={!readOnly}
         theme={dark ? "dark" : "light"}
         sideMenu={false}
-        formattingToolbar={!readOnly && !compact}
+        formattingToolbar={false}
+        slashMenu={false}
+        linkToolbar={false}
+        filePanel={false}
+        tableHandles={false}
+        emojiPicker={false}
       >
-        {!readOnly &&
-          (compact ? (
-            <CompactFormattingToolbarController />
-          ) : (
-            <SideMenuController floatingUIOptions={floatingUIOptions} />
-          ))}
+        {!readOnly ? (
+          <>
+            <EditorSlashMenuController />
+            <EditorInsertMenuController />
+            <EmojiPickerController
+              triggerCharacter=":"
+              floatingUIOptions={emojiPickerFloatingOptions}
+            />
+            <FilePanelController floatingUIOptions={filePanelFloatingOptions} />
+            <LinkToolbarController floatingUIOptions={linkToolbarFloatingOptions} />
+            <TableHandlesController
+              tableHandle={EditorTableHandle}
+              tableCellHandle={EditorTableCellHandle}
+              extendButton={EditorTableExtendButton}
+            />
+            {compact ? (
+              <CompactFormattingToolbarController />
+            ) : (
+              <>
+                <DesktopFormattingToolbarController
+                  formattingToolbar={EditorFormattingToolbar}
+                  floatingUIOptions={formattingToolbarFloatingOptions}
+                />
+                <SideMenuController
+                  sideMenu={EditorSideMenu}
+                  floatingUIOptions={sideMenuFloatingOptions}
+                />
+              </>
+            )}
+          </>
+        ) : null}
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
   );
 }
-
-type AttachmentInputProps = ComponentProps<Components["FilePanel"]["FileInput"]>;
-
-function selectAttachmentFile(onChange: AttachmentInputProps["onChange"]) {
-  return (event: ChangeEvent<HTMLInputElement>) => onChange(event.currentTarget.files?.[0] ?? null);
-}
-
-function AttachmentInput({ accept, placeholder, onChange }: AttachmentInputProps) {
-  const selectFile = selectAttachmentFile(onChange);
-  return (
-    <label className={styles.attachmentPicker}>
-      <input className="bn-visually-hidden" type="file" accept={accept} onChange={selectFile} />
-      <Icon name="upload" size={16} />
-      {placeholder}
-    </label>
-  );
-}
-
-const editorComponents: Components = {
-  ...components,
-  FilePanel: { ...components.FilePanel, FileInput: AttachmentInput },
-};
-
-const floatingUIOptions: NonNullable<
-  ComponentProps<typeof SideMenuController>["floatingUIOptions"]
-> = {
-  useFloatingOptions: {
-    placement: "left",
-    middleware: [
-      {
-        name: "blockContentCenter",
-        fn: ({ elements, y }) => {
-          const reference = elements.reference;
-          const block = reference instanceof Element ? reference : reference.contextElement;
-          const content = block?.querySelector(".bn-block-content");
-          if (!block || !content) return {}; // Center on this block's content, excluding nested child blocks.
-          const blockRect = block.getBoundingClientRect();
-          const contentRect = content.getBoundingClientRect();
-          return {
-            y: y + (contentRect.top + contentRect.bottom - blockRect.top - blockRect.bottom) / 2,
-          };
-        },
-      },
-    ],
-  },
-};
