@@ -450,7 +450,8 @@ it("commits signed role changes with the key generation and retains member acces
   const history = makeHistorySegment(workspaceId, 1);
   const initial = makeRotation(f, recipients, history);
   expect(await ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, initial)).toBe("committed");
-  expect(await ownerDb.changeWorkspaceRole(ownerId, workspaceId, membership1, "viewer")).toBe(false);
+  const legacyChange = await ownerDb.changeWorkspaceRole(ownerId, workspaceId, membership1, "viewer");
+  expect(legacyChange).toBe(false);
   const viewerHistory = {
     ...makeHistorySegment(workspaceId, 2, "K"),
     previous: history.head,
