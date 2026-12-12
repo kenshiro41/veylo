@@ -476,12 +476,12 @@ it.each(["workspace", "notes", undefined])(
       .fn<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
     pages.get.mockReturnValue({ fetch: forward });
-    const legacy = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor&membership=1`;
+    const legacy = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
     expect(await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" }))).toEqual({
       status: 409,
       body: { error: "CLIENT_UPDATE_REQUIRED" },
     });
-    const path = `/sync/socket?workspace=${workspaceId}&notify=selective&membership=1`;
+    const path = `/sync/socket?workspace=${workspaceId}&notify=selective`;
     const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
     expect(response.status).toBe(kind === "workspace" ? 204 : 404);
     if (kind === "workspace") {
@@ -491,7 +491,6 @@ it.each(["workspace", "notes", undefined])(
       );
       const request = forward.mock.calls[0][0];
       expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
-      expect(request.headers.get("X-Veylo-Workspace-Membership")).toBe("1");
       expect(request.headers.get("X-Veylo-User")).toBe(userId);
       expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
     } else {

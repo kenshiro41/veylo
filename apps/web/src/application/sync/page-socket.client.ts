@@ -49,7 +49,7 @@ export class VaultSocket {
   ) {
     this.connection = new ManagedSocket({
       path: "/api/sync/socket",
-      params: { notify: "selective", workspace: workspaceId, membership: "1" },
+      params: { notify: "selective", workspace: workspaceId },
       pingOnOpen: true,
       heartbeatMs: 60_000,
       onConnecting: () => this.armFallback(),

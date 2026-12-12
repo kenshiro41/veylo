@@ -15,8 +15,6 @@ import {
   streamRequestSchema,
   syncFingerprint,
   workspaceFingerprint,
-  type Workspace,
-  withoutWorkspaceMembership,
   workspaceSchema,
 } from "@veylo/shared";
 import { type Env } from "../context";
@@ -48,13 +46,6 @@ import {
 } from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
-
-function statusWorkspaceList(list: Workspace[], workspaceMembership?: boolean) {
-  return v.parse(
-    v.array(workspaceSchema),
-    workspaceMembership ? list : list.map(withoutWorkspaceMembership),
-  );
-}
 
 export class PageRoom {
   constructor(
@@ -141,7 +132,7 @@ export class PageRoom {
         ? repository.head(account.ownerId, workspaceId, { pageId: connection.subscribedPage })
         : undefined,
     ]);
-    const workspaceList = statusWorkspaceList(list, connection.workspaceMembership);
+    const workspaceList = v.parse(v.array(workspaceSchema), list);
     const workspaces = await workspaceFingerprint(workspaceList);
     const page = connection.subscribedPage ? { id: connection.subscribedPage, version } : undefined;
     if (includeWorkspaces && !(await this.authorized(connection))) {
