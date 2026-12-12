@@ -1,3 +1,5 @@
+import { SESSION_ROTATED } from "@/application/account/session-changes.client";
+
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
 const RATE_LIMIT_DELAY_MS = 60_000;
@@ -20,7 +22,7 @@ export type ManagedSocketReconnectVerifier = () => Promise<() => ManagedSocketVe
 export type ManagedSocketReconnectAction =
   | "reconnect"
   | "stop"
-  | { verify: ManagedSocketReconnectVerifier };
+  | { verify: ManagedSocketReconnectVerifier; required?: boolean };
 
 type ManagedSocketOptions = {
   path: string;
@@ -40,6 +42,7 @@ export class ManagedSocket {
   private stopped = false;
   private retry?: ReturnType<typeof setTimeout>;
   private retryGeneration = 0;
+  private requiredProbe?: ManagedSocketReconnectVerifier;
   private heartbeat?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
   private delay = INITIAL_BACKOFF_MS;
@@ -59,6 +62,7 @@ export class ManagedSocket {
   start() {
     if (this.stopped) return;
     window.addEventListener("online", this.onOnline);
+    window.addEventListener(SESSION_ROTATED, this.onRotation);
     this.connect();
   }
 
@@ -99,6 +103,10 @@ export class ManagedSocket {
 
   reconnectNow() {
     if (this.stopped || !navigator.onLine || Date.now() < this.rateLimitedUntil) return false;
+    if (this.requiredProbe) {
+      if (!this.retry) this.scheduleRetry(this.requiredProbe);
+      return true;
+    }
     this.cancelRetry();
     this.delay = INITIAL_BACKOFF_MS;
     this.options.onBeforeReconnectNow?.();
@@ -116,12 +124,15 @@ export class ManagedSocket {
     if (this.stopped) return;
     this.stopped = true;
     window.removeEventListener("online", this.onOnline);
+    window.removeEventListener(SESSION_ROTATED, this.onRotation);
     this.cancelRetry();
     this.clearSocketTimers();
     const socket = this.currentSocket;
     this.currentSocket = undefined;
     socket?.close();
   }
+
+  private onRotation = () => this.currentSocket?.close();
 
   private onOnline = () => {
     if (this.stopped) return;
@@ -189,12 +200,17 @@ export class ManagedSocket {
       reason: event.reason,
       opened,
     });
+    const probe = typeof action === "object" ? action : undefined;
+    if (probe?.required) this.requiredProbe = probe.verify;
     if (this.stopped || action === "stop" || !navigator.onLine) return;
+    this.retryAfterClose(event, probe?.verify);
+  }
+
+  private retryAfterClose(event: CloseEvent, verify?: ManagedSocketReconnectVerifier) {
     if (event.code === 1008 && event.reason === "RATE_LIMITED") {
       this.delay = RATE_LIMIT_DELAY_MS;
       this.rateLimitedUntil = Date.now() + RATE_LIMIT_DELAY_MS;
     }
-    const verify = typeof action === "object" ? action.verify : undefined;
     this.scheduleRetry(verify);
   }
 
@@ -208,7 +224,7 @@ export class ManagedSocket {
         return;
       }
       this.retry = undefined;
-      this.connect();
+      if (!this.requiredProbe) this.connect();
     }, wait);
     this.delay = Math.min(this.delay * 2, MAX_BACKOFF_MS);
   }
@@ -225,6 +241,7 @@ export class ManagedSocket {
     const outcome = apply();
     if (attempt !== this.retryGeneration) return;
     if (outcome === "connect") {
+      this.requiredProbe = undefined;
       this.connect();
       return;
     }

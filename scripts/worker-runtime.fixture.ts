@@ -177,3 +177,15 @@ async function seedOwnerAndPeer() {
   }
 }
 import { applyMigrations } from "../tests/fixtures/d1-migrations";
+
+export function nextClose(socket: Awaited<ReturnType<typeof connect>>) {
+  return new Promise<{ code: number; reason: string }>((resolve) => {
+    socket.addEventListener(
+      "close",
+      (event: { code?: number; reason?: string }) => {
+        resolve({ code: event.code ?? 1000, reason: event.reason ?? "" });
+      },
+      { once: true },
+    );
+  });
+}

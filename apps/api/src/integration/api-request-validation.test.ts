@@ -209,7 +209,7 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
   const logout = await call("/logout", {});
   expect(logout.status).toBe(200);
   expect(cookies()).toContain("veylo_session=;");
-  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
+  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"), undefined);
   for (const [path, body] of [
     [`/devices/${deviceId}/approve`, {}],
     ["/auth/reauth/options", {}],
@@ -236,13 +236,30 @@ it("ends all account sessions after recent authentication while preserving appro
     expect(cookies()).toContain(`veylo_${name}=;`);
   }
 });
+it("records activity only for the approved Cookie identity and never requests human clearance on expiry", async () => {
+  const activity = "/session/activity";
+  const scope = { userId, deviceId };
+  expect((await call(activity, scope, "POST", { Cookie: "" }, false)).status).toBe(401);
+  for (const mismatch of [{ userId: crypto.randomUUID() }, { deviceId: crypto.randomUUID() }]) {
+    expect(await result(await call(activity, { ...scope, ...mismatch }))).toEqual({
+      status: 409,
+      body: { error: "SESSION_CHANGED" },
+    });
+  }
+  expect(accounts.recordActivity).not.toHaveBeenCalled();
+  expect(await result(await call(activity, scope))).toEqual({ status: 200, body: { ok: true } });
+  expect(accounts.recordActivity).toHaveBeenCalledExactlyOnceWith(userId);
+});
 it("logs out over HTTPS and expires the Secure host session cookie", async () => {
   env.APP_ORIGIN = "https://vault.example.org";
   const response = await call("/logout", {}, "POST", {
-    Cookie: "__Host-veylo_session=session-token",
+    Cookie: "__Host-veylo_session=session-token; __Host-veylo_device=active.other",
   });
   expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
-  expect(accounts.removeSession).toHaveBeenCalledWith(await tokenHash("session-token"));
+  expect(accounts.removeSession).toHaveBeenCalledWith(
+    await tokenHash("session-token"),
+    await tokenHash("active"),
+  );
   for (const attribute of ["__Host-veylo_session=;", "Max-Age=0", "Path=/", "Secure"]) {
     expect(cookies()).toContain(attribute);
   }

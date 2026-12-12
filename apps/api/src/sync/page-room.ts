@@ -191,6 +191,7 @@ export class PageRoom {
     const code = syncErrorCode(error);
     if (status === 500) logFailure("WS_SYNC_FAILED", context);
     else logOperation(operation, code, context);
+    if (status === 401) return socket.close(1008, "SESSION_EXPIRED");
     this.reply(socket, {
       type: "error",
       mutationId: meta.mutationId,
@@ -276,6 +277,11 @@ export class PageRoom {
   }
   private async readStream(socket: RoomSocket, connection: Connection, read: StreamRequest) {
     if (connection.pageId !== scopeRoom || !connection.selective) throw new HTTPException(403);
+    if (read.pageId === null && !(await this.authorized(connection))) {
+      closeAccess(socket, connection);
+      return;
+    }
+    // Subscribe before the snapshot so a concurrent body-only update cannot fall into a gap.
     const current = v.parse(connectionSchema, socket.deserializeAttachment());
     if (read.selection !== undefined && read.selection >= (current.selection ?? 0)) {
       socket.serializeAttachment({

@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import { rotation, registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { database, eq, schema, D1AccountRepository } from "./index";
 registerFixtureHooks();
 it("registers a spare credential under an approved session and never replaces an existing ID", async () => {
@@ -125,6 +125,11 @@ it("expires sessions precisely and only lists active sessions owned by the accou
     expect(await accounts.approvedSessions(crypto.randomUUID())).toEqual([]);
     expect(await accounts.listSessions(crypto.randomUUID())).toEqual([]);
     clock.mockReturnValue(input.expiresAt);
+    expect(await accounts.session(input.sessionHash)).toBeDefined();
+    await database(d1)
+      .update(schema.sessions)
+      .set({ expiresAt: now })
+      .where(eq(schema.sessions.id, input.sessionHash));
     expect(await accounts.session(input.sessionHash)).toBeUndefined();
     expect(await accounts.listSessions(input.bundle.id)).toEqual([]);
     expect(await accounts.approvedSessions(input.bundle.id)).toEqual([]);
@@ -236,18 +241,96 @@ it("ends every account session without losing device approval or affecting other
     status: "approved",
   });
 });
-it("reauthenticates only the selected session and removes it on logout", async () => {
-  const input = await register();
-  const now = Date.now() + 100;
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-  try {
-    await accounts.reauthenticate(input.sessionHash);
-    expect((await accounts.session(input.sessionHash))?.session.reauthAt).toBe(now);
-    await accounts.removeSession(input.sessionHash);
-    expect(await accounts.session(input.sessionHash)).toBeUndefined();
-  } finally {
-    clock.mockRestore();
+it("rotates once even with a counterless authenticator and retires the successor on racing device logout", async () => {
+  const user = await register();
+  const old = new D1AccountRepository(d1, user.sessionHash);
+  const attempts = [rotation(user), rotation(user)];
+  const results = await Promise.all(attempts.map((input) => old.rotateSession(input)));
+  expect(results.filter(Boolean)).toHaveLength(1);
+  const winner = attempts[results.indexOf(true)];
+  expect(await accounts.session(user.sessionHash)).toBeUndefined();
+  expect(await accounts.session(attempts[results.indexOf(false)].nextId)).toBeUndefined();
+  await expect(old.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  expect(await old.approvedRoomSession(user.sessionHash, user.bundle.id)).toBe(false);
+  expect(
+    await old.deviceRoomSession(user.sessionHash, user.bundle.id, user.deviceId),
+  ).toBeUndefined();
+  await accounts.removeSession(user.sessionHash, "other-device");
+  const { session } = requireValue(await accounts.session(winner.nextId));
+  expect(session).toMatchObject({
+    credentialId: user.credential.id,
+    userId: user.bundle.id,
+    deviceId: user.deviceId,
+    reauthAt: session.createdAt,
+    expiresAt: session.createdAt + 86_400_000,
+    lastActivityAt: null,
+  });
+  await accounts.removeSession(user.sessionHash, user.deviceHash);
+  expect(await accounts.session(winner.nextId)).toBeUndefined();
+});
+
+it("records explicit activity once, never slides freshness or absolute expiry, and fails closed at both limits", async () => {
+  const user = await register();
+  const {
+    bundle: { id },
+    sessionHash,
+    deviceId,
+  } = user;
+  const scoped = new D1AccountRepository(d1, sessionHash);
+  const now = Date.now();
+  const setTimes = (times: { createdAt?: number; lastActivityAt?: number; expiresAt?: number }) =>
+    database(d1).update(schema.sessions).set(times).where(eq(schema.sessions.id, sessionHash));
+  const absolute = now + 30_000;
+  await setTimes({ createdAt: now - 3_500_000, expiresAt: absolute });
+  const before = await accounts.session(sessionHash);
+  expect(before?.session.lastActivityAt).toBeNull();
+  const writes = await Promise.all([scoped.recordActivity(id), scoped.recordActivity(id)]);
+  expect(writes.toSorted((a, b) => a - b)).toEqual([0, 1]);
+  const { session } = requireValue(await accounts.session(sessionHash));
+  expect(session.expiresAt).toBe(absolute);
+  expect(session.reauthAt).toBe(before?.session.reauthAt);
+  expect(session.lastActivityAt).toBeGreaterThanOrEqual(now);
+  expect((await scoped.listSessions(id))[0].expiresAt).toBe(absolute);
+  for (const times of [
+    { lastActivityAt: now - 3_600_000 },
+    { lastActivityAt: now, expiresAt: now },
+    { lastActivityAt: now, expiresAt: now + 7 * 86_400_000 },
+  ]) {
+    await setTimes(times);
+    expect(await accounts.session(sessionHash)).toBeUndefined();
+    expect(await scoped.listSessions(id)).toEqual([]);
+    expect(await scoped.approvedSessions(id)).toEqual([]);
+    expect((await scoped.listDevices(id))[0].sessionCount).toBe(0);
+    expect(await scoped.deviceRoomSession(sessionHash, id, deviceId)).toBeUndefined();
+    expect(await scoped.approvedRoomSession(sessionHash, id)).toBe(false);
+    await expect(scoped.recordActivity(id)).rejects.toThrow("SESSION_EXPIRED");
+    expect(await scoped.rotateSession(rotation(user))).toBe(false);
+    await expect(scoped.updateKeys(id, user.bundle, 1)).rejects.toThrow("SESSION_EXPIRED");
   }
+  expect((await accounts.deviceById(id, deviceId))?.status).toBe("approved");
+});
+
+it("does not grant freshness, enroll keys or advance counters after a failed rotation CAS", async () => {
+  const user = await register();
+  const old = new D1AccountRepository(d1, user.sessionHash);
+  const attempt = { ...rotation(user), newCounter: 2 };
+  await expect(accounts.rotateSession(attempt)).rejects.toThrow("SESSION_EXPIRED");
+  await expect(accounts.recordActivity(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  expect(
+    await old.rotateSession({ ...attempt, credential: { ...user.credential, counter: 1 } }),
+  ).toBe(false);
+  expect(await old.rotateSession({ ...attempt, deviceId: crypto.randomUUID() })).toBe(false);
+  expect(
+    await old.rotateSession({
+      ...attempt,
+      credential: { ...user.credential, publicKey: "replaced" },
+    }),
+  ).toBe(false);
+  await accounts.removeSession(user.sessionHash);
+  expect(await old.rotateSession(attempt)).toBe(false);
+  expect(await accounts.session(attempt.nextId)).toBeUndefined();
+  expect((await accounts.passkey(user.credential.id))?.counter).toBe(0);
+  expect((await accounts.deviceById(user.bundle.id, user.deviceId))?.signPublicKey).toBeNull();
 });
 it("approves pending devices once, isolates account tokens, and revokes all their sessions", async () => {
   const input = await register();

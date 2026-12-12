@@ -405,8 +405,9 @@ export class VaultSync {
       }
     } catch (error) {
       this.throwIfLockedMidSync(error, lockEpoch, accountEpoch);
-      if (this.shouldRequeueOnError(error, lockEpoch, session, accountEpoch)) this.request(work);
-      throw error;
+      const failure = await this.status.checkSessionFailure(error, session, accountEpoch);
+      if (this.shouldRequeueOnError(failure, lockEpoch, session, accountEpoch)) this.request(work);
+      throw failure;
     }
   }
 

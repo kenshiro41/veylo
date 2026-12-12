@@ -1,5 +1,5 @@
 import { type D1Database } from "@cloudflare/workers-types";
-import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
+import { type SQL, and, eq, exists, getTableColumns, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   type Workspace,
@@ -8,11 +8,9 @@ import {
   type Envelope,
   requireValue,
 } from "@veylo/shared";
-import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
+import { databaseNow, sessionCondition, vaultAccessCondition } from "./authorization";
 import {
   users,
-  devices,
-  sessions,
   vaults,
   keyHistorySegments,
   attachments,
@@ -23,7 +21,6 @@ import {
 import {
   currentWorkspaceHistory,
   currentWorkspaceWrappingKey,
-  databaseNow,
   invitationHistoryScope,
   type InvitationHistoryRequest,
   keyHistoryPage,
@@ -373,28 +370,5 @@ export class D1VaultRepository {
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
-  }
-  approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[]) {
-    return this.db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .innerJoin(
-        devices,
-        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
-      )
-      .innerJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.userId, sessions.userId),
-          eq(workspaceMembers.workspaceId, workspaceId),
-        ),
-      )
-      .where(
-        and(
-          gt(sessions.expiresAt, Date.now()),
-          eq(devices.status, "approved"),
-          sessionIds && sessionIdsCondition(sessionIds),
-        ),
-      );
   }
 }

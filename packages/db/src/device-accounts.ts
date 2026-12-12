@@ -1,7 +1,8 @@
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type OobApprovalCommit } from "@veylo/shared";
+import { databaseNow, liveSessionAlias } from "./authorization";
 import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
-import { deviceRoomSession, hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
+import { hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 
 function grantMatchesApproval(
@@ -200,7 +201,8 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
     return true;
   }
 
-  private revokeOtherDevicesOps(userId: string, deviceId: string, guard: ReturnType<typeof sql>) {
+  private revokeOtherDevicesOps(userId: string, deviceId: string) {
+    const revoked = sql`select id from devices where user_id = ${userId} and status = 'revoked'`;
     return [
       this.db
         .update(devices)
@@ -210,19 +212,18 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
             eq(devices.userId, userId),
             ne(devices.id, deviceId),
             ne(devices.status, "revoked"),
-            guard,
+            sql`changes() = 1`,
           ),
         ),
       this.db
         .delete(sessions)
-        .where(and(eq(sessions.userId, userId), ne(sessions.deviceId, deviceId), guard)),
+        .where(and(eq(sessions.userId, userId), inArray(sessions.deviceId, sql`(${revoked})`))),
       this.db
         .delete(deviceKeyGrants)
         .where(
           and(
             eq(deviceKeyGrants.userId, userId),
-            ne(deviceKeyGrants.targetDeviceId, deviceId),
-            guard,
+            inArray(deviceKeyGrants.targetDeviceId, sql`(${revoked})`),
           ),
         ),
     ] as const;
@@ -236,43 +237,46 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
       recentFor: number;
       revokeOtherDevices: boolean;
       grant?: DeviceKeyGrant;
-      now?: number;
+      enrollment?: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
     },
   ) {
     if (!recoverGrantMatches(input.grant, deviceId)) return false;
-    const now = input.now ?? Date.now();
     const pendingValid = sql`exists (
       select 1 from sessions s inner join devices d on d.id = s.device_id
       where s.id = ${input.sessionId} and s.user_id = ${userId} and d.id = ${deviceId}
         and d.user_id = ${userId} and d.status = 'pending'
-        and s.expires_at > ${now} and s.reauth_at >= ${now - input.recentFor}
+        and ${liveSessionAlias} and s.reauth_at > ${databaseNow} - ${input.recentFor}
     )`;
     const recoverGuard = input.grant
       ? sql`${pendingValid} and exists (select 1 from users u where u.id = ${userId} and u.access_key_version = ${input.grant.accessKeyVersion})`
       : pendingValid;
     const approveStmt = this.db
       .update(devices)
-      .set({ status: "approved", approvedAt: now, approvedByDeviceId: deviceId })
+      .set({
+        ...input.enrollment,
+        status: "approved",
+        approvedAt: databaseNow,
+        approvedByDeviceId: deviceId,
+      })
       .where(
         and(
           eq(devices.id, deviceId),
           eq(devices.userId, userId),
           eq(devices.status, "pending"),
+          input.enrollment && isNull(devices.signPublicKey),
           recoverGuard,
         ),
       );
     const grantOps = input.grant
       ? [this.grantInsertStatement(userId, input.grant, sql`changes() = 1`)]
       : [];
-    const results = input.revokeOtherDevices
-      ? await this.db.batch([
-          ...this.revokeOtherDevicesOps(userId, deviceId, recoverGuard),
-          approveStmt,
-          ...grantOps,
-        ])
-      : await this.db.batch([approveStmt, ...grantOps]);
-    const approveIndex = input.revokeOtherDevices ? 3 : 0;
-    return (results[approveIndex]?.meta.changes ?? 0) === 1;
+    // Evaluate the session deadlines once. Crossing a deadline mid-batch must not split recovery.
+    const [approved] = await this.db.batch([
+      approveStmt,
+      ...grantOps,
+      ...(input.revokeOtherDevices ? this.revokeOtherDevicesOps(userId, deviceId) : []),
+    ]);
+    return approved.meta.changes === 1;
   }
 
   protected grantInsertStatement(
@@ -393,7 +397,6 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
   }
 
   async addPendingChallenge(input: typeof challenges.$inferInsert) {
-    const now = Date.now();
     const result = await this.db
       .insert(challenges)
       .select(sql`select ${input.id}, ${input.challenge}, ${input.purpose}, ${input.userId ?? null},
@@ -401,13 +404,9 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
         where exists (select 1 from sessions s inner join devices d on d.id = s.device_id
           where s.id = ${input.sessionId ?? ""} and s.user_id = ${input.userId ?? ""}
           and d.id = ${input.deviceId} and d.user_id = s.user_id and d.status = 'pending'
-          and s.expires_at > ${now})`)
+          and ${liveSessionAlias})`)
       .run();
     return result.meta.changes === 1;
-  }
-
-  deviceRoomSession(sessionId: string, userId: string, deviceId: string) {
-    return deviceRoomSession(this.db, sessionId, userId, deviceId);
   }
 
   hasPendingDevices(userId: string) {

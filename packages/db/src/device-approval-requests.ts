@@ -1,17 +1,16 @@
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { type OobApprovalCommit, type OobApprovalRegistration } from "@veylo/shared";
+import { databaseNow as now, liveSessionAlias } from "./authorization";
 import { deviceApprovalRequests, deviceKeyGrants, devices, users } from "./schema";
 import { D1VaultRepository } from "./vaults";
 
 type TargetSession = { userId: string; deviceId: string; id: string };
 
-const now = sql`cast(unixepoch('subsec') * 1000 as integer)`;
-
 function liveTarget(session: TargetSession) {
   return sql`exists (select 1 from sessions s inner join devices d
     on d.id = s.device_id and d.user_id = s.user_id
     where s.id = ${session.id} and s.user_id = ${session.userId}
-      and s.device_id = ${session.deviceId} and s.expires_at > ${now}
+      and s.device_id = ${session.deviceId} and ${liveSessionAlias}
       and d.status in ('pending', 'approved'))`;
 }
 
@@ -38,7 +37,7 @@ export function approvalRequestGuard(
     inner join devices a on a.id = ${input.approverDeviceId}
     where ${scope} and r.request_id = ${input.oob.requestId} and r.receipt is null
       and r.expires_at > ${now} and s.user_id = r.user_id
-      and s.device_id = r.target_device_id and s.expires_at > ${now}
+      and s.device_id = r.target_device_id and ${liveSessionAlias}
       and u.bundle_version = ${input.oob.bundleVersion}
       and a.user_id = r.user_id and a.encrypt_public_key = ${input.oob.approverEncryptPublicKey}
       and json_extract(r.request, '$.targetFingerprint') = ${input.targetKeyFingerprint}
@@ -140,7 +139,7 @@ export class D1ApprovalRequestRepository extends D1VaultRepository {
           inArray(devices.status, ["pending", "approved"]),
           this.authorized(userId),
           sql`exists (select 1 from sessions s where s.id = ${deviceApprovalRequests.sessionId}
-          and s.user_id = ${userId} and s.device_id = ${devices.id} and s.expires_at > ${now})`,
+          and s.user_id = ${userId} and s.device_id = ${devices.id} and ${liveSessionAlias})`,
         ),
       )
       .get();

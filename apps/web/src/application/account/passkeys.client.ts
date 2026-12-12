@@ -1,5 +1,6 @@
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
 import * as v from "valibot";
+import { SESSION_ROTATED } from "@/application/account/session-changes.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
@@ -356,6 +357,8 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
   const key = withPRF ? await readPasskeyKey(assertion) : undefined;
   const deviceProof = await buildDeviceProof(pair, "reauth", options.challenge);
   await api.v1.auth.reauth.verify({ response: serverResponse(assertion), deviceProof });
+  // Stop using old sockets before a follow-up operation can dispatch sync.
+  window.dispatchEvent(new Event(SESSION_ROTATED));
   if (store) await commitDeviceIdentity(store, pair);
   return key;
 }

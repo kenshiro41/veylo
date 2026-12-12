@@ -51,14 +51,28 @@
 - **Device (`devices`)**: 端末・ブラウザプロファイル単位のレコード（`status`: `pending` / `approved` / `revoked` / `rejected`）。1 年間の端末 Cookie `veylo_device`（SHA-256 ハッシュのみ DB 保存）に加え、端末鍵の `signPublicKey`（ECDSA P-256 SPKI）、`encryptPublicKey`（ECDH P-256 SPKI）、`keyFingerprint`（`SHA-256(veylo binding transcript)`）、`approvedAt`、`approvedByDeviceId` を保持します。
   - `veylo_device` Cookie はアカウント別に最大 16 件の独立した 256-bit トークンを `.` 区切りで保持し、アクティブアカウントのトークンを先頭（index 0）へ昇格します。
   - 初回画面からのスコープなしログイン時は WebAuthn 応答の `userHandle` を復号して対応アカウントの既存端末鍵ペア（`DeviceKeyPair`）を照合・再利用し、承認済み端末状態・信頼ピン・ローカル outbox・同期カーソルを維持したまま複数アカウント間を往復ログインできます。
-- **Session (`sessions`)**: `userId`・`deviceId`・`credentialId` に束縛された 7 日間のセッション（SHA-256 ハッシュのみ DB 保存、再認証タイムスタンプ `reauthAt` は 5 分間有効）。リロード時は `/api/me` で既存セッションを復元し、ロック済み保管庫の解除（`/api/auth/reauth/*`）と新規ログイン（`/api/auth/login/*`）を分離します。`/api/auth/reauth/options` は現在ユーザーの登録済みパスキーのみを `allowCredentials` に指定し（新規ログイン `/api/auth/login/options` は制限しない）、`/api/auth/reauth/verify` の 400 エラーは空メッセージを返さず `ACCOUNT_MISMATCH`・`SESSION_CHANGED`・`PASSKEY_INVALID` などの固定コードで応答します。
+- **Session (`sessions`)**: `userId`・`deviceId`・`credentialId` に束縛された[クラウドセッション](#クラウドセッションの寿命)。リロード時は `/api/me` で既存セッションを復元し、ロック済み保管庫の解除（`/api/auth/reauth/*`）と新規ログイン（`/api/auth/login/*`）を分離します。`/api/auth/reauth/options` は現在ユーザーの登録済みパスキーのみを `allowCredentials` に指定し（新規ログイン `/api/auth/login/options` は制限しない）、`/api/auth/reauth/verify` の 400 エラーは空メッセージを返さず `ACCOUNT_MISMATCH`・`SESSION_CHANGED`・`PASSKEY_INVALID` などの固定コードで応答します。
 - **ログアウト・セッション終了・データ削除の境界**:
   - **ログアウト（`logout()`）**: 未保存編集を確定・永続化してから（保存失敗時は中止）、同期・WebSocket・購読・タイマーを停止し、サーバーセッション終了とメモリ上の鍵・平文・`Y.Doc`・TanStack Store / QueryCache 破棄、対象アカウント DB クローズを実行し、`activeAccountId` を解除して初回画面へ戻ります（暗号化済みキャッシュ・outbox・添付・履歴・カーソル・端末承認・ピンは当該アカウントの `veylo-account-<accountId>` 内に保持）。オフラインや通信失敗でサーバーセッション終了を確定できない場合は `pendingLogoutAccountId` を記録してフェイルクローズ（`"pending-logout"` 画面）とし、オンライン復帰後にログアウト完了するまで旧セッションの無言復元や別アカウントへの切り替えを禁止します。
   - **クラウド同期を停止 / 全端末の同期を停止（`disconnect()` / `disconnect(true)`）**: ローカルファースト編集を継続するため、開いた保管庫と端末承認を維持したままクラウドセッションのみを終了します（「全端末のセッション」内の全端末停止にはパスキー再認証を要求）。再接続は「クラウド同期に再接続」（ロック時は「パスキーで開く」）から行います。
   - **この端末のデータを削除（`deleteLocalData()`）**: サーバーログアウト完了後に当該アカウントの `veylo-account-<accountId>` 自体を削除します。
-- **Turnstile（Bot 対策）**: 未認証の登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（`/api/me` を除く）、および `/api/turnstile/status` に 1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を要求します。検証済みの有効セッションを持つ通常 API・同期・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近 5 分再認証・CSRF 検証・Rate Limiter で防御します。
+- **Turnstile（Bot 対策）**: 未認証の登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（未認証なら直ちに 401 を返す `/api/me`・`/api/session/activity` を除く）、および `/api/turnstile/status` に 1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を要求します。検証済みの有効セッションを持つ通常 API・同期・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近 5 分再認証・CSRF 検証・Rate Limiter で防御します。
 - **自動ロック**: 既定は 5 分間の無操作で自動ロックし、「設定とセキュリティ → セキュリティと復旧」から 5 分 / 15 分 / 30 分を選択できます（無効化不可、非機密設定 `veylo-auto-lock-minutes` のみ `localStorage` へ保存）。鍵は平文で永続化せず、`pagehide` / `freeze` / BFCache 復元時は当該タブのみロックして他タブの編集を中断しません。
 - **Vault Access Key (VAK) と端末別鍵共有 (`device_key_grants`)**: パスキー方式（`kdf: null`）の保管庫ではランダムな 256-bit `VAK` が現行・過去 VMK をラップし、`VAK` 自体は (a) 256-bit 復旧キー、(b) 0 個以上の PRF 対応パスキー鍵、(c) 承認済み端末ごとの署名付き ECDH 鍵共有 `device_key_grants` で保護します。
+
+### クラウドセッションの寿命
+
+[OWASP ASVS V7](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x16-V7-Session-Management.md) と [NIST AAL2 の推奨時間](https://pages.nist.gov/800-63-4/sp800-63b/aal/) を参考に、離席中の利用と Cookie 漏えいのリスクを分けて制限します。AAL2 適合を示すものではありません。
+
+- 登録・ログイン・再認証の成功から **最長 24 時間**、サーバーが最後に記録した操作（初期値は認証時刻）から **1 時間** の早い方で失効します。承認待ちも同じ上限です。重要操作の認証鮮度は認証から **5 分** に限ります。各期限と同時刻以降は拒否し、期限後は新規ログインが必要です。Cookie の Max-Age は 24 時間で、操作では再発行しません。
+- 表示中・オンライン・解除済みの承認端末で信頼済みの `pointerdown` / `keydown` が発生したときだけ、Web は `POST /api/session/activity` に現在の利用者・端末 ID を送ります。タブごとに 5 分間隔で抑制し、D1 は同じ有効セッションの前回記録から 5 分以上経過した場合だけ更新します。タブ数にかかわらず継続利用時の更新は 1 時間あたり最大 12 回です。通知ごとに照合と条件付き UPDATE、更新なしなら認可再確認が発生します。間引きや通信失敗で実際の最終入力より早く期限が来る場合があります。
+- クライアント時刻・バックグラウンド同期・再接続・ping・状態照会・承認通知は延長に使いません。操作通知は人間の存在を証明できず、Cookie を奪った者も送信できるため、絶対期限や認証鮮度を延長するにはユーザー検証付きパスキーと端末証明による再認証が必要です。
+- 再認証は新しい乱数トークンに交換し、D1 で旧ハッシュの置換と認証時刻・期限の再設定を原子的に確定します。新しいセッションは実際に検証したパスキーに束縛します。旧トークン、旧 challenge、進行中の承認要求は引き継ぎません。承認後の照合に必要な同じ利用者・端末の確定済み受領証だけを引き継ぎます。
+- 複数タブの Cookie 変更を Web Locks で直列化し、同時に届いた再認証は D1 で 1 件だけ成功させます。成功タブは古い接続を閉じます。他タブの切断や同期中の旧セッション拒否では現在の Cookie で `/api/me` を再確認し、同じ利用者・端末の承認を確認して同期を再開します。応答喪失で Cookie が更新されなかった場合も旧セッションを復活させません。期限切れや交換失敗は端末失効と区別し、暗号化済み outbox を保持します。ローカル専用・オフラインの解除と自動ロックは独立しています。
+
+### 移行と運用
+
+D1 の `0017_session_lifecycle.sql` を Worker 更新前に適用します。旧セッションには信頼できる操作履歴がなく、過去の再認証でトークンが交換されていないため、有効期限を 0 にして再ログインを要求します。アカウント、端末承認、鍵、暗号文は保持します。移行中に旧 Worker が発行した 24 時間超のセッションも新 Worker は拒否します。旧版は無操作期限を強制できないため、障害時は認証経路を停止して修正版を適用し、旧版へ単純に戻さないでください。
 
 ## 暗号・端末認証・鍵共有フロー
 

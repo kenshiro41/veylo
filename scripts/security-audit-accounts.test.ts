@@ -2,7 +2,6 @@ import * as v from "valibot";
 import {
   deviceRecoveryTranscript,
   loginOptionsResponseSchema,
-  pageSocketMessageSchema,
   reauthOptionsResponseSchema,
 } from "../packages/shared/src/index";
 import {
@@ -202,6 +201,7 @@ test.each(
       await repository.push(user.bundle.id, { id: item.revisionId, baseVersion: 0, item });
     const next = { ...item, revisionId: crypto.randomUUID() };
     const messages: string[] = [];
+    const closures: [number, string][] = [];
     const socket = {
       deserializeAttachment: () => ({
         userId: user.bundle.id,
@@ -211,7 +211,9 @@ test.each(
       }),
       send: (message: string) => messages.push(message),
       serializeAttachment: () => {},
-      close: () => {},
+      close: (code: number, reason: string) => {
+        closures.push([code, reason]);
+      },
     };
     const sessionHash = await tokenHash(user.token);
     const gate = spyOn(D1ItemRepository.prototype, "push");
@@ -230,16 +232,8 @@ test.each(
         socket,
         JSON.stringify({ id: next.revisionId, baseVersion, item: next }),
       );
-      expect(messages.map((message) => v.parse(pageSocketMessageSchema, JSON.parse(message)))).toEqual(
-        [
-          {
-            type: "error",
-            mutationId: next.revisionId,
-            status: 401,
-            data: { error: "SYNC_FAILED" },
-          },
-        ],
-      );
+      expect(messages).toEqual([]);
+      expect(closures).toEqual([[1008, "SESSION_EXPIRED"]]);
       expect((await repository.pull(user.bundle.id, 0)).events.map((event) => event.item)).toEqual(
         baseVersion ? [item] : [],
       );
@@ -659,4 +653,53 @@ test("device recovery enforces atomic multi-PoP rate limits, blocks until TTL ex
     .bind(user.bundle.id)
     .first<{ cnt: number }>();
   expect(remaining?.cnt).toBe(0);
+});
+
+test("reauth rotates the secure cookie, rejects a lost response's token and refuses old challenges with the replacement", async () => {
+  const { pair, user } = await authenticator();
+  const ip = "198.51.100.87";
+  const old = await issueAuthChallenge("reauth", user, ip);
+  const current = await issueAuthChallenge("reauth", user, ip);
+  const verify = (token: string, challenge: typeof old) =>
+    sendAuthVerify({
+      purpose: "reauth",
+      user: { ...user, token },
+      pair,
+      credentialId: user.credentialId,
+      ip,
+      validSignature: true,
+      ...challenge,
+    });
+  const result = await verify(user.token, current);
+  expect(result.status).toBe(200);
+  const cookie = requireValue(
+    result.headers
+      .get("Set-Cookie")
+      ?.split(/,\s*(?=__Host-)/u)
+      .find((s) => s.startsWith("__Host-veylo_session=")),
+  );
+  for (const attribute of ["HttpOnly", "Secure", "Path=/", "SameSite=Strict", "Max-Age=86400"])
+    expect(cookie.includes(attribute)).toBe(true);
+  const replacement = requireValue(/^__Host-veylo_session=([\w-]{43});/u.exec(cookie)?.[1]);
+  const hash = await tokenHash(replacement);
+  expect((await accounts.session(hash))?.session).toMatchObject({
+    userId: user.bundle.id,
+    deviceId: user.deviceId,
+    credentialId: user.credentialId,
+  });
+  expect(await accounts.session(replacement)).toBeUndefined();
+  expect(
+    (await app.request(await request("/auth/reauth/options", user.token, {}), undefined, env))
+      .status,
+  ).toBe(401);
+  const stale = await verify(replacement, old);
+  expect(stale.status).toBe(400);
+  expect(await stale.json()).toEqual({ error: "SESSION_CHANGED" });
+  const logout = await app.request(
+    await request("/logout", user.token, {}, `__Host-veylo_device=${user.deviceToken}`),
+    undefined,
+    env,
+  );
+  expect(logout.status).toBe(200);
+  expect(await accounts.session(hash)).toBeUndefined();
 });

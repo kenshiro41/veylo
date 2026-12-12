@@ -3,10 +3,13 @@ import { type Next, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
+import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
+import { idSchema } from "@veylo/shared";
 import { accountRoutes } from "./account/account-routes";
 import { authRoutes } from "./auth/auth-routes";
+import { readDeviceTokens } from "./auth/device-cookie";
 import { authenticateRequest } from "./auth/session-middleware";
 import { verifyTurnstile } from "./auth/turnstile";
 import {
@@ -39,7 +42,13 @@ app.post("/api/turnstile/verify", verifyTurnstile);
 
 app.post("/api/logout", async (c) => {
   const raw = getCookie(c, cookieName(c, "session"));
-  if (raw) await accounts(c).removeSession(await tokenHash(raw));
+  if (raw) {
+    const device = readDeviceTokens(c)[0];
+    await accounts(c).removeSession(
+      await tokenHash(raw),
+      device ? await tokenHash(device) : undefined,
+    );
+  }
   for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
   return c.json({ ok: true });
 });
@@ -47,6 +56,18 @@ app.post("/api/logout", async (c) => {
 app.use("/api/*", authenticateRequest);
 
 app.get("/api/turnstile/status", (c) => c.json({ ok: true }));
+app.post("/api/session/activity", async (c) => {
+  const session = currentSession(c);
+  const { userId, deviceId } = v.parse(
+    v.object({ userId: idSchema, deviceId: idSchema }),
+    await c.req.json(),
+  );
+  if (session.userId !== userId || session.deviceId !== deviceId) {
+    return c.json({ error: "SESSION_CHANGED" }, 409);
+  }
+  await accounts(c).recordActivity(userId);
+  return c.json({ ok: true });
+});
 app.get("/api/me", async (c) => {
   const session = currentSession(c);
   const device = c.get("device");

@@ -4,7 +4,7 @@ import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.c
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError } from "@/application/vault-core.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { ApiError } from "@veylo/api-client";
+import { api, ApiError, isApiErrorCode } from "@veylo/api-client";
 import {
   type Session,
   type SyncStatus,
@@ -188,6 +188,29 @@ export class VaultSyncStatus {
       pending,
       conflicts,
     });
+  }
+
+  async checkSessionFailure(error: unknown, session: Session | null, accountEpoch: number) {
+    if (
+      !isApiErrorCode(error, "SESSION_EXPIRED", 401) ||
+      !this.isSameApprovedSession(session, accountEpoch)
+    ) {
+      return error;
+    }
+    // Logout can hold the session lock while draining sync. Probe without taking that lock.
+    try {
+      const current = await api.v1.me();
+      if (
+        current.approved &&
+        current.userId === session?.userId &&
+        current.deviceId === session.deviceId
+      ) {
+        return new TypeError("Session changed during sync", { cause: error });
+      }
+    } catch (cause) {
+      if (isDeviceRevokedError(cause)) return cause;
+    }
+    return error;
   }
 
   async handleRunSyncError(

@@ -1,5 +1,7 @@
 import { type Session } from "@veylo/shared";
 
+export const SESSION_ROTATED = "veylo-session-rotated";
+
 function sessionEnvelopeKey(session: Session) {
   const envelope = session.encryptedDisplayName;
   return envelope ? `${envelope.iv}:${envelope.data}` : "";

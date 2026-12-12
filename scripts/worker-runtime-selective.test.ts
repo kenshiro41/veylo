@@ -10,6 +10,7 @@ import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
 import {
   connect,
+  nextClose,
   db,
   peerDevice,
   receive,
@@ -165,9 +166,9 @@ test("revoked devices cannot read the selective history over HTTP or a hibernate
     await db.prepare("update devices set status='revoked' where id=?").bind(peerDevice).run();
     const headers = { Cookie: "__Host-veylo_session=peer-token" };
     expect((await request("/sync?stream=navigation", { headers })).status).toBe(401);
-    const denied = receive(peer, "error");
+    const denied = nextClose(peer);
     peer.send(JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0 }));
-    expect(JSON.parse(await denied)).toMatchObject({ status: 401 });
+    expect(await denied).toEqual({ code: 1008, reason: "SESSION_EXPIRED" });
     const response = await request("/sync?stream=navigation");
     expect(v.safeParse(streamPageSchema, await response.json()).success).toBe(true);
   } finally {

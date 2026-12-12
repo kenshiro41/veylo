@@ -19,6 +19,8 @@ const SESSION: Session = {
   reauthAt: 1_899_999_000_000,
   createdAt: 1_899_990_000_000,
   credentialId: null,
+  lastActivityAt: null,
+  previousId: null,
 };
 
 function createTestApp(

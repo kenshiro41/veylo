@@ -623,3 +623,42 @@ it.each([
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/devices/grant/options");
   },
 );
+
+const expired = () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+
+it.each(["rotated", "expired"] as const)(
+  "retains encrypted edits across a %s session and retries only in the same account",
+  async (reason) => {
+    await save(createItem());
+    const session = testSession();
+    useVault.setState({ session });
+    const queued = await currentDb().queue.toArray();
+    expect(queued).toHaveLength(1);
+    const events: SyncEvent[] = [];
+    const fetch = vi
+      .fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/me") return reason === "rotated" ? Response.json(session) : expired();
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json([]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = v.parse(mutationSchema, jsonBody(init));
+          const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
+          events.push(event);
+          return Response.json(event);
+        }
+        return syncPullResponse(path, events);
+      })
+      .mockResolvedValueOnce(expired());
+    vi.stubGlobal("fetch", fetch);
+    await expect(syncNow()).rejects.toThrow();
+    expect(useVault.getState()).toMatchObject({
+      phase: "open",
+      session: reason === "rotated" ? session : null,
+    });
+    expect(await currentDb().queue.toArray()).toEqual(queued);
+    if (reason === "expired") useVault.setState({ session });
+    await syncNow();
+    expect(events).toHaveLength(1);
+    expect(await currentDb().queue.count()).toBe(0);
+  },
+);

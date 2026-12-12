@@ -29,13 +29,13 @@ export async function finishReauth(params: {
   c: Ctx;
   ch: { challenge: string };
   deviceProof: DeviceProof;
-  credential: { id: string; counter: number };
+  credential: { id: string; publicKey: string; counter: number };
   newCounter: number;
   rateLimitKeys: string[];
 }) {
   const { c, ch, deviceProof, credential, newCounter, rateLimitKeys } = params;
   const db = accounts(c);
-  const { id: sessionId, userId, deviceId } = currentSession(c);
+  const { userId, deviceId } = currentSession(c);
   const device = await ensureReauthDevice(db, userId, deviceId);
   const verifiedKeys = await assertDeviceProof(deviceProof, {
     purpose: "reauth",
@@ -44,14 +44,18 @@ export async function finishReauth(params: {
     expectedKeys: expectedDeviceKeys(device),
   });
   await resetAuthFailures(c, rateLimitKeys);
-  const updated = await db.advanceCounter(credential.id, credential.counter, newCounter);
-  if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });
-  if (!device.signPublicKey) {
-    if (!(await db.enrollDeviceKey(userId, deviceId, verifiedKeys))) {
-      throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
-    }
-  }
-  await db.reauthenticate(sessionId);
+  const raw = randomToken();
+  const rotated = await db.rotateSession({
+    userId,
+    deviceId,
+    nextId: await tokenHash(raw),
+    credential,
+    newCounter,
+    keys: verifiedKeys,
+    enroll: !device.signPublicKey,
+  });
+  if (!rotated) throw new HTTPException(409, { message: "AUTH_RETRY" });
+  cookie(c, "session", raw, SESSION_LIFETIME / 1000);
   return c.json({ ok: true });
 }
 

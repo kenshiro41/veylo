@@ -1,6 +1,6 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type DrizzleD1Database } from "drizzle-orm/d1";
-import { deviceIdsCondition } from "./authorization";
+import { liveSession, deviceIdsCondition } from "./authorization";
 import { devices, sessions } from "./schema";
 
 export function deviceRoomSession(
@@ -21,7 +21,7 @@ export function deviceRoomSession(
         eq(sessions.id, sessionId),
         eq(sessions.userId, userId),
         eq(sessions.deviceId, deviceId),
-        gt(sessions.expiresAt, Date.now()),
+        liveSession,
       ),
     )
     .get();
