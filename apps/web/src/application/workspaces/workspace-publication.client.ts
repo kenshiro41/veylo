@@ -22,6 +22,7 @@ import {
   assertWorkspaceHistoryContinues,
   sharedGeneration,
 } from "./workspace-list.client";
+import { commitVerifiedWorkspaceCheckpoint, type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
 
 function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
   return workspace.access
@@ -257,11 +258,13 @@ export async function persistRemoteWorkspaces(
     cached,
     history,
     isCurrent,
+    verified,
   }: {
     list: Workspace[];
     cached: Workspace[];
     history?: ReturnType<typeof fetchKeyHistory>;
     isCurrent: () => boolean;
+    verified: Map<string, VerifiedWorkspaceCheckpoint>;
   },
 ) {
   if (!history) return;
@@ -285,6 +288,10 @@ export async function persistRemoteWorkspaces(
       ...history.used.filter(({ vaultId }) => !pending.has(vaultId)),
       ...next.flatMap(({ history: segment }) => (segment ? [segment] : [])),
     ]);
+    for (const workspace of ready) {
+      const checkpoint = verified.get(workspace.id);
+      if (checkpoint) await commitVerifiedWorkspaceCheckpoint(store, checkpoint);
+    }
     await store.meta.put({ key: "workspaces", value: next });
     if (!isCurrent()) throw new Error("保管庫はロックされています");
   });
