@@ -386,4 +386,32 @@ it("retires individual grants on device revocation, recovery, and member departu
   expect(
     (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId),
   ).toMatchObject({ rotationPending: true, keyVersion: 2 });
+
+  const nextHistory = {
+    ...makeHistorySegment(f.workspaceId, 2, "K"),
+    previous: history.head,
+    keyVersions: [2],
+  };
+  const remaining = await f.ownerDb.listWorkspaceRecipients(f.owner.bundle.id, f.workspaceId);
+  const next = makeRotation(f, remaining, nextHistory);
+  const removedMembershipIds = [f.membership1];
+  const candidate = {
+    ...next,
+    baseMetadata: history.envelope,
+    removedMembershipIds,
+    checkpoint: { ...next.checkpoint, removedMembershipIds },
+  };
+  expect(
+    await f.ownerDb.rotateWorkspaceMembers(f.owner.bundle.id, f.workspaceId, {
+      ...candidate,
+      removedMembershipIds: [crypto.randomUUID()],
+    }),
+  ).toBe("conflict");
+  const ownerId = f.owner.bundle.id;
+  const result = await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, candidate);
+  expect(result).toBe("committed");
+  const updated = await f.ownerDb.listWorkspaces(ownerId);
+  const entry = updated.find((w) => w.id === f.workspaceId);
+  expect(entry).toMatchObject({ keyVersion: 3, grantRequired: true });
+  expect(entry?.rotationPending).toBeUndefined();
 });
