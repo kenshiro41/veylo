@@ -1,4 +1,7 @@
-import { findRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
+import {
+  findRegisteredAttachment,
+  putPendingAttachment,
+} from "@/application/attachments/registered-attachment.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -151,9 +154,16 @@ export class VaultSyncTransport {
       }
       asset = await this.reencryptAttachment(row, target, accountEpoch);
     }
-    await api.v1.files.put(row.id, asset);
+    const registered = await putPendingAttachment(this.runtime.keys, asset);
     this.assertAttachmentAccount(accountEpoch);
-    await store.attachments.update(row.id, { uploaded: 1 });
+    await store.transaction("rw", store.attachments, async () => {
+      const current = await store.attachments.get(row.id);
+      this.assertAttachmentAccount(accountEpoch);
+      if (JSON.stringify(current?.asset) !== JSON.stringify(asset)) {
+        throw new Error("添付が更新されました。同期をやり直してください");
+      }
+      await store.attachments.update(row.id, { asset: registered, uploaded: 1 });
+    });
   };
 
   syncVault = async (

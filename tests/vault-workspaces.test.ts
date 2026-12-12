@@ -927,7 +927,14 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     pages: [{ id: heldPage.id, title: "Held draft page" }],
   });
 
-  // 1) Test publishHeldWorkspaceDrafts path under writable keyVersion 2.
+  await unlockWorkspaces(initial.keys, initial.bundle, [rejoined]);
+  const concurrentAsset = await encryptAttachment(
+    requireValue(initial.keys.get(created.id)),
+    created.id,
+    2,
+    new Uint8Array([9, 8, 7]),
+    oldAsset.id,
+  );
   const publishedEvents: SyncEvent[] = [];
   const uploadedFiles: string[] = [];
   let editDuringRecovery = true;
@@ -937,10 +944,11 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     vi.fn(async (path: string, init?: RequestInit) => {
       if (path.startsWith("/api/files/") && init?.method === "PUT") {
         uploadedFiles.push(path);
-        return Response.json({ ok: true });
+        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
       }
       if (path === `/api/files/${ackLostAsset.id}`) return Response.json(ackLostAsset);
       if (path.startsWith("/api/files/")) {
+        if (uploadedFiles.includes(path)) return Response.json(concurrentAsset);
         if (editDuringRecovery) {
           editDuringRecovery = false;
           await currentDb().save(newer);
@@ -994,6 +1002,10 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     asset: ackLostAsset,
   });
   expect(uploadedFiles).toEqual([`/api/files/${oldAsset.id}`]);
+  expect(await currentDb().attachments.get(oldAsset.id)).toMatchObject({
+    uploaded: 1,
+    asset: concurrentAsset,
+  });
   expect(await listHeldWorkspaceDrafts()).toEqual([]);
 
   // 2) Test copyHeldWorkspaceDraftsToPersonal when revoked.
