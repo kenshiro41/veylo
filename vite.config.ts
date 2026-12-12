@@ -4,13 +4,33 @@ import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
 import oxlintConfig from "./.oxlintrc.json";
 import { mutatorBrowserSetupPlugin } from "./scripts/mutator/browser-setup-plugin";
+import {
+  browserIncludes,
+  browserNonIsolated,
+  nodeIncludes,
+  nodeNonIsolated,
+  nodeTestPatterns,
+} from "./scripts/vitest-projects";
 
 const webAlias = fileURLToPath(new URL("./apps/web/src", import.meta.url));
-const nodeTestPatterns = [
-  "apps/web/src/**/*.node.test.ts",
-  "packages/{crypto,storage,sync}/src/**/*.node.test.ts",
-  "tests/**/*.node.test.ts",
-];
+// Mutator setup collects coverage per file and cannot share cached modules.
+const mutationIsolation = process.env.VEYLO_MUTATION_ISOLATE === "1";
+const createBrowserProjectConfig = () => ({
+  resolve: { alias: { "@": webAlias } },
+  plugins: [mutatorBrowserSetupPlugin()],
+  server: { preTransformRequests: false },
+  optimizeDeps: {
+    entries: ["apps/web/src/ui/**/*.tsx"],
+    exclude: ["@tanstack/react-start/server-entry"],
+    include: ["fast-check"],
+  },
+});
+const createBrowserRuntimeConfig = () => ({
+  enabled: true,
+  headless: true,
+  provider: playwright(),
+  instances: [{ browser: "chromium" as const, viewport: { width: 1280, height: 900 } }],
+});
 
 export default defineConfig({
   fmt: {
@@ -73,41 +93,42 @@ export default defineConfig({
           name: "node",
           environment: "node",
           pool: "threads",
+          isolate: mutationIsolation,
           testTimeout: 30000,
-          include: [
-            "apps/api/src/**/*.test.ts",
-            "apps/web/src/server.test.ts",
-            ...nodeTestPatterns,
-            "scripts/css-modules.test.ts",
-            "scripts/css-modules-build.test.ts",
-            "packages/{api-client,auth,core,db,shared}/src/**/*.test.ts",
-          ],
+          include: nodeNonIsolated,
         },
       },
       {
         resolve: { alias: { "@": webAlias } },
-        plugins: [mutatorBrowserSetupPlugin()],
-        server: { preTransformRequests: false },
-        optimizeDeps: {
-          entries: ["apps/web/src/ui/**/*.tsx"],
-          exclude: ["@tanstack/react-start/server-entry"],
-          include: ["fast-check"],
+        test: {
+          name: "node-isolated",
+          environment: "node",
+          pool: "threads",
+          isolate: true,
+          testTimeout: 30000,
+          include: nodeIncludes,
+          exclude: nodeNonIsolated,
         },
+      },
+      {
+        ...createBrowserProjectConfig(),
+        test: {
+          name: "browser-packages",
+          isolate: mutationIsolation,
+          testTimeout: 30000,
+          include: browserNonIsolated,
+          browser: createBrowserRuntimeConfig(),
+        },
+      },
+      {
+        ...createBrowserProjectConfig(),
         test: {
           name: "browser",
+          isolate: true,
           testTimeout: 30000,
-          include: [
-            "apps/web/src/{application,ui}/**/*.test.ts",
-            "packages/{crypto,storage,sync}/src/**/*.test.ts",
-            "tests/**/*.test.ts",
-          ],
-          exclude: nodeTestPatterns,
-          browser: {
-            enabled: true,
-            headless: true,
-            provider: playwright(),
-            instances: [{ browser: "chromium", viewport: { width: 1280, height: 900 } }],
-          },
+          include: browserIncludes,
+          exclude: [...nodeTestPatterns, ...browserNonIsolated],
+          browser: createBrowserRuntimeConfig(),
         },
       },
     ],
