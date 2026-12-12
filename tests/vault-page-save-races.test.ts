@@ -106,12 +106,7 @@ it("keeps remote additions across two queued local body snapshots", async () => 
     persisted.blocks
       .map((block) => v.parse(v.string(), v.parse(recordSchema, block).id))
       .toSorted(),
-  ).toEqual([
-    "local",
-    "p1",
-    "remote",
-    "second",
-  ]);
+  ).toEqual(["local", "p1", "remote", "second"]);
   await syncNow();
   expect(await store.queue.count()).toBe(0);
   expect(await store.conflicts.count()).toBe(0);
