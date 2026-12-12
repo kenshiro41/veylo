@@ -47,6 +47,7 @@ function matchingCachedGrant(workspace: Workspace, cached: Workspace[], deviceId
       entry.id === workspace.id &&
       entry.ownerId === workspace.ownerId &&
       entry.membershipId === workspace.membershipId &&
+      entry.role === workspace.role &&
       entry.keyVersion === workspace.keyVersion &&
       entry.history?.head.digest === workspace.history?.head.digest &&
       entry.grantDeviceId === deviceId &&
@@ -94,6 +95,7 @@ async function claimWorkspaceGrant(params: {
     pinnedOwnerKeyFingerprint: ownerFingerprint,
   });
   try {
+    if (opened.role !== workspace.role) return { ...workspace, keyPending: true };
     const access = await wrapWorkspaceKey(
       bundle,
       keys,
@@ -114,7 +116,9 @@ async function claimOrWait(
   cached: Workspace[],
   identity: Awaited<ReturnType<typeof loadDeviceIdentity>> | null,
 ): Promise<Workspace> {
-  if (!identity) return { ...workspace, keyPending: true };
+  if (!identity || cached.some((entry) => entry.id === workspace.id && entry.revoked)) {
+    return { ...workspace, keyPending: true };
+  }
   const known = matchingCachedGrant(workspace, cached, identity.deviceId);
   if (known) return { ...workspace, access: known.access, grantDeviceId: known.grantDeviceId };
   try {
