@@ -13,9 +13,9 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import { type WorkspaceRole, workspaceRoleSchema } from "@veylo/shared";
+import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
 import styles from "./workspace.module.css";
 import surface from "@/ui/primitives/surface.module.css";
-import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
 
 type InvitationProps = {
   connected: boolean;

@@ -14,6 +14,7 @@ import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { type Workspace, type WorkspaceMember } from "@veylo/shared";
+import { roleLabels } from "./workspace-role-options.client";
 import surface from "@/ui/primitives/surface.module.css";
 
 type Actions = Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
@@ -78,14 +79,8 @@ export function WorkspaceDeviceVerification(props: VerificationProps) {
 type RotationKind = "keep" | "remove" | "stop";
 type RotationPreview = Awaited<ReturnType<typeof previewWorkspaceRosterChange>>;
 
-function useWorkspaceKeyRotation({
-  workspaceId,
-  selected,
-  reload,
-  perform,
-  busy,
-  allowStop,
-}: RotationProps) {
+function useWorkspaceKeyRotation(props: RotationProps) {
+  const { workspaceId, selected, reload, perform, busy, allowStop } = props;
   const [confirming, setConfirming] = useState<RotationKind>();
   const [preview, setPreview] = useState<RotationPreview>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -220,9 +215,7 @@ function WorkspaceRotationConfirmation({
         <p>アクセスを失うアカウント {selected.map(({ userId }) => userId).join("、")}</p>
       )}
       {confirming === "stop" && <p>自分以外の全メンバーがアクセスを失います。</p>}
-      <Notice>
-        未使用の招待は無効になります。取得済みのデータや過去の鍵は回収できません。
-      </Notice>
+      <Notice>未使用の招待は無効になります。取得済みのデータや過去の鍵は回収できません。</Notice>
       {preview && (
         <>
           <RosterSummary label="初回配布先" roster={preview.approval.roster} />
@@ -346,8 +339,7 @@ export function RosterSummary({
       <ul>
         {roster.members.map((member) => (
           <li key={member.membershipId}>
-            {member.userId} · {member.membershipId} ·{" "}
-            {member.role === "editor" ? "編集可" : "閲覧のみ"}
+            {member.userId} · {member.membershipId} · {roleLabels[member.role]}
             <ul>
               {roster.recipients
                 .filter((device) => device.membershipId === member.membershipId)

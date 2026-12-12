@@ -20,15 +20,15 @@ import {
   type WorkspaceRole,
   workspaceRoleSchema,
 } from "@veylo/shared";
+import { WorkspaceInvitations } from "./workspace-invitations.client";
 import {
   LegacyWorkspaceStopSharing,
   RosterSummary,
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
-import styles from "./workspace.module.css";
-import { WorkspaceInvitations } from "./workspace-invitations.client";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
+import styles from "./workspace.module.css";
 
 type WorkspaceSharingProps = {
   workspace: Workspace;
@@ -227,11 +227,7 @@ function WorkspaceRoleConfirmation({
       <RosterSummary label="変更前" roster={rolePreview.previous} />
       <RosterSummary label="変更後" roster={rolePreview.approval.roster} />
       <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。</Notice>
-      <Button
-        label="パスキーで権限変更を承認して鍵を更新"
-        busy={busy}
-        onClick={applyRoleChange}
-      />
+      <Button label="パスキーで権限変更を承認して鍵を更新" busy={busy} onClick={applyRoleChange} />
       <Button label="キャンセル" disabled={busy} onClick={cancelRoleChange} />
     </section>
   );
