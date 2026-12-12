@@ -8,7 +8,7 @@ export type HeldAttachmentRow = { id: string; asset: Attachment; uploaded: numbe
 type AttachmentDestination = { id: string; keyVersion: number; key: CryptoKey };
 const attachmentLinks = /(?:veylo-file:|#file=)([0-9a-f-]{36})/g;
 
-export function attachmentIds(items: Item[]) {
+function attachmentIds(items: Item[]) {
   return new Set(
     items.flatMap((item) => [...JSON.stringify(item).matchAll(attachmentLinks)].map((m) => m[1])),
   );
