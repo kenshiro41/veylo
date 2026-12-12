@@ -1283,6 +1283,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await commitDeviceIdentity(currentDb(), ownerDevice);
   const member = await setupVault(generateRecoveryKey());
   const memberDevice = await generateDeviceKeyPair(crypto.randomUUID());
+  const secondMemberDevice = await generateDeviceKeyPair(crypto.randomUUID());
   const created = await newWorkspace(initial.bundle, initial.keys, "Distributed Vault");
   const membershipB = crypto.randomUUID();
   const membershipC = crypto.randomUUID();
@@ -1315,6 +1316,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   let loseAck = false;
   let removed = false;
   let memberBActive = true;
+  let secondDeviceActive = true;
   let memberRole: WorkspaceRole = "editor";
   let conflictOnce = false;
   const markRemoved = (ids: string[]) => {
@@ -1346,6 +1348,17 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
         Response.json([
           ownRecipient,
           ...(memberBActive ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }] : []),
+          ...(memberBActive && secondDeviceActive
+            ? [{
+                ...recipientB,
+                membershipId: presentedMembershipB,
+                role: memberRole,
+                deviceId: secondMemberDevice.deviceId,
+                keyFingerprint: secondMemberDevice.fingerprint,
+                signPublicKey: secondMemberDevice.signPublicKey,
+                encryptPublicKey: secondMemberDevice.encryptPublicKey,
+              }]
+            : []),
         ]),
     ],
     [
@@ -1418,6 +1431,12 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     keyFingerprint: memberDevice.fingerprint,
   });
   await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
+  await verifyWorkspaceDeviceCode(created.id, member.bundle.id, formatWorkspaceVerificationCode({
+    workspaceId: created.id,
+    userId: member.bundle.id,
+    deviceId: secondMemberDevice.deviceId,
+    keyFingerprint: secondMemberDevice.fingerprint,
+  }));
 
   await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow();
   await removeWorkspaceMembers(created.id, [membershipC]);
@@ -1454,6 +1473,32 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await rotateWorkspaceKeys(created.id, approval.approval);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
 
+  // An approved device exclusion survives a forged conflict and an old signed grant.
+  secondDeviceActive = false;
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("変更を確認");
+  const deviceApproval = await previewWorkspaceRosterChange(created.id);
+  conflictOnce = true;
+  await expect(rotateWorkspaceKeys(created.id, deviceApproval.approval)).rejects.toMatchObject({ status: 409 });
+  const rejectedDeviceRotation = requireValue(postedRotations.at(-1));
+  expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
+  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
+    membershipIds: [],
+    deviceIds: [secondMemberDevice.deviceId],
+  });
+  secondDeviceActive = true;
+  await syncNow();
+  await rotateWorkspaceKeys(created.id);
+  const deviceRotation = requireValue(postedRotations.at(-1));
+  expect(deviceRotation.rotationId).not.toBe(rejectedDeviceRotation.rotationId);
+  expect(deviceRotation.removedMembershipIds).toEqual([]);
+  expect(deviceRotation.grants.map((grant) => grant.targetDeviceId).toSorted()).toEqual(
+    [ownerDeviceId, memberDevice.deviceId].toSorted(),
+  );
+  expect(deviceRotation.checkpoint.retiredDeviceIds).toContain(secondMemberDevice.deviceId);
+  expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(5);
+  secondDeviceActive = false;
+
   // A member can depart independently before the owner explicitly excludes that membership.
   memberBActive = false;
   remoteList = remoteList.map((workspace) => ({ ...workspace, rotationPending: true }));
@@ -1463,7 +1508,10 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await expect(removeWorkspaceMembers(created.id, [membershipB])).rejects.toMatchObject({ status: 409 });
   const rejectedRemoval = requireValue(postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
-  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual([membershipB]);
+  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
+    membershipIds: [membershipB],
+    deviceIds: [memberDevice.deviceId, secondMemberDevice.deviceId].toSorted(),
+  });
 
   // Replaying the old valid grant and presenting B again must not undo the approved removal.
   memberBActive = true;
@@ -1474,7 +1522,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   });
   expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRemoval.rotationId);
   expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
-  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(5);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(6);
   const authorizedCount = postedRotations.length;
   memberBActive = true;
   presentedMembershipB = crypto.randomUUID();

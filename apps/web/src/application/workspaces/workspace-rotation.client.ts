@@ -30,6 +30,7 @@ import {
   loadConfirmedWorkspaceCheckpoint,
   stageWorkspaceRotation,
   discardRejectedRotation,
+  type WorkspaceRevocations,
 } from "./workspace-trust.client";
 import { assertAuthorizedRoster, workspaceRotationRoster, type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
 
@@ -42,7 +43,7 @@ async function signAndStageRotation(params: {
   removedIds: string[];
   previous: WorkspaceCheckpoint | undefined;
   staged: WorkspaceRotateBody | undefined;
-  pendingRemovals: string[];
+  pendingRemovals: WorkspaceRevocations;
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
@@ -52,8 +53,11 @@ async function signAndStageRotation(params: {
     ownerId: bundle.id,
     removedIds,
     previous,
+    pendingRemovals: params.pendingRemovals,
   });
-  await assertAuthorizedRoster(previous, workspace, roster, { removedIds, approval });
+  await assertAuthorizedRoster(previous, workspace, roster, {
+    removedIds, approval, pendingDeviceIds: params.pendingRemovals.deviceIds,
+  });
   const rotationId = crypto.randomUUID();
   const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
     bundle,
@@ -165,12 +169,13 @@ async function buildOrReuseRotation(params: {
   if (previous) await assertLocalRotation(previous, workspace, identity);
   const staged = await loadStagedWorkspaceRotation(store, workspace.id);
   const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
-  const removedIds = [...new Set([...params.removedIds, ...pendingRemovals])].toSorted();
+  const removedIds = [...new Set([...params.removedIds, ...pendingRemovals.membershipIds])].toSorted();
   if (staged?.baseVersion === baseVersion) {
     await assertStagedRotation(staged, identity, { previous, workspace, removedIds });
     await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
       removedIds,
       approval: params.approval,
+      pendingDeviceIds: pendingRemovals.deviceIds,
     });
     await stageWorkspaceRotation(store, { previous, staged, pendingRemovals, payload: staged }, params.assertScope);
     return staged;
