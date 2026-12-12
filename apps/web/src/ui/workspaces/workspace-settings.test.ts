@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import { closeAccountStore, lockVault, useVault } from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
@@ -112,12 +112,11 @@ it.each(["viewer", "editor"] as const)(
       .element(page.getByRole("button", { name: "招待リンクを発行" }))
       .not.toBeInTheDocument();
     const leave = page.getByRole("button", { name: "ワークスペースから脱退", exact: true });
-    await leave.click();
-    const confirm = page.getByRole("button", { name: "パスキーで確認して脱退" });
-    await expect.element(confirm).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(confirm).not.toBeInTheDocument();
-    await expect.element(leave).toHaveFocus();
+    await expect.element(leave).toBeDisabled();
+    await expect.element(page.getByText("脱退機能は準備中です。")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "パスキーで確認して脱退" }))
+      .not.toBeInTheDocument();
     expect(fetch.mock.calls).toHaveLength(1);
     expect(fetch).toHaveBeenCalledWith(path, expect.anything());
   },
