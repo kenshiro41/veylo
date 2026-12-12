@@ -205,9 +205,9 @@ test("leaving closes the member's socket and freezes shared writes until the own
   await db.prepare("update sessions set reauth_at = ? where id = ?").bind(Date.now(), leaverSession).run();
 
   const syncPath = `/sync?workspace=${workspaceId}`;
-  const legacySocketPath = `/sync/socket?workspace=${workspaceId}`;
-  const socket = await connect("leaver-token", legacySocketPath);
-  const retaining = await connect("remaining-editor-token", `${legacySocketPath}&notify=selective&membership=1`);
+  const socketPath = `/sync/socket?workspace=${workspaceId}`;
+  const socket = await connect("leaver-token", socketPath);
+  const retaining = await connect("remaining-editor-token", `${socketPath}&notify=selective`);
   const item = encryptedItem({ vaultId: workspaceId });
   const push = { method: "POST", body: JSON.stringify({ id: item.revisionId, baseVersion: 0, item }) };
   const asset = { id: crypto.randomUUID(), vaultId: workspaceId, keyVersion: 1, wrappedKey: envelope, content: envelope };
@@ -222,11 +222,17 @@ test("leaving closes the member's socket and freezes shared writes until the own
     const status = receive(retaining, "status");
     expect((await request(leavePath, { ...leave, headers: leaver.memberHeaders })).status).toBe(200);
     expect(await closed).toBe(4004);
-    expect(v.parse(syncStatusSchema, JSON.parse(await status)).workspaceList).toContainEqual(
-      expect.objectContaining({ id: workspaceId, rotationPending: true, keyVersion: 1 }),
-    );
+    const update = v.parse(syncStatusSchema, JSON.parse(await status));
+    const workspaces = v.parse(v.array(workspaceSchema), await (
+      await request("/workspaces", { headers: editor.memberHeaders })
+    ).json());
+    expect(update.workspaceList).toEqual(workspaces);
+    expect(update.workspaces).toBe(await workspaceFingerprint(workspaces));
+    const remaining = requireValue(workspaces.find((workspace) => workspace.id === workspaceId));
+    expect(remaining.membershipId).toBeDefined();
+    expect(remaining).toMatchObject({ joinedKeyVersion: 1, rotationPending: true, keyVersion: 1 });
     expect((await request(syncPath, { headers: leaver.memberHeaders })).status).toBe(404);
-    expect((await request(legacySocketPath, { headers: { ...leaver.memberHeaders, Upgrade: "websocket" } })).status).toBe(404);
+    expect((await request(socketPath, { headers: { ...leaver.memberHeaders, Upgrade: "websocket" } })).status).toBe(404);
     expect((await request(filePath, { headers: leaver.memberHeaders })).status).toBe(404);
     expect((await request(syncPath, { headers: editor.memberHeaders })).status).toBe(200);
     expect((await request(filePath, { headers: editor.memberHeaders })).status).toBe(200);
