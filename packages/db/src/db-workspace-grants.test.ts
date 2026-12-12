@@ -407,11 +407,11 @@ it("retires individual grants on device revocation, recovery, and member departu
       removedMembershipIds: [crypto.randomUUID()],
     }),
   ).toBe("conflict");
-  const result = await f.ownerDb.rotateWorkspaceMembers(f.owner.bundle.id, f.workspaceId, candidate);
+  const ownerId = f.owner.bundle.id;
+  const result = await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, candidate);
   expect(result).toBe("committed");
-  expect(
-    (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId),
-  ).toMatchObject({ keyVersion: 3, grantRequired: true });
-  const updated = await f.ownerDb.listWorkspaces(f.owner.bundle.id);
-  expect(updated.find((w) => w.id === f.workspaceId)?.rotationPending).toBeUndefined();
+  const updated = await f.ownerDb.listWorkspaces(ownerId);
+  const entry = updated.find((w) => w.id === f.workspaceId);
+  expect(entry).toMatchObject({ keyVersion: 3, grantRequired: true });
+  expect(entry?.rotationPending).toBeUndefined();
 });
