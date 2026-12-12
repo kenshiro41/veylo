@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, sql } from "drizzle-orm";
-import { type WorkspaceAccess } from "@veylo/shared";
+import { type WorkspaceJoinBody } from "@veylo/shared/requests";
 import { workspaceRotationReady } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
 import {
@@ -116,27 +116,17 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
     userId: string,
     id: string,
     hash: string,
-    {
-      membershipId,
-      access,
-      keyVersion,
-      historyDigest,
-    }: {
-      membershipId?: string;
-      access: WorkspaceAccess;
-      keyVersion: number;
-      historyDigest?: string;
-    },
+    { membershipId, access, keyVersion, historyDigest }: Omit<WorkspaceJoinBody, "id" | "token">,
   ) {
-    const memberId = membershipId ?? crypto.randomUUID(); // The insert and token consumption are one D1 transaction, including concurrent joins.
-    if (access.membershipId && access.membershipId !== memberId) {
+    if (!membershipId || access.membershipId !== membershipId) {
       await this.assertAuthorized(userId);
       return false;
     }
+    // Insert and consume the token in one D1 transaction, including concurrent joins.
     const result = await this.db.batch([
       this.db
         .insert(workspaceMembers)
-        .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role, ${keyVersion}
+        .select(sql`select ${membershipId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role, ${keyVersion}
         from workspace_invitations
         where id = ${id} and token_hash = ${hash} and expires_at > ${databaseNow}
         and ${this.authorized(userId)}

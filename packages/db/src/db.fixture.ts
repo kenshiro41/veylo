@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { afterAll, beforeAll, vi } from "vite-plus/test";
-import { type Mutation, keyBundleSchema } from "@veylo/shared";
+import { type KeyBundle, type Mutation, keyBundleSchema } from "@veylo/shared";
 import { d1, disposeD1, initD1 } from "../../../tests/fixtures/d1";
 import { encryptedItem } from "../../../tests/fixtures/encrypted";
 import legacy from "../../../tests/fixtures/legacy-backup.json";
@@ -45,6 +45,23 @@ export async function register(history = 0) {
   };
   await accounts.register(input);
   return input;
+}
+export function workspaceJoin(
+  bundle: KeyBundle,
+  keyVersion = 1,
+  membershipId: string = crypto.randomUUID(),
+) {
+  const [vault] = bundle.vaults;
+  return {
+    membershipId,
+    keyVersion,
+    access: {
+      vaultId: vault.id,
+      keyVersion: vault.keyVersion,
+      wrappedKey: vault.master,
+      membershipId,
+    },
+  };
 }
 export function mutation(
   vaultId: string,

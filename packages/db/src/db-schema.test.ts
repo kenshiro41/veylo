@@ -2,8 +2,14 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { expect, it } from "vite-plus/test";
 import { type Workspace } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { requireValue } from "../../../tests/fixtures/required";
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  register,
+  mutation,
+  workspaceJoin,
+} from "./db.fixture";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 registerFixtureHooks();
 it("keeps declared columns, indexes and foreign keys consistent with the applied migrations", async () => {
@@ -184,10 +190,12 @@ async function assertSessionWriteRejections({
     () => scoped.stopSharing(user.bundle.id, { ...workspace, metadata: vault.recovery }, 1),
     () => scoped.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, user.bundle.id),
     () =>
-      scoped.joinWorkspace(user.bundle.id, invitation.id, invitation.tokenHash, {
-        access: requireValue(workspace.access),
-        keyVersion: 1,
-      }),
+      scoped.joinWorkspace(
+        user.bundle.id,
+        invitation.id,
+        invitation.tokenHash,
+        workspaceJoin(user.bundle),
+      ),
     () => scoped.reauthenticate(user.sessionHash),
     () => scopedItems.push(user.bundle.id, mutation(vault.id)),
     () => scopedItems.push(user.bundle.id, change),
