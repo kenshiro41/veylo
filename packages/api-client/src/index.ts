@@ -4,6 +4,7 @@ import {
   type Mutation,
   type Workspace,
   accountPasskeysSchema,
+  compromiseStatusSchema,
   attachmentSchema,
   deviceChallengeSchema,
   oobApprovalOptionsSchema,
@@ -145,6 +146,16 @@ export const api = {
       },
     },
     account: {
+      compromise: {
+        status: async (userId: string, signal?: AbortSignal) => {
+          const status = v.parse(compromiseStatusSchema, await get("/account/compromise", signal));
+          if (status && status.userId !== userId) throw new Error("復旧対象が異なります");
+          return status;
+        },
+        start: async (expectedUserId: string) => {
+          await request("/account/compromise", { expectedUserId });
+        },
+      },
       displayName: {
         update: async (body: AccountDisplayNameUpdateBody) => {
           await request("/account/display-name", body);
@@ -179,8 +190,11 @@ export const api = {
       reject: async (id: string) => {
         await request(`/devices/${id}/reject`, {});
       },
-      revoke: async (id: string) => {
-        await request(`/devices/${id}/revoke`, {});
+      revoke: async (id: string, compromise = false) => {
+        await request(
+          `/devices/${encodeURIComponent(id)}/revoke${compromise ? "?compromise=1" : ""}`,
+          {},
+        );
       },
       approval: {
         options: async () =>

@@ -26,6 +26,7 @@ import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
+import { CompromiseSettings } from "@/ui/settings/compromise-settings.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { SidebarWidthSetting } from "@/ui/workspaces/sidebar-resize.client";
@@ -261,6 +262,7 @@ function SecuritySettings() {
       <SectionHeading>アクセスの復旧</SectionHeading>
       <p>復旧キーは安全な場所に保管してください。</p>
       <RecoverySettings />
+      {import.meta.env.DEV && <CompromiseSettings {...action} />}
       <Disclosure summary="暗号鍵の更新">
         <RotationSettings {...action} />
       </Disclosure>

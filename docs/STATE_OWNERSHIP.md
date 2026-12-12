@@ -61,6 +61,8 @@
 - 明示的な `deleteLocalData()` のみが対象アカウントの `veylo-account-<accountId>` とレジストリ行を削除し、`"delete-local"` を他タブへ通知します。
 - ローカル専用保管庫は `closeLocalAccount()` / `openLocalAccount()` により、サーバー通信なしで他のローカル・クラウドアカウントと切り替えられます。
 - 明示的な端末失効（`DeviceSocket` の `status: "revoked"` / `1008 DEVICE_REVOKED`、HTTP `401 DEVICE_REVOKED`、自端末失効、他タブの `BroadcastChannel` `"device-revoked"`）は `lockRevokedDevice()` で合流・直列化し、通常のセッション終了・期限切れ（`clearCloudSession()` のみでローカル編集継続）と区別して `lockVault()` で鍵・`sealedVak`・`Y.Doc`・Blob URL・平文 UI を破棄します。既に復旧キーでローカル解除済みの無セッション状態（`session === null`）に遅延到着した古い `401 DEVICE_REVOKED` では再ロックしません。
+- 侵害を明示した場合の対応進捗は D1 の `compromise_targets` が所有します。アカウントと対象スコープ、所有区分、必要な世代だけを保存し、現在の認可・鍵世代・配布先から進捗を再計算します。設定画面ではセッションのアカウント・端末・復旧世代ごとに取得し、別アカウントの応答を拒否し、ローカル世代と不一致・通信失敗の場合は完了表示を抑止します。新旧の復旧キーと保管確認入力はフォームの寿命に限定します。
+
 - `revocationRotation` は失効元のアカウント・端末と更新後の個人 VMK 世代をメモリに保持し、同じ承認済み端末で保管庫を開いている間に鍵更新案内へ反映します。ローテーション中の一時ロックをまたいで保持し、復旧キーの入力はフォームのアンマウントで破棄します。
 
 ### ワークスペース切替・名称変更・権限変更

@@ -281,15 +281,15 @@ export class VaultDevices {
     if (!locallyRejected) await api.v1.devices.reject(deviceId);
   };
 
-  revokeDevice = async (deviceId: string) => {
+  revokeDevice = async (deviceId: string, compromise = false) => {
     const store = this.runtime.requireStore();
     const { userId, deviceId: currentDeviceId } = requireValue(useVault.getState().session);
     await reauthenticate(store);
     if (useVault.getState().session?.deviceId === deviceId) {
-      await this.revokeSelfDevice(deviceId);
+      await this.revokeSelfDevice(deviceId, compromise);
       return;
     }
-    await api.v1.devices.revoke(deviceId);
+    await api.v1.devices.revoke(deviceId, compromise);
     try {
       await rememberRevokedDevices(store, userId, [deviceId]);
     } finally {
@@ -304,12 +304,12 @@ export class VaultDevices {
     return deferred;
   }
 
-  private async revokeSelfDevice(deviceId: string) {
+  private async revokeSelfDevice(deviceId: string, compromise: boolean) {
     this.runtime.ignoringDeviceExpiry = true;
     this.runtime.selfRevokedPending = false;
     let revoked = false;
     try {
-      await api.v1.devices.revoke(deviceId);
+      await api.v1.devices.revoke(deviceId, compromise);
       revoked = true;
       this.runtime.stopWatchingDevices?.();
       await api.v1.logout().catch(() => {});

@@ -10,9 +10,9 @@ import {
   generateDeviceKeyPair,
   signWorkspaceCheckpoint,
   workspaceCheckpointDigest,
-} from "@veylo/crypto";
-import { WORKSPACE_GRANT_SUITE, type WorkspaceCheckpoint } from "@veylo/shared";
-import { LocalStore } from "@veylo/storage";
+} from "../packages/crypto/src/index";
+import { WORKSPACE_GRANT_SUITE, type WorkspaceCheckpoint } from "../packages/shared/src/index";
+import { LocalStore } from "../packages/storage/src/index";
 
 async function ownerFixture() {
   const [a, b] = await Promise.all(
@@ -65,17 +65,15 @@ it("imports authenticated successors on independent owner devices and rejects a 
   const { a, b, ownerId, root, successor } = await ownerFixture();
   const storeA = new LocalStore(crypto.randomUUID(), ownerId);
   const storeB = new LocalStore(crypto.randomUUID(), ownerId);
-  const accept = async (
-    store: LocalStore,
-    device: typeof a,
-    checkpoint: WorkspaceCheckpoint,
-  ) => {
+  const accept = async (store: LocalStore, device: typeof a, checkpoint: WorkspaceCheckpoint) => {
     const verified = await verifyReceivedWorkspaceCheckpoint(store, checkpoint, {
       userId: ownerId,
       deviceId: device.deviceId,
       fingerprint: device.fingerprint,
     });
-    await store.transaction("rw", store.meta, () => commitVerifiedWorkspaceCheckpoint(store, verified));
+    await store.transaction("rw", store.meta, () =>
+      commitVerifiedWorkspaceCheckpoint(store, verified),
+    );
   };
   try {
     await verifyWorkspaceMemberCode({

@@ -125,6 +125,7 @@ export async function recoverVerify(c: Ctx) {
   const recovered = await db.recoverPendingDevice(userId, deviceId, {
     sessionId,
     recentFor: REAUTH_LIFETIME,
+    expectedAccessKeyVersion: accessKeyVersion,
     revokeOtherDevices: body.revokeOtherDevices,
     grant: body.grant,
   });

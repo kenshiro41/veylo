@@ -652,3 +652,38 @@ it.each([
     expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });
   },
 );
+
+it("binds incident progress to its account and distinguishes incident revocation", async () => {
+  const userId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const status = {
+    userId,
+    recoveryVersion: 1,
+    requiredRecoveryVersion: 2,
+    personalComplete: false,
+    workspaces: [],
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  const incident = api.v1.account.compromise;
+  expect(await incident.status(userId)).toBeNull();
+  await incident.start(userId);
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    "/api/account/compromise",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ expectedUserId: userId }) }),
+  );
+  expect(await incident.status(userId)).toEqual(status);
+  await expect(incident.status(crypto.randomUUID())).rejects.toThrow("復旧対象");
+  await api.v1.devices.revoke(deviceId, true);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/devices/${deviceId}/revoke?compromise=1`,
+    expect.objectContaining({ method: "POST" }),
+  );
+});

@@ -1,4 +1,4 @@
-import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
+import { buildDeviceProof, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   type DevicePin,
   devicePin,
@@ -7,6 +7,8 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
+import { type DeviceKeyPair, deriveRecoveryPublicKey, signRecoveryChallenge } from "@veylo/crypto";
+import { type KeyBundle, recoveryChangeTranscript } from "@veylo/shared";
 import { MAX_KEY_UPDATE_GRANTS } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 
@@ -166,4 +168,27 @@ export async function verifyRotationRecipients(
   }
   if (expected.size) throw new Error(recipientsChanged);
   return current;
+}
+
+export async function signRecoveryChange(
+  identity: DeviceKeyPair,
+  bundle: KeyBundle,
+  baseVersion: number,
+  keys: { recoveryKey: string; nextRecoveryKey: string },
+) {
+  const userId = bundle.id;
+  const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
+  const challenge = recoveryChangeTranscript({
+    userId,
+    deviceId: identity.deviceId,
+    baseVersion,
+    bundle,
+    recoveryPublicKey,
+  });
+  return {
+    recoveryPublicKey,
+    previousSignature: await signRecoveryChallenge(keys.recoveryKey, userId, challenge),
+    recoverySignature: await signRecoveryChallenge(keys.nextRecoveryKey, userId, challenge),
+    deviceProof: await buildDeviceProof(identity, "change-recovery", challenge),
+  };
 }

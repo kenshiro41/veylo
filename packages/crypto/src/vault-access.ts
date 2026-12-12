@@ -10,6 +10,7 @@ import {
   recoveryWrappingKey,
   rewrapVaults,
   unlockWithKey,
+  verifyRecoveryWraps,
   verifyVaultWraps,
   wrapAAD,
 } from "./vault-helpers";
@@ -94,6 +95,7 @@ export async function unwrapAccessKeyWithRecovery(bundle: KeyBundle, recoveryKey
   return accessKeyBytes(recovery, access.recovery, {
     bundleId: bundle.id,
     credentialId: null,
+    recoveryVersion: access.recoveryVersion,
     keyVersion: access.keyVersion ?? 1,
   });
 }
@@ -209,6 +211,7 @@ async function buildMigratedPasskeyBundle(params: {
     passkeyAccess: {
       v: 1,
       keyVersion: version,
+      ...(access?.recoveryVersion === undefined ? {} : { recoveryVersion: access.recoveryVersion }),
       recovery:
         access?.recovery ?? (await seal(recovery, raw, accessAAD(bundle.id, null, version))),
       credentials,
@@ -229,6 +232,7 @@ export async function enableDeviceKeyAccess(
     ? await accessKeyBytes(recovery, access.recovery, {
         bundleId: bundle.id,
         credentialId: null,
+        recoveryVersion: access.recoveryVersion,
         keyVersion: access.keyVersion ?? 1,
       })
     : random();
@@ -248,30 +252,51 @@ export async function enableDeviceKeyAccess(
   }
 }
 
-export async function rotateVaultWithNewAccessKey(
-  input: unknown,
-  vaultId: string,
-  recoveryKey: string,
-  credential?: PasskeyKey,
-) {
-  const bundle = v.parse(keyBundleSchema, input);
+export type RotationRecovery = string | { recoveryKey: string; nextRecoveryKey: string };
+
+async function prepareVaultRotation(bundle: KeyBundle, recovery: RotationRecovery) {
   const access = bundle.passkeyAccess;
   if (!access) throw new Error("パスキー解除が有効ではありません");
-  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
-  if (!vault) throw new Error("保管庫が見つかりません");
-  const rk = await recoveryWrappingKey(recoveryKey);
-  const currentVersion = access.keyVersion ?? 1;
-  const oldVak = await accessKeyBytes(rk, access.recovery, {
-    bundleId: bundle.id,
-    credentialId: null,
-    keyVersion: currentVersion,
-  });
-  let oldMaster;
+  const recoveryKey = typeof recovery === "string" ? recovery : recovery.recoveryKey;
+  const oldVak = await unwrapAccessKeyWithRecovery(bundle, recoveryKey);
   try {
-    oldMaster = await aes(oldVak);
+    const oldMaster = await aes(oldVak);
+    const rk = await recoveryWrappingKey(recoveryKey);
+    const currentVersion = access.keyVersion ?? 1;
+    const recoveryVersion = access.recoveryVersion;
+    if (typeof recovery === "string") {
+      return { bundle, oldMaster, rk, currentVersion, recoveryVersion };
+    }
+    if (recovery.nextRecoveryKey.trim() === recoveryKey.trim()) {
+      throw new Error("現在と異なる復旧キーが必要です");
+    }
+    await verifyRecoveryWraps(bundle, rk, oldVak);
+    const replacement = await recoveryWrappingKey(recovery.nextRecoveryKey);
+    const vaults = await rewrapVaults(bundle, rk, oldMaster, replacement);
+    return {
+      bundle: { ...bundle, vaults },
+      oldMaster,
+      rk: replacement,
+      currentVersion,
+      recoveryVersion: (recoveryVersion ?? 1) + 1,
+    };
   } finally {
     oldVak.fill(0);
   }
+}
+
+export async function rotateVaultWithNewAccessKey(
+  input: unknown,
+  vaultId: string,
+  recovery: RotationRecovery,
+  credential?: PasskeyKey,
+) {
+  const { bundle, oldMaster, rk, currentVersion, recoveryVersion } = await prepareVaultRotation(
+    v.parse(keyBundleSchema, input),
+    recovery,
+  );
+  const vault = bundle.vaults.find((entry) => entry.id === vaultId);
+  if (!vault) throw new Error("保管庫が見つかりません");
   const newVmk = random();
   const newVak = random();
   const nextVaultVersion = vault.keyVersion + 1;
@@ -314,10 +339,23 @@ export async function rotateVaultWithNewAccessKey(
       passkeyAccess: {
         v: 1,
         keyVersion: nextAccessVersion,
-        recovery: await seal(rk, newVak, accessAAD(bundle.id, null, nextAccessVersion)),
+        ...(recoveryVersion === undefined ? {} : { recoveryVersion }),
+        recovery: await seal(
+          rk,
+          newVak,
+          accessAAD(bundle.id, null, nextAccessVersion, recoveryVersion),
+        ),
         credentials,
       },
     });
+    if (typeof recovery !== "string") {
+      const recovered = await unwrapAccessKeyWithRecovery(next, recovery.nextRecoveryKey);
+      try {
+        await verifyRecoveryWraps(next, rk, recovered);
+      } finally {
+        recovered.fill(0);
+      }
+    }
     return { bundle: next, vakBytes: new Uint8Array(newVak), accessKeyVersion: nextAccessVersion };
   } finally {
     newVmk.fill(0);

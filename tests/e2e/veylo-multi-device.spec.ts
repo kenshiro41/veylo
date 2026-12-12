@@ -14,6 +14,7 @@ import {
   confirmDeviceApproval,
   copyDeviceApprovalLink,
   copyOobApprovalLink,
+  createVault,
   newClientContext,
   openDeviceApprovalLink,
   openManualApproval,
@@ -21,6 +22,7 @@ import {
   passkey,
   registerFixtureHooks,
   runSyncStatusAction,
+  unlockWithRecovery,
 } from "../fixtures/browser/veylo.fixture";
 import { requireValue } from "../fixtures/required";
 
@@ -394,6 +396,95 @@ async function addNativePrfPasskey(
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   return nextAuth;
 }
+
+async function openSecuritySettings(page: Page) {
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
+}
+
+async function reissueRecoveryKey(page: Page, current: string, synced: boolean) {
+  await page.getByText("暗号鍵の更新", { exact: true }).click();
+  const start = page.getByRole("button", { name: "復旧キーも再発行する", exact: true });
+  if (test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts")) {
+    await expect(start).toHaveCount(0);
+    return;
+  }
+  await page.getByLabel("復旧キー", { exact: true }).fill(current);
+  await start.click();
+  const key = await page.getByTestId("new-recovery-key").innerText();
+  const submit = page.getByRole("button", { name: "復旧キーを再発行して鍵を更新" });
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("保管した新しい復旧キー").fill(key);
+  if (synced) {
+    await expect(submit).toBeDisabled();
+    await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: "この端末" })).toBeVisible();
+  }
+  await submit.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  return key;
+}
+
+test("local recovery key reissue revokes the previous key and preserves pages offline", async ({
+  page,
+}) => {
+  const current = await createVault(page);
+  await openSecuritySettings(page);
+  const key = await reissueRecoveryKey(page, current, false);
+  if (!key) return;
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await unlockWithRecovery(page, current);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("ページタイトル")).toHaveCount(0);
+  await page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+  await page.getByLabel("復旧キー", { exact: true }).fill(key);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+});
+
+test("synced recovery key reissue reconciles compromise progress and authenticates a new device", async ({
+  page,
+  browser,
+}) => {
+  const { auth, recovery } = await createSyncedAccount(page);
+  await openSecuritySettings(page);
+  const progress = page.getByText(/^侵害後の復旧/);
+  if (test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts")) {
+    await expect(progress).toHaveCount(0);
+    await reissueRecoveryKey(page, recovery, true);
+    return;
+  }
+  await progress.click();
+  await page.getByRole("button", { name: "侵害の疑いを記録" }).click();
+  await expect(page.getByText(/復旧キーを再発行してください/)).toBeVisible();
+  const key = requireValue(await reissueRecoveryKey(page, recovery, true));
+  await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+  await openSecuritySettings(page);
+  await progress.click();
+  await expect(page.getByText(/個人鍵を更新・配布済み/)).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  const peer = await openNewDeviceContext(browser, auth, false);
+  try {
+    await peer.page.getByText("承認済み端末が使えない場合", { exact: true }).click();
+    const secret = peer.page.getByLabel("復旧キー", { exact: true });
+    const submit = peer.page.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true });
+    await secret.fill(recovery);
+    await submit.click();
+    await expect(peer.page.getByRole("alert")).toContainText("復旧キーが正しくありません");
+    await peer.page.getByRole("button", { name: "エラーを閉じる", exact: true }).click();
+    expect((await api(peer.page, "/keys")).status).toBe(403);
+    await secret.fill(key);
+    await submit.click();
+    await expect(peer.page.getByLabel("ページタイトル")).toHaveValue("使い方");
+    await openSecuritySettings(peer.page);
+    await peer.page.getByText(/^侵害後の復旧/).click();
+    await expect(peer.page.getByText(/個人鍵を更新・配布済み/)).toBeVisible();
+  } finally {
+    await peer.ctx.close();
+  }
+});
 
 test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallback and keeps sync active", async ({
   page,

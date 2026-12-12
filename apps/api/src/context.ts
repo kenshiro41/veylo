@@ -33,6 +33,7 @@ export interface Env {
   APP_ORIGIN: string;
   WORKSPACE_DEPARTURE_REVIEW?: "1";
   WORKSPACE_KEY_DISTRIBUTION?: "review";
+  RECOVERY_MANAGEMENT?: "review";
   RP_ID: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY: string;
