@@ -2,6 +2,8 @@ import * as v from "valibot";
 import { readKeyHistory } from "@/application/key-history.client";
 import { loadPage, pageDeleted, snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { itemSchema, type Item } from "@veylo/core";
 import {
   decryptItem,
@@ -321,4 +323,41 @@ export async function publishHeldWorkspaceDrafts(params: RecoveryContext) {
     },
   );
   return { publishedPages: items.length, publishedAttachments: assets.length };
+}
+
+export async function recoverHeldWorkspaceDrafts<T>(
+  runtime: VaultRuntime,
+  actions: Pick<VaultActions, "assertOpenGeneration" | "refresh" | "syncInBackground">,
+  workspaceId: string,
+  recover: (context: RecoveryContext) => Promise<T>,
+) {
+  const store = runtime.requireStore();
+  const epoch = runtime.generation;
+  const accountEpoch = runtime.accountGeneration;
+  const sessionEpoch = runtime.sessionGeneration;
+  const bundle = requireValue(useVault.getState().bundle);
+  const assertOpen = () => {
+    actions.assertOpenGeneration(epoch);
+    if (runtime.accountGeneration !== accountEpoch || runtime.sessionGeneration !== sessionEpoch) {
+      throw new Error("クラウドセッションが切り替わりました");
+    }
+  };
+  window.dispatchEvent(new Event("veylo:flush"));
+  const write = runtime.writes.then(() => {
+    assertOpen();
+    return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
+  });
+  runtime.writes = write.then(
+    () => {
+      return;
+    },
+    () => {
+      return;
+    },
+  );
+  const result = await write;
+  assertOpen();
+  await actions.refresh();
+  actions.syncInBackground();
+  return result;
 }

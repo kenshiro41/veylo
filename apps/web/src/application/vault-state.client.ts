@@ -159,7 +159,9 @@ export const useVault = Object.assign(useVaultState, {
 
 export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "workspaces">) {
   return state.workspaces.some(
-    (workspace) => workspace.id === state.workspaceId && workspace.role === "viewer",
+    (workspace) =>
+      workspace.id === state.workspaceId &&
+      Boolean(workspace.role === "viewer" || workspace.keyPending),
   );
 }
 

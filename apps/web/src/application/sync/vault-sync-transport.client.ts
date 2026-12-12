@@ -13,6 +13,7 @@ import {
   workspaceDraftFloor,
   workspaceDraftScope,
 } from "@/application/workspaces/workspace-drafts.client";
+import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
 import { type EncryptedItem, type Workspace, type Attachment, requireValue } from "@veylo/shared";
@@ -41,9 +42,10 @@ export class VaultSyncTransport {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);
-    const workspaces = await this.actions().cachedWorkspaces(store);
-    for (const { id, access, revoked } of workspaces) {
-      if (revoked) continue;
+    const cached = await this.actions().cachedWorkspaces(store);
+    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
+    for (const { id, access, revoked, keyPending } of workspaces) {
+      if (revoked || keyPending) continue;
       this.actions().assertOpenGeneration(epoch);
       if (accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
@@ -179,6 +181,16 @@ export class VaultSyncTransport {
     );
   };
 
+  private resolveSyncTarget(vaultId: string, workspaces: Workspace[]) {
+    const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
+    const personal = requireValue(this.actions().personalVault());
+    if ((vaultId !== personal.id && !shared) || shared?.keyPending) return null;
+    return {
+      shared,
+      version: shared ? (shared.keyVersion ?? 1) : personal.keyVersion,
+    };
+  }
+
   syncVault = async (
     vaultId: string,
     currentVaultId: string,
@@ -186,11 +198,9 @@ export class VaultSyncTransport {
     pull: boolean,
   ): Promise<Set<string>> => {
     const store = this.runtime.requireStore();
-    const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
-    if (vaultId !== requireValue(this.actions().personalVault()).id && !shared) return new Set();
-    const version = shared
-      ? (shared.keyVersion ?? 1)
-      : requireValue(this.actions().personalVault()).keyVersion;
+    const target = this.resolveSyncTarget(vaultId, workspaces);
+    if (!target) return new Set();
+    const { shared, version } = target;
     const writable = workspaceAllowsWrites(shared);
     const accountId = useVault.getState().bundle?.id;
     const floor = workspaceDraftFloor(shared, accountId);

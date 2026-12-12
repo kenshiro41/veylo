@@ -353,7 +353,9 @@ export class VaultCore {
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
     const state = useVault.getState();
-    const workspace = state.workspaces.find((w) => w.id === state.workspaceId && w.access);
+    const workspace = state.workspaces.find(
+      (w) => w.id === state.workspaceId && (w.access || w.grantRequired),
+    );
     return workspace
       ? { id: workspace.id, keyVersion: workspace.keyVersion ?? 1, kind: "notes" as const }
       : this.personalVault();

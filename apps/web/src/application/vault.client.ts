@@ -23,8 +23,14 @@ import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.clien
 import {
   copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
   listHeldWorkspaceDrafts as listHeldDrafts,
+  recoverHeldWorkspaceDrafts,
   publishHeldWorkspaceDrafts as publishHeldDrafts,
 } from "@/application/workspaces/workspace-held-drafts.client";
+import {
+  currentWorkspaceVerificationCode,
+  verifyWorkspaceMemberCode,
+} from "@/application/workspaces/workspace-trust.client";
+import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
@@ -60,6 +66,8 @@ const actions: VaultActions = {
   renameWorkspace: workspacesActions.renameWorkspace,
   inviteToWorkspace: workspacesActions.inviteToWorkspace,
   stopSharing: workspacesActions.stopSharing,
+  rotateWorkspaceKeys: workspacesActions.rotateWorkspaceKeys,
+  removeWorkspaceMembers: workspacesActions.removeWorkspaceMembers,
   leaveWorkspace: workspacesActions.leaveWorkspace,
   joinWorkspace: workspacesActions.joinWorkspace,
   incomingCandidate: readingActions.incomingCandidate,
@@ -192,47 +200,12 @@ export function listHeldWorkspaceDrafts() {
   });
 }
 
-async function recoverHeldWorkspaceDrafts<T>(
-  workspaceId: string,
-  recover: (context: Parameters<typeof copyHeldDrafts>[0]) => Promise<T>,
-) {
-  const store = runtime.requireStore();
-  const epoch = runtime.generation;
-  const accountEpoch = runtime.accountGeneration;
-  const sessionEpoch = runtime.sessionGeneration;
-  const bundle = requireValue(useVault.getState().bundle);
-  const assertOpen = () => {
-    actions.assertOpenGeneration(epoch);
-    if (runtime.accountGeneration !== accountEpoch || runtime.sessionGeneration !== sessionEpoch) {
-      throw new Error("クラウドセッションが切り替わりました");
-    }
-  };
-  window.dispatchEvent(new Event("veylo:flush"));
-  const write = runtime.writes.then(() => {
-    assertOpen();
-    return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
-  });
-  runtime.writes = write.then(
-    () => {
-      return;
-    },
-    () => {
-      return;
-    },
-  );
-  const result = await write;
-  assertOpen();
-  await actions.refresh();
-  actions.syncInBackground();
-  return result;
-}
-
 export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
-  recoverHeldWorkspaceDrafts(workspaceId, copyHeldDrafts);
+  recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, copyHeldDrafts);
 
 export function publishHeldWorkspaceDrafts(workspaceId: string) {
   workspacesActions.requireWorkspaceCloud();
-  return recoverHeldWorkspaceDrafts(workspaceId, publishHeldDrafts);
+  return recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, publishHeldDrafts);
 }
 
 export const {
@@ -247,6 +220,8 @@ export const {
   renameWorkspace,
   inviteToWorkspace,
   stopSharing,
+  rotateWorkspaceKeys,
+  removeWorkspaceMembers,
   leaveWorkspace,
   joinWorkspace,
   report,
@@ -307,6 +282,52 @@ export const {
   openLocalAccount,
   closeLocalAccount,
 } = actions;
+
+export async function workspaceVerificationCode(workspaceId: string) {
+  const store = runtime.requireStore();
+  const userId = requireValue(useVault.getState().bundle?.id ?? useVault.getState().accountId);
+  return currentWorkspaceVerificationCode(
+    store,
+    userId,
+    workspaceId,
+    useVault.getState().session?.deviceId,
+  );
+}
+
+export async function verifyWorkspaceDeviceCode(
+  workspaceId: string,
+  peerUserId: string,
+  code: string,
+) {
+  const store = runtime.requireStore();
+  const state = useVault.getState();
+  const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
+  workspacesActions.requireWorkspaceCloud();
+  const owner = workspace.ownerId === state.bundle?.id;
+  const assertScope = () => {
+    if (
+      runtime.store !== store ||
+      useVault.getState().session !== state.session ||
+      useVault.getState().workspaceId !== workspaceId
+    ) {
+      throw new Error("ワークスペースが切り替わりました");
+    }
+    workspacesActions.requireWorkspaceCloud();
+  };
+  const expectedDevices =
+    owner && navigator.onLine && state.session?.approved
+      ? await api.v1.workspaces.recipients(workspaceId)
+      : undefined;
+  await verifyWorkspaceMemberCode({
+    store,
+    workspaceId,
+    peerUserId: owner ? peerUserId : workspace.ownerId,
+    code,
+    expectedDevices,
+    assertScope,
+  });
+  await workspacesActions.loadWorkspaces(true);
+}
 
 export function matchesVaultPageSearch(item: Item, search: string): boolean {
   if (!search) return true;

@@ -1,0 +1,211 @@
+import { useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  removeWorkspaceMembers,
+  rotateWorkspaceKeys,
+  stopSharing,
+  verifyWorkspaceDeviceCode,
+  workspaceVerificationCode,
+} from "@/application/vault.client";
+import { type useAsyncAction } from "@/ui/hooks/use-async-action";
+import { Button } from "@/ui/primitives/button.client";
+import { Field } from "@/ui/primitives/field.client";
+import { Notice } from "@/ui/primitives/notice.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
+import { type Workspace, type WorkspaceMember } from "@veylo/shared";
+import surface from "@/ui/primitives/surface.module.css";
+
+type Actions = Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
+
+type VerificationProps = Actions & {
+  workspace: Workspace;
+  owner: boolean;
+  members: WorkspaceMember[];
+};
+
+function useDeviceVerification({ workspace, perform }: VerificationProps) {
+  const [ownCode, setOwnCode] = useState("");
+  const [code, setCode] = useState("");
+  const [peer, setPeer] = useState(workspace.ownerId);
+  const showCode = () => perform(() => workspaceVerificationCode(workspace.id), "", setOwnCode);
+  const changeCode = (event: ChangeEvent<HTMLTextAreaElement>) => setCode(event.target.value);
+  const changePeer = (event: ChangeEvent<HTMLSelectElement>) => setPeer(event.target.value);
+  const verify = () =>
+    perform(
+      () => verifyWorkspaceDeviceCode(workspace.id, peer, code),
+      "端末を照合しました",
+      () => setCode(""),
+    );
+
+  return { ownCode, code, peer, showCode, changeCode, changePeer, verify };
+}
+
+export function WorkspaceDeviceVerification(props: VerificationProps) {
+  const { workspace, owner, members, busy } = props;
+  const { ownCode, code, peer, showCode, changeCode, changePeer, verify } =
+    useDeviceVerification(props);
+  return (
+    <details>
+      <summary>鍵の受け取りに使う端末を照合</summary>
+      <p>照合コードは対面、または相手本人と確認できる連絡経路で交換してください。</p>
+      <Button label="この端末の照合コードを表示" busy={busy} onClick={showCode} />
+      {ownCode && (
+        <Field label="この端末の照合コード">
+          <textarea readOnly value={ownCode} rows={3} spellCheck={false} />
+        </Field>
+      )}
+      {owner && (
+        <Field label="照合するアカウント">
+          <select value={peer} onChange={changePeer} disabled={busy}>
+            <option value={workspace.ownerId}>所有者の別端末</option>
+            {members.map(({ userId }) => (
+              <option key={userId} value={userId}>
+                {userId}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <Field label={owner ? "相手の端末の照合コード" : "所有者の端末の照合コード"}>
+        <textarea value={code} onChange={changeCode} rows={3} spellCheck={false} disabled={busy} />
+      </Field>
+      <Button label="端末を照合" busy={busy} disabled={!code.trim()} onClick={verify} />
+    </details>
+  );
+}
+
+type RotationKind = "keep" | "remove" | "stop";
+
+function useWorkspaceKeyRotation({
+  workspaceId,
+  selected,
+  reload,
+  perform,
+  busy,
+}: Actions & { workspaceId: string; selected: WorkspaceMember[]; reload: () => Promise<unknown> }) {
+  const [confirming, setConfirming] = useState<RotationKind>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const open = (kind: RotationKind, event: MouseEvent<HTMLButtonElement>) => {
+    trigger.current = event.currentTarget;
+    setConfirming(kind);
+  };
+  const keep = (event: MouseEvent<HTMLButtonElement>) => open("keep", event);
+  const remove = (event: MouseEvent<HTMLButtonElement>) => open("remove", event);
+  const stop = (event: MouseEvent<HTMLButtonElement>) => open("stop", event);
+  const cancel = () => {
+    setConfirming(undefined);
+    trigger.current?.focus();
+  };
+  const apply = () =>
+    perform(
+      async () => {
+        if (confirming === "stop") {
+          await stopSharing();
+        } else if (confirming === "remove") {
+          const ids = selected.flatMap(({ id }) => (id ? [id] : []));
+          if (!ids.length) throw new Error("削除対象のメンバーを選択してください");
+          await removeWorkspaceMembers(workspaceId, ids);
+        } else {
+          await rotateWorkspaceKeys(workspaceId);
+        }
+        await reload();
+      },
+      "共有鍵を更新しました",
+      cancel,
+    );
+  const escape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || !confirming || busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  };
+  return { confirming, keep, remove, stop, cancel, apply, escape };
+}
+
+export function WorkspaceKeyRotation(
+  props: Actions & {
+    workspaceId: string;
+    connected: boolean;
+    selected: WorkspaceMember[];
+    reload: () => Promise<unknown>;
+    allowStop: boolean;
+  },
+) {
+  const { busy, connected, selected, allowStop } = props;
+  const { confirming, keep, remove, stop, cancel, apply, escape } = useWorkspaceKeyRotation(props);
+  return (
+    <section aria-label="共有鍵">
+      <SectionHeading>共有鍵</SectionHeading>
+      <div className={surface.actionsCompact}>
+        <Button
+          label="メンバーを維持して鍵を更新"
+          onClick={keep}
+          onKeyDown={escape}
+          disabled={busy || !connected}
+        />
+        <Button
+          label="選択したメンバーを削除"
+          onClick={remove}
+          onKeyDown={escape}
+          disabled={busy || !connected || !selected.length}
+        />
+        {allowStop && (
+          <Button
+            label="全員への共有を停止して鍵を更新"
+            onClick={stop}
+            onKeyDown={escape}
+            disabled={busy || !connected}
+          />
+        )}
+      </div>
+      {confirming && (
+        <>
+          {confirming === "remove" && (
+            <p>アクセスを失うアカウント {selected.map(({ userId }) => userId).join("、")}</p>
+          )}
+          {confirming === "stop" && <p>自分以外の全メンバーがアクセスを失います。</p>}
+          <Notice>
+            未使用の招待は無効になります。取得済みのデータや過去の鍵は回収できません。
+          </Notice>
+          <div className={surface.actionsCompact}>
+            <Button label="キャンセル" disabled={busy} onClick={cancel} onKeyDown={escape} />
+            <Button
+              label="パスキーで確認して鍵を更新"
+              variant={confirming === "keep" ? "primary" : "destructive"}
+              busy={busy}
+              disabled={!connected}
+              onClick={apply}
+              onKeyDown={escape}
+            />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function LegacyWorkspaceStopSharing({
+  busy,
+  connected,
+  revoke,
+}: {
+  busy: boolean;
+  connected: boolean;
+  revoke: () => unknown;
+}) {
+  return (
+    <>
+      <SectionHeading>共有を停止</SectionHeading>
+      <p>
+        自分以外の全メンバーのアクセス権と未使用の招待を無効化し、今後の編集に使う鍵を更新します。
+        必要なメンバーは新しいリンクで再招待してください。すでに取得された復号済みデータ・暗号文・過去の鍵は回収できません。
+      </p>
+      <Button
+        label="全員への共有を停止して鍵を更新"
+        variant="destructive"
+        busy={busy}
+        disabled={!connected}
+        onClick={revoke}
+      />
+    </>
+  );
+}
