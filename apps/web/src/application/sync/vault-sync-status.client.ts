@@ -1,11 +1,11 @@
 import * as v from "valibot";
-import { deviceScopeChanged } from "@/application/account/session-changes.client";
+import { verifyCurrentSession } from "@/application/account/session-changes.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { isDeviceRevokedError } from "@/application/vault-core.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { api, ApiError, isApiErrorCode } from "@veylo/api-client";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
 import {
   type Session,
   type SyncStatus,
@@ -193,13 +193,7 @@ export class VaultSyncStatus {
 
   // Logout can hold the session lock while draining sync. Probe without taking that lock.
   async verifySession(work: SyncWork, session: Session | null) {
-    const current = await api.v1.me().catch((cause: unknown) => {
-      if (cause instanceof ApiError && cause.status === 401) throw cause;
-      throw new TypeError("Session verification unavailable", { cause });
-    });
-    if (!session || !current.approved || deviceScopeChanged(session, current)) {
-      throw new ApiError(401, { error: "SESSION_CHANGED" });
-    }
+    await verifyCurrentSession(session, true);
     work.verifySession = false;
   }
 

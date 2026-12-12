@@ -151,10 +151,11 @@ it("keeps the current session when ending all sessions is cancelled", async () =
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(useVault.getState()).toMatchObject({ session: { approved: true } });
 });
-it("clears stale login state when checking approval reports an expired session", () => {
+it("clears stale login state only after confirming the current cookie expired", async () => {
   useVault.setState({ session: testSession(false) });
+  vi.stubGlobal("fetch", vi.fn(async () => expired()));
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-  expect(useVault.getState()).toMatchObject({ session: null });
+  await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
 });
 it("checks the entire session, handles approval changes and keeps cached data on expiry", async () => {
   const pending = testSession(false);
@@ -181,11 +182,12 @@ it("discards a key response that arrives after the session ended", async () => {
   const session = testSession();
   useVault.setState({ session });
   const response = Promise.withResolvers<Response>();
-  const fetch = vi.fn().mockReturnValue(response.promise);
+  const fetch = vi.fn().mockReturnValueOnce(response.promise).mockResolvedValueOnce(expired());
   vi.stubGlobal("fetch", fetch);
   const keys = connectKeys();
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+  await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
   response.resolve(Response.json({ bundle: initial.bundle, version: 5 }));
   await keys;
   expect(await currentDb().meta.get("keyVersion")).toBeUndefined();
@@ -684,5 +686,37 @@ it.each(["rotated", "expired", "offline", "503", "changed"] as const)(
     await syncNow();
     expect(events).toHaveLength(1);
     expect(await currentDb().queue.count()).toBe(0);
+  },
+);
+
+it.each(["rotated", "changed", "503", "offline", "superseded"] as const)(
+  "verifies ordinary HTTP 401 against the current cookie (%s)",
+  async (reason) => {
+    const session = testSession(false);
+    useVault.setState({ session });
+    const response = Promise.withResolvers<Response>();
+    const fetch = vi.fn((_path: string) => response.promise);
+    vi.stubGlobal("fetch", fetch);
+    report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const replacement = testSession(false);
+    if (reason === "superseded") useVault.setState({ session: replacement });
+    if (reason === "offline") response.reject(new TypeError("offline"));
+    else if (reason === "503") response.resolve(new Response(null, { status: 503 }));
+    else if (reason === "changed") response.resolve(Response.json(replacement));
+    else if (reason === "superseded") response.resolve(expired());
+    else response.resolve(Response.json(session));
+    if (reason === "superseded") {
+      await response.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(useVault.getState().session).toBe(replacement);
+    } else if (reason === "changed") {
+      await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
+    } else {
+      await vi.waitFor(() => expect(useVault.getState().error).not.toBe(""));
+      expect(useVault.getState().session).toBe(session);
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/me");
   },
 );

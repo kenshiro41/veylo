@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { confirmReportedUnauthorized } from "@/application/account/session-failure.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import {
   type EditorLockLease,
@@ -375,8 +376,13 @@ export class VaultCore {
       }
       return;
     }
-    if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
     reportFrontendException(e);
+    const session = useVault.getState().session;
+    if (e instanceof ApiError && e.status === 401 && session) {
+      confirmReportedUnauthorized(this.runtime, this.actions(), session, options?.notify !== false)
+        .catch(reportFrontendException);
+      return;
+    }
     if (options?.notify !== false) set({ error: this.errorMessage(e) });
   };
   errorMessage = (error: unknown) => {
