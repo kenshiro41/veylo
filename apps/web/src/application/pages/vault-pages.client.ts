@@ -2,8 +2,7 @@ import * as v from "valibot";
 import { persistNotionImport } from "@/application/notion-import/notion-import-storage.client";
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
-import { persistEditedPage } from "@/application/pages/page-save.client";
-import { encryptPage } from "@/application/sync/vault-stream.client";
+import { PageEditStaging, persistEditedPages } from "@/application/pages/page-save.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
   type VaultRuntime,
@@ -11,7 +10,7 @@ import {
   assertWorkspaceWritable,
 } from "@/application/vault-state.client";
 import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
-import { type EncryptedItem, requireValue } from "@veylo/shared";
+import { requireValue } from "@veylo/shared";
 const set = useVault.setState;
 type SaveMode = "edit" | "restore" | { editorDoc: PageDocument["doc"] };
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
@@ -21,10 +20,14 @@ function nextItemsList(items: Item[], item: Item, deleted: boolean) {
   return exists ? items.map((entry) => (entry.id === item.id ? item : entry)) : [...items, item];
 }
 export class VaultPages {
+  private staging: PageEditStaging;
+
   constructor(
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
-  ) {}
+  ) {
+    this.staging = new PageEditStaging(runtime);
+  }
   private assertWriteGeneration(epoch: number, accountEpoch: number) {
     this.actions().assertOpenGeneration(epoch);
     if (accountEpoch !== this.runtime.accountGeneration) {
@@ -46,12 +49,6 @@ export class VaultPages {
       this.handleWriteFailure(this.runtime.generation, this.runtime.accountGeneration, error);
     }
     return Promise.reject(error);
-  }
-  private ensureNewPageDocument(item: Item, previous: Item | undefined, deleted: boolean) {
-    if (previous || deleted || this.runtime.pageDocuments.has(item.id)) return false;
-    const page = requireValue(this.runtime.crdt).loadPage(item, item.id);
-    this.runtime.pageDocuments.set(item.id, page);
-    return true;
   }
   private prepareSaveItem(item: Item, deleted: boolean, items: Item[]) {
     const parsed = v.safeParse(itemSchema, structuredClone(item));
@@ -79,7 +76,12 @@ export class VaultPages {
     }
   }
 
-  private saveItem = (item: Item, deleted: boolean, select: boolean, mode: SaveMode = "edit") => {
+  private saveItem = (
+    item: Item,
+    deleted: boolean,
+    select: boolean,
+    mode: "edit" | "restore" | "editor" = "edit",
+  ) => {
     assertWorkspaceWritable();
     const state = useVault.getState();
     if (state.uncachedPages.has(item.id)) {
@@ -99,53 +101,38 @@ export class VaultPages {
     const currentItem = this.prepareSaveItem(item, deleted, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions().markPageDirty(currentItem.id);
-    const created = this.ensureNewPageDocument(currentItem, previous, deleted);
-    set({
-      items: nextItemsList(state.items, currentItem, deleted),
-      ...(select ? { selected: currentItem.id } : {}),
-    });
+    const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
+    const staged = this.staging.stage(
+      { item: currentItem, previous, deleted, mode },
+      () => this.actions().ensurePageDocument(currentItem.id, {
+        createFrom: currentItem,
+        allowMissing: true,
+        deleted,
+      }),
+      assertScope,
+    );
+    if (previous) set({ items: nextItemsList(state.items, currentItem, deleted) });
     const write = this.runtime.writes
       .catch(() => {})
       .then(async () => {
-        this.assertWriteGeneration(epoch, accountEpoch);
-        let page = this.runtime.pageDocuments.get(currentItem.id);
-        if (typeof mode === "object" && page?.doc !== mode.editorDoc) {
-          throw new Error("対象のページが変更されました");
-        }
-        let shouldEdit = !created && Boolean(page);
-        if (!page) {
-          page = await this.actions().ensurePageDocument(currentItem.id, {
-            createFrom: currentItem,
-            allowMissing: true,
-            deleted,
+        assertScope();
+        const source = await staged.ready;
+        assertScope();
+        if (!previous && !useVault.getState().items.some(({ id }) => id === currentItem.id)) {
+          set({
+            items: nextItemsList(useVault.getState().items, currentItem, deleted),
+            ...(select ? { selected: currentItem.id } : {}),
           });
-          shouldEdit = Boolean(page.storedRevision);
-          this.assertWriteGeneration(epoch, accountEpoch);
         }
-        // The collaborative editor has already applied its changes to the live document.
-        // Replaying the submitted blocks here would overwrite edits made while waiting.
-        if (shouldEdit && typeof mode === "string") {
-          requireValue(this.runtime.crdt).editPage(
-            page,
-            currentItem,
-            mode === "restore" ? undefined : previous,
-            deleted,
-          );
-        }
-        const persisted = await persistEditedPage({
-          runtime: this.runtime,
-          store,
-          page,
-          key,
-          vault,
-          assertScope: () => this.assertWriteGeneration(epoch, accountEpoch),
-        });
-        this.assertWriteGeneration(epoch, accountEpoch);
-        page.storedRevision = persisted.encrypted.revisionId;
-        const savedItem = persisted.merged ? persisted.item : currentItem;
-        this.actions().recordLocalSave(savedItem, persisted.encrypted, persisted.deleted, sequence);
-        if (persisted.merged && this.runtime.dirtyPages.get(currentItem.id) === sequence) {
-          set({ items: nextItemsList(useVault.getState().items, savedItem, persisted.deleted) });
+        const [persisted] = await persistEditedPages(
+          { runtime: this.runtime, store, key, vault, assertScope },
+          [source],
+        );
+        this.actions().recordLocalSave(persisted.item, persisted.encrypted, persisted.deleted, sequence);
+        if (this.runtime.dirtyPages.get(currentItem.id) === sequence) {
+          set({
+            items: nextItemsList(useVault.getState().items, persisted.item, persisted.deleted),
+          });
         }
         await this.refreshPendingCount();
         this.actions().savedPage(currentItem.id, sequence);
@@ -153,10 +140,17 @@ export class VaultPages {
       });
     this.runtime.pendingPageSave = write;
     this.runtime.writes = write;
-    write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
+    write.finally(staged.release).catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
+  saveEditorBody = (id: string, doc: PageDocument["doc"]) => {
+    const page = this.runtime.pageDocuments.get(id);
+    if (!page || page.doc !== doc) {
+      return this.rejectBeforeWrite(id, new Error("ページが切り替わりました"));
+    }
+    return this.saveItem(requireValue(this.runtime.crdt).readPage(page), false, false, "editor");
+  };
   restoreRevision = async (item: Item) => {
     assertWorkspaceWritable();
     const state = useVault.getState();
@@ -257,52 +251,41 @@ export class VaultPages {
         .then(() => this.movePage(id, targetId, placement));
     }
     const sequences = changes.map((page) => this.actions().markPageDirty(page.id));
+    const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
+    const staged = changes.map((item) =>
+      this.staging.stage(
+        { item, previous: state.items.find((page) => page.id === item.id), deleted: false, mode: "edit" },
+        () => this.actions().ensurePageDocument(item.id),
+        assertScope,
+      ),
+    );
     set({
       items: state.items.map((page) => changes.find((change) => change.id === page.id) ?? page),
     });
     const write = this.runtime.writes
       .catch(() => {})
       .then(async () => {
-        const encrypted: EncryptedItem[] = [];
-        const documents: PageDocument[] = [];
-        for (const page of changes) {
-          this.assertWriteGeneration(epoch, accountEpoch);
-          const document = await this.actions().ensurePageDocument(page.id);
-          this.assertWriteGeneration(epoch, accountEpoch);
-          requireValue(this.runtime.crdt).editPage(
-            document,
-            page,
-            state.items.find((item) => item.id === page.id),
-          );
-          documents.push(document);
-          encrypted.push(
-            await encryptPage(
-              key,
-              {
-                vaultId: vault.id,
-                keyVersion: vault.keyVersion,
-                id: page.id,
-                deleted: requireValue(this.runtime.crdt).pageDeleted(document),
-              },
-              requireValue(this.runtime.crdt).snapshotPage(document),
-              (await store.items.get(page.id))?.item,
-            ),
-          );
-        }
-        this.assertWriteGeneration(epoch, accountEpoch);
-        await store.transaction("rw", [store.items, store.queue, store.revisions], async () => {
-          for (const page of encrypted) await store.save(page);
-        });
+        assertScope();
+        const sources = await Promise.all(staged.map(({ ready }) => ready));
+        const persisted = await persistEditedPages(
+          { runtime: this.runtime, store, key, vault, assertScope },
+          sources,
+        );
         await this.refreshPendingCount();
-        changes.forEach((page, index) => {
-          documents[index].storedRevision = encrypted[index].revisionId;
-          this.actions().recordLocalSave(page, encrypted[index], false, sequences[index]);
-          this.actions().savedPage(page.id, sequences[index]);
+        persisted.forEach(({ item, encrypted, deleted }, index) => {
+          const sequence = sequences[index];
+          this.actions().recordLocalSave(item, encrypted, deleted, sequence);
+          if (this.runtime.dirtyPages.get(item.id) === sequence) {
+            set({ items: nextItemsList(useVault.getState().items, item, deleted) });
+          }
+          this.actions().savedPage(item.id, sequence);
         });
         return this.afterLocalWrite(vault.id, epoch, accountEpoch);
       });
     this.runtime.writes = write;
-    write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
+    write
+      .finally(() => staged.forEach(({ release }) => release()))
+      .catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
   };
   importNotion = (data: NotionImport) => {

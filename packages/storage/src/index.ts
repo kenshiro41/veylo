@@ -11,7 +11,7 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
-import { assertLocalRevision } from "./conflicts";
+import { readSaveBase } from "./conflicts";
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
@@ -28,7 +28,7 @@ import {
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export { assertConflictVersion, StaleLocalRevisionError } from "./conflicts";
+export { assertConflictVersion, saveConflictDraft, StaleLocalRevisionError } from "./conflicts";
 export {
   latestConfirmedRevision,
   withHistoryOrder,
@@ -208,11 +208,11 @@ export class LocalStore extends Dexie {
   }
   async save(item: EncryptedItem, expectedRevision?: string | null) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
-      const previous = await this.items.get(item.id);
-      assertLocalRevision(previous?.item.revisionId ?? null, expectedRevision);
-      const pending = previous && (await this.queue.get(previous.item.revisionId));
-      const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
-      const localOrder = (previous?.localOrder ?? 0) + 1;
+      const { previous, baseVersion, localOrder } = await readSaveBase(
+        this,
+        item.id,
+        expectedRevision,
+      );
       await this.revisions.put(
         withHistoryOrder({
           id: item.revisionId,

@@ -1,64 +1,222 @@
-import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { type PageDocument, type snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultRuntime } from "@/application/vault-state.client";
+import { type Item } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
-import { type LocalItem, type LocalStore, StaleLocalRevisionError } from "@veylo/storage";
+import {
+  type LocalItem,
+  type LocalStore,
+  saveConflictDraft,
+  StaleLocalRevisionError,
+} from "@veylo/storage";
 
-type PageWrite = {
+type Snapshot = {
+  value: ReturnType<typeof snapshotPage>;
+  deleted: boolean;
+  revision?: string;
+};
+
+type Scope = {
   runtime: VaultRuntime;
-  store: LocalStore;
-  page: PageDocument;
-  key: CryptoKey;
-  vault: { id: string; keyVersion: number };
   assertScope: () => void;
 };
 
-async function mergePersistedPage(
-  { runtime, page, vault, assertScope }: PageWrite,
-  row: LocalItem,
-) {
+type Edit = {
+  item: Item;
+  previous?: Item;
+  deleted: boolean;
+  mode: "edit" | "restore" | "editor";
+};
+
+function snapshot(runtime: VaultRuntime, page: PageDocument): Snapshot {
+  const crdt = requireValue(runtime.crdt);
+  return {
+    value: crdt.snapshotPage(page),
+    deleted: crdt.pageDeleted(page),
+    revision: page.storedRevision,
+  };
+}
+
+function openSnapshot(runtime: VaultRuntime, source: Snapshot) {
+  const page = requireValue(runtime.crdt).loadPage(source.value, source.value.id, source.deleted);
+  page.storedRevision = source.revision;
+  return page;
+}
+
+function applyEdit(runtime: VaultRuntime, page: PageDocument, edit: Edit) {
+  if (edit.mode === "editor") return;
+  requireValue(runtime.crdt).editPage(
+    page,
+    edit.item,
+    edit.mode === "restore" ? undefined : edit.previous,
+    edit.deleted,
+  );
+}
+
+// Keep the submitted local branch separate from remote merges until each queued edit is staged.
+export class PageEditStaging {
+  private pending = new Map<string, Promise<Snapshot>>();
+
+  constructor(private runtime: VaultRuntime) {}
+
+  stage(edit: Edit, load: () => Promise<PageDocument>, assertScope: () => void) {
+    const { runtime } = this;
+    const id = edit.item.id;
+    const previous = this.pending.get(id);
+    const live = runtime.pageDocuments.get(id);
+    const captured = live && snapshot(runtime, live);
+    const ready = this.prepare(edit, { previous, captured, load, assertScope });
+    ready.catch(() => {});
+    this.pending.set(id, ready);
+    return {
+      ready,
+      release: () => {
+        if (this.pending.get(id) === ready) this.pending.delete(id);
+      },
+    };
+  }
+
+  private async prepare(
+    edit: Edit,
+    {
+      previous,
+      captured,
+      load,
+      assertScope,
+    }: {
+      previous?: Promise<Snapshot>;
+      captured?: Snapshot;
+      load: () => Promise<PageDocument>;
+      assertScope: () => void;
+    },
+  ) {
+    const { runtime } = this;
+    const source = captured ?? snapshot(runtime, await load());
+    const prior = await previous;
+    assertScope();
+    const page = openSnapshot(runtime, prior ?? source);
+    try {
+      if (edit.mode === "editor") {
+        this.mergeCaptured(page, source);
+      } else {
+        applyEdit(runtime, page, edit);
+        if (prior) this.mergeCaptured(page, source);
+      }
+      return snapshot(runtime, page);
+    } finally {
+      page.doc.destroy();
+    }
+  }
+
+  private mergeCaptured(page: PageDocument, source: Snapshot) {
+    const captured = openSnapshot(this.runtime, source);
+    try {
+      if (!requireValue(this.runtime.crdt).mergePage(page, captured)) {
+        throw new Error("ページの変更履歴が一致しません");
+      }
+    } finally {
+      captured.doc.destroy();
+    }
+  }
+}
+
+type PageWrite = Scope & {
+  store: LocalStore;
+  key: CryptoKey;
+  vault: { id: string; keyVersion: number };
+};
+
+async function mergePersistedPage(write: PageWrite, page: PageDocument, row: LocalItem) {
+  const { runtime, vault, assertScope } = write;
   if (row.item.vaultId !== vault.id) throw new Error("アイテムの保管庫が一致しません");
   const crdt = requireValue(runtime.crdt);
   const value = await decryptItem(itemKey(runtime.keys, row.item), row.item);
   assertScope();
   const remote = crdt.loadPage(value, row.item.revisionId, row.item.deleted);
   try {
-    if (!crdt.mergePage(page, remote)) throw new Error("ページの変更履歴が一致しません");
+    return crdt.mergePage(page, remote);
   } finally {
     remote.doc.destroy();
   }
 }
 
-// A confirmed remote update may reach IndexedDB before the editor sees it.
-// Merge after the local edit and bind the encrypted snapshot to its actual storage base.
-export async function persistEditedPage(write: PageWrite) {
-  const { runtime, store, page, key, vault, assertScope } = write;
-  const crdt = requireValue(runtime.crdt);
-  let merged = false;
-  for (let attempt = 0; attempt < 3; attempt++) {
+function mergeLive(write: PageWrite, page: PageDocument) {
+  const live = write.runtime.pageDocuments.get(page.id);
+  if (live && requireValue(write.runtime.crdt).mergePage(live, page)) return live;
+}
+
+async function prepareWrite(write: PageWrite, source: Snapshot) {
+  const { runtime, store, key, vault, assertScope } = write;
+  const page = openSnapshot(runtime, source);
+  try {
+    assertScope();
+    // Apply local operations to the live document even if persistence fails.
+    mergeLive(write, page);
     const row = await store.items.get(page.id);
     assertScope();
-    if (row && row.item.revisionId !== page.storedRevision) {
-      await mergePersistedPage(write, row);
-      merged = true;
-    }
-    const snapshot = crdt.snapshotPage(page);
-    const deleted = crdt.pageDeleted(page);
+    const conflict =
+      row && row.item.revisionId !== source.revision && !(await mergePersistedPage(write, page, row))
+        ? row
+        : undefined;
+    const current = snapshot(runtime, page);
     const encrypted = await encryptPage(
       key,
-      { vaultId: vault.id, keyVersion: vault.keyVersion, id: page.id, deleted },
-      snapshot,
+      { vaultId: vault.id, keyVersion: vault.keyVersion, id: page.id, deleted: current.deleted },
+      current.value,
       row?.item,
     );
     assertScope();
+    return { source: current, encrypted, expectedRevision: row?.item.revisionId ?? null, conflict };
+  } finally {
+    page.doc.destroy();
+  }
+}
+
+type PreparedWrite = Awaited<ReturnType<typeof prepareWrite>>;
+
+async function commitWrites(write: PageWrite, prepared: PreparedWrite[]) {
+  const { store, assertScope } = write;
+  const commit = async ({ encrypted, expectedRevision, conflict }: PreparedWrite) => {
+    assertScope();
+    if (conflict) await saveConflictDraft(store, encrypted, conflict);
+    else await store.save(encrypted, expectedRevision);
+  };
+  if (prepared.length === 1) return commit(prepared[0]);
+  await store.transaction("rw", [store.items, store.queue, store.revisions, store.conflicts], async () => {
+    for (const entry of prepared) await commit(entry);
+  });
+}
+
+function publishWrite(write: PageWrite, prepared: PreparedWrite) {
+  const { runtime } = write;
+  const page = openSnapshot(runtime, prepared.source);
+  const live = mergeLive(write, page);
+  if (live) {
+    live.storedRevision = prepared.encrypted.revisionId;
+    page.doc.destroy();
+  } else {
+    runtime.pageDocuments.get(page.id)?.doc.destroy();
+    page.storedRevision = prepared.encrypted.revisionId;
+    runtime.pageDocuments.set(page.id, page);
+  }
+  const { crdt: _crdt, ...item } = prepared.source.value;
+  return { encrypted: prepared.encrypted, item, deleted: prepared.source.deleted };
+}
+
+// All ordinary page writes share revision CAS; multi-page writes commit as a single transaction.
+export async function persistEditedPages(write: PageWrite, sources: Snapshot[]) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const prepared = [];
+    for (const source of sources) prepared.push(await prepareWrite(write, source));
     try {
-      await store.save(encrypted, row?.item.revisionId ?? null);
-      const { crdt: _crdt, ...item } = snapshot;
-      return { encrypted, item, deleted, merged };
+      await commitWrites(write, prepared);
     } catch (error) {
       if (!(error instanceof StaleLocalRevisionError)) throw error;
+      continue;
     }
+    write.assertScope();
+    return prepared.map((entry) => publishWrite(write, entry));
   }
   throw new StaleLocalRevisionError();
 }
