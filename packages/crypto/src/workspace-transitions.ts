@@ -19,7 +19,7 @@ export function retiredWorkspaceDevices(
   ].toSorted();
 }
 
-export function workspaceSignerAuthorized(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
+function workspaceSignerAuthorized(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
   return previous.recipients.some(
     (device) =>
       device.userId === previous.ownerId &&
