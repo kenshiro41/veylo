@@ -2,13 +2,14 @@ import { reauthenticate } from "@/application/account/passkeys.client";
 import { buildDeviceProof, loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { api, isApiErrorCode } from "@veylo/api-client";
 import {
-  computeDeviceFingerprint,
   createWorkspaceKeyGrants,
   rotateWorkspace,
   rotateWorkspaceForMembers,
   signWorkspaceCheckpoint,
   verifyWorkspaceCheckpoint,
   workspaceCheckpointDigest,
+  verifyWorkspaceTransition,
+  verifyWorkspaceGrantSet,
   retiredWorkspaceDevices,
   type Unlocked,
 } from "@veylo/crypto";
@@ -16,9 +17,7 @@ import {
   type KeyBundle,
   requireValue,
   type Workspace,
-  type WorkspaceMember,
   type WorkspaceCheckpoint,
-  type WorkspaceRecipientDevice,
   WORKSPACE_GRANT_SUITE,
 } from "@veylo/shared";
 import { type WorkspaceRotateBody } from "@veylo/shared/requests";
@@ -27,145 +26,10 @@ import { publishWorkspace, responseMayHaveBeenLost } from "./workspace-publicati
 import {
   loadStagedWorkspaceRotation,
   loadConfirmedWorkspaceCheckpoint,
-  loadWorkspaceTrust,
   stageWorkspaceRotation,
   discardRejectedRotation,
 } from "./workspace-trust.client";
-
-type RotationRoster = Pick<WorkspaceRotateBody["checkpoint"], "members" | "recipients">;
-
-function memberIdentity(member: RotationRoster["members"][number]) {
-  return JSON.stringify([member.membershipId, member.userId, member.role]);
-}
-
-function recipientIdentity(recipient: WorkspaceRecipientDevice) {
-  return JSON.stringify([memberIdentity(recipient), recipient.deviceId, recipient.keyFingerprint]);
-}
-
-function sameIdentities(left: string[], right: string[]) {
-  return JSON.stringify(left.toSorted()) === JSON.stringify(right.toSorted());
-}
-
-function rosterMatches(checkpoint: RotationRoster, roster: RotationRoster, removedIds: string[]) {
-  const retained = (entry: { membershipId: string }) => !removedIds.includes(entry.membershipId);
-  return (
-    removedIds.every((id) => checkpoint.members.some((member) => member.membershipId === id)) &&
-    sameIdentities(
-      checkpoint.members.filter(retained).map(memberIdentity),
-      roster.members.map(memberIdentity),
-    ) &&
-    sameIdentities(
-      checkpoint.recipients.filter(retained).map(recipientIdentity),
-      roster.recipients.map(recipientIdentity),
-    )
-  );
-}
-
-function assertAuthorizedRoster(
-  previous: WorkspaceCheckpoint | undefined,
-  workspace: Workspace,
-  roster: RotationRoster,
-  removedIds: string[],
-) {
-  if (!previous && !workspace.grantRequired) return;
-  if (!previous) throw new Error("検証済みの参加資格がありません");
-  const checkpoint = previous;
-  if (
-    !workspace.grantRequired ||
-    checkpoint.keyVersion !== workspace.keyVersion ||
-    checkpoint.historyDigest !== workspace.history?.head.digest
-  ) {
-    throw new Error("検証済みの参加資格と鍵世代が一致しません");
-  }
-  if (!rosterMatches(checkpoint, roster, removedIds)) {
-    throw new Error("検証済みの参加資格または配布先と一致しません");
-  }
-}
-
-function validateRemovedMembers(members: WorkspaceMember[], ownerId: string, removedIds: string[]) {
-  for (const id of removedIds) {
-    const member = members.find((entry) => entry.id === id);
-    if (!member || member.userId === ownerId) {
-      throw new Error("削除対象のメンバーが見つからないか、所有者は削除できません");
-    }
-  }
-}
-
-async function assertRecipientsVerified(
-  trust: Awaited<ReturnType<typeof loadWorkspaceTrust>>,
-  recipients: WorkspaceRecipientDevice[],
-  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
-  previous: WorkspaceCheckpoint | undefined,
-) {
-  for (const recipient of recipients) {
-    const fingerprint = await computeDeviceFingerprint(
-      recipient.deviceId,
-      recipient.signPublicKey,
-      recipient.encryptPublicKey,
-    );
-    const pin =
-      recipient.deviceId === identity.deviceId
-        ? { userId: recipient.userId, keyFingerprint: identity.fingerprint }
-        : previous?.recipients.find((device) => device.deviceId === recipient.deviceId) ??
-          trust[recipient.deviceId];
-    if (
-      pin?.userId !== recipient.userId ||
-      pin.keyFingerprint !== fingerprint ||
-      fingerprint !== recipient.keyFingerprint
-    ) {
-      throw new Error(`アカウント ${recipient.userId} の承認済み端末を照合してください`);
-    }
-  }
-}
-
-async function workspaceRotationRoster(
-  store: LocalStore,
-  workspace: Workspace,
-  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
-  {
-    ownerId,
-    removedIds,
-    previous,
-  }: { ownerId: string; removedIds: string[]; previous: WorkspaceCheckpoint | undefined },
-) {
-  const [members, recipients] = await Promise.all([
-    api.v1.workspaces.members.list(workspace.id),
-    api.v1.workspaces.recipients(workspace.id),
-  ]);
-  // An explicitly excluded former member may already have departed on D1.
-  // The prior signed roster, not a missing API row, authorizes that exclusion.
-  const removable = [...members];
-  for (const member of previous?.members ?? []) {
-    if (!removable.some(({ id }) => id === member.membershipId)) {
-      removable.push({ id: member.membershipId, userId: member.userId, role: member.role });
-    }
-  }
-  validateRemovedMembers(removable, ownerId, removedIds);
-  const retainedRecipients = recipients.filter((r) => !removedIds.includes(r.membershipId));
-  const owner = retainedRecipients.find(
-    (r) => r.deviceId === identity.deviceId && r.userId === ownerId,
-  );
-  if (!owner || owner.keyFingerprint !== identity.fingerprint) {
-    throw new Error("所有者の承認済み端末を確認できません");
-  }
-  await assertRecipientsVerified(
-    await loadWorkspaceTrust(store, workspace.id),
-    retainedRecipients,
-    identity,
-    previous,
-  );
-  const retainedMembers = [
-    ...members,
-    { id: owner.membershipId, userId: owner.userId, role: owner.role },
-  ]
-    .filter((m) => m.id && !removedIds.includes(m.id))
-    .map((m) => ({ membershipId: requireValue(m.id), userId: m.userId, role: m.role }));
-  const covered = new Set(retainedRecipients.map((r) => r.membershipId));
-  if (retainedMembers.some((member) => !covered.has(member.membershipId))) {
-    throw new Error("承認済み端末を確認できないメンバーがいます");
-  }
-  return { members: retainedMembers, recipients: retainedRecipients };
-}
+import { assertAuthorizedRoster, workspaceRotationRoster, type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
 
 async function signAndStageRotation(params: {
   store: LocalStore;
@@ -176,16 +40,17 @@ async function signAndStageRotation(params: {
   removedIds: string[];
   previous: WorkspaceCheckpoint | undefined;
   staged: WorkspaceRotateBody | undefined;
+  approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
-  const { store, bundle, keys, workspace, identity, removedIds, previous, staged, assertScope } = params;
+  const { store, bundle, keys, workspace, identity, removedIds, previous, staged, assertScope, approval } = params;
   const baseVersion = workspace.keyVersion ?? 1;
-  const roster = await workspaceRotationRoster(store, workspace, identity, {
+  const { roster } = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: bundle.id,
     removedIds,
     previous,
   });
-  assertAuthorizedRoster(previous, workspace, roster, removedIds);
+  await assertAuthorizedRoster(previous, workspace, roster, { removedIds, approval });
   const rotationId = crypto.randomUUID();
   const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
     bundle,
@@ -229,7 +94,7 @@ async function signAndStageRotation(params: {
       checkpoint,
       grants: grants.map(({ checkpoint: _checkpoint, ...grant }) => grant),
     };
-    await stageWorkspaceRotation(store, staged, payload, assertScope);
+    await stageWorkspaceRotation(store, { previous, staged, payload }, assertScope);
     return payload;
   } finally {
     currentKeyBytes.fill(0);
@@ -263,6 +128,7 @@ async function buildOrReuseRotation(params: {
   workspace: Workspace;
   sessionDeviceId: string | undefined;
   removedIds: string[];
+  approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
   const { store, workspace, sessionDeviceId, removedIds } = params;
@@ -279,7 +145,11 @@ async function buildOrReuseRotation(params: {
       staged.checkpoint.ownerDeviceId !== identity.deviceId ||
       staged.checkpoint.ownerKeyFingerprint !== identity.fingerprint ||
       JSON.stringify(staged.removedMembershipIds) !== JSON.stringify(removedIds) ||
-      !(await verifyWorkspaceCheckpoint(staged.checkpoint))
+      !(await verifyWorkspaceCheckpoint(staged.checkpoint)) ||
+      !(await verifyWorkspaceGrantSet(staged.checkpoint, staged.grants)) ||
+      (previous
+        ? !(await verifyWorkspaceTransition(previous, staged.checkpoint))
+        : workspace.grantRequired || staged.checkpoint.previousCheckpointDigest != null)
     ) {
       throw new Error("未確定の共有鍵更新候補を確認してください");
     }
@@ -318,7 +188,7 @@ export async function stopSharedWorkspace(params: {
   const next = await rotateWorkspace(bundle, keys, workspace);
   assertScope();
   await reauthenticate(store);
-  return publishWorkspace(next, assertScope, () =>
+  const remote = await publishWorkspace(next, assertScope, () =>
     api.v1.workspaces.stopSharing(workspace.id, {
       access: next.access,
       metadata: next.metadata,
@@ -326,6 +196,7 @@ export async function stopSharedWorkspace(params: {
       history: next.history,
     }),
   );
+  return { remote, checkpoint: undefined };
 }
 
 export async function rotateSharedWorkspace(params: {
@@ -335,6 +206,7 @@ export async function rotateSharedWorkspace(params: {
   workspace: Workspace;
   sessionDeviceId: string | undefined;
   removedMembershipIds: string[];
+  approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }) {
   const { store, bundle, keys, workspace, sessionDeviceId, removedMembershipIds, assertScope } =
@@ -352,10 +224,12 @@ export async function rotateSharedWorkspace(params: {
     workspace,
     sessionDeviceId,
     removedIds,
+    approval: params.approval,
     assertScope,
   });
   assertScope();
-  return publishWorkspaceRotation(store, staged, assertScope);
+  const remote = await publishWorkspaceRotation(store, staged, assertScope);
+  return { remote, checkpoint: staged.checkpoint };
 }
 
 async function confirmWorkspaceRotation(
@@ -409,7 +283,17 @@ async function publishWorkspaceRotation(
           workspace.history?.head.digest === payload.checkpoint.historyDigest,
       )
     ) {
-      if (conflict) await discardRejectedRotation(store, payload, assertScope);
+      const confirmed = await loadConfirmedWorkspaceCheckpoint(store, workspaceId);
+      const base = remote?.find((workspace) => workspace.id === workspaceId);
+      if (
+        conflict &&
+        base?.keyVersion === payload.baseVersion &&
+        (confirmed
+          ? base.history?.head.digest === confirmed.historyDigest
+          : !base.grantRequired)
+      ) {
+        await discardRejectedRotation(store, payload, assertScope);
+      }
       throw error;
     }
     if (!(await confirmWorkspaceRotation(store, payload, assertScope).catch(() => false))) {

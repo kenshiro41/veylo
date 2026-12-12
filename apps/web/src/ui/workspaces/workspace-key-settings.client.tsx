@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import {
   departedWorkspaceMembers,
+  previewWorkspaceRosterChange,
   removeWorkspaceMembers,
   rotateWorkspaceKeys,
   stopSharing,
@@ -137,6 +138,7 @@ export function WorkspaceKeyRotation(props: RotationProps) {
       {props.allowStop && props.rotationPending && props.connected && (
         <WorkspaceDepartureRecovery {...props} />
       )}
+      {props.allowStop && props.connected && <WorkspaceRosterChange {...props} />}
       <WorkspaceRotationControls {...props} />
     </>
   );
@@ -241,6 +243,59 @@ function WorkspaceDepartureRecovery(props: RotationProps) {
           <Button label="キャンセル" disabled={busy} onClick={cancel} />
         </>
       )}
+    </section>
+  );
+}
+
+function WorkspaceRosterChange({ workspaceId, busy, perform, reload }: RotationProps) {
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
+  const inspect = () => perform(() => previewWorkspaceRosterChange(workspaceId), "", setPreview);
+  const cancel = () => setPreview(undefined);
+  const apply = () =>
+    perform(
+      async () => {
+        if (!preview) throw new Error("参加資格の変更を確認してください");
+        await rotateWorkspaceKeys(workspaceId, preview.approval);
+        await reload();
+      },
+      "参加資格を確認して共有鍵を更新しました",
+      cancel,
+    );
+  return (
+    <section aria-label="署名済み参加資格の変更">
+      <Button label="参加資格・端末の変更を確認" busy={busy} onClick={inspect} />
+      {preview && (
+        <>
+          <RosterSummary label="変更前" roster={preview.previous} />
+          <RosterSummary label="変更後" roster={preview.approval.roster} />
+          <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。以前失効した端末は追加できません。</Notice>
+          <Button label="パスキーで変更を承認して鍵を更新" busy={busy} onClick={apply} />
+          <Button label="キャンセル" disabled={busy} onClick={cancel} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function RosterSummary({ label, roster }: {
+  label: string;
+  roster: Awaited<ReturnType<typeof previewWorkspaceRosterChange>>["previous"];
+}) {
+  return (
+    <section aria-label={label}>
+      <p>{label}</p>
+      <ul>
+        {roster.members.map((member) => (
+          <li key={member.membershipId}>
+            {member.userId} · {member.role === "editor" ? "編集可" : "閲覧のみ"}
+            <ul>
+              {roster.recipients.filter((device) => device.membershipId === member.membershipId).map((device) => (
+                <li key={device.deviceId}>{device.deviceId} · {device.keyFingerprint}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
