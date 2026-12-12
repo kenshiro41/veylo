@@ -1,10 +1,11 @@
 import { verifyCurrentSession } from "@/application/account/session-changes.client";
+import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, isApiErrorCode } from "@veylo/api-client";
 import { type Session } from "@veylo/shared";
 
-export async function confirmReportedUnauthorized(
+async function confirmReportedUnauthorized(
   runtime: VaultRuntime,
   actions: VaultActions,
   session: Session,
@@ -38,4 +39,23 @@ export async function confirmReportedUnauthorized(
       actions.syncInBackground({ work: { verifySession: true } });
     }
   }
+}
+
+export function reportVaultError(
+  runtime: VaultRuntime,
+  actions: VaultActions,
+  error: unknown,
+  notify: boolean,
+) {
+  reportFrontendException(error);
+  const session = useVault.getState().session;
+  if (isApiErrorCode(error, "DEVICE_REVOKED", 401)) {
+    if (session) actions.lockRevokedDevice(true).catch(reportFrontendException);
+    return;
+  }
+  if (error instanceof ApiError && error.status === 401 && session) {
+    confirmReportedUnauthorized(runtime, actions, session, notify).catch(reportFrontendException);
+    return;
+  }
+  if (notify) useVault.setState({ error: actions.errorMessage(error) });
 }

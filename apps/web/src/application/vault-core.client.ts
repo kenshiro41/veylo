@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { confirmReportedUnauthorized } from "@/application/account/session-failure.client";
+import { reportVaultError } from "@/application/account/session-failure.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import {
   type EditorLockLease,
@@ -368,27 +368,8 @@ export class VaultCore {
     if (!this.runtime.store || !vaultId) return Promise.resolve(0);
     return this.runtime.store.conflictCountByVault(vaultId);
   };
-  report = (e: unknown, options?: { notify?: boolean }) => {
-    if (isDeviceRevokedError(e)) {
-      reportFrontendException(e);
-      if (useVault.getState().session) {
-        this.actions().lockRevokedDevice(true).catch(reportFrontendException);
-      }
-      return;
-    }
-    reportFrontendException(e);
-    const session = useVault.getState().session;
-    if (e instanceof ApiError && e.status === 401 && session) {
-      confirmReportedUnauthorized(
-        this.runtime,
-        this.actions(),
-        session,
-        options?.notify !== false,
-      ).catch(reportFrontendException);
-      return;
-    }
-    if (options?.notify !== false) set({ error: this.errorMessage(e) });
-  };
+  report = (error: unknown, options?: { notify?: boolean }) =>
+    reportVaultError(this.runtime, this.actions(), error, options?.notify !== false);
   errorMessage = (error: unknown) => {
     if (error instanceof v.ValiError) {
       return validationMessages.has(error.message) ? error.message : "入力データの形式が不正です";
