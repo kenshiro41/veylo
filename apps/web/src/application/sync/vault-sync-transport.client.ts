@@ -1,5 +1,5 @@
 import {
-  findRegisteredAttachment,
+  recoverRegisteredAttachment,
   putPendingAttachment,
 } from "@/application/attachments/registered-attachment.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
@@ -98,16 +98,24 @@ export class VaultSyncTransport {
     return upgradedIds;
   };
 
-  private async recoverRegisteredAttachment(
-    row: PendingAttachment,
+  private async updatePendingAttachment(
     store: LocalStore,
+    row: PendingAttachment,
+    update: { asset: Attachment; uploaded: 0 | 1 },
     accountEpoch: number,
   ) {
-    const existing = await findRegisteredAttachment(row.id, row.asset);
     this.assertAttachmentAccount(accountEpoch);
-    if (!existing) return false;
-    await store.attachments.update(row.id, { uploaded: 1 });
-    return true;
+    await store.transaction("rw", store.attachments, async () => {
+      const current = await store.attachments.get(row.id);
+      this.assertAttachmentAccount(accountEpoch);
+      if (
+        current?.uploaded !== row.uploaded ||
+        JSON.stringify(current.asset) !== JSON.stringify(row.asset)
+      ) {
+        throw new Error("添付が更新されました。同期をやり直してください");
+      }
+      await store.attachments.update(row.id, update);
+    });
   }
 
   private assertAttachmentAccount(accountEpoch: number) {
@@ -137,8 +145,7 @@ export class VaultSyncTransport {
       bytes.fill(0);
     }
     this.actions().assertOpenGeneration(epoch);
-    this.assertAttachmentAccount(accountEpoch);
-    await store.attachments.put({ ...row, asset });
+    await this.updatePendingAttachment(store, row, { asset, uploaded: 0 }, accountEpoch);
     return asset;
   }
 
@@ -147,7 +154,16 @@ export class VaultSyncTransport {
     const accountEpoch = this.runtime.accountGeneration;
     let asset = row.asset;
     if (asset.keyVersion !== version) {
-      if (await this.recoverRegisteredAttachment(row, store, accountEpoch)) return;
+      const existing = await recoverRegisteredAttachment(this.runtime.keys, row, version);
+      this.assertAttachmentAccount(accountEpoch);
+      if (existing) {
+        return this.updatePendingAttachment(
+          store,
+          row,
+          { asset: existing, uploaded: 1 },
+          accountEpoch,
+        );
+      }
       if (scope !== undefined && asset.keyVersion < floor) {
         await holdWorkspaceAttachment(store, row, scope);
         return;
@@ -155,15 +171,12 @@ export class VaultSyncTransport {
       asset = await this.reencryptAttachment(row, target, accountEpoch);
     }
     const registered = await putPendingAttachment(this.runtime.keys, asset);
-    this.assertAttachmentAccount(accountEpoch);
-    await store.transaction("rw", store.attachments, async () => {
-      const current = await store.attachments.get(row.id);
-      this.assertAttachmentAccount(accountEpoch);
-      if (JSON.stringify(current?.asset) !== JSON.stringify(asset)) {
-        throw new Error("添付が更新されました。同期をやり直してください");
-      }
-      await store.attachments.update(row.id, { asset: registered, uploaded: 1 });
-    });
+    await this.updatePendingAttachment(
+      store,
+      { ...row, asset },
+      { asset: registered, uploaded: 1 },
+      accountEpoch,
+    );
   };
 
   syncVault = async (

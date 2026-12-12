@@ -191,7 +191,65 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   expect((await currentDb().attachments.get(newAsset.id))?.uploaded).toBe(1);
 });
 
-it.each(["lost acknowledgement", "restored backup"] as const)(
+it("keeps pending attachments when the registered contents differ or the local row changes during recovery", async () => {
+  const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+  await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+  const oldKey = requireValue(initial.keys.get(workspace.id));
+  const bytes = new Uint8Array([1, 2]);
+  const asset = await encryptAttachment(oldKey, workspace.id, 1, bytes);
+  const row = { id: asset.id, asset, uploaded: 0 };
+  const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+  await unlockWorkspaces(initial.keys, initial.bundle, [current]);
+  const key = requireValue(initial.keys.get(workspace.id));
+  await currentDb().meta.put({ key: "workspaces", value: [current] });
+  await currentDb().attachments.put(row);
+  await switchWorkspace(workspace.id);
+  const replacement = await encryptAttachment(oldKey, workspace.id, 1, bytes, row.id);
+  const different = await encryptAttachment(key, workspace.id, 2, new Uint8Array([1, 3]), row.id);
+  let registered = different;
+  let changeDuringFetch = false;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === `/api/files/${row.id}`) {
+      if (init?.method === "PUT") {
+        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
+      }
+      if (changeDuringFetch) await currentDb().attachments.update(row.id, { asset: replacement });
+      return Response.json(registered);
+    }
+    return workspaceSyncResponse(path, init, current, []);
+  });
+  useVault.setState({ session: testSession() });
+  await expect(publishHeldWorkspaceDrafts(workspace.id)).rejects.toThrow("添付データの差し替え");
+  expect(await currentDb().attachments.get(row.id)).toEqual(row);
+  const currentAsset = await encryptAttachment(key, workspace.id, 2, bytes, row.id);
+  for (const other of [
+    replacement,
+    await encryptAttachment(key, workspace.id, 2, bytes),
+    { ...currentAsset, vaultId: crypto.randomUUID() },
+  ]) {
+    registered = other;
+    await expect(syncNow()).rejects.toThrow("添付データの差し替え");
+    expect(await currentDb().attachments.get(row.id)).toEqual(row);
+  }
+  registered = currentAsset;
+  changeDuringFetch = true;
+  await expect(syncNow()).rejects.toThrow("添付が更新されました");
+  expect(await currentDb().attachments.get(row.id)).toEqual({ ...row, asset: replacement });
+
+  changeDuringFetch = false;
+  registered = different;
+  const pending = { ...row, asset: currentAsset };
+  await currentDb().attachments.put(pending);
+  await expect(syncNow()).rejects.toMatchObject({ status: 409 });
+  expect(await currentDb().attachments.get(row.id)).toEqual(pending);
+});
+
+it.each([
+  "lost acknowledgement",
+  "restored backup",
+  "another device re-encrypted the file",
+] as const)(
   "recovers registered historical attachments after %s without publishing unregistered ones",
   async (source) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
@@ -213,7 +271,7 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
       { id: unregistered.id, asset: unregistered, uploaded: 0 },
     ]);
     await switchWorkspace(workspace.id);
-    if (source === "restored backup") {
+    if (source !== "lost acknowledgement") {
       const { text } = await backup(initial.recoveryKey);
       await lockVault();
       closeAccountStore();
@@ -224,6 +282,17 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
     }
     expect((await currentDb().attachments.get(registered.id))?.uploaded).toBe(0);
 
+    await unlockWorkspaces(initial.keys, initial.bundle, [current]);
+    const serverAsset =
+      source === "another device re-encrypted the file"
+        ? await encryptAttachment(
+            requireValue(initial.keys.get(workspace.id)),
+            workspace.id,
+            2,
+            new Uint8Array([1]),
+            registered.id,
+          )
+        : registered;
     await updatePage(page.id, { title: "Current edit" });
     const held = {
       ...createItem(),
@@ -241,7 +310,7 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
           return Response.json({ ok: true });
         }
         return path === `/api/files/${registered.id}`
-          ? Response.json(registered)
+          ? Response.json(serverAsset)
           : Response.json({}, { status: 404 });
       }
       return workspaceSyncResponse(path, init, current, events);
@@ -260,7 +329,7 @@ it.each(["lost acknowledgement", "restored backup"] as const)(
     ]);
     expect(await currentDb().attachments.get(registered.id)).toEqual({
       id: registered.id,
-      asset: registered,
+      asset: serverAsset,
       uploaded: 1,
     });
     expect(await currentDb().attachments.get(unregistered.id)).toEqual({
@@ -879,10 +948,16 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const v1Key = requireValue(initial.keys.get(created.id));
   const oldAsset = await encryptAttachment(v1Key, created.id, 1, new Uint8Array([9, 8, 7]));
   const ackLostAsset = await encryptAttachment(v1Key, created.id, 1, new Uint8Array([5, 6]));
+  const sharedAsset = await encryptAttachment(v1Key, created.id, 1, new Uint8Array([3, 2]));
   const heldPage = {
     ...createItem(),
     title: "Held draft page",
-    blocks: [{ type: "paragraph", content: `veylo-file:${oldAsset.id} #file=${ackLostAsset.id}` }],
+    blocks: [
+      {
+        type: "paragraph",
+        content: `veylo-file:${oldAsset.id} #file=${ackLostAsset.id} #file=${sharedAsset.id}`,
+      },
+    ],
   };
   const ancestor = loadPage(heldPage, crypto.randomUUID());
   const otherDevice = loadPage(snapshotPage(ancestor), crypto.randomUUID());
@@ -892,6 +967,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const newer = await encryptItem(v1Key, created.id, 1, heldPage.id, snapshotPage(ancestor));
   ancestor.doc.destroy();
   await currentDb().attachments.put({ id: ackLostAsset.id, asset: ackLostAsset, uploaded: 0 });
+  await currentDb().attachments.put({ id: sharedAsset.id, asset: sharedAsset, uploaded: 0 });
   await currentDb().attachments.put({ id: oldAsset.id, asset: oldAsset, uploaded: 0 });
   await currentDb().save(v1Item);
 
@@ -923,11 +999,18 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     revoked: false,
     canPublish: true,
     draftCount: 1,
-    attachmentCount: 2,
+    attachmentCount: 3,
     pages: [{ id: heldPage.id, title: "Held draft page" }],
   });
 
   await unlockWorkspaces(initial.keys, initial.bundle, [rejoined]);
+  const registeredAsset = await encryptAttachment(
+    requireValue(initial.keys.get(created.id)),
+    created.id,
+    2,
+    new Uint8Array([3, 2]),
+    sharedAsset.id,
+  );
   const concurrentAsset = await encryptAttachment(
     requireValue(initial.keys.get(created.id)),
     created.id,
@@ -937,6 +1020,9 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   );
   const publishedEvents: SyncEvent[] = [];
   const uploadedFiles: string[] = [];
+  const registeredFiles = new Map(
+    [ackLostAsset, registeredAsset].map((file) => [`/api/files/${file.id}`, file]),
+  );
   let editDuringRecovery = true;
   let revoked = false;
   vi.stubGlobal(
@@ -946,8 +1032,9 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
         uploadedFiles.push(path);
         return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
       }
-      if (path === `/api/files/${ackLostAsset.id}`) return Response.json(ackLostAsset);
       if (path.startsWith("/api/files/")) {
+        const registered = registeredFiles.get(path);
+        if (registered) return Response.json(registered);
         if (uploadedFiles.includes(path)) return Response.json(concurrentAsset);
         if (editDuringRecovery) {
           editDuringRecovery = false;
@@ -973,7 +1060,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
 
   expect(await publishHeldWorkspaceDrafts(created.id)).toEqual({
     publishedPages: 2,
-    publishedAttachments: 2,
+    publishedAttachments: 3,
   });
   await syncNow();
   expect(publishedEvents).toHaveLength(2);
@@ -1002,6 +1089,10 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     asset: ackLostAsset,
   });
   expect(uploadedFiles).toEqual([`/api/files/${oldAsset.id}`]);
+  expect(await currentDb().attachments.get(sharedAsset.id)).toMatchObject({
+    uploaded: 1,
+    asset: registeredAsset,
+  });
   expect(await currentDb().attachments.get(oldAsset.id)).toMatchObject({
     uploaded: 1,
     asset: concurrentAsset,
