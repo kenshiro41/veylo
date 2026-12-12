@@ -83,8 +83,11 @@ function useWorkspaceKeyRotation({
   reload,
   perform,
   busy,
-}: Actions & { workspaceId: string; selected: WorkspaceMember[]; reload: () => Promise<unknown> }) {
+  allowStop,
+}: RotationProps) {
   const [confirming, setConfirming] = useState<RotationKind>();
+  const [preview, setPreview] =
+    useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const trigger = useRef<HTMLButtonElement>(null);
   const open = (kind: RotationKind, event: MouseEvent<HTMLButtonElement>) => {
     trigger.current = event.currentTarget;
@@ -95,12 +98,26 @@ function useWorkspaceKeyRotation({
   const stop = (event: MouseEvent<HTMLButtonElement>) => open("stop", event);
   const cancel = () => {
     setConfirming(undefined);
+    setPreview(undefined);
     trigger.current?.focus();
   };
+  const inspectInitial = () =>
+    perform(
+      () =>
+        previewWorkspaceRosterChange(
+          workspaceId,
+          undefined,
+          confirming === "remove" ? selected.flatMap(({ id }) => (id ? [id] : [])) : [],
+        ),
+      "",
+      setPreview,
+    );
   const apply = () =>
     perform(
       async () => {
-        if (confirming === "stop") {
+        if (preview) {
+          await rotateWorkspaceKeys(workspaceId, preview.approval);
+        } else if (confirming === "stop") {
           await stopSharing();
         } else if (confirming === "remove") {
           const ids = selected.flatMap(({ id }) => (id ? [id] : []));
@@ -120,7 +137,16 @@ function useWorkspaceKeyRotation({
     event.stopPropagation();
     cancel();
   };
-  return { confirming, keep, remove, stop, cancel, apply, escape };
+  return {
+    confirming,
+    keep,
+    remove,
+    stop,
+    cancel,
+    apply: allowStop || preview ? apply : inspectInitial,
+    escape,
+    preview,
+  };
 }
 
 type RotationProps = Actions & {
@@ -146,7 +172,8 @@ export function WorkspaceKeyRotation(props: RotationProps) {
 
 function WorkspaceRotationControls(props: RotationProps) {
   const { busy, connected, selected, allowStop } = props;
-  const { confirming, keep, remove, stop, cancel, apply, escape } = useWorkspaceKeyRotation(props);
+  const { confirming, keep, remove, stop, cancel, apply, escape, preview } =
+    useWorkspaceKeyRotation(props);
   return (
     <section aria-label="共有鍵">
       <SectionHeading>共有鍵</SectionHeading>
@@ -181,10 +208,18 @@ function WorkspaceRotationControls(props: RotationProps) {
           <Notice>
             未使用の招待は無効になります。取得済みのデータや過去の鍵は回収できません。
           </Notice>
+          {preview && (
+            <>
+              <RosterSummary label="初回配布先" roster={preview.approval.roster} />
+              <Notice>
+                参加ID、権限、端末を本人と確認し、配布先として承認してください。
+              </Notice>
+            </>
+          )}
           <div className={surface.actionsCompact}>
             <Button label="キャンセル" disabled={busy} onClick={cancel} onKeyDown={escape} />
             <Button
-              label="パスキーで確認して鍵を更新"
+              label={allowStop || preview ? "パスキーで確認して鍵を更新" : "配布先を確認"}
               variant={confirming === "keep" ? "primary" : "destructive"}
               busy={busy}
               disabled={!connected}
@@ -273,7 +308,7 @@ function WorkspaceRosterChange(props: RotationProps) {
       <Button label="参加資格・端末の変更を確認" busy={busy} onClick={inspect} />
       {preview && (
         <>
-          <RosterSummary label="変更前" roster={preview.previous} />
+          {preview.previous && <RosterSummary label="変更前" roster={preview.previous} />}
           <RosterSummary label="変更後" roster={preview.approval.roster} />
           <Notice>
             表示されたアカウント、権限、端末の変更を本人と確認してください。以前失効した端末は追加できません。
@@ -291,7 +326,7 @@ export function RosterSummary({
   roster,
 }: {
   label: string;
-  roster: Awaited<ReturnType<typeof previewWorkspaceRosterChange>>["previous"];
+  roster: Awaited<ReturnType<typeof previewWorkspaceRosterChange>>["approval"]["roster"];
 }) {
   return (
     <section aria-label={label}>
@@ -299,7 +334,7 @@ export function RosterSummary({
       <ul>
         {roster.members.map((member) => (
           <li key={member.membershipId}>
-            {member.userId} · {member.role === "editor" ? "編集可" : "閲覧のみ"}
+            {member.userId} · {member.membershipId} · {member.role === "editor" ? "編集可" : "閲覧のみ"}
             <ul>
               {roster.recipients
                 .filter((device) => device.membershipId === member.membershipId)

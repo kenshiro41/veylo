@@ -288,7 +288,8 @@ export const {
 export const previewWorkspaceRosterChange = (
   workspaceId: string,
   roleChange?: Parameters<typeof workspaceRosterActions.preview>[1],
-) => workspaceRosterActions.preview(workspaceId, roleChange);
+  removedIds?: string[],
+) => workspaceRosterActions.preview(workspaceId, roleChange, removedIds);
 export const departedWorkspaceMembers = (workspaceId: string) =>
   workspaceRosterActions.departed(workspaceId);
 
