@@ -1,4 +1,4 @@
-import * as v from "valibot";
+import { findRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -12,13 +12,7 @@ import {
 } from "@/application/workspaces/workspace-drafts.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
-import {
-  type EncryptedItem,
-  type Workspace,
-  type Attachment,
-  requireValue,
-  attachmentSchema,
-} from "@veylo/shared";
+import { type EncryptedItem, type Workspace, type Attachment, requireValue } from "@veylo/shared";
 import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 import { synchronize } from "@veylo/sync";
 
@@ -106,19 +100,11 @@ export class VaultSyncTransport {
     store: LocalStore,
     accountEpoch: number,
   ) {
-    try {
-      const existing = await api.v1.files.get(row.id);
-      if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, row.asset))) {
-        throw new Error("添付データの差し替えを検出しました");
-      }
-      this.assertAttachmentAccount(accountEpoch);
-      await store.attachments.update(row.id, { uploaded: 1 });
-      return true;
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 404) throw error;
-      this.assertAttachmentAccount(accountEpoch);
-      return false;
-    }
+    const existing = await findRegisteredAttachment(row.id, row.asset);
+    this.assertAttachmentAccount(accountEpoch);
+    if (!existing) return false;
+    await store.attachments.update(row.id, { uploaded: 1 });
+    return true;
   }
 
   private assertAttachmentAccount(accountEpoch: number) {
