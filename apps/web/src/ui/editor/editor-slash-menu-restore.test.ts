@@ -5,7 +5,7 @@ import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
@@ -111,28 +111,21 @@ function findOption(labelPrefix: string): HTMLElement {
   const option = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
     el.textContent.includes(labelPrefix),
   );
-  if (!(option instanceof HTMLElement)) throw new Error(`Missing option ${labelPrefix}`);
+  assert(option instanceof HTMLElement, `Missing option ${labelPrefix}`);
   return option;
-}
-
-function expectActiveOption(combobox: HTMLInputElement, label: string) {
-  const activeId = combobox.getAttribute("aria-activedescendant");
-  if (!activeId) throw new Error("Missing active option ID");
-  const activeOption = document.getElementById(activeId);
-  expect(activeOption?.getAttribute("role")).toBe("option");
-  expect(activeOption?.textContent).toContain(label);
 }
 
 function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
   const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
-  undoManager?.stopCapturing();
-  const initialUndo = undoManager?.undoStack.length ?? 0;
+  assert(undoManager);
+  undoManager.stopCapturing();
+  const initialUndo = undoManager.undoStack.length;
   const updates: Uint8Array[] = [];
   doc.on("update", (u: Uint8Array) => updates.push(u));
   return {
     expectUnchanged: () => {
       expect(updates).toHaveLength(0);
-      expect(undoManager?.undoStack.length ?? 0).toBe(initialUndo);
+      expect(undoManager.undoStack.length).toBe(initialUndo);
     },
   };
 }
@@ -193,8 +186,8 @@ describe("all-codeBlock insert menu contract", () => {
       "divider",
       "paragraph",
     ]);
-    expect(editor.document[0]?.id).toBe(codeA.id);
-    expect(editor.document[1]?.id).toBe(codeB.id);
+    expect(editor.document[0].id).toBe(codeA.id);
+    expect(editor.document[1].id).toBe(codeB.id);
     doc.destroy();
   });
 });
@@ -230,10 +223,12 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
       mode: "after",
     });
     tracker.expectUnchanged();
-    expect(editor.getBlock(tail.id)?.content).toEqual([{ type: "text", text: "tail", styles: {} }]);
+    expect(editor.getBlock(tail.id)).toMatchObject({
+      content: [{ type: "text", text: "tail", styles: {} }],
+    });
 
     const searchInput = container.querySelector('input[aria-label="絵文字を検索"]');
-    if (!(searchInput instanceof HTMLInputElement)) throw new Error("Missing emoji search input");
+    assert(searchInput instanceof HTMLInputElement);
     expect(document.activeElement).toBe(searchInput);
     await userEvent.keyboard("{Escape}");
     await waitForMenu();
@@ -256,8 +251,8 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
       "paragraph",
       "paragraph",
     ]);
-    expect(editor.document[3]?.content).toEqual([{ type: "text", text: chosenEmoji, styles: {} }]);
-    expect(editor.document[4]?.content).toEqual([{ type: "text", text: "tail", styles: {} }]);
+    expect(editor.document[3].content).toEqual([{ type: "text", text: chosenEmoji, styles: {} }]);
+    expect(editor.document[4].content).toEqual([{ type: "text", text: "tail", styles: {} }]);
     doc.destroy();
   });
 });
@@ -284,7 +279,7 @@ describe("non-cancel dismiss preserves user selection and focus", () => {
     flushSync(() => openEditorInsertMenu(editor, p2.id));
     await waitForMenu();
     const externalInput = container.querySelector('input[aria-label="外部入力"]');
-    if (!(externalInput instanceof HTMLInputElement)) throw new Error("Missing external input");
+    assert(externalInput instanceof HTMLInputElement);
     externalInput.focus();
     await waitForMenu();
 
@@ -348,7 +343,7 @@ describe("remote target invalidation prevents fallback mutations", () => {
       commitEditorEmojiInsert(editor1, "🎉", blockB.id, "after");
       commitEditorEmojiInsert(editor1, "🎉", blockB.id, "inline");
       expect(editor1.document).toHaveLength(1);
-      expect(editor1.document[0]?.content).toEqual([
+      expect(editor1.document[0].content).toEqual([
         { type: "text", text: "anchor-A", styles: {} },
       ]);
       tracker.expectUnchanged();
@@ -361,10 +356,10 @@ describe("remote target invalidation prevents fallback mutations", () => {
       )[0];
       editor1.setTextCursorPosition(blockC, "end");
       commitEditorEmojiInsert(editor1, "🔥", blockA.id, "inline");
-      expect(editor1.document[0]?.content).toEqual([
+      expect(editor1.document[0].content).toEqual([
         { type: "text", text: "anchor-A", styles: {} },
       ]);
-      expect(editor1.document[1]?.content).toEqual([
+      expect(editor1.document[1].content).toEqual([
         { type: "text", text: "target-C", styles: {} },
       ]);
 
@@ -402,7 +397,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await waitForMenu();
 
     const triggerButton = container.querySelector('button[aria-label="挿入トリガー"]');
-    if (!(triggerButton instanceof HTMLButtonElement)) throw new Error("Missing trigger button");
+    assert(triggerButton instanceof HTMLButtonElement);
     const tracker = trackDocAndUndo(doc, editor);
 
     editor.setTextCursorPosition(blockA, "end");
@@ -410,34 +405,49 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await waitForMenu();
 
     const combobox = container.querySelector('[role="combobox"][aria-label="ブロックを検索"]');
-    if (!(combobox instanceof HTMLInputElement)) throw new Error("Missing insert combobox");
+    assert(combobox instanceof HTMLInputElement);
     expect(document.activeElement).toBe(combobox);
     expect(combobox.getAttribute("aria-controls")).toBe("bn-insert-menu");
-    expect(document.getElementById("bn-insert-menu")?.getAttribute("role")).toBe("listbox");
+    const listbox = document.getElementById("bn-insert-menu");
+    assert(listbox instanceof HTMLElement);
+    expect(listbox.getAttribute("role")).toBe("listbox");
 
     // Typing inside + menu filters options without mutating Y.Doc or paragraph text
     await userEvent.keyboard("heading");
     await waitForMenu();
     tracker.expectUnchanged();
-    expect(editor.getBlock(blockA.id)?.content).toEqual([
-      { type: "text", text: "keep-text", styles: {} },
-    ]);
+    expect(editor.getBlock(blockA.id)).toMatchObject({
+      content: [{ type: "text", text: "keep-text", styles: {} }],
+    });
 
     await userEvent.keyboard("{ArrowDown}");
     await waitForMenu();
-    expectActiveOption(combobox, "見出し 2");
+    const activeId = combobox.getAttribute("aria-activedescendant");
+    assert(activeId);
+    const activeOption = document.getElementById(activeId);
+    assert(activeOption instanceof HTMLElement);
+    expect(activeOption.getAttribute("role")).toBe("option");
+    expect(activeOption.textContent).toContain("見出し 2");
 
     await userEvent.keyboard("{Enter}");
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
     expect(editor.document[1]).toMatchObject({ type: "heading", props: { level: 2 } });
     expect(editor.isFocused()).toBe(true);
+    const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+    assert(undoManager);
+    undoManager.stopCapturing();
     await userEvent.keyboard("edit-probe");
-    expect(editor.document[1]?.content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
+    expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
     await userEvent.keyboard("{Control>}z{/Control}");
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
-    expect(editor.document[1]?.content ?? []).toEqual([]);
+    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document).toHaveLength(2);
+    expect(editor.document[1]).toMatchObject({
+      type: "heading",
+      props: { level: 2 },
+      content: [],
+    });
 
     doc.destroy();
   });
@@ -454,7 +464,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await waitForMenu();
 
     const triggerButton = container.querySelector('button[aria-label="挿入トリガー"]');
-    if (!(triggerButton instanceof HTMLButtonElement)) throw new Error("Missing trigger button");
+    assert(triggerButton instanceof HTMLButtonElement);
     const tracker = trackDocAndUndo(doc, editor);
 
     await userEvent.click(triggerButton);
