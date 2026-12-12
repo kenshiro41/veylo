@@ -55,6 +55,19 @@ function matchingCachedGrant(workspace: Workspace, cached: Workspace[], deviceId
   );
 }
 
+async function matchesAuthorizedRotation(
+  store: LocalStore,
+  workspaceId: string,
+  checkpoint: WorkspaceKeyGrant["checkpoint"],
+) {
+  const authorized = await loadAuthorizedWorkspaceRotation(store, workspaceId);
+  return (
+    !authorized ||
+    (await workspaceCheckpointDigest(checkpoint)) ===
+      (await workspaceCheckpointDigest(authorized.checkpoint))
+  );
+}
+
 async function claimWorkspaceGrant(params: {
   workspace: Workspace;
   store: LocalStore;
@@ -71,12 +84,7 @@ async function claimWorkspaceGrant(params: {
   if (!isCurrent() || !grantMatchesWorkspace(workspace, grant)) {
     return { ...workspace, keyPending: true };
   }
-  const authorized = await loadAuthorizedWorkspaceRotation(store, workspace.id);
-  if (
-    authorized &&
-    (await workspaceCheckpointDigest(checkpoint)) !==
-      (await workspaceCheckpointDigest(authorized.checkpoint))
-  ) {
+  if (!(await matchesAuthorizedRotation(store, workspace.id, checkpoint))) {
     return { ...workspace, keyPending: true };
   }
   const trust = await loadWorkspaceTrust(store, workspace.id);
