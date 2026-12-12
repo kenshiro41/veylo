@@ -27,7 +27,10 @@ function useHeldDraftItemModel(
   const handleCopy = () =>
     perform(
       () => copyHeldWorkspaceDraftsToPersonal(entry.workspaceId),
-      "下書きを個人保管庫へコピーしました。元の下書きはこの端末に残ります。",
+      ({ copiedPages, copiedAttachments }) =>
+        copiedPages + copiedAttachments > 0
+          ? "下書きを個人保管庫へコピーしました。元の下書きはこの端末に残ります。"
+          : "個人保管庫へのコピーは 0 件でした。",
       onResolved,
     );
   const handlePublish = () =>
