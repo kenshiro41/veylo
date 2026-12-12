@@ -1761,4 +1761,54 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     name: "Member Distributed",
     grantDeviceId: memberDeviceId,
   });
+
+  for (const [version, role] of [[5, "editor"], [6, "viewer"]] as const) {
+    const currentHistory = requireValue(latest.history);
+    await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
+      missedHistory.get(head.keyVersion),
+    );
+    missedHistory.set(currentHistory.head.keyVersion, currentHistory);
+    const next = await rotateWorkspaceForMembers(owner.bundle, owner.keys, latest);
+    latest = next.nextWorkspace;
+    const history = requireValue(latest.history);
+    const metadata = requireValue(latest.metadata);
+    const nextRecipient = { ...recipientB, role };
+    const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+      ...checkpoint,
+      previousCheckpointDigest: await workspaceCheckpointDigest(
+        requireValue(checkpoints.get(version - 1)),
+      ),
+      rotationId: crypto.randomUUID(),
+      keyVersion: version,
+      metadata,
+      historyDigest: history.head.digest,
+      members: [
+        { membershipId: membershipB, userId: initial.bundle.id, role },
+        { membershipId: ownerRecipient.membershipId, userId: owner.bundle.id, role: "editor" },
+      ],
+      recipients: [nextRecipient, ownerRecipient],
+    });
+    checkpoints.set(version, nextCheckpoint);
+    try {
+      [grant] = await createWorkspaceKeyGrants({
+        workspaceKeyBytes: next.currentKeyBytes,
+        checkpoint: nextCheckpoint,
+        approverDevice: ownerDevice,
+        recipients: [nextRecipient],
+      });
+    } finally {
+      next.currentKeyBytes.fill(0);
+    }
+    Object.assign(memberEntry, { keyVersion: version, history, metadata, role });
+    sharedPulls.length = 0;
+    await syncNow();
+    expectWorkspaceKeyPending(created.id, undefined);
+    expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+      keyVersion: version,
+      name: "Member Distributed",
+      role,
+      grantDeviceId: memberDeviceId,
+    });
+    expect(sharedPulls.length).toBeGreaterThan(0);
+  }
 });
