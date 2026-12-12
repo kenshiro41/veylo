@@ -180,7 +180,7 @@ function WorkspaceManagement({
           perform={perform}
         />
       )}
-      {current?.access && !owner && current.membershipId && (
+      {import.meta.env.DEV && current?.access && !owner && current.membershipId && (
         <WorkspaceLeave
           key={current.membershipId}
           workspaceId={current.id}
