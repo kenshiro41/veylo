@@ -155,6 +155,24 @@ it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
     expect((await db.items.get(item.id))?.version).toBe(0);
   },
 );
+it("rejects an acknowledgement for an inconsistent queued revision", async () => {
+  const db = store();
+  const item = encrypted();
+  await db.save(item);
+  const id = crypto.randomUUID();
+  const queued = { id, item, baseVersion: 0 };
+  await db.queue.delete(item.revisionId);
+  await db.queue.put(queued);
+  await expect(
+    synchronize(db, {
+      async push() {
+        return { item, mutationId: id, cursor: 1, version: 1 };
+      },
+    }),
+  ).rejects.toThrow("一致");
+  expect(await db.queue.toArray()).toEqual([queued]);
+  expect((await db.items.get(item.id))?.version).toBe(0);
+});
 it("skips a queued snapshot superseded by an edit before its turn to send", async () => {
   const db = store();
   const a = encrypted();

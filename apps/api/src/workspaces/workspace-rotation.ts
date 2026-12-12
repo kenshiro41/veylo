@@ -92,13 +92,13 @@ export async function rotateWorkspaceHandler(c: Ctx) {
     throw new HTTPException(400, { message: "INVALID_WORKSPACE_KEY" });
   }
   await assertValidRotationCheckpoint(db, id, { userId, deviceId, body });
-  const previous = body.baseVersion > 1
-    ? await db.workspaceCheckpointAt(userId, id, body.baseVersion)
-    : undefined;
-  if (previous
-    ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
-    : typeof body.checkpoint.previousCheckpointDigest === "string" ||
-      body.checkpoint.retiredDeviceIds?.length
+  const previous =
+    body.baseVersion > 1 ? await db.workspaceCheckpointAt(userId, id, body.baseVersion) : undefined;
+  if (
+    previous
+      ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
+      : typeof body.checkpoint.previousCheckpointDigest === "string" ||
+        body.checkpoint.retiredDeviceIds?.length
   ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   }
