@@ -265,6 +265,8 @@ export class D1VaultRepository {
           ne(workspaceMembers.userId, userId),
           this.ownedWorkspace(userId, id),
           this.authorized(userId),
+          sql`exists (select 1 from workspaces w where w.id = ${id}
+            and w.last_rotation_checkpoint is null)`,
         ),
       )
       .run();

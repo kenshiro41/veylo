@@ -2,14 +2,17 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { requireValue } from "@veylo/shared";
 import { type VaultWorkspaces } from "./vault-workspaces.client";
-import { previewWorkspaceRosterChange as previewRosterChange } from "./workspace-rotation-roster.client";
+import {
+  previewWorkspaceRosterChange as previewRosterChange,
+  type WorkspaceRoleChange,
+} from "./workspace-rotation-roster.client";
 import { loadConfirmedWorkspaceCheckpoint } from "./workspace-trust.client";
 
 export function createWorkspaceRosterActions(
   runtime: VaultRuntime,
   workspacesActions: VaultWorkspaces,
 ) {
-  async function preview(workspaceId: string) {
+  async function preview(workspaceId: string, roleChange?: WorkspaceRoleChange) {
     workspacesActions.requireWorkspaceCloud();
     const store = runtime.requireStore();
     const state = useVault.getState();
@@ -22,6 +25,7 @@ export function createWorkspaceRosterActions(
       workspace,
       state.session?.deviceId,
       workspacesActions.workspaceScope(store),
+      roleChange,
     );
   }
 

@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, type ComponentProps, useRef, useState } from "react";
 import * as v from "valibot";
-import { useVault, inviteToWorkspace, stopSharing } from "@/application/vault.client";
+import {
+  useVault,
+  inviteToWorkspace,
+  stopSharing,
+  previewWorkspaceRosterChange,
+  rotateWorkspaceKeys,
+} from "@/application/vault.client";
 import {
   invitationHashPrefix,
   parseWorkspaceInvitation,
@@ -21,6 +27,7 @@ import {
 } from "@veylo/shared";
 import {
   LegacyWorkspaceStopSharing,
+  RosterSummary,
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
@@ -40,6 +47,8 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
   const deviceId = useVault((state) => state.session?.deviceId);
   const queryClient = useQueryClient();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [rolePreview, setRolePreview] =
+    useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const queryKey = queryKeys.workspaceMembers(userId, deviceId, workspace.id);
   const membersQuery = useQuery({
     queryKey: connected ? queryKey : queryKeys.disabledWorkspaceMembers(workspace.id),
@@ -61,6 +70,14 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
     });
   const changeRole = (memberId: string, event: ChangeEvent<HTMLSelectElement>) => {
     const role = v.parse(workspaceRoleSchema, event.target.value);
+    if (workspace.grantRequired) {
+      if (!import.meta.env.DEV) return;
+      return perform(
+        () => previewWorkspaceRosterChange(workspace.id, { membershipId: memberId, role }),
+        "",
+        setRolePreview,
+      );
+    }
     return perform(
       () => updateRoleMutation.mutateAsync({ memberId, role }),
       "メンバーの権限を変更しました",
@@ -82,7 +99,28 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
       member.id && changeRole(member.id, event),
   }));
   const revoke = () => perform(stopSharing, "共有を停止して鍵を更新しました", clearMembers);
-  return { userId, rows, reload, refresh, revoke, membersQuery };
+  const cancelRoleChange = () => setRolePreview(undefined);
+  const applyRoleChange = () =>
+    perform(
+      async () => {
+        if (!rolePreview) throw new Error("権限変更を確認してください");
+        await rotateWorkspaceKeys(workspace.id, rolePreview.approval);
+        await refresh();
+      },
+      "メンバーの権限を変更しました",
+      cancelRoleChange,
+    );
+  return {
+    userId,
+    rows,
+    reload,
+    refresh,
+    revoke,
+    membersQuery,
+    rolePreview,
+    cancelRoleChange,
+    applyRoleChange,
+  };
 }
 
 function RoleOptions() {
@@ -134,7 +172,9 @@ function WorkspaceMemberList({
                 <select
                   value={member.role}
                   onChange={member.changeRole}
-                  disabled={!member.id || !connected || busy}
+                  disabled={
+                    !member.id || !connected || busy || (workspace.grantRequired && !reviewKeys)
+                  }
                 >
                   <RoleOptions />
                 </select>
@@ -167,6 +207,9 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
       )}
       <SectionHeading>メンバー</SectionHeading>
       <WorkspaceMemberList {...props} model={model} reviewKeys={reviewKeys} />
+      {owner && reviewKeys && connected && model.rolePreview && (
+        <WorkspaceRoleConfirmation model={model} busy={busy} />
+      )}
       <Button
         label="メンバー一覧を更新"
         disabled={!connected || busy || membersQuery.isFetching}
@@ -183,6 +226,20 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
       )}
       {owner && <OwnerWorkspaceSharing {...props} model={model} reviewKeys={reviewKeys} />}
     </>
+  );
+}
+
+function WorkspaceRoleConfirmation({ model, busy }: { model: MembersModel; busy: boolean }) {
+  const { rolePreview, applyRoleChange, cancelRoleChange } = model;
+  if (!rolePreview) return null;
+  return (
+    <section aria-label="権限変更の確認">
+      <RosterSummary label="変更前" roster={rolePreview.previous} />
+      <RosterSummary label="変更後" roster={rolePreview.approval.roster} />
+      <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。</Notice>
+      <Button label="パスキーで権限変更を承認して鍵を更新" busy={busy} onClick={applyRoleChange} />
+      <Button label="キャンセル" disabled={busy} onClick={cancelRoleChange} />
+    </section>
   );
 }
 
