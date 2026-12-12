@@ -153,7 +153,10 @@ it("keeps the current session when ending all sessions is cancelled", async () =
 });
 it("clears stale login state only after confirming the current cookie expired", async () => {
   useVault.setState({ session: testSession(false) });
-  vi.stubGlobal("fetch", vi.fn(async () => expired()));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => expired()),
+  );
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
   await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
 });

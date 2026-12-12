@@ -379,8 +379,12 @@ export class VaultCore {
     reportFrontendException(e);
     const session = useVault.getState().session;
     if (e instanceof ApiError && e.status === 401 && session) {
-      confirmReportedUnauthorized(this.runtime, this.actions(), session, options?.notify !== false)
-        .catch(reportFrontendException);
+      confirmReportedUnauthorized(
+        this.runtime,
+        this.actions(),
+        session,
+        options?.notify !== false,
+      ).catch(reportFrontendException);
       return;
     }
     if (options?.notify !== false) set({ error: this.errorMessage(e) });
