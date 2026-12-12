@@ -382,25 +382,6 @@ describe("remote target invalidation prevents fallback mutations", () => {
   });
 });
 
-async function expectInsertedHeadingCanBeEditedAndUndone(editor: VeyloEditor, headingId: string) {
-  expect(editor.isFocused()).toBe(true);
-
-  // Undo the subsequent typing independently of the menu's insertion.
-  const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
-  if (!(undoManager instanceof Y.UndoManager)) throw new Error("Missing Yjs undo manager");
-  undoManager.stopCapturing();
-  await userEvent.keyboard("edit-probe");
-  expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
-  await userEvent.keyboard("{Control>}z{/Control}");
-  expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
-  expect(editor.document[1]).toMatchObject({
-    id: headingId,
-    type: "heading",
-    props: { level: 2 },
-    content: [],
-  });
-}
-
 describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
   it("filters via combobox without touching Y.Doc and executes active item on Enter", async () => {
     const doc = new Y.Doc();
@@ -449,7 +430,22 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
     const heading = editor.document[1];
     expect(heading).toMatchObject({ type: "heading", props: { level: 2 }, content: [] });
-    await expectInsertedHeadingCanBeEditedAndUndone(editor, heading.id);
+    expect(editor.isFocused()).toBe(true);
+
+    // Undo the subsequent typing independently of the menu's insertion.
+    const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+    if (!(undoManager instanceof Y.UndoManager)) throw new Error("Missing Yjs undo manager");
+    undoManager.stopCapturing();
+    await userEvent.keyboard("edit-probe");
+    expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[1]).toMatchObject({
+      id: heading.id,
+      type: "heading",
+      props: { level: 2 },
+      content: [],
+    });
 
     doc.destroy();
   });
