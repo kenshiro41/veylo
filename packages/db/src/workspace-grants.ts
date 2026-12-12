@@ -7,6 +7,7 @@ import {
   type WorkspaceGrantPayload,
   type WorkspaceRecipientDevice,
   workspaceKeyGrantSchema,
+  workspaceCheckpointSchema,
   workspaceRecipientDeviceSchema,
 } from "@veylo/shared";
 import { keyHistorySegmentSchema, type KeyHistorySegment } from "@veylo/shared/key-history";
@@ -17,6 +18,7 @@ import {
   workspaceInvitations,
   workspaceKeyGrants,
   workspaceMembers,
+  workspaceRotationCheckpoints,
   workspaces,
 } from "./schema";
 import { D1WorkspaceInvitationRepository } from "./workspace-invitations";
@@ -25,6 +27,7 @@ import { workspaceHistoryMatches } from "./workspace-key-history";
 export interface RotateWorkspaceMembersInput {
   rotationId: string;
   requestDigest: string;
+  checkpointDigest: string;
   baseVersion: number;
   baseMetadata: Envelope | null;
   metadata: Envelope;
@@ -49,7 +52,13 @@ function buildRotationConditions(
     and ${workspaceHistoryMatches(workspaceId, input.baseVersion, input.history.previous?.digest)}
     and exists (select 1 from workspaces w where w.id = ${workspaceId}
       and w.owner_id = ${ownerId} and w.metadata is ${input.baseMetadata && JSON.stringify(input.baseMetadata)}
-      and json_extract(w.last_rotation_checkpoint, '$.rotationId') is not ${input.rotationId})`;
+      and json_extract(w.last_rotation_checkpoint, '$.rotationId') is not ${input.rotationId}
+      and (
+        (w.last_rotation_checkpoint is null and ${input.checkpoint.previousCheckpointDigest ?? null} is null)
+        or exists (select 1 from workspace_rotation_checkpoints cp
+          where cp.workspace_id = w.id and cp.key_version = ${input.baseVersion}
+            and cp.digest = ${input.checkpoint.previousCheckpointDigest ?? null})
+      ))`;
   const noOwnerRemoval = sql`not exists (
     select 1 from json_each(${removedJson}) r
     where not exists (select 1 from workspace_members m
@@ -183,6 +192,10 @@ function buildRotationStatements(
       .select(
         sql`select ${workspaceId}, ${keyVersion}, ${JSON.stringify(segment)} where ${committed}`,
       ),
+    db.insert(workspaceRotationCheckpoints).select(
+      sql`select ${workspaceId}, ${keyVersion}, ${input.checkpointDigest},
+        ${JSON.stringify(input.checkpoint)} where ${committed}`,
+    ),
     db
       .delete(workspaceMembers)
       .where(
@@ -292,6 +305,26 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
         : "conflict";
     }
     return "committed";
+  }
+
+  async workspaceCheckpointAt(userId: string, workspaceId: string, generation: number) {
+    const row = await this.db
+      .select({ checkpoint: workspaceRotationCheckpoints.checkpoint })
+      .from(workspaceRotationCheckpoints)
+      .innerJoin(vaults, eq(vaults.id, workspaceRotationCheckpoints.workspaceId))
+      .innerJoin(workspaceMembers, eq(workspaceMembers.workspaceId, vaults.id))
+      .where(
+        and(
+          eq(workspaceRotationCheckpoints.workspaceId, workspaceId),
+          eq(workspaceRotationCheckpoints.keyVersion, generation),
+          eq(workspaceMembers.userId, userId),
+          eq(vaults.kind, "workspace"),
+          eq(vaults.deleted, false),
+          this.authorized(userId),
+        ),
+      )
+      .get();
+    return row ? v.parse(workspaceCheckpointSchema, row.checkpoint) : undefined;
   }
 
   async claimWorkspaceKeyGrant(

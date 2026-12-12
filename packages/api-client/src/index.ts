@@ -28,6 +28,7 @@ import {
   streamPageSchema,
   workspaceInvitationPreviewSchema,
   workspaceKeyGrantResponseSchema,
+  workspaceCheckpointSchema,
   workspaceMemberSchema,
   workspaceRecipientDeviceSchema,
   workspaceRotateResponseSchema,
@@ -263,6 +264,11 @@ export const api = {
         v.parse(
           v.array(workspaceRecipientDeviceSchema),
           await get(`/workspaces/${encodeURIComponent(id)}/recipients`, signal),
+        ),
+      checkpoint: async (id: string, generation: number) =>
+        v.parse(
+          workspaceCheckpointSchema,
+          await get(`/workspaces/${encodeURIComponent(id)}/checkpoints/${generation}`),
         ),
       rotate: async (id: string, body: WorkspaceRotateBody) =>
         v.parse(

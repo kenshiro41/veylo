@@ -242,6 +242,18 @@ export const workspaces = sqliteTable("workspaces", {
   lastRotationDigest: text(),
   lastRotationCheckpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>(),
 });
+export const workspaceRotationCheckpoints = sqliteTable(
+  "workspace_rotation_checkpoints",
+  {
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    keyVersion: integer().notNull(),
+    digest: text().notNull(),
+    checkpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.keyVersion] })],
+);
 export const workspaceKeyGrants = sqliteTable(
   "workspace_key_grants",
   {

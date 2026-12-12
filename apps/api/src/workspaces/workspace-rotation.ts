@@ -6,9 +6,12 @@ import {
   keyHistoryDigestMatches,
   verifyWorkspaceCheckpoint,
   verifyWorkspaceGrantSet,
+  verifyWorkspaceTransition,
+  workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import { type D1AccountRepository } from "@veylo/db";
 import { idSchema } from "@veylo/shared";
+import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   type WorkspaceRotateBody,
   workspaceGrantClaimSchema,
@@ -89,16 +92,34 @@ export async function rotateWorkspaceHandler(c: Ctx) {
     throw new HTTPException(400, { message: "INVALID_WORKSPACE_KEY" });
   }
   await assertValidRotationCheckpoint(db, id, { userId, deviceId, body });
+  const previous = body.baseVersion > 1
+    ? await db.workspaceCheckpointAt(userId, id, body.baseVersion)
+    : undefined;
+  if (previous
+    ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
+    : body.checkpoint.previousCheckpointDigest != null || body.checkpoint.retiredDeviceIds?.length
+  ) {
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   const requestDigest = await rotationRequestDigest(id, body);
   const outcome = await accounts(c, true).rotateWorkspaceMembers(userId, id, {
     ...body,
     requestDigest,
+    checkpointDigest: await workspaceCheckpointDigest(body.checkpoint),
   });
   if (outcome === "conflict") throw new HTTPException(409, { message: "KEY_CONFLICT" });
   if (outcome === "committed") {
     c.executionCtx.waitUntil(Promise.all([notifyWorkspace(c, id, true), notifyWorkspace(c)]));
   }
   return c.json({ ok: true, replayed: outcome === "replayed" });
+}
+
+export async function workspaceCheckpointHandler(c: Ctx) {
+  const id = v.parse(idSchema, c.req.param("id"));
+  const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
+  const checkpoint = await accounts(c).workspaceCheckpointAt(currentSession(c).userId, id, generation);
+  if (!checkpoint) throw new HTTPException(404);
+  return c.json(checkpoint);
 }
 
 export async function workspaceGrantOptionsHandler(c: Ctx) {
