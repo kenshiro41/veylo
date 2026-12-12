@@ -100,15 +100,27 @@ function assertRosterTransition(
   }
 }
 
-async function assertRosterApproval(
-  previous: WorkspaceCheckpoint,
+async function approvalBase(workspace: Workspace, previous: WorkspaceCheckpoint | undefined) {
+  if (previous) return workspaceCheckpointDigest(previous);
+  return JSON.stringify([
+    "initial-workspace-rotation",
+    workspace.id,
+    workspace.ownerId,
+    workspace.keyVersion ?? 1,
+    workspace.history?.head.digest ?? null,
+    workspace.metadata,
+  ]);
+}
+
+function assertRosterApproval(
+  baseDigest: string,
   roster: RotationRoster,
   removedIds: string[],
   approval: WorkspaceRosterApproval | undefined,
 ) {
   if (
     !approval ||
-    approval.baseDigest !== (await workspaceCheckpointDigest(previous)) ||
+    approval.baseDigest !== baseDigest ||
     !sameIdentities(approval.removedIds, removedIds) ||
     !rosterMatches(approval.roster, roster, [])
   ) {
@@ -127,20 +139,28 @@ export async function assertAuthorizedRoster(
   if (roster.recipients.some((device) => isRevokedWorkspaceRecipient(revocations, device))) {
     throw new Error("承認済みの失効対象は配布先に含められません");
   }
+  assertRosterBase(workspace, previous);
+  if (previous) {
+    assertRosterTransition(previous, roster, removedIds);
+    if (!approval?.roleChange && rosterMatches(previous, roster, removedIds, pendingDeviceIds)) {
+      return;
+    }
+  }
+  assertRosterApproval(await approvalBase(workspace, previous), roster, removedIds, approval);
+}
+
+function assertRosterBase(workspace: Workspace, previous: WorkspaceCheckpoint | undefined) {
   if (!previous && !workspace.grantRequired) return;
   if (
     !previous ||
     !workspace.grantRequired ||
+    previous.workspaceId !== workspace.id ||
+    previous.ownerId !== workspace.ownerId ||
     previous.keyVersion !== workspace.keyVersion ||
     previous.historyDigest !== workspace.history?.head.digest
   ) {
     throw new Error("検証済みの参加資格と鍵世代が一致しません");
   }
-  assertRosterTransition(previous, roster, removedIds);
-  if (!approval?.roleChange && rosterMatches(previous, roster, removedIds, pendingDeviceIds)) {
-    return;
-  }
-  await assertRosterApproval(previous, roster, removedIds, approval);
 }
 
 function validateRemovedMembers(members: WorkspaceMember[], ownerId: string, removedIds: string[]) {
@@ -311,25 +331,33 @@ function applyRoleChange(
 export async function previewWorkspaceRosterChange(
   store: LocalStore,
   workspace: Workspace,
-  sessionDeviceId: string | undefined,
-  assertScope: () => void,
-  roleChange?: WorkspaceRoleChange,
+  options: {
+    sessionDeviceId: string | undefined;
+    assertScope: () => void;
+    roleChange?: WorkspaceRoleChange;
+    removedIds?: string[];
+  },
 ) {
+  const { sessionDeviceId, assertScope, roleChange } = options;
   const previous = await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
   const identity = await loadDeviceIdentity(store);
-  if (!previous || !identity || identity.deviceId !== sessionDeviceId) {
+  if (!identity || identity.deviceId !== sessionDeviceId) {
     throw new Error("検証済みの参加資格がありません");
   }
+  assertRosterBase(workspace, previous);
   const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
+  const requestedRemovals = options.removedIds
+    ? [...new Set([...options.removedIds, ...pendingRemovals.membershipIds])].toSorted()
+    : undefined;
   const { roster, removedIds } = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: workspace.ownerId,
     previous,
     pendingRemovals,
     roleChange,
+    removedIds: requestedRemovals,
   });
-  assertRosterTransition(previous, roster, removedIds);
   const approval = {
-    baseDigest: await workspaceCheckpointDigest(previous),
+    baseDigest: await approvalBase(workspace, previous),
     removedIds,
     roster,
     roleChange,
@@ -340,5 +368,5 @@ export async function previewWorkspaceRosterChange(
     pendingDeviceIds: pendingRemovals.deviceIds,
   });
   assertScope();
-  return { previous: { members: previous.members, recipients: previous.recipients }, approval };
+  return { previous, approval };
 }

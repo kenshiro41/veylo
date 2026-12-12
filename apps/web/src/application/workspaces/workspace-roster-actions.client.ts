@@ -12,7 +12,11 @@ export function createWorkspaceRosterActions(
   runtime: VaultRuntime,
   workspacesActions: VaultWorkspaces,
 ) {
-  async function preview(workspaceId: string, roleChange?: WorkspaceRoleChange) {
+  async function preview(
+    workspaceId: string,
+    roleChange?: WorkspaceRoleChange,
+    removedIds?: string[],
+  ) {
     workspacesActions.requireWorkspaceCloud();
     const store = runtime.requireStore();
     const state = useVault.getState();
@@ -20,13 +24,12 @@ export function createWorkspaceRosterActions(
     if (workspace.ownerId !== state.bundle?.id) {
       throw new Error("所有者だけが参加資格を変更できます");
     }
-    return previewRosterChange(
-      store,
-      workspace,
-      state.session?.deviceId,
-      workspacesActions.workspaceScope(store),
+    return previewRosterChange(store, workspace, {
+      sessionDeviceId: state.session?.deviceId,
+      assertScope: workspacesActions.workspaceScope(store),
       roleChange,
-    );
+      removedIds,
+    });
   }
 
   async function departed(workspaceId: string) {

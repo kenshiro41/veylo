@@ -1451,8 +1451,18 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     }),
   );
 
-  await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow();
-  await removeWorkspaceMembers(created.id, [membershipC]);
+  // Verified device pins alone cannot establish initial membership eligibility.
+  await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow("変更を確認");
+  expect(postedRotations).toHaveLength(0);
+  const initialApproval = await previewWorkspaceRosterChange(created.id, undefined, [membershipC]);
+  presentedMembershipB = crypto.randomUUID();
+  await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow(
+    "変更を確認",
+  );
+  expect(postedRotations).toHaveLength(0);
+  presentedMembershipB = membershipB;
+  await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow();
+  await rotateWorkspaceKeys(created.id, initialApproval.approval);
   expect(postedRotations).toHaveLength(2);
   expect(postedRotations[0].rotationId).toBe(postedRotations[1].rotationId);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
@@ -1762,7 +1772,10 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     grantDeviceId: memberDeviceId,
   });
 
-  for (const [version, role] of [[5, "editor"], [6, "viewer"]] as const) {
+  for (const [version, role] of [
+    [5, "editor"],
+    [6, "viewer"],
+  ] as const) {
     const currentHistory = requireValue(latest.history);
     await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
       missedHistory.get(head.keyVersion),
