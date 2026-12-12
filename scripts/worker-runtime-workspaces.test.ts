@@ -250,7 +250,14 @@ test("leaving closes the member's socket and freezes shared writes until the own
     expect((await request("/sync", push)).status).toBe(422);
     const renewed = { ...unused, id: crypto.randomUUID(), keyVersion: 2 };
     expect((await invite(renewed)).status).toBe(201);
+    const oldClient = await request("/workspaces/join", {
+      method: "POST", headers: leaver.memberHeaders,
+      body: JSON.stringify({ id: renewed.id, token: renewed.token, keyVersion: 2, access: join.access }),
+    });
+    expect(oldClient.status).toBe(409);
+    expect(await oldClient.json()).toEqual({ error: "CLIENT_UPDATE_REQUIRED" });
     expect((await enter(leaver, renewed, 2)).status).toBe(200);
+    expect((await request("/sync", { ...push, headers: leaver.memberHeaders })).status).toBe(422);
     expect((await request(leavePath, { ...leave, headers: leaver.memberHeaders })).status).toBe(404);
     expect((await request(syncPath, { headers: leaver.memberHeaders })).status).toBe(200);
   } finally {

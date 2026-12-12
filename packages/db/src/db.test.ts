@@ -431,6 +431,54 @@ it("consumes a workspace invitation atomically when two accounts join concurrent
     }),
   ]);
   expect(result.filter(Boolean)).toHaveLength(1);
+  expect(await accounts.invitation(id, "hash")).toBeUndefined();
+  expect(await accounts.listWorkspaceMembers(owner.bundle.id, workspace.id)).toHaveLength(1);
+});
+it("keeps an invitation available when a join inserts no member row", async () => {
+  const { bundle: owner } = await register();
+  const { bundle: member } = await register();
+  const { bundle: recipient } = await register();
+  const workspaceId = crypto.randomUUID();
+  const vault = owner.vaults[0];
+  const access = { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master };
+  await accounts.createWorkspace(owner.id, {
+    id: workspaceId,
+    ownerId: owner.id,
+    metadata: null,
+    access,
+  });
+  const invitation = {
+    id: crypto.randomUUID(),
+    workspaceId,
+    tokenHash: "hash",
+    encryptedKey: vault.master,
+    expiresAt: Date.now() + 60_000,
+  };
+  const pending = { ...invitation, id: crypto.randomUUID() };
+  await accounts.addInvitation(invitation);
+  await accounts.addInvitation(pending);
+  const memberId = crypto.randomUUID();
+  const join = (account: typeof owner, id: string, token: string, membershipId: string) =>
+    accounts.joinWorkspace(account.id, id, token, {
+      membershipId,
+      keyVersion: 1,
+      access: { ...access, vaultId: account.vaults[0].id, membershipId },
+    });
+  expect(await join(member, invitation.id, invitation.tokenHash, memberId)).toBe(true);
+
+  expect(await join(recipient, pending.id, "wrong-hash", memberId)).toBe(false);
+  expect(await join(recipient, pending.id, pending.tokenHash, memberId)).toBe(false);
+  expect(await join(member, pending.id, pending.tokenHash, crypto.randomUUID())).toBe(false);
+
+  const recipientId = crypto.randomUUID();
+  expect(await join(recipient, pending.id, pending.tokenHash, recipientId)).toBe(true);
+  expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeUndefined();
+  expect(await accounts.listWorkspaceMembers(owner.id, workspaceId)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ userId: member.id, id: memberId }),
+      expect.objectContaining({ userId: recipient.id, id: recipientId }),
+    ]),
+  );
 });
 it("preserves saved wraps and invitations when a personal generation advances before publication", async () => {
   const { bundle } = await register();

@@ -3,6 +3,8 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   editPage,
   loadPage,
+  mergePage,
+  pageDeleted,
   prepareBody,
   readPage,
   snapshotPage,
@@ -31,6 +33,7 @@ import {
 import { createItem } from "../packages/core/src/index";
 import {
   decryptItem,
+  decryptAttachment,
   encryptAttachment,
   encryptItem,
   encryptWorkspaceName,
@@ -875,12 +878,20 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   await unlockWorkspaces(initial.keys, initial.bundle, [baseWorkspace]);
   const v1Key = requireValue(initial.keys.get(created.id));
   const oldAsset = await encryptAttachment(v1Key, created.id, 1, new Uint8Array([9, 8, 7]));
+  const ackLostAsset = await encryptAttachment(v1Key, created.id, 1, new Uint8Array([5, 6]));
   const heldPage = {
     ...createItem(),
     title: "Held draft page",
-    blocks: [{ type: "paragraph", content: `veylo-file:${oldAsset.id}` }],
+    blocks: [{ type: "paragraph", content: `veylo-file:${oldAsset.id} #file=${ackLostAsset.id}` }],
   };
-  const v1Item = await encryptItem(v1Key, created.id, 1, heldPage.id, heldPage);
+  const ancestor = loadPage(heldPage, crypto.randomUUID());
+  const otherDevice = loadPage(snapshotPage(ancestor), crypto.randomUUID());
+  editPage(otherDevice, { ...heldPage, tags: ["from other device"] }, heldPage);
+  const v1Item = await encryptItem(v1Key, created.id, 1, heldPage.id, snapshotPage(ancestor));
+  editPage(ancestor, { ...heldPage, title: "Newer local edit" }, heldPage);
+  const newer = await encryptItem(v1Key, created.id, 1, heldPage.id, snapshotPage(ancestor));
+  ancestor.doc.destroy();
+  await currentDb().attachments.put({ id: ackLostAsset.id, asset: ackLostAsset, uploaded: 0 });
   await currentDb().attachments.put({ id: oldAsset.id, asset: oldAsset, uploaded: 0 });
   await currentDb().save(v1Item);
 
@@ -912,13 +923,15 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     revoked: false,
     canPublish: true,
     draftCount: 1,
-    attachmentCount: 1,
+    attachmentCount: 2,
     pages: [{ id: heldPage.id, title: "Held draft page" }],
   });
 
   // 1) Test publishHeldWorkspaceDrafts path under writable keyVersion 2.
   const publishedEvents: SyncEvent[] = [];
   const uploadedFiles: string[] = [];
+  let editDuringRecovery = true;
+  let revoked = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
@@ -926,17 +939,60 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
         uploadedFiles.push(path);
         return Response.json({ ok: true });
       }
-      if (path.startsWith("/api/files/")) return Response.json({}, { status: 404 });
+      if (path === `/api/files/${ackLostAsset.id}`) return Response.json(ackLostAsset);
+      if (path.startsWith("/api/files/")) {
+        if (editDuringRecovery) {
+          editDuringRecovery = false;
+          await currentDb().save(newer);
+        }
+        return Response.json({}, { status: 404 });
+      }
+      if (revoked && path === "/api/workspaces") return Response.json([]);
       return workspaceSyncResponse(path, init, rejoined, publishedEvents);
     }),
   );
   useVault.setState({ session: testSession() });
+  await expect(publishHeldWorkspaceDrafts(created.id)).rejects.toThrow("下書きが更新されました");
+  expect((await currentDb().queueByVault(created.id)).map(({ id }) => id)).toEqual([
+    newer.revisionId,
+  ]);
+  expect(await currentDb().attachments.get(ackLostAsset.id)).toMatchObject({
+    uploaded: 0,
+    asset: ackLostAsset,
+  });
+  const deleted = createItem();
+  await currentDb().save(await encryptItem(v1Key, created.id, 1, deleted.id, deleted, true));
+
   expect(await publishHeldWorkspaceDrafts(created.id)).toEqual({
-    publishedPages: 1,
-    publishedAttachments: 1,
+    publishedPages: 2,
+    publishedAttachments: 2,
   });
   await syncNow();
-  expect(publishedEvents).toHaveLength(1);
+  expect(publishedEvents).toHaveLength(2);
+  await unlockWorkspaces(initial.keys, initial.bundle, [rejoined]);
+  const event = requireValue(publishedEvents.find(({ item }) => item.id === heldPage.id));
+  const value = await decryptItem(itemKey(initial.keys, event.item), event.item);
+  const published = loadPage(value, event.item.revisionId);
+  expect(published.base).toBe(otherDevice.base);
+  expect(mergePage(published, otherDevice)).toBe(true);
+  expect(readPage(published)).toMatchObject({
+    title: "Newer local edit",
+    tags: ["from other device"],
+  });
+  published.doc.destroy();
+  otherDevice.doc.destroy();
+  const tombstone = requireValue(publishedEvents.find(({ item }) => item.id === deleted.id)).item;
+  const deletedPage = loadPage(
+    await decryptItem(itemKey(initial.keys, tombstone), tombstone),
+    tombstone.revisionId,
+  );
+  expect(tombstone.deleted).toBe(true);
+  expect(pageDeleted(deletedPage)).toBe(true);
+  deletedPage.doc.destroy();
+  expect(await currentDb().attachments.get(ackLostAsset.id)).toMatchObject({
+    uploaded: 1,
+    asset: ackLostAsset,
+  });
   expect(uploadedFiles).toEqual([`/api/files/${oldAsset.id}`]);
   expect(await listHeldWorkspaceDrafts()).toEqual([]);
 
@@ -951,7 +1007,9 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const revokedPage = {
     ...createItem(),
     title: "Revoked held draft",
-    blocks: [{ type: "paragraph", content: `veylo-file:${revokedAsset.id}` }],
+    blocks: [
+      { type: "paragraph", content: `veylo-file:${revokedAsset.id} #file=${ackLostAsset.id}` },
+    ],
   };
   await currentDb().attachments.put({ id: revokedAsset.id, asset: revokedAsset, uploaded: 0 });
   await currentDb().save(
@@ -963,15 +1021,27 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
       revokedPage,
     ),
   );
+  revoked = true;
   await currentDb().meta.put({ key: "workspaces", value: [{ ...rejoined, revoked: true }] });
   const personalId = initial.bundle.vaults[0].id;
   await switchWorkspace(personalId);
   expect(await copyHeldWorkspaceDraftsToPersonal(created.id)).toEqual({
     copiedPages: 1,
-    copiedAttachments: 1,
+    copiedAttachments: 2,
   });
-  expect(await listHeldWorkspaceDrafts()).toEqual([]);
-  expect(await currentDb().queueByVault(created.id)).toEqual([]);
+  expect(await listHeldWorkspaceDrafts()).toMatchObject([{ revoked: true, draftCount: 1 }]);
+  expect((await currentDb().queueByVault(created.id)).map(({ item }) => item.id)).toEqual([
+    revokedPage.id,
+  ]);
   expect(useVault.getState().items.map((item) => item.title)).toContain("Revoked held draft");
-  expect((await currentDb().queueByVault(personalId)).length).toBeGreaterThanOrEqual(1);
+  const personal = requireValue(
+    useVault.getState().items.find((item) => item.title === revokedPage.title),
+  );
+  const content = JSON.stringify(personal.blocks);
+  expect(content).not.toContain(ackLostAsset.id);
+  expect(content).not.toContain(revokedAsset.id);
+  const ref = requireValue(/#file=([0-9a-f-]{36})/.exec(content)?.[1]);
+  const copiedAsset = requireValue(await currentDb().attachments.get(ref)).asset;
+  expect(copiedAsset.vaultId).toBe(personalId);
+  expect(await decryptAttachment(initial.keys, copiedAsset)).toEqual(new Uint8Array([5, 6]));
 });

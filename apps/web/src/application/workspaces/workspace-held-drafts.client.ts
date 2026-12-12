@@ -1,26 +1,30 @@
 import * as v from "valibot";
 import { readKeyHistory } from "@/application/key-history.client";
+import { loadPage, pageDeleted, snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { itemSchema, type Item } from "@veylo/core";
 import {
-  decryptAttachment,
   decryptItem,
   decryptWorkspaceName,
-  encryptAttachment,
   itemKey,
   previousWorkspaceNameKeys,
   type Unlocked,
   unlockWorkspaces,
 } from "@veylo/crypto";
 import {
-  type Attachment,
   type EncryptedItem,
   type KeyBundle,
+  type Mutation,
   type Workspace,
   requireValue,
 } from "@veylo/shared";
-import { latestConfirmedRevision, pendingDraftKeyVersion, type LocalStore } from "@veylo/storage";
+import { pendingDraftKeyVersion, type LocalStore } from "@veylo/storage";
 import { workspaceAllowsWrites, workspaceDraftFloor } from "./workspace-drafts.client";
+import {
+  copyHeldAssetsToPersonal,
+  prepareHeldAssetsForPublish,
+  type HeldAttachmentRow,
+} from "./workspace-held-attachments.client";
 import { cachedWorkspaceList } from "./workspace-publication.client";
 
 export interface HeldWorkspaceDraftSummary {
@@ -33,8 +37,6 @@ export interface HeldWorkspaceDraftSummary {
   pages: { id: string; title: string }[];
 }
 
-type PendingAttachmentRow = { id: string; asset: Attachment; uploaded: number };
-
 const heldAttachmentKey = (id: string) => `held-attachment:${id}`;
 
 function rewriteAttachmentRefs(value: Item, replacements: Map<string, string>): Item {
@@ -42,7 +44,9 @@ function rewriteAttachmentRefs(value: Item, replacements: Map<string, string>): 
   const serialized = JSON.stringify(value);
   let next = serialized;
   for (const [oldId, newId] of replacements) {
-    next = next.replaceAll(`veylo-file:${oldId}`, `veylo-file:${newId}`);
+    next = next
+      .replaceAll(`veylo-file:${oldId}`, `veylo-file:${newId}`)
+      .replaceAll(`#file=${oldId}`, `#file=${newId}`);
   }
   return v.parse(itemSchema, JSON.parse(next));
 }
@@ -106,18 +110,18 @@ async function collectHeldDrafts(
   const floor = workspaceDraftFloor(w, bundle.id);
   const revoked = Boolean(w.revoked);
   if (!revoked && floor <= 1) {
-    return { items: [] as EncryptedItem[], attachments: [] as PendingAttachmentRow[] };
+    return { drafts: [] as Mutation[], attachments: [] as HeldAttachmentRow[] };
   }
   const attachments = await findHeldAttachments(store, w, floor);
   const heldAssetIds = new Set(attachments.map((row) => row.id));
   const queued = await store.queueByVault(w.id);
-  const items: EncryptedItem[] = [];
+  const drafts: Mutation[] = [];
   for (const entry of queued) {
     if (await isHeldQueuedItem(store, entry.item, { revoked, floor, heldAssetIds, keys })) {
-      items.push(entry.item);
+      drafts.push(entry);
     }
   }
-  return { items, attachments };
+  return { drafts, attachments };
 }
 
 async function readItemTitle(keys: Unlocked, item: EncryptedItem) {
@@ -142,7 +146,8 @@ export async function listHeldWorkspaceDrafts(params: {
     if (!w.access) continue;
     const localKeys = await resolveWorkspaceKeys(store, bundle, keys, w);
     try {
-      const { items, attachments } = await collectHeldDrafts(store, bundle, localKeys, w);
+      const { drafts, attachments } = await collectHeldDrafts(store, bundle, localKeys, w);
+      const items = drafts.map(({ item }) => item);
       if (!items.length && !attachments.length) continue;
       const pages = await Promise.all(
         items.map(async (item) => ({ id: item.id, title: await readItemTitle(localKeys, item) })),
@@ -163,176 +168,157 @@ export async function listHeldWorkspaceDrafts(params: {
   return summaries;
 }
 
-async function copyHeldAssetsToPersonal(
-  localKeys: Unlocked,
-  attachments: PendingAttachmentRow[],
-  personal: { id: string; keyVersion: number; key: CryptoKey },
+const unchanged = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+type RecoverySnapshot = Awaited<ReturnType<typeof collectHeldDrafts>>;
+
+async function assertRecoverySnapshot(
+  store: LocalStore,
+  workspace: Workspace,
+  { drafts, attachments }: RecoverySnapshot,
 ) {
-  const replacements = new Map<string, string>();
-  const rows: PendingAttachmentRow[] = [];
-  for (const row of attachments) {
-    const bytes = await decryptAttachment(localKeys, row.asset);
-    try {
-      const asset = await encryptAttachment(personal.key, personal.id, personal.keyVersion, bytes);
-      replacements.set(row.id, asset.id);
-      rows.push({ id: asset.id, asset, uploaded: 0 });
-    } finally {
-      bytes.fill(0);
+  const current = (await cachedWorkspaceList(store)).find(({ id }) => id === workspace.id);
+  if (!unchanged(current, workspace)) throw new Error("ワークスペースの参加状態が変わりました");
+  for (const draft of drafts) {
+    const [record, queued] = await Promise.all([
+      store.items.get(draft.item.id),
+      store.queue.get(draft.id),
+    ]);
+    if (record?.item.revisionId !== draft.id || !unchanged(queued, draft)) {
+      throw new Error("下書きが更新されました。内容を確認してやり直してください");
     }
   }
-  return { replacements, rows };
-}
-
-async function retireHeldWorkspaceItem(store: LocalStore, item: EncryptedItem) {
-  const confirmed = await latestConfirmedRevision(store.revisions, item);
-  await store.revisions
-    .where("itemId")
-    .equals(item.id)
-    .filter((rev) => rev.version === undefined)
-    .delete();
-  await store.queue.where("item.id").equals(item.id).delete();
-  await store.conflicts.delete(item.id);
-  if (confirmed) {
-    await store.items.put({
-      id: item.id,
-      item: confirmed.item,
-      version: confirmed.version ?? 0,
-      localOrder: confirmed.localOrder ?? 0,
-    });
-    return;
+  for (const row of attachments) {
+    if (!unchanged(await store.attachments.get(row.id), row)) {
+      throw new Error("添付が更新されました。内容を確認してやり直してください");
+    }
   }
-  await store.items.delete(item.id);
 }
 
-export async function copyHeldWorkspaceDraftsToPersonal(params: {
+type RecoveryContext = {
   store: LocalStore;
   bundle: KeyBundle;
   keys: Unlocked;
   workspaceId: string;
   assertOpen: () => void;
-}) {
+};
+
+async function readDraft(keys: Unlocked, item: EncryptedItem) {
+  const value = await decryptItem(itemKey(keys, item), item);
+  const page = loadPage(value, item.revisionId, item.deleted);
+  try {
+    if (page.id !== item.id || pageDeleted(page) !== item.deleted) {
+      throw new Error("下書きのページ ID または削除状態が一致しません");
+    }
+    return snapshotPage(page);
+  } finally {
+    page.doc.destroy();
+  }
+}
+
+export async function copyHeldWorkspaceDraftsToPersonal(params: RecoveryContext) {
   const { store, bundle, keys, workspaceId, assertOpen } = params;
-  const cached = await cachedWorkspaceList(store);
-  const workspace = cached.find((entry) => entry.id === workspaceId && entry.access);
+  const workspace = (await cachedWorkspaceList(store)).find(
+    (entry) => entry.id === workspaceId && entry.access,
+  );
   if (!workspace) return { copiedPages: 0, copiedAttachments: 0 };
-  const personalVault = requireValue(bundle.vaults.find((vault) => vault.kind === "notes"));
-  const personalKey = itemKey(keys, {
-    vaultId: personalVault.id,
-    keyVersion: personalVault.keyVersion,
-  });
+  const { id, keyVersion } = requireValue(bundle.vaults.find((vault) => vault.kind === "notes"));
+  const personal = { id, keyVersion, key: itemKey(keys, { vaultId: id, keyVersion }) };
   const localKeys = await resolveWorkspaceKeys(store, bundle, keys, workspace);
   try {
-    const { items, attachments } = await collectHeldDrafts(store, bundle, localKeys, workspace);
-    if (!items.length && !attachments.length) return { copiedPages: 0, copiedAttachments: 0 };
-    const { replacements, rows } = await copyHeldAssetsToPersonal(localKeys, attachments, {
-      id: personalVault.id,
-      keyVersion: personalVault.keyVersion,
-      key: personalKey,
+    const snapshot = await collectHeldDrafts(store, bundle, localKeys, workspace);
+    const pages = await Promise.all(
+      snapshot.drafts
+        .filter(({ item }) => !item.deleted)
+        .map(async ({ item }) => v.parse(itemSchema, await readDraft(localKeys, item))),
+    );
+    const { replacements, rows, checked } = await copyHeldAssetsToPersonal({
+      store,
+      keys: localKeys,
+      sourceId: workspaceId,
+      attachments: snapshot.attachments,
+      items: pages,
+      destination: personal,
     });
-    const pageIdMap = new Map(items.map((item) => [item.id, crypto.randomUUID()]));
-    const personalItems: EncryptedItem[] = [];
-    for (const item of items) {
-      const parsed = v.parse(itemSchema, await decryptItem(itemKey(localKeys, item), item));
-      const newId = requireValue(pageIdMap.get(item.id));
-      const nextValue = rewriteAttachmentRefs(
-        {
-          ...parsed,
-          id: newId,
-          parentId: parsed.parentId ? (pageIdMap.get(parsed.parentId) ?? null) : null,
-        },
-        replacements,
-      );
-      personalItems.push(
+    const pageIds = new Map(pages.map((page) => [page.id, crypto.randomUUID()]));
+    const copies: EncryptedItem[] = [];
+    for (const page of pages) {
+      const newId = requireValue(pageIds.get(page.id));
+      copies.push(
         await encryptPage(
-          personalKey,
-          {
-            id: newId,
-            vaultId: personalVault.id,
-            keyVersion: personalVault.keyVersion,
-            deleted: false,
-          },
-          nextValue,
+          personal.key,
+          { id: newId, vaultId: id, keyVersion, deleted: false },
+          rewriteAttachmentRefs(
+            {
+              ...page,
+              id: newId,
+              parentId: page.parentId ? (pageIds.get(page.parentId) ?? null) : null,
+            },
+            replacements,
+          ),
         ),
       );
     }
-    assertOpen();
     await store.transaction(
       "rw",
-      [store.items, store.queue, store.revisions, store.conflicts, store.attachments, store.meta],
+      [store.items, store.queue, store.revisions, store.attachments, store.meta],
       async () => {
-        for (const personalItem of personalItems) await store.save(personalItem);
-        if (rows.length) await store.attachments.bulkPut(rows);
-        for (const row of attachments) {
-          await store.attachments.delete(row.id);
-          await store.meta.delete(heldAttachmentKey(row.id));
-        }
-        for (const held of items) await retireHeldWorkspaceItem(store, held);
+        await assertRecoverySnapshot(store, workspace, { ...snapshot, attachments: checked });
+        assertOpen();
+        for (const item of copies) await store.save(item);
+        await store.attachments.bulkAdd(rows);
+        assertOpen();
       },
     );
-    return { copiedPages: personalItems.length, copiedAttachments: rows.length };
+    return { copiedPages: copies.length, copiedAttachments: rows.length };
   } finally {
     localKeys.clear();
   }
 }
 
-export async function publishHeldWorkspaceDrafts(params: {
-  store: LocalStore;
-  bundle: KeyBundle;
-  keys: Unlocked;
-  workspaceId: string;
-  assertOpen: () => void;
-}) {
+export async function publishHeldWorkspaceDrafts(params: RecoveryContext) {
   const { store, bundle, keys, workspaceId, assertOpen } = params;
-  const cached = await cachedWorkspaceList(store);
-  const workspace = cached.find((entry) => entry.id === workspaceId && entry.access);
-  if (!workspace || workspace.revoked || !workspaceAllowsWrites(workspace)) {
+  const workspace = (await cachedWorkspaceList(store)).find(
+    (entry) => entry.id === workspaceId && entry.access,
+  );
+  if (!workspace || !workspaceAllowsWrites(workspace)) {
     throw new Error("このワークスペースへ下書きを再暗号化して送信できません");
   }
   const version = workspace.keyVersion ?? 1;
   const workspaceKey = requireValue(keys.get(workspace.id));
-  const { items, attachments } = await collectHeldDrafts(store, bundle, keys, workspace);
-  const updatedAssets: PendingAttachmentRow[] = [];
-  for (const row of attachments) {
-    const bytes = await decryptAttachment(keys, row.asset);
-    try {
-      const asset = await encryptAttachment(workspaceKey, workspace.id, version, bytes, row.id);
-      updatedAssets.push({ id: row.id, asset, uploaded: 0 });
-    } finally {
-      bytes.fill(0);
-    }
-  }
-  const updatedItems: EncryptedItem[] = [];
-  for (const item of items) {
-    const parsed = v.parse(itemSchema, await decryptItem(itemKey(keys, item), item));
-    updatedItems.push(
+  const snapshot = await collectHeldDrafts(store, bundle, keys, workspace);
+  const assets = await prepareHeldAssetsForPublish(keys, snapshot.attachments, {
+    id: workspaceId,
+    keyVersion: version,
+    key: workspaceKey,
+  });
+  const items: EncryptedItem[] = [];
+  for (const { item } of snapshot.drafts) {
+    items.push(
       await encryptPage(
         workspaceKey,
-        { id: item.id, vaultId: workspace.id, keyVersion: version, deleted: item.deleted },
-        parsed,
+        { id: item.id, vaultId: workspaceId, keyVersion: version, deleted: item.deleted },
+        await readDraft(keys, item),
         item,
       ),
     );
   }
-  assertOpen();
   await store.transaction(
     "rw",
     [store.items, store.queue, store.revisions, store.attachments, store.meta],
     async () => {
-      for (const assetRow of updatedAssets) {
-        await store.attachments.put(assetRow);
-        await store.meta.delete(heldAttachmentKey(assetRow.id));
+      await assertRecoverySnapshot(store, workspace, snapshot);
+      assertOpen();
+      for (const row of assets) {
+        await store.attachments.put(row);
+        await store.meta.delete(heldAttachmentKey(row.id));
       }
-      for (const nextItem of updatedItems) {
-        await store.revisions
-          .where("itemId")
-          .equals(nextItem.id)
-          .filter((rev) => rev.version === undefined)
-          .modify((rev) => {
-            rev.draftKeyVersion = version;
-          });
-        await store.save(nextItem);
+      for (const item of items) {
+        await store.save(item);
+        await store.revisions.update(item.revisionId, { draftKeyVersion: version });
       }
+      assertOpen();
     },
   );
-  return { publishedPages: updatedItems.length, publishedAttachments: updatedAssets.length };
+  return { publishedPages: items.length, publishedAttachments: assets.length };
 }
