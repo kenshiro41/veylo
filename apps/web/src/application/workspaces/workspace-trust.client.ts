@@ -8,18 +8,21 @@ import { type LocalStore } from "@veylo/storage";
 const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
 
 export async function loadAuthorizedWorkspaceRotation(store: LocalStore, workspaceId: string) {
-  return v.parse(v.optional(workspaceRotateSchema), (await store.meta.get(rotationKey(workspaceId)))?.value);
+  return v.parse(
+    v.optional(workspaceRotateSchema),
+    (await store.meta.get(rotationKey(workspaceId)))?.value,
+  );
 }
 
 // Retain the last locally signed candidate even after acknowledgement. An API response
 // cannot undo an observed removal or authorize signing a second candidate from the same base.
 export async function rememberAuthorizedWorkspaceRotation(
   store: LocalStore,
-  workspaceId: string,
   previous: WorkspaceRotateBody | undefined,
   next: WorkspaceRotateBody,
   assertScope: () => void,
 ) {
+  const workspaceId = next.checkpoint.workspaceId;
   await store.transaction("rw", store.meta, async () => {
     assertScope();
     const current = await loadAuthorizedWorkspaceRotation(store, workspaceId);

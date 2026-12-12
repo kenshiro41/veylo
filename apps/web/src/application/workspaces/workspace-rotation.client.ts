@@ -41,6 +41,25 @@ function sameIdentities(left: string[], right: string[]) {
   return JSON.stringify(left.toSorted()) === JSON.stringify(right.toSorted());
 }
 
+function rosterMatches(
+  checkpoint: RotationRoster,
+  roster: RotationRoster,
+  removedIds: string[],
+) {
+  const retained = (entry: { membershipId: string }) => !removedIds.includes(entry.membershipId);
+  return (
+    removedIds.every((id) => checkpoint.members.some((member) => member.membershipId === id)) &&
+    sameIdentities(
+      checkpoint.members.filter(retained).map(memberIdentity),
+      roster.members.map(memberIdentity),
+    ) &&
+    sameIdentities(
+      checkpoint.recipients.filter(retained).map(recipientIdentity),
+      roster.recipients.map(recipientIdentity),
+    )
+  );
+}
+
 function assertAuthorizedRoster(
   previous: WorkspaceRotateBody | undefined,
   workspace: Workspace,
@@ -57,12 +76,7 @@ function assertAuthorizedRoster(
   ) {
     throw new Error("検証済みの参加資格と鍵世代が一致しません");
   }
-  const retained = (entry: { membershipId: string }) => !removedIds.includes(entry.membershipId);
-  if (
-    removedIds.some((id) => !checkpoint.members.some((member) => member.membershipId === id)) ||
-    !sameIdentities(checkpoint.members.filter(retained).map(memberIdentity), roster.members.map(memberIdentity)) ||
-    !sameIdentities(checkpoint.recipients.filter(retained).map(recipientIdentity), roster.recipients.map(recipientIdentity))
-  ) {
+  if (!rosterMatches(checkpoint, roster, removedIds)) {
     throw new Error("検証済みの参加資格または配布先と一致しません");
   }
 }
@@ -195,10 +209,26 @@ async function signAndStageRotation(params: {
       checkpoint,
       grants: grants.map(({ checkpoint: _checkpoint, ...grant }) => grant),
     };
-    await rememberAuthorizedWorkspaceRotation(store, workspace.id, previous, payload, assertScope);
+    await rememberAuthorizedWorkspaceRotation(store, previous, payload, assertScope);
     return payload;
   } finally {
     currentKeyBytes.fill(0);
+  }
+}
+
+async function assertLocalRotation(
+  checkpoint: WorkspaceRotateBody["checkpoint"],
+  workspace: Workspace,
+  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
+) {
+  if (
+    checkpoint.workspaceId !== workspace.id ||
+    checkpoint.ownerId !== workspace.ownerId ||
+    checkpoint.ownerDeviceId !== identity.deviceId ||
+    checkpoint.ownerKeyFingerprint !== identity.fingerprint ||
+    !(await verifyWorkspaceCheckpoint(checkpoint))
+  ) {
+    throw new Error("検証済みの共有鍵配布状態が一致しません");
   }
 }
 
@@ -219,16 +249,7 @@ async function buildOrReuseRotation(params: {
   const baseVersion = workspace.keyVersion ?? 1;
   const previous = await loadAuthorizedWorkspaceRotation(store, workspace.id);
   if (previous) {
-    const checkpoint = previous.checkpoint;
-    if (
-      checkpoint.workspaceId !== workspace.id ||
-      checkpoint.ownerId !== params.bundle.id ||
-      checkpoint.ownerDeviceId !== identity.deviceId ||
-      checkpoint.ownerKeyFingerprint !== identity.fingerprint ||
-      !(await verifyWorkspaceCheckpoint(checkpoint))
-    ) {
-      throw new Error("検証済みの共有鍵配布状態が一致しません");
-    }
+    await assertLocalRotation(previous.checkpoint, workspace, identity);
     if (
       previous.baseVersion === baseVersion &&
       JSON.stringify(previous.removedMembershipIds) === JSON.stringify(removedIds)

@@ -1311,6 +1311,10 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   let loseAck = false;
   let removed = false;
   let memberBActive = true;
+  const markRemoved = (ids: string[]) => {
+    removed = true;
+    if (ids.includes(membershipB)) memberBActive = false;
+  };
   let presentedMembershipB = membershipB;
   let ownerGrant: unknown;
   const segments = new Map<number, unknown>();
@@ -1362,8 +1366,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
           failOnce = false;
           return Response.json({ error: "TIMEOUT" }, { status: 500 });
         }
-        removed = true;
-        if (body.removedMembershipIds.includes(membershipB)) memberBActive = false;
+        markRemoved(body.removedMembershipIds);
         segments.set(body.history.head.keyVersion, body.history);
         ownerGrant = {
           ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
