@@ -329,9 +329,8 @@ export async function departedWorkspaceMembers(workspaceId: string) {
     throw new Error("共有鍵の更新待ち状態ではありません");
   }
   const previous = await loadAuthorizedWorkspaceRotation(store, workspaceId);
-  const checkpoint = previous?.checkpoint;
+  const checkpoint = requireValue(previous?.checkpoint);
   if (
-    !checkpoint ||
     checkpoint.keyVersion !== workspace.keyVersion ||
     checkpoint.historyDigest !== workspace.history?.head.digest
   ) {

@@ -1323,6 +1323,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   let remoteList: Workspace[] = [{ ...created, rotationPending: true }];
   const routeResponses = new Map<string, () => Response>([
     [`GET /api/workspaces`, () => Response.json(remoteList)],
+    ["GET /api/keys", () => Response.json({ bundle: initial.bundle, version: 1 })],
     [
       `GET /api/workspaces/${created.id}/members`,
       () =>

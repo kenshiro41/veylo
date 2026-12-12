@@ -122,15 +122,27 @@ function useWorkspaceKeyRotation({
   return { confirming, keep, remove, stop, cancel, apply, escape };
 }
 
-export function WorkspaceKeyRotation(
-  props: Actions & {
-    workspaceId: string;
-    connected: boolean;
-    selected: WorkspaceMember[];
-    reload: () => Promise<unknown>;
-    allowStop: boolean;
-  },
-) {
+type RotationProps = Actions & {
+  workspaceId: string;
+  connected: boolean;
+  selected: WorkspaceMember[];
+  reload: () => Promise<unknown>;
+  allowStop: boolean;
+  rotationPending?: boolean;
+};
+
+export function WorkspaceKeyRotation(props: RotationProps) {
+  return (
+    <>
+      {props.allowStop && props.rotationPending && props.connected && (
+        <WorkspaceDepartureRecovery {...props} />
+      )}
+      <WorkspaceRotationControls {...props} />
+    </>
+  );
+}
+
+function WorkspaceRotationControls(props: RotationProps) {
   const { busy, connected, selected, allowStop } = props;
   const { confirming, keep, remove, stop, cancel, apply, escape } = useWorkspaceKeyRotation(props);
   return (
@@ -184,13 +196,13 @@ export function WorkspaceKeyRotation(
   );
 }
 
-export function WorkspaceDepartureRecovery({
+function useWorkspaceDepartureRecovery({
   workspaceId,
-  busy,
   perform,
   reload,
-}: Actions & { workspaceId: string; reload: () => Promise<unknown> }) {
-  const [departed, setDeparted] = useState<Awaited<ReturnType<typeof departedWorkspaceMembers>>>();
+}: RotationProps) {
+  const [departed, setDeparted] =
+    useState<Awaited<ReturnType<typeof departedWorkspaceMembers>>>();
   const inspect = () => perform(() => departedWorkspaceMembers(workspaceId), "", setDeparted);
   const cancel = () => setDeparted(undefined);
   const apply = () =>
@@ -205,6 +217,12 @@ export function WorkspaceDepartureRecovery({
       "共有鍵を更新しました",
       cancel,
     );
+  return { departed, inspect, cancel, apply };
+}
+
+function WorkspaceDepartureRecovery(props: RotationProps) {
+  const { busy } = props;
+  const { departed, inspect, cancel, apply } = useWorkspaceDepartureRecovery(props);
   return (
     <section aria-label="脱退済みメンバーの確認">
       <Button label="脱退済みの参加資格を確認" busy={busy} onClick={inspect} />
@@ -217,7 +235,9 @@ export function WorkspaceDepartureRecovery({
               <p>署名済みの参加資格から次のアカウントを除外します。</p>
               <ul>
                 {departed.map(({ membershipId, userId }) => (
-                  <li key={membershipId}>{userId} · {membershipId}</li>
+                  <li key={membershipId}>
+                    {userId} · {membershipId}
+                  </li>
                 ))}
               </ul>
               <Button label="パスキーで確認して除外・鍵更新" busy={busy} onClick={apply} />
