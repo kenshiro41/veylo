@@ -140,10 +140,39 @@ function responseMayHaveBeenLost(error: unknown) {
   );
 }
 
+export async function publishWorkspaceDeparture(
+  store: LocalStore,
+  workspaceId: string,
+  membershipId: string,
+  assertScope: () => void,
+) {
+  try {
+    await api.v1.workspaces.members.leave(workspaceId, membershipId);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404) && !responseMayHaveBeenLost(error)) {
+      throw error;
+    }
+    assertScope();
+    const remote = await api.v1.workspaces.list().catch(() => null);
+    if (!remote || remote.some((w) => w.id === workspaceId && w.membershipId === membershipId)) {
+      throw error;
+    }
+    return remote;
+  }
+  // A successful DELETE already establishes the change if the browser goes offline.
+  assertScope();
+  return (await cachedWorkspaceList(store)).filter(({ id }) => id !== workspaceId);
+}
+
 function matchesPublication(workspace: Workspace, candidate: Workspace) {
   const actual = workspace.access;
   const expected = requireValue(candidate.access);
-  if (!actual || workspace.id !== candidate.id || workspace.ownerId !== candidate.ownerId) {
+  if (
+    !actual ||
+    workspace.id !== candidate.id ||
+    workspace.ownerId !== candidate.ownerId ||
+    (candidate.membershipId && workspace.membershipId !== candidate.membershipId)
+  ) {
     return false;
   }
   return (
@@ -157,6 +186,7 @@ function matchesWorkspaceAccess(actual: WorkspaceAccess, expected: WorkspaceAcce
   return (
     actual.vaultId === expected.vaultId &&
     actual.keyVersion === expected.keyVersion &&
+    actual.membershipId === expected.membershipId &&
     actual.wrappedKey.iv === expected.wrappedKey.iv &&
     actual.wrappedKey.data === expected.wrappedKey.data
   );

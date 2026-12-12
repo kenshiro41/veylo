@@ -234,6 +234,7 @@ export const workspaces = sqliteTable("workspaces", {
     .notNull()
     .references(() => users.id),
   metadata: text({ mode: "json" }).$type<Envelope>(),
+  rotationPending: integer({ mode: "boolean" }).notNull().default(false),
 });
 export const workspaceMembers = sqliteTable(
   "workspace_members",
@@ -249,6 +250,7 @@ export const workspaceMembers = sqliteTable(
     role: text({ enum: ["viewer", "editor"] })
       .notNull()
       .default("editor"),
+    joinedKeyVersion: integer().notNull().default(1),
   },
   (t) => [
     uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),

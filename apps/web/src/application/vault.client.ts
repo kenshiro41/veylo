@@ -20,7 +20,13 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
+import {
+  copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
+  listHeldWorkspaceDrafts as listHeldDrafts,
+  publishHeldWorkspaceDrafts as publishHeldDrafts,
+} from "@/application/workspaces/workspace-held-drafts.client";
 import { type Item } from "@veylo/core";
+import { requireValue } from "@veylo/shared";
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
 const readingActions = new VaultReading(runtime, () => actions);
@@ -54,6 +60,7 @@ const actions: VaultActions = {
   renameWorkspace: workspacesActions.renameWorkspace,
   inviteToWorkspace: workspacesActions.inviteToWorkspace,
   stopSharing: workspacesActions.stopSharing,
+  leaveWorkspace: workspacesActions.leaveWorkspace,
   joinWorkspace: workspacesActions.joinWorkspace,
   incomingCandidate: readingActions.incomingCandidate,
   assertPageIdentity: readingActions.assertPageIdentity,
@@ -175,6 +182,59 @@ const actions: VaultActions = {
   report: coreActions.report,
   errorMessage: coreActions.errorMessage,
 };
+export function listHeldWorkspaceDrafts() {
+  const state = useVault.getState();
+  if (state.phase !== "open" || !state.bundle) return Promise.resolve([]);
+  return listHeldDrafts({
+    store: runtime.requireStore(),
+    bundle: state.bundle,
+    keys: runtime.keys,
+  });
+}
+
+async function recoverHeldWorkspaceDrafts<T>(
+  workspaceId: string,
+  recover: (context: Parameters<typeof copyHeldDrafts>[0]) => Promise<T>,
+) {
+  const store = runtime.requireStore();
+  const epoch = runtime.generation;
+  const accountEpoch = runtime.accountGeneration;
+  const sessionEpoch = runtime.sessionGeneration;
+  const bundle = requireValue(useVault.getState().bundle);
+  const assertOpen = () => {
+    actions.assertOpenGeneration(epoch);
+    if (runtime.accountGeneration !== accountEpoch || runtime.sessionGeneration !== sessionEpoch) {
+      throw new Error("クラウドセッションが切り替わりました");
+    }
+  };
+  window.dispatchEvent(new Event("veylo:flush"));
+  const write = runtime.writes.then(() => {
+    assertOpen();
+    return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
+  });
+  runtime.writes = write.then(
+    () => {
+      return;
+    },
+    () => {
+      return;
+    },
+  );
+  const result = await write;
+  assertOpen();
+  await actions.refresh();
+  actions.syncInBackground();
+  return result;
+}
+
+export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
+  recoverHeldWorkspaceDrafts(workspaceId, copyHeldDrafts);
+
+export function publishHeldWorkspaceDrafts(workspaceId: string) {
+  workspacesActions.requireWorkspaceCloud();
+  return recoverHeldWorkspaceDrafts(workspaceId, publishHeldDrafts);
+}
+
 export const {
   markPageDirty,
   hasPageDocument,
@@ -187,6 +247,7 @@ export const {
   renameWorkspace,
   inviteToWorkspace,
   stopSharing,
+  leaveWorkspace,
   joinWorkspace,
   report,
   errorMessage,

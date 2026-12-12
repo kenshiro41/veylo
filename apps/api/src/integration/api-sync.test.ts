@@ -124,7 +124,29 @@ it("reports viewer write rejection and denies uploads before accessing R2", asyn
   });
   expect(files.put).not.toHaveBeenCalled();
 });
-it("removes an unpublished attachment when edit permission is lost during upload", async () => {
+it.each(["read-only", "departed"] as const)(
+  "removes an unpublished attachment when permission changes to %s during upload",
+  async (outcome) => {
+    const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+    const asset = {
+      id: item.id,
+      vaultId: item.vaultId,
+      keyVersion: 1,
+      wrappedKey: item.wrappedKey,
+      content: item.content,
+    };
+    const vault = { kind: "workspace", userId, keyVersion: 1 };
+    accounts.vault
+      .mockResolvedValueOnce({ ...vault, writable: true })
+      .mockResolvedValueOnce(outcome === "read-only" ? { ...vault, writable: false } : undefined);
+    accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+    const response = await call(`/files/${asset.id}`, asset, "PUT");
+    expect(response.status).toBe(outcome === "read-only" ? 403 : 404);
+    expect(files.put).toHaveBeenCalledOnce();
+    expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
+  },
+);
+it("denies an attachment read when the workspace access ends during storage retrieval", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   const asset = {
     id: item.id,
@@ -133,17 +155,17 @@ it("removes an unpublished attachment when edit permission is lost during upload
     wrappedKey: item.wrappedKey,
     content: item.content,
   };
-  const vault = { kind: "workspace", userId, keyVersion: 1 };
-  accounts.vault
-    .mockResolvedValueOnce({ ...vault, writable: true })
-    .mockResolvedValueOnce({ ...vault, writable: false });
-  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
-  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
-    status: 403,
-    body: { error: "WORKSPACE_READ_ONLY" },
+  accounts.attachment.mockResolvedValue({
+    id: asset.id,
+    vaultId: asset.vaultId,
+    objectKey: "asset",
   });
-  expect(files.put).toHaveBeenCalledOnce();
-  expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
+  accounts.vault.mockResolvedValueOnce({ kind: "workspace" }).mockResolvedValueOnce(undefined);
+  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+    status: 404,
+    body: { error: "ATTACHMENT_NOT_FOUND" },
+  });
 });
 it.each([undefined, { deleted: true, kind: "notes" }, { deleted: false, kind: "passwords" }])(
   "denies sync into unavailable or retired vault %j",

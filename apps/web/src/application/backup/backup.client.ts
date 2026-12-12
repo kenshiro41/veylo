@@ -21,13 +21,16 @@ import {
   type Mutation,
   keyBundleSchema,
   workspaceSchema,
+  withoutWorkspaceMembership,
   navigationEventSchema,
 } from "@veylo/shared";
 import {
   type LocalStore,
   type LocalItem,
+  type LocalRevision,
   QUARANTINED_ATTACHMENT_PREFIX,
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
 } from "@veylo/storage";
 import { restoreMissingPages } from "./backup-pages.client";
 import { restoreWorkspaces } from "./backup-workspaces.client";
@@ -170,6 +173,11 @@ async function collectBackupAttachments(context: BackupAttachmentContext) {
   const skippedAttachments = await collectReferencedBackupAttachments(context, assets, collected);
   return { assets, skippedAttachments };
 }
+function initialBackupBase(revision: LocalRevision | undefined) {
+  if (revision?.initialBaseVersion !== undefined) return revision.initialBaseVersion;
+  return revision?.baseVersion === undefined ? null : 0;
+}
+
 async function backupPendingPage(
   db: LocalStore,
   { id, baseVersion, item }: Mutation,
@@ -179,19 +187,16 @@ async function backupPendingPage(
   if (current?.revisionId !== id || JSON.stringify(current) !== JSON.stringify(item)) {
     throw new Error("未送信ページと保存済みページが一致しません");
   }
-  const [confirmed, revision] = await Promise.all([
+  const [confirmed, revision, draftKeyVersion] = await Promise.all([
     latestConfirmedRevision(db.revisions, item),
     db.revisions.get(id),
+    pendingDraftKeyVersion(db.revisions, item),
   ]);
   return {
     id,
     baseVersion,
-    initialBaseVersion:
-      revision?.initialBaseVersion === undefined
-        ? revision?.baseVersion === undefined
-          ? null
-          : 0
-        : revision.initialBaseVersion,
+    initialBaseVersion: initialBackupBase(revision),
+    ...(draftKeyVersion < item.keyVersion ? { draftKeyVersion } : {}),
     ...(confirmed?.version !== undefined
       ? { confirmed: { item: confirmed.item, version: confirmed.version } }
       : {}),
@@ -260,7 +265,7 @@ export async function writeBackup(
       keys,
       items,
       assets,
-      workspaces,
+      workspaces.map(withoutWorkspaceMembership),
       pendingPages,
       confirmedVersions,
       await collectKeyHistory(

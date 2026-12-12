@@ -7,9 +7,15 @@ export function vaultAccessCondition(
   actor: string,
   write = false,
 ) {
-  return sql`(${owner} = ${actor} or exists (select 1 from workspace_members m
+  return sql`((${owner} = ${actor} or exists (select 1 from workspace_members m
     where m.workspace_id = ${vaultId} and m.user_id = ${actor}
-    ${write ? sql`and m.role = 'editor'` : sql``}))`;
+    ${write ? sql`and m.role = 'editor'` : sql``}))
+    ${write ? sql`and ${workspaceRotationReady(vaultId)}` : sql``})`;
+}
+
+export function workspaceRotationReady(vaultId: string | SQL) {
+  return sql`not exists (select 1 from workspaces w
+    where w.id = ${vaultId} and w.rotation_pending = 1)`;
 }
 
 function idsCondition(column: typeof sessions.id | typeof devices.id, ids: string[]) {

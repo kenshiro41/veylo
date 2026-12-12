@@ -2,7 +2,12 @@ import { type D1Database } from "@cloudflare/workers-types";
 import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
-import { sessionCondition, sessionIdsCondition, vaultAccessCondition } from "./authorization";
+import {
+  sessionCondition,
+  sessionIdsCondition,
+  vaultAccessCondition,
+  workspaceRotationReady,
+} from "./authorization";
 import {
   users,
   devices,
@@ -12,6 +17,7 @@ import {
   attachments,
   workspaces,
   workspaceMembers,
+  workspaceInvitations,
 } from "./schema";
 import {
   currentWorkspaceHistory,
@@ -154,6 +160,9 @@ export class D1VaultRepository {
         metadata: workspaces.metadata,
         access: workspaceMembers.access,
         role: workspaceMembers.role,
+        membershipId: workspaceMembers.id,
+        joinedKeyVersion: workspaceMembers.joinedKeyVersion,
+        rotationPending: workspaces.rotationPending,
         history: keyHistorySegments.segment,
       })
       .from(workspaceMembers)
@@ -169,8 +178,13 @@ export class D1VaultRepository {
       );
     return [
       { id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null },
-      ...shared.map(({ history, ...workspace }) =>
-        history ? { ...workspace, history } : workspace,
+      ...shared.map(
+        ({ history, membershipId, joinedKeyVersion, rotationPending, ...workspace }) => ({
+          ...workspace,
+          ...(history ? { history } : {}),
+          ...(workspace.ownerId !== userId ? { membershipId, joinedKeyVersion } : {}),
+          ...(rotationPending ? { rotationPending } : {}),
+        }),
       ),
     ];
   }
@@ -185,9 +199,9 @@ export class D1VaultRepository {
         and ${currentWorkspaceWrappingKey(userId, access)}`)
         .onConflictDoNothing(),
       this.db.insert(workspaces).select(sql`select ${workspace.id}, ${userId},
-        ${JSON.stringify(workspace.metadata)} where changes() = 1`),
+        ${JSON.stringify(workspace.metadata)}, 0 where changes() = 1`),
       this.db.insert(workspaceMembers).select(sql`select ${crypto.randomUUID()}, ${workspace.id},
-        ${userId}, ${JSON.stringify(workspace.access)}, 'editor' where changes() = 1`),
+        ${userId}, ${JSON.stringify(workspace.access)}, 'editor', 1 where changes() = 1`),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
@@ -215,11 +229,14 @@ export class D1VaultRepository {
         role: workspaceMembers.role,
       })
       .from(workspaceMembers)
+      .innerJoin(vaults, eq(vaults.id, workspaceMembers.workspaceId))
       .where(
         and(
           eq(workspaceMembers.workspaceId, id),
-          ne(workspaceMembers.userId, userId),
-          this.ownedWorkspace(userId, id),
+          ne(workspaceMembers.userId, vaults.userId),
+          eq(vaults.kind, "workspace"),
+          eq(vaults.deleted, false),
+          vaultAccessCondition(sql`${vaults.userId}`, id, userId),
           this.authorized(userId),
         ),
       );
@@ -241,6 +258,29 @@ export class D1VaultRepository {
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result.meta.changes === 1;
   }
+  async leaveWorkspace(userId: string, id: string, memberId: string) {
+    const result = await this.db.batch([
+      this.db.delete(workspaceMembers).where(
+        and(
+          eq(workspaceMembers.id, memberId),
+          eq(workspaceMembers.workspaceId, id),
+          eq(workspaceMembers.userId, userId),
+          this.authorized(userId),
+          sql`exists (select 1 from vaults v where v.id = ${id} and v.kind = 'workspace'
+            and v.deleted = 0 and v.user_id <> ${userId})`,
+        ),
+      ),
+      this.db
+        .update(workspaces)
+        .set({ rotationPending: true })
+        .where(and(eq(workspaces.id, id), sql`changes() = 1`)),
+      this.db
+        .delete(workspaceInvitations)
+        .where(and(eq(workspaceInvitations.workspaceId, id), sql`changes() = 1`)),
+    ]);
+    if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
+    return result[0].meta.changes === 1;
+  }
   async renameWorkspace(
     userId: string,
     id: string,
@@ -249,10 +289,10 @@ export class D1VaultRepository {
     const { metadata, keyVersion } = input;
     const result = await this.db
       .insert(workspaces)
-      .select(sql`select ${id}, ${userId}, ${JSON.stringify(metadata)}
+      .select(sql`select ${id}, ${userId}, ${JSON.stringify(metadata)}, 0
         from vaults where id = ${id} and user_id = ${userId} and deleted = 0
         and kind in ('notes', 'workspace') and key_version = ${keyVersion}
-        and ${this.authorized(userId)}`)
+        and ${this.authorized(userId)} and ${workspaceRotationReady(id)}`)
       .onConflictDoUpdate({
         target: workspaces.id,
         set: { metadata },

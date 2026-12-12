@@ -55,8 +55,14 @@ test("lists outstanding invitations and cancels them only in an owned workspace"
     keyVersion: 1,
     role: "viewer",
   };
-  const join = (id: string) =>
-    post("/workspaces/join", { ...offer, id, access: memberAccess }, memberHeaders);
+  const join = (id: string) => {
+    const membershipId = crypto.randomUUID();
+    return post(
+      "/workspaces/join",
+      { ...offer, id, membershipId, access: { ...memberAccess, membershipId } },
+      memberHeaders,
+    );
+  };
   expect((await post(path, offer)).status).toBe(201);
 
   const expiredId = crypto.randomUUID();
@@ -141,7 +147,7 @@ test("lists outstanding invitations and cancels them only in an owned workspace"
   expect((await post(historyPath, raceOffer)).status).toBe(201);
   const [cancelled, joined] = await Promise.all([
     cancel(historyPath, raceOffer.id),
-    post("/workspaces/join", { ...raceOffer, access: memberAccess }, memberHeaders),
+    join(raceOffer.id),
   ]);
   expect(cancelled.status).toBe(200);
   expect([200, 409]).toContain(joined.status);

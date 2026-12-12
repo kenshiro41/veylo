@@ -36,6 +36,7 @@ export const notificationSchema = checkedObject({
 export const workspaceNotification = checkedObject({
   ...connectionSchema.pipe[1].entries,
   type: v.literal("workspace"),
+  memberLeft: v.optional(v.boolean()),
 });
 export type RoomRequest = {
   url: string;

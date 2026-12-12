@@ -16,11 +16,11 @@ import {
   acknowledgeRevisionRecords,
   assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
+  createPendingRevision,
   nextAppliedLocalOrder,
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
-  withHistoryOrder,
   writeConfirmedRevisionRecord,
   type HistoryCursor,
   type LocalRevision,
@@ -30,6 +30,7 @@ export * from "./accounts";
 export { assertConflictVersion } from "./conflicts";
 export {
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
   withHistoryOrder,
   type HistoryCursor,
   type LocalRevision,
@@ -212,14 +213,7 @@ export class LocalStore extends Dexie {
       const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
       const localOrder = (previous?.localOrder ?? 0) + 1;
       await this.revisions.put(
-        withHistoryOrder({
-          id: item.revisionId,
-          itemId: item.id,
-          item,
-          baseVersion,
-          initialBaseVersion: baseVersion,
-          localOrder,
-        }),
+        await createPendingRevision(this.revisions, item, pending, { baseVersion, localOrder }),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();

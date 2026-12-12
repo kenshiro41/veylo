@@ -7,6 +7,7 @@ import {
   MAX_LEGACY_KEYS,
   keyHistorySegmentSchema,
 } from "@veylo/shared/key-history";
+import { workspaceRotationReady } from "./authorization";
 import {
   keyHistorySegments,
   vaults,
@@ -44,7 +45,8 @@ export function invitationHistoryScope(
     and ${keyHistorySegments.vaultId} = (
       select i.workspace_id from workspace_invitations i inner join vaults w on w.id = i.workspace_id
       where i.id = ${id} and i.token_hash = ${hash} and i.expires_at > ${databaseNow}
-        and w.kind = 'workspace' and w.deleted = 0 and w.key_version = ${keyVersion})`;
+        and w.kind = 'workspace' and w.deleted = 0 and w.key_version = ${keyVersion}
+        and ${workspaceRotationReady(sql`w.id`)})`;
 }
 
 function rotationSegment(workspace: Workspace, keyVersion: number) {
@@ -132,7 +134,7 @@ export async function stopWorkspaceSharing(
       ),
     db
       .update(workspaces)
-      .set({ metadata: workspace.metadata })
+      .set({ metadata: workspace.metadata, rotationPending: false })
       .where(and(eq(workspaces.id, workspace.id), changedOwner)),
     db
       .update(vaults)

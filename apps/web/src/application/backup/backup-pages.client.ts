@@ -40,6 +40,7 @@ function restoredRevision(
     item,
     version,
     baseVersion: entry?.baseVersion,
+    ...(entry?.draftKeyVersion === undefined ? {} : { draftKeyVersion: entry.draftKeyVersion }),
     initialBaseVersion: entry
       ? entry.initialBaseVersion === undefined
         ? entry.baseVersion
