@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
+import { recoverRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
 import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   editPage,
@@ -361,6 +362,100 @@ it.each([
       uploaded: 0,
     });
     expect(uploaded).toEqual([]);
+  },
+);
+
+it.each(["automatic", "manual"] as const)(
+  "recovers intermediate-generation attachments from a restored backup via %s recovery",
+  async (mode) => {
+    const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+    await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+    const oldKey = requireValue(initial.keys.get(workspace.id));
+    const bytes = new Uint8Array([1, 2]);
+    const asset = await encryptAttachment(oldKey, workspace.id, 1, bytes);
+    const row = { id: asset.id, asset, uploaded: 0 };
+    const page = {
+      ...createItem(),
+      blocks: [{ type: "paragraph", content: `veylo-file:${asset.id}` }],
+    };
+    const intermediate = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+    await unlockWorkspaces(initial.keys, initial.bundle, [intermediate]);
+    const intermediateKey = requireValue(initial.keys.get(workspace.id));
+    const registered = await encryptAttachment(intermediateKey, workspace.id, 2, bytes, asset.id);
+    const current = await rotateWorkspace(initial.bundle, initial.keys, intermediate);
+    await unlockWorkspaces(initial.keys, initial.bundle, [current]);
+    const currentKey = requireValue(initial.keys.get(workspace.id));
+    await currentDb().meta.put({ key: "workspaces", value: [current] });
+    await currentDb().save(await encryptItem(oldKey, workspace.id, 1, page.id, page));
+    await currentDb().attachments.put(row);
+    await switchWorkspace(workspace.id);
+
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    await switchWorkspace(workspace.id);
+    expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+
+    const fresh = createItem();
+    await save(fresh);
+    const events: SyncEvent[] = [];
+    const uploaded: string[] = [];
+    let serverAsset = registered;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path === `/api/files/${asset.id}`) {
+        if (init?.method === "PUT") {
+          uploaded.push(path);
+          return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
+        }
+        return Response.json(serverAsset);
+      }
+      return workspaceSyncResponse(path, init, current, events);
+    });
+    useVault.setState({ session: testSession() });
+    const recover = () =>
+      mode === "manual" ? publishHeldWorkspaceDrafts(workspace.id) : syncNow();
+
+    for (const invalid of [
+      await encryptAttachment(intermediateKey, workspace.id, 2, new Uint8Array([1, 3]), asset.id),
+      await encryptAttachment(intermediateKey, workspace.id, 2, bytes),
+      { ...registered, vaultId: crypto.randomUUID() },
+      await encryptAttachment(currentKey, workspace.id, 4, bytes, asset.id),
+    ]) {
+      serverAsset = invalid;
+      await expect(recover()).rejects.toThrow("添付データの差し替え");
+      expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+    }
+    serverAsset = registered;
+    const missingKey = new Map(initial.keys);
+    missingKey.delete(`${workspace.id}:2`);
+    await expect(recoverRegisteredAttachment(missingKey, row, 3)).rejects.toThrow(
+      "鍵の更新が必要です",
+    );
+    expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+
+    if (mode === "manual") {
+      expect(await publishHeldWorkspaceDrafts(workspace.id)).toEqual({
+        publishedPages: 1,
+        publishedAttachments: 1,
+      });
+    }
+    await syncNow();
+    expect(await currentDb().attachments.get(asset.id)).toEqual({
+      id: asset.id,
+      asset: registered,
+      uploaded: 1,
+    });
+    expect(uploaded).toEqual([]);
+    expect(events.map(({ item }) => item.id).toSorted()).toEqual(
+      (mode === "manual" ? [page.id, fresh.id] : [fresh.id]).toSorted(),
+    );
+    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual(
+      mode === "manual" ? [] : [page.id],
+    );
   },
 );
 
