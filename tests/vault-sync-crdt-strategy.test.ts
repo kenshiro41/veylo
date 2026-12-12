@@ -14,6 +14,7 @@ import {
   lockVault,
   openAccountStore,
   openVault,
+  pageDocument,
   save,
   syncNow,
   useVault,
@@ -248,6 +249,57 @@ it("auto-merges 409 conflicts between two devices regardless of updatedAt order"
   const verifiedDoc = loadPage(merged, head.item.revisionId);
   expect(blockText(readPage(verifiedDoc))).toBe("hello remote");
   verifiedDoc.doc.destroy();
+});
+
+it("preserves both edits when a remote revision arrives during local snapshot persistence", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = vaultKey(vault.id);
+  const item = { ...createItem(), blocks: [paragraph("p1", "base")] };
+  await save(item);
+  prepareBody(pageDocument(item.id));
+  await save(item);
+  const events: SyncEvent[] = [];
+  installCasMock(events);
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  const base = requireValue(events[0]);
+  const remote = loadPage(await decryptItem(key, base.item), base.item.revisionId);
+  editPage(remote, {
+    ...readPage(remote),
+    blocks: [...item.blocks, paragraph("remote", "remote append")],
+  });
+  const remoteItem = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remote));
+  remote.doc.destroy();
+  const remoteEvent = syncEvent(remoteItem, 2, 2);
+  events.push(remoteEvent);
+
+  const store = currentDb();
+  const originalSave = store.save.bind(store);
+  vi.spyOn(store, "save").mockImplementationOnce(async (encrypted, expectedRevision) => {
+    await store.apply(remoteEvent);
+    await originalSave(encrypted, expectedRevision);
+  });
+  await save({ ...item, blocks: [...item.blocks, paragraph("local", "local append")] });
+  const queued = requireValue((await store.queueByVault(vault.id))[0]);
+  expect(queued.baseVersion).toBe(2);
+  const persisted = await decryptItem(key, queued.item);
+  expect(persisted).toMatchObject({
+    blocks: expect.arrayContaining([
+      expect.objectContaining({ id: "remote" }),
+      expect.objectContaining({ id: "local" }),
+    ]),
+  });
+  await syncNow();
+  expect(await store.queue.count()).toBe(0);
+  expect(await store.conflicts.count()).toBe(0);
+  expect(events.at(-1)?.version).toBe(3);
+  expect(await decryptItem(key, requireValue(events.at(-1)).item)).toEqual(persisted);
+  expect(useVault.getState().items.find(({ id }) => id === item.id)).toMatchObject({
+    blocks: expect.arrayContaining([
+      expect.objectContaining({ id: "remote" }),
+      expect.objectContaining({ id: "local" }),
+    ]),
+  });
 });
 
 it("recovers cleanly after 50 offline remote revisions and concurrent local edits", async () => {

@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { persistNotionImport } from "@/application/notion-import/notion-import-storage.client";
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { persistEditedPage } from "@/application/pages/page-save.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
@@ -131,23 +132,26 @@ export class VaultPages {
             deleted,
           );
         }
-        const snapshot = requireValue(this.runtime.crdt).snapshotPage(page);
-        const encrypted = await encryptPage(
+        const persisted = await persistEditedPage({
+          runtime: this.runtime,
+          store,
+          page,
           key,
-          {
-            vaultId: vault.id,
-            keyVersion: vault.keyVersion,
-            id: currentItem.id,
-            deleted: requireValue(this.runtime.crdt).pageDeleted(page),
-          },
-          snapshot,
-          (await store.items.get(currentItem.id))?.item,
-        );
+          vault,
+          assertScope: () => this.assertWriteGeneration(epoch, accountEpoch),
+        });
         this.assertWriteGeneration(epoch, accountEpoch);
-        await store.save(encrypted);
-        page.storedRevision = encrypted.revisionId;
-        const saved = { ...currentItem, blocks: snapshot.blocks };
-        this.actions().recordLocalSave(saved, encrypted, deleted, sequence);
+        page.storedRevision = persisted.encrypted.revisionId;
+        const savedItem = persisted.merged ? persisted.item : currentItem;
+        this.actions().recordLocalSave(
+          savedItem,
+          persisted.encrypted,
+          persisted.deleted,
+          sequence,
+        );
+        if (persisted.merged && this.runtime.dirtyPages.get(currentItem.id) === sequence) {
+          set({ items: nextItemsList(useVault.getState().items, savedItem, persisted.deleted) });
+        }
         await this.refreshPendingCount();
         this.actions().savedPage(currentItem.id, sequence);
         return this.afterLocalWrite(vault.id, epoch, accountEpoch);

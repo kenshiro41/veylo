@@ -40,3 +40,13 @@ export async function assertConflictVersion(
   });
   return local;
 }
+
+export class StaleLocalRevisionError extends Error {
+  constructor() {
+    super("保存前にページが更新されました");
+  }
+}
+
+export function assertLocalRevision(actual: string | null, expected?: string | null) {
+  if (expected !== undefined && actual !== expected) throw new StaleLocalRevisionError();
+}
