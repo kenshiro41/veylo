@@ -14,6 +14,7 @@ import {
   requireValue,
   type Workspace,
   type WorkspaceKeyGrant,
+  type WorkspaceCheckpoint,
 } from "@veylo/shared";
 import { type KeyHistoryHead } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
@@ -104,6 +105,26 @@ async function claimWorkspaceGrant(params: {
   }
 }
 
+function cachedGrantMatchesCheckpoint(
+  confirmed: WorkspaceCheckpoint | undefined,
+  workspace: Workspace,
+  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
+) {
+  return (
+    confirmed?.workspaceId === workspace.id &&
+    confirmed.ownerId === workspace.ownerId &&
+    confirmed.keyVersion === workspace.keyVersion &&
+    confirmed.historyDigest === workspace.history?.head.digest &&
+    confirmed.recipients.some(
+      (device) =>
+        device.deviceId === identity.deviceId &&
+        device.keyFingerprint === identity.fingerprint &&
+        device.membershipId === workspace.membershipId &&
+        device.role === workspace.role,
+    )
+  );
+}
+
 async function claimOrWait(
   workspace: Workspace,
   params: Omit<Parameters<typeof claimWorkspaceGrant>[0], "workspace" | "identity">,
@@ -115,11 +136,7 @@ async function claimOrWait(
   }
   const known = matchingCachedGrant(workspace, cached, identity.deviceId);
   const confirmed = await loadConfirmedWorkspaceCheckpoint(params.store, workspace.id);
-  if (
-    known &&
-    confirmed?.keyVersion === workspace.keyVersion &&
-    confirmed?.historyDigest === workspace.history?.head.digest
-  ) {
+  if (known && cachedGrantMatchesCheckpoint(confirmed, workspace, identity)) {
     return { ...workspace, access: known.access, grantDeviceId: known.grantDeviceId };
   }
   try {

@@ -152,10 +152,12 @@ export async function workspaceRotationRoster(
     api.v1.workspaces.recipients(workspace.id),
   ]);
   const present = new Set(members.map((member) => member.id));
-  const removedIds = requestedRemovals ?? (previous?.members ?? [])
-    .filter((member) => member.userId !== ownerId && !present.has(member.membershipId))
-    .map((member) => member.membershipId)
-    .toSorted();
+  const removedIds =
+    requestedRemovals ??
+    (previous?.members ?? [])
+      .filter((member) => member.userId !== ownerId && !present.has(member.membershipId))
+      .map((member) => member.membershipId)
+      .toSorted();
   // An explicitly excluded former member may already have departed on D1.
   // The prior signed roster, not a missing API row, authorizes that exclusion.
   const removable = [...members];
@@ -184,8 +186,13 @@ export async function workspaceRotationRoster(
   ]
     .filter((m) => m.id && !removedIds.includes(m.id))
     .map((m) => ({ membershipId: requireValue(m.id), userId: m.userId, role: m.role }));
-  const covered = new Set(retainedRecipients.map((r) => r.membershipId));
-  if (retainedMembers.some((member) => !covered.has(member.membershipId))) {
+  const covered = new Set(retainedRecipients.map(memberIdentity));
+  const retained = new Set(retainedMembers.map(memberIdentity));
+  if (
+    retained.size !== retainedMembers.length ||
+    new Set(retainedRecipients.map((device) => device.deviceId)).size !== retainedRecipients.length ||
+    !sameIdentities([...retained], [...covered])
+  ) {
     throw new Error("承認済み端末を確認できないメンバーがいます");
   }
   return { roster: { members: retainedMembers, recipients: retainedRecipients }, removedIds };
