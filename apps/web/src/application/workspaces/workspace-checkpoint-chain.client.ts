@@ -53,6 +53,7 @@ async function checkpointPath(
   const chain = [next];
   let current = next;
   while (current.previousCheckpointDigest != null) {
+    if (chain.length >= 4096) throw new Error("共有鍵の履歴が長すぎます");
     if (current.keyVersion <= (previous?.keyVersion ?? 2)) break;
     const prior =
       previous?.keyVersion === current.keyVersion - 1
@@ -94,5 +95,5 @@ export async function verifyReceivedWorkspaceCheckpoint(
       throw new Error("共有鍵の参加資格の遷移が不正です");
     }
   }
-  return { previous, next };
+  return { previous, next, chain };
 }

@@ -271,6 +271,18 @@ export async function persistRemoteWorkspaces(
   const pending = new Set(workspaces.filter((w) => w.keyPending).map((w) => w.id));
   const ready = workspaces.filter((w) => !pending.has(w.id));
   assertWorkspaceHistoryContinues(ready, cached, history.visited);
+  for (const workspace of ready) {
+    const confirmation = verified.get(workspace.id);
+    if (!confirmation) continue;
+    for (const checkpoint of confirmation.chain.slice(0, -1)) {
+      if (!history.visited(workspace.id, {
+        keyVersion: checkpoint.keyVersion,
+        digest: checkpoint.historyDigest,
+      })) {
+        throw new Error("共有鍵の署名履歴と暗号化鍵履歴が一致しません");
+      }
+    }
+  }
   const next = v.parse(v.array(workspaceSchema), [
     ...ready,
     ...cached.filter((w) => pending.has(w.id)),

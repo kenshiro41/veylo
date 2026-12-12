@@ -153,6 +153,10 @@ async function buildOrReuseRotation(params: {
     ) {
       throw new Error("未確定の共有鍵更新候補を確認してください");
     }
+    await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
+      removedIds,
+      approval: params.approval,
+    });
     params.assertScope();
     return staged;
   }

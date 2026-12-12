@@ -58,6 +58,7 @@ export async function loadConfirmedWorkspaceCheckpoint(store: LocalStore, worksp
 export type VerifiedWorkspaceCheckpoint = {
   previous: WorkspaceCheckpoint | undefined;
   next: WorkspaceCheckpoint;
+  chain: WorkspaceCheckpoint[];
 };
 
 // Runs inside the same transaction that stores the verified key and history.

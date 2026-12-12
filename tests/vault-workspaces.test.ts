@@ -21,6 +21,7 @@ import {
   renameWorkspace,
   removeWorkspaceMembers,
   rotateWorkspaceKeys,
+  previewWorkspaceRosterChange,
   switchWorkspace,
   joinWorkspace,
   listHeldWorkspaceDrafts,
@@ -59,6 +60,7 @@ import {
   rotateVaultWithNewAccessKey,
   setupVault,
   signWorkspaceCheckpoint,
+  workspaceCheckpointDigest,
   unlock,
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
@@ -69,6 +71,8 @@ import {
   workspaceSchema,
   type SyncEvent,
   type Workspace,
+  type WorkspaceCheckpoint,
+  type WorkspaceRole,
 } from "../packages/shared/src/index";
 import { type KeyHistorySegment } from "../packages/shared/src/key-history";
 import { workspaceRotateSchema } from "../packages/shared/src/requests";
@@ -1311,6 +1315,8 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   let loseAck = false;
   let removed = false;
   let memberBActive = true;
+  let memberRole: WorkspaceRole = "editor";
+  let conflictOnce = false;
   const markRemoved = (ids: string[]) => {
     removed = true;
     if (ids.includes(membershipB)) memberBActive = false;
@@ -1329,7 +1335,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
       () =>
         Response.json([
           ...(memberBActive
-            ? [{ id: presentedMembershipB, userId: member.bundle.id, role: "editor" }]
+            ? [{ id: presentedMembershipB, userId: member.bundle.id, role: memberRole }]
             : []),
           ...(removed ? [] : [{ id: membershipC, userId: crypto.randomUUID(), role: "viewer" }]),
         ]),
@@ -1339,7 +1345,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
       () =>
         Response.json([
           ownRecipient,
-          ...(memberBActive ? [{ ...recipientB, membershipId: presentedMembershipB }] : []),
+          ...(memberBActive ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }] : []),
         ]),
     ],
     [
@@ -1368,6 +1374,10 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
         if (failOnce) {
           failOnce = false;
           return Response.json({ error: "TIMEOUT" }, { status: 500 });
+        }
+        if (conflictOnce) {
+          conflictOnce = false;
+          return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
         }
         markRemoved(body.removedMembershipIds);
         segments.set(body.history.head.keyVersion, body.history);
@@ -1415,10 +1425,14 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   expect(postedRotations[0].rotationId).toBe(postedRotations[1].rotationId);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
 
+  conflictOnce = true;
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toMatchObject({ status: 409 });
+  const rejectedRotation = requireValue(postedRotations.at(-1)).rotationId;
   loseAck = true;
   substituteGrant = ownerGrant;
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
+  expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRotation);
   substituteGrant = undefined;
   await rotateWorkspaceKeys(created.id);
   expect(requireValue(postedRotations.at(-1)).rotationId).toBe(
@@ -1433,13 +1447,20 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   const ownerVerifyCode = await workspaceVerificationCode(created.id);
   expect(ownerVerifyCode.startsWith("wsverify1.")).toBe(true);
 
+  // A role change must be explicitly approved against the previous signed roster.
+  memberRole = "viewer";
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("変更を確認");
+  const approval = await previewWorkspaceRosterChange(created.id);
+  await rotateWorkspaceKeys(created.id, approval.approval);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
+
   // A member can depart independently before the owner explicitly excludes that membership.
   memberBActive = false;
   remoteList = remoteList.map((workspace) => ({ ...workspace, rotationPending: true }));
   await syncNow();
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
   await removeWorkspaceMembers(created.id, [membershipB]);
-  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(5);
   const authorizedCount = postedRotations.length;
   memberBActive = true;
   presentedMembershipB = crypto.randomUUID();
@@ -1476,6 +1497,15 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     signPublicKey: memberDevice.signPublicKey,
     encryptPublicKey: memberDevice.encryptPublicKey,
   };
+  const ownerRecipient = {
+    membershipId: crypto.randomUUID(),
+    userId: owner.bundle.id,
+    role: "editor" as const,
+    deviceId: ownerDevice.deviceId,
+    keyFingerprint: ownerDevice.fingerprint,
+    signPublicKey: ownerDevice.signPublicKey,
+    encryptPublicKey: ownerDevice.encryptPublicKey,
+  };
   const checkpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
     v: 1,
     suite: WORKSPACE_GRANT_SUITE,
@@ -1490,8 +1520,11 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     ownerKeyFingerprint: ownerDevice.fingerprint,
     keyVersion: 2,
     historyDigest: requireValue(rotatedSource.nextWorkspace.history).head.digest,
-    members: [{ membershipId: membershipB, userId: initial.bundle.id, role: "viewer" }],
-    recipients: [recipientB],
+    members: [
+      { membershipId: membershipB, userId: initial.bundle.id, role: "viewer" },
+      { membershipId: ownerRecipient.membershipId, userId: owner.bundle.id, role: "editor" },
+    ],
+    recipients: [recipientB, ownerRecipient],
     rotatedAt: Date.now(),
   });
   let [grant] = await createWorkspaceKeyGrants({
@@ -1505,6 +1538,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   let returnBadGrant = false;
   let publishHistory = false;
   const missedHistory = new Map<number, KeyHistorySegment>();
+  const checkpoints = new Map<number, WorkspaceCheckpoint>([[2, checkpoint]]);
   const sharedPulls: string[] = [];
   const memberEntry: Workspace = {
     ...created,
@@ -1533,6 +1567,9 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
       }
       if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
         return Response.json(publishHistory ? [...missedHistory.values()] : []);
+      }
+      if (url.startsWith(`/api/workspaces/${created.id}/checkpoints/`)) {
+        return Response.json(checkpoints.get(Number(url.split("/").at(-1))));
       }
       if (url.startsWith("/api/sync")) {
         if (new URL(url, location.origin).searchParams.get("workspace") === created.id) {
@@ -1591,11 +1628,13 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     const metadata = requireValue(latest.metadata);
     const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
       ...checkpoint,
+      previousCheckpointDigest: await workspaceCheckpointDigest(requireValue(checkpoints.get(version - 1))),
       rotationId: crypto.randomUUID(),
       keyVersion: version,
       metadata,
       historyDigest: history.head.digest,
     });
+    checkpoints.set(version, nextCheckpoint);
     try {
       [grant] = await createWorkspaceKeyGrants({
         workspaceKeyBytes: next.currentKeyBytes,
