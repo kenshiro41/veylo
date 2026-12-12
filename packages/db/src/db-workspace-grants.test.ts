@@ -407,9 +407,8 @@ it("retires individual grants on device revocation, recovery, and member departu
       removedMembershipIds: [crypto.randomUUID()],
     }),
   ).toBe("conflict");
-  expect(
-    await f.ownerDb.rotateWorkspaceMembers(f.owner.bundle.id, f.workspaceId, candidate),
-  ).toBe("committed");
+  const result = await f.ownerDb.rotateWorkspaceMembers(f.owner.bundle.id, f.workspaceId, candidate);
+  expect(result).toBe("committed");
   expect(
     (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId),
   ).toMatchObject({ keyVersion: 3, grantRequired: true });

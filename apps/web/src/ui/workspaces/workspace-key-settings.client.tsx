@@ -196,13 +196,8 @@ function WorkspaceRotationControls(props: RotationProps) {
   );
 }
 
-function useWorkspaceDepartureRecovery({
-  workspaceId,
-  perform,
-  reload,
-}: RotationProps) {
-  const [departed, setDeparted] =
-    useState<Awaited<ReturnType<typeof departedWorkspaceMembers>>>();
+function useWorkspaceDepartureRecovery({ workspaceId, perform, reload }: RotationProps) {
+  const [departed, setDeparted] = useState<Awaited<ReturnType<typeof departedWorkspaceMembers>>>();
   const inspect = () => perform(() => departedWorkspaceMembers(workspaceId), "", setDeparted);
   const cancel = () => setDeparted(undefined);
   const apply = () =>
