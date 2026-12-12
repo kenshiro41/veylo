@@ -24,7 +24,10 @@ import {
   assertWorkspaceHistoryContinues,
   sharedGeneration,
 } from "./workspace-list.client";
-import { commitVerifiedWorkspaceCheckpoint, type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
+import {
+  commitVerifiedWorkspaceCheckpoint,
+  type VerifiedWorkspaceCheckpoint,
+} from "./workspace-trust.client";
 
 function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
   return workspace.access

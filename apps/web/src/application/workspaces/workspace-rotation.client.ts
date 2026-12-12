@@ -32,7 +32,11 @@ import {
   discardRejectedRotation,
   type WorkspaceRevocations,
 } from "./workspace-trust.client";
-import { assertAuthorizedRoster, workspaceRotationRoster, type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
+import {
+  assertAuthorizedRoster,
+  workspaceRotationRoster,
+  type WorkspaceRosterApproval,
+} from "./workspace-rotation-roster.client";
 
 async function signAndStageRotation(params: {
   store: LocalStore;
@@ -47,7 +51,18 @@ async function signAndStageRotation(params: {
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
-  const { store, bundle, keys, workspace, identity, removedIds, previous, staged, assertScope, approval } = params;
+  const {
+    store,
+    bundle,
+    keys,
+    workspace,
+    identity,
+    removedIds,
+    previous,
+    staged,
+    assertScope,
+    approval,
+  } = params;
   const baseVersion = workspace.keyVersion ?? 1;
   const { roster } = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: bundle.id,
@@ -56,7 +71,9 @@ async function signAndStageRotation(params: {
     pendingRemovals: params.pendingRemovals,
   });
   await assertAuthorizedRoster(previous, workspace, roster, {
-    removedIds, approval, pendingDeviceIds: params.pendingRemovals.deviceIds,
+    removedIds,
+    approval,
+    pendingDeviceIds: params.pendingRemovals.deviceIds,
   });
   const rotationId = crypto.randomUUID();
   const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
@@ -101,7 +118,11 @@ async function signAndStageRotation(params: {
       checkpoint,
       grants: grants.map(({ checkpoint: _checkpoint, ...grant }) => grant),
     };
-    await stageWorkspaceRotation(store, { previous, staged, pendingRemovals: params.pendingRemovals, payload }, assertScope);
+    await stageWorkspaceRotation(
+      store,
+      { previous, staged, pendingRemovals: params.pendingRemovals, payload },
+      assertScope,
+    );
     return payload;
   } finally {
     currentKeyBytes.fill(0);
@@ -177,7 +198,11 @@ async function buildOrReuseRotation(params: {
       approval: params.approval,
       pendingDeviceIds: pendingRemovals.deviceIds,
     });
-    await stageWorkspaceRotation(store, { previous, staged, pendingRemovals, payload: staged }, params.assertScope);
+    await stageWorkspaceRotation(
+      store,
+      { previous, staged, pendingRemovals, payload: staged },
+      params.assertScope,
+    );
     return staged;
   }
   return signAndStageRotation({ ...params, removedIds, identity, previous, staged, pendingRemovals });
@@ -299,7 +324,10 @@ async function rejectedBaseMatches(
   const deviceProof = await buildDeviceProof(identity, "workspace-grant", challenge);
   assertScope();
   const { grant } = await api.v1.workspaces.claimGrant(base.id, { deviceProof });
-  if ((await workspaceCheckpointDigest(grant.checkpoint)) !== (await workspaceCheckpointDigest(confirmed))) {
+  if (
+    (await workspaceCheckpointDigest(grant.checkpoint)) !==
+    (await workspaceCheckpointDigest(confirmed))
+  ) {
     return false;
   }
   const opened = await openWorkspaceKeyGrant({
@@ -337,7 +365,7 @@ async function publishWorkspaceRotation(
     assertScope();
     if (!remote?.some((workspace) => publishedVersionMatches(workspace, payload))) {
       const base = remote?.find((workspace) => workspace.id === workspaceId);
-      if (conflict && await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false)) {
+      if (conflict && (await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false))) {
         await discardRejectedRotation(store, payload, assertScope);
       }
       throw error;

@@ -75,7 +75,9 @@ it("imports authenticated successors on independent owner devices and rejects a 
       deviceId: device.deviceId,
       fingerprint: device.fingerprint,
     });
-    await store.transaction("rw", store.meta, () => commitVerifiedWorkspaceCheckpoint(store, verified));
+    await store.transaction("rw", store.meta, () =>
+      commitVerifiedWorkspaceCheckpoint(store, verified),
+    );
   };
   try {
     await verifyWorkspaceMemberCode({

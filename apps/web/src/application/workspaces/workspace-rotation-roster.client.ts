@@ -1,6 +1,10 @@
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { api } from "@veylo/api-client";
-import { computeDeviceFingerprint, retiredWorkspaceDevices, workspaceCheckpointDigest } from "@veylo/crypto";
+import {
+  computeDeviceFingerprint,
+  retiredWorkspaceDevices,
+  workspaceCheckpointDigest,
+} from "@veylo/crypto";
 import {
   requireValue,
   type Workspace,
@@ -51,7 +55,9 @@ function rosterMatches(
       roster.members.map(memberIdentity),
     ) &&
     sameIdentities(
-      checkpoint.recipients.filter((device) => !isRevokedWorkspaceRecipient(revocations, device)).map(recipientIdentity),
+      checkpoint.recipients
+        .filter((device) => !isRevokedWorkspaceRecipient(revocations, device))
+        .map(recipientIdentity),
       roster.recipients.map(recipientIdentity),
     )
   );
@@ -62,7 +68,9 @@ function sameMemberships(previous: WorkspaceCheckpoint, roster: RotationRoster, 
     JSON.stringify([membershipId, userId]);
   return (
     removedIds.every((id) =>
-      previous.members.some((member) => member.membershipId === id && member.userId !== previous.ownerId),
+      previous.members.some(
+        (member) => member.membershipId === id && member.userId !== previous.ownerId,
+      ),
     ) &&
     sameIdentities(
       previous.members.filter((member) => !removedIds.includes(member.membershipId)).map(identity),
@@ -229,7 +237,9 @@ export async function workspaceRotationRoster(
     requestedRemovals, previous, pendingRemovals: pendingRemovals.membershipIds,
   });
   const revocations = { membershipIds: removedIds, deviceIds: pendingRemovals.deviceIds };
-  const retainedRecipients = recipients.filter((device) => !isRevokedWorkspaceRecipient(revocations, device));
+  const retainedRecipients = recipients.filter(
+    (device) => !isRevokedWorkspaceRecipient(revocations, device),
+  );
   const owner = retainedRecipients.find(
     (r) => r.deviceId === identity.deviceId && r.userId === ownerId,
   );

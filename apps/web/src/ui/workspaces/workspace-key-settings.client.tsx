@@ -274,7 +274,9 @@ function WorkspaceRosterChange(props: RotationProps) {
         <>
           <RosterSummary label="変更前" roster={preview.previous} />
           <RosterSummary label="変更後" roster={preview.approval.roster} />
-          <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。以前失効した端末は追加できません。</Notice>
+          <Notice>
+            表示されたアカウント、権限、端末の変更を本人と確認してください。以前失効した端末は追加できません。
+          </Notice>
           <Button label="パスキーで変更を承認して鍵を更新" busy={busy} onClick={apply} />
           <Button label="キャンセル" disabled={busy} onClick={cancel} />
         </>
@@ -283,7 +285,10 @@ function WorkspaceRosterChange(props: RotationProps) {
   );
 }
 
-function RosterSummary({ label, roster }: {
+function RosterSummary({
+  label,
+  roster,
+}: {
   label: string;
   roster: Awaited<ReturnType<typeof previewWorkspaceRosterChange>>["previous"];
 }) {
@@ -295,9 +300,13 @@ function RosterSummary({ label, roster }: {
           <li key={member.membershipId}>
             {member.userId} · {member.role === "editor" ? "編集可" : "閲覧のみ"}
             <ul>
-              {roster.recipients.filter((device) => device.membershipId === member.membershipId).map((device) => (
-                <li key={device.deviceId}>{device.deviceId} · {device.keyFingerprint}</li>
-              ))}
+              {roster.recipients
+                .filter((device) => device.membershipId === member.membershipId)
+                .map((device) => (
+                  <li key={device.deviceId}>
+                    {device.deviceId} · {device.keyFingerprint}
+                  </li>
+                ))}
             </ul>
           </li>
         ))}

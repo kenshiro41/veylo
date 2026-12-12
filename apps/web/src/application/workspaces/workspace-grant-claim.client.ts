@@ -170,7 +170,9 @@ export async function claimPendingWorkspaceGrants(params: {
         : workspace);
       continue;
     }
-    next.push(await claimOrWait(workspace, { store, bundle, keys, isCurrent, verified }, cached, identity));
+    next.push(
+      await claimOrWait(workspace, { store, bundle, keys, isCurrent, verified }, cached, identity),
+    );
   }
   return next;
 }
