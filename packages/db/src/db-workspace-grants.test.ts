@@ -247,6 +247,9 @@ it("commits a shared rotation exactly once and keeps per-device grants available
     const entry = list.find((w) => w.id === f.workspaceId);
     expect(entry).toMatchObject({ grantRequired: true, keyVersion: 2 });
     expect(entry?.access).toBeUndefined();
+    expect(await repository.workspaceCheckpointAt(account.bundle.id, f.workspaceId, 2)).toEqual(
+      rotation.checkpoint,
+    );
     const grant = rotation.grants.find((g) => g.targetDeviceId === account.deviceId);
     for (let attempt = 0; attempt < 2; attempt++) {
       expect(
@@ -260,6 +263,10 @@ it("commits a shared rotation exactly once and keeps per-device grants available
       f.secondMember.deviceId,
       f.workspaceId,
     ),
+  ).toBeUndefined();
+
+  expect(
+    await f.secondDb.workspaceCheckpointAt(f.secondMember.bundle.id, f.workspaceId, 2),
   ).toBeUndefined();
 
   // The legacy sharing stop cannot silently replace the device-only format.
@@ -409,7 +416,17 @@ it("retires individual grants on device revocation, recovery, and member departu
     }),
   ).toBe("conflict");
   const ownerId = f.owner.bundle.id;
+  const previous = await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 2);
+  expect(previous?.keyVersion).toBe(2);
+  expect(
+    await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, {
+      ...candidate,
+      checkpoint: { ...candidate.checkpoint, previousCheckpointDigest: "Z".repeat(43) },
+    }),
+  ).toBe("conflict");
   const result = await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, candidate);
+  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 2)).toEqual(previous);
+  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 3)).toEqual(candidate.checkpoint);
   expect(result).toBe("committed");
   const updated = await f.ownerDb.listWorkspaces(ownerId);
   const entry = updated.find((w) => w.id === f.workspaceId);
