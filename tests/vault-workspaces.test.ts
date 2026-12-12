@@ -1317,6 +1317,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   };
   let presentedMembershipB = membershipB;
   let ownerGrant: unknown;
+  let substituteGrant: unknown;
   const segments = new Map<number, unknown>();
   let remoteList: Workspace[] = [{ ...created, rotationPending: true }];
   const routeResponses = new Map<string, () => Response>([
@@ -1343,7 +1344,10 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
       `POST /api/workspaces/${created.id}/grant/options`,
       () => Response.json({ challenge: "wg", deviceId: ownerDeviceId }),
     ],
-    [`POST /api/workspaces/${created.id}/grant`, () => Response.json({ grant: ownerGrant })],
+    [
+      `POST /api/workspaces/${created.id}/grant`,
+      () => Response.json({ grant: substituteGrant ?? ownerGrant }),
+    ],
     [
       `POST /api/auth/reauth/options`,
       () =>
@@ -1380,6 +1384,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
             access: undefined,
             grantRequired: true,
             membershipId: ownerMembershipId,
+            role: "editor",
             metadata: body.metadata,
             history: body.history,
           },
@@ -1412,7 +1417,12 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
 
   loseAck = true;
+  substituteGrant = ownerGrant;
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
+  substituteGrant = undefined;
   await rotateWorkspaceKeys(created.id);
+  expect(postedRotations.at(-1)?.rotationId).toBe(postedRotations.at(-2)?.rotationId);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
     name: "Distributed Vault",
     keyVersion: 3,
@@ -1450,7 +1460,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   const recipientB = {
     membershipId: membershipB,
     userId: initial.bundle.id,
-    role: "editor" as const,
+    role: "viewer" as const,
     deviceId: memberDevice.deviceId,
     keyFingerprint: memberDevice.fingerprint,
     signPublicKey: memberDevice.signPublicKey,
@@ -1470,7 +1480,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     ownerKeyFingerprint: ownerDevice.fingerprint,
     keyVersion: 2,
     historyDigest: requireValue(rotatedSource.nextWorkspace.history).head.digest,
-    members: [{ membershipId: membershipB, userId: initial.bundle.id, role: "editor" }],
+    members: [{ membershipId: membershipB, userId: initial.bundle.id, role: "viewer" }],
     recipients: [recipientB],
     rotatedAt: Date.now(),
   });
@@ -1490,6 +1500,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     ...created,
     keyVersion: 2,
     membershipId: membershipB,
+    role: "viewer",
     joinedKeyVersion: 1,
     grantRequired: true,
     access: undefined,
@@ -1548,6 +1559,14 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   const recoveredEntry = useVault.getState().workspaces.find((w) => w.id === created.id);
   expect(recoveredEntry?.keyPending).toBeUndefined();
   expect(recoveredEntry?.name).toBe("Member Distributed");
+
+  // The unsigned list cannot upgrade a signed viewer to editor, even with a cached grant.
+  memberEntry.role = "editor";
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
+  memberEntry.role = "viewer";
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBeUndefined();
 
   let latest = rotatedSource.nextWorkspace;
   for (let version = 3; version <= 4; version++) {
