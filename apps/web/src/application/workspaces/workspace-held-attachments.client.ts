@@ -1,4 +1,7 @@
-import { findRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
+import {
+  findRegisteredAttachment,
+  recoverRegisteredAttachment,
+} from "@/application/attachments/registered-attachment.client";
 import { type Item } from "@veylo/core";
 import { decryptAttachment, encryptAttachment, type Unlocked } from "@veylo/crypto";
 import { type Attachment } from "@veylo/shared";
@@ -73,10 +76,10 @@ export async function prepareHeldAssetsForPublish(
 ) {
   const updated: HeldAttachmentRow[] = [];
   for (const row of attachments) {
-    const registered = await findRegisteredAttachment(row.id, row.asset);
+    const registered = await recoverRegisteredAttachment(keys, row, destination.keyVersion);
     updated.push(
       registered
-        ? { ...row, uploaded: 1 }
+        ? { ...row, asset: registered, uploaded: 1 }
         : await copyAttachment(keys, row.asset, destination, row.id),
     );
   }
