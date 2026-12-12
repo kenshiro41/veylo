@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { closeAccountStore, lockVault, useVault } from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
@@ -87,19 +87,85 @@ it("allows only the owner to set member permissions in the workspace settings", 
   expect(jsonBody(fetch.mock.calls[1][1])).toEqual({ role: "editor" });
 });
 
-it("shows a viewer's own account ID and hides owner actions", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  useVault.setState({
-    workspaces: [{ ...workspace, ownerId: crypto.randomUUID(), role: "viewer" }],
+it.each(["viewer", "editor"] as const)(
+  "lists the owner and members without exposing owner controls to a %s",
+  async (role) => {
+    const ownerId = crypto.randomUUID();
+    const member = { id: crypto.randomUUID(), userId: bundle.id, role };
+    const path = `/api/workspaces/${workspaceId}/members`;
+    const fetch = vi.fn(async () => Response.json([member]));
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({
+      workspaces: [{ ...workspace, ownerId, role, membershipId: member.id }],
+    });
+    mount();
+    await expect.element(page.getByText(`アカウント ${ownerId} · 所有者`)).toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          `アカウント ${bundle.id}（自分） · ${role === "viewer" ? "閲覧のみ" : "編集可"}`,
+        ),
+      )
+      .toBeVisible();
+    await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "招待リンクを発行" }))
+      .not.toBeInTheDocument();
+    const leave = page.getByRole("button", { name: "ワークスペースから脱退", exact: true });
+    await leave.click();
+    const confirm = page.getByRole("button", { name: "パスキーで確認して脱退" });
+    await expect.element(confirm).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(leave).toHaveFocus();
+    expect(fetch.mock.calls).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledWith(path, expect.anything());
+  },
+);
+
+it("lists and cancels a specific pending invitation as the owner", async () => {
+  const invitation = {
+    id: crypto.randomUUID(),
+    role: "viewer",
+    expiresAt: Date.now() + 86_400_000,
+  };
+  const invitations = `/api/workspaces/${workspaceId}/invitations`;
+  let pending = [invitation];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === invitations) return Response.json(pending);
+    if (url === `${invitations}/${invitation.id}` && init?.method === "DELETE") {
+      pending = [];
+      return Response.json({ ok: true });
+    }
+    return Response.json([]);
   });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ workspaces: [workspace] });
   mount();
-  await expect.element(page.getByText("共有ワークスペース · 閲覧のみ")).toBeVisible();
-  await expect.element(page.getByLabelText("自分のアカウントID")).toHaveValue(bundle.id);
+  await page.getByRole("button", { name: "未使用の招待を管理" }).click();
+  const cancel = page.getByRole("button", { name: `招待 ${invitation.id} を取り消す` });
+  await expect.element(cancel).toBeVisible();
+  await cancel.click();
+  await expect.element(cancel).not.toBeInTheDocument();
+  await expect.element(page.getByText("未使用の招待はありません。")).toBeVisible();
+  await expect.element(page.getByText("招待を取り消しました")).toBeVisible();
+});
+
+it("shows the owner's recovery action while writes are paused after a leave", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json([])),
+  );
+  useVault.setState({ workspaces: [{ ...workspace, rotationPending: true }] });
+  mount();
+  await expect.element(page.getByText(/共有鍵の更新までクラウドへの書き込みを停止/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "名前を保存" })).toBeDisabled();
   await expect
-    .element(page.getByRole("button", { name: "招待リンクを発行" }))
+    .element(page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }))
+    .toBeEnabled();
+  await expect
+    .element(page.getByRole("button", { name: "ワークスペースから脱退", exact: true }))
     .not.toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
 });
 it("keeps the workspace name entered while checking server-side device approval", async () => {
   const session = { ...testSession(false), userId: bundle.id };
