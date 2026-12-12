@@ -447,9 +447,7 @@ it("commits signed role changes with the key generation and retains member acces
   const recipients = await f.ownerDb.listWorkspaceRecipients(ownerId, f.workspaceId);
   const history = makeHistorySegment(f.workspaceId, 1);
   const initial = makeRotation(f, recipients, history);
-  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, initial)).toBe(
-    "committed",
-  );
+  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, initial)).toBe("committed");
   expect(
     await f.ownerDb.changeWorkspaceRole(ownerId, f.workspaceId, f.membership1, "viewer"),
   ).toBe(false);
@@ -511,9 +509,7 @@ it("commits signed role changes with the key generation and retains member acces
       previousCheckpointDigest: downgrade.checkpointDigest,
     },
   };
-  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, upgrade)).toBe(
-    "committed",
-  );
+  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, upgrade)).toBe("committed");
   expect(await f.memberDb.vault(memberId, f.workspaceId)).toMatchObject({
     keyVersion: 4,
     writable: true,
