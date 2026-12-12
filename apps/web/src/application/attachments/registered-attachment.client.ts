@@ -11,11 +11,7 @@ export async function findRegisteredAttachment(id: string) {
   }
 }
 
-async function matchesAttachmentContents(
-  keys: Unlocked,
-  pending: Attachment,
-  stored: Attachment,
-) {
+async function matchesAttachmentContents(keys: Unlocked, pending: Attachment, stored: Attachment) {
   if (stored.id !== pending.id || stored.vaultId !== pending.vaultId) {
     return false;
   }
