@@ -97,7 +97,8 @@ export async function rotateWorkspaceHandler(c: Ctx) {
     : undefined;
   if (previous
     ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
-    : typeof body.checkpoint.previousCheckpointDigest === "string" || body.checkpoint.retiredDeviceIds?.length
+    : typeof body.checkpoint.previousCheckpointDigest === "string" ||
+      body.checkpoint.retiredDeviceIds?.length
   ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   }
@@ -117,7 +118,11 @@ export async function rotateWorkspaceHandler(c: Ctx) {
 export async function workspaceCheckpointHandler(c: Ctx) {
   const id = v.parse(idSchema, c.req.param("id"));
   const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
-  const checkpoint = await accounts(c).workspaceCheckpointAt(currentSession(c).userId, id, generation);
+  const checkpoint = await accounts(c).workspaceCheckpointAt(
+    currentSession(c).userId,
+    id,
+    generation,
+  );
   if (!checkpoint) throw new HTTPException(404);
   return c.json(checkpoint);
 }

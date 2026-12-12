@@ -407,7 +407,11 @@ it("retires individual grants on device revocation, recovery, and member departu
     ...next,
     baseMetadata: history.envelope,
     removedMembershipIds,
-    checkpoint: { ...next.checkpoint, removedMembershipIds, previousCheckpointDigest: history.head.digest },
+    checkpoint: {
+      ...next.checkpoint,
+      removedMembershipIds,
+      previousCheckpointDigest: history.head.digest,
+    },
   };
   expect(
     await f.ownerDb.rotateWorkspaceMembers(f.owner.bundle.id, f.workspaceId, {
@@ -426,7 +430,9 @@ it("retires individual grants on device revocation, recovery, and member departu
   ).toBe("conflict");
   const result = await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, candidate);
   expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 2)).toEqual(previous);
-  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 3)).toEqual(candidate.checkpoint);
+  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 3)).toEqual(
+    candidate.checkpoint,
+  );
   expect(result).toBe("committed");
   const updated = await f.ownerDb.listWorkspaces(ownerId);
   const entry = updated.find((w) => w.id === f.workspaceId);
