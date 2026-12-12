@@ -8,7 +8,6 @@ import {
   previousWorkspaceNameKeys,
   unlockWorkspaces,
   wrapWorkspaceKey,
-  workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import {
   type KeyBundle,
@@ -19,7 +18,11 @@ import {
 import { type KeyHistoryHead } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
 import { assertWorkspaceHistoryContinues } from "./workspace-list.client";
-import { loadAuthorizedWorkspaceRotation, loadWorkspaceTrust } from "./workspace-trust.client";
+import { verifyReceivedWorkspaceCheckpoint } from "./workspace-checkpoint-chain.client";
+import {
+  loadConfirmedWorkspaceCheckpoint,
+  type VerifiedWorkspaceCheckpoint,
+} from "./workspace-trust.client";
 
 const PENDING_WORKSPACE_LABEL = "鍵の更新待ちワークスペース";
 const historyRef = (id: string, head: KeyHistoryHead) =>
@@ -55,19 +58,6 @@ function matchingCachedGrant(workspace: Workspace, cached: Workspace[], deviceId
   );
 }
 
-async function matchesAuthorizedRotation(
-  store: LocalStore,
-  workspaceId: string,
-  checkpoint: WorkspaceKeyGrant["checkpoint"],
-) {
-  const authorized = await loadAuthorizedWorkspaceRotation(store, workspaceId);
-  return (
-    !authorized ||
-    (await workspaceCheckpointDigest(checkpoint)) ===
-      (await workspaceCheckpointDigest(authorized.checkpoint))
-  );
-}
-
 async function claimWorkspaceGrant(params: {
   workspace: Workspace;
   store: LocalStore;
@@ -75,8 +65,9 @@ async function claimWorkspaceGrant(params: {
   keys: Unlocked;
   identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>;
   isCurrent: () => boolean;
+  verified: Map<string, VerifiedWorkspaceCheckpoint>;
 }): Promise<Workspace> {
-  const { workspace, store, bundle, keys, identity, isCurrent } = params;
+  const { workspace, store, bundle, keys, identity, isCurrent, verified } = params;
   const { challenge } = await api.v1.workspaces.grantOptions(workspace.id);
   const deviceProof = await buildDeviceProof(identity, "workspace-grant", challenge);
   const { grant } = await api.v1.workspaces.claimGrant(workspace.id, { deviceProof });
@@ -84,23 +75,16 @@ async function claimWorkspaceGrant(params: {
   if (!isCurrent() || !grantMatchesWorkspace(workspace, grant)) {
     return { ...workspace, keyPending: true };
   }
-  if (!(await matchesAuthorizedRotation(store, workspace.id, checkpoint))) {
-    return { ...workspace, keyPending: true };
-  }
-  const trust = await loadWorkspaceTrust(store, workspace.id);
-  const pin = trust[checkpoint.ownerDeviceId];
-  const ownerFingerprint =
-    checkpoint.ownerId === bundle.id && checkpoint.ownerDeviceId === identity.deviceId
-      ? identity.fingerprint
-      : pin?.userId === workspace.ownerId
-        ? pin.keyFingerprint
-        : undefined;
-  if (!ownerFingerprint) return { ...workspace, keyPending: true };
+  const confirmation = await verifyReceivedWorkspaceCheckpoint(store, checkpoint, {
+    userId: bundle.id,
+    deviceId: identity.deviceId,
+    fingerprint: identity.fingerprint,
+  });
   const opened = await openWorkspaceKeyGrant({
     grant,
     targetUserId: bundle.id,
     targetDevice: identity,
-    pinnedOwnerKeyFingerprint: ownerFingerprint,
+    pinnedOwnerKeyFingerprint: checkpoint.ownerKeyFingerprint,
   });
   try {
     if (opened.role !== workspace.role) return { ...workspace, keyPending: true };
@@ -112,6 +96,8 @@ async function claimWorkspaceGrant(params: {
       workspace.history,
       workspace.membershipId,
     );
+    if (!isCurrent()) return { ...workspace, keyPending: true };
+    verified.set(workspace.id, confirmation);
     return { ...workspace, access, grantDeviceId: identity.deviceId };
   } finally {
     opened.rawKey.fill(0);
@@ -128,7 +114,14 @@ async function claimOrWait(
     return { ...workspace, keyPending: true };
   }
   const known = matchingCachedGrant(workspace, cached, identity.deviceId);
-  if (known) return { ...workspace, access: known.access, grantDeviceId: known.grantDeviceId };
+  const confirmed = await loadConfirmedWorkspaceCheckpoint(params.store, workspace.id);
+  if (
+    known &&
+    confirmed?.keyVersion === workspace.keyVersion &&
+    confirmed?.historyDigest === workspace.history?.head.digest
+  ) {
+    return { ...workspace, access: known.access, grantDeviceId: known.grantDeviceId };
+  }
   try {
     return await claimWorkspaceGrant({ ...params, workspace, identity });
   } catch {
@@ -144,8 +137,9 @@ export async function claimPendingWorkspaceGrants(params: {
   list: Workspace[];
   cached: Workspace[];
   isCurrent: () => boolean;
+  verified: Map<string, VerifiedWorkspaceCheckpoint>;
 }): Promise<Workspace[]> {
-  const { sessionDeviceId, store, bundle, keys, list, cached, isCurrent } = params;
+  const { sessionDeviceId, store, bundle, keys, list, cached, isCurrent, verified } = params;
   if (!list.some((workspace) => workspace.grantRequired && !workspace.revoked)) return list;
   const localIdentity = sessionDeviceId ? await loadDeviceIdentity(store) : null;
   const identity = localIdentity?.deviceId === sessionDeviceId ? localIdentity : null;
@@ -156,7 +150,7 @@ export async function claimPendingWorkspaceGrants(params: {
       next.push(workspace);
       continue;
     }
-    next.push(await claimOrWait(workspace, { store, bundle, keys, isCurrent }, cached, identity));
+    next.push(await claimOrWait(workspace, { store, bundle, keys, isCurrent, verified }, cached, identity));
   }
   return next;
 }

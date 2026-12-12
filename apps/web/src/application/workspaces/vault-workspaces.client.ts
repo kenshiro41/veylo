@@ -38,6 +38,7 @@ import {
   saveWorkspaceName,
 } from "./workspace-publication.client";
 import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation.client";
+import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
@@ -71,10 +72,11 @@ export class VaultWorkspaces {
     history?: ReturnType<typeof fetchKeyHistory>;
     currentKeys: Unlocked;
     isCurrent: () => boolean;
+    verified: Map<string, VerifiedWorkspaceCheckpoint>;
   }) {
-    const { store, state, list, cached, history, currentKeys, isCurrent } = params;
+    const { store, state, list, cached, history, currentKeys, isCurrent, verified } = params;
     if (!isCurrent()) return false;
-    await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent });
+    await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent, verified });
     if (!isCurrent()) return false;
     await this.flushBeforeAccessChange(state);
     if (!isCurrent()) return false;
@@ -98,6 +100,7 @@ export class VaultWorkspaces {
     const history = remote
       ? fetchKeyHistory(store, { kind: "workspace", page: api.v1.workspaces.history })
       : undefined;
+    const verified = new Map<string, VerifiedWorkspaceCheckpoint>();
     let committed = false;
     try {
       const list = remote
@@ -109,6 +112,7 @@ export class VaultWorkspaces {
             list: resolved,
             cached,
             isCurrent,
+            verified,
           })
         : resolved;
       if (!isCurrent()) return;
@@ -125,6 +129,7 @@ export class VaultWorkspaces {
         history,
         currentKeys,
         isCurrent,
+        verified,
       });
     } finally {
       if (!committed) currentKeys.clear();

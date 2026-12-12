@@ -27,7 +27,7 @@ import {
 } from "@/application/workspaces/workspace-held-drafts.client";
 import {
   currentWorkspaceVerificationCode,
-  loadAuthorizedWorkspaceRotation,
+  loadConfirmedWorkspaceCheckpoint,
   verifyWorkspaceMemberCode,
 } from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
@@ -328,8 +328,7 @@ export async function departedWorkspaceMembers(workspaceId: string) {
   if (workspace.ownerId !== state.bundle?.id || !workspace.rotationPending) {
     throw new Error("共有鍵の更新待ち状態ではありません");
   }
-  const previous = await loadAuthorizedWorkspaceRotation(store, workspaceId);
-  const checkpoint = requireValue(previous?.checkpoint);
+  const checkpoint = requireValue(await loadConfirmedWorkspaceCheckpoint(store, workspaceId));
   if (
     checkpoint.keyVersion !== workspace.keyVersion ||
     checkpoint.historyDigest !== workspace.history?.head.digest

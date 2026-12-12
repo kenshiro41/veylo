@@ -1,22 +1,27 @@
 import * as v from "valibot";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { formatWorkspaceVerificationCode, parseWorkspaceVerificationCode } from "@veylo/crypto";
-import { fingerprintSchema, idSchema, type WorkspaceRecipientDevice } from "@veylo/shared";
+import {
+  fingerprintSchema,
+  idSchema,
+  workspaceCheckpointSchema,
+  type WorkspaceCheckpoint,
+  type WorkspaceRecipientDevice,
+} from "@veylo/shared";
 import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 
 const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
 
-export async function loadAuthorizedWorkspaceRotation(store: LocalStore, workspaceId: string) {
+export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId: string) {
   return v.parse(
     v.optional(workspaceRotateSchema),
     (await store.meta.get(rotationKey(workspaceId)))?.value,
   );
 }
 
-// Retain the last locally signed candidate even after acknowledgement. An API response
-// cannot undo an observed removal or authorize signing a second candidate from the same base.
-export async function rememberAuthorizedWorkspaceRotation(
+// An uncertain request is retried with the original signed body, never inferred to be committed.
+export async function stageWorkspaceRotation(
   store: LocalStore,
   previous: WorkspaceRotateBody | undefined,
   next: WorkspaceRotateBody,
@@ -25,11 +30,57 @@ export async function rememberAuthorizedWorkspaceRotation(
   const workspaceId = next.checkpoint.workspaceId;
   await store.transaction("rw", store.meta, async () => {
     assertScope();
-    const current = await loadAuthorizedWorkspaceRotation(store, workspaceId);
+    const current = await loadStagedWorkspaceRotation(store, workspaceId);
     if (JSON.stringify(current) !== JSON.stringify(previous)) {
       throw new Error("共有鍵の配布状態が更新されました");
     }
     await store.meta.put({ key: rotationKey(workspaceId), value: next });
+    assertScope();
+  });
+}
+
+const checkpointKey = (workspaceId: string) => `workspace-checkpoint:${workspaceId}`;
+
+export async function loadConfirmedWorkspaceCheckpoint(store: LocalStore, workspaceId: string) {
+  return v.parse(
+    v.optional(workspaceCheckpointSchema),
+    (await store.meta.get(checkpointKey(workspaceId)))?.value,
+  );
+}
+
+export type VerifiedWorkspaceCheckpoint = {
+  previous: WorkspaceCheckpoint | undefined;
+  next: WorkspaceCheckpoint;
+};
+
+// Runs inside the same transaction that stores the verified key and history.
+export async function commitVerifiedWorkspaceCheckpoint(
+  store: LocalStore,
+  { previous, next }: VerifiedWorkspaceCheckpoint,
+) {
+  const current = await loadConfirmedWorkspaceCheckpoint(store, next.workspaceId);
+  if (JSON.stringify(current) !== JSON.stringify(previous)) {
+    throw new Error("共有鍵の確定状態が更新されました");
+  }
+  await store.meta.put({ key: checkpointKey(next.workspaceId), value: next });
+  const staged = await loadStagedWorkspaceRotation(store, next.workspaceId);
+  if (staged && staged.checkpoint.keyVersion <= next.keyVersion) {
+    await store.meta.delete(rotationKey(next.workspaceId));
+  }
+}
+
+export async function discardRejectedRotation(
+  store: LocalStore,
+  payload: WorkspaceRotateBody,
+  assertScope: () => void,
+) {
+  await store.transaction("rw", store.meta, async () => {
+    assertScope();
+    const { workspaceId } = payload.checkpoint;
+    const current = await loadStagedWorkspaceRotation(store, workspaceId);
+    if (JSON.stringify(current) === JSON.stringify(payload)) {
+      await store.meta.delete(rotationKey(workspaceId));
+    }
     assertScope();
   });
 }
