@@ -9,7 +9,13 @@ import {
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-import { loadConfirmedWorkspaceCheckpoint, loadPendingWorkspaceRemovals, loadWorkspaceTrust } from "./workspace-trust.client";
+import {
+  isRevokedWorkspaceRecipient,
+  loadConfirmedWorkspaceCheckpoint,
+  loadPendingWorkspaceRemovals,
+  loadWorkspaceTrust,
+  type WorkspaceRevocations,
+} from "./workspace-trust.client";
 
 export type RotationRoster = Pick<WorkspaceCheckpoint, "members" | "recipients">;
 export type WorkspaceRosterApproval = {
@@ -30,8 +36,14 @@ function sameIdentities(left: string[], right: string[]) {
   return JSON.stringify(left.toSorted()) === JSON.stringify(right.toSorted());
 }
 
-function rosterMatches(checkpoint: RotationRoster, roster: RotationRoster, removedIds: string[]) {
+function rosterMatches(
+  checkpoint: RotationRoster,
+  roster: RotationRoster,
+  removedIds: string[],
+  pendingDeviceIds: string[] = [],
+) {
   const retained = (entry: { membershipId: string }) => !removedIds.includes(entry.membershipId);
+  const revocations = { membershipIds: removedIds, deviceIds: pendingDeviceIds };
   return (
     removedIds.every((id) => checkpoint.members.some((member) => member.membershipId === id)) &&
     sameIdentities(
@@ -39,7 +51,7 @@ function rosterMatches(checkpoint: RotationRoster, roster: RotationRoster, remov
       roster.members.map(memberIdentity),
     ) &&
     sameIdentities(
-      checkpoint.recipients.filter(retained).map(recipientIdentity),
+      checkpoint.recipients.filter((device) => !isRevokedWorkspaceRecipient(revocations, device)).map(recipientIdentity),
       roster.recipients.map(recipientIdentity),
     )
   );
@@ -77,9 +89,13 @@ export async function assertAuthorizedRoster(
   previous: WorkspaceCheckpoint | undefined,
   workspace: Workspace,
   roster: RotationRoster,
-  options: { removedIds: string[]; approval?: WorkspaceRosterApproval },
+  options: { removedIds: string[]; pendingDeviceIds: string[]; approval?: WorkspaceRosterApproval },
 ) {
-  const { removedIds, approval } = options;
+  const { removedIds, pendingDeviceIds, approval } = options;
+  const revocations = { membershipIds: removedIds, deviceIds: pendingDeviceIds };
+  if (roster.recipients.some((device) => isRevokedWorkspaceRecipient(revocations, device))) {
+    throw new Error("承認済みの失効対象は配布先に含められません");
+  }
   if (!previous && !workspace.grantRequired) return;
   if (
     !previous ||
@@ -90,7 +106,7 @@ export async function assertAuthorizedRoster(
     throw new Error("検証済みの参加資格と鍵世代が一致しません");
   }
   assertRosterTransition(previous, roster, removedIds);
-  if (rosterMatches(previous, roster, removedIds)) return;
+  if (rosterMatches(previous, roster, removedIds, pendingDeviceIds)) return;
   if (
     !approval ||
     approval.baseDigest !== (await workspaceCheckpointDigest(previous)) ||
@@ -188,17 +204,23 @@ export async function workspaceRotationRoster(
     ownerId,
     removedIds: requestedRemovals,
     previous,
-  }: { ownerId: string; removedIds?: string[]; previous: WorkspaceCheckpoint | undefined },
+    pendingRemovals,
+  }: {
+    ownerId: string;
+    removedIds?: string[];
+    previous: WorkspaceCheckpoint | undefined;
+    pendingRemovals: WorkspaceRevocations;
+  },
 ) {
   const [members, recipients] = await Promise.all([
     api.v1.workspaces.members.list(workspace.id),
     api.v1.workspaces.recipients(workspace.id),
   ]);
-  const pendingRemovals = requestedRemovals === undefined
-    ? await loadPendingWorkspaceRemovals(store, workspace.id)
-    : [];
-  const removedIds = resolveRemovedIds(members, ownerId, { requestedRemovals, previous, pendingRemovals });
-  const retainedRecipients = recipients.filter((r) => !removedIds.includes(r.membershipId));
+  const removedIds = resolveRemovedIds(members, ownerId, {
+    requestedRemovals, previous, pendingRemovals: pendingRemovals.membershipIds,
+  });
+  const revocations = { membershipIds: removedIds, deviceIds: pendingRemovals.deviceIds };
+  const retainedRecipients = recipients.filter((device) => !isRevokedWorkspaceRecipient(revocations, device));
   const owner = retainedRecipients.find(
     (r) => r.deviceId === identity.deviceId && r.userId === ownerId,
   );
@@ -232,13 +254,17 @@ export async function previewWorkspaceRosterChange(
   if (!previous || !identity || identity.deviceId !== sessionDeviceId) {
     throw new Error("検証済みの参加資格がありません");
   }
+  const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
   const { roster, removedIds } = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: workspace.ownerId,
     previous,
+    pendingRemovals,
   });
   assertRosterTransition(previous, roster, removedIds);
   const approval = { baseDigest: await workspaceCheckpointDigest(previous), removedIds, roster };
-  await assertAuthorizedRoster(previous, workspace, roster, { removedIds, approval });
+  await assertAuthorizedRoster(previous, workspace, roster, {
+    removedIds, approval, pendingDeviceIds: pendingRemovals.deviceIds,
+  });
   assertScope();
   return { previous: { members: previous.members, recipients: previous.recipients }, approval };
 }
