@@ -1,0 +1,63 @@
+import { type WorkspaceCheckpoint, type WorkspaceRecipientDevice } from "@veylo/shared";
+import { verifyWorkspaceCheckpoint, workspaceCheckpointDigest } from "./workspace-grants";
+
+const deviceIdentity = (device: WorkspaceRecipientDevice) =>
+  JSON.stringify([device.membershipId, device.userId, device.deviceId, device.keyFingerprint]);
+
+export function retiredWorkspaceDevices(
+  previous: WorkspaceCheckpoint,
+  recipients: WorkspaceRecipientDevice[],
+) {
+  const retained = new Set(recipients.map(deviceIdentity));
+  return [
+    ...new Set([
+      ...(previous.retiredDeviceIds ?? []),
+      ...previous.recipients.filter((device) => !retained.has(deviceIdentity(device))).map(
+        (device) => device.deviceId,
+      ),
+    ]),
+  ].toSorted();
+}
+
+export function workspaceSignerAuthorized(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
+  return previous.recipients.some(
+    (device) =>
+      device.userId === previous.ownerId &&
+      device.deviceId === next.ownerDeviceId &&
+      device.keyFingerprint === next.ownerKeyFingerprint &&
+      device.signPublicKey === next.ownerSignPublicKey &&
+      device.encryptPublicKey === next.ownerEncryptPublicKey,
+  );
+}
+
+function validMembershipTransition(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
+  const remaining = previous.members.filter(
+    (member) => !next.removedMembershipIds.includes(member.membershipId),
+  );
+  const ids = (members: WorkspaceCheckpoint["members"]) =>
+    members.map(({ membershipId, userId }) => JSON.stringify([membershipId, userId])).toSorted();
+  return (
+    next.removedMembershipIds.every((id) =>
+      previous.members.some((member) => member.membershipId === id && member.userId !== previous.ownerId),
+    ) &&
+    JSON.stringify(ids(remaining)) === JSON.stringify(ids(next.members))
+  );
+}
+
+export async function verifyWorkspaceTransition(
+  previous: WorkspaceCheckpoint,
+  next: WorkspaceCheckpoint,
+) {
+  const retired = retiredWorkspaceDevices(previous, next.recipients);
+  return (
+    next.workspaceId === previous.workspaceId &&
+    next.ownerId === previous.ownerId &&
+    next.keyVersion === previous.keyVersion + 1 &&
+    next.previousCheckpointDigest === (await workspaceCheckpointDigest(previous)) &&
+    workspaceSignerAuthorized(previous, next) &&
+    validMembershipTransition(previous, next) &&
+    !next.recipients.some((device) => retired.includes(device.deviceId)) &&
+    JSON.stringify(retired) === JSON.stringify((next.retiredDeviceIds ?? []).toSorted()) &&
+    (await verifyWorkspaceCheckpoint(next))
+  );
+}

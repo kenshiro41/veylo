@@ -22,6 +22,7 @@ import {
   listWorkspaceRecipientsHandler,
   rotateWorkspaceHandler,
   workspaceGrantOptionsHandler,
+  workspaceCheckpointHandler,
 } from "./workspace-rotation";
 import {
   createWorkspaceInvitation,
@@ -141,6 +142,10 @@ function reviewKeyDistribution(handler: (c: Ctx) => Promise<Response>) {
 workspacesRoutes.get(
   "/api/workspaces/:id/recipients",
   reviewKeyDistribution(listWorkspaceRecipientsHandler),
+);
+workspacesRoutes.get(
+  "/api/workspaces/:id/checkpoints/:generation",
+  reviewKeyDistribution(workspaceCheckpointHandler),
 );
 workspacesRoutes.post("/api/workspaces/:id/rotate", reviewKeyDistribution(rotateWorkspaceHandler));
 workspacesRoutes.post(

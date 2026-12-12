@@ -83,6 +83,7 @@ function makeRotation(
   return {
     rotationId,
     requestDigest: "A".repeat(43),
+    checkpointDigest: history.head.digest,
     baseVersion: history.head.keyVersion - 1,
     baseMetadata: f.ownerAccess.wrappedKey,
     metadata: history.envelope,
@@ -399,7 +400,7 @@ it("retires individual grants on device revocation, recovery, and member departu
     ...next,
     baseMetadata: history.envelope,
     removedMembershipIds,
-    checkpoint: { ...next.checkpoint, removedMembershipIds },
+    checkpoint: { ...next.checkpoint, removedMembershipIds, previousCheckpointDigest: history.head.digest },
   };
   expect(
     await f.ownerDb.rotateWorkspaceMembers(f.owner.bundle.id, f.workspaceId, {
