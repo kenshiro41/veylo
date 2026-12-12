@@ -58,3 +58,15 @@ export function registerFixtureHooks() {
   beforeAll(beforeAllFixture1);
   afterAll(afterAllFixture2);
 }
+
+export function rotation(user: Awaited<ReturnType<typeof register>>) {
+  return {
+    userId: user.bundle.id,
+    deviceId: user.deviceId,
+    nextId: crypto.randomUUID(),
+    credential: user.credential,
+    newCounter: 0,
+    enroll: true,
+    keys: { signPublicKey: "sign", encryptPublicKey: "encrypt", keyFingerprint: "fingerprint" },
+  };
+}

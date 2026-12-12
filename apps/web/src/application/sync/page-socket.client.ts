@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { deviceScopeChanged } from "@/application/account/session-changes.client";
 import {
   ManagedSocket,
   type ManagedSocketCloseContext,
@@ -7,6 +8,7 @@ import {
 } from "@/application/managed-socket.client";
 import { api, ApiError } from "@veylo/api-client";
 import {
+  type Session,
   type Mutation,
   pageSocketMessageSchema,
   type SyncEvent,
@@ -38,6 +40,7 @@ export class VaultSocket {
 
   constructor(
     private callbacks: {
+      session: Session;
       changed: (cursor: number) => void;
       update?: (event: Update) => void;
       status: (state: SyncStatus) => void;
@@ -174,20 +177,6 @@ export class VaultSocket {
     }
   }
 
-  private handleTerminalClose(code: number, reason: string) {
-    if (code === 1008 && reason === "SESSION_EXPIRED") {
-      this.close();
-      this.callbacks.failed(new ApiError(401, {}));
-      return true;
-    }
-    if (code === 4004) {
-      this.close();
-      this.callbacks.accessChanged();
-      return true;
-    }
-    return false;
-  }
-
   private recordUpgradeFailure(opened: boolean) {
     this.upgradeFailures = opened ? 0 : this.upgradeFailures + 1;
     if (!opened && this.upgradeFailures >= 2) this.callbacks.fallback?.();
@@ -207,9 +196,15 @@ export class VaultSocket {
     this.checked = false;
     this.clearFallback();
     this.rejectPending("WebSocket が切断されました");
-    if (this.connection.isStopped || this.handleTerminalClose(code, reason) || !navigator.onLine) {
-      return "stop";
+    if (this.connection.isStopped) return "stop";
+    if (code === 4004) {
+      this.callbacks.accessChanged();
+      return { required: true, verify: () => this.verifyReconnect("workspace") };
     }
+    if (code === 1008 && reason === "SESSION_EXPIRED") {
+      return { required: true, verify: () => this.verifyReconnect("session") };
+    }
+    if (!navigator.onLine) return "stop";
     this.recordUpgradeFailure(opened);
     return this.resolveReconnectAction(code, opened);
   }
@@ -225,7 +220,7 @@ export class VaultSocket {
   }
 
   private async verifyReconnect(
-    mode: "session" | "turnstile",
+    mode: "session" | "turnstile" | "workspace",
   ): Promise<() => ManagedSocketVerifyOutcome> {
     try {
       if (mode === "turnstile") {
@@ -233,6 +228,19 @@ export class VaultSocket {
         return () => "connect";
       }
       const session = await api.v1.me();
+      if (deviceScopeChanged(this.callbacks.session, session)) {
+        return () => this.applyReconnectError(new ApiError(401, { error: "SESSION_CHANGED" }));
+      }
+      if (
+        mode === "workspace" &&
+        session.approved &&
+        !(await api.v1.workspaces.list()).some((entry) => entry.id === this.workspaceId)
+      ) {
+        return () => {
+          this.close();
+          return "stop";
+        };
+      }
       return () => {
         if (session.approved) return "connect";
         this.close();

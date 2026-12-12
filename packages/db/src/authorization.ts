@@ -1,4 +1,5 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
+import { SESSION_IDLE, SESSION_LIFETIME } from "@veylo/auth";
 import { devices, sessions } from "./schema";
 
 export function vaultAccessCondition(
@@ -33,6 +34,23 @@ export function deviceIdsCondition(ids: string[]) {
   return idsCondition(devices.id, ids);
 }
 
+export const databaseNow = sql`cast(unixepoch('subsec') * 1000 as integer)`;
+
+function deadline(absolute: SQL, activity: SQL, created: SQL) {
+  // A previous Worker can still write seven-day rows between migration and deployment.
+  return sql<number>`case when ${absolute} <= ${created} + ${SESSION_LIFETIME}
+    then min(${absolute}, coalesce(${activity}, ${created}) + ${SESSION_IDLE}) else 0 end`;
+}
+
+export const sessionDeadline = deadline(
+  sql`${sessions.expiresAt}`,
+  sql`${sessions.lastActivityAt}`,
+  sql`${sessions.createdAt}`,
+);
+export const liveSession = sql`${sessionDeadline} > ${databaseNow}`;
+// Correlated authorization subqueries consistently alias sessions as s.
+export const liveSessionAlias = sql`${deadline(sql`s.expires_at`, sql`s.last_activity_at`, sql`s.created_at`)} > ${databaseNow}`;
+
 // Omitted only for trusted repository setup/maintenance; HTTP and WS bind their session hash.
 export function sessionCondition(
   sessionId: string | undefined,
@@ -40,9 +58,8 @@ export function sessionCondition(
   recentFor?: number,
 ) {
   if (sessionId === undefined) return sql`1`;
-  const now = sql`cast(unixepoch('subsec') * 1000 as integer)`;
   return sql`exists (select 1 from sessions s inner join devices d on d.id = s.device_id
     where s.id = ${sessionId} and s.user_id = ${userId} and d.user_id = s.user_id
-    and d.status = 'approved' and s.expires_at > ${now}
-    ${recentFor === undefined ? sql`` : sql`and s.reauth_at >= ${now} - ${recentFor}`})`;
+    and d.status = 'approved' and ${liveSessionAlias}
+    ${recentFor === undefined ? sql`` : sql`and s.reauth_at > ${databaseNow} - ${recentFor}`})`;
 }

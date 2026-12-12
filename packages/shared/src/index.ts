@@ -270,6 +270,7 @@ export const deviceSchema = checkedObject({
   sessionCount: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
 export type Device = v.InferOutput<typeof deviceSchema>;
+export const SESSION_ACTIVITY_INTERVAL = 5 * 60 * 1000;
 export const sessionSchema = checkedObject({
   approved: v.boolean(),
   userId: idSchema,

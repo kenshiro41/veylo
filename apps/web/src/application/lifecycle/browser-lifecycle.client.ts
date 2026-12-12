@@ -14,9 +14,12 @@ import {
   pollSync,
   report,
   resumeSync,
+  refreshSession,
   useVault,
   watchVault,
 } from "@/application/vault.client";
+import { api, ApiError } from "@veylo/api-client";
+import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
 
 export function registerServiceWorker(onError: (cause: unknown) => void) {
   if (!("serviceWorker" in navigator)) return;
@@ -41,6 +44,31 @@ function initializeBrowserApp() {
   if (import.meta.env.PROD) registerServiceWorker(report);
 }
 
+function sessionActivity() {
+  let nextActivity = 0;
+  return () => {
+    const { session, phase } = useVault.getState();
+    if (phase !== "open" || !session?.approved || performance.now() < nextActivity) return;
+    nextActivity = performance.now() + SESSION_ACTIVITY_INTERVAL;
+    api.v1.recordActivity(session.userId, session.deviceId).catch((error: unknown) => {
+      if (useVault.getState().session !== session || !(error instanceof ApiError)) return;
+      if (error.status === 401 || error.status === 409) {
+        run(async () => {
+          await refreshSession();
+        });
+      }
+    });
+  };
+}
+
+function pollVisibleVault() {
+  if (document.hidden || !navigator.onLine) return;
+  const { phase, bundle, session } = useVault.getState();
+  if (session?.approved === false) return;
+  if (phase === "locked" && bundle) return;
+  pollSync();
+}
+
 export function subscribeBrowserLifecycle() {
   let last = Date.now();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -61,8 +89,11 @@ export function subscribeBrowserLifecycle() {
     scheduleIdle();
   };
   scheduleIdle();
-  const activity = () => {
-    if (!expired()) resetIdleDeadline();
+  const notifyActivity = sessionActivity();
+  const activity = (event: Event) => {
+    if (expired()) return;
+    resetIdleDeadline();
+    if (event.isTrusted && !document.hidden && navigator.onLine) notifyActivity();
   };
   let wasOpen = useVault.getState().phase === "open";
   const unsubscribe = useVault.subscribe((state) => {
@@ -74,13 +105,7 @@ export function subscribeBrowserLifecycle() {
   const unsubscribeAutoLock = subscribeAutoLockMinutes(() => {
     if (!expired()) scheduleIdle();
   });
-  const poll = () => {
-    if (document.hidden || expired() || !navigator.onLine) return;
-    const { phase, bundle, session } = useVault.getState();
-    if (session?.approved === false) return;
-    if (phase === "locked" && bundle) return;
-    pollSync();
-  };
+  const poll = () => !expired() && pollVisibleVault();
   let polling = setInterval(poll, 30000);
   const resume = () => {
     if (expired()) return;

@@ -1,5 +1,5 @@
-import * as v from "valibot";
 import { expect, test } from "bun:test";
+import * as v from "valibot";
 import { tokenHash } from "../packages/auth/src/index";
 import {
   deriveRecoveryPublicKey,
@@ -9,10 +9,18 @@ import {
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "../packages/crypto/src/index";
+import { D1AccountRepository } from "../packages/db/src/index";
 import { deviceRecoveryTranscript, deviceSocketMessageSchema } from "../packages/shared/src/index";
-import { requireValue } from "../tests/fixtures/required";
 import legacy from "../tests/fixtures/legacy-backup.json";
-import { connect, db, registerFixtureHooks, request } from "./worker-runtime.fixture";
+import { requireValue } from "../tests/fixtures/required";
+import {
+  connect,
+  db,
+  nextClose,
+  registerFixtureHooks,
+  request,
+  ownerCredentialId,
+} from "./worker-runtime.fixture";
 
 registerFixtureHooks();
 
@@ -23,18 +31,6 @@ function nextDeviceMessage(socket: Awaited<ReturnType<typeof connect>>) {
       resolve(v.parse(deviceSocketMessageSchema, JSON.parse(String(event.data))));
     };
     socket.addEventListener("message", listener);
-  });
-}
-
-function nextClose(socket: Awaited<ReturnType<typeof connect>>) {
-  return new Promise<{ code: number; reason: string }>((resolve) => {
-    socket.addEventListener(
-      "close",
-      (event: { code?: number; reason?: string }) => {
-        resolve({ code: event.code ?? 1000, reason: event.reason ?? "" });
-      },
-      { once: true },
-    );
   });
 }
 
@@ -446,4 +442,105 @@ test("workerd signals DEVICE_REVOKED on live revoke and HTTP probes while preser
   });
   expect(meExpired.status).toBe(401);
   expect(await meExpired.json()).toEqual({ error: "SESSION_EXPIRED" });
+}, 30000);
+
+test("workerd rechecks rotation and inactivity on HTTP, page and device sockets without counting probes", async () => {
+  const repo = new D1AccountRepository(db);
+  const credential = requireValue(await repo.passkey(ownerCredentialId));
+  const userId = credential.userId;
+  const deviceId = crypto.randomUUID();
+  const now = Date.now();
+  const old = "old-rotation";
+  const next = "next-rotation";
+  const id = await tokenHash(old);
+  const nextId = await tokenHash(next);
+  await repo.addDevice({
+    id: deviceId,
+    userId,
+    name: "rotation",
+    tokenHash: crypto.randomUUID(),
+    status: "approved",
+    createdAt: now,
+    lastSeenAt: now,
+  });
+  await repo.startSession({
+    id,
+    userId,
+    deviceId,
+    createdAt: now,
+    reauthAt: now,
+    expiresAt: now + 86400000,
+    credentialId: credential.id,
+  });
+  const sockets = async (token: string) => {
+    const page = await connect(token, "/sync/socket?notify=selective");
+    const device = await connect(token, "/devices/socket");
+    expect((await nextDeviceMessage(device)).type).toBe("status");
+    return [page, device];
+  };
+  const assertDenied = async (token: string, connections: Awaited<ReturnType<typeof sockets>>) => {
+    const headers = { Cookie: `__Host-veylo_session=${token}` };
+    expect((await request("/me", { headers })).status).toBe(401);
+    expect(
+      (await request("/sync/socket", { headers: { ...headers, Upgrade: "websocket" } })).status,
+    ).toBe(401);
+    expect(
+      (
+        await request("/session/activity", {
+          headers,
+          method: "POST",
+          body: JSON.stringify({ userId, deviceId }),
+        })
+      ).status,
+    ).toBe(401);
+    await Promise.all(
+      connections.map(async (socket) => {
+        const closed = nextClose(socket);
+        socket.send("ping");
+        expect(await closed).toEqual({ code: 1008, reason: "SESSION_EXPIRED" });
+        socket.close();
+      }),
+    );
+  };
+  const initial = await sockets(old);
+  expect(
+    await new D1AccountRepository(db, id).rotateSession({
+      userId,
+      deviceId,
+      nextId,
+      credential,
+      newCounter: credential.counter,
+      enroll: true,
+      keys: { signPublicKey: "sign", encryptPublicKey: "encrypt", keyFingerprint: "fp" },
+    }),
+  ).toBe(true);
+  await assertDenied(old, initial);
+  const fresh = await sockets(next);
+  const headers = { Cookie: `__Host-veylo_session=${next}` };
+  const past = now - 3_500_000;
+  await db
+    .prepare("UPDATE sessions SET last_activity_at = ? WHERE id = ?")
+    .bind(past, nextId)
+    .run();
+  expect((await request("/me", { headers })).status).toBe(200);
+  const status = nextDeviceMessage(fresh[1]);
+  fresh[1].send("ping");
+  expect((await status).type).toBe("status");
+  expect((await repo.session(nextId))?.session.lastActivityAt).toBe(past);
+  const activity = (target: string) =>
+    request("/session/activity", {
+      headers,
+      method: "POST",
+      body: JSON.stringify({ userId, deviceId: target }),
+    });
+  expect((await activity(crypto.randomUUID())).status).toBe(409);
+  expect((await repo.session(nextId))?.session.lastActivityAt).toBe(past);
+  expect((await activity(deviceId)).status).toBe(200);
+  expect((await repo.session(nextId))?.session.lastActivityAt).toBeGreaterThanOrEqual(now);
+  await db
+    .prepare("UPDATE sessions SET last_activity_at = ? WHERE id = ?")
+    .bind(now - 3_600_000, nextId)
+    .run();
+  await assertDenied(next, fresh);
+  expect((await repo.deviceById(userId, deviceId))?.status).toBe("approved");
 }, 30000);

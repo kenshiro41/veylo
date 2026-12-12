@@ -61,7 +61,7 @@ let rateLimit: ReturnType<typeof vi.fn<() => Promise<{ success: boolean }>>>;
 let env: Env;
 
 beforeEach(() => {
-  deviceRoomSession.mockReset();
+  deviceRoomSession.mockReset().mockResolvedValue({ status: "approved", hasPending: 0 });
   approvedSessions.mockReset();
   hasPendingDevices.mockReset();
   deviceById.mockReset();

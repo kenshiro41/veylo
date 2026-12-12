@@ -41,7 +41,7 @@ it("requires recent authentication for key and device changes at the exact expir
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
     accounts.session.mockResolvedValue({
-      session: { ...session, reauthAt: now - REAUTH_LIFETIME - 1 },
+      session: { ...session, reauthAt: now - REAUTH_LIFETIME },
       device: { status: "approved" },
     });
     for (const [path, body] of [
@@ -56,7 +56,7 @@ it("requires recent authentication for key and device changes at the exact expir
       });
     }
     accounts.session.mockResolvedValue({
-      session: { ...session, reauthAt: now - REAUTH_LIFETIME },
+      session: { ...session, reauthAt: now - REAUTH_LIFETIME + 1 },
       device: { status: "approved" },
     });
     accounts.changeDevice.mockResolvedValue(true);

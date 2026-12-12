@@ -161,7 +161,7 @@ async function notifyApprovedSockets(
   }
 }
 
-function notifyPendingSockets(
+async function notifyPendingSockets(
   env: Env,
   notification: DeviceRoomNotification,
   sockets: { socket: RoomSocket; connection: DeviceConnection }[],
@@ -169,6 +169,17 @@ function notifyPendingSockets(
   for (const { socket, connection } of sockets) {
     const outcome = pendingOutcomeForNotification(notification, connection.deviceId);
     if (!outcome) continue;
+    if (outcome === "approved") {
+      const row = await new D1AccountRepository(env.DB).deviceRoomSession(
+        connection.sessionId,
+        connection.userId,
+        connection.deviceId,
+      );
+      if (row?.status !== "approved") {
+        closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
+        continue;
+      }
+    }
     sendDeviceMessage(socket, { type: "approval", status: outcome }, env.APP_ORIGIN);
     if (outcome === "approved") closeDeviceSocket(socket, 1000, "APPROVED");
     else closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
@@ -183,8 +194,8 @@ async function handleDeviceRoomNotify(ctx: RoomContext, env: Env, request: RoomR
     return new Response(null, { status: 403 });
   }
   const { approved, pending } = activeDeviceSockets(ctx);
-  notifyPendingSockets(env, notification, pending);
   try {
+    await notifyPendingSockets(env, notification, pending);
     await notifyApprovedSockets(env, notification.userId, approved);
   } catch {
     logFailure("DEVICE_NOTIFICATION_FAILED", { appOrigin: env.APP_ORIGIN });

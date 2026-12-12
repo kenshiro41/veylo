@@ -1,6 +1,7 @@
 import type { StreamUpdate, Workspace } from "@veylo/shared";
 
 export type SyncWork = {
+  verifySession?: boolean;
   keys?: boolean;
   workspaces?: boolean;
   workspaceList?: Workspace[];
@@ -13,16 +14,17 @@ export type SyncWork = {
 };
 
 export function hasPendingSyncWork(work: SyncWork) {
-  return Boolean(
-    work.keys ||
-    work.workspaces ||
-    work.pull ||
-    work.push ||
-    work.cursor ||
-    work.page ||
-    work.hydrate?.length ||
+  return [
+    work.verifySession,
+    work.keys,
+    work.workspaces,
+    work.pull,
+    work.push,
+    work.cursor,
+    work.page,
+    work.hydrate?.length,
     work.updates?.length,
-  );
+  ].some(Boolean);
 }
 
 export function mergeSyncWork(pending: SyncWork, work: SyncWork): SyncWork {
@@ -44,6 +46,7 @@ function mergeStreamWork(pending: SyncWork, work: SyncWork, overflow: boolean) {
 }
 function mergeMetadataWork(pending: SyncWork, work: SyncWork) {
   return {
+    verifySession: pending.verifySession || work.verifySession,
     keys: pending.keys || work.keys,
     workspaces: pending.workspaces || work.workspaces,
     workspaceList: work.workspaces ? work.workspaceList : pending.workspaceList,

@@ -1,0 +1,235 @@
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
+import { SESSION_LIFETIME } from "@veylo/auth";
+import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
+import { databaseNow, liveSession, sessionDeadline, sessionIdsCondition } from "./authorization";
+import { deviceRoomSession } from "./device-room-queries";
+import { D1PasskeyRepository } from "./passkey-accounts";
+import { deviceApprovalRequests, devices, passkeys, sessions, workspaceMembers } from "./schema";
+
+type Rotation = {
+  userId: string;
+  deviceId: string;
+  nextId: string;
+  credential: { id: string; publicKey: string; counter: number };
+  newCounter: number;
+  keys: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
+  enroll: boolean;
+};
+
+export class D1SessionRepository extends D1PasskeyRepository {
+  session(hash: string) {
+    return this.db
+      .select({ session: sessions, device: devices })
+      .from(sessions)
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
+      .where(and(eq(sessions.id, hash), liveSession))
+      .get();
+  }
+  approvedSessions(userId: string, sessionIds?: string[]) {
+    return this.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
+      .where(
+        and(
+          eq(sessions.userId, userId),
+          liveSession,
+          eq(devices.status, "approved"),
+          sessionIds && sessionIdsCondition(sessionIds),
+        ),
+      );
+  }
+  approvedRoomRecipients(
+    { userId, workspaceId }: { userId: string; workspaceId?: string },
+    sessionIds: string[],
+    sourceSessionId?: string,
+  ) {
+    const recipients = workspaceId
+      ? this.approvedWorkspaceSessions(workspaceId, sessionIds)
+      : this.approvedSessions(userId, sessionIds);
+    if (sourceSessionId === undefined) return recipients;
+    const approved = this.roomSessionCondition(sourceSessionId, userId, workspaceId);
+    // The null row records the source authorization independently of recipient membership.
+    return this.db.all<{ id: string | null }>(
+      sql`select null as id where ${approved} union all ${recipients.getSQL()}`,
+    );
+  }
+  async removeSessions(userId: string) {
+    const result = await this.db
+      .delete(sessions)
+      .where(and(eq(sessions.userId, userId), this.authorized(userId)))
+      .run();
+    if (result.meta.changes === 0) await this.assertAuthorized(userId);
+    return result;
+  }
+  listSessions(userId: string) {
+    return this.db
+      .select({
+        deviceId: sessions.deviceId,
+        expiresAt: sessionDeadline,
+        createdAt: sessions.createdAt,
+      })
+      .from(sessions)
+      .where(and(eq(sessions.userId, userId), liveSession));
+  }
+  approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[]) {
+    return this.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .innerJoin(
+        devices,
+        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
+      )
+      .innerJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.userId, sessions.userId),
+          eq(workspaceMembers.workspaceId, workspaceId),
+        ),
+      )
+      .where(
+        and(
+          liveSession,
+          eq(devices.status, "approved"),
+          sessionIds && sessionIdsCondition(sessionIds),
+        ),
+      );
+  }
+  deviceRoomSession(sessionId: string, userId: string, deviceId: string) {
+    return deviceRoomSession(this.db, sessionId, userId, deviceId);
+  }
+
+  async rotateSession(input: Rotation) {
+    const { db, sessionId: id } = this;
+    if (!id) throw new Error("SESSION_EXPIRED");
+    const { userId, deviceId, nextId, keys, credential, newCounter, enroll } = input;
+    const keyGuard = enroll
+      ? sql`d.sign_public_key is null and d.encrypt_public_key is null`
+      : sql`d.sign_public_key = ${keys.signPublicKey} and d.encrypt_public_key = ${keys.encryptPublicKey}
+        and d.key_fingerprint = ${keys.keyFingerprint}`;
+    // The PK replacement is the sole CAS. Each mandatory follow-up affects exactly one row on success.
+    const committed = sql`changes() = 1`;
+    const [rotation] = await db.batch([
+      db
+        .update(sessions)
+        .set({
+          id: nextId,
+          familyId: sql`coalesce(${sessions.familyId}, ${sessions.id})`,
+          credentialId: credential.id,
+          createdAt: databaseNow,
+          reauthAt: databaseNow,
+          lastActivityAt: null,
+          expiresAt: sql`${databaseNow} + ${SESSION_LIFETIME}`,
+        })
+        .where(
+          and(
+            eq(sessions.id, id),
+            eq(sessions.userId, userId),
+            eq(sessions.deviceId, deviceId),
+            liveSession,
+            sql`exists (select 1 from devices d where d.id = ${deviceId} and d.user_id = ${userId}
+        and d.status = 'approved' and ${keyGuard})`,
+            sql`exists (select 1 from passkeys p where p.id = ${credential.id}
+        and p.user_id = ${userId} and p.public_key = ${credential.publicKey} and p.counter = ${credential.counter})`,
+          ),
+        ),
+      db
+        .update(passkeys)
+        .set({ counter: newCounter, lastUsedAt: databaseNow })
+        .where(and(eq(passkeys.id, credential.id), committed)),
+      ...(enroll
+        ? [
+            db
+              .update(devices)
+              .set(keys)
+              .where(and(eq(devices.id, deviceId), committed)),
+          ]
+        : []),
+      // Manual confirmation may require fresh authentication after approval. Never transfer open requests.
+      db
+        .update(deviceApprovalRequests)
+        .set({ sessionId: nextId })
+        .where(
+          and(
+            eq(deviceApprovalRequests.targetDeviceId, deviceId),
+            eq(deviceApprovalRequests.userId, userId),
+            eq(deviceApprovalRequests.sessionId, id),
+            isNotNull(deviceApprovalRequests.receipt),
+            committed,
+          ),
+        ),
+    ]);
+    return rotation.meta.changes === 1;
+  }
+
+  async recordActivity(userId: string) {
+    if (!this.sessionId) throw new Error("SESSION_EXPIRED");
+    const result = await this.db
+      .update(sessions)
+      .set({ lastActivityAt: databaseNow })
+      .where(
+        and(
+          eq(sessions.id, this.sessionId),
+          this.authorized(userId),
+          sql`coalesce(${sessions.lastActivityAt}, ${sessions.createdAt}) <= ${databaseNow} - ${SESSION_ACTIVITY_INTERVAL}`,
+        ),
+      )
+      .run();
+    if (!result.meta.changes) await this.assertAuthorized(userId);
+    return result.meta.changes;
+  }
+  removeSession(hash: string, deviceHash?: string, familyId = hash) {
+    // The initial token hash identifies the family across any number of rotations.
+    // Only logout may use it, and only alongside the matching device cookie.
+    const successor =
+      deviceHash &&
+      and(
+        eq(sessions.familyId, familyId),
+        sql`exists (select 1 from devices d where d.id = sessions.device_id
+        and d.user_id = sessions.user_id and d.token_hash = ${deviceHash})`,
+      );
+    return this.db
+      .delete(sessions)
+      .where(or(eq(sessions.id, hash), successor || undefined))
+      .run();
+  }
+  async startSession(input: typeof sessions.$inferInsert) {
+    await this.db.batch([
+      this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
+      this.db.insert(sessions).values(input),
+    ]);
+  }
+  async startPasskeySession(
+    input: typeof sessions.$inferInsert,
+    credentialId: string,
+    expectedStatus: "approved" | "pending",
+    previousSessionId?: string,
+  ) {
+    // Update lastSeenAt and retire the old session only when this batch inserts a replacement.
+    const [inserted] = await this.db.batch([
+      this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
+        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}, null, null
+        from devices
+        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus}
+        and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
+      this.db
+        .update(devices)
+        .set({ lastSeenAt: Date.now() })
+        .where(and(eq(devices.id, input.deviceId), sql`changes() = 1`)),
+      ...(previousSessionId
+        ? [
+            this.db
+              .delete(sessions)
+              .where(and(eq(sessions.id, previousSessionId), sql`changes() = 1`)),
+          ]
+        : []),
+    ]);
+    return inserted.meta.changes === 1;
+  }
+}

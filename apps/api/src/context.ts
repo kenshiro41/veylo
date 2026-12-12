@@ -83,7 +83,7 @@ export function cookie(c: Ctx, name: string, value: string, maxAge: number) {
   });
 }
 export function recent(c: Ctx) {
-  if (Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME) {
+  if (Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME) {
     throw new HTTPException(403, { message: "REAUTH_REQUIRED" });
   }
 }

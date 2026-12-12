@@ -24,6 +24,7 @@ class Socket extends EventTarget {
     this.dispatchEvent(new CloseEvent("close", { code, reason }));
   }
 }
+const session = { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true };
 let connection: VaultSocket | undefined;
 const changed = vi.fn();
 const failed = vi.fn();
@@ -51,7 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const start = async (workspaceId?: string) => {
-  connection = new VaultSocket({ changed, status, failed, accessChanged }, workspaceId);
+  connection = new VaultSocket({ session, changed, status, failed, accessChanged }, workspaceId);
   await vi.advanceTimersByTimeAsync(0);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(1));
   return requireValue(Socket.instances.at(-1));
@@ -190,8 +191,11 @@ it("times out lost acknowledgements and stops reconnecting after an authorizatio
   await rejected;
   await vi.advanceTimersByTimeAsync(1000);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }),
+  );
   Socket.instances[1].close(1008, "SESSION_EXPIRED");
-  vi.advanceTimersByTime(60000);
+  await vi.advanceTimersByTimeAsync(60000);
   expect(Socket.instances).toHaveLength(2);
   expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }) as unknown);
 });
@@ -212,7 +216,7 @@ it("rejects unexpected data frames and cancels reconnect when the vault closes",
 
 it("handles resume across CONNECTING, disconnected, and RATE_LIMITED states without duplicate sockets", async () => {
   const fallback = vi.fn();
-  connection = new VaultSocket({ changed, status, failed, accessChanged, fallback });
+  connection = new VaultSocket({ session, changed, status, failed, accessChanged, fallback });
   await vi.advanceTimersByTimeAsync(0);
   const first = requireValue(Socket.instances.at(0));
 
@@ -237,17 +241,13 @@ it("handles resume across CONNECTING, disconnected, and RATE_LIMITED states with
 
 it("probes session status on failed upgrades, stops on 401/unapproved, and retries Turnstile only on 4003", async () => {
   const fallback = vi.fn();
-  const meResponse = {
-    userId: crypto.randomUUID(),
-    deviceId: crypto.randomUUID(),
-    approved: true,
-  };
+  const meResponse = session;
   const fetchMock = vi
     .fn<() => Promise<Response>>()
     .mockResolvedValueOnce(Response.json({ error: "REQUEST_FAILED" }, { status: 503 }))
     .mockResolvedValueOnce(Response.json(meResponse));
   vi.stubGlobal("fetch", fetchMock);
-  connection = new VaultSocket({ changed, status, failed, accessChanged, fallback });
+  connection = new VaultSocket({ session, changed, status, failed, accessChanged, fallback });
   await vi.advanceTimersByTimeAsync(0);
   Socket.instances[0].close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
@@ -366,4 +366,31 @@ it("ignores stale session verification results after resume() establishes a newe
   expect(failed).not.toHaveBeenCalled();
   expect(fourth.readyState).toBe(1);
   expect(connection?.ready).toBe(true);
+});
+
+it("rechecks the same device after a rotation in another tab, including offline resume", async () => {
+  const first = await start();
+  first.open();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  first.close(1008, "SESSION_EXPIRED");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(session));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  window.dispatchEvent(new Event("online"));
+  connection?.resume();
+  expect(Socket.instances).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
+  const second = Socket.instances[1];
+  second.open();
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ ...session, deviceId: crypto.randomUUID() }),
+  );
+  second.close(1008, "SESSION_EXPIRED");
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(() =>
+    expect(failed).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "SESSION_CHANGED" }) as unknown,
+    ),
+  );
+  expect(Socket.instances).toHaveLength(2);
 });

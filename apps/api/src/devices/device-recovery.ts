@@ -84,7 +84,7 @@ async function verifyRecoveryInputs(
   );
   if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
   return {
-    device,
+    enrollment: device.signPublicKey ? undefined : verified,
     verified,
     recoveryPublicKey: account.recoveryPublicKey,
     accessKeyVersion: account.accessKeyVersion,
@@ -98,7 +98,7 @@ export async function recoverVerify(c: Ctx) {
   await assertAuthNotThrottled(c, [rateLimitKey]);
   const ch = await consumeChallenge(c, "device-recover");
   const body = v.parse(recoverVerifySchema, await c.req.json());
-  const { device, verified, recoveryPublicKey, accessKeyVersion } = await verifyRecoveryInputs(
+  const { enrollment, verified, recoveryPublicKey, accessKeyVersion } = await verifyRecoveryInputs(
     c,
     ch,
     body,
@@ -119,11 +119,9 @@ export async function recoverVerify(c: Ctx) {
   }
   await resetAuthFailures(c, [rateLimitKey]);
   const db = accounts(c);
-  if (!device.signPublicKey && !(await db.enrollDeviceKey(userId, deviceId, verified))) {
-    throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
-  }
   const recovered = await db.recoverPendingDevice(userId, deviceId, {
     sessionId,
+    enrollment,
     recentFor: REAUTH_LIFETIME,
     revokeOtherDevices: body.revokeOtherDevices,
     grant: body.grant,

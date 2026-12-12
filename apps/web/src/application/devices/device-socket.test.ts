@@ -31,6 +31,7 @@ class MockSocket extends EventTarget {
   }
 }
 
+const session = { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true };
 let socketClient: DeviceSocket | undefined;
 const onDevicesChanged = vi.fn();
 const onApprovalOutcome = vi.fn();
@@ -60,6 +61,7 @@ afterEach(() => {
 
 it("connects approved sockets without periodic polling and delivers initial and live device events", async () => {
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onApprovalOutcome,
     onSessionExpired,
@@ -88,6 +90,7 @@ it("connects approved sockets without periodic polling and delivers initial and 
 
 it("delivers pending approval/rejection outcomes and stops reconnecting cleanly", async () => {
   socketClient = new DeviceSocket("pending", {
+    session: { ...session, approved: false },
     onDevicesChanged,
     onApprovalOutcome,
     onSessionExpired,
@@ -112,14 +115,14 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
     .mockResolvedValueOnce(Response.json({ error: "SERVER_BUSY" }, { status: 503 }))
     .mockResolvedValueOnce(
       Response.json({
-        userId: crypto.randomUUID(),
-        deviceId: crypto.randomUUID(),
+        ...session,
         approved: true,
       }),
     );
   vi.stubGlobal("fetch", fetchMock);
 
   socketClient = new DeviceSocket("pending", {
+    session: { ...session, approved: false },
     onDevicesChanged,
     onApprovalOutcome,
     onSessionExpired,
@@ -138,6 +141,7 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
   // Approved socket rate-limit backoff and 1008 SESSION_EXPIRED termination
   MockSocket.instances = [];
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onApprovalOutcome,
     onSessionExpired,
@@ -150,7 +154,9 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
   expect(MockSocket.instances).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1);
   expect(MockSocket.instances).toHaveLength(2);
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   MockSocket.instances[1].close(1008, "SESSION_EXPIRED");
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(onSessionExpired).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(MockSocket.instances).toHaveLength(2);
@@ -159,6 +165,7 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
 it("re-establishes disconnected sockets on online event and times out unanswered resume pings", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onApprovalOutcome,
     onSessionExpired,
@@ -188,6 +195,7 @@ it("retries pending approval confirmation with bounded backoff, stops on exhaust
     .mockResolvedValueOnce("confirmed");
 
   socketClient = new DeviceSocket("pending", {
+    session: { ...session, approved: false },
     onApprovalOutcome,
     onApprovalFailure,
     onSessionExpired,
@@ -208,6 +216,7 @@ it("retries pending approval confirmation with bounded backoff, stops on exhaust
   MockSocket.instances = [];
   onApprovalOutcome.mockReset().mockRejectedValue(new Error("persistent 503"));
   socketClient = new DeviceSocket("pending", {
+    session: { ...session, approved: false },
     onApprovalOutcome,
     onApprovalFailure,
     onSessionExpired,
@@ -229,6 +238,7 @@ it("retries pending approval confirmation with bounded backoff, stops on exhaust
 it("confirms 1000 APPROVED close without prior frame, reconnects if still pending, and deduplicates duplicates", async () => {
   onApprovalOutcome.mockResolvedValueOnce("pending").mockResolvedValueOnce("confirmed");
   socketClient = new DeviceSocket("pending", {
+    session: { ...session, approved: false },
     onApprovalOutcome,
     onSessionExpired,
   });
@@ -256,6 +266,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
 
   // Case 1: live status: "revoked" message on approved socket
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onDeviceRevoked,
     onSessionExpired,
@@ -272,6 +283,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   MockSocket.instances = [];
   onDeviceRevoked.mockReset();
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onDeviceRevoked,
     onSessionExpired,
@@ -292,6 +304,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
     vi.fn(async () => Response.json({ error: "DEVICE_REVOKED" }, { status: 401 })),
   );
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onDeviceRevoked,
     onSessionExpired,
@@ -309,6 +322,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
     vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 })),
   );
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onDeviceRevoked,
     onSessionExpired,
@@ -348,6 +362,7 @@ it("ignores stale session probe responses after resume() establishes a newer con
   vi.stubGlobal("fetch", fetchMock);
 
   socketClient = new DeviceSocket("approved", {
+    session,
     onDevicesChanged,
     onDeviceRevoked,
     onSessionExpired,
@@ -382,4 +397,16 @@ it("ignores stale session probe responses after resume() establishes a newer con
   });
   expect(onSessionExpired).not.toHaveBeenCalled();
   expect(fourth.readyState).toBe(1);
+});
+
+it("reconnects an approved socket after rotation with the same device cookie", async () => {
+  const probe = vi.fn(async () => Response.json(session));
+  vi.stubGlobal("fetch", probe);
+  socketClient = new DeviceSocket("approved", { session, onSessionExpired });
+  MockSocket.instances[0].open();
+  MockSocket.instances[0].close(1008, "SESSION_EXPIRED");
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(MockSocket.instances).toHaveLength(2));
+  expect(probe).toHaveBeenCalledWith("/api/me", expect.anything());
+  expect(onSessionExpired).not.toHaveBeenCalled();
 });

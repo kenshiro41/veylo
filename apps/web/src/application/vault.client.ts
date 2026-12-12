@@ -176,6 +176,7 @@ const actions: VaultActions = {
   errorMessage: coreActions.errorMessage,
 };
 export const {
+  refreshSession,
   markPageDirty,
   hasPageDocument,
   ensurePageDocument,
