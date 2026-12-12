@@ -63,7 +63,11 @@ function rosterMatches(
   );
 }
 
-function sameMemberships(previous: WorkspaceCheckpoint, roster: RotationRoster, removedIds: string[]) {
+function sameMemberships(
+  previous: WorkspaceCheckpoint,
+  roster: RotationRoster,
+  removedIds: string[],
+) {
   const identity = ({ membershipId, userId }: RotationRoster["members"][number]) =>
     JSON.stringify([membershipId, userId]);
   return (
@@ -158,8 +162,8 @@ async function assertRecipientsVerified(
     const pin =
       recipient.deviceId === identity.deviceId
         ? { userId: recipient.userId, keyFingerprint: identity.fingerprint }
-        : previous?.recipients.find((device) => device.deviceId === recipient.deviceId) ??
-          trust[recipient.deviceId];
+        : (previous?.recipients.find((device) => device.deviceId === recipient.deviceId) ??
+          trust[recipient.deviceId]);
     if (
       pin?.userId !== recipient.userId ||
       pin.keyFingerprint !== fingerprint ||
@@ -173,19 +177,27 @@ async function assertRecipientsVerified(
 function resolveRemovedIds(
   members: WorkspaceMember[],
   ownerId: string,
-  { requestedRemovals, previous, pendingRemovals }: {
+  {
+    requestedRemovals,
+    previous,
+    pendingRemovals,
+  }: {
     requestedRemovals?: string[];
     previous: WorkspaceCheckpoint | undefined;
     pendingRemovals: string[];
   },
 ) {
   const present = new Set(members.map((member) => member.id));
-  const removedIds = requestedRemovals ?? [...new Set([
-    ...pendingRemovals,
-    ...(previous?.members ?? [])
-      .filter((member) => member.userId !== ownerId && !present.has(member.membershipId))
-      .map((member) => member.membershipId),
-  ])].toSorted();
+  const removedIds =
+    requestedRemovals ??
+    [
+      ...new Set([
+        ...pendingRemovals,
+        ...(previous?.members ?? [])
+          .filter((member) => member.userId !== ownerId && !present.has(member.membershipId))
+          .map((member) => member.membershipId),
+      ]),
+    ].toSorted();
   // An explicitly excluded former member may already have departed on D1.
   // The prior signed roster, not a missing API row, authorizes that exclusion.
   const removable = [...members];
@@ -206,7 +218,8 @@ function assertCoveredRoster(
   const retained = new Set(retainedMembers.map(memberIdentity));
   if (
     retained.size !== retainedMembers.length ||
-    new Set(retainedRecipients.map((device) => device.deviceId)).size !== retainedRecipients.length ||
+    new Set(retainedRecipients.map((device) => device.deviceId)).size !==
+      retainedRecipients.length ||
     !sameIdentities([...retained], [...covered])
   ) {
     throw new Error("承認済み端末を確認できないメンバーがいます");
@@ -234,7 +247,9 @@ export async function workspaceRotationRoster(
     api.v1.workspaces.recipients(workspace.id),
   ]);
   const removedIds = resolveRemovedIds(members, ownerId, {
-    requestedRemovals, previous, pendingRemovals: pendingRemovals.membershipIds,
+    requestedRemovals,
+    previous,
+    pendingRemovals: pendingRemovals.membershipIds,
   });
   const revocations = { membershipIds: removedIds, deviceIds: pendingRemovals.deviceIds };
   const retainedRecipients = recipients.filter(
@@ -282,7 +297,9 @@ export async function previewWorkspaceRosterChange(
   assertRosterTransition(previous, roster, removedIds);
   const approval = { baseDigest: await workspaceCheckpointDigest(previous), removedIds, roster };
   await assertAuthorizedRoster(previous, workspace, roster, {
-    removedIds, approval, pendingDeviceIds: pendingRemovals.deviceIds,
+    removedIds,
+    approval,
+    pendingDeviceIds: pendingRemovals.deviceIds,
   });
   assertScope();
   return { previous: { members: previous.members, recipients: previous.recipients }, approval };

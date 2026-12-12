@@ -248,7 +248,8 @@ function WorkspaceDepartureRecovery(props: RotationProps) {
 }
 
 function useWorkspaceRosterChange({ workspaceId, perform, reload }: RotationProps) {
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
+  const [preview, setPreview] =
+    useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const inspect = () => perform(() => previewWorkspaceRosterChange(workspaceId), "", setPreview);
   const cancel = () => setPreview(undefined);
   const apply = () =>
