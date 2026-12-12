@@ -5,16 +5,24 @@ import { type VaultWorkspaces } from "./vault-workspaces.client";
 import { previewWorkspaceRosterChange as previewRosterChange } from "./workspace-rotation-roster.client";
 import { loadConfirmedWorkspaceCheckpoint } from "./workspace-trust.client";
 
-export function createWorkspaceRosterActions(runtime: VaultRuntime, workspacesActions: VaultWorkspaces) {
+export function createWorkspaceRosterActions(
+  runtime: VaultRuntime,
+  workspacesActions: VaultWorkspaces,
+) {
   async function preview(workspaceId: string) {
     workspacesActions.requireWorkspaceCloud();
     const store = runtime.requireStore();
     const state = useVault.getState();
     const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
     if (workspace.ownerId !== state.bundle?.id) throw new Error("所有者だけが参加資格を変更できます");
-    return previewRosterChange(store, workspace, state.session?.deviceId, workspacesActions.workspaceScope(store));
+    return previewRosterChange(
+      store,
+      workspace,
+      state.session?.deviceId,
+      workspacesActions.workspaceScope(store),
+    );
   }
-  
+
   async function departed(workspaceId: string) {
     const store = runtime.requireStore();
     const state = useVault.getState();

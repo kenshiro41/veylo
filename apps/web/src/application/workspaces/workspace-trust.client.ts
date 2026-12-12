@@ -37,7 +37,10 @@ export async function loadPendingWorkspaceRemovals(store: LocalStore, workspaceI
   const persisted = v.parse(
     v.union([
       revocationsSchema,
-      v.pipe(v.array(idSchema), v.transform((membershipIds) => ({ membershipIds, deviceIds: [] }))),
+      v.pipe(
+        v.array(idSchema),
+        v.transform((membershipIds) => ({ membershipIds, deviceIds: [] })),
+      ),
     ]),
     value ?? { membershipIds: [], deviceIds: [] },
   );
@@ -50,8 +53,10 @@ export function isRevokedWorkspaceRecipient(
   revocations: WorkspaceRevocations,
   recipient: Pick<WorkspaceRecipientDevice, "membershipId" | "deviceId">,
 ) {
-  return revocations.membershipIds.includes(recipient.membershipId) ||
-    revocations.deviceIds.includes(recipient.deviceId);
+  return (
+    revocations.membershipIds.includes(recipient.membershipId) ||
+    revocations.deviceIds.includes(recipient.deviceId)
+  );
 }
 
 async function savePendingWorkspaceRemovals(
@@ -76,7 +81,12 @@ export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId
 // An uncertain request is retried with the original signed body, never inferred to be committed.
 export async function stageWorkspaceRotation(
   store: LocalStore,
-  { previous, staged, pendingRemovals, payload }: {
+  {
+    previous,
+    staged,
+    pendingRemovals,
+    payload,
+  }: {
     previous: WorkspaceCheckpoint | undefined;
     staged: WorkspaceRotateBody | undefined;
     pendingRemovals: WorkspaceRevocations;
@@ -101,8 +111,12 @@ export async function stageWorkspaceRotation(
     if (
       approved.membershipIds.some((id) => !payload.removedMembershipIds.includes(id)) ||
       approved.deviceIds.some((id) => !payload.checkpoint.retiredDeviceIds?.includes(id)) ||
-      payload.checkpoint.members.some((member) => approved.membershipIds.includes(member.membershipId)) ||
-      payload.checkpoint.recipients.some((recipient) => isRevokedWorkspaceRecipient(approved, recipient))
+      payload.checkpoint.members.some((member) =>
+        approved.membershipIds.includes(member.membershipId),
+      ) ||
+      payload.checkpoint.recipients.some((recipient) =>
+        isRevokedWorkspaceRecipient(approved, recipient),
+      )
     ) {
       throw new Error("承認済みの失効対象が更新候補に含まれていません");
     }
@@ -142,11 +156,13 @@ export async function commitVerifiedWorkspaceCheckpoint(
     const pending = await loadPendingWorkspaceRemovals(store, next.workspaceId);
     await savePendingWorkspaceRemovals(store, next.workspaceId, {
       membershipIds: pending.membershipIds.filter(
-        (id) => next.members.some((member) => member.membershipId === id) ||
+        (id) =>
+          next.members.some((member) => member.membershipId === id) ||
           next.recipients.some((recipient) => recipient.membershipId === id),
       ),
       deviceIds: pending.deviceIds.filter(
-        (id) => !next.retiredDeviceIds?.includes(id) ||
+        (id) =>
+          !next.retiredDeviceIds?.includes(id) ||
           next.recipients.some((recipient) => recipient.deviceId === id),
       ),
     });
@@ -167,7 +183,9 @@ export async function discardRejectedRotation(
     const current = await loadStagedWorkspaceRotation(store, workspaceId);
     if (JSON.stringify(current) === JSON.stringify(payload)) {
       await savePendingWorkspaceRemovals(
-        store, workspaceId, await loadPendingWorkspaceRemovals(store, workspaceId),
+        store,
+        workspaceId,
+        await loadPendingWorkspaceRemovals(store, workspaceId),
       );
       await store.meta.delete(rotationKey(workspaceId));
     }

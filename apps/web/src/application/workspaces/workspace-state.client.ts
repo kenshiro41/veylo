@@ -22,8 +22,7 @@ export async function loadWorkspaceState(
     cached,
     loadHistory: options.load ?? readKeyHistory(store),
   });
-  const selected =
-    useVault.getState().workspaceId ?? (await store.meta.get("workspaceId"))?.value;
+  const selected = useVault.getState().workspaceId ?? (await store.meta.get("workspaceId"))?.value;
   return {
     workspaces,
     workspaceId: workspaces.find((w) => w.id === selected)?.id ?? personal.id,

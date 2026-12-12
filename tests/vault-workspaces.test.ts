@@ -1347,7 +1347,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
       () =>
         Response.json([
           ownRecipient,
-          ...(memberBActive ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }] : []),
+          ...(memberBActive
+            ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }]
+            : []),
           ...(memberBActive && secondDeviceActive
             ? [{
                 ...recipientB,
@@ -1432,12 +1434,16 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     keyFingerprint: memberDevice.fingerprint,
   });
   await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
-  await verifyWorkspaceDeviceCode(created.id, member.bundle.id, formatWorkspaceVerificationCode({
-    workspaceId: created.id,
-    userId: member.bundle.id,
-    deviceId: secondMemberDevice.deviceId,
-    keyFingerprint: secondMemberDevice.fingerprint,
-  }));
+  await verifyWorkspaceDeviceCode(
+    created.id,
+    member.bundle.id,
+    formatWorkspaceVerificationCode({
+      workspaceId: created.id,
+      userId: member.bundle.id,
+      deviceId: secondMemberDevice.deviceId,
+      keyFingerprint: secondMemberDevice.fingerprint,
+    }),
+  );
 
   await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow();
   await removeWorkspaceMembers(created.id, [membershipC]);
@@ -1479,7 +1485,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("変更を確認");
   const deviceApproval = await previewWorkspaceRosterChange(created.id);
   conflictOnce = true;
-  await expect(rotateWorkspaceKeys(created.id, deviceApproval.approval)).rejects.toMatchObject({ status: 409 });
+  await expect(rotateWorkspaceKeys(created.id, deviceApproval.approval)).rejects.toMatchObject({
+    status: 409,
+  });
   const rejectedDeviceRotation = requireValue(postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
   expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
@@ -1506,7 +1514,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await syncNow();
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
   conflictOnce = true;
-  await expect(removeWorkspaceMembers(created.id, [membershipB])).rejects.toMatchObject({ status: 409 });
+  await expect(removeWorkspaceMembers(created.id, [membershipB])).rejects.toMatchObject({
+    status: 409,
+  });
   const rejectedRemoval = requireValue(postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
   expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
@@ -1692,7 +1702,9 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     const metadata = requireValue(latest.metadata);
     const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
       ...checkpoint,
-      previousCheckpointDigest: await workspaceCheckpointDigest(requireValue(checkpoints.get(version - 1))),
+      previousCheckpointDigest: await workspaceCheckpointDigest(
+        requireValue(checkpoints.get(version - 1)),
+      ),
       rotationId: crypto.randomUUID(),
       keyVersion: version,
       metadata,
