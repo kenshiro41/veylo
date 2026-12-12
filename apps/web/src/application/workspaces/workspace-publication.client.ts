@@ -261,8 +261,11 @@ async function assertExpectedCheckpoint(
   verified: Map<string, VerifiedWorkspaceCheckpoint>,
 ) {
   const accepted = verified.get(expected.workspaceId)?.next;
-  if (!accepted || !ready.some((workspace) => workspace.id === expected.workspaceId) ||
-    (await workspaceCheckpointDigest(accepted)) !== (await workspaceCheckpointDigest(expected))) {
+  if (
+    !accepted ||
+    !ready.some((workspace) => workspace.id === expected.workspaceId) ||
+    (await workspaceCheckpointDigest(accepted)) !== (await workspaceCheckpointDigest(expected))
+  ) {
     throw new Error("共有鍵の確定応答を検証できません");
   }
 }
@@ -276,10 +279,12 @@ function assertSignedHistory(
     const confirmation = verified.get(workspace.id);
     if (!confirmation) continue;
     for (const checkpoint of confirmation.chain.slice(0, -1)) {
-      if (!visited(workspace.id, {
-        keyVersion: checkpoint.keyVersion,
-        digest: checkpoint.historyDigest,
-      })) {
+      if (
+        !visited(workspace.id, {
+          keyVersion: checkpoint.keyVersion,
+          digest: checkpoint.historyDigest,
+        })
+      ) {
         throw new Error("共有鍵の署名履歴と暗号化鍵履歴が一致しません");
       }
     }

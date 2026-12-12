@@ -14,7 +14,8 @@ export function createWorkspaceRosterActions(
     const store = runtime.requireStore();
     const state = useVault.getState();
     const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
-    if (workspace.ownerId !== state.bundle?.id) throw new Error("所有者だけが参加資格を変更できます");
+    if (workspace.ownerId !== state.bundle?.id)
+      throw new Error("所有者だけが参加資格を変更できます");
     return previewRosterChange(
       store,
       workspace,

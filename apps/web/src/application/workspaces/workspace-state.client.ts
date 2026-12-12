@@ -1,10 +1,11 @@
 import { readKeyHistory } from "@/application/key-history.client";
-import { useVault } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { isWorkspaceReadOnly, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, type WorkspaceHistoryReader } from "@veylo/crypto";
 import { type KeyBundle, type Workspace } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-import { ensurePersonalWorkspace } from "./workspace-list.client";
 import { unlockAndNameWorkspaces } from "./workspace-grant-claim.client";
+import { ensurePersonalWorkspace } from "./workspace-list.client";
 
 export async function loadWorkspaceState(
   bundle: KeyBundle,
@@ -30,4 +31,57 @@ export async function loadWorkspaceState(
       ? { error: "一部のワークスペース名を復号できません。所有者に確認してください" }
       : {}),
   };
+}
+
+export async function flushBeforeAccessChange(
+  runtime: VaultRuntime,
+  state: Parameters<typeof isWorkspaceReadOnly>[0],
+) {
+  const current = useVault.getState();
+  if (!current.workspaceId) return;
+  const version = (scope: typeof state) =>
+    scope.workspaces.find((w) => w.id === scope.workspaceId)?.keyVersion ?? 1;
+  if (
+    current.workspaceId === state.workspaceId &&
+    isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) &&
+    version(current) === version(state)
+  ) {
+    return;
+  }
+  window.dispatchEvent(new Event("veylo:flush"));
+  // Revocation interrupts unrelated operations such as reordering. Only wait for
+  // edits that need to reach the old workspace's encrypted outbox.
+  if (current.workspaceId === state.workspaceId) {
+    await runtime.drainStorageWork();
+    return;
+  }
+  while (runtime.pendingPageSave) {
+    await runtime.pendingPageSave.catch(() => {});
+    window.dispatchEvent(new Event("veylo:flush"));
+  }
+}
+
+export function resetPagesForWorkspace(
+  runtime: VaultRuntime,
+  actions: VaultActions,
+  state: Parameters<typeof isWorkspaceReadOnly>[0],
+) {
+  const current = useVault.getState();
+  if (current.workspaceId !== state.workspaceId) {
+    const unsaved = runtime.dirtyPages.size;
+    const error = "共有が解除され、端末に保存できなかった変更は破棄されました。";
+    runtime.generation++;
+    actions.clearPages();
+    useVault.setState({
+      items: [],
+      selected: null,
+      ...(unsaved ? { error } : {}),
+    });
+    return;
+  }
+  const sameRole = isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state);
+  if (sameRole || runtime.dirtyPages.size) return;
+  runtime.generation++;
+  actions.clearPages(false);
+  useVault.setState({ items: [] });
 }

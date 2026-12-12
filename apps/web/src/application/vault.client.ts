@@ -20,12 +20,12 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
-import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
 import {
   copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
   listHeldWorkspaceDrafts as listHeldDrafts,
   publishHeldWorkspaceDrafts as publishHeldDrafts,
 } from "@/application/workspaces/workspace-held-drafts.client";
+import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
 import {
   currentWorkspaceVerificationCode,
   verifyWorkspaceMemberCode,

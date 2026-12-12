@@ -1351,15 +1351,17 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
             ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }]
             : []),
           ...(memberBActive && secondDeviceActive
-            ? [{
-                ...recipientB,
-                membershipId: presentedMembershipB,
-                role: memberRole,
-                deviceId: secondMemberDevice.deviceId,
-                keyFingerprint: secondMemberDevice.fingerprint,
-                signPublicKey: secondMemberDevice.signPublicKey,
-                encryptPublicKey: secondMemberDevice.encryptPublicKey,
-              }]
+            ? [
+                {
+                  ...recipientB,
+                  membershipId: presentedMembershipB,
+                  role: memberRole,
+                  deviceId: secondMemberDevice.deviceId,
+                  keyFingerprint: secondMemberDevice.fingerprint,
+                  signPublicKey: secondMemberDevice.signPublicKey,
+                  encryptPublicKey: secondMemberDevice.encryptPublicKey,
+                },
+              ]
             : []),
         ]),
     ],
