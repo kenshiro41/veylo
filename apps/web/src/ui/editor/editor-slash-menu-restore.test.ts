@@ -115,14 +115,9 @@ function findOption(labelPrefix: string): HTMLElement {
   return option;
 }
 
-function getUndoManager(editor: VeyloEditor): Y.UndoManager {
+function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
   const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
   if (!(undoManager instanceof Y.UndoManager)) throw new Error("Missing Yjs undo manager");
-  return undoManager;
-}
-
-function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
-  const undoManager = getUndoManager(editor);
   undoManager.stopCapturing();
   const initialUndo = undoManager.undoStack.length;
   const updates: Uint8Array[] = [];
@@ -391,7 +386,9 @@ async function expectInsertedHeadingCanBeEditedAndUndone(editor: VeyloEditor, he
   expect(editor.isFocused()).toBe(true);
 
   // Undo the subsequent typing independently of the menu's insertion.
-  getUndoManager(editor).stopCapturing();
+  const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+  if (!(undoManager instanceof Y.UndoManager)) throw new Error("Missing Yjs undo manager");
+  undoManager.stopCapturing();
   await userEvent.keyboard("edit-probe");
   expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
   await userEvent.keyboard("{Control>}z{/Control}");
