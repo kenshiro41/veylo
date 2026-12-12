@@ -223,9 +223,9 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
       mode: "after",
     });
     tracker.expectUnchanged();
-    expect(editor.getBlock(tail.id)).toMatchObject({
-      content: [{ type: "text", text: "tail", styles: {} }],
-    });
+    const tailBlock = editor.getBlock(tail.id);
+    assert(tailBlock);
+    expect(tailBlock.content).toEqual([{ type: "text", text: "tail", styles: {} }]);
 
     const searchInput = container.querySelector('input[aria-label="絵文字を検索"]');
     assert(searchInput instanceof HTMLInputElement);
@@ -416,9 +416,9 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await userEvent.keyboard("heading");
     await waitForMenu();
     tracker.expectUnchanged();
-    expect(editor.getBlock(blockA.id)).toMatchObject({
-      content: [{ type: "text", text: "keep-text", styles: {} }],
-    });
+    const originalBlock = editor.getBlock(blockA.id);
+    assert(originalBlock);
+    expect(originalBlock.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
 
     await userEvent.keyboard("{ArrowDown}");
     await waitForMenu();
@@ -446,8 +446,8 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     expect(editor.document[1]).toMatchObject({
       type: "heading",
       props: { level: 2 },
-      content: [],
     });
+    expect(editor.document[1].content).toEqual([]);
 
     doc.destroy();
   });
