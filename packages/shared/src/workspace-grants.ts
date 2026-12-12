@@ -39,6 +39,8 @@ export const workspaceCheckpointBodySchema = checkedObject({
   ownerKeyFingerprint: fingerprintSchema,
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
   historyDigest: keyHistoryDigestSchema,
+  previousCheckpointDigest: v.optional(v.nullable(fingerprintSchema)),
+  retiredDeviceIds: v.optional(v.pipe(v.array(idSchema), v.maxLength(4096))),
   rotationId: idSchema,
   metadata: envelopeSchema,
   removedMembershipIds: v.pipe(v.array(idSchema), v.maxLength(256)),
@@ -131,6 +133,8 @@ export function workspaceCheckpointTranscript(checkpoint: WorkspaceCheckpointBod
     members,
     recipients,
     checkpoint.rotatedAt,
+    checkpoint.previousCheckpointDigest ?? null,
+    (checkpoint.retiredDeviceIds ?? []).toSorted(),
   ]);
 }
 
