@@ -51,7 +51,7 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
   });
   const reload = () =>
     perform(async () => {
-      await membersQuery.refetch();
+      await membersQuery.refetch({ throwOnError: true });
     });
   const changeRole = (memberId: string, event: ChangeEvent<HTMLSelectElement>) => {
     const role = v.parse(workspaceRoleSchema, event.target.value);
@@ -67,7 +67,7 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
       member.id && changeRole(member.id, event),
   }));
   const revoke = () => perform(stopSharing, "共有を停止して鍵を更新しました", clearMembers);
-  return { userId, rows, reload, revoke };
+  return { userId, rows, reload, revoke, membersQuery };
 }
 
 function RoleOptions() {
@@ -81,37 +81,49 @@ function RoleOptions() {
 
 export function WorkspaceSharing(props: WorkspaceSharingProps) {
   const { workspace, owner, connected, busy, perform } = props;
-  const { userId, rows, reload, revoke } = useWorkspaceMembers(props);
+  const { userId, rows, reload, revoke, membersQuery } = useWorkspaceMembers(props);
   return (
     <>
       {workspace.rotationPending && <WorkspaceRotationNotice owner={owner} role={workspace.role} />}
       <SectionHeading>メンバー</SectionHeading>
-      <ul className={styles.managementList}>
-        <li>
-          アカウント {workspace.ownerId} · 所有者{owner && "（自分）"}
-        </li>
-        {rows.map((member) => (
-          <li key={member.userId}>
-            {owner ? (
-              <Field label={`アカウント ${member.userId}`}>
-                <select
-                  value={member.role}
-                  onChange={member.changeRole}
-                  disabled={!member.id || !connected || busy}
-                >
-                  <RoleOptions />
-                </select>
-              </Field>
-            ) : (
-              <>
-                アカウント {member.userId}
-                {member.userId === userId && "（自分）"} · {roleLabels[member.role]}
-              </>
-            )}
+      {!connected ? (
+        <Notice>接続するとメンバー一覧を取得できます。</Notice>
+      ) : membersQuery.isError ? (
+        <Notice variant="error">メンバー一覧を取得できませんでした。</Notice>
+      ) : membersQuery.isPending ? (
+        <output>メンバー一覧を取得しています…</output>
+      ) : (
+        <ul className={styles.managementList}>
+          <li>
+            アカウント {workspace.ownerId} · 所有者{owner && "（自分）"}
           </li>
-        ))}
-      </ul>
-      <Button label="メンバー一覧を更新" disabled={!connected || busy} onClick={reload} />
+          {rows.map((member) => (
+            <li key={member.userId}>
+              {owner ? (
+                <Field label={`アカウント ${member.userId}`}>
+                  <select
+                    value={member.role}
+                    onChange={member.changeRole}
+                    disabled={!member.id || !connected || busy}
+                  >
+                    <RoleOptions />
+                  </select>
+                </Field>
+              ) : (
+                <>
+                  アカウント {member.userId}
+                  {member.userId === userId && "（自分）"} · {roleLabels[member.role]}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button
+        label="メンバー一覧を更新"
+        disabled={!connected || busy || membersQuery.isFetching}
+        onClick={reload}
+      />
       {owner && (
         <>
           {!workspace.rotationPending && (
