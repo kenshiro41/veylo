@@ -85,6 +85,22 @@ function assertRosterTransition(
   }
 }
 
+async function assertRosterApproval(
+  previous: WorkspaceCheckpoint,
+  roster: RotationRoster,
+  removedIds: string[],
+  approval: WorkspaceRosterApproval | undefined,
+) {
+  if (
+    !approval ||
+    approval.baseDigest !== (await workspaceCheckpointDigest(previous)) ||
+    !sameIdentities(approval.removedIds, removedIds) ||
+    !rosterMatches(approval.roster, roster, [])
+  ) {
+    throw new Error("検証済みの参加資格または配布先の変更を確認してください");
+  }
+}
+
 export async function assertAuthorizedRoster(
   previous: WorkspaceCheckpoint | undefined,
   workspace: Workspace,
@@ -107,14 +123,7 @@ export async function assertAuthorizedRoster(
   }
   assertRosterTransition(previous, roster, removedIds);
   if (rosterMatches(previous, roster, removedIds, pendingDeviceIds)) return;
-  if (
-    !approval ||
-    approval.baseDigest !== (await workspaceCheckpointDigest(previous)) ||
-    !sameIdentities(approval.removedIds, removedIds) ||
-    !rosterMatches(approval.roster, roster, [])
-  ) {
-    throw new Error("検証済みの参加資格または配布先の変更を確認してください");
-  }
+  await assertRosterApproval(previous, roster, removedIds, approval);
 }
 
 function validateRemovedMembers(members: WorkspaceMember[], ownerId: string, removedIds: string[]) {

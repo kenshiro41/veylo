@@ -1377,43 +1377,44 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     [`POST /api/auth/reauth/verify`, () => Response.json({ ok: true })],
   ]);
 
+  const rotateResponse = (init?: RequestInit) => {
+    const body = v.parse(workspaceRotateSchema, jsonBody(init));
+    postedRotations.push(body);
+    if (failOnce) {
+      failOnce = false;
+      return Response.json({ error: "TIMEOUT" }, { status: 500 });
+    }
+    if (conflictOnce) {
+      conflictOnce = false;
+      return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+    }
+    markRemoved(body.removedMembershipIds);
+    segments.set(body.history.head.keyVersion, body.history);
+    ownerGrant = {
+      ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
+      checkpoint: body.checkpoint,
+    };
+    remoteList = [
+      {
+        ...created,
+        keyVersion: body.baseVersion + 1,
+        rotationPending: false,
+        access: undefined,
+        grantRequired: true,
+        membershipId: ownerMembershipId,
+        role: "editor",
+        metadata: body.metadata,
+        history: body.history,
+      },
+    ];
+    if (loseAck) return Response.json({ error: "TIMEOUT" }, { status: 500 });
+    return Response.json({ ok: true, replayed: false });
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      if (url === `/api/workspaces/${created.id}/rotate`) {
-        const body = v.parse(workspaceRotateSchema, jsonBody(init));
-        postedRotations.push(body);
-        if (failOnce) {
-          failOnce = false;
-          return Response.json({ error: "TIMEOUT" }, { status: 500 });
-        }
-        if (conflictOnce) {
-          conflictOnce = false;
-          return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
-        }
-        markRemoved(body.removedMembershipIds);
-        segments.set(body.history.head.keyVersion, body.history);
-        ownerGrant = {
-          ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
-          checkpoint: body.checkpoint,
-        };
-        remoteList = [
-          {
-            ...created,
-            keyVersion: body.baseVersion + 1,
-            rotationPending: false,
-            access: undefined,
-            grantRequired: true,
-            membershipId: ownerMembershipId,
-            role: "editor",
-            metadata: body.metadata,
-            history: body.history,
-          },
-        ];
-        if (loseAck) return Response.json({ error: "TIMEOUT" }, { status: 500 });
-        return Response.json({ ok: true, replayed: false });
-      }
+      if (url === `/api/workspaces/${created.id}/rotate`) return rotateResponse(init);
       if (url.startsWith("/api/sync")) return Response.json({ events: [], cursor: 0, more: false });
       if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
         return Response.json([segments.get(Number(url.split("/").at(-1)))]);
@@ -1614,6 +1615,12 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     history: rotatedSource.nextWorkspace.history,
   };
 
+  const syncResponse = (url: string) => {
+    if (new URL(url, location.origin).searchParams.get("workspace") === created.id) {
+      sharedPulls.push(url);
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
@@ -1633,12 +1640,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
       if (url.startsWith(`/api/workspaces/${created.id}/checkpoints/`)) {
         return Response.json(checkpoints.get(Number(url.split("/").at(-1))));
       }
-      if (url.startsWith("/api/sync")) {
-        if (new URL(url, location.origin).searchParams.get("workspace") === created.id) {
-          sharedPulls.push(url);
-        }
-        return Response.json({ events: [], cursor: 0, more: false });
-      }
+      if (url.startsWith("/api/sync")) return syncResponse(url);
       return Response.json({ ok: true });
     }),
   );
