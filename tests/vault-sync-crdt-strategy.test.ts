@@ -14,7 +14,6 @@ import {
   lockVault,
   openAccountStore,
   openVault,
-  pageDocument,
   save,
   syncNow,
   useVault,

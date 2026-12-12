@@ -65,8 +65,7 @@ export class PageEditStaging {
     const id = edit.item.id;
     const previous = this.pending.get(id);
     const live = runtime.pageDocuments.get(id);
-    const captured = live && snapshot(runtime, live);
-    const ready = this.prepare(edit, { previous, captured, load, assertScope });
+    const ready = this.prepare(edit, { previous, live, load, assertScope });
     ready.catch(() => {});
     this.pending.set(id, ready);
     return {
@@ -81,17 +80,18 @@ export class PageEditStaging {
     edit: Edit,
     {
       previous,
-      captured,
+      live,
       load,
       assertScope,
     }: {
       previous?: Promise<Snapshot>;
-      captured?: Snapshot;
+      live?: PageDocument;
       load: () => Promise<PageDocument>;
       assertScope: () => void;
     },
   ) {
     const { runtime } = this;
+    const captured = live && snapshot(runtime, live);
     const prior = await previous;
     assertScope();
     const source = captured ?? prior ?? snapshot(runtime, await load());
@@ -148,8 +148,6 @@ async function prepareWrite(write: PageWrite, source: Snapshot) {
   const page = openSnapshot(runtime, source);
   try {
     assertScope();
-    // Apply local operations to the live document even if persistence fails.
-    mergeLive(write, page);
     const row = await store.items.get(page.id);
     assertScope();
     const conflict =
@@ -209,6 +207,15 @@ function publishWrite(write: PageWrite, prepared: PreparedWrite) {
 
 // All ordinary page writes share revision CAS; multi-page writes commit as a single transaction.
 export async function persistEditedPages(write: PageWrite, sources: Snapshot[]) {
+  write.assertScope();
+  for (const source of sources) {
+    const page = openSnapshot(write.runtime, source);
+    try {
+      mergeLive(write, page);
+    } finally {
+      page.doc.destroy();
+    }
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     const prepared: PreparedWrite[] = [];
     for (const source of sources) prepared.push(await prepareWrite(write, source));

@@ -11,7 +11,6 @@ import { movePage, pageDocument, save, syncNow, useVault } from "@/application/v
 import { createItem, itemSchema, orderedPages } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import {
-  type KeyBundle,
   type SyncEvent,
   mutationSchema,
   recordSchema,
@@ -45,47 +44,6 @@ function blockText(item: ReturnType<typeof createItem>) {
   return typeof span.text === "string" ? span.text : "";
 }
 
-function installCasMock(
-  events: SyncEvent[],
-  options: { shouldDrop?: () => boolean; bundle?: KeyBundle; bundleVersion?: number } = {},
-) {
-  let postAttempts = 0;
-  const handlePost = (init?: RequestInit) => {
-    postAttempts++;
-    const mutation = v.parse(mutationSchema, jsonBody(init));
-    const existing = events.find((e) => e.mutationId === mutation.id);
-    const head = events.at(-1);
-    const headVersion = head ? head.version : 0;
-    if (!existing && headVersion !== mutation.baseVersion) {
-      return Response.json(
-        { item: requireValue(head).item, version: headVersion },
-        { status: 409 },
-      );
-    }
-    const event = existing ?? syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
-    if (!existing) events.push(event);
-    if (options.shouldDrop?.()) throw new TypeError("Simulated network drop after commit");
-    return Response.json(event);
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((path: string, init?: RequestInit) => {
-      if (path === "/api/keys") {
-        return Promise.resolve(
-          Response.json({
-            bundle: options.bundle ?? initial.bundle,
-            version: options.bundleVersion ?? 1,
-          }),
-        );
-      }
-      if (path === "/api/workspaces") return Promise.resolve(Response.json([]));
-      if (path === "/api/sync" && init?.method === "POST") return Promise.resolve(handlePost(init));
-      return Promise.resolve(syncPullResponse(path, events));
-    }),
-  );
-  return () => postAttempts;
-}
-
 it("keeps remote additions across two queued local body snapshots", async () => {
   const vault = initial.bundle.vaults[0];
   const key = vaultKey(vault.id);
@@ -94,7 +52,22 @@ it("keeps remote additions across two queued local body snapshots", async () => 
   prepareBody(pageDocument(item.id));
   await save(item);
   const events: SyncEvent[] = [];
-  installCasMock(events);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/sync" && init?.method === "POST") {
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        const version = events.at(-1)?.version ?? 0;
+        expect(mutation.baseVersion).toBe(version);
+        const event = syncEvent(mutation.item, version + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      }
+      return syncPullResponse(path, events);
+    }),
+  );
   useVault.setState({ session: testSession() });
   await syncNow();
   const base = requireValue(events[0]);
@@ -188,20 +161,38 @@ it("retries a multi-page move without losing a remote body or committing a parti
   await save(b);
   await save(c);
   const store = currentDb();
-  const base = requireValue(await store.items.get(c.id));
+  const first = requireValue(await store.items.get(c.id));
+  const base = requireValue(await store.items.get(b.id));
   await store.queue.clear();
   await store.apply(syncEvent(base.item));
   const remote = loadPage(await decryptItem(key, base.item), base.item.revisionId);
   editPage(remote, { ...readPage(remote), blocks: [paragraph("remote", "remote body")] });
-  const encrypted = await encryptItem(key, vault.id, 1, c.id, snapshotPage(remote));
+  const encrypted = await encryptItem(key, vault.id, 1, b.id, snapshotPage(remote));
   remote.doc.destroy();
 
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const originalEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-  vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
-    started.resolve();
-    await release.promise;
+  let blocked = false;
+  let checkedRollback = false;
+  const encrypt = vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+    const [algorithm] = args;
+    const aad =
+      typeof algorithm !== "string" &&
+      "additionalData" in algorithm &&
+      algorithm.additionalData instanceof Uint8Array
+        ? new TextDecoder().decode(algorithm.additionalData)
+        : "";
+    if (!blocked && aad.includes(b.id)) {
+      blocked = true;
+      started.resolve();
+      await release.promise;
+    } else if (blocked && !checkedRollback && aad.includes(c.id)) {
+      checkedRollback = true;
+      expect(await store.items.get(c.id)).toEqual(first);
+      expect(await store.queue.count()).toBe(0);
+      encrypt.mockRestore();
+    }
     return originalEncrypt(...args);
   });
   const moving = movePage(c.id, b.id, "before");
@@ -209,24 +200,23 @@ it("retries a multi-page move without losing a remote body or committing a parti
   try {
     await store.apply(syncEvent(encrypted, 2));
     expect(await store.queue.count()).toBe(0);
-    expect(requireValue(await store.items.get(b.id)).item.revisionId).not.toBe(
-      encrypted.revisionId,
-    );
+    expect(await store.items.get(c.id)).toEqual(first);
   } finally {
     release.resolve();
   }
   await moving;
+  expect(checkedRollback).toBe(true);
   const items = orderedPages(useVault.getState().items);
   expect(items.map(({ id, order }) => ({ id, order }))).toEqual([
     { id: a.id, order: 0 },
     { id: c.id, order: 1 },
     { id: b.id, order: 2 },
   ]);
-  const moved = requireValue(await store.items.get(c.id));
+  const moved = requireValue(await store.items.get(b.id));
   const value = v.parse(itemSchema, await decryptItem(key, moved.item));
-  expect(value.order).toBe(1);
+  expect(value.order).toBe(2);
   expect(blockText(value)).toBe("remote body");
   const queued = await store.queueByVault(vault.id);
   expect(queued.map(({ item }) => item.id).sort()).toEqual([b.id, c.id].sort());
-  expect(queued.find(({ item }) => item.id === c.id)?.baseVersion).toBe(2);
+  expect(queued.find(({ item }) => item.id === b.id)?.baseVersion).toBe(2);
 });
