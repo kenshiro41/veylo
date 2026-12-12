@@ -313,7 +313,7 @@ it("preserves members query and invitation link across workspace renames without
   expect(fetch.mock.calls.filter(([url]) => url === membersPath)).toHaveLength(1);
 });
 
-it("displays held workspace drafts notice and invokes copy or publish recovery actions", async () => {
+it("reports held drafts queued for sync without an acknowledgement and keeps originals after copying", async () => {
   const recoveryKey = generateRecoveryKey();
   const setup = await setupVault(recoveryKey);
   setup.vakBytes.fill(0);
@@ -356,18 +356,17 @@ it("displays held workspace drafts notice and invokes copy or publish recovery a
   await requireValue(activeStore()).meta.put({ key: "workspaces", value: [rejoined] });
   await lockVault();
   await openVault(recoveryKey);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) =>
-      Response.json(
-        url === "/api/workspaces"
-          ? [rejoined]
-          : url.startsWith("/api/sync?")
-            ? { events: [], cursor: 0, more: false }
-            : [],
-      ),
-    ),
-  );
+  let remoteWorkspaces = [rejoined];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/sync" && init?.method === "POST") {
+      return Response.json({ error: "WORKSPACE_READ_ONLY" }, { status: 403 });
+    }
+    if (url === "/api/keys") return Response.json({ bundle: setup.bundle, version: 1 });
+    if (url === "/api/workspaces") return Response.json(remoteWorkspaces);
+    if (url.startsWith("/api/sync?")) return Response.json({ events: [], cursor: 0, more: false });
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
   useVault.setState({
     session: { ...testSession(), userId: setup.bundle.id },
     workspaceId: setup.bundle.vaults[0].id,
@@ -376,10 +375,20 @@ it("displays held workspace drafts notice and invokes copy or publish recovery a
   mount();
   await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).toBeVisible();
   await expect.element(page.getByText("未送信の下書き")).toBeVisible();
-  await page.getByRole("button", { name: "このワークスペースへ送信" }).click();
+  await page.getByRole("button", { name: "共有の送信待ちに追加" }).click();
   await expect
-    .element(page.getByText("保持していた下書きを再暗号化して送信しました"))
+    .element(
+      page.getByText(
+        "下書きを再暗号化して送信待ちに追加しました。画面上部の同期ステータスで確認できます。",
+      ),
+    )
     .toBeVisible();
+  await expect.poll(() => useVault.getState().syncStatus).toBe("同期を再試行します");
+  expect(fetch).toHaveBeenCalledWith("/api/sync", expect.objectContaining({ method: "POST" }));
+  const queued = await requireValue(activeStore()).queueByVault(created.id);
+  expect(queued.map(({ item }) => ({ id: item.id, keyVersion: item.keyVersion }))).toEqual([
+    { id: draft.id, keyVersion: 2 },
+  ]);
   await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).not.toBeInTheDocument();
 
   await unlockWorkspaces(setup.keys, setup.bundle, [rejoined]);
@@ -393,6 +402,7 @@ it("displays held workspace drafts notice and invokes copy or publish recovery a
       revokedDraft,
     ),
   );
+  remoteWorkspaces = [];
   await requireValue(activeStore()).meta.put({
     key: "workspaces",
     value: [{ ...rejoined, revoked: true }],
@@ -406,8 +416,9 @@ it("displays held workspace drafts notice and invokes copy or publish recovery a
   await expect.element(page.getByText("退会後の下書き")).toBeVisible();
   await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
   await expect
-    .element(page.getByText("保持していた下書きを個人保管庫へコピーしました"))
+    .element(page.getByText("下書きを個人保管庫へコピーしました。元の下書きはこの端末に残ります。"))
     .toBeVisible();
-  await expect.element(page.getByText("退会後の下書き")).not.toBeInTheDocument();
+  expect(await requireValue(activeStore()).items.get(revokedDraft.id)).toBeDefined();
+  await expect.element(page.getByText("退会後の下書き")).toBeVisible();
   expect(useVault.getState().items.map((item) => item.title)).toContain("退会後の下書き");
 });
