@@ -153,6 +153,41 @@ test("reads history, preserves the latest selection and stops broadcasting after
   );
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(403);
 });
+test("delivers a body-only save while the initial selected-page history read is pending", async () => {
+  const author = socket("approved", Date.now() + 3600000, false, {});
+  const reader = socket("approved", Date.now() + 3600000, false, {});
+  room = scopedRoom([author, reader]);
+  const historyStarted = Promise.withResolvers<void>();
+  const releaseHistory = Promise.withResolvers<void>();
+  readHistory.mockImplementationOnce(async (_user, cursor) => {
+    historyStarted.resolve();
+    await releaseHistory.promise;
+    return { events: [], cursor, more: false };
+  });
+  const readId = crypto.randomUUID();
+  const reading = room.webSocketMessage(
+    reader,
+    JSON.stringify({ type: "read", id: readId, cursor: 0, pageId, selection: 1 }),
+  );
+  await historyStarted.promise;
+  const change = mutation();
+  try {
+    await room.webSocketMessage(author, JSON.stringify(change));
+    expect(author.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+      { type: "saved", mutationId: change.id, version: 1, cursor: 1 },
+    ]);
+    expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+      { type: "update", event: syncEvent(change.item) },
+    ]);
+  } finally {
+    releaseHistory.resolve();
+    await reading;
+  }
+  expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+    { type: "update", event: syncEvent(change.item) },
+    { type: "history", id: readId, history: { events: [], cursor: 0, more: false } },
+  ]);
+});
 test("a selective save acknowledges only the version and routes a title independently from the body", async () => {
   const change = mutation();
   change.item.navigation = v.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
