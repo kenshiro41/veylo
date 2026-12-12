@@ -104,12 +104,11 @@ export class VaultPages {
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
     const staged = this.staging.stage(
       { item: currentItem, previous, deleted, mode },
-      () =>
-        this.actions().ensurePageDocument(currentItem.id, {
-          createFrom: currentItem,
-          allowMissing: true,
-          deleted,
-        }),
+      () => this.actions().ensurePageDocument(currentItem.id, {
+        createFrom: currentItem,
+        allowMissing: true,
+        deleted,
+      }),
       assertScope,
     );
     if (previous) set({ items: nextItemsList(state.items, currentItem, deleted) });
@@ -129,12 +128,7 @@ export class VaultPages {
           { runtime: this.runtime, store, key, vault, assertScope },
           [source],
         );
-        this.actions().recordLocalSave(
-          persisted.item,
-          persisted.encrypted,
-          persisted.deleted,
-          sequence,
-        );
+        this.actions().recordLocalSave(persisted.item, persisted.encrypted, persisted.deleted, sequence);
         if (this.runtime.dirtyPages.get(currentItem.id) === sequence) {
           set({
             items: nextItemsList(useVault.getState().items, persisted.item, persisted.deleted),
@@ -146,9 +140,7 @@ export class VaultPages {
       });
     this.runtime.pendingPageSave = write;
     this.runtime.writes = write;
-    write
-      .finally(staged.release)
-      .catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
+    write.finally(staged.release).catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
@@ -157,7 +149,9 @@ export class VaultPages {
     if (!page || page.doc !== doc) {
       return this.rejectBeforeWrite(id, new Error("ページが切り替わりました"));
     }
-    return this.saveItem(requireValue(this.runtime.crdt).readPage(page), false, false, "editor");
+    const item = requireValue(this.runtime.crdt).readPage(page);
+    const current = useVault.getState().items.find((entry) => entry.id === id);
+    return this.saveItem({ ...item, ...current, blocks: item.blocks }, false, false, "editor");
   };
   restoreRevision = async (item: Item) => {
     assertWorkspaceWritable();
@@ -221,10 +215,8 @@ export class VaultPages {
     } while (pendingWrites !== this.runtime.writes);
     for (const id of this.runtime.dirtyPages.keys()) {
       const page = await this.actions().ensurePageDocument(id);
-      const candidateItem =
-        useVault.getState().items.find((candidateItem2) => candidateItem2.id === id) ??
-        requireValue(this.runtime.crdt).readPage(page);
-      await this.save(candidateItem, requireValue(this.runtime.crdt).pageDeleted(page));
+      const crdt = requireValue(this.runtime.crdt);
+      await this.saveItem(crdt.readPage(page), crdt.pageDeleted(page), false, "editor");
     }
   };
   add = async (parentId: string | null = null) => {
@@ -262,12 +254,7 @@ export class VaultPages {
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
     const staged = changes.map((item) =>
       this.staging.stage(
-        {
-          item,
-          previous: state.items.find((page) => page.id === item.id),
-          deleted: false,
-          mode: "edit",
-        },
+        { item, previous: state.items.find((page) => page.id === item.id), deleted: false, mode: "edit" },
         () => this.actions().ensurePageDocument(item.id),
         assertScope,
       ),

@@ -92,17 +92,14 @@ export class PageEditStaging {
     },
   ) {
     const { runtime } = this;
-    const source = captured ?? snapshot(runtime, await load());
     const prior = await previous;
+    assertScope();
+    const source = captured ?? prior ?? snapshot(runtime, await load());
     assertScope();
     const page = openSnapshot(runtime, prior ?? source);
     try {
-      if (edit.mode === "editor") {
-        this.mergeCaptured(page, source);
-      } else {
-        applyEdit(runtime, page, edit);
-        if (prior) this.mergeCaptured(page, source);
-      }
+      applyEdit(runtime, page, edit);
+      if (prior && captured) this.mergeCaptured(page, captured);
       return snapshot(runtime, page);
     } finally {
       page.doc.destroy();
@@ -156,9 +153,7 @@ async function prepareWrite(write: PageWrite, source: Snapshot) {
     const row = await store.items.get(page.id);
     assertScope();
     const conflict =
-      row &&
-      row.item.revisionId !== source.revision &&
-      !(await mergePersistedPage(write, page, row))
+      row && row.item.revisionId !== source.revision && !(await mergePersistedPage(write, page, row))
         ? row
         : undefined;
     const current = snapshot(runtime, page);
@@ -185,13 +180,9 @@ async function commitWrites(write: PageWrite, prepared: PreparedWrite[]) {
     else await store.save(encrypted, expectedRevision);
   };
   if (prepared.length === 1) return commit(prepared[0]);
-  await store.transaction(
-    "rw",
-    [store.items, store.queue, store.revisions, store.conflicts],
-    async () => {
-      for (const entry of prepared) await commit(entry);
-    },
-  );
+  await store.transaction("rw", [store.items, store.queue, store.revisions, store.conflicts], async () => {
+    for (const entry of prepared) await commit(entry);
+  });
 }
 
 function publishWrite(write: PageWrite, prepared: PreparedWrite) {
@@ -213,7 +204,7 @@ function publishWrite(write: PageWrite, prepared: PreparedWrite) {
 // All ordinary page writes share revision CAS; multi-page writes commit as a single transaction.
 export async function persistEditedPages(write: PageWrite, sources: Snapshot[]) {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const prepared = [];
+    const prepared: PreparedWrite[] = [];
     for (const source of sources) prepared.push(await prepareWrite(write, source));
     try {
       await commitWrites(write, prepared);
