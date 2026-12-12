@@ -1310,6 +1310,8 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   let failOnce = true;
   let loseAck = false;
   let removed = false;
+  let memberBActive = true;
+  let presentedMembershipB = membershipB;
   let ownerGrant: unknown;
   const segments = new Map<number, unknown>();
   let remoteList: Workspace[] = [{ ...created, rotationPending: true }];
@@ -1319,13 +1321,19 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
       `GET /api/workspaces/${created.id}/members`,
       () =>
         Response.json([
-          { id: membershipB, userId: member.bundle.id, role: "editor" },
+          ...(memberBActive
+            ? [{ id: presentedMembershipB, userId: member.bundle.id, role: "editor" }]
+            : []),
           ...(removed ? [] : [{ id: membershipC, userId: crypto.randomUUID(), role: "viewer" }]),
         ]),
     ],
     [
       `GET /api/workspaces/${created.id}/recipients`,
-      () => Response.json([ownRecipient, recipientB]),
+      () =>
+        Response.json([
+          ownRecipient,
+          ...(memberBActive ? [{ ...recipientB, membershipId: presentedMembershipB }] : []),
+        ]),
     ],
     [
       `POST /api/workspaces/${created.id}/grant/options`,
@@ -1355,6 +1363,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
           return Response.json({ error: "TIMEOUT" }, { status: 500 });
         }
         removed = true;
+        if (body.removedMembershipIds.includes(membershipB)) memberBActive = false;
         segments.set(body.history.head.keyVersion, body.history);
         ownerGrant = {
           ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
@@ -1409,6 +1418,16 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   });
   const ownerVerifyCode = await workspaceVerificationCode(created.id);
   expect(ownerVerifyCode.startsWith("wsverify1.")).toBe(true);
+
+  await removeWorkspaceMembers(created.id, [membershipB]);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
+  const authorizedCount = postedRotations.length;
+  memberBActive = true;
+  presentedMembershipB = crypto.randomUUID();
+  // Re-verifying the same device cannot authorize a new membership.
+  await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
+  expect(postedRotations).toHaveLength(authorizedCount);
 });
 
 it("auto-claims pending grants via syncNow and fails closed per workspace on invalid grant without locking personal vault", async () => {
