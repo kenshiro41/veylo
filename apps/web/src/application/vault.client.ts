@@ -23,6 +23,7 @@ import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.clien
 import {
   copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
   listHeldWorkspaceDrafts as listHeldDrafts,
+  recoverHeldWorkspaceDrafts,
   publishHeldWorkspaceDrafts as publishHeldDrafts,
 } from "@/application/workspaces/workspace-held-drafts.client";
 import {
@@ -199,37 +200,12 @@ export function listHeldWorkspaceDrafts() {
   });
 }
 
-export async function copyHeldWorkspaceDraftsToPersonal(workspaceId: string) {
-  const store = runtime.requireStore();
-  const epoch = runtime.generation;
-  const bundle = requireValue(useVault.getState().bundle);
-  const result = await copyHeldDrafts({
-    store,
-    bundle,
-    keys: runtime.keys,
-    workspaceId,
-    assertOpen: () => actions.assertOpenGeneration(epoch),
-  });
-  await actions.refresh();
-  actions.syncInBackground();
-  return result;
-}
+export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
+  recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, copyHeldDrafts);
 
-export async function publishHeldWorkspaceDrafts(workspaceId: string) {
+export function publishHeldWorkspaceDrafts(workspaceId: string) {
   workspacesActions.requireWorkspaceCloud();
-  const store = runtime.requireStore();
-  const epoch = runtime.generation;
-  const bundle = requireValue(useVault.getState().bundle);
-  const result = await publishHeldDrafts({
-    store,
-    bundle,
-    keys: runtime.keys,
-    workspaceId,
-    assertOpen: () => actions.assertOpenGeneration(epoch),
-  });
-  await actions.refresh();
-  actions.syncInBackground();
-  return result;
+  return recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, publishHeldDrafts);
 }
 
 export const {

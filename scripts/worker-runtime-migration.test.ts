@@ -17,13 +17,16 @@ async function priorSchema(db: Database, nextMigration = migration) {
       ('private', 'owner', 'notes', 1, 0), ('workspace', 'owner', 'workspace', 1, 0);`);
 }
 
-test("moves existing workspaces and member rows cleanly across migrations 0017 through 0019", async () => {
+test("preserves workspace data and backfills joined generations across migrations 0017 through 0019", async () => {
   using db = new Database(":memory:");
   const nextMigration = "0017_workspace_rotation_pending.sql";
   await priorSchema(db, nextMigration);
-  db.exec(`INSERT INTO workspaces (id, owner_id, metadata) VALUES ('workspace', 'owner', '"name"');
+  db.exec(`INSERT INTO users (id, bundle, created_at) VALUES ('member', '{}', 0);
+    UPDATE vaults SET key_version = 3 WHERE id = 'workspace';
+    INSERT INTO workspaces (id, owner_id, metadata) VALUES ('workspace', 'owner', '"name"');
     INSERT INTO workspace_members (id, workspace_id, user_id, access, role)
-      VALUES ('membership', 'workspace', 'owner', '"wrapped-key"', 'editor');
+      VALUES ('owner-membership', 'workspace', 'owner', '"owner-wrap"', 'editor'),
+             ('rejoined-membership', 'workspace', 'member', '"rejoined-wrap"', 'viewer');
     INSERT INTO workspace_invitations (id, workspace_id, token_hash, encrypted_key, expires_at, role)
       VALUES ('invitation', 'workspace', 'hash', '"encrypted-key"', 10, 'viewer');`);
   const invitations = db.query("SELECT * FROM workspace_invitations").all();
@@ -32,14 +35,22 @@ test("moves existing workspaces and member rows cleanly across migrations 0017 t
   expect(db.query("SELECT * FROM workspaces").all()).toEqual([
     { id: "workspace", owner_id: "owner", metadata: '"name"', rotation_pending: 0 },
   ]);
-  expect(db.query("SELECT * FROM workspace_members").all()).toEqual([
+  expect(db.query("SELECT * FROM workspace_members ORDER BY id").all()).toEqual([
     {
-      id: "membership",
+      id: "owner-membership",
       workspace_id: "workspace",
       user_id: "owner",
-      access: '"wrapped-key"',
+      access: '"owner-wrap"',
       role: "editor",
       joined_key_version: 1,
+    },
+    {
+      id: "rejoined-membership",
+      workspace_id: "workspace",
+      user_id: "member",
+      access: '"rejoined-wrap"',
+      role: "viewer",
+      joined_key_version: 3,
     },
   ]);
   expect(db.query("SELECT * FROM workspace_invitations").all()).toEqual(invitations);

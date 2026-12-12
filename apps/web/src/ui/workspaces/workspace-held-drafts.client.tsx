@@ -27,13 +27,13 @@ function useHeldDraftItemModel(
   const handleCopy = () =>
     perform(
       () => copyHeldWorkspaceDraftsToPersonal(entry.workspaceId),
-      "保持していた下書きを個人保管庫へコピーしました",
+      "下書きを個人保管庫へコピーしました。元の下書きはこの端末に残ります。",
       onResolved,
     );
   const handlePublish = () =>
     perform(
       () => publishHeldWorkspaceDrafts(entry.workspaceId),
-      "保持していた下書きを再暗号化して送信しました",
+      "下書きを再暗号化して送信待ちに追加しました。画面上部の同期ステータスで確認できます。",
       onResolved,
     );
   return { handleCopy, handlePublish };
@@ -67,7 +67,7 @@ function HeldWorkspaceDraftItem({
         <Button label="個人保管庫へコピー" busy={busy} onClick={handleCopy} />
         {entry.canPublish && (
           <Button
-            label="このワークスペースへ送信"
+            label="共有の送信待ちに追加"
             busy={busy}
             disabled={!connected}
             onClick={handlePublish}

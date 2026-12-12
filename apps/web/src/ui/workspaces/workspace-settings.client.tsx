@@ -239,6 +239,7 @@ function useWorkspaceLeave({
 function WorkspaceLeave(props: WorkspaceLeaveProps) {
   const { name, busy, connected } = props;
   const { confirming, trigger, toggle, cancel, leave, onKeyDown } = useWorkspaceLeave(props);
+  if (!import.meta.env.DEV) return null;
   return (
     <>
       <SectionHeading>脱退</SectionHeading>
