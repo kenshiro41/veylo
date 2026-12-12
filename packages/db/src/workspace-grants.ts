@@ -78,7 +78,17 @@ function buildRotationConditions(
       and not exists (select 1 from json_each(${membersJson}) cm
         where json_extract(cm.value, '$.membershipId') = m.id
           and json_extract(cm.value, '$.userId') = m.user_id
-          and json_extract(cm.value, '$.role') = m.role)
+          and (m.user_id <> ${ownerId} or json_extract(cm.value, '$.role') = m.role)
+          and m.role = (
+            select case when w.last_rotation_checkpoint is null
+              then json_extract(cm.value, '$.role')
+              else (select json_extract(pm.value, '$.role')
+                from json_each(w.last_rotation_checkpoint, '$.members') pm
+                where json_extract(pm.value, '$.membershipId') = m.id
+                  and json_extract(pm.value, '$.userId') = m.user_id)
+              end
+            from workspaces w where w.id = m.workspace_id
+          ))
   ) and not exists (
     select 1 from json_each(${membersJson}) cm
     where not exists (
@@ -86,7 +96,6 @@ function buildRotationConditions(
       where m.workspace_id = ${workspaceId}
         and m.id = json_extract(cm.value, '$.membershipId')
         and m.user_id = json_extract(cm.value, '$.userId')
-        and m.role = json_extract(cm.value, '$.role')
         and not exists (select 1 from json_each(${removedJson}) r where r.value = m.id)
     )
   )`;
@@ -206,6 +215,14 @@ function buildRotationStatements(
           sql`${workspaceMembers.id} in (select value from json_each(${removedJson}))`,
         ),
       ),
+    db
+      .update(workspaceMembers)
+      .set({
+        role: sql`(select json_extract(cm.value, '$.role')
+          from json_each(${JSON.stringify(input.checkpoint.members)}) cm
+          where json_extract(cm.value, '$.membershipId') = ${workspaceMembers.id})`,
+      })
+      .where(and(eq(workspaceMembers.workspaceId, workspaceId), committed)),
     db
       .delete(workspaceInvitations)
       .where(and(eq(workspaceInvitations.workspaceId, workspaceId), committed)),

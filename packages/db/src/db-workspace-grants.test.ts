@@ -439,3 +439,86 @@ it("retires individual grants on device revocation, recovery, and member departu
   expect(entry).toMatchObject({ keyVersion: 3, grantRequired: true });
   expect(entry?.rotationPending).toBeUndefined();
 });
+
+it("commits signed role changes with the key generation and retains member access", async () => {
+  const f = await setupSharedFixture();
+  const ownerId = f.owner.bundle.id;
+  const memberId = f.member.bundle.id;
+  const recipients = await f.ownerDb.listWorkspaceRecipients(ownerId, f.workspaceId);
+  const history = makeHistorySegment(f.workspaceId, 1);
+  const initial = makeRotation(f, recipients, history);
+  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, initial)).toBe(
+    "committed",
+  );
+  expect(
+    await f.ownerDb.changeWorkspaceRole(ownerId, f.workspaceId, f.membership1, "viewer"),
+  ).toBe(false);
+  const viewerHistory = {
+    ...makeHistorySegment(f.workspaceId, 2, "K"),
+    previous: history.head,
+    keyVersions: [2],
+  };
+  const viewer = makeRotation(
+    f,
+    recipients.map((recipient) =>
+      recipient.membershipId === f.membership1 ? { ...recipient, role: "viewer" } : recipient,
+    ),
+    viewerHistory,
+  );
+  const downgrade = {
+    ...viewer,
+    baseMetadata: history.envelope,
+    removedMembershipIds: [],
+    checkpoint: {
+      ...viewer.checkpoint,
+      removedMembershipIds: [],
+      previousCheckpointDigest: initial.checkpointDigest,
+    },
+  };
+  expect(
+    await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, {
+      ...downgrade,
+      checkpoint: { ...downgrade.checkpoint, previousCheckpointDigest: "Z".repeat(43) },
+    }),
+  ).toBe("conflict");
+  expect(await f.memberDb.vault(memberId, f.workspaceId)).toMatchObject({
+    keyVersion: 2,
+    writable: true,
+  });
+  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, downgrade)).toBe(
+    "committed",
+  );
+  expect(await f.memberDb.vault(memberId, f.workspaceId)).toMatchObject({
+    keyVersion: 3,
+    writable: false,
+  });
+  expect(
+    await f.memberDb.claimWorkspaceKeyGrant(memberId, f.member.deviceId, f.workspaceId),
+  ).toMatchObject({ checkpoint: downgrade.checkpoint });
+  const editorHistory = {
+    ...makeHistorySegment(f.workspaceId, 3, "L"),
+    previous: viewerHistory.head,
+    keyVersions: [3],
+  };
+  const editor = makeRotation(f, recipients, editorHistory);
+  const upgrade = {
+    ...editor,
+    baseMetadata: viewerHistory.envelope,
+    removedMembershipIds: [],
+    checkpoint: {
+      ...editor.checkpoint,
+      removedMembershipIds: [],
+      previousCheckpointDigest: downgrade.checkpointDigest,
+    },
+  };
+  expect(await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, upgrade)).toBe(
+    "committed",
+  );
+  expect(await f.memberDb.vault(memberId, f.workspaceId)).toMatchObject({
+    keyVersion: 4,
+    writable: true,
+  });
+  expect(
+    await f.memberDb.claimWorkspaceKeyGrant(memberId, f.member.deviceId, f.workspaceId),
+  ).toMatchObject({ checkpoint: upgrade.checkpoint });
+});
