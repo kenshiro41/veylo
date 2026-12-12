@@ -4,12 +4,30 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import { closeAccountStore, lockVault, useVault } from "@/application/vault.client";
+import { page, userEvent } from "vite-plus/test/browser";
+import {
+  activeStore,
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  useVault,
+} from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
-import { keyBundleSchema } from "@veylo/shared";
-import { deleteAllAccountStores } from "@veylo/storage";
+import { createItem } from "@veylo/core";
+import {
+  encryptItem,
+  generateRecoveryKey,
+  newWorkspace,
+  rotateWorkspace,
+  setupVault,
+  unlockWorkspaces,
+  workspaceKeyBytes,
+  wrapWorkspaceKey,
+} from "@veylo/crypto";
+import { keyBundleSchema, requireValue, type Workspace } from "@veylo/shared";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
@@ -112,11 +130,12 @@ it.each(["viewer", "editor"] as const)(
       .element(page.getByRole("button", { name: "招待リンクを発行" }))
       .not.toBeInTheDocument();
     const leave = page.getByRole("button", { name: "ワークスペースから脱退", exact: true });
-    await expect.element(leave).toBeDisabled();
-    await expect.element(page.getByText("脱退機能は準備中です。")).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "パスキーで確認して脱退" }))
-      .not.toBeInTheDocument();
+    await leave.click();
+    const confirm = page.getByRole("button", { name: "パスキーで確認して脱退" });
+    await expect.element(confirm).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(leave).toHaveFocus();
     expect(fetch.mock.calls).toHaveLength(1);
     expect(fetch).toHaveBeenCalledWith(path, expect.anything());
   },
@@ -292,4 +311,103 @@ it("preserves members query and invitation link across workspace renames without
   flushSync(() => useVault.setState({ workspaces: [{ ...workspace, name: "Renamed Team" }] }));
   await expect.element(page.getByLabelText("ワークスペース名")).toHaveValue("Renamed Team");
   expect(fetch.mock.calls.filter(([url]) => url === membersPath)).toHaveLength(1);
+});
+
+it("displays held workspace drafts notice and invokes copy or publish recovery actions", async () => {
+  const recoveryKey = generateRecoveryKey();
+  const setup = await setupVault(recoveryKey);
+  setup.vakBytes.fill(0);
+  const store = await openAccountStore(setup.bundle.id);
+  registerAccount(setup.bundle.id, "local", true);
+  useVault.reset({ phase: "setup", accountId: setup.bundle.id, hasLocalVault: true });
+  await store.meta.put({ key: "bundle", value: setup.bundle });
+  await openVault(recoveryKey);
+
+  const ownerId = crypto.randomUUID();
+  const created = await newWorkspace(setup.bundle, setup.keys, "旧チーム");
+  const base: Workspace = {
+    ...created,
+    ownerId,
+    role: "editor",
+    membershipId: crypto.randomUUID(),
+    joinedKeyVersion: 1,
+  };
+  await unlockWorkspaces(setup.keys, setup.bundle, [base]);
+  const draft = { ...createItem(), title: "未送信の下書き" };
+  await requireValue(activeStore()).save(
+    await encryptItem(requireValue(setup.keys.get(created.id)), created.id, 1, draft.id, draft),
+  );
+  const rotated = await rotateWorkspace(setup.bundle, setup.keys, base);
+  const newMembership = crypto.randomUUID();
+  const rejoined: Workspace = {
+    ...rotated,
+    role: "editor",
+    membershipId: newMembership,
+    joinedKeyVersion: 2,
+    access: await wrapWorkspaceKey(
+      setup.bundle,
+      setup.keys,
+      created.id,
+      await workspaceKeyBytes(setup.keys, setup.bundle, rotated),
+      rotated.history,
+      newMembership,
+    ),
+  };
+  await requireValue(activeStore()).meta.put({ key: "workspaces", value: [rejoined] });
+  await lockVault();
+  await openVault(recoveryKey);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url === "/api/workspaces"
+          ? [rejoined]
+          : url.startsWith("/api/sync?")
+            ? { events: [], cursor: 0, more: false }
+            : [],
+      ),
+    ),
+  );
+  useVault.setState({
+    session: { ...testSession(), userId: setup.bundle.id },
+    workspaceId: setup.bundle.vaults[0].id,
+  });
+
+  mount();
+  await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).toBeVisible();
+  await expect.element(page.getByText("未送信の下書き")).toBeVisible();
+  await page.getByRole("button", { name: "このワークスペースへ送信" }).click();
+  await expect
+    .element(page.getByText("保持していた下書きを再暗号化して送信しました"))
+    .toBeVisible();
+  await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).not.toBeInTheDocument();
+
+  await unlockWorkspaces(setup.keys, setup.bundle, [rejoined]);
+  const revokedDraft = { ...createItem(), title: "退会後の下書き" };
+  await requireValue(activeStore()).save(
+    await encryptItem(
+      requireValue(setup.keys.get(created.id)),
+      created.id,
+      2,
+      revokedDraft.id,
+      revokedDraft,
+    ),
+  );
+  await requireValue(activeStore()).meta.put({
+    key: "workspaces",
+    value: [{ ...rejoined, revoked: true }],
+  });
+  await lockVault();
+  await openVault(recoveryKey);
+  useVault.setState({
+    session: { ...testSession(), userId: setup.bundle.id },
+    workspaceId: setup.bundle.vaults[0].id,
+  });
+  await expect.element(page.getByText("退会後の下書き")).toBeVisible();
+  await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
+  await expect
+    .element(page.getByText("保持していた下書きを個人保管庫へコピーしました"))
+    .toBeVisible();
+  await expect.element(page.getByText("退会後の下書き")).not.toBeInTheDocument();
+  expect(useVault.getState().items.map((item) => item.title)).toContain("退会後の下書き");
 });
