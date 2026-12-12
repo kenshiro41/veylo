@@ -54,6 +54,13 @@ function buildRotationConditions(
     select 1 from json_each(${removedJson}) r
     where not exists (select 1 from workspace_members m
       where m.workspace_id = ${workspaceId} and m.user_id <> ${ownerId} and m.id = r.value)
+    and not (
+      not exists (select 1 from workspace_members m where m.id = r.value)
+      and exists (select 1 from workspaces w, json_each(w.last_rotation_checkpoint, '$.members') cm
+        where w.id = ${workspaceId} and w.rotation_pending = 1
+          and json_extract(cm.value, '$.membershipId') = r.value
+          and json_extract(cm.value, '$.userId') <> ${ownerId})
+    )
   )`;
   const membersCovered = sql`not exists (
     select 1 from workspace_members m

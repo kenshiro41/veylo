@@ -1432,6 +1432,11 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   const ownerVerifyCode = await workspaceVerificationCode(created.id);
   expect(ownerVerifyCode.startsWith("wsverify1.")).toBe(true);
 
+  // A member can depart independently before the owner explicitly excludes that membership.
+  memberBActive = false;
+  remoteList = remoteList.map((workspace) => ({ ...workspace, rotationPending: true }));
+  await syncNow();
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
   await removeWorkspaceMembers(created.id, [membershipB]);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
   const authorizedCount = postedRotations.length;

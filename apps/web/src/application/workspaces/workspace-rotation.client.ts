@@ -116,13 +116,25 @@ async function workspaceRotationRoster(
   store: LocalStore,
   workspace: Workspace,
   identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
-  { ownerId, removedIds }: { ownerId: string; removedIds: string[] },
+  {
+    ownerId,
+    removedIds,
+    previous,
+  }: { ownerId: string; removedIds: string[]; previous: WorkspaceRotateBody | undefined },
 ) {
   const [members, recipients] = await Promise.all([
     api.v1.workspaces.members.list(workspace.id),
     api.v1.workspaces.recipients(workspace.id),
   ]);
-  validateRemovedMembers(members, ownerId, removedIds);
+  // An explicitly excluded former member may already have departed on D1.
+  // The prior signed roster, not a missing API row, authorizes that exclusion.
+  const removable = [...members];
+  for (const member of previous?.checkpoint.members ?? []) {
+    if (!removable.some(({ id }) => id === member.membershipId)) {
+      removable.push({ id: member.membershipId, userId: member.userId, role: member.role });
+    }
+  }
+  validateRemovedMembers(removable, ownerId, removedIds);
   const retainedRecipients = recipients.filter((r) => !removedIds.includes(r.membershipId));
   const owner = retainedRecipients.find(
     (r) => r.deviceId === identity.deviceId && r.userId === ownerId,
@@ -163,6 +175,7 @@ async function signAndStageRotation(params: {
   const roster = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: bundle.id,
     removedIds,
+    previous,
   });
   assertAuthorizedRoster(previous, workspace, roster, removedIds);
   const rotationId = crypto.randomUUID();
@@ -271,11 +284,14 @@ export async function stopSharedWorkspace(params: {
     throw new Error("共有を停止できるのは所有者だけです");
   }
   if (workspace.grantRequired) {
-    const members = await api.v1.workspaces.members.list(workspace.id);
+    const previous = await loadAuthorizedWorkspaceRotation(store, workspace.id);
+    if (!previous) throw new Error("検証済みの参加資格がありません");
     return rotateSharedWorkspace({
       ...params,
       workspace,
-      removedMembershipIds: members.map(({ id }) => requireValue(id)),
+      removedMembershipIds: previous.checkpoint.members
+        .filter((member) => member.userId !== bundle.id)
+        .map((member) => member.membershipId),
     });
   }
   if (await loadAuthorizedWorkspaceRotation(store, workspace.id)) {

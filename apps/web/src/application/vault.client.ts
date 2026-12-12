@@ -28,6 +28,7 @@ import {
 } from "@/application/workspaces/workspace-held-drafts.client";
 import {
   currentWorkspaceVerificationCode,
+  loadAuthorizedWorkspaceRotation,
   verifyWorkspaceMemberCode,
 } from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
@@ -282,6 +283,33 @@ export const {
   openLocalAccount,
   closeLocalAccount,
 } = actions;
+
+export async function departedWorkspaceMembers(workspaceId: string) {
+  const store = runtime.requireStore();
+  const state = useVault.getState();
+  const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
+  workspacesActions.requireWorkspaceCloud();
+  if (workspace.ownerId !== state.bundle?.id || !workspace.rotationPending) {
+    throw new Error("共有鍵の更新待ち状態ではありません");
+  }
+  const previous = await loadAuthorizedWorkspaceRotation(store, workspaceId);
+  const checkpoint = previous?.checkpoint;
+  if (
+    !checkpoint ||
+    checkpoint.keyVersion !== workspace.keyVersion ||
+    checkpoint.historyDigest !== workspace.history?.head.digest
+  ) {
+    throw new Error("検証済みの参加資格がありません");
+  }
+  const members = await api.v1.workspaces.members.list(workspaceId);
+  if (runtime.store !== store || useVault.getState().session !== state.session) {
+    throw new Error("クラウドセッションが切り替わりました");
+  }
+  const currentIds = new Set(members.map(({ id }) => id));
+  return checkpoint.members.filter(
+    (member) => member.userId !== workspace.ownerId && !currentIds.has(member.membershipId),
+  );
+}
 
 export async function workspaceVerificationCode(workspaceId: string) {
   const store = runtime.requireStore();
