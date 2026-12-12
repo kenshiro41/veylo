@@ -143,12 +143,7 @@ export class VaultPages {
         this.assertWriteGeneration(epoch, accountEpoch);
         page.storedRevision = persisted.encrypted.revisionId;
         const savedItem = persisted.merged ? persisted.item : currentItem;
-        this.actions().recordLocalSave(
-          savedItem,
-          persisted.encrypted,
-          persisted.deleted,
-          sequence,
-        );
+        this.actions().recordLocalSave(savedItem, persisted.encrypted, persisted.deleted, sequence);
         if (persisted.merged && this.runtime.dirtyPages.get(currentItem.id) === sequence) {
           set({ items: nextItemsList(useVault.getState().items, savedItem, persisted.deleted) });
         }
