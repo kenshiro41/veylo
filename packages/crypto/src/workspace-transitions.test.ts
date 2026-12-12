@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { WORKSPACE_GRANT_SUITE, type WorkspaceCheckpoint, type WorkspaceRecipientDevice } from "@veylo/shared";
+import {
+  WORKSPACE_GRANT_SUITE,
+  type WorkspaceCheckpoint,
+  type WorkspaceRecipientDevice,
+} from "@veylo/shared";
 import { generateDeviceKeyPair, signWorkspaceCheckpoint, workspaceCheckpointDigest } from "./index";
 import { retiredWorkspaceDevices, verifyWorkspaceTransition } from "./workspace-transitions";
 
