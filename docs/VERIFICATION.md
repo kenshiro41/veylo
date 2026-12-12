@@ -40,8 +40,11 @@ Knip 6.47.0 の [Bun プラグイン](https://github.com/webpro-nl/knip/blob/kni
 - 暗号・認可・鍵管理・永続化・同期の変更では、正常系に加え、失敗時のデータ保持・権限境界・回復動作を必ず確認します。
 
 ```sh
-bun run test --project node
-bun run test --project browser
+bun run test --project 'node*'
+bun run test --project 'browser*'
+bun run test:projects
+bun run test:doctor --project node
+bun run test:doctor --project browser-packages
 bun run test apps/web/src/application/pages/page-crdt.test.ts
 bun run test packages/sync
 bun run test:e2e tests/e2e/veylo-security.spec.ts
@@ -61,8 +64,8 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 | 種別 / コマンド                 | 対象と役割                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run test` (`node`)         | 純粋関数、スキーマ、API / Server ルート、直接 Miniflare D1 を使う DB テスト（[vite.config.ts](../vite.config.ts) の Vitest Projects 構成）                                                                                                                                                                                                                                                                                                                                                                                      |
-| `bun run test` (`browser`)      | 実 Chromium（Vitest Browser Mode）による Web Crypto、IndexedDB、Web Locks、Yjs / BlockNote、UI、実ブラウザ `fetch` の検証                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `bun run test` (`node*`)        | 純粋関数、スキーマ、API / Server ルート、直接 Miniflare D1 を使う DB テスト（[vite.config.ts](../vite.config.ts) の Vitest Projects 構成）                                                                                                                                                                                                                                                                                                                                                                                      |
+| `bun run test` (`browser*`)     | 実 Chromium（Vitest Browser Mode）による Web Crypto、IndexedDB、Web Locks、Yjs / BlockNote、UI、実ブラウザ `fetch` の検証                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `bun run test:coverage`         | 未読み込みの実装も含めてカバレッジを計測し、`coverage/index.html` と JSON を生成                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `bun run test:cloudflare`       | 実 workerd / D1 / SQLite Durable Objects / R2 / WebSocket における永続化・冪等再送・Hibernation 復帰・端末失効の検証                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `bun run test:deploy`           | デプロイスクリプトと設定生成の検証                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -88,6 +91,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 ## テスト設計と障害注入
 
 - Web、crypto、storage、sync、tests 配下の実ブラウザ固有 API に依存しないテストは `*.node.test.ts` とし、Node project で実行します。Web の application / ui、crypto、storage、sync、tests のその他の `*.test.ts` は Browser Mode で実行します。API client の fetch stub と通信制御・wire schema のテストは Node project で実行し、実ブラウザでの通信は統合テストと E2E で検証します。Node 対象は Browser Mode から除外し、実ブラウザ固有の保証をモックによって置換しません。
+- 非分離は [明示的なファイル一覧](../scripts/vitest-projects.ts) に登録したテストだけに限定します。新規テストは `node-isolated` / `browser` で分離して実行し、モジュールモック・グローバル変更・タイマー・DB 等の共有状態、依存モジュールの副作用と後始末を確認し、通常実行と順序を変えた反復実行の両方で安全性を確認してから opt-in します。既存 opt-in ファイルの変更でこの条件が崩れた場合も一覧から除外します。`bun run test:projects` は CI で Vitest の実際の探索結果と対象集合・分類を比較し、欠落・重複・無効な opt-in を拒否します。Mutation 実行ではファイル単位の計測を保持するため全プロジェクトを分離します。
 
 `bun run ci` は API の実署名・認可の永続化境界を検証する `test:security-audit` と、性能レポートの集計・失敗時出力を検証する `test:performance:report` も実行します。
 

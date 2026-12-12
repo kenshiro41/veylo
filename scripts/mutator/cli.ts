@@ -36,5 +36,7 @@ if (typeof nodeModule.findPackageJSON !== "function") {
 
 const mutatorPackageDir = dirname(requireHere.resolve("@mizchi/mutator/package.json"));
 const cliPath = resolve(mutatorPackageDir, "dist/cli.js");
+// Preserve per-file mutation coverage even for suites that normally share modules.
+process.env.VEYLO_MUTATION_ISOLATE = "1";
 process.argv = [process.execPath, cliPath, ...process.argv.slice(2)];
 await import(cliPath);
