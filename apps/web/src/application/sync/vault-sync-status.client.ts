@@ -174,7 +174,12 @@ export class VaultSyncStatus {
     );
   }
 
-  async publishSyncResult(lockEpoch: number, session: Session | null, accountEpoch: number) {
+  async publishSyncResult(
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch: number,
+    hasPendingWork: () => boolean,
+  ) {
     const store = this.runtime.store;
     if (!store || !this.canPublishSync(lockEpoch, session, accountEpoch)) return;
     const [unverified, pending, conflicts] = await Promise.all([
@@ -183,11 +188,16 @@ export class VaultSyncStatus {
       this.actions().conflictCount(),
     ]);
     if (!this.canPublishSync(lockEpoch, session, accountEpoch)) return;
-    set({
-      syncStatus: unverified ? "未認証の更新があります。所有者に確認してください" : "同期済み",
-      pending,
-      conflicts,
-    });
+    const { unsaved } = useVault.getState();
+    const incomplete = pending > 0 || conflicts > 0 || unsaved > 0;
+    const syncStatus = hasPendingWork()
+      ? "同期しています…"
+      : unverified
+        ? "未認証の更新があります。所有者に確認してください"
+        : incomplete
+          ? "同期未完了"
+          : "同期済み";
+    set({ syncStatus, pending, conflicts });
   }
 
   async handleRunSyncError(
