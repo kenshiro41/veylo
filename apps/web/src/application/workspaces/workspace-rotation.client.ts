@@ -38,7 +38,7 @@ import {
   type WorkspaceRosterApproval,
 } from "./workspace-rotation-roster.client";
 
-async function signAndStageRotation(params: {
+type RotationParams = {
   store: LocalStore;
   bundle: KeyBundle;
   keys: Unlocked;
@@ -50,19 +50,11 @@ async function signAndStageRotation(params: {
   pendingRemovals: WorkspaceRevocations;
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
-}): Promise<WorkspaceRotateBody> {
-  const {
-    store,
-    bundle,
-    keys,
-    workspace,
-    identity,
-    removedIds,
-    previous,
-    staged,
-    assertScope,
-    approval,
-  } = params;
+};
+
+async function signAndStageRotation(params: RotationParams): Promise<WorkspaceRotateBody> {
+  const { store, bundle, keys, workspace, identity, removedIds } = params;
+  const { previous, staged, assertScope, approval } = params;
   const baseVersion = workspace.keyVersion ?? 1;
   const { roster } = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: bundle.id,
@@ -342,11 +334,13 @@ async function rejectedBaseMatches(
 }
 
 function publishedVersionMatches(workspace: Workspace, payload: WorkspaceRotateBody) {
-  return workspace.id === payload.checkpoint.workspaceId &&
+  return (
+    workspace.id === payload.checkpoint.workspaceId &&
     workspace.ownerId === payload.checkpoint.ownerId &&
     workspace.grantRequired &&
     workspace.keyVersion === payload.checkpoint.keyVersion &&
-    workspace.history?.head.digest === payload.checkpoint.historyDigest;
+    workspace.history?.head.digest === payload.checkpoint.historyDigest
+  );
 }
 
 async function publishWorkspaceRotation(
@@ -365,7 +359,10 @@ async function publishWorkspaceRotation(
     assertScope();
     if (!remote?.some((workspace) => publishedVersionMatches(workspace, payload))) {
       const base = remote?.find((workspace) => workspace.id === workspaceId);
-      if (conflict && (await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false))) {
+      if (
+        conflict &&
+        (await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false))
+      ) {
         await discardRejectedRotation(store, payload, assertScope);
       }
       throw error;

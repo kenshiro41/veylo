@@ -1,5 +1,6 @@
 import { readKeyHistory } from "@/application/key-history.client";
-import { useVault } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import { isWorkspaceReadOnly, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, type WorkspaceHistoryReader } from "@veylo/crypto";
 import { type KeyBundle, type Workspace } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -30,4 +31,42 @@ export async function loadWorkspaceState(
       ? { error: "一部のワークスペース名を復号できません。所有者に確認してください" }
       : {}),
   };
+}
+
+export async function flushBeforeRoleChange(
+  runtime: VaultRuntime,
+  actions: VaultActions,
+  state: Parameters<typeof isWorkspaceReadOnly>[0],
+) {
+  const current = useVault.getState();
+  if (
+    current.workspaceId !== state.workspaceId ||
+    isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state)
+  ) {
+    return;
+  }
+  window.dispatchEvent(new Event("veylo:flush"));
+  await runtime.writes.catch(actions.report);
+}
+export function resetPagesForWorkspace(
+  runtime: VaultRuntime,
+  actions: VaultActions,
+  state: Parameters<typeof isWorkspaceReadOnly>[0],
+) {
+  const current = useVault.getState();
+  if (current.workspaceId !== state.workspaceId) {
+    runtime.generation++;
+    actions.clearPages();
+    useVault.setState({ items: [], selected: null });
+    return;
+  }
+  if (
+    isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) ||
+    runtime.dirtyPages.size
+  ) {
+    return;
+  }
+  runtime.generation++;
+  actions.clearPages(false);
+  useVault.setState({ items: [] });
 }

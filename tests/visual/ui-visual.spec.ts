@@ -48,6 +48,7 @@ for (const layout of ["desktop", "mobile"] as const) {
         await page.goto("/");
         await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
         await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
+        await page.locator('img[src="/icon.svg"]').evaluate((image: HTMLImageElement) => image.decode());
         await screenshot(page, `gate-${layout}-${theme}.png`);
 
         await createVaultOnPage(page);

@@ -31,7 +31,9 @@ function workspaceSignerAuthorized(previous: WorkspaceCheckpoint, next: Workspac
 }
 
 function membershipIdentities(members: WorkspaceCheckpoint["members"]) {
-  return members.map(({ membershipId, userId }) => JSON.stringify([membershipId, userId])).toSorted();
+  return members
+    .map(({ membershipId, userId }) => JSON.stringify([membershipId, userId]))
+    .toSorted();
 }
 
 function validMembershipTransition(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
