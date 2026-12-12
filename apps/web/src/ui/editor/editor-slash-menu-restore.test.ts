@@ -115,16 +115,22 @@ function findOption(labelPrefix: string): HTMLElement {
   return option;
 }
 
-function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
+function getUndoManager(editor: VeyloEditor): Y.UndoManager {
   const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
-  undoManager?.stopCapturing();
-  const initialUndo = undoManager?.undoStack.length ?? 0;
+  if (!(undoManager instanceof Y.UndoManager)) throw new Error("Missing Yjs undo manager");
+  return undoManager;
+}
+
+function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
+  const undoManager = getUndoManager(editor);
+  undoManager.stopCapturing();
+  const initialUndo = undoManager.undoStack.length;
   const updates: Uint8Array[] = [];
   doc.on("update", (u: Uint8Array) => updates.push(u));
   return {
     expectUnchanged: () => {
       expect(updates).toHaveLength(0);
-      expect(undoManager?.undoStack.length ?? 0).toBe(initialUndo);
+      expect(undoManager.undoStack.length).toBe(initialUndo);
     },
   };
 }
@@ -427,13 +433,22 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
-    expect(editor.document[1]).toMatchObject({ type: "heading", props: { level: 2 } });
+    const heading = editor.document[1];
+    expect(heading).toMatchObject({ type: "heading", props: { level: 2 }, content: [] });
     expect(editor.isFocused()).toBe(true);
+
+    // Undo the subsequent typing independently of the menu's insertion.
+    getUndoManager(editor).stopCapturing();
     await userEvent.keyboard("edit-probe");
     expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
     await userEvent.keyboard("{Control>}z{/Control}");
     expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
-    expect(editor.document[1]?.content ?? []).toEqual([]);
+    expect(editor.document[1]).toMatchObject({
+      id: heading.id,
+      type: "heading",
+      props: { level: 2 },
+      content: [],
+    });
 
     doc.destroy();
   });
