@@ -10,11 +10,7 @@ import {
 import { movePage, pageDocument, save, syncNow, useVault } from "@/application/vault.client";
 import { createItem, itemSchema, orderedPages } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
-import {
-  type SyncEvent,
-  mutationSchema,
-  recordSchema,
-} from "../packages/shared/src/index";
+import { type SyncEvent, mutationSchema, recordSchema } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
