@@ -146,20 +146,23 @@ export class VaultPages {
       });
     this.runtime.pendingPageSave = write;
     this.runtime.writes = write;
-    write
-      .finally(staged.release)
-      .catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
+    write.then(staged.release, (error: unknown) => {
+      staged.release();
+      this.handleWriteFailure(epoch, accountEpoch, error);
+    });
     return write;
   };
   save = (item: Item, deleted = false) => this.saveItem(item, deleted, false);
   saveEditorBody = (id: string, doc: PageDocument["doc"]) => {
-    const page = this.runtime.pageDocuments.get(id);
-    if (!page || page.doc !== doc) {
-      return this.rejectBeforeWrite(id, new Error("ページが切り替わりました"));
+    try {
+      const page = this.runtime.pageDocuments.get(id);
+      if (!page || page.doc !== doc) throw new Error("ページが切り替わりました");
+      const item = requireValue(this.runtime.crdt).readPage(page);
+      const current = useVault.getState().items.find((entry) => entry.id === id);
+      return this.saveItem({ ...item, ...current, blocks: item.blocks }, false, false, "editor");
+    } catch (error) {
+      return this.rejectBeforeWrite(id, error);
     }
-    const item = requireValue(this.runtime.crdt).readPage(page);
-    const current = useVault.getState().items.find((entry) => entry.id === id);
-    return this.saveItem({ ...item, ...current, blocks: item.blocks }, false, false, "editor");
   };
   restoreRevision = async (item: Item) => {
     assertWorkspaceWritable();
@@ -296,9 +299,11 @@ export class VaultPages {
         return this.afterLocalWrite(vault.id, epoch, accountEpoch);
       });
     this.runtime.writes = write;
-    write
-      .finally(() => staged.forEach(({ release }) => release()))
-      .catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
+    const release = () => staged.forEach((entry) => entry.release());
+    write.then(release, (error: unknown) => {
+      release();
+      this.handleWriteFailure(epoch, accountEpoch, error);
+    });
     return write;
   };
   importNotion = (data: NotionImport) => {

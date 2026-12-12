@@ -196,6 +196,11 @@ export class VaultReading {
       incoming.doc.destroy();
       return;
     }
+    const current = this.runtime.pageDocuments.get(row.id);
+    if (current && current.base !== incoming.base && this.runtime.dirtyPages.has(row.id)) {
+      incoming.doc.destroy();
+      return;
+    }
     const page = this.mergeStoredPage(incoming);
     page.storedRevision = row.item.revisionId;
     syncLoadedFromDoc(this.runtime, page, row.version);
