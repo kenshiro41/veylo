@@ -320,6 +320,8 @@ export const {
   closeLocalAccount,
 } = actions;
 
+export const previewWorkspaceRosterChange = workspacesActions.previewWorkspaceRosterChange;
+
 export async function departedWorkspaceMembers(workspaceId: string) {
   const store = runtime.requireStore();
   const state = useVault.getState();

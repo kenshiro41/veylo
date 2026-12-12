@@ -23,18 +23,25 @@ export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId
 // An uncertain request is retried with the original signed body, never inferred to be committed.
 export async function stageWorkspaceRotation(
   store: LocalStore,
-  previous: WorkspaceRotateBody | undefined,
-  next: WorkspaceRotateBody,
+  { previous, staged, payload }: {
+    previous: WorkspaceCheckpoint | undefined;
+    staged: WorkspaceRotateBody | undefined;
+    payload: WorkspaceRotateBody;
+  },
   assertScope: () => void,
 ) {
-  const workspaceId = next.checkpoint.workspaceId;
+  const workspaceId = payload.checkpoint.workspaceId;
   await store.transaction("rw", store.meta, async () => {
     assertScope();
     const current = await loadStagedWorkspaceRotation(store, workspaceId);
-    if (JSON.stringify(current) !== JSON.stringify(previous)) {
+    const confirmed = await loadConfirmedWorkspaceCheckpoint(store, workspaceId);
+    if (
+      JSON.stringify(current) !== JSON.stringify(staged) ||
+      JSON.stringify(confirmed) !== JSON.stringify(previous)
+    ) {
       throw new Error("共有鍵の配布状態が更新されました");
     }
-    await store.meta.put({ key: rotationKey(workspaceId), value: next });
+    await store.meta.put({ key: rotationKey(workspaceId), value: payload });
     assertScope();
   });
 }
