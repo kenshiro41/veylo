@@ -21,7 +21,6 @@ export function upgradeSocket(c: Ctx, pageId: string) {
       headers: {
         ...(workspaceId ? { "X-Veylo-Workspace": workspaceId } : {}),
         "X-Veylo-Notify": c.req.query("notify") ?? "",
-        "X-Veylo-Workspace-Membership": c.req.query("membership") === "1" ? "1" : "",
       },
     };
   });
