@@ -1,7 +1,22 @@
 import { api, ApiError } from "@veylo/api-client";
 import { type Session } from "@veylo/shared";
 
+export const SESSION_LOCK = "veylo-session";
 export const SESSION_ROTATED = "veylo-session-rotated";
+
+export async function withSessionProbe<T>(source: "sync" | "socket", probe: () => Promise<T>) {
+  const browser: Partial<Pick<Navigator, "locks">> = navigator;
+  if (!browser.locks) return probe();
+  // Logout holds the exclusive lock while draining sync. Leave verification queued on contention.
+  return browser.locks.request(
+    SESSION_LOCK,
+    { mode: "shared", ifAvailable: source === "sync" },
+    (lock) => {
+      if (!lock) throw new TypeError("Session change in progress");
+      return probe();
+    },
+  );
+}
 
 function sessionEnvelopeKey(session: Session) {
   const envelope = session.encryptedDisplayName;

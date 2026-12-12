@@ -1,4 +1,4 @@
-import { SESSION_ROTATED } from "@/application/account/session-changes.client";
+import { SESSION_ROTATED, withSessionProbe } from "@/application/account/session-changes.client";
 
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
@@ -232,7 +232,10 @@ export class ManagedSocket {
   private async verifyAndReconnect(attempt: number, verify: ManagedSocketReconnectVerifier) {
     let apply: () => ManagedSocketVerifyOutcome;
     try {
-      apply = await verify();
+      apply = await withSessionProbe("socket", async () => {
+        if (this.stopped || attempt !== this.retryGeneration) return () => "stop" as const;
+        return verify();
+      });
     } catch {
       apply = () => "retry";
     }

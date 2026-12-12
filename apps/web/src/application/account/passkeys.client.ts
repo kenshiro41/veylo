@@ -1,6 +1,6 @@
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
 import * as v from "valibot";
-import { SESSION_ROTATED } from "@/application/account/session-changes.client";
+import { SESSION_LOCK, SESSION_ROTATED } from "@/application/account/session-changes.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
@@ -341,7 +341,7 @@ async function optionalRegistrationPrf(
 export async function withSessionChange<T>(action: () => Promise<T>, signal?: AbortSignal) {
   const browser: Partial<Pick<Navigator, "locks">> = navigator;
   signal?.throwIfAborted();
-  return browser.locks ? browser.locks.request("veylo-session", { signal }, action) : action();
+  return browser.locks ? browser.locks.request(SESSION_LOCK, { signal }, action) : action();
 }
 
 export function reauthenticate(store?: LocalStore | null) {

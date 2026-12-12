@@ -197,7 +197,9 @@ it("times out lost acknowledgements and stops reconnecting after an authorizatio
   Socket.instances[1].close(1008, "SESSION_EXPIRED");
   await vi.advanceTimersByTimeAsync(60000);
   expect(Socket.instances).toHaveLength(2);
-  expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }) as unknown);
+  await vi.waitFor(() =>
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }) as unknown),
+  );
 });
 it("rejects unexpected data frames and cancels reconnect when the vault closes", async () => {
   const event = syncEvent();
@@ -335,7 +337,7 @@ it("ignores stale session verification results after resume() establishes a newe
   const first = await start();
   first.close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
   expect(requireValue(connection).resume()).toBe(true);
   const second = requireValue(Socket.instances.at(1));
@@ -352,7 +354,7 @@ it("ignores stale session verification results after resume() establishes a newe
   const third = requireValue(Socket.instances.at(2));
   third.close(1006, "");
   await vi.advanceTimersByTimeAsync(2000);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
 
   expect(requireValue(connection).resume()).toBe(true);
   const fourth = requireValue(Socket.instances.at(3));

@@ -73,6 +73,8 @@ stateDiagram-v2
 | `Connecting` / `Open` / `Ready` | `close()`                                                                                  | `TerminalClosed`   | タイマーと検証を破棄して再接続を停止                                                                                                                                                                                                                                                                                         |
 | `Connecting` / `Open` / `Ready` | `1008 SESSION_EXPIRED` / `4004`                                                            | `Reconnecting`     | 現在の Cookie で `/api/me` の利用者・端末・承認を再確認するまで再接続を禁止。オンライン復帰や `resume()` も同じ検証を通す。`4004` は `accessChanged()` 後にワークスペースの所属も再確認                                                                                                                                      |
 
+ページ同期と端末通知の再接続時は、Cookie 変更と同じ `veylo-session` の共有ロックを取得してから再確認します。交換中は新しい Cookie の適用を待ち、待機中に終了した接続や古い再試行世代は破棄します。端末失効の明示通知は待機せず処理します。
+
 ### 2.2 同期コーディネーター（`VaultSync`）
 
 ```mermaid
@@ -100,7 +102,7 @@ stateDiagram-v2
 | `Running`     | `KEY_REFRESH_REQUIRED` / メタデータ 422             | `Running` (再試行) | 鍵リフレッシュ後に元の `SyncWork`（`hydrate` / `page` / `push` / `updates`）を保持したまま再試行 |
 | `Running`     | バックグラウンドでの一時的通信障害                  | `Retrying`         | 未完了の作業をキューへ戻し、次の同期要求で再試行。`syncNow()` からはエラーを呼び出し元へ伝播     |
 
-同期中の `401 SESSION_EXPIRED` は別タブでの Cookie 交換でも起こります。`/api/me` の一時障害時は `SyncWork.verifySession` を保持し、ソケットが接続済みでも `pollSync()` で再試行します。確認成功までは鍵取得・未送信データの送信を保留します。同じ利用者と承認端末を確認して再開し、401 確定や利用者・端末の不一致では古い同期を終了します。明示的な端末失効はロック処理へ進みます。
+同期中の `401 SESSION_EXPIRED` は別タブでの Cookie 交換でも起こります。ログアウトは排他ロック内で同期の終了を待つため、同期の再確認は共有ロックを待たずに取得します（`ifAvailable: true`）。取得できない場合は旧 Cookie で失効を判定せず、その回の同期を終了します。ロック競合時も `/api/me` の一時障害時も `SyncWork.verifySession` を保持し、ソケットが接続済みでも `pollSync()` で再試行します。確認成功までは鍵取得・未送信データの送信を保留します。同じ利用者と承認端末を確認して再開し、401 確定や利用者・端末の不一致では古い同期を終了します。明示的な端末失効はロック処理へ進みます。
 
 ### 2.3 受信適用・競合復旧・鍵更新
 

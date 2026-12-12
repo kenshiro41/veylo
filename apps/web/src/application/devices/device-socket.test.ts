@@ -130,7 +130,7 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
   const first = requireValue(MockSocket.instances.at(0));
   first.close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(onSessionExpired).not.toHaveBeenCalled();
 
   // Second probe returns approved: true -> triggers approval outcome without reconnect
@@ -157,7 +157,7 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
   fetchMock.mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   MockSocket.instances[1].close(1008, "SESSION_EXPIRED");
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(onSessionExpired).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce());
   await vi.advanceTimersByTimeAsync(60_000);
   expect(MockSocket.instances).toHaveLength(2);
 });
@@ -311,7 +311,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   });
   requireValue(MockSocket.instances.at(0)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(onDeviceRevoked).toHaveBeenCalledOnce());
   expect(onSessionExpired).not.toHaveBeenCalled();
 
   // Case 4: failed upgrade probe returning 401 SESSION_EXPIRED only calls onSessionExpired
@@ -329,7 +329,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   });
   requireValue(MockSocket.instances.at(0)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  expect(onSessionExpired).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce());
   expect(onDeviceRevoked).not.toHaveBeenCalled();
 });
 
@@ -369,7 +369,7 @@ it("ignores stale session probe responses after resume() establishes a newer con
   });
   requireValue(MockSocket.instances.at(0)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
   expect(socketClient.resume()).toBe(true);
   const second = requireValue(MockSocket.instances.at(1));
@@ -385,7 +385,7 @@ it("ignores stale session probe responses after resume() establishes a newer con
   await vi.advanceTimersByTimeAsync(1000);
   requireValue(MockSocket.instances.at(2)).close(1006, "");
   await vi.advanceTimersByTimeAsync(2000);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
 
   expect(socketClient.resume()).toBe(true);
   const fourth = requireValue(MockSocket.instances.at(3));
@@ -397,6 +397,17 @@ it("ignores stale session probe responses after resume() establishes a newer con
   });
   expect(onSessionExpired).not.toHaveBeenCalled();
   expect(fourth.readyState).toBe(1);
+});
+
+it("stops the old device socket when rotation changes the device", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ ...session, deviceId: crypto.randomUUID() }));
+  socketClient = new DeviceSocket("approved", { session, onSessionExpired });
+  MockSocket.instances[0].open();
+  MockSocket.instances[0].close(1008, "SESSION_EXPIRED");
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce());
+  expect(socketClient.resume()).toBe(false);
+  expect(MockSocket.instances).toHaveLength(1);
 });
 
 it("reconnects an approved socket after rotation with the same device cookie", async () => {

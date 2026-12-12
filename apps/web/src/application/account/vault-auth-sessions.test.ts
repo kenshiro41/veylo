@@ -21,6 +21,7 @@ import {
   initialize,
   inviteToWorkspace,
   lockVault,
+  logout,
   openAccountStore,
   pollSync,
   report,
@@ -103,7 +104,7 @@ it.each(["retry", "logout"])(
     const syncing = syncNow();
     const failure = expect(syncing).rejects.toMatchObject({ name: "TimeoutError" });
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    const logout = action === "logout" ? disconnect() : undefined;
+    const disconnecting = action === "logout" ? disconnect() : undefined;
     deadline.abort(new DOMException("request timed out", "TimeoutError"));
     await failure;
     if (action === "retry") {
@@ -116,7 +117,7 @@ it.each(["retry", "logout"])(
       expect(useVault.getState().syncStatus).toBe("同期済み");
       expect(await currentDb().queue.count()).toBe(0);
     } else {
-      await logout;
+      await disconnecting;
       expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
       expect(useVault.getState().session).toBeNull();
       expect(await currentDb().queue.count()).toBe(1);
@@ -694,6 +695,42 @@ it.each(["rotated", "expired", "offline", "503", "changed"] as const)(
     expect(await currentDb().queue.count()).toBe(0);
   },
 );
+
+it("lets the session lock holder drain sync without accepting an old cookie or losing the outbox", async () => {
+  await save(createItem());
+  const queued = await currentDb().queue.toArray();
+  const session = testSession();
+  useVault.setState({ session });
+  const fetch = vi.fn(async (_path: string) => expired());
+  vi.stubGlobal("fetch", fetch);
+  await withSessionChange(async () => {
+    await expect(syncNow()).rejects.toBeInstanceOf(TypeError);
+    await expect(syncNow()).rejects.toBeInstanceOf(TypeError);
+    expect(useVault.getState().session).toBe(session);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys"]);
+  });
+  await expect(syncNow()).rejects.toMatchObject({ status: 401 });
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/me"]);
+  expect(useVault.getState().session).toBeNull();
+  expect(await currentDb().queue.toArray()).toEqual(queued);
+});
+
+it("finishes logout when in-flight sync returns 401 during teardown", async () => {
+  useVault.setState({ session: testSession() });
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn(async (path: string) =>
+    path === "/api/logout" ? Response.json({ ok: true }) : response.promise,
+  );
+  vi.stubGlobal("fetch", fetch);
+  const syncing = expect(syncNow()).rejects.toMatchObject({ status: 401 });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const ending = logout();
+  await expect.poll(() => useVault.getState().phase).toBe("locked");
+  response.resolve(expired());
+  await Promise.all([syncing, ending]);
+  expect(useVault.getState()).toMatchObject({ phase: "setup", session: null });
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/logout"]);
+});
 
 it("waits for cookie rotation after a delayed invitation 401 without replaying the POST", async () => {
   const session = testSession();

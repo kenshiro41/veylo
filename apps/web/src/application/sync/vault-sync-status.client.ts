@@ -1,5 +1,8 @@
 import * as v from "valibot";
-import { verifyCurrentSession } from "@/application/account/session-changes.client";
+import {
+  verifyCurrentSession,
+  withSessionProbe,
+} from "@/application/account/session-changes.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -191,9 +194,8 @@ export class VaultSyncStatus {
     });
   }
 
-  // Logout can hold the session lock while draining sync. Probe without taking that lock.
   async verifySession(work: SyncWork, session: Session | null) {
-    await verifyCurrentSession(session, true);
+    await withSessionProbe("sync", () => verifyCurrentSession(session, true));
     work.verifySession = false;
   }
 
