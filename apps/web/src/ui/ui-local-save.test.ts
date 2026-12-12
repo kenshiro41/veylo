@@ -1,7 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import * as Y from "yjs";
-import { editPage, loadPage, mergePage, readPage, snapshotPage } from "@/application/pages/page-crdt.client";
+import {
+  editPage,
+  loadPage,
+  mergePage,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
 import {
   history,
   lockVault,
@@ -292,8 +298,12 @@ it("merges a peer body into the mounted editor without replaying a queued local 
     await store.apply(syncEvent(remoteItem, 2));
     release.resolve();
     await expect.poll(() => useVault.getState().unsaved).toBe(0);
-    await expect.poll(() => document.querySelector(".bn-editor")?.textContent).toContain("Peer body");
-    await expect.poll(() => document.querySelector(".bn-editor")?.textContent).toContain("First local second local");
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .toContain("Peer body");
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .toContain("First local second local");
     const row = requireValue(await store.items.get(a.id));
     const local = loadPage(await decryptItem(key, row.item), row.item.revisionId);
     try {

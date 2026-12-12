@@ -153,7 +153,9 @@ async function prepareWrite(write: PageWrite, source: Snapshot) {
     const row = await store.items.get(page.id);
     assertScope();
     const conflict =
-      row && row.item.revisionId !== source.revision && !(await mergePersistedPage(write, page, row))
+      row &&
+      row.item.revisionId !== source.revision &&
+      !(await mergePersistedPage(write, page, row))
         ? row
         : undefined;
     const current = snapshot(runtime, page);
@@ -180,9 +182,13 @@ async function commitWrites(write: PageWrite, prepared: PreparedWrite[]) {
     else await store.save(encrypted, expectedRevision);
   };
   if (prepared.length === 1) return commit(prepared[0]);
-  await store.transaction("rw", [store.items, store.queue, store.revisions, store.conflicts], async () => {
-    for (const entry of prepared) await commit(entry);
-  });
+  await store.transaction(
+    "rw",
+    [store.items, store.queue, store.revisions, store.conflicts],
+    async () => {
+      for (const entry of prepared) await commit(entry);
+    },
+  );
 }
 
 function publishWrite(write: PageWrite, prepared: PreparedWrite) {

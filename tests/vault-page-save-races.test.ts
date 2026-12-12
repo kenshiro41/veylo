@@ -10,7 +10,12 @@ import {
 import { movePage, pageDocument, save, syncNow, useVault } from "@/application/vault.client";
 import { createItem, itemSchema, orderedPages } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
-import { type KeyBundle, type SyncEvent, mutationSchema, recordSchema } from "../packages/shared/src/index";
+import {
+  type KeyBundle,
+  type SyncEvent,
+  mutationSchema,
+  recordSchema,
+} from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
@@ -115,7 +120,10 @@ it("keeps remote additions across two queued local body snapshots", async () => 
   const first = { ...item, blocks: [...item.blocks, paragraph("local", "local append")] };
   const writing = save(first);
   await started.promise;
-  const second = save({ ...first, blocks: [...first.blocks, paragraph("second", "second append")] });
+  const second = save({
+    ...first,
+    blocks: [...first.blocks, paragraph("second", "second append")],
+  });
   try {
     await store.apply(remoteEvent);
   } finally {
@@ -201,7 +209,9 @@ it("retries a multi-page move without losing a remote body or committing a parti
   try {
     await store.apply(syncEvent(encrypted, 2));
     expect(await store.queue.count()).toBe(0);
-    expect(requireValue(await store.items.get(b.id)).item.revisionId).not.toBe(encrypted.revisionId);
+    expect(requireValue(await store.items.get(b.id)).item.revisionId).not.toBe(
+      encrypted.revisionId,
+    );
   } finally {
     release.resolve();
   }
