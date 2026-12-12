@@ -1310,7 +1310,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await openVault(initial.recoveryKey);
   await switchWorkspace(created.id);
 
-  const postedRotations: { rotationId: string }[] = [];
+  const postedRotations: v.InferOutput<typeof workspaceRotateSchema>[] = [];
   let failOnce = true;
   let loseAck = false;
   let removed = false;
@@ -1459,7 +1459,21 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   remoteList = remoteList.map((workspace) => ({ ...workspace, rotationPending: true }));
   await syncNow();
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
-  await removeWorkspaceMembers(created.id, [membershipB]);
+  conflictOnce = true;
+  await expect(removeWorkspaceMembers(created.id, [membershipB])).rejects.toMatchObject({ status: 409 });
+  const rejectedRemoval = requireValue(postedRotations.at(-1));
+  expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
+  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual([membershipB]);
+
+  // Replaying the old valid grant and presenting B again must not undo the approved removal.
+  memberBActive = true;
+  await rotateWorkspaceKeys(created.id);
+  expect(requireValue(postedRotations.at(-1))).toMatchObject({
+    removedMembershipIds: [membershipB],
+    grants: [{ targetDeviceId: ownerDeviceId }],
+  });
+  expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRemoval.rotationId);
+  expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(5);
   const authorizedCount = postedRotations.length;
   memberBActive = true;

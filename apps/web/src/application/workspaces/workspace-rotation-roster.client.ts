@@ -9,7 +9,7 @@ import {
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-import { loadConfirmedWorkspaceCheckpoint, loadWorkspaceTrust } from "./workspace-trust.client";
+import { loadConfirmedWorkspaceCheckpoint, loadPendingWorkspaceRemovals, loadWorkspaceTrust } from "./workspace-trust.client";
 
 export type RotationRoster = Pick<WorkspaceCheckpoint, "members" | "recipients">;
 export type WorkspaceRosterApproval = {
@@ -140,18 +140,19 @@ async function assertRecipientsVerified(
 function resolveRemovedIds(
   members: WorkspaceMember[],
   ownerId: string,
-  { requestedRemovals, previous }: {
+  { requestedRemovals, previous, pendingRemovals }: {
     requestedRemovals?: string[];
     previous: WorkspaceCheckpoint | undefined;
+    pendingRemovals: string[];
   },
 ) {
   const present = new Set(members.map((member) => member.id));
-  const removedIds =
-    requestedRemovals ??
-    (previous?.members ?? [])
+  const removedIds = requestedRemovals ?? [...new Set([
+    ...pendingRemovals,
+    ...(previous?.members ?? [])
       .filter((member) => member.userId !== ownerId && !present.has(member.membershipId))
-      .map((member) => member.membershipId)
-      .toSorted();
+      .map((member) => member.membershipId),
+  ])].toSorted();
   // An explicitly excluded former member may already have departed on D1.
   // The prior signed roster, not a missing API row, authorizes that exclusion.
   const removable = [...members];
@@ -193,7 +194,10 @@ export async function workspaceRotationRoster(
     api.v1.workspaces.members.list(workspace.id),
     api.v1.workspaces.recipients(workspace.id),
   ]);
-  const removedIds = resolveRemovedIds(members, ownerId, { requestedRemovals, previous });
+  const pendingRemovals = requestedRemovals === undefined
+    ? await loadPendingWorkspaceRemovals(store, workspace.id)
+    : [];
+  const removedIds = resolveRemovedIds(members, ownerId, { requestedRemovals, previous, pendingRemovals });
   const retainedRecipients = recipients.filter((r) => !removedIds.includes(r.membershipId));
   const owner = retainedRecipients.find(
     (r) => r.deviceId === identity.deviceId && r.userId === ownerId,
