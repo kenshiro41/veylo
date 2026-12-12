@@ -15,7 +15,7 @@ import {
 const webAlias = fileURLToPath(new URL("./apps/web/src", import.meta.url));
 // Mutator setup collects coverage per file and cannot share cached modules.
 const mutationIsolation = process.env.VEYLO_MUTATION_ISOLATE === "1";
-const createBrowserProjectConfig = () => ({
+const browserProjectConfig = {
   resolve: { alias: { "@": webAlias } },
   plugins: [mutatorBrowserSetupPlugin()],
   server: { preTransformRequests: false },
@@ -24,13 +24,13 @@ const createBrowserProjectConfig = () => ({
     exclude: ["@tanstack/react-start/server-entry"],
     include: ["fast-check"],
   },
-});
-const createBrowserRuntimeConfig = () => ({
+};
+const browserRuntimeConfig = {
   enabled: true,
   headless: true,
   provider: playwright(),
   instances: [{ browser: "chromium" as const, viewport: { width: 1280, height: 900 } }],
-});
+};
 
 export default defineConfig({
   fmt: {
@@ -111,24 +111,24 @@ export default defineConfig({
         },
       },
       {
-        ...createBrowserProjectConfig(),
+        ...browserProjectConfig,
         test: {
           name: "browser-packages",
           isolate: mutationIsolation,
           testTimeout: 30000,
           include: browserNonIsolated,
-          browser: createBrowserRuntimeConfig(),
+          browser: browserRuntimeConfig,
         },
       },
       {
-        ...createBrowserProjectConfig(),
+        ...browserProjectConfig,
         test: {
           name: "browser",
           isolate: true,
           testTimeout: 30000,
           include: browserIncludes,
           exclude: [...nodeTestPatterns, ...browserNonIsolated],
-          browser: createBrowserRuntimeConfig(),
+          browser: browserRuntimeConfig,
         },
       },
     ],
