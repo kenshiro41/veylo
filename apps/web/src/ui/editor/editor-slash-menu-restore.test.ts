@@ -343,9 +343,7 @@ describe("remote target invalidation prevents fallback mutations", () => {
       commitEditorEmojiInsert(editor1, "🎉", blockB.id, "after");
       commitEditorEmojiInsert(editor1, "🎉", blockB.id, "inline");
       expect(editor1.document).toHaveLength(1);
-      expect(editor1.document[0].content).toEqual([
-        { type: "text", text: "anchor-A", styles: {} },
-      ]);
+      expect(editor1.document[0].content).toEqual([{ type: "text", text: "anchor-A", styles: {} }]);
       tracker.expectUnchanged();
 
       // Inline emoji must also abort when cursor no longer points at the explicit target block
@@ -356,12 +354,8 @@ describe("remote target invalidation prevents fallback mutations", () => {
       )[0];
       editor1.setTextCursorPosition(blockC, "end");
       commitEditorEmojiInsert(editor1, "🔥", blockA.id, "inline");
-      expect(editor1.document[0].content).toEqual([
-        { type: "text", text: "anchor-A", styles: {} },
-      ]);
-      expect(editor1.document[1].content).toEqual([
-        { type: "text", text: "target-C", styles: {} },
-      ]);
+      expect(editor1.document[0].content).toEqual([{ type: "text", text: "anchor-A", styles: {} }]);
+      expect(editor1.document[1].content).toEqual([{ type: "text", text: "target-C", styles: {} }]);
 
       // 2. Remote reparenting invalidates open insert menu anchored to the moved block
       Y.applyUpdate(doc2, Y.encodeStateAsUpdate(doc1));
