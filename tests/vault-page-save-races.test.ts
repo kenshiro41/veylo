@@ -102,7 +102,11 @@ it("keeps remote additions across two queued local body snapshots", async () => 
   const queued = requireValue((await store.queueByVault(vault.id))[0]);
   expect(queued.baseVersion).toBe(2);
   const persisted = v.parse(itemSchema, await decryptItem(key, queued.item));
-  expect(persisted.blocks.map((block) => v.parse(recordSchema, block).id).sort()).toEqual([
+  expect(
+    persisted.blocks
+      .map((block) => v.parse(v.string(), v.parse(recordSchema, block).id))
+      .toSorted(),
+  ).toEqual([
     "local",
     "p1",
     "remote",
@@ -213,6 +217,6 @@ it("retries a multi-page move without losing a remote body or committing a parti
   expect(value.order).toBe(2);
   expect(blockText(value)).toBe("remote body");
   const queued = await store.queueByVault(vault.id);
-  expect(queued.map(({ item }) => item.id).sort()).toEqual([b.id, c.id].sort());
+  expect(queued.map(({ item }) => item.id).toSorted()).toEqual([b.id, c.id]);
   expect(queued.find(({ item }) => item.id === b.id)?.baseVersion).toBe(2);
 });
