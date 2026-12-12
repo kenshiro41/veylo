@@ -101,6 +101,11 @@ export class VaultPages {
     const currentItem = this.prepareSaveItem(item, deleted, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions().markPageDirty(currentItem.id);
+    // add() owns a fresh UUID; publish its document before the selection changes.
+    if (select) {
+      const page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
+      this.runtime.pageDocuments.set(currentItem.id, page);
+    }
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
     const staged = this.staging.stage(
       { item: currentItem, previous, deleted, mode },
@@ -112,7 +117,12 @@ export class VaultPages {
         }),
       assertScope,
     );
-    if (previous) set({ items: nextItemsList(state.items, currentItem, deleted) });
+    if (previous || select) {
+      set({
+        items: nextItemsList(state.items, currentItem, deleted),
+        ...(select ? { selected: currentItem.id } : {}),
+      });
+    }
     const write = this.runtime.writes
       .catch(() => {})
       .then(async () => {
@@ -122,7 +132,6 @@ export class VaultPages {
         if (!previous && !useVault.getState().items.some(({ id }) => id === currentItem.id)) {
           set({
             items: nextItemsList(useVault.getState().items, currentItem, deleted),
-            ...(select ? { selected: currentItem.id } : {}),
           });
         }
         const [persisted] = await persistEditedPages(
