@@ -661,9 +661,7 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
 it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles BroadcastChannel device-revoked", async () => {
   const { runtime, actions, bundle, cleanup } = await seedSyncedIsolatedVault();
   try {
-    const fetch = vi.fn(async () =>
-      Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }),
-    );
+    const fetch = vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
     vi.stubGlobal("fetch", fetch);
     actions.report(new ApiError(401, { error: "SESSION_EXPIRED" }));
     await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
