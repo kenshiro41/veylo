@@ -79,6 +79,7 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   return c.json({ ok: true });
 });
 workspacesRoutes.delete("/api/workspaces/:id/members/:memberId", async (c) => {
+  if (c.env.WORKSPACE_DEPARTURE_REVIEW !== "1") throw new HTTPException(404);
   recent(c);
   const id = v.parse(idSchema, c.req.param("id"));
   const memberId = v.parse(idSchema, c.req.param("memberId"));

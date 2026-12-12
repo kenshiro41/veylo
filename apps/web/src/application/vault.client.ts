@@ -192,37 +192,47 @@ export function listHeldWorkspaceDrafts() {
   });
 }
 
-export async function copyHeldWorkspaceDraftsToPersonal(workspaceId: string) {
+async function recoverHeldWorkspaceDrafts<T>(
+  workspaceId: string,
+  recover: (context: Parameters<typeof copyHeldDrafts>[0]) => Promise<T>,
+) {
   const store = runtime.requireStore();
   const epoch = runtime.generation;
+  const accountEpoch = runtime.accountGeneration;
+  const sessionEpoch = runtime.sessionGeneration;
   const bundle = requireValue(useVault.getState().bundle);
-  const result = await copyHeldDrafts({
-    store,
-    bundle,
-    keys: runtime.keys,
-    workspaceId,
-    assertOpen: () => actions.assertOpenGeneration(epoch),
+  const assertOpen = () => {
+    actions.assertOpenGeneration(epoch);
+    if (runtime.accountGeneration !== accountEpoch || runtime.sessionGeneration !== sessionEpoch) {
+      throw new Error("クラウドセッションが切り替わりました");
+    }
+  };
+  window.dispatchEvent(new Event("veylo:flush"));
+  const write = runtime.writes.then(() => {
+    assertOpen();
+    return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
   });
+  runtime.writes = write.then(
+    () => {
+      return;
+    },
+    () => {
+      return;
+    },
+  );
+  const result = await write;
+  assertOpen();
   await actions.refresh();
   actions.syncInBackground();
   return result;
 }
 
-export async function publishHeldWorkspaceDrafts(workspaceId: string) {
+export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
+  recoverHeldWorkspaceDrafts(workspaceId, copyHeldDrafts);
+
+export function publishHeldWorkspaceDrafts(workspaceId: string) {
   workspacesActions.requireWorkspaceCloud();
-  const store = runtime.requireStore();
-  const epoch = runtime.generation;
-  const bundle = requireValue(useVault.getState().bundle);
-  const result = await publishHeldDrafts({
-    store,
-    bundle,
-    keys: runtime.keys,
-    workspaceId,
-    assertOpen: () => actions.assertOpenGeneration(epoch),
-  });
-  await actions.refresh();
-  actions.syncInBackground();
-  return result;
+  return recoverHeldWorkspaceDrafts(workspaceId, publishHeldDrafts);
 }
 
 export const {

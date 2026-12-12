@@ -149,9 +149,15 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
           and kind = 'workspace' and deleted = 0 and key_version = ${keyVersion})
         `)
         .onConflictDoNothing(),
-      this.db.delete(workspaceInvitations).where(sql`id = ${id} and exists (
-        select 1 from workspace_members where id = ${memberId}
-      )`),
+      this.db
+        .delete(workspaceInvitations)
+        .where(
+          and(
+            eq(workspaceInvitations.id, id),
+            eq(workspaceInvitations.tokenHash, hash),
+            sql`changes() = 1`,
+          ),
+        ),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;
