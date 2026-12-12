@@ -11,17 +11,12 @@ export async function findRegisteredAttachment(id: string) {
   }
 }
 
-async function matchesCurrentAttachment(
+async function matchesAttachmentContents(
   keys: Unlocked,
   pending: Attachment,
   stored: Attachment,
-  version: number,
 ) {
-  if (
-    stored.id !== pending.id ||
-    stored.vaultId !== pending.vaultId ||
-    stored.keyVersion !== version
-  ) {
+  if (stored.id !== pending.id || stored.vaultId !== pending.vaultId) {
     return false;
   }
   const left = await decryptAttachment(keys, pending);
@@ -47,15 +42,21 @@ export async function recoverRegisteredAttachment(
   }
   const stored = await findRegisteredAttachment(id);
   if (!stored) return;
-  // A historical upload can only be acknowledged verbatim. Another device may have
-  // re-encrypted the same file with a fresh file key in the current generation.
+  // A historical upload can only be acknowledged verbatim in its original generation.
+  // Another device may have registered the same file in any later authorized generation.
   if (
     stored.keyVersion === asset.keyVersion &&
     JSON.stringify(stored) === JSON.stringify(v.parse(attachmentSchema, asset))
   ) {
     return stored;
   }
-  if (await matchesCurrentAttachment(keys, asset, stored, version)) return stored;
+  if (
+    stored.keyVersion <= version &&
+    (stored.keyVersion > asset.keyVersion || stored.keyVersion === version) &&
+    (await matchesAttachmentContents(keys, asset, stored))
+  ) {
+    return stored;
+  }
   throw new Error("添付データの差し替えを検出しました");
 }
 
@@ -66,7 +67,11 @@ export async function putPendingAttachment(keys: Unlocked, asset: Attachment) {
   } catch (error) {
     if (!isApiErrorCode(error, "IMMUTABLE_FILE", 409)) throw error;
     const stored = await findRegisteredAttachment(asset.id);
-    if (!stored || !(await matchesCurrentAttachment(keys, asset, stored, asset.keyVersion))) {
+    if (
+      !stored ||
+      stored.keyVersion !== asset.keyVersion ||
+      !(await matchesAttachmentContents(keys, asset, stored))
+    ) {
       throw error;
     }
     return stored;
