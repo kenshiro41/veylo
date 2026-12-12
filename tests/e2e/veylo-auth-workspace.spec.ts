@@ -7,7 +7,6 @@ import {
   type WebSocketRoute,
 } from "@playwright/test";
 import * as v from "valibot";
-import type * as VaultClient from "@/application/vault.client";
 import { mutationSchema, pullSchema, recordSchema } from "../../packages/shared/src/index";
 import {
   api,
@@ -147,24 +146,10 @@ test("keeps queued edits and reconnects both sockets while another tab rotates t
     await release.promise;
     await route.fulfill({ response });
   });
-  const rotation = peer.evaluate(async (path) => {
-    const client: unknown = await import(path);
-    function assertVault(value: unknown): asserts value is typeof VaultClient {
-      if (
-        typeof value !== "object" ||
-        value === null ||
-        !("reauthenticate" in value) ||
-        !("activeStore" in value)
-      ) {
-        throw new Error(`Vault module ${path} is unavailable`);
-      }
-    }
-    assertVault(client);
-    await client.reauthenticate(client.activeStore());
-  }, "/src/application/vault.client.ts");
   let mutationId: string;
   try {
-    expect(await Promise.race([committed.promise, rotation])).toBe(200);
+    await peer.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+    expect(await committed.promise).toBe(200);
     expect((await api(page, "/me")).status).toBe(401);
     const old = [...sockets.values()];
     sockets.clear();
@@ -189,8 +174,8 @@ test("keeps queued edits and reconnects both sockets while another tab rotates t
       .toBe(2);
   } finally {
     release.resolve();
-    await rotation;
   }
+  await expect(peer.getByRole("alert")).toContainText("別のタブ");
   await expect.poll(() => sockets.size).toBe(2);
   await runSyncStatusAction(page);
   await expect(status).toHaveAccessibleName("同期済み");

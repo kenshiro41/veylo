@@ -21,7 +21,10 @@ import {
 } from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
+  // Finish the initial session lookup before measuring local-only operations.
+  const initialSession = page.waitForResponse("**/api/me");
   await page.goto("/");
+  await initialSession;
   await passkey(page, true);
   await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
   const apiRequests: string[] = [];
