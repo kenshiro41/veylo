@@ -134,9 +134,9 @@ export class VaultWorkspaces {
         verified,
         expected,
       });
+      if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
     } finally {
       if (!committed) currentKeys.clear();
-      if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
     }
   };
   private async flushBeforeAccessChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {

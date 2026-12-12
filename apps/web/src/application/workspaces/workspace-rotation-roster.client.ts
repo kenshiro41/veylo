@@ -137,20 +137,14 @@ async function assertRecipientsVerified(
   }
 }
 
-export async function workspaceRotationRoster(
-  store: LocalStore,
-  workspace: Workspace,
-  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
-  {
-    ownerId,
-    removedIds: requestedRemovals,
-    previous,
-  }: { ownerId: string; removedIds?: string[]; previous: WorkspaceCheckpoint | undefined },
+function resolveRemovedIds(
+  members: WorkspaceMember[],
+  ownerId: string,
+  { requestedRemovals, previous }: {
+    requestedRemovals?: string[];
+    previous: WorkspaceCheckpoint | undefined;
+  },
 ) {
-  const [members, recipients] = await Promise.all([
-    api.v1.workspaces.members.list(workspace.id),
-    api.v1.workspaces.recipients(workspace.id),
-  ]);
   const present = new Set(members.map((member) => member.id));
   const removedIds =
     requestedRemovals ??
@@ -167,6 +161,39 @@ export async function workspaceRotationRoster(
     }
   }
   validateRemovedMembers(removable, ownerId, removedIds);
+  return removedIds;
+}
+
+function assertCoveredRoster(
+  retainedMembers: RotationRoster["members"],
+  retainedRecipients: WorkspaceRecipientDevice[],
+) {
+  const covered = new Set(retainedRecipients.map(memberIdentity));
+  const retained = new Set(retainedMembers.map(memberIdentity));
+  if (
+    retained.size !== retainedMembers.length ||
+    new Set(retainedRecipients.map((device) => device.deviceId)).size !== retainedRecipients.length ||
+    !sameIdentities([...retained], [...covered])
+  ) {
+    throw new Error("承認済み端末を確認できないメンバーがいます");
+  }
+}
+
+export async function workspaceRotationRoster(
+  store: LocalStore,
+  workspace: Workspace,
+  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
+  {
+    ownerId,
+    removedIds: requestedRemovals,
+    previous,
+  }: { ownerId: string; removedIds?: string[]; previous: WorkspaceCheckpoint | undefined },
+) {
+  const [members, recipients] = await Promise.all([
+    api.v1.workspaces.members.list(workspace.id),
+    api.v1.workspaces.recipients(workspace.id),
+  ]);
+  const removedIds = resolveRemovedIds(members, ownerId, { requestedRemovals, previous });
   const retainedRecipients = recipients.filter((r) => !removedIds.includes(r.membershipId));
   const owner = retainedRecipients.find(
     (r) => r.deviceId === identity.deviceId && r.userId === ownerId,
@@ -186,18 +213,9 @@ export async function workspaceRotationRoster(
   ]
     .filter((m) => m.id && !removedIds.includes(m.id))
     .map((m) => ({ membershipId: requireValue(m.id), userId: m.userId, role: m.role }));
-  const covered = new Set(retainedRecipients.map(memberIdentity));
-  const retained = new Set(retainedMembers.map(memberIdentity));
-  if (
-    retained.size !== retainedMembers.length ||
-    new Set(retainedRecipients.map((device) => device.deviceId)).size !== retainedRecipients.length ||
-    !sameIdentities([...retained], [...covered])
-  ) {
-    throw new Error("承認済み端末を確認できないメンバーがいます");
-  }
+  assertCoveredRoster(retainedMembers, retainedRecipients);
   return { roster: { members: retainedMembers, recipients: retainedRecipients }, removedIds };
 }
-
 
 export async function previewWorkspaceRosterChange(
   store: LocalStore,
