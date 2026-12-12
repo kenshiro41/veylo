@@ -65,11 +65,7 @@ it("imports authenticated successors on independent owner devices and rejects a 
   const { a, b, ownerId, root, successor } = await ownerFixture();
   const storeA = new LocalStore(crypto.randomUUID(), ownerId);
   const storeB = new LocalStore(crypto.randomUUID(), ownerId);
-  const accept = async (
-    store: LocalStore,
-    device: typeof a,
-    checkpoint: WorkspaceCheckpoint,
-  ) => {
+  const accept = async (store: LocalStore, device: typeof a, checkpoint: WorkspaceCheckpoint) => {
     const verified = await verifyReceivedWorkspaceCheckpoint(store, checkpoint, {
       userId: ownerId,
       deviceId: device.deviceId,

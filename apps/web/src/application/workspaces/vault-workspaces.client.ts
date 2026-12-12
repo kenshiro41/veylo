@@ -36,6 +36,7 @@ import {
   rememberWorkspace,
   saveWorkspaceName,
 } from "./workspace-publication.client";
+import { type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
 import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation.client";
 import {
   flushBeforeRoleChange,
@@ -43,7 +44,6 @@ import {
   resetPagesForWorkspace,
 } from "./workspace-state.client";
 import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
-import { type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
 function assertWorkspaceCommit(expected: WorkspaceCheckpoint | undefined, committed: boolean) {
   if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
 }
@@ -84,7 +84,8 @@ export class VaultWorkspaces {
     verified: Map<string, VerifiedWorkspaceCheckpoint>;
     expected?: WorkspaceCheckpoint;
   }) {
-    const { store, state, list, cached, history, currentKeys, isCurrent, verified, expected } = params;
+    const { store, state, list, cached, history, currentKeys, isCurrent, verified, expected } =
+      params;
     if (!isCurrent()) return false;
     await persistRemoteWorkspaces(store, state.workspaces, {
       list,

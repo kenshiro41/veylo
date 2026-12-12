@@ -18,8 +18,8 @@ import {
 } from "@veylo/shared";
 import { type KeyHistoryHead } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
-import { assertWorkspaceHistoryContinues } from "./workspace-list.client";
 import { verifyReceivedWorkspaceCheckpoint } from "./workspace-checkpoint-chain.client";
+import { assertWorkspaceHistoryContinues } from "./workspace-list.client";
 import {
   loadConfirmedWorkspaceCheckpoint,
   type VerifiedWorkspaceCheckpoint,
@@ -163,11 +163,13 @@ export async function claimPendingWorkspaceGrants(params: {
   for (const workspace of list) {
     if (!isCurrent()) return next;
     if (!workspace.grantRequired || workspace.revoked) {
-      const confirmed = !workspace.revoked &&
-        await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
-      next.push(confirmed
-        ? { ...workspace, grantRequired: true, keyPending: true, access: undefined }
-        : workspace);
+      const confirmed =
+        !workspace.revoked && (await loadConfirmedWorkspaceCheckpoint(store, workspace.id));
+      next.push(
+        confirmed
+          ? { ...workspace, grantRequired: true, keyPending: true, access: undefined }
+          : workspace,
+      );
       continue;
     }
     next.push(

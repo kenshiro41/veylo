@@ -25,6 +25,11 @@ import { type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 import { publishWorkspace, responseMayHaveBeenLost } from "./workspace-publication.client";
 import {
+  assertAuthorizedRoster,
+  workspaceRotationRoster,
+  type WorkspaceRosterApproval,
+} from "./workspace-rotation-roster.client";
+import {
   loadStagedWorkspaceRotation,
   loadPendingWorkspaceRemovals,
   loadConfirmedWorkspaceCheckpoint,
@@ -32,11 +37,6 @@ import {
   discardRejectedRotation,
   type WorkspaceRevocations,
 } from "./workspace-trust.client";
-import {
-  assertAuthorizedRoster,
-  workspaceRotationRoster,
-  type WorkspaceRosterApproval,
-} from "./workspace-rotation-roster.client";
 
 type RotationParams = {
   store: LocalStore;
@@ -144,7 +144,11 @@ async function assertLocalRotation(
 async function assertStagedRotation(
   staged: WorkspaceRotateBody,
   identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
-  options: { previous: WorkspaceCheckpoint | undefined; workspace: Workspace; removedIds: string[] },
+  options: {
+    previous: WorkspaceCheckpoint | undefined;
+    workspace: Workspace;
+    removedIds: string[];
+  },
 ) {
   const { previous, workspace, removedIds } = options;
   if (
@@ -182,7 +186,9 @@ async function buildOrReuseRotation(params: {
   if (previous) await assertLocalRotation(previous, workspace, identity);
   const staged = await loadStagedWorkspaceRotation(store, workspace.id);
   const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
-  const removedIds = [...new Set([...params.removedIds, ...pendingRemovals.membershipIds])].toSorted();
+  const removedIds = [
+    ...new Set([...params.removedIds, ...pendingRemovals.membershipIds]),
+  ].toSorted();
   if (staged?.baseVersion === baseVersion) {
     await assertStagedRotation(staged, identity, { previous, workspace, removedIds });
     await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
@@ -197,7 +203,14 @@ async function buildOrReuseRotation(params: {
     );
     return staged;
   }
-  return signAndStageRotation({ ...params, removedIds, identity, previous, staged, pendingRemovals });
+  return signAndStageRotation({
+    ...params,
+    removedIds,
+    identity,
+    previous,
+    staged,
+    pendingRemovals,
+  });
 }
 
 export async function stopSharedWorkspace(params: {

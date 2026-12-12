@@ -4,8 +4,8 @@ import { isWorkspaceReadOnly, type VaultRuntime, useVault } from "@/application/
 import { type Unlocked, type WorkspaceHistoryReader } from "@veylo/crypto";
 import { type KeyBundle, type Workspace } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
-import { ensurePersonalWorkspace } from "./workspace-list.client";
 import { unlockAndNameWorkspaces } from "./workspace-grant-claim.client";
+import { ensurePersonalWorkspace } from "./workspace-list.client";
 
 export async function loadWorkspaceState(
   bundle: KeyBundle,
@@ -60,10 +60,7 @@ export function resetPagesForWorkspace(
     useVault.setState({ items: [], selected: null });
     return;
   }
-  if (
-    isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) ||
-    runtime.dirtyPages.size
-  ) {
+  if (isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) || runtime.dirtyPages.size) {
     return;
   }
   runtime.generation++;
