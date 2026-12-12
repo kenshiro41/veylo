@@ -12,9 +12,9 @@ export function retiredWorkspaceDevices(
   return [
     ...new Set([
       ...(previous.retiredDeviceIds ?? []),
-      ...previous.recipients.filter((device) => !retained.has(deviceIdentity(device))).map(
-        (device) => device.deviceId,
-      ),
+      ...previous.recipients
+        .filter((device) => !retained.has(deviceIdentity(device)))
+        .map((device) => device.deviceId),
     ]),
   ].toSorted();
 }
@@ -30,17 +30,22 @@ function workspaceSignerAuthorized(previous: WorkspaceCheckpoint, next: Workspac
   );
 }
 
+function membershipIdentities(members: WorkspaceCheckpoint["members"]) {
+  return members.map(({ membershipId, userId }) => JSON.stringify([membershipId, userId])).toSorted();
+}
+
 function validMembershipTransition(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
   const remaining = previous.members.filter(
     (member) => !next.removedMembershipIds.includes(member.membershipId),
   );
-  const ids = (members: WorkspaceCheckpoint["members"]) =>
-    members.map(({ membershipId, userId }) => JSON.stringify([membershipId, userId])).toSorted();
   return (
     next.removedMembershipIds.every((id) =>
-      previous.members.some((member) => member.membershipId === id && member.userId !== previous.ownerId),
+      previous.members.some(
+        (member) => member.membershipId === id && member.userId !== previous.ownerId,
+      ),
     ) &&
-    JSON.stringify(ids(remaining)) === JSON.stringify(ids(next.members))
+    JSON.stringify(membershipIdentities(remaining)) ===
+      JSON.stringify(membershipIdentities(next.members))
   );
 }
 

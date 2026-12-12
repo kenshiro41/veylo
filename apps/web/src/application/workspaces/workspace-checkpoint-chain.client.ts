@@ -41,7 +41,19 @@ async function verifyRoot(
   ) {
     throw new Error("共有鍵の信頼起点を確認できません");
   }
+}
 
+async function assertCheckpointPredecessor(
+  current: WorkspaceCheckpoint,
+  prior: WorkspaceCheckpoint,
+) {
+  if (
+    prior.keyVersion !== current.keyVersion - 1 ||
+    prior.workspaceId !== current.workspaceId ||
+    (await workspaceCheckpointDigest(prior)) !== current.previousCheckpointDigest
+  ) {
+    throw new Error("共有鍵の履歴が一致しません");
+  }
 }
 
 async function checkpointPath(
@@ -57,17 +69,11 @@ async function checkpointPath(
       previous?.keyVersion === current.keyVersion - 1
         ? previous
         : await api.v1.workspaces.checkpoint(next.workspaceId, current.keyVersion - 1);
-    if (
-      prior.keyVersion !== current.keyVersion - 1 ||
-      prior.workspaceId !== next.workspaceId ||
-      (await workspaceCheckpointDigest(prior)) !== current.previousCheckpointDigest
-    ) {
-      throw new Error("共有鍵の履歴が一致しません");
-    }
+    await assertCheckpointPredecessor(current, prior);
     chain.push(prior);
     current = prior;
   }
-  return chain.reverse();
+  return chain.toReversed();
 }
 
 export async function verifyReceivedWorkspaceCheckpoint(

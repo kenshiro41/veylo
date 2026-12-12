@@ -247,7 +247,7 @@ function WorkspaceDepartureRecovery(props: RotationProps) {
   );
 }
 
-function WorkspaceRosterChange({ workspaceId, busy, perform, reload }: RotationProps) {
+function useWorkspaceRosterChange({ workspaceId, perform, reload }: RotationProps) {
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const inspect = () => perform(() => previewWorkspaceRosterChange(workspaceId), "", setPreview);
   const cancel = () => setPreview(undefined);
@@ -261,6 +261,12 @@ function WorkspaceRosterChange({ workspaceId, busy, perform, reload }: RotationP
       "参加資格を確認して共有鍵を更新しました",
       cancel,
     );
+  return { preview, inspect, cancel, apply };
+}
+
+function WorkspaceRosterChange(props: RotationProps) {
+  const { busy } = props;
+  const { preview, inspect, cancel, apply } = useWorkspaceRosterChange(props);
   return (
     <section aria-label="署名済み参加資格の変更">
       <Button label="参加資格・端末の変更を確認" busy={busy} onClick={inspect} />

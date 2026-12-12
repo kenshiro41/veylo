@@ -40,6 +40,10 @@ import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation
 import { loadWorkspaceState } from "./workspace-state.client";
 import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
 import { type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
+function assertWorkspaceCommit(expected: WorkspaceCheckpoint | undefined, committed: boolean) {
+  if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
+}
+
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
@@ -78,7 +82,14 @@ export class VaultWorkspaces {
   }) {
     const { store, state, list, cached, history, currentKeys, isCurrent, verified, expected } = params;
     if (!isCurrent()) return false;
-    await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent, verified, expected });
+    await persistRemoteWorkspaces(store, state.workspaces, {
+      list,
+      cached,
+      history,
+      isCurrent,
+      verified,
+      expected,
+    });
     if (!isCurrent()) return false;
     await this.flushBeforeRoleChange(state);
     if (!isCurrent()) return false;
@@ -88,7 +99,11 @@ export class VaultWorkspaces {
     return true;
   }
 
-  loadWorkspaces = async (remote = false, received?: Workspace[], expected?: WorkspaceCheckpoint) => {
+  loadWorkspaces = async (
+    remote = false,
+    received?: Workspace[],
+    expected?: WorkspaceCheckpoint,
+  ) => {
     const store = this.runtime.requireStore();
     const { accountGeneration, sessionGeneration } = this.runtime;
     const { bundle, session } = useVault.getState();
@@ -134,7 +149,7 @@ export class VaultWorkspaces {
         verified,
         expected,
       });
-      if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
+      assertWorkspaceCommit(expected, committed);
     } finally {
       if (!committed) currentKeys.clear();
     }
@@ -306,7 +321,11 @@ export class VaultWorkspaces {
       role,
     );
   };
-  private async rotateMembers(workspaceId: string, removedMembershipIds: string[], approval?: WorkspaceRosterApproval) {
+  private async rotateMembers(
+    workspaceId: string,
+    removedMembershipIds: string[],
+    approval?: WorkspaceRosterApproval,
+  ) {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
       const store = this.runtime.requireStore();

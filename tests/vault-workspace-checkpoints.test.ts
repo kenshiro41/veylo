@@ -10,9 +10,9 @@ import {
   generateDeviceKeyPair,
   signWorkspaceCheckpoint,
   workspaceCheckpointDigest,
-} from "@veylo/crypto";
-import { WORKSPACE_GRANT_SUITE, type WorkspaceCheckpoint } from "@veylo/shared";
-import { LocalStore } from "@veylo/storage";
+} from "../packages/crypto/src/index";
+import { WORKSPACE_GRANT_SUITE, type WorkspaceCheckpoint } from "../packages/shared/src/index";
+import { LocalStore } from "../packages/storage/src/index";
 
 async function ownerFixture() {
   const [a, b] = await Promise.all(
