@@ -8,7 +8,6 @@ import { type WorkspaceCheckpoint } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import {
   loadConfirmedWorkspaceCheckpoint,
-  loadStagedWorkspaceRotation,
   loadWorkspaceTrust,
   type VerifiedWorkspaceCheckpoint,
 } from "./workspace-trust.client";
@@ -42,14 +41,7 @@ async function verifyRoot(
   ) {
     throw new Error("共有鍵の信頼起点を確認できません");
   }
-  const staged = await loadStagedWorkspaceRotation(store, checkpoint.workspaceId);
-  if (
-    staged?.checkpoint.keyVersion === checkpoint.keyVersion &&
-    (await workspaceCheckpointDigest(staged.checkpoint)) !==
-      (await workspaceCheckpointDigest(checkpoint))
-  ) {
-    throw new Error("共有鍵の初回更新候補が一致しません");
-  }
+
 }
 
 async function checkpointPath(
