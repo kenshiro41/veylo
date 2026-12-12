@@ -5,6 +5,7 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
+import { withSessionChange } from "@/application/account/passkeys.client";
 import {
   currentDb,
   registerFixtureHooks,
@@ -18,6 +19,7 @@ import {
   checkApproval,
   disconnect,
   initialize,
+  inviteToWorkspace,
   lockVault,
   openAccountStore,
   pollSync,
@@ -36,6 +38,7 @@ import {
   derivePasskeyKey,
   generateDeviceKeyPair,
   generateRecoveryKey,
+  newWorkspace,
   setupSyncedVault,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
@@ -689,6 +692,52 @@ it.each(["rotated", "expired", "offline", "503", "changed"] as const)(
     await syncNow();
     expect(events).toHaveLength(1);
     expect(await currentDb().queue.count()).toBe(0);
+  },
+);
+
+it("waits for cookie rotation after a delayed invitation 401 without replaying the POST", async () => {
+  const session = testSession();
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Team");
+  useVault.setState({
+    session,
+    workspaces: [{ ...workspace, name: "Team" }],
+    workspaceId: workspace.id,
+  });
+  const invitation = Promise.withResolvers<Response>();
+  let rotated = false;
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) => {
+    if (path === "/api/me") return rotated ? Response.json(session) : expired();
+    return invitation.promise;
+  });
+  vi.stubGlobal("fetch", fetch);
+  const pending = inviteToWorkspace().catch(report);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await withSessionChange(async () => {
+    invitation.resolve(expired());
+    await pending;
+    rotated = true;
+  });
+  await expect.poll(() => useVault.getState().error).toContain("操作を再試行");
+  expect(useVault.getState().session).toBe(session);
+  expect(fetch.mock.calls.map(([path, init]) => [path, init?.method ?? "GET"])).toEqual([
+    [`/api/workspaces/${workspace.id}/invitations`, "POST"],
+    ["/api/me", "GET"],
+  ]);
+});
+
+it.each(["account", "device", "approval"] as const)(
+  "ends the old cloud session when a 401 probe detects a change in %s",
+  async (change) => {
+    const session = testSession();
+    useVault.setState({ session });
+    const current = { ...session };
+    if (change === "account") current.userId = crypto.randomUUID();
+    if (change === "device") current.deviceId = crypto.randomUUID();
+    if (change === "approval") current.approved = false;
+    vi.stubGlobal("fetch", async () => Response.json(current));
+    report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+    await expect.poll(() => useVault.getState().session).toBeNull();
+    expect(useVault.getState().phase).toBe("open");
   },
 );
 
