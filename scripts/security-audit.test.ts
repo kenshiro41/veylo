@@ -17,9 +17,11 @@ import {
   candidateHoldBody,
   loseAccess,
   pendingWrite,
+  workspaceChange,
   signedAssertion,
   authenticator,
 } from "./security-audit.fixture";
+import { workspaceJoinSchema } from "../packages/shared/src/requests";
 import { requireValue } from "../tests/fixtures/required";
 import { expect, spyOn, test } from "bun:test";
 import { app } from "../apps/api/src/index";
@@ -32,6 +34,8 @@ import {
   generateDeviceKeyPair,
   signDeviceProof,
   wrapVaultAccessKeyForDevice,
+  wrapWorkspaceKey,
+  unlockWorkspaces,
 } from "../packages/crypto/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted"; // Unfixed findings remain characterizations; SA-01 asserts rejection without persisted effects.
 registerFixtureHooks();
@@ -188,37 +192,32 @@ test.each(
   ).toBe(401);
 });
 test("SA-02: an approved workspace member can persist an invalid GCM event before a valid repair", async () => {
-  const owner = await register();
   const member = await register();
-  const workspaceId = crypto.randomUUID();
-  const access = {
-    vaultId: owner.bundle.vaults[0].id,
-    keyVersion: 1,
-    wrappedKey: owner.bundle.vaults[0].master,
-  };
-  await accounts.createWorkspace(owner.bundle.id, {
-    id: workspaceId,
-    ownerId: owner.bundle.id,
-    metadata: null,
-    access,
-  });
-  const invitationId = crypto.randomUUID();
-  await accounts.addInvitation({
-    id: invitationId,
-    workspaceId,
-    tokenHash: "audit-token-hash",
-    encryptedKey: access.wrappedKey,
-    expiresAt: Date.now() + 60000,
-  });
-  expect(
-    await accounts.joinWorkspace(member.bundle.id, invitationId, "audit-token-hash", {
-      access: { ...access, vaultId: member.bundle.vaults[0].id }, keyVersion: 1,
-    }),
-  ).toBe(true);
-  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+  const { workspace, body } = await workspaceChange(member, "join");
+  const workspaceId = workspace.id;
+  const { id, token, membershipId, keyVersion } = v.parse(workspaceJoinSchema, body);
+  const wrappingKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
     "decrypt",
   ]);
+  const keys = new Map([[member.bundle.vaults[0].id, wrappingKey]]);
+  const access = await wrapWorkspaceKey(
+    member.bundle,
+    keys,
+    workspaceId,
+    crypto.getRandomValues(new Uint8Array(32)),
+    undefined,
+    membershipId,
+  );
+  expect(
+    await accounts.joinWorkspace(member.bundle.id, id, await tokenHash(token), {
+      membershipId,
+      access,
+      keyVersion,
+    }),
+  ).toBe(true);
+  await unlockWorkspaces(keys, member.bundle, await accounts.listWorkspaces(member.bundle.id));
+  const key = requireValue(keys.get(workspaceId));
   const valid = await encryptItem(key, workspaceId, 1, crypto.randomUUID(), {
     audit: "valid repair",
   });
