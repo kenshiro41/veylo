@@ -1,5 +1,5 @@
 import { shallow } from "@tanstack/react-store";
-import { type SubmitEvent, type ComponentProps, useState } from "react";
+import { type SubmitEvent, type ComponentProps, type KeyboardEvent, useRef, useState } from "react";
 import {
   useVault,
   checkApproval,
@@ -7,12 +7,15 @@ import {
   createWorkspace,
   renameWorkspace,
   joinWorkspace,
+  leaveWorkspace,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { useOnlineStatus } from "@/ui/hooks/use-online-status";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
+import { HeldWorkspaceDraftsNotice } from "@/ui/workspaces/workspace-held-drafts.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
 import styles from "@/ui/primitives/surface.module.css";
@@ -33,7 +36,8 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const [code, setCode] = useState("");
   const { busy, message, perform } = useAsyncAction();
   const owner = current?.ownerId === state.bundle?.id;
-  const connected = !!state.session?.approved && !state.pendingKeys;
+  const connected =
+    !!state.session?.approved && state.session.userId === state.bundle?.id && !state.pendingKeys;
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     return perform(
@@ -57,7 +61,6 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   return {
     currentKey,
     current,
-    accountId: state.bundle?.id,
     owner,
     busy,
     perform,
@@ -76,7 +79,6 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
   const {
     currentKey,
     current,
-    accountId,
     owner,
     busy,
     perform,
@@ -91,14 +93,15 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
   } = useWorkspaceSettingsModel({ devices });
   return (
     <>
-      <WorkspaceName
-        key={`name:${currentKey}`}
+      <WorkspaceManagement
         current={current}
+        currentKey={currentKey}
         owner={owner}
+        connected={connected}
         busy={busy}
         perform={perform}
+        devices={devices}
       />
-      {!connected && <WorkspaceConnection devices={devices} busy={busy} perform={perform} />}
       <SectionHeading>ワークスペースを作成</SectionHeading>
       <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
       <form onSubmit={handleSubmit}>
@@ -113,20 +116,6 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
           disabled={!connected}
         />
       </form>
-      {current?.access && owner && (
-        <WorkspaceSharing
-          key={`sharing:${current.id}`}
-          workspaceId={current.id}
-          connected={connected}
-          busy={busy}
-          perform={perform}
-        />
-      )}
-      {current?.access && !owner && (
-        <Field label="自分のアカウントID">
-          <input readOnly value={accountId ?? ""} />
-        </Field>
-      )}
       <SectionHeading>ワークスペースに参加</SectionHeading>
       <form onSubmit={handleSubmit2}>
         <Field label="受け取った招待リンクまたはコード">
@@ -144,6 +133,140 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         <Button label="ワークスペースに参加" type="submit" busy={busy} disabled={!connected} />
       </form>
       {message && <Notice variant="success">{message}</Notice>}
+    </>
+  );
+}
+type WorkspaceManagementProps = Pick<
+  ReturnType<typeof useWorkspaceSettingsModel>,
+  "current" | "currentKey" | "owner" | "connected" | "busy" | "perform" | "devices"
+>;
+
+function useWorkspaceManagement(connected: boolean) {
+  const currentHeading = useRef<HTMLElement>(null);
+  const online = useOnlineStatus();
+  const focusCurrent = () => currentHeading.current?.focus();
+  return { currentHeading, focusCurrent, online: connected && online };
+}
+
+function WorkspaceManagement({
+  current,
+  currentKey,
+  owner,
+  connected,
+  busy,
+  perform,
+  devices,
+}: WorkspaceManagementProps) {
+  const { currentHeading, online, focusCurrent } = useWorkspaceManagement(connected);
+  return (
+    <>
+      <section ref={currentHeading} tabIndex={-1} aria-label="現在のワークスペース">
+        <WorkspaceName
+          key={`name:${currentKey}`}
+          current={current}
+          owner={owner}
+          busy={busy}
+          perform={perform}
+        />
+      </section>
+      {!connected && <WorkspaceConnection devices={devices} busy={busy} perform={perform} />}
+      {current?.access && (
+        <WorkspaceSharing
+          key={current.id}
+          workspace={current}
+          owner={owner}
+          connected={online}
+          busy={busy}
+          perform={perform}
+        />
+      )}
+      {import.meta.env.DEV && current?.access && !owner && current.membershipId && (
+        <WorkspaceLeave
+          key={current.membershipId}
+          workspaceId={current.id}
+          membershipId={current.membershipId}
+          name={current.name}
+          connected={online}
+          busy={busy}
+          perform={perform}
+          onLeft={focusCurrent}
+        />
+      )}
+      <HeldWorkspaceDraftsNotice connected={online} busy={busy} perform={perform} />
+    </>
+  );
+}
+
+type WorkspaceLeaveProps = {
+  workspaceId: string;
+  membershipId: string;
+  name: string;
+  connected: boolean;
+  onLeft: () => void;
+} & Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
+
+function useWorkspaceLeave({
+  workspaceId,
+  membershipId,
+  busy,
+  perform,
+  onLeft,
+}: WorkspaceLeaveProps) {
+  const [confirming, setConfirming] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const toggle = () => setConfirming(!confirming);
+  const cancel = () => {
+    setConfirming(false);
+    trigger.current?.focus();
+  };
+  const leave = () =>
+    perform(
+      () => leaveWorkspace(workspaceId, membershipId),
+      "ワークスペースから脱退しました",
+      onLeft,
+    );
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "Escape" || !confirming || busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  };
+  return { confirming, trigger, toggle, cancel, leave, onKeyDown };
+}
+
+function WorkspaceLeave(props: WorkspaceLeaveProps) {
+  const { name, busy, connected } = props;
+  const { confirming, trigger, toggle, cancel, leave, onKeyDown } = useWorkspaceLeave(props);
+  return (
+    <>
+      <SectionHeading>脱退</SectionHeading>
+      <Button
+        ref={trigger}
+        label="ワークスペースから脱退"
+        aria-expanded={confirming}
+        disabled={!connected || busy}
+        onClick={toggle}
+        onKeyDown={onKeyDown}
+      />
+      {confirming && (
+        <>
+          <p>
+            「{name}」へのアクセスをすぐに失います。未同期の変更はこの端末に保持します。
+            共有鍵が更新されるまで、残ったメンバーの変更はクラウドに送信されません。
+          </p>
+          <div className={styles.actionsCompact}>
+            <Button label="キャンセル" disabled={busy} onClick={cancel} onKeyDown={onKeyDown} />
+            <Button
+              label="パスキーで確認して脱退"
+              variant="destructive"
+              busy={busy}
+              disabled={!connected}
+              onClick={leave}
+              onKeyDown={onKeyDown}
+            />
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -241,11 +364,16 @@ function WorkspaceName({
             onChange={handleChange3}
             required
             maxLength={100}
-            disabled={!owner || busy}
+            disabled={!owner || busy || current?.rotationPending}
           />
         </Field>
         {owner ? (
-          <Button label="名前を保存" type="submit" busy={busy} />
+          <Button
+            label="名前を保存"
+            type="submit"
+            busy={busy}
+            disabled={current?.rotationPending}
+          />
         ) : (
           <p className={styles.muted}>名前は所有者が変更できます。</p>
         )}

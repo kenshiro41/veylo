@@ -115,6 +115,7 @@ function stubAppFetch() {
     }
     if (path === "/api/sessions") return Response.json([{}]);
     if (path === "/api/workspaces") return Response.json([]);
+    if (path.endsWith("/invitations")) return Response.json([]);
     if (path === "/api/keys") return Response.json({ bundle, version: 1 });
     if (path.includes("/members")) {
       return Response.json([
@@ -230,7 +231,7 @@ it.each(["account", "device", "approval", "expired"] as const)(
   },
 );
 
-it("evicts workspace member queries on workspace switch and gcTime: 0 dialog close", async () => {
+it("evicts workspace member and invitation queries on workspace switch and dialog close", async () => {
   const wsA = {
     id: crypto.randomUUID(),
     ownerId: bundle.id,
@@ -251,12 +252,15 @@ it("evicts workspace member queries on workspace switch and gcTime: 0 dialog clo
   await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "メンバー一覧を更新" })).toBeVisible();
-  await expect.poll(() => captured.client?.getQueryCache().getAll().length).toBe(1);
+  const queries = () =>
+    captured.client?.getQueryCache().findAll({ queryKey: ["workspaces", wsA.id] }) ?? [];
+  expect(queries().map(({ queryKey }) => queryKey[2])).toEqual(["members"]);
+  await page.getByRole("button", { name: "未使用の招待を管理" }).click();
+  await expect.element(page.getByText("未使用の招待はありません。")).toBeVisible();
+  expect(queries().map(({ queryKey }) => queryKey[2])).toEqual(["members", "invitations"]);
 
   flushSync(() => useVault.setState({ workspaceId: wsB.id }));
-  expect(
-    captured.client?.getQueryCache().findAll({ queryKey: ["workspaces", wsA.id] }),
-  ).toHaveLength(0);
+  expect(queries()).toHaveLength(0);
 
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect.poll(() => captured.client?.getQueryCache().getAll().length).toBe(0);

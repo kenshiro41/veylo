@@ -4,12 +4,30 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import { closeAccountStore, lockVault, useVault } from "@/application/vault.client";
+import { page, userEvent } from "vite-plus/test/browser";
+import {
+  activeStore,
+  closeAccountStore,
+  lockVault,
+  openAccountStore,
+  openVault,
+  useVault,
+} from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
-import { keyBundleSchema } from "@veylo/shared";
-import { deleteAllAccountStores } from "@veylo/storage";
+import { createItem } from "@veylo/core";
+import {
+  encryptItem,
+  generateRecoveryKey,
+  newWorkspace,
+  rotateWorkspace,
+  setupVault,
+  unlockWorkspaces,
+  workspaceKeyBytes,
+  wrapWorkspaceKey,
+} from "@veylo/crypto";
+import { keyBundleSchema, requireValue, type Workspace } from "@veylo/shared";
+import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
@@ -87,19 +105,85 @@ it("allows only the owner to set member permissions in the workspace settings", 
   expect(jsonBody(fetch.mock.calls[1][1])).toEqual({ role: "editor" });
 });
 
-it("shows a viewer's own account ID and hides owner actions", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  useVault.setState({
-    workspaces: [{ ...workspace, ownerId: crypto.randomUUID(), role: "viewer" }],
+it.each(["viewer", "editor"] as const)(
+  "lists the owner and members without exposing owner controls to a %s",
+  async (role) => {
+    const ownerId = crypto.randomUUID();
+    const member = { id: crypto.randomUUID(), userId: bundle.id, role };
+    const path = `/api/workspaces/${workspaceId}/members`;
+    const fetch = vi.fn(async () => Response.json([member]));
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({
+      workspaces: [{ ...workspace, ownerId, role, membershipId: member.id }],
+    });
+    mount();
+    await expect.element(page.getByText(`アカウント ${ownerId} · 所有者`)).toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          `アカウント ${bundle.id}（自分） · ${role === "viewer" ? "閲覧のみ" : "編集可"}`,
+        ),
+      )
+      .toBeVisible();
+    await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "招待リンクを発行" }))
+      .not.toBeInTheDocument();
+    const leave = page.getByRole("button", { name: "ワークスペースから脱退", exact: true });
+    await leave.click();
+    const confirm = page.getByRole("button", { name: "パスキーで確認して脱退" });
+    await expect.element(confirm).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(leave).toHaveFocus();
+    expect(fetch.mock.calls).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledWith(path, expect.anything());
+  },
+);
+
+it("lists and cancels a specific pending invitation as the owner", async () => {
+  const invitation = {
+    id: crypto.randomUUID(),
+    role: "viewer",
+    expiresAt: Date.now() + 86_400_000,
+  };
+  const invitations = `/api/workspaces/${workspaceId}/invitations`;
+  let pending = [invitation];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === invitations) return Response.json(pending);
+    if (url === `${invitations}/${invitation.id}` && init?.method === "DELETE") {
+      pending = [];
+      return Response.json({ ok: true });
+    }
+    return Response.json([]);
   });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ workspaces: [workspace] });
   mount();
-  await expect.element(page.getByText("共有ワークスペース · 閲覧のみ")).toBeVisible();
-  await expect.element(page.getByLabelText("自分のアカウントID")).toHaveValue(bundle.id);
+  await page.getByRole("button", { name: "未使用の招待を管理" }).click();
+  const cancel = page.getByRole("button", { name: `招待 ${invitation.id} を取り消す` });
+  await expect.element(cancel).toBeVisible();
+  await cancel.click();
+  await expect.element(cancel).not.toBeInTheDocument();
+  await expect.element(page.getByText("未使用の招待はありません。")).toBeVisible();
+  await expect.element(page.getByText("招待を取り消しました")).toBeVisible();
+});
+
+it("shows the owner's recovery action while writes are paused after a leave", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json([])),
+  );
+  useVault.setState({ workspaces: [{ ...workspace, rotationPending: true }] });
+  mount();
+  await expect.element(page.getByText(/共有鍵の更新までクラウドへの書き込みを停止/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "名前を保存" })).toBeDisabled();
   await expect
-    .element(page.getByRole("button", { name: "招待リンクを発行" }))
+    .element(page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }))
+    .toBeEnabled();
+  await expect
+    .element(page.getByRole("button", { name: "ワークスペースから脱退", exact: true }))
     .not.toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
 });
 it("keeps the workspace name entered while checking server-side device approval", async () => {
   const session = { ...testSession(false), userId: bundle.id };
@@ -184,6 +268,34 @@ it("reports a failed member list request and allows refetching members", async (
   expect(memberAttempt).toBe(2);
 });
 
+it.each(["forbidden", "network"] as const)(
+  "distinguishes loading, %s failure and an empty successful member list",
+  async (failure) => {
+    const first = Promise.withResolvers<Response>();
+    const fetch = vi.fn(async () => Response.json([]));
+    fetch.mockImplementationOnce(() => first.promise);
+    vi.stubGlobal("fetch", fetch);
+    useVault.setState({ workspaces: [workspace] });
+    mount();
+    const owner = page.getByText(`アカウント ${workspace.ownerId} · 所有者（自分）`);
+    await expect.element(page.getByText("メンバー一覧を取得しています…")).toBeVisible();
+    await expect.element(owner).not.toBeInTheDocument();
+    if (failure === "forbidden") {
+      first.resolve(Response.json({ error: "forbidden" }, { status: 403 }));
+    } else {
+      first.reject(new TypeError("Network error"));
+    }
+    await expect.element(page.getByText("メンバー一覧を取得できませんでした。")).toBeVisible();
+    await expect.element(owner).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "メンバー一覧を更新" }).click();
+    await expect.element(owner).toBeVisible();
+    await expect
+      .element(page.getByText("メンバー一覧を取得できませんでした。"))
+      .not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  },
+);
+
 it("preserves members query and invitation link across workspace renames without duplicate fetches", async () => {
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
   const membersPath = `/api/workspaces/${workspaceId}/members`;
@@ -199,4 +311,144 @@ it("preserves members query and invitation link across workspace renames without
   flushSync(() => useVault.setState({ workspaces: [{ ...workspace, name: "Renamed Team" }] }));
   await expect.element(page.getByLabelText("ワークスペース名")).toHaveValue("Renamed Team");
   expect(fetch.mock.calls.filter(([url]) => url === membersPath)).toHaveLength(1);
+});
+
+async function setupLocalDraftVault() {
+  const recoveryKey = generateRecoveryKey();
+  const setup = await setupVault(recoveryKey);
+  setup.vakBytes.fill(0);
+  const store = await openAccountStore(setup.bundle.id);
+  registerAccount(setup.bundle.id, "local", true);
+  useVault.reset({ phase: "setup", accountId: setup.bundle.id, hasLocalVault: true });
+  await store.meta.put({ key: "bundle", value: setup.bundle });
+  return { recoveryKey, setup, store };
+}
+
+it("reports held drafts queued for sync without an acknowledgement and keeps originals after copying", async () => {
+  const { recoveryKey, setup } = await setupLocalDraftVault();
+  await openVault(recoveryKey);
+
+  const ownerId = crypto.randomUUID();
+  const created = await newWorkspace(setup.bundle, setup.keys, "旧チーム");
+  const base: Workspace = {
+    ...created,
+    ownerId,
+    role: "editor",
+    membershipId: crypto.randomUUID(),
+    joinedKeyVersion: 1,
+  };
+  await unlockWorkspaces(setup.keys, setup.bundle, [base]);
+  const draft = { ...createItem(), title: "未送信の下書き" };
+  await requireValue(activeStore()).save(
+    await encryptItem(requireValue(setup.keys.get(created.id)), created.id, 1, draft.id, draft),
+  );
+  const rotated = await rotateWorkspace(setup.bundle, setup.keys, base);
+  const newMembership = crypto.randomUUID();
+  const rejoined: Workspace = {
+    ...rotated,
+    role: "editor",
+    membershipId: newMembership,
+    joinedKeyVersion: 2,
+    access: await wrapWorkspaceKey(
+      setup.bundle,
+      setup.keys,
+      created.id,
+      await workspaceKeyBytes(setup.keys, setup.bundle, rotated),
+      rotated.history,
+      newMembership,
+    ),
+  };
+  await requireValue(activeStore()).meta.put({ key: "workspaces", value: [rejoined] });
+  await lockVault();
+  await openVault(recoveryKey);
+  let remoteWorkspaces = [rejoined];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/sync" && init?.method === "POST") {
+      return Response.json({ error: "WORKSPACE_READ_ONLY" }, { status: 403 });
+    }
+    if (url === "/api/keys") return Response.json({ bundle: setup.bundle, version: 1 });
+    if (url === "/api/workspaces") return Response.json(remoteWorkspaces);
+    if (url.startsWith("/api/sync?")) return Response.json({ events: [], cursor: 0, more: false });
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({
+    session: { ...testSession(), userId: setup.bundle.id },
+    workspaceId: setup.bundle.vaults[0].id,
+  });
+
+  mount();
+  await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).toBeVisible();
+  await expect.element(page.getByText("未送信の下書き")).toBeVisible();
+  await page.getByRole("button", { name: "共有の送信待ちに追加" }).click();
+  await expect
+    .element(
+      page.getByText(
+        "下書きを再暗号化して送信待ちに追加しました。画面上部の同期ステータスで確認できます。",
+      ),
+    )
+    .toBeVisible();
+  await expect.poll(() => useVault.getState().syncStatus).toBe("同期を再試行します");
+  expect(fetch).toHaveBeenCalledWith("/api/sync", expect.objectContaining({ method: "POST" }));
+  const queued = await requireValue(activeStore()).queueByVault(created.id);
+  expect(queued.map(({ item }) => ({ id: item.id, keyVersion: item.keyVersion }))).toEqual([
+    { id: draft.id, keyVersion: 2 },
+  ]);
+  await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).not.toBeInTheDocument();
+
+  await unlockWorkspaces(setup.keys, setup.bundle, [rejoined]);
+  const revokedDraft = { ...createItem(), title: "退会後の下書き" };
+  await requireValue(activeStore()).save(
+    await encryptItem(
+      requireValue(setup.keys.get(created.id)),
+      created.id,
+      2,
+      revokedDraft.id,
+      revokedDraft,
+    ),
+  );
+  remoteWorkspaces = [];
+  await requireValue(activeStore()).meta.put({
+    key: "workspaces",
+    value: [{ ...rejoined, revoked: true }],
+  });
+  await lockVault();
+  await openVault(recoveryKey);
+  useVault.setState({
+    session: { ...testSession(), userId: setup.bundle.id },
+    workspaceId: setup.bundle.vaults[0].id,
+  });
+  await expect.element(page.getByText("退会後の下書き")).toBeVisible();
+  await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
+  await expect
+    .element(page.getByText("下書きを個人保管庫へコピーしました。元の下書きはこの端末に残ります。"))
+    .toBeVisible();
+  expect(await requireValue(activeStore()).items.get(revokedDraft.id)).toBeDefined();
+  await expect.element(page.getByText("退会後の下書き")).toBeVisible();
+  expect(useVault.getState().items.map((item) => item.title)).toContain("退会後の下書き");
+});
+
+it("reports zero copies when the only held draft is a deletion", async () => {
+  const { recoveryKey, setup, store } = await setupLocalDraftVault();
+  const created = await newWorkspace(setup.bundle, setup.keys, "旧チーム");
+  await unlockWorkspaces(setup.keys, setup.bundle, [created]);
+  const deleted = { ...createItem(), title: "削除済みの下書き" };
+  const key = requireValue(setup.keys.get(created.id));
+  const item = await encryptItem(key, created.id, 1, deleted.id, deleted, true);
+  await store.save(item);
+  await store.meta.put({
+    key: "workspaces",
+    value: [{ ...created, ownerId: crypto.randomUUID(), revoked: true }],
+  });
+  await openVault(recoveryKey);
+
+  const personalVaultId = setup.bundle.vaults[0].id;
+  const previous = await store.itemsByVault(personalVaultId);
+  mount();
+  await expect.element(page.getByText("削除済みの下書き")).toBeVisible();
+  await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
+  await expect.element(page.getByText("個人保管庫へのコピーは 0 件でした。")).toBeVisible();
+  await expect.element(page.getByText(/個人保管庫へコピーしました/)).not.toBeInTheDocument();
+  expect(await store.itemsByVault(personalVaultId)).toEqual(previous);
+  expect((await store.queueByVault(created.id)).map((draft) => draft.item)).toEqual([item]);
 });
