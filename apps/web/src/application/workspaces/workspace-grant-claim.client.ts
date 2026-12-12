@@ -157,14 +157,17 @@ export async function claimPendingWorkspaceGrants(params: {
   verified: Map<string, VerifiedWorkspaceCheckpoint>;
 }): Promise<Workspace[]> {
   const { sessionDeviceId, store, bundle, keys, list, cached, isCurrent, verified } = params;
-  if (!list.some((workspace) => workspace.grantRequired && !workspace.revoked)) return list;
   const localIdentity = sessionDeviceId ? await loadDeviceIdentity(store) : null;
   const identity = localIdentity?.deviceId === sessionDeviceId ? localIdentity : null;
   const next: Workspace[] = [];
   for (const workspace of list) {
     if (!isCurrent()) return next;
     if (!workspace.grantRequired || workspace.revoked) {
-      next.push(workspace);
+      const confirmed = !workspace.revoked &&
+        await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
+      next.push(confirmed
+        ? { ...workspace, grantRequired: true, keyPending: true, access: undefined }
+        : workspace);
       continue;
     }
     next.push(await claimOrWait(workspace, { store, bundle, keys, isCurrent, verified }, cached, identity));

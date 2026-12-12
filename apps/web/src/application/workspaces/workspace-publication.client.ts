@@ -7,12 +7,14 @@ import {
   itemKey,
   previousWorkspaceNameKeys,
   type Unlocked,
+  workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import {
   type KeyBundle,
   requireValue,
   type Workspace,
   type WorkspaceAccess,
+  type WorkspaceCheckpoint,
   workspaceSchema,
 } from "@veylo/shared";
 import { type KeyHistorySegment } from "@veylo/shared/key-history";
@@ -250,6 +252,37 @@ export async function publishWorkspace(
   assertScope();
 }
 
+async function assertExpectedCheckpoint(
+  expected: WorkspaceCheckpoint,
+  ready: Workspace[],
+  verified: Map<string, VerifiedWorkspaceCheckpoint>,
+) {
+  const accepted = verified.get(expected.workspaceId)?.next;
+  if (!accepted || !ready.some((workspace) => workspace.id === expected.workspaceId) ||
+    (await workspaceCheckpointDigest(accepted)) !== (await workspaceCheckpointDigest(expected))) {
+    throw new Error("共有鍵の確定応答を検証できません");
+  }
+}
+
+function assertSignedHistory(
+  ready: Workspace[],
+  verified: Map<string, VerifiedWorkspaceCheckpoint>,
+  visited: ReturnType<typeof fetchKeyHistory>["visited"],
+) {
+  for (const workspace of ready) {
+    const confirmation = verified.get(workspace.id);
+    if (!confirmation) continue;
+    for (const checkpoint of confirmation.chain.slice(0, -1)) {
+      if (!visited(workspace.id, {
+        keyVersion: checkpoint.keyVersion,
+        digest: checkpoint.historyDigest,
+      })) {
+        throw new Error("共有鍵の署名履歴と暗号化鍵履歴が一致しません");
+      }
+    }
+  }
+}
+
 export async function persistRemoteWorkspaces(
   store: LocalStore,
   workspaces: Workspace[],
@@ -259,30 +292,22 @@ export async function persistRemoteWorkspaces(
     history,
     isCurrent,
     verified,
+    expected,
   }: {
     list: Workspace[];
     cached: Workspace[];
     history?: ReturnType<typeof fetchKeyHistory>;
     isCurrent: () => boolean;
     verified: Map<string, VerifiedWorkspaceCheckpoint>;
+    expected?: WorkspaceCheckpoint;
   },
 ) {
   if (!history) return;
   const pending = new Set(workspaces.filter((w) => w.keyPending).map((w) => w.id));
   const ready = workspaces.filter((w) => !pending.has(w.id));
+  if (expected) await assertExpectedCheckpoint(expected, ready, verified);
   assertWorkspaceHistoryContinues(ready, cached, history.visited);
-  for (const workspace of ready) {
-    const confirmation = verified.get(workspace.id);
-    if (!confirmation) continue;
-    for (const checkpoint of confirmation.chain.slice(0, -1)) {
-      if (!history.visited(workspace.id, {
-        keyVersion: checkpoint.keyVersion,
-        digest: checkpoint.historyDigest,
-      })) {
-        throw new Error("共有鍵の署名履歴と暗号化鍵履歴が一致しません");
-      }
-    }
-  }
+  assertSignedHistory(ready, verified, history.visited);
   const next = v.parse(v.array(workspaceSchema), [
     ...ready,
     ...cached.filter((w) => pending.has(w.id)),

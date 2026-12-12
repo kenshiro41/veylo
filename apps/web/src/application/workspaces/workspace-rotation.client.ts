@@ -3,6 +3,7 @@ import { buildDeviceProof, loadDeviceIdentity } from "@/application/devices/devi
 import { api, isApiErrorCode } from "@veylo/api-client";
 import {
   createWorkspaceKeyGrants,
+  openWorkspaceKeyGrant,
   rotateWorkspace,
   rotateWorkspaceForMembers,
   signWorkspaceCheckpoint,
@@ -121,6 +122,27 @@ async function assertLocalRotation(
   }
 }
 
+async function assertStagedRotation(
+  staged: WorkspaceRotateBody,
+  identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
+  options: { previous: WorkspaceCheckpoint | undefined; workspace: Workspace; removedIds: string[] },
+) {
+  const { previous, workspace, removedIds } = options;
+  if (
+    staged.checkpoint.ownerDeviceId !== identity.deviceId ||
+    staged.checkpoint.ownerKeyFingerprint !== identity.fingerprint ||
+    JSON.stringify(staged.removedMembershipIds) !== JSON.stringify(removedIds) ||
+    !(await verifyWorkspaceCheckpoint(staged.checkpoint)) ||
+    !(await verifyWorkspaceGrantSet(staged.checkpoint, staged.grants))
+  ) {
+    throw new Error("未確定の共有鍵更新候補を確認してください");
+  }
+  const validBase = previous
+    ? await verifyWorkspaceTransition(previous, staged.checkpoint)
+    : !workspace.grantRequired && typeof staged.checkpoint.previousCheckpointDigest !== "string";
+  if (!validBase) throw new Error("未確定の共有鍵更新候補を確認してください");
+}
+
 async function buildOrReuseRotation(params: {
   store: LocalStore;
   bundle: KeyBundle;
@@ -141,18 +163,7 @@ async function buildOrReuseRotation(params: {
   if (previous) await assertLocalRotation(previous, workspace, identity);
   const staged = await loadStagedWorkspaceRotation(store, workspace.id);
   if (staged?.baseVersion === baseVersion) {
-    if (
-      staged.checkpoint.ownerDeviceId !== identity.deviceId ||
-      staged.checkpoint.ownerKeyFingerprint !== identity.fingerprint ||
-      JSON.stringify(staged.removedMembershipIds) !== JSON.stringify(removedIds) ||
-      !(await verifyWorkspaceCheckpoint(staged.checkpoint)) ||
-      !(await verifyWorkspaceGrantSet(staged.checkpoint, staged.grants)) ||
-      (previous
-        ? !(await verifyWorkspaceTransition(previous, staged.checkpoint))
-        : workspace.grantRequired || staged.checkpoint.previousCheckpointDigest != null)
-    ) {
-      throw new Error("未確定の共有鍵更新候補を確認してください");
-    }
+    await assertStagedRotation(staged, identity, { previous, workspace, removedIds });
     await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
       removedIds,
       approval: params.approval,
@@ -263,6 +274,44 @@ async function confirmWorkspaceRotation(
   );
 }
 
+async function rejectedBaseMatches(
+  store: LocalStore,
+  payload: WorkspaceRotateBody,
+  base: Workspace | undefined,
+  assertScope: () => void,
+) {
+  if (base?.keyVersion !== payload.baseVersion) return false;
+  const confirmed = await loadConfirmedWorkspaceCheckpoint(store, payload.checkpoint.workspaceId);
+  if (!confirmed) return !base.grantRequired;
+  if (base.history?.head.digest !== confirmed.historyDigest) return false;
+  const identity = await loadDeviceIdentity(store);
+  if (!identity) return false;
+  const { challenge } = await api.v1.workspaces.grantOptions(base.id);
+  const deviceProof = await buildDeviceProof(identity, "workspace-grant", challenge);
+  assertScope();
+  const { grant } = await api.v1.workspaces.claimGrant(base.id, { deviceProof });
+  if ((await workspaceCheckpointDigest(grant.checkpoint)) !== (await workspaceCheckpointDigest(confirmed))) {
+    return false;
+  }
+  const opened = await openWorkspaceKeyGrant({
+    grant,
+    targetUserId: confirmed.ownerId,
+    targetDevice: identity,
+    pinnedOwnerKeyFingerprint: confirmed.ownerKeyFingerprint,
+  });
+  opened.rawKey.fill(0);
+  assertScope();
+  return true;
+}
+
+function publishedVersionMatches(workspace: Workspace, payload: WorkspaceRotateBody) {
+  return workspace.id === payload.checkpoint.workspaceId &&
+    workspace.ownerId === payload.checkpoint.ownerId &&
+    workspace.grantRequired &&
+    workspace.keyVersion === payload.checkpoint.keyVersion &&
+    workspace.history?.head.digest === payload.checkpoint.historyDigest;
+}
+
 async function publishWorkspaceRotation(
   store: LocalStore,
   payload: WorkspaceRotateBody,
@@ -277,25 +326,9 @@ async function publishWorkspaceRotation(
     assertScope();
     const remote = await api.v1.workspaces.list().catch(() => null);
     assertScope();
-    if (
-      !remote?.some(
-        (workspace) =>
-          workspace.id === workspaceId &&
-          workspace.ownerId === payload.checkpoint.ownerId &&
-          workspace.grantRequired &&
-          workspace.keyVersion === payload.checkpoint.keyVersion &&
-          workspace.history?.head.digest === payload.checkpoint.historyDigest,
-      )
-    ) {
-      const confirmed = await loadConfirmedWorkspaceCheckpoint(store, workspaceId);
+    if (!remote?.some((workspace) => publishedVersionMatches(workspace, payload))) {
       const base = remote?.find((workspace) => workspace.id === workspaceId);
-      if (
-        conflict &&
-        base?.keyVersion === payload.baseVersion &&
-        (confirmed
-          ? base.history?.head.digest === confirmed.historyDigest
-          : !base.grantRequired)
-      ) {
+      if (conflict && await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false)) {
         await discardRejectedRotation(store, payload, assertScope);
       }
       throw error;
