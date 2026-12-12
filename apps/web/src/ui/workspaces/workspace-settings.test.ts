@@ -313,7 +313,7 @@ it("preserves members query and invitation link across workspace renames without
   expect(fetch.mock.calls.filter(([url]) => url === membersPath)).toHaveLength(1);
 });
 
-it("reports held drafts queued for sync without an acknowledgement and keeps originals after copying", async () => {
+async function setupLocalDraftVault() {
   const recoveryKey = generateRecoveryKey();
   const setup = await setupVault(recoveryKey);
   setup.vakBytes.fill(0);
@@ -321,6 +321,11 @@ it("reports held drafts queued for sync without an acknowledgement and keeps ori
   registerAccount(setup.bundle.id, "local", true);
   useVault.reset({ phase: "setup", accountId: setup.bundle.id, hasLocalVault: true });
   await store.meta.put({ key: "bundle", value: setup.bundle });
+  return { recoveryKey, setup, store };
+}
+
+it("reports held drafts queued for sync without an acknowledgement and keeps originals after copying", async () => {
+  const { recoveryKey, setup } = await setupLocalDraftVault();
   await openVault(recoveryKey);
 
   const ownerId = crypto.randomUUID();
@@ -421,4 +426,29 @@ it("reports held drafts queued for sync without an acknowledgement and keeps ori
   expect(await requireValue(activeStore()).items.get(revokedDraft.id)).toBeDefined();
   await expect.element(page.getByText("退会後の下書き")).toBeVisible();
   expect(useVault.getState().items.map((item) => item.title)).toContain("退会後の下書き");
+});
+
+it("reports zero copies when the only held draft is a deletion", async () => {
+  const { recoveryKey, setup, store } = await setupLocalDraftVault();
+  const created = await newWorkspace(setup.bundle, setup.keys, "旧チーム");
+  await unlockWorkspaces(setup.keys, setup.bundle, [created]);
+  const deleted = { ...createItem(), title: "削除済みの下書き" };
+  const key = requireValue(setup.keys.get(created.id));
+  const item = await encryptItem(key, created.id, 1, deleted.id, deleted, true);
+  await store.save(item);
+  await store.meta.put({
+    key: "workspaces",
+    value: [{ ...created, ownerId: crypto.randomUUID(), revoked: true }],
+  });
+  await openVault(recoveryKey);
+
+  const personalVaultId = setup.bundle.vaults[0].id;
+  const previous = await store.itemsByVault(personalVaultId);
+  mount();
+  await expect.element(page.getByText("削除済みの下書き")).toBeVisible();
+  await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
+  await expect.element(page.getByText("個人保管庫へのコピーは 0 件でした。")).toBeVisible();
+  await expect.element(page.getByText(/個人保管庫へコピーしました/)).not.toBeInTheDocument();
+  expect(await store.itemsByVault(personalVaultId)).toEqual(previous);
+  expect((await store.queueByVault(created.id)).map((draft) => draft.item)).toEqual([item]);
 });
