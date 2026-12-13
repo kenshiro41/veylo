@@ -1728,10 +1728,11 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   expect(sharedPulls).toEqual([]);
   returnBadGrant = false;
   await syncNow();
-  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
-    keyPending: undefined,
-    name: "Member Distributed",
-  });
+  const recoveredEntry = requireValue(
+    useVault.getState().workspaces.find((w) => w.id === created.id),
+  );
+  expect(recoveredEntry.keyPending).toBeUndefined();
+  expect(recoveredEntry.name).toBe("Member Distributed");
   expect(sharedPulls.length).toBeGreaterThan(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 
