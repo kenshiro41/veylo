@@ -200,6 +200,8 @@ it("keeps sync details accessible while only allowing available actions", async 
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "同期ステータス" });
   const action = dialog.getByRole("button", { name: "今すぐ同期" });
+  flushSync(() => useVault.setState({ accountKind: "local", pending: 2 }));
+  await expect.element(trigger).toHaveAccessibleName("この端末に保存");
   await expect.element(dialog).toBeVisible();
   await expect.element(action).not.toBeInTheDocument();
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -212,6 +214,7 @@ it("keeps sync details accessible while only allowing available actions", async 
       window.dispatchEvent(new Event("offline"));
     });
     await expect.element(dialog.getByText("オフライン", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("2件の未同期", { exact: true })).toBeVisible();
     await expect.element(action).not.toBeInTheDocument();
     onlineSpy.mockReturnValue(true);
     flushSync(() => window.dispatchEvent(new Event("online")));

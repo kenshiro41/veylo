@@ -48,6 +48,36 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
     JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks),
   ).toContain("body awaiting local storage");
 });
+it("keeps typing that overtakes a queued editor save through lock and reopen", async () => {
+  const { a } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  const gate = Promise.withResolvers<void>();
+  const persist = currentDb().save.bind(currentDb());
+  const saving = vi.spyOn(currentDb(), "save").mockImplementationOnce(async (value) => {
+    await gate.promise;
+    await persist(value);
+  });
+  const title = updatePage(a.id, { title: "New title" });
+  try {
+    await expect.poll(() => saving.mock.calls.length).toBe(1);
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("first");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await userEvent.keyboard("-second");
+    gate.resolve();
+    await title;
+    await expect.poll(() => saving.mock.calls.length).toBeGreaterThan(1);
+    await expect.element(page.getByLabelText("ページ本文")).toHaveTextContent("first-second");
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const saved = requireValue(useVault.getState().items.find((item) => item.id === a.id));
+    expect(saved.title).toBe("New title");
+    expect(JSON.stringify(saved.blocks).match(/first-second/g)).toHaveLength(1);
+  } finally {
+    gate.resolve();
+  }
+});
+
 it("recovers a failed editor write after switching to another page", async () => {
   const { a, b } = await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
@@ -55,7 +85,7 @@ it("recovers a failed editor write after switching to another page", async () =>
   const saveSpy = vi.spyOn(currentDb(), "save").mockReturnValueOnce(pending.promise);
   try {
     await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
-    await userEvent.keyboard("body from the previous page");
+    await userEvent.keyboard("A");
     window.dispatchEvent(new Event("veylo:flush"));
     await expect.poll(() => saveSpy.mock.calls.length).toBe(1);
     await page
@@ -76,9 +106,7 @@ it("recovers a failed editor write after switching to another page", async () =>
     await lockVault();
     await openVault(initial.recoveryKey);
     const items = useVault.getState().items;
-    expect(JSON.stringify(items.find((item) => item.id === a.id)?.blocks)).toContain(
-      "body from the previous page",
-    );
+    expect(JSON.stringify(items.find((item) => item.id === a.id)?.blocks)).toContain('"text":"A"');
     expect(items.find((item) => item.id === b.id)?.blocks).toEqual(b.blocks);
   } finally {
     pending.resolve();
@@ -99,6 +127,9 @@ it("keeps the unsaved-change warning when a failed editor is unmounted by lockin
     .element(page.getByRole("alert").filter({ hasText: "保存できていない変更" }))
     .toBeVisible();
   expect(document.querySelector(".bn-editor")).toBeNull();
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  await lockVault(false, false);
+  expect(useVault.getState().error).toContain("保存できていない変更");
 });
 it("searches parent pages, cancels unmatched input and persists selection and removal", async () => {
   const { a, b } = await workspace();

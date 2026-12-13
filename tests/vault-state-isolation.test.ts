@@ -33,7 +33,7 @@ import {
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import { api, ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
-import { newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
+import { encryptItem, newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
 import { registerAccount } from "../packages/storage/src/index";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
@@ -555,6 +555,35 @@ async function seedSyncedIsolatedVault() {
   });
   return { ...built, store, bundle: synced.bundle, recovery };
 }
+
+it("keeps a dirty live document when a refresh brings an incompatible CRDT base", async () => {
+  const { runtime, actions, bundle, cleanup } = await seedSyncedIsolatedVault();
+  try {
+    const item = createItem();
+    await actions.save(item);
+    const live = actions.pageDocument(item.id);
+    const vault = bundle.vaults[0];
+    const remote = await encryptItem(
+      requireValue(runtime.keys.get(vault.id)),
+      vault.id,
+      vault.keyVersion,
+      item.id,
+      { ...item, title: "Other base" },
+    );
+    const refresh = actions.refreshPage(
+      { id: item.id, item: remote, version: 2, localOrder: 2 },
+      runtime.generation,
+      runtime.keys,
+    );
+    actions.markPageDirty(item.id);
+    await expect(refresh).rejects.toThrow("未保存の編集");
+    expect(actions.pageDocument(item.id)).toBe(live);
+    expect(live.doc.isDestroyed).toBe(false);
+    expect(useVault.getState().unsaved).toBe(1);
+  } finally {
+    await cleanup();
+  }
+});
 
 it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves offline data on device revocation", async () => {
   MockRevocationSocket.instances = [];

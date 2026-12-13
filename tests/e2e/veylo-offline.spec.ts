@@ -17,6 +17,7 @@ import {
   passkey,
   register,
   unlockPasskey,
+  unlockWithRecovery,
   runSyncStatusAction,
 } from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
@@ -117,6 +118,39 @@ test("メモ編集・階層・検索・暗号化保存・オフライン解除�
   expect(persisted).not.toContain(recovery);
   await context.setOffline(false);
 });
+test("狭幅でオフラインのIME確定後にレンダラーが停止しても保存済み本文を一度だけ復元する", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const recovery = await createVault(page);
+  const editor = page.getByLabel("ページ本文");
+  await editor.press("ControlOrMeta+End");
+  await editor.press("Enter");
+  await context.setOffline(true);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", {
+    text: "かくてい",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  await cdp.send("Input.insertText", { text: "確定した入力" });
+  await expect(editor).toContainText("確定した入力");
+  await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName(
+    "同期ステータス（オフライン）",
+  );
+  const crashed = page.waitForEvent("crash");
+  cdp.send("Page.crash").catch(() => {});
+  await crashed;
+  await page.close();
+  await context.setOffline(false);
+  const reopened = await context.newPage();
+  await reopened.goto("/");
+  await unlockWithRecovery(reopened, recovery);
+  await expect(reopened.getByText("確定した入力", { exact: true })).toHaveCount(1);
+  await expect(reopened.getByLabel("ページ本文")).not.toContainText("かくてい");
+});
+
 test("メモ専用保管庫の暗号化バックアップと復元", async ({ page, browser }) => {
   const recovery = await createVault(page);
   await expect(page.getByRole("navigation", { name: "保管庫" })).not.toContainText("パスワード");

@@ -207,6 +207,7 @@ export class VaultRuntime {
       : undefined;
   private writeChain = Promise.resolve();
   private writesSettled = true;
+  pendingPageSave: Promise<void> | undefined;
   private activeStorageWork = 0;
   private storageWorkDone = Promise.resolve();
   syncAgain = false;
@@ -247,6 +248,7 @@ export class VaultRuntime {
     this.writesSettled = false;
     next
       .finally(() => {
+        if (this.pendingPageSave === next) this.pendingPageSave = undefined;
         if (this.writeChain === next) this.writesSettled = true;
       })
       .catch(() => {});
@@ -278,6 +280,8 @@ export class VaultRuntime {
       const pendingWrites = this.writeChain;
       const pendingStorage = this.storageWorkDone;
       await Promise.all([pendingWrites.catch(() => {}), pendingStorage.catch(() => {})]);
+      // Input can arrive while a lock or access change is waiting for an earlier write.
+      if (this.dirtyPages.size) window.dispatchEvent(new Event("veylo:flush"));
       if (pendingWrites === this.writeChain && pendingStorage === this.storageWorkDone) break;
     }
   };

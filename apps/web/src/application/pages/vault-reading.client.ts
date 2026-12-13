@@ -207,6 +207,12 @@ export class VaultReading {
       incoming.doc.destroy();
       return current;
     }
+    if (current && this.runtime.dirtyPages.has(incoming.id)) {
+      incoming.doc.destroy();
+      throw new Error(
+        "未保存の編集と受信したページを統合できません。保存後に同期を再試行してください",
+      );
+    }
     current?.doc.destroy();
     this.runtime.pageDocuments.set(incoming.id, incoming);
     return incoming;

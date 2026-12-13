@@ -2,6 +2,8 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { runtime } from "@/application/vault-runtime.client";
 import {
+  markPageDirty,
+  updatePage,
   save,
   switchWorkspace,
   syncNow,
@@ -11,6 +13,7 @@ import {
 } from "@/application/vault.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import {
+  decryptItem,
   encryptAttachment,
   encryptItem,
   encryptPageMetadata,
@@ -195,29 +198,57 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
   }
 });
 
-it("refreshes a removed workspace and returns to personal notes", async () => {
-  const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
-  await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
-  await switchWorkspace(workspace.id);
-  await cloud([personalWorkspace(), workspace]);
-  const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
-    return syncPullResponse(path, []);
-  });
-  vi.stubGlobal("fetch", fetch);
-  const { send, stop } = watch();
-  try {
-    send(await status(0, [personalWorkspace()]));
-    await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
-    expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([
-      personalWorkspace().id,
-    ]);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
-  } finally {
-    stop();
-  }
-});
+it.each([false, true])(
+  "flushes before revocation without sending the draft (quota failure=%s)",
+  async (failed) => {
+    const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
+    await switchWorkspace(workspace.id);
+    const item = createItem();
+    await save(item);
+    const previous = await currentDb().queue.toArray();
+    const key = requireValue(runtime.keys.get(workspace.id));
+    await cloud([personalWorkspace(), workspace]);
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
+      return syncPullResponse(path, []);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { send, stop } = watch();
+    const flush = () => {
+      updatePage(item.id, { title: "Offline draft" }).catch(() => {});
+    };
+    markPageDirty(item.id);
+    if (failed) {
+      vi.spyOn(currentDb(), "save").mockRejectedValueOnce(
+        new DOMException("full", "QuotaExceededError"),
+      );
+    }
+    window.addEventListener("veylo:flush", flush, { once: true });
+    try {
+      send(await status(0, [personalWorkspace()]));
+      await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
+      expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([
+        personalWorkspace().id,
+      ]);
+      expect(useVault.getState().items).toEqual([]);
+      const queue = await currentDb().queue.toArray();
+      if (failed) {
+        expect(queue).toEqual(previous);
+        expect(useVault.getState().error).toContain("破棄");
+      } else {
+        expect(queue).toHaveLength(1);
+        expect(queue[0].item.vaultId).toBe(workspace.id);
+        expect(await decryptItem(key, queue[0].item)).toMatchObject({ title: "Offline draft" });
+      }
+      expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
+    } finally {
+      window.removeEventListener("veylo:flush", flush);
+      stop();
+    }
+  },
+);
 
 it("checks history when a saved ACK is newer than the server head and the pull cursor", async () => {
   await cloud();

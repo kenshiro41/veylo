@@ -12,6 +12,7 @@ import {
 import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
 import { type EncryptedItem, requireValue } from "@veylo/shared";
 const set = useVault.setState;
+type SaveMode = "edit" | "restore" | { editorDoc: PageDocument["doc"] };
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
 function nextItemsList(items: Item[], item: Item, deleted: boolean) {
   if (deleted) return items.filter((entry) => entry.id !== item.id);
@@ -60,12 +61,24 @@ export class VaultPages {
     return parsed.output;
   }
 
-  private saveItem = (
-    item: Item,
-    deleted: boolean,
-    select: boolean,
-    mode: "edit" | "restore" = "edit",
-  ) => {
+  private async refreshPendingCount() {
+    try {
+      set({ pending: await this.actions().pendingCount() });
+    } catch (error) {
+      // The transaction already committed. Do not queue another revision on a count failure.
+      set((state) => ({ pending: Math.max(1, state.pending) }));
+      this.actions().report(error);
+    }
+  }
+
+  private async afterLocalWrite(vaultId: string, epoch: number, accountEpoch: number) {
+    await this.actions().evictIdlePageDocuments(vaultId, { epoch, accountEpoch });
+    if (this.runtime.socket && navigator.onLine) {
+      this.actions().syncInBackground({ work: { push: true } });
+    }
+  }
+
+  private saveItem = (item: Item, deleted: boolean, select: boolean, mode: SaveMode = "edit") => {
     assertWorkspaceWritable();
     const state = useVault.getState();
     if (state.uncachedPages.has(item.id)) {
@@ -95,6 +108,9 @@ export class VaultPages {
       .then(async () => {
         this.assertWriteGeneration(epoch, accountEpoch);
         let page = this.runtime.pageDocuments.get(currentItem.id);
+        if (typeof mode === "object" && page?.doc !== mode.editorDoc) {
+          throw new Error("対象のページが変更されました");
+        }
         let shouldEdit = !created && Boolean(page);
         if (!page) {
           page = await this.actions().ensurePageDocument(currentItem.id, {
@@ -105,7 +121,9 @@ export class VaultPages {
           shouldEdit = Boolean(page.storedRevision);
           this.assertWriteGeneration(epoch, accountEpoch);
         }
-        if (shouldEdit) {
+        // The collaborative editor has already applied its changes to the live document.
+        // Replaying the submitted blocks here would overwrite edits made while waiting.
+        if (shouldEdit && typeof mode === "string") {
           requireValue(this.runtime.crdt).editPage(
             page,
             currentItem,
@@ -113,6 +131,7 @@ export class VaultPages {
             deleted,
           );
         }
+        const snapshot = requireValue(this.runtime.crdt).snapshotPage(page);
         const encrypted = await encryptPage(
           key,
           {
@@ -121,21 +140,19 @@ export class VaultPages {
             id: currentItem.id,
             deleted: requireValue(this.runtime.crdt).pageDeleted(page),
           },
-          requireValue(this.runtime.crdt).snapshotPage(page),
+          snapshot,
           (await store.items.get(currentItem.id))?.item,
         );
         this.assertWriteGeneration(epoch, accountEpoch);
         await store.save(encrypted);
         page.storedRevision = encrypted.revisionId;
-        this.actions().recordLocalSave(currentItem, encrypted, deleted, sequence);
+        const saved = { ...currentItem, blocks: snapshot.blocks };
+        this.actions().recordLocalSave(saved, encrypted, deleted, sequence);
+        await this.refreshPendingCount();
         this.actions().savedPage(currentItem.id, sequence);
-        await this.actions().evictIdlePageDocuments(vault.id, { epoch, accountEpoch });
-        set({ pending: await this.actions().pendingCount() });
-        if (this.runtime.socket && navigator.onLine) {
-          this.actions().syncInBackground({ work: { push: true } });
-        }
-        return;
+        return this.afterLocalWrite(vault.id, epoch, accountEpoch);
       });
+    this.runtime.pendingPageSave = write;
     this.runtime.writes = write;
     write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
     return write;
@@ -171,7 +188,14 @@ export class VaultPages {
     this.actions().assertSaved();
     return this.saveItem(item, false, false, "restore");
   };
-  updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
+  updatePage = (
+    id: string,
+    changes: PageChanges | ((item: Item) => PageChanges),
+    editorDoc?: PageDocument["doc"],
+  ) => {
+    if (editorDoc && this.runtime.pageDocuments.get(id)?.doc !== editorDoc) {
+      return Promise.reject(new Error("対象のページが変更されました"));
+    }
     try {
       const state = useVault.getState();
       if (state.phase !== "open") throw new Error("保管庫はロックされています");
@@ -181,6 +205,7 @@ export class VaultPages {
         { ...current, ...(typeof changes === "function" ? changes(current) : changes) },
         false,
         false,
+        editorDoc ? { editorDoc } : "edit",
       );
     } catch (error) {
       return this.rejectBeforeWrite(id, error);
@@ -269,17 +294,13 @@ export class VaultPages {
         await store.transaction("rw", [store.items, store.queue, store.revisions], async () => {
           for (const page of encrypted) await store.save(page);
         });
+        await this.refreshPendingCount();
         changes.forEach((page, index) => {
           documents[index].storedRevision = encrypted[index].revisionId;
           this.actions().recordLocalSave(page, encrypted[index], false, sequences[index]);
           this.actions().savedPage(page.id, sequences[index]);
         });
-        await this.actions().evictIdlePageDocuments(vault.id, { epoch, accountEpoch });
-        set({ pending: await this.actions().pendingCount() });
-        if (this.runtime.socket && navigator.onLine) {
-          this.actions().syncInBackground({ work: { push: true } });
-        }
-        return;
+        return this.afterLocalWrite(vault.id, epoch, accountEpoch);
       });
     this.runtime.writes = write;
     write.catch((error: unknown) => this.handleWriteFailure(epoch, accountEpoch, error));
