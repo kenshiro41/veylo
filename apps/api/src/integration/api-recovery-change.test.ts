@@ -118,6 +118,7 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
   });
   await db.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
       id: pendingSession,
       deviceId: pending,
       userId,

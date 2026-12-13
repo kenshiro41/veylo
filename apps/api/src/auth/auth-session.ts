@@ -51,7 +51,7 @@ export async function finishReauth(params: {
       throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
     }
   }
-  await db.reauthenticate(sessionId);
+  await db.reauthenticate(sessionId, verifiedKeys);
   return c.json({ ok: true });
 }
 
@@ -105,6 +105,7 @@ export async function loginSession(params: {
   const started = await db.startPasskeySession(
     {
       id: await tokenHash(raw),
+      verifiedKeys,
       userId: credential.userId,
       deviceId: device.id,
       expiresAt: now + SESSION_LIFETIME,

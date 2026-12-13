@@ -178,13 +178,14 @@ export async function reconcilePqIdentity(
   if (!saved) return;
   const commit = v.parse(commitSchema, saved);
   await verifyPublishedMigration(staged, commit);
-  await store.transaction("rw", store.meta, async () => {
+  return store.transaction("rw", store.meta, async () => {
     const current = await loadDeviceIdentity(store);
     if (current?.deviceId !== deviceId || current.fingerprint !== commit.previous) return;
     const latest = v.parse(commitSchema, (await store.meta.get(MIGRATION_COMMIT))?.value);
     if (latest.signature !== commit.signature) throw new Error("移行対象の鍵が変更されました");
     await commitDeviceIdentity(store, staged);
     await store.meta.bulkDelete([PENDING_PQ, MIGRATION_COMMIT]);
+    return { previous: commit.previous, next: commit.next };
   });
 }
 

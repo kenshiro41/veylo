@@ -16,7 +16,7 @@ import {
   hasBlockedAuthFailure,
   reserveAuthFailureAttempt,
 } from "./auth-rate-limits";
-import { sessionIdsCondition } from "./authorization";
+import { sessionIdsCondition, sessionKeysCondition, type SessionKeys } from "./authorization";
 import { readCompromise, recordCompromise } from "./compromise";
 import { revokeDeviceCleanupStatements } from "./device-revocation-queries";
 import {
@@ -130,7 +130,7 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
         .all()
     ).at(0);
   }
-  async reauthenticate(hash: string) {
+  async reauthenticate(hash: string, verifiedKeys: SessionKeys) {
     const result = await this.db
       .update(sessions)
       .set({ reauthAt: Date.now() })
@@ -138,7 +138,8 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
         and(
           eq(sessions.id, hash),
           sql`exists (select 1 from devices d
-        where d.id = sessions.device_id and d.user_id = sessions.user_id and d.status = 'approved')`,
+        where d.id = sessions.device_id and d.user_id = sessions.user_id and d.status = 'approved'
+        and ${sessionKeysCondition(verifiedKeys)})`,
           sql`${sessions.expiresAt} > cast(unixepoch('subsec') * 1000 as integer)`,
         ),
       )
@@ -203,7 +204,7 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
     ]);
   }
   async startPasskeySession(
-    input: typeof sessions.$inferInsert,
+    input: typeof sessions.$inferInsert & { verifiedKeys: SessionKeys },
     credentialId: string,
     expectedStatus: "approved" | "pending",
     previousSessionId?: string,
@@ -213,7 +214,7 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
       this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
         ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}
         from devices
-        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus}
+        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus} and ${sessionKeysCondition(input.verifiedKeys)}
         and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
       this.db
         .update(devices)
@@ -305,7 +306,7 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
           ];
     const [updated] = await this.db.batch([
       this.db.update(users).set(setValues).where(whereClause),
-      ...migrateDevice(this.db, userId, options),
+      ...migrateDevice(this.db, userId, options, this.sessionId),
       ...grantInserts,
       ...cleanup,
     ]);

@@ -1,6 +1,13 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
 import { devices, sessions } from "./schema";
 
+export type SessionKeys = Pick<typeof devices.$inferSelect, "signPublicKey" | "encryptPublicKey">;
+
+// A device may migrate in place between proof verification and session creation or renewal.
+export function sessionKeysCondition(keys: SessionKeys) {
+  return sql`sign_public_key is ${keys.signPublicKey} and encrypt_public_key is ${keys.encryptPublicKey}`;
+}
+
 export function vaultAccessCondition(
   owner: SQL,
   vaultId: string | SQL,

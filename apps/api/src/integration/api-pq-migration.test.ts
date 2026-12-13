@@ -158,10 +158,22 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
     createdAt: Date.now(),
     lastSeenAt: Date.now(),
   });
+  const session = {
+    id: crypto.randomUUID(),
+    userId,
+    deviceId,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 600_000,
+  };
+  const earlier = { ...session, id: crypto.randomUUID(), verifiedKeys: old };
+  expect(await db.startPasskeySession(earlier, credential.id, "approved")).toBe(true);
   expect((await update(body)).status).toBe(409);
+  expect(await db.session(earlier.id)).toBeDefined();
   expect(await db.changeDevice(userId, peer, "revoke")).toBe(true);
   const response = await result(await update(body));
   expect(response).toMatchObject({ status: 200 });
+  expect(await db.session(earlier.id)).toBeUndefined();
   expect(await db.deviceById(userId, deviceId)).toMatchObject({
     signPublicKey: pair.signPublicKey,
     encryptPublicKey: pair.encryptPublicKey,
@@ -170,6 +182,29 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
   expect((await update(body)).status).toBe(409);
   expect((await db.account(userId))?.minDeviceSuite).toBe(2);
+  // Proof verification started before the upgrade. It must not renew or replace the session.
+  for (const verifiedKeys of [
+    old,
+    { ...pair, encryptPublicKey: old.encryptPublicKey },
+    { ...pair, signPublicKey: old.signPublicKey },
+  ]) {
+    await expect(db.reauthenticate(sessionHash, verifiedKeys)).rejects.toThrow("SESSION_EXPIRED");
+    expect(
+      await db.startPasskeySession(
+        { ...session, verifiedKeys },
+        credential.id,
+        "approved",
+        sessionHash,
+      ),
+    ).toBe(false);
+  }
+  expect(await db.session(session.id)).toBeUndefined();
+  await db.reauthenticate(sessionHash, pair);
+  expect(
+    await db.startPasskeySession({ ...session, verifiedKeys: pair }, credential.id, "approved"),
+  ).toBe(true);
+  expect((await update(body)).status).toBe(409);
+  expect(await db.session(session.id)).toBeDefined();
   await expect(
     d1.prepare("UPDATE users SET min_device_suite = 1 WHERE id = ?").bind(userId).run(),
   ).rejects.toThrow("device suite mismatch");

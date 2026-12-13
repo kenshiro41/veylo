@@ -1,10 +1,12 @@
 import { expect, it, vi } from "vite-plus/test";
+import { VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   stagePqIdentity,
   reconcilePqIdentity,
   recordPqDispatch,
   buildLoginProof,
 } from "@/application/devices/device-migration.client";
+import { VaultRuntime } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
   setupSyncedVault,
@@ -20,6 +22,10 @@ import {
   commitDeviceIdentity,
   loadDeviceIdentity,
 } from "./device-identity.client";
+
+function unused(): never {
+  throw new Error("unexpected account operation");
+}
 
 vi.hoisted(() => {
   vi.stubEnv("MODE", "pq-review");
@@ -93,7 +99,17 @@ it("keeps the original device through concurrent staging and commits only the co
       .mockResolvedValue(claim);
     await expect(reconcilePqIdentity(store, deviceId, first.fingerprint)).rejects.toThrow();
     expect((await loadDeviceIdentity(store))?.fingerprint).toBe(old.fingerprint);
-    await reconcilePqIdentity(store, deviceId, first.fingerprint);
+    await store.meta.put({ key: "bundle", value: bundle });
+    const sessions = new VaultAccountSession(new VaultRuntime(), unused, unused);
+    const session = {
+      approved: true,
+      deviceId,
+      userId: bundle.id,
+      keyFingerprint: first.fingerprint,
+    };
+    const restored = await sessions.sessionApproval(store, session, old);
+    expect(restored.request).toBeUndefined();
+    expect(restored.fingerprint).toBe(first.fingerprint);
     const current = await loadDeviceIdentity(store);
     if (!current) throw new Error("missing device");
     expect(current.fingerprint).toBe(first.fingerprint);
@@ -109,6 +125,11 @@ it("keeps the original device through concurrent staging and commits only the co
     ).toBe(true);
     await expect(stagePqIdentity(store, old)).rejects.toThrow("端末が変更されました");
     await expect(commitDeviceIdentity(store, old)).rejects.toThrow("旧形式");
+    // Without a verified migration the same fingerprint change requires approval.
+    expect((await sessions.sessionApproval(store, session, old)).request).toMatchObject({
+      deviceId,
+      fingerprint: first.fingerprint,
+    });
   } finally {
     vi.restoreAllMocks();
     await store.delete();

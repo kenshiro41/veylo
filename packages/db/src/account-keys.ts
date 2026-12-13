@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
-import { users, devices } from "./schema";
+import { users, devices, sessions } from "./schema";
 
 export interface KeyUpdateOptions {
   nextAccessKeyVersion?: number;
@@ -98,13 +98,26 @@ function migrationConditions(userId: string, options: KeyUpdateOptions) {
   return conditions;
 }
 
-export function migrateDevice(db: DrizzleD1Database, userId: string, options: KeyUpdateOptions) {
+export function migrateDevice(
+  db: DrizzleD1Database,
+  userId: string,
+  options: KeyUpdateOptions,
+  sessionId: string | undefined,
+) {
   const migration = options.recoveryChange?.migration;
   if (!migration) return [];
+  if (!sessionId) throw new Error("SESSION_EXPIRED");
   return [
+    // Include the initiating session unchanged so changes() stays positive even with no peers.
+    db
+      .update(sessions)
+      .set({ expiresAt: sql`case when id = ${sessionId} then expires_at else 0 end` })
+      .where(and(eq(sessions.userId, userId), sql`changes() = 1`)),
     db
       .update(devices)
       .set(migration.keys)
-      .where(and(eq(devices.id, migration.deviceId), eq(devices.userId, userId), sql`changes()=1`)),
+      .where(
+        and(eq(devices.id, migration.deviceId), eq(devices.userId, userId), sql`changes() > 0`),
+      ),
   ];
 }

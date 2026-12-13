@@ -32,6 +32,15 @@ type SessionRefreshResult =
   | { status: "expired" }
   | { status: "stale" };
 
+function identityChanged(
+  prior: DeviceKeyPair | undefined,
+  identity: DeviceKeyPair | undefined,
+  migration: Awaited<ReturnType<typeof reconcilePqIdentity>>,
+) {
+  if (!prior || !identity || prior.fingerprint === identity.fingerprint) return false;
+  return migration?.previous !== prior.fingerprint || migration.next !== identity.fingerprint;
+}
+
 export class VaultAccountSession {
   logout: VaultAccountLogout["logout"];
   handleRemoteLogoutStart: VaultAccountLogout["handleRemoteLogoutStart"];
@@ -157,11 +166,11 @@ export class VaultAccountSession {
   }
 
   async sessionApproval(store: LocalStore, session: Session, priorIdentity?: DeviceKeyPair) {
-    if (session.approved) {
-      await reconcilePqIdentity(store, session.deviceId, session.keyFingerprint);
-    }
+    const migration = session.approved
+      ? await reconcilePqIdentity(store, session.deviceId, session.keyFingerprint)
+      : undefined;
     const identity = await loadDeviceIdentity(store);
-    const changed = priorIdentity && identity && priorIdentity.fingerprint !== identity.fingerprint;
+    const changed = identityChanged(priorIdentity, identity, migration);
     const request =
       identity?.deviceId === session.deviceId
         ? await prepareApprovalRequest(

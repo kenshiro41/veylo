@@ -59,6 +59,7 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   expect(
     await accounts.startPasskeySession(
       {
+        verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
         id: spareSession,
         userId: bundle.id,
         deviceId,
@@ -81,6 +82,7 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   expect(await db.session(spareSession)).toBeUndefined();
   expect(await db.session(sessionHash)).toBeDefined();
   const session = {
+    verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
     id: crypto.randomUUID(),
     userId: bundle.id,
     deviceId,
@@ -111,6 +113,7 @@ it.each([
       lastSeenAt: 1,
     });
     const session = {
+      verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
       id: crypto.randomUUID(),
       userId: bundle.id,
       deviceId,
@@ -170,6 +173,7 @@ it("can revoke a legacy spare and guards credential writes from expired sessions
   expect(
     await accounts.startPasskeySession(
       {
+        verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
         id: spareSession,
         userId: bundle.id,
         deviceId,
