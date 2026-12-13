@@ -2,6 +2,9 @@ import * as v from "valibot";
 import { oobApprovalCommitSchema } from "./device-approval";
 import {
   deviceKeyGrantSchema,
+  PQ_REVIEW,
+  legacySignature,
+  migrationProofSchema,
   deviceProofSchema,
   fingerprintSchema,
   recoveryPublicKeySchema,
@@ -47,7 +50,18 @@ export const loginOptionsBodySchema = checkedObject({
 export type LoginOptionsBody = v.InferInput<typeof loginOptionsBodySchema>;
 
 export const authVerifyBodySchema = <T>() =>
-  checkedObject({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
+  checkedObject({
+    response: passkeyResponseSchema<T>(),
+    deviceProof: PQ_REVIEW
+      ? v.union([
+          deviceProofSchema,
+          checkedObject({
+            ...migrationProofSchema.pipe[1].entries,
+            stagedProof: v.optional(deviceProofSchema),
+          }),
+        ])
+      : deviceProofSchema,
+  });
 export type AuthVerifyBody = v.InferInput<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
 
 export const registerOptionsSchema = checkedObject({
@@ -140,7 +154,8 @@ export const keysUpdateSchema = checkedStrictObject({
   recoveryChange: v.optional(
     checkedStrictObject({
       recoveryPublicKey: recoveryPublicKeySchema,
-      previousSignature: signatureSchema,
+      previousSignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
+      legacyDeviceSignature: v.optional(legacySignature),
       recoverySignature: signatureSchema,
       deviceProof: deviceProofSchema,
     }),

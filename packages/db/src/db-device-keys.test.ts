@@ -73,6 +73,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const pendingSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: pendingSession,
       userId: user.bundle.id,
       deviceId: pendingId,
@@ -158,6 +159,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const rejSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
       id: rejSession,
       userId: user.bundle.id,
       deviceId: rejectedId,
@@ -205,6 +207,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
   const recSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: recSession,
       userId: user.bundle.id,
       deviceId: recDevice,
@@ -412,6 +415,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   const recSess = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: recSess,
       userId: user.bundle.id,
       deviceId: recDev,
@@ -520,6 +524,7 @@ async function addApprovedDevice(
   });
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: sessionHash,
       userId,
       deviceId,
@@ -773,6 +778,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
   const keepSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: keepSession,
       userId: user.bundle.id,
       deviceId: keepOtherDev,
@@ -830,6 +836,7 @@ async function createPendingDeviceWithSession(
   });
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: sessId,
       userId,
       deviceId: devId,
@@ -995,7 +1002,7 @@ it("withholds device grants when session reauthentication has expired and restor
     .where(eq(schema.sessions.id, user.sessionHash));
   expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
 
-  await db.reauthenticate(user.sessionHash);
+  await db.reauthenticate(user.sessionHash, { signPublicKey: pub, encryptPublicKey: pub });
   expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
 });
 
@@ -1221,6 +1228,7 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   const revokedSessionId = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: revokedSessionId,
       userId: userFence.bundle.id,
       deviceId: secondDev.deviceId,

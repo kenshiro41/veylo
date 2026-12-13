@@ -126,7 +126,7 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
   await expect(recent.updateKeys(user.bundle.id, user.bundle, 2)).rejects.toThrow(
     "REAUTH_REQUIRED",
   );
-  await recent.reauthenticate(user.sessionHash);
+  await recent.reauthenticate(user.sessionHash, { signPublicKey: null, encryptPublicKey: null });
   await recent.assertAuthorized(user.bundle.id);
   await database(d1)
     .update(schema.devices)
@@ -196,7 +196,7 @@ async function assertSessionWriteRejections({
         invitation.tokenHash,
         workspaceJoin(user.bundle),
       ),
-    () => scoped.reauthenticate(user.sessionHash),
+    () => scoped.reauthenticate(user.sessionHash, { signPublicKey: null, encryptPublicKey: null }),
     () => scopedItems.push(user.bundle.id, mutation(vault.id)),
     () => scopedItems.push(user.bundle.id, change),
   ];

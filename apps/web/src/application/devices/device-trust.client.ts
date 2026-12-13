@@ -4,6 +4,7 @@ import {
   type Session,
   approvalRequestSchema,
   deviceTrustSchema,
+  deviceEncryptionKeySchema,
   devicePublicKeySchema,
   idSchema,
 } from "@veylo/shared";
@@ -254,7 +255,7 @@ export async function parsePeerDevicePin(input: string, session: Session): Promi
     id === session.deviceId ||
     !v.safeParse(idSchema, id).success ||
     !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
-    !v.safeParse(devicePublicKeySchema, encryptPublicKey).success
+    !v.safeParse(deviceEncryptionKeySchema, encryptPublicKey).success
   ) {
     throw new Error("照合情報がこのアカウントの別端末と一致しません");
   }

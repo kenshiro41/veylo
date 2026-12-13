@@ -241,7 +241,10 @@ it("reauthenticates only the selected session and removes it on logout", async (
   const now = Date.now() + 100;
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
-    await accounts.reauthenticate(input.sessionHash);
+    await accounts.reauthenticate(input.sessionHash, {
+      signPublicKey: null,
+      encryptPublicKey: null,
+    });
     expect((await accounts.session(input.sessionHash))?.session.reauthAt).toBe(now);
     await accounts.removeSession(input.sessionHash);
     expect(await accounts.session(input.sessionHash)).toBeUndefined();

@@ -197,7 +197,13 @@ it("enrolls legacy approved device once on reauth", async () => {
     encryptPublicKey: pair.encryptPublicKey,
     keyFingerprint: pair.fingerprint,
   });
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(
+    session.id,
+    expect.objectContaining({
+      signPublicKey: deviceProof.signPublicKey,
+      encryptPublicKey: deviceProof.encryptPublicKey,
+    }) as unknown,
+  );
 });
 
 it("verifies verification code and signed ECDH grant when approving a pending device", async () => {
@@ -1387,7 +1393,13 @@ it("reauthenticates an enrolled device only after the credential counter advance
   expect(await result(await reauth())).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.reauthenticate).not.toHaveBeenCalled();
   expect(await result(await reauth())).toEqual({ status: 200, body: { ok: true } });
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(
+    session.id,
+    expect.objectContaining({
+      signPublicKey: deviceProof.signPublicKey,
+      encryptPublicKey: deviceProof.encryptPublicKey,
+    }) as unknown,
+  );
   expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });
 

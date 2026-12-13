@@ -1,5 +1,5 @@
 import { HTTPException } from "hono/http-exception";
-import { verifyRecoverySignature } from "@veylo/crypto";
+import { verifyLegacyMigrationSignatures, verifyRecoverySignature } from "@veylo/crypto";
 import type { D1AccountRepository } from "@veylo/db";
 import { type KeyBundle, recoveryChangeTranscript } from "@veylo/shared";
 import type { KeysUpdateBody } from "@veylo/shared/requests";
@@ -26,29 +26,68 @@ export async function verifyRecoveryChange(
   if (!previous || previous === change.recoveryPublicKey || !input.nextAccessKeyVersion) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   }
+  const expectedKeys = await approvedKeys(db, userId, deviceId);
+  return authorizeChange({ deviceId, userId, previous, expectedKeys }, input, change);
+}
+
+async function approvedKeys(db: D1AccountRepository, userId: string, deviceId: string) {
   const device = await db.deviceById(userId, deviceId);
   const expectedKeys = expectedDeviceKeys(device);
   if (!expectedKeys || device?.status !== "approved") {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   }
+  return expectedKeys;
+}
+
+async function authorizeChange(
+  {
+    deviceId,
+    userId,
+    previous,
+    expectedKeys,
+  }: {
+    deviceId: string;
+    userId: string;
+    previous: string;
+    expectedKeys: { signPublicKey: string; encryptPublicKey: string };
+  },
+  input: KeysUpdateBody,
+  change: NonNullable<KeysUpdateBody["recoveryChange"]>,
+) {
   const transcript = recoveryChangeTranscript({
     userId,
     deviceId,
     baseVersion: input.baseVersion,
     bundle: input.bundle,
     recoveryPublicKey: change.recoveryPublicKey,
+    migration: change.legacyDeviceSignature ? change.deviceProof : undefined,
   });
-  await assertDeviceProof(change.deviceProof, {
+  const keys = await assertDeviceProof(change.deviceProof, {
     purpose: "change-recovery",
     challenge: transcript,
     expectedDeviceId: deviceId,
-    expectedKeys,
+    expectedKeys: change.legacyDeviceSignature ? undefined : expectedKeys,
   });
+  const authorized = change.legacyDeviceSignature
+    ? await verifyLegacyMigrationSignatures({
+        devicePublicKey: expectedKeys.signPublicKey,
+        recoveryPublicKey: previous,
+        deviceSignature: change.legacyDeviceSignature,
+        recoverySignature: change.previousSignature,
+        transcript,
+      })
+    : await verifyRecoverySignature(previous, change.previousSignature, transcript);
   if (
-    !(await verifyRecoverySignature(previous, change.previousSignature, transcript)) ||
+    !authorized ||
     !(await verifyRecoverySignature(change.recoveryPublicKey, change.recoverySignature, transcript))
   ) {
     throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
   }
-  return { previous, next: change.recoveryPublicKey };
+  return {
+    previous,
+    next: change.recoveryPublicKey,
+    migration: change.legacyDeviceSignature
+      ? { deviceId, previousKeys: expectedKeys, keys }
+      : undefined,
+  };
 }

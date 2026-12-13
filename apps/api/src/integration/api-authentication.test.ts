@@ -201,7 +201,13 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
     ),
   ).toEqual({ status: 200, body: { ok: true } });
   expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(
+    session.id,
+    expect.objectContaining({
+      signPublicKey: deviceProof.signPublicKey,
+      encryptPublicKey: deviceProof.encryptPublicKey,
+    }) as unknown,
+  );
 
   // Omitted userHandle with another user's validly signed credential still fails ownership check after verification.
   accounts.consumeChallenge.mockResolvedValueOnce({
@@ -395,7 +401,13 @@ it("refuses reauthentication with another account or session and updates only th
       ),
     ),
   ).toEqual({ status: 200, body: { ok: true } });
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.reauthenticate).toHaveBeenCalledWith(
+    session.id,
+    expect.objectContaining({
+      signPublicKey: deviceProof.signPublicKey,
+      encryptPublicKey: deviceProof.encryptPublicKey,
+    }) as unknown,
+  );
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
 

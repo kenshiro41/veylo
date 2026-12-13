@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { deviceProofSchema, devicePublicKeySchema } from "./device-auth";
+import { deviceProofSchema, devicePublicKeySchema, deviceEncryptionKeySchema } from "./device-auth";
 import { idSchema } from "./primitives";
 import { checkedStrictObject } from "./validation";
 
@@ -21,7 +21,7 @@ export const oobApprovalRequestSchema = v.pipe(
     userId: idSchema,
     targetDeviceId: idSchema,
     targetSignPublicKey: devicePublicKeySchema,
-    targetEncryptPublicKey: devicePublicKeySchema,
+    targetEncryptPublicKey: deviceEncryptionKeySchema,
     targetFingerprint: approvalBytesSchema,
     issuedAt: timestamp,
     expiresAt: timestamp,
@@ -63,7 +63,7 @@ export const oobApprovalCancellationSchema = checkedStrictObject({
 export const oobApprovalCommitSchema = checkedStrictObject({
   requestId: approvalBytesSchema,
   confirmationMac: approvalBytesSchema,
-  approverEncryptPublicKey: devicePublicKeySchema,
+  approverEncryptPublicKey: deviceEncryptionKeySchema,
   bundleVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
 export type OobApprovalCommit = v.InferOutput<typeof oobApprovalCommitSchema>;

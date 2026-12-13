@@ -25,6 +25,7 @@ export type RegisterInput = {
   encryptPublicKey?: string;
   keyFingerprint?: string;
   recoveryPublicKey?: string;
+  minDeviceSuite?: 1 | 2;
   accessKeyVersion?: number;
   deviceGrant?: DeviceKeyGrant;
   sessionHash: string;
@@ -39,6 +40,7 @@ function registerUserRow(input: RegisterInput, now: number) {
     id: input.bundle.id,
     bundle: input.bundle,
     createdAt: now,
+    minDeviceSuite: input.minDeviceSuite ?? 1,
     recoveryPublicKey: input.recoveryPublicKey ?? null,
     accessKeyVersion: input.accessKeyVersion ?? 1,
     encryptedDisplayName: input.encryptedDisplayName ?? null,

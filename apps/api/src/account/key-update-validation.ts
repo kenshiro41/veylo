@@ -10,6 +10,8 @@ import {
 import { type KeysUpdateBody } from "@veylo/shared/requests";
 import { assertSignedGrant } from "../devices/device-proof";
 
+type MigrationKeys = { signPublicKey: string; encryptPublicKey: string };
+
 async function requireApproverPublicKey(db: D1AccountRepository, userId: string, deviceId: string) {
   const approver = await db.deviceById(userId, deviceId);
   if (!approver || approver.status !== "approved" || !approver.signPublicKey) {
@@ -18,19 +20,46 @@ async function requireApproverPublicKey(db: D1AccountRepository, userId: string,
   return approver.signPublicKey;
 }
 
+async function rotationRoster(
+  db: D1AccountRepository,
+  userId: string,
+  approverId: string,
+  keys?: MigrationKeys,
+) {
+  const approvedDevices = await db.approvedDevicesWithKeys(userId);
+  if (!keys) {
+    return {
+      approvedDevices,
+      approverPublicKey: await requireApproverPublicKey(db, userId, approverId),
+    };
+  }
+  if (approvedDevices.length !== 1 || approvedDevices[0].id !== approverId) {
+    throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
+  return {
+    approvedDevices: [{ ...approvedDevices[0], ...keys }],
+    approverPublicKey: keys.signPublicKey,
+  };
+}
+
 async function verifyRotationGrants(
   db: D1AccountRepository,
   params: {
     userId: string;
     deviceId: string;
     grants: DeviceKeyGrant[];
+    migrationKeys?: MigrationKeys;
     expectedVersion: number;
     requireAllApproved: boolean;
   },
 ) {
   const { userId, deviceId: approverId, grants, expectedVersion, requireAllApproved } = params;
-  const approverPublicKey = await requireApproverPublicKey(db, userId, approverId);
-  const approvedDevices = await db.approvedDevicesWithKeys(userId);
+  const { approverPublicKey, approvedDevices } = await rotationRoster(
+    db,
+    userId,
+    approverId,
+    params.migrationKeys,
+  );
   const byId = new Map(approvedDevices.map((d) => [d.id, d]));
   const seen = new Set<string>();
   for (const grant of grants) {
@@ -111,6 +140,7 @@ export async function validateKeyUpdateOptions(
   params: {
     userId: string;
     deviceId: string;
+    migrationKeys?: MigrationKeys;
     current: { accessKeyVersion?: number | null };
     input: KeysUpdateBody;
   },
@@ -125,6 +155,7 @@ export async function validateKeyUpdateOptions(
       grants: requireValue(input.grants),
       expectedVersion,
       requireAllApproved: true,
+      migrationKeys: params.migrationKeys,
     });
     return;
   }

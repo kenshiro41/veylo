@@ -3,15 +3,13 @@ import { lockedStateFromSnapshot, readKeyState } from "@/application/account/key
 import { assertLocalPasskey, loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { assertPasskey } from "@/application/account/passkeys.client";
 import { readPersonalHistory } from "@/application/account/personal-history.client";
-import {
-  createGrantsForDevices,
-  sealRuntimeVak,
-} from "@/application/devices/device-identity.client";
+import { sealRuntimeVak } from "@/application/devices/device-identity.client";
+import { reconcilePqIdentity } from "@/application/devices/device-migration.client";
 import {
   type RotationRecipients,
   completeRevocationRotation,
   requireCurrentRotationTargets,
-  signRecoveryChange,
+  prepareRotationGrants,
   verifyRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
@@ -76,26 +74,14 @@ export class VaultRotation {
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     this.assertSameScope(epoch, accountEpoch);
-    const recoveryChange =
-      typeof params.recoveryKey !== "string"
-        ? await signRecoveryChange(
-            recipients.identity,
-            rotated.bundle,
-            baseVersion,
-            params.recoveryKey,
-          )
-        : undefined;
-    const grants = await createGrantsForDevices({
-      vakBytes: rotated.vakBytes,
-      userId: rotated.bundle.id,
-      approver: recipients.identity,
-      targets: recipients.targets,
-      accessKeyVersion: rotated.accessKeyVersion,
+    const { grants, recoveryChange } = await prepareRotationGrants(store, recipients, rotated, {
+      baseVersion,
+      recoveryKey: params.recoveryKey,
     });
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     const nextVault = requireValue(rotated.bundle.vaults.find((entry) => entry.id === vaultId));
-    return dispatchTrackedKeyUpdate({
+    const version = await dispatchTrackedKeyUpdate({
       store,
       pending: {
         baseVersion,
@@ -122,6 +108,14 @@ export class VaultRotation {
         }
       },
     });
+    if (recipients.previous) {
+      await reconcilePqIdentity(
+        store,
+        recipients.identity.deviceId,
+        recipients.identity.fingerprint,
+      );
+    }
+    return version;
   }
 
   private async publishSyncedRotation(params: {

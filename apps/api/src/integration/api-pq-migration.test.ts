@@ -1,0 +1,251 @@
+import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+import { tokenHash } from "@veylo/auth";
+import {
+  deriveRecoveryPublicKey,
+  generateDeviceKeyPair,
+  deriveLegacyRecoveryAuthKeyPair,
+  signLegacyMigration,
+  encode,
+  signLegacyAuthentication,
+  verifyLegacyAuthentication,
+  generateRecoveryKey,
+  rotateVaultWithNewAccessKey,
+  setupSyncedVault,
+  signRecoveryChallenge,
+  unwrapAccessKeyWithRecovery,
+  wrapVaultAccessKeyForDevice,
+} from "@veylo/crypto";
+import { D1AccountRepository } from "@veylo/db";
+import { PQ_REVIEW, requireValue, recoveryChangeTranscript } from "@veylo/shared";
+import { d1, disposeD1, initD1 } from "../../../../tests/fixtures/d1";
+import { assertDeviceProof } from "../devices/device-proof";
+import { call, env, makeDeviceProof, registerFixtureHooks, result } from "./api.fixture";
+
+registerFixtureHooks();
+beforeAll(initD1);
+afterAll(disposeD1);
+
+vi.hoisted(() => {
+  vi.stubEnv("MODE", "pq-review");
+});
+
+it("binds a one-way device upgrade to both recovery roots, the original device and the new self grant", async () => {
+  expect(PQ_REVIEW).toBe(true);
+  env.RECOVERY_MANAGEMENT = "review";
+  env.DB = d1;
+  const recoveryKey = generateRecoveryKey();
+  const nextRecoveryKey = generateRecoveryKey();
+  const original = await setupSyncedVault(recoveryKey);
+  const userId = original.bundle.id;
+  const deviceId = crypto.randomUUID();
+  const cookie = crypto.randomUUID();
+  const sessionHash = await tokenHash(cookie);
+  const db = new D1AccountRepository(d1, sessionHash, 300_000);
+  const next = await rotateVaultWithNewAccessKey(original.bundle, original.bundle.vaults[0].id, {
+    recoveryKey,
+    nextRecoveryKey,
+  });
+  const recoveryPublicKey = await deriveRecoveryPublicKey(nextRecoveryKey, userId);
+  const base = { bundle: next.bundle, baseVersion: 1 };
+  const pair = await generateDeviceKeyPair(deviceId);
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+    "sign",
+    "verify",
+  ]);
+  const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+    "deriveBits",
+  ]);
+  const old = {
+    deviceId,
+    signPrivateKey: signing.privateKey,
+    encryptPrivateKey: encryption.privateKey,
+    signPublicKey: encode(new Uint8Array(await crypto.subtle.exportKey("spki", signing.publicKey))),
+    encryptPublicKey: encode(
+      new Uint8Array(await crypto.subtle.exportKey("spki", encryption.publicKey)),
+    ),
+    fingerprint: await tokenHash(crypto.randomUUID()),
+  };
+  const proof = await signLegacyAuthentication(old, "reauth", "reauth");
+  expect(await verifyLegacyAuthentication(proof, "reauth", "reauth")).toBe(true);
+  expect(await verifyLegacyAuthentication(proof, "different", "reauth")).toBe(false);
+  const transcript = recoveryChangeTranscript({
+    ...base,
+    userId,
+    deviceId,
+    recoveryPublicKey,
+    migration: pair,
+  });
+  const { deviceProof } = await makeDeviceProof("change-recovery", transcript, deviceId, pair);
+  const credential = { id: crypto.randomUUID(), publicKey: "AAAA", counter: 0, transports: [] };
+  await db.register({
+    bundle: original.bundle,
+    recoveryPublicKey: (await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId)).publicKey,
+    deviceId,
+    deviceHash: crypto.randomUUID(),
+    name: "test browser",
+    sessionHash,
+    credential,
+    signPublicKey: old.signPublicKey,
+    encryptPublicKey: old.encryptPublicKey,
+    keyFingerprint: old.fingerprint,
+    expiresAt: Date.now() + 600_000,
+  });
+  const login = await signLegacyAuthentication(old, "auth", "login");
+  const stagedProof = (await makeDeviceProof("login", "auth", deviceId, pair)).deviceProof;
+  const params = { purpose: "login" as const, expectedDeviceId: deviceId, challenge: "auth" };
+  const dual = { ...login, stagedProof };
+  await expect(assertDeviceProof(login, params)).rejects.toThrow();
+  await expect(assertDeviceProof(dual, { ...params, expectedKeys: old })).resolves.toMatchObject({
+    signPublicKey: old.signPublicKey,
+  });
+  await expect(assertDeviceProof(dual, { ...params, expectedKeys: pair })).resolves.toMatchObject({
+    signPublicKey: pair.signPublicKey,
+  });
+  await expect(assertDeviceProof(login, { ...params, expectedKeys: pair })).rejects.toThrow();
+  await expect(
+    assertDeviceProof(dual, { ...params, expectedKeys: old, purpose: "reauth" }),
+  ).rejects.toThrow();
+  const grant = await wrapVaultAccessKeyForDevice({
+    vakBytes: next.vakBytes,
+    userId,
+    approverDeviceId: deviceId,
+    targetDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: next.accessKeyVersion,
+  });
+  const recoveryChange = {
+    recoveryPublicKey,
+    ...(await signLegacyMigration({
+      devicePrivateKey: signing.privateKey,
+      recoveryKey,
+      userId,
+      transcript,
+    })),
+    recoverySignature: await signRecoveryChallenge(nextRecoveryKey, userId, transcript),
+    deviceProof,
+  };
+  const rotation = { ...base, nextAccessKeyVersion: next.accessKeyVersion, grants: [grant] };
+  const body = { ...rotation, recoveryChange };
+
+  // A repository without a bound session cannot select the session to keep alive.
+  const previous = requireValue((await db.account(userId))?.recoveryPublicKey);
+  await expect(
+    new D1AccountRepository(d1).updateKeys(userId, next.bundle, 1, {
+      nextAccessKeyVersion: next.accessKeyVersion,
+      grants: [grant],
+      recoveryChange: {
+        previous,
+        next: recoveryPublicKey,
+        migration: {
+          deviceId,
+          previousKeys: {
+            signPublicKey: old.signPublicKey,
+            encryptPublicKey: old.encryptPublicKey,
+          },
+          keys: {
+            signPublicKey: pair.signPublicKey,
+            encryptPublicKey: pair.encryptPublicKey,
+            keyFingerprint: pair.fingerprint,
+          },
+        },
+      },
+    }),
+  ).rejects.toThrow("SESSION_EXPIRED");
+  expect((await db.account(userId))?.bundleVersion).toBe(1);
+  expect(await db.session(sessionHash)).toBeDefined();
+
+  const update = (input: unknown) =>
+    call("/keys", input, "POST", { Cookie: `veylo_session=${cookie}` });
+  const invalid = { ...recoveryChange, legacyDeviceSignature: recoveryChange.previousSignature };
+  expect((await update({ ...body, recoveryChange: invalid })).status).toBe(400);
+  expect((await update({ ...body, grants: [] })).status).toBe(409);
+  expect((await db.deviceById(userId, deviceId))?.signPublicKey).toBe(old.signPublicKey);
+  for (const ephemeralPublicKey of [
+    undefined,
+    old.encryptPublicKey,
+    grant.ephemeralPublicKey.slice(4),
+    grant.ephemeralPublicKey.replace("VQ2_", "VQ3_"),
+  ]) {
+    expect((await update({ ...body, grants: [{ ...grant, ephemeralPublicKey }] })).status).toBe(
+      400,
+    );
+  }
+  const peer = crypto.randomUUID();
+  await db.addDevice({
+    id: peer,
+    userId,
+    tokenHash: crypto.randomUUID(),
+    name: "other device",
+    status: "approved",
+    signPublicKey: old.signPublicKey,
+    encryptPublicKey: old.encryptPublicKey,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  });
+  const session = {
+    id: crypto.randomUUID(),
+    userId,
+    deviceId,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 600_000,
+  };
+  const earlier = { ...session, id: crypto.randomUUID(), verifiedKeys: old };
+  expect(await db.startPasskeySession(earlier, credential.id, "approved")).toBe(true);
+  expect((await update(body)).status).toBe(409);
+  expect(await db.session(earlier.id)).toBeDefined();
+  expect(await db.changeDevice(userId, peer, "revoke")).toBe(true);
+  const response = await result(await update(body));
+  expect(response).toMatchObject({ status: 200 });
+  expect(await db.session(earlier.id)).toBeUndefined();
+  expect(await db.deviceById(userId, deviceId)).toMatchObject({
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  });
+  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
+  expect((await update(body)).status).toBe(409);
+  expect((await db.account(userId))?.minDeviceSuite).toBe(2);
+  // Proof verification started before the upgrade. It must not renew or replace the session.
+  for (const verifiedKeys of [
+    old,
+    { ...pair, encryptPublicKey: old.encryptPublicKey },
+    { ...pair, signPublicKey: old.signPublicKey },
+  ]) {
+    await expect(db.reauthenticate(sessionHash, verifiedKeys)).rejects.toThrow("SESSION_EXPIRED");
+    expect(
+      await db.startPasskeySession(
+        { ...session, verifiedKeys },
+        credential.id,
+        "approved",
+        sessionHash,
+      ),
+    ).toBe(false);
+  }
+  expect(await db.session(session.id)).toBeUndefined();
+  await db.reauthenticate(sessionHash, pair);
+  expect(
+    await db.startPasskeySession({ ...session, verifiedKeys: pair }, credential.id, "approved"),
+  ).toBe(true);
+  expect((await update(body)).status).toBe(409);
+  expect(await db.session(session.id)).toBeDefined();
+  await expect(
+    d1.prepare("UPDATE users SET min_device_suite = 1 WHERE id = ?").bind(userId).run(),
+  ).rejects.toThrow("device suite mismatch");
+  await expect(
+    d1
+      .prepare("UPDATE devices SET sign_public_key = ? WHERE id = ?")
+      .bind(old.signPublicKey, deviceId)
+      .run(),
+  ).rejects.toThrow("device suite mismatch");
+  await expect(
+    db.upsertSelfGrant(userId, deviceId, { ...grant, ephemeralPublicKey: old.encryptPublicKey }),
+  ).rejects.toHaveProperty("cause.message", expect.stringContaining("device suite mismatch"));
+  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
+  const committed = requireValue(await db.account(userId)).bundle;
+  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
+  expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toEqual(next.vakBytes);
+});

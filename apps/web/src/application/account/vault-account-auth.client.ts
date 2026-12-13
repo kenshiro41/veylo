@@ -250,16 +250,11 @@ export class VaultAccountAuth {
     this.runtime.serverSessionConfirmedEnded = false;
     if (!p.existingStore) await this.syncBoundAccountState(p.store, p.session);
     if (p.bundle?.passkeyAccess) await this.persistConnectedBundle(p, p.bundle);
-    const approvalRequest =
+    const approval =
       p.mode === "login"
-        ? (await this.related().session.sessionApproval(p.store, p.session, p.priorIdentity))
-            .request
-        : undefined;
-    this.related().session.applyConnectedSession(
-      p.session,
-      p.devicePair.fingerprint,
-      approvalRequest,
-    );
+        ? await this.related().session.sessionApproval(p.store, p.session, p.priorIdentity)
+        : { fingerprint: p.devicePair.fingerprint, request: undefined };
+    this.related().session.applyConnectedSession(p.session, approval.fingerprint, approval.request);
     if (p.mode === "login" && p.epoch === this.runtime.lockGeneration) {
       this.related().session.rememberPendingUnlock(p.session, p.epoch, p.key);
     }

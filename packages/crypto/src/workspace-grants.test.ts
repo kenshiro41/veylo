@@ -172,9 +172,12 @@ describe("workspace-grants crypto", () => {
         ownerEncryptPublicKey: outsider.encryptPublicKey,
       });
       expect(await verifyWorkspaceCheckpoint(substituted)).toBe(false);
-      expect(await verifyWorkspaceCheckpoint({ ...f.checkpoint, signature: "A".repeat(86) })).toBe(
-        false,
-      );
+      expect(
+        await verifyWorkspaceCheckpoint({
+          ...f.checkpoint,
+          signature: "A".repeat(grant.signature.length),
+        }),
+      ).toBe(false);
       expect(
         await verifyWorkspaceCheckpoint({
           ...f.checkpoint,
@@ -228,7 +231,7 @@ describe("workspace-grants crypto", () => {
       ).rejects.toThrow("端末鍵ピン");
       await expect(
         openWorkspaceKeyGrant({
-          grant: { ...grant, signature: "A".repeat(86) },
+          grant: { ...grant, signature: "A".repeat(grant.signature.length) },
           targetUserId: f.member.bundle.id,
           targetDevice: f.memberDevice,
           pinnedOwnerKeyFingerprint: f.ownerDevice.fingerprint,
