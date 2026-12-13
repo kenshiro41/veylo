@@ -54,9 +54,17 @@ function applyEdit(runtime: VaultRuntime, page: PageDocument, edit: Edit) {
   );
 }
 
+export type PendingPageEdit = {
+  ready: Promise<Snapshot>;
+  retry: () => Promise<Snapshot>;
+  release: () => void;
+};
+
 // Keep the submitted local branch separate from remote merges until each queued edit is staged.
 export class PageEditStaging {
-  private pending = new Map<string, Promise<Snapshot>>();
+  private get pending() {
+    return this.runtime.pendingPageEdits;
+  }
 
   constructor(private runtime: VaultRuntime) {}
 
@@ -65,33 +73,50 @@ export class PageEditStaging {
     const id = edit.item.id;
     const previous = this.pending.get(id);
     const live = runtime.pageDocuments.get(id);
-    const ready = this.prepare(edit, { previous, live, load, assertScope });
-    ready.catch(() => {});
-    this.pending.set(id, ready);
-    return {
-      ready,
+    const captured = live && snapshot(runtime, live);
+    const prepare = (prior?: Promise<Snapshot>) =>
+      this.prepare(edit, { previous: prior, captured, load, assertScope });
+    const entry: PendingPageEdit = {
+      ready: prepare(previous?.ready),
+      retry: () => {
+        entry.ready = entry.ready.catch(() => {
+          assertScope();
+          return prepare(previous?.retry());
+        });
+        return entry.ready;
+      },
       release: () => {
-        if (this.pending.get(id) === ready) this.pending.delete(id);
+        if (this.pending.get(id) === entry) this.pending.delete(id);
       },
     };
+    entry.ready.catch(() => {});
+    this.pending.set(id, entry);
+    return entry;
+  }
+
+  retry(id: string) {
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    const ready = entry.retry();
+    ready.catch(() => {});
+    return { ready, release: entry.release };
   }
 
   private async prepare(
     edit: Edit,
     {
       previous,
-      live,
+      captured,
       load,
       assertScope,
     }: {
       previous?: Promise<Snapshot>;
-      live?: PageDocument;
+      captured?: Snapshot;
       load: () => Promise<PageDocument>;
       assertScope: () => void;
     },
   ) {
     const { runtime } = this;
-    const captured = live && snapshot(runtime, live);
     const prior = await previous;
     assertScope();
     const source = captured ?? prior ?? snapshot(runtime, await load());

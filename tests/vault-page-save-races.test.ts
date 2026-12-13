@@ -7,7 +7,16 @@ import {
   readPage,
   snapshotPage,
 } from "@/application/pages/page-crdt.client";
-import { movePage, pageDocument, save, syncNow, useVault } from "@/application/vault.client";
+import { runtime } from "@/application/vault-runtime.client";
+import {
+  movePage,
+  pageDocument,
+  retryLocalSaves,
+  save,
+  syncNow,
+  updatePage,
+  useVault,
+} from "@/application/vault.client";
 import { createItem, itemSchema, orderedPages } from "../packages/core/src/index";
 import { decryptItem, encryptItem } from "../packages/crypto/src/index";
 import { type SyncEvent, mutationSchema, recordSchema } from "../packages/shared/src/index";
@@ -214,4 +223,32 @@ it("retries a multi-page move without losing a remote body or committing a parti
   const queued = await store.queueByVault(vault.id);
   expect(queued.map(({ item }) => item.id).toSorted()).toEqual([b.id, c.id]);
   expect(queued.find(({ item }) => item.id === b.id)?.baseVersion).toBe(2);
+});
+
+it("retains queued metadata edits when the first document read fails", async () => {
+  const item = { ...createItem(), title: "original" };
+  await save(item);
+  const store = currentDb();
+  pageDocument(item.id).doc.destroy();
+  runtime.pageDocuments.delete(item.id);
+  const failure = new Error("temporary read failure");
+  vi.spyOn(store.items, "get").mockRejectedValueOnce(failure);
+
+  const first = updatePage(item.id, { title: "first edit" });
+  const second = updatePage(item.id, { icon: "test" });
+  await Promise.all([
+    expect(first).rejects.toThrow(failure.message),
+    expect(second).rejects.toThrow(failure.message),
+  ]);
+  expect(useVault.getState().unsaved).toBe(1);
+  expect(useVault.getState().saveFailed).toBe(true);
+
+  await retryLocalSaves();
+
+  const row = requireValue(await store.items.get(item.id));
+  const persisted = v.parse(itemSchema, await decryptItem(vaultKey(), row.item));
+  expect(persisted.title).toBe("first edit");
+  expect(persisted.icon).toBe("test");
+  expect(useVault.getState().unsaved).toBe(0);
+  expect(useVault.getState().saveFailed).toBe(false);
 });
