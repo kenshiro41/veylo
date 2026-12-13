@@ -190,6 +190,15 @@ export async function openSample(page: Page) {
   await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
 }
 export async function selectSampleText(page: Page) {
-  await page.getByLabel("ページ本文").getByText("太字", { exact: true }).dblclick();
+  const editor = page.getByLabel("ページ本文");
+  await editor.focus();
+  await editor.getByText("太字", { exact: true }).evaluate((element) => {
+    const selection = window.getSelection();
+    if (!selection) throw new Error("Missing editor selection");
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("太字");
 }
