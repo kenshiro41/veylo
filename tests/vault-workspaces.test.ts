@@ -2,7 +2,6 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { recoverRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
 import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
-import { runtime } from "@/application/vault-runtime.client";
 import {
   editPage,
   loadPage,
@@ -12,6 +11,7 @@ import {
   readPage,
   snapshotPage,
 } from "@/application/pages/page-crdt.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   add,
   backup,
@@ -1694,8 +1694,9 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
 
   // A valid grant without an independently verified owner is held.
   await syncNow();
-  const failedEntry = useVault.getState().workspaces.find((w) => w.id === created.id);
-  expect(failedEntry?.keyPending).toBe(true);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyPending: true,
+  });
   expect(useVault.getState()).toMatchObject({
     phase: "open",
     pending: 0,
@@ -1720,14 +1721,17 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   });
   returnBadGrant = true;
   await verifyWorkspaceDeviceCode(created.id, owner.bundle.id, ownerCode);
-  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyPending: true,
+  });
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
   expect(sharedPulls).toEqual([]);
   returnBadGrant = false;
   await syncNow();
-  const recoveredEntry = useVault.getState().workspaces.find((w) => w.id === created.id);
-  expect(recoveredEntry?.keyPending).toBeUndefined();
-  expect(recoveredEntry?.name).toBe("Member Distributed");
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyPending: undefined,
+    name: "Member Distributed",
+  });
   expect(sharedPulls.length).toBeGreaterThan(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 
@@ -1747,7 +1751,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
         { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
         memberEntry,
       ]),
-      ...(selective ? { selective: true } : {}),
+      selective,
     });
     await syncStatus(heartbeat, created.id, created.id);
     await runtime.syncDone;
