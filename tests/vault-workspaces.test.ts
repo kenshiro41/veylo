@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { recoverRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
 import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   editPage,
   loadPage,
@@ -35,6 +36,7 @@ import {
   verifyWorkspaceDeviceCode,
   workspaceVerificationCode,
   syncNow,
+  syncStatus,
   useVault,
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
@@ -67,7 +69,11 @@ import {
 import {
   WORKSPACE_GRANT_SUITE,
   backupSchema,
+  keyBundleSchema,
   mutationSchema,
+  syncFingerprint,
+  syncStatusSchema,
+  workspaceFingerprint,
   workspaceSchema,
   type SyncEvent,
   type Workspace,
@@ -1714,7 +1720,6 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   });
   returnBadGrant = true;
   await verifyWorkspaceDeviceCode(created.id, owner.bundle.id, ownerCode);
-  await syncNow();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
   expect(sharedPulls).toEqual([]);
@@ -1726,13 +1731,31 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   expect(sharedPulls.length).toBeGreaterThan(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 
-  // The unsigned list cannot upgrade a signed viewer to editor, even with a cached grant.
-  memberEntry.role = "editor";
-  await syncNow();
-  expectWorkspaceKeyPending(created.id, true);
-  memberEntry.role = "viewer";
-  await syncNow();
-  expectWorkspaceKeyPending(created.id, undefined);
+  // A cached verified grant must not suppress retries when the remote fingerprint returns
+  // to its previously verified value after a rejected, unsigned role change.
+  for (const selective of [false, true]) {
+    memberEntry.role = "editor";
+    await syncNow();
+    expectWorkspaceKeyPending(created.id, true);
+    expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+    memberEntry.role = "viewer";
+    const heartbeat = v.parse(syncStatusSchema, {
+      type: "status",
+      cursor: 0,
+      keys: await syncFingerprint([1, v.parse(keyBundleSchema, initial.bundle)]),
+      workspaces: await workspaceFingerprint([
+        { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
+        memberEntry,
+      ]),
+      ...(selective ? { selective: true } : {}),
+    });
+    await syncStatus(heartbeat, created.id, created.id);
+    await runtime.syncDone;
+    expectWorkspaceKeyPending(created.id, undefined);
+    expect(useVault.getState().syncStatus).toBe("同期済み");
+    await syncStatus(heartbeat, created.id, created.id);
+    expect(runtime.syncDone).toBeUndefined();
+  }
 
   let latest = rotatedSource.nextWorkspace;
   for (let version = 3; version <= 4; version++) {

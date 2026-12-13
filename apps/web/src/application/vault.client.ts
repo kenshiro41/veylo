@@ -372,7 +372,7 @@ export async function verifyWorkspaceDeviceCode(
     expectedDevices,
     assertScope,
   });
-  await workspacesActions.loadWorkspaces(true);
+  await syncNow();
 }
 
 export function matchesVaultPageSearch(item: Item, search: string): boolean {

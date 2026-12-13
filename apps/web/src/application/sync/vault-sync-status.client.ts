@@ -71,7 +71,7 @@ export class VaultSyncStatus {
     }
   };
 
-  private async localMetadata(store: LocalStore) {
+  private async localMetadata(store: LocalStore, remoteWorkspaces: string) {
     const [keyVersion, bundle, list] = await Promise.all([
       store.meta.get("keyVersion"),
       store.bundle(),
@@ -95,8 +95,9 @@ export class VaultSyncStatus {
     ]);
     return {
       keys,
-      workspaces: fingerprint,
-      keyPending: workspaces.some((workspace) => !workspace.revoked && workspace.keyPending),
+      refreshWorkspaces:
+        fingerprint !== remoteWorkspaces ||
+        workspaces.some((workspace) => !workspace.revoked && workspace.keyPending),
       pending: pending || sharedPending.some(Boolean),
       bundle,
     };
@@ -110,7 +111,7 @@ export class VaultSyncStatus {
     const selected = selectedPageId(useVault.getState().selected);
     const [cursor, metadata, pendingName, version] = await Promise.all([
       navigationCursor(store, vaultId),
-      this.localMetadata(store),
+      this.localMetadata(store, status.workspaces),
       store.meta.get("workspaceNamePending"),
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
@@ -120,8 +121,7 @@ export class VaultSyncStatus {
     ) {
       return;
     }
-    const workspaces =
-      metadata.keyPending || metadata.workspaces !== status.workspaces || !!pendingName;
+    const workspaces = metadata.refreshWorkspaces || !!pendingName;
     const work = {
       keys: metadata.keys !== status.keys,
       workspaces,
@@ -145,7 +145,7 @@ export class VaultSyncStatus {
     const epoch = this.runtime.generation;
     const [cursor, metadata, pendingName] = await Promise.all([
       this.syncCursor(workspaceId),
-      this.localMetadata(store),
+      this.localMetadata(store, status.workspaces),
       store.meta.get("workspaceNamePending"),
     ]);
     const ids = workspaceId ? [workspaceId] : (metadata.bundle?.vaults ?? []).map(({ id }) => id);
@@ -159,7 +159,7 @@ export class VaultSyncStatus {
     const head = Math.max(cursor, ...heads.map((row) => Number(row?.value ?? 0)));
     const work = {
       keys: metadata.keys !== status.keys,
-      workspaces: metadata.keyPending || metadata.workspaces !== status.workspaces || !!pendingName,
+      workspaces: metadata.refreshWorkspaces || !!pendingName,
       pull: status.cursor < head,
       cursor: status.cursor > cursor ? status.cursor : undefined,
     };
