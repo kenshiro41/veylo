@@ -25,9 +25,9 @@ export const users = sqliteTable("users", {
   bundleVersion: integer().notNull().default(1),
   createdAt: integer().notNull(),
   recoveryPublicKey: text(),
-  minDeviceSuite: integer().notNull().default(1),
   accessKeyVersion: integer().notNull().default(1),
   encryptedDisplayName: text({ mode: "json" }).$type<Envelope>(),
+  minDeviceSuite: integer().notNull().default(1),
 });
 export const devices = sqliteTable(
   "devices",

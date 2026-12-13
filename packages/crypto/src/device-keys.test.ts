@@ -113,7 +113,7 @@ it("generates non-extractable device keys, proves possession, and detects tamper
   ).toBe(false);
 });
 
-it("wraps and unwraps VAK across devices with ECDH+HKDF+AES-GCM and rejects tampered grants", async () => {
+it("wraps and unwraps VAK across devices with the selected Grant suite and rejects tampered grants", async () => {
   const recoveryKey = generateRecoveryKey();
   const created = await setupSyncedVault(recoveryKey);
   const approverId = crypto.randomUUID();
@@ -196,7 +196,7 @@ it("wraps and unwraps VAK across devices with ECDH+HKDF+AES-GCM and rejects tamp
   unwrapped.fill(0);
 });
 
-it("derives deterministic Ed25519 recovery keys per account and verifies recovery/grant signatures", async () => {
+it("derives deterministic recovery signing keys per account and verifies recovery/grant signatures", async () => {
   const recoveryKey = generateRecoveryKey();
   const userA = crypto.randomUUID();
   const userB = crypto.randomUUID();

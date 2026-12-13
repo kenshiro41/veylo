@@ -136,6 +136,16 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   expect((await update({ ...body, recoveryChange: invalid })).status).toBe(400);
   expect((await update({ ...body, grants: [] })).status).toBe(409);
   expect((await db.deviceById(userId, deviceId))?.signPublicKey).toBe(old.signPublicKey);
+  for (const ephemeralPublicKey of [
+    undefined,
+    old.encryptPublicKey,
+    grant.ephemeralPublicKey.slice(4),
+    grant.ephemeralPublicKey.replace("VQ2_", "VQ3_"),
+  ]) {
+    expect((await update({ ...body, grants: [{ ...grant, ephemeralPublicKey }] })).status).toBe(
+      400,
+    );
+  }
   const peer = crypto.randomUUID();
   await db.addDevice({
     id: peer,
@@ -171,7 +181,7 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   ).rejects.toThrow("device suite mismatch");
   await expect(
     db.upsertSelfGrant(userId, deviceId, { ...grant, ephemeralPublicKey: old.encryptPublicKey }),
-  ).rejects.toMatchObject({ cause: { message: expect.stringContaining("device suite mismatch") } });
+  ).rejects.toHaveProperty("cause.message", expect.stringContaining("device suite mismatch"));
   expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
   const committed = requireValue(await db.account(userId)).bundle;
   await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();

@@ -29,7 +29,13 @@ import {
   recoveryPublicKeySchema,
   signatureSchema,
 } from "@veylo/shared";
-import { prepareGrant, openGrantSource, deriveGrantAesKey, ECDH_ALGO } from "./grant-key";
+import {
+  loadPqSuite,
+  prepareGrant,
+  openGrantSource,
+  deriveGrantAesKey,
+  ECDH_ALGO,
+} from "./grant-key";
 import { decode, encode, encoder, open, seal } from "./primitives";
 
 export interface DeviceKeyPair {
@@ -57,7 +63,7 @@ export async function computeDeviceFingerprint(
 
 export async function generateDeviceKeyPair(deviceId: string): Promise<DeviceKeyPair> {
   if (PQ_REVIEW) {
-    const pq = await import("./pq-suite");
+    const pq = await loadPqSuite();
     const [signPrivateKey, encryptPrivateKey] = await Promise.all([
       pq.createRoot(),
       pq.createRoot(),
@@ -169,7 +175,7 @@ export async function verifyDeviceSignature(
     const parsedPub = v.parse(devicePublicKeySchema, publicKeyB64);
     v.parse(signatureSchema, signatureB64);
     if (PQ_REVIEW) {
-      return (await import("./pq-suite")).verifyComposite(
+      return (await loadPqSuite()).verifyComposite(
         decode(parsedPub),
         decode(signatureB64),
         encoder.encode(transcript),
@@ -188,7 +194,7 @@ export async function signTranscript(
 ): Promise<string> {
   if (PQ_REVIEW) {
     const signature = await (
-      await import("./pq-suite")
+      await loadPqSuite()
     ).signComposite(signPrivateKey, encoder.encode(transcript));
     return v.parse(signatureSchema, signature);
   }
@@ -361,7 +367,7 @@ export async function deriveRecoveryAuthKeyPair(
 ): Promise<{ privateKey: CryptoKey; publicKey: string }> {
   if (PQ_REVIEW) {
     const seed = await deriveRecoverySeed(recoveryKey, userId, 2);
-    const pq = await import("./pq-suite");
+    const pq = await loadPqSuite();
     const privateKey = await pq.createRoot(seed);
     return { privateKey, publicKey: await pq.compositePublicKey(privateKey) };
   }

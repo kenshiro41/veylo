@@ -2,12 +2,18 @@ import * as v from "valibot";
 import { deviceEncryptionKeySchema, capsuleSchema, PQ_REVIEW } from "@veylo/shared";
 import { decode, encode, encoder } from "./primitives";
 
+// Keep the entire optional implementation out of the production service worker cache.
+export function loadPqSuite() {
+  if (import.meta.env.DEV && PQ_REVIEW) return import("./pq-suite");
+  throw new Error("検証用の暗号スイートは無効です");
+}
+
 export const ECDH_ALGO = { name: "ECDH", namedCurve: "P-256" } as const;
 
 export async function prepareGrant(recipient: string) {
   v.parse(deviceEncryptionKeySchema, recipient);
   if (PQ_REVIEW) {
-    const kem = (await import("./pq-suite")).encapsulate(recipient);
+    const kem = (await loadPqSuite()).encapsulate(recipient);
     return { publicKey: "VQ2_" + kem.publicKey, source: await grantSource(kem.sharedSecret) };
   }
   const ephemeral = await crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]);
@@ -43,7 +49,7 @@ async function grantSource(shared: Uint8Array<ArrayBuffer>) {
 export async function openGrantSource(privateKey: CryptoKey, capsule: string) {
   v.parse(capsuleSchema, capsule);
   if (PQ_REVIEW) {
-    const pq = await import("./pq-suite");
+    const pq = await loadPqSuite();
     return grantSource(await pq.decapsulate(privateKey, capsule.slice(4)));
   }
   return ecdhSource(privateKey, capsule);

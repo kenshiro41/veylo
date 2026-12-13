@@ -20,7 +20,10 @@ export default defineConfig({
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
   webServer: {
-    command: "bun run db:migrate && bun run dev",
+    command:
+      process.env.MODE === "pq-review" && process.env.DEV === "true"
+        ? "bun run db:migrate && bun run dev --mode pq-review"
+        : "bun run db:migrate && bun run dev",
     url: "http://localhost:4317",
     reuseExistingServer: false,
     timeout: 60000,
