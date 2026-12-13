@@ -1,4 +1,3 @@
-import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
 import { estimateBackupSize } from "@/application/backup/backup.client";
 import {
   listDevicesAndRememberRevocations as listAccountDevices,
@@ -27,6 +26,7 @@ import {
   recoverHeldWorkspaceDrafts,
   publishHeldWorkspaceDrafts as publishHeldDrafts,
 } from "@/application/workspaces/workspace-held-drafts.client";
+import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
 import {
   currentWorkspaceVerificationCode,
   verifyWorkspaceMemberCode,
@@ -285,8 +285,11 @@ export const {
   closeLocalAccount,
 } = actions;
 
-export const previewWorkspaceRosterChange = (workspaceId: string) =>
-  workspaceRosterActions.preview(workspaceId);
+export const previewWorkspaceRosterChange = (
+  workspaceId: string,
+  roleChange?: Parameters<typeof workspaceRosterActions.preview>[1],
+  removedIds?: string[],
+) => workspaceRosterActions.preview(workspaceId, roleChange, removedIds);
 export const departedWorkspaceMembers = (workspaceId: string) =>
   workspaceRosterActions.departed(workspaceId);
 

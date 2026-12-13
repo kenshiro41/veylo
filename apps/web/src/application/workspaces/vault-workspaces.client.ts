@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
 import { fetchKeyHistory } from "@/application/key-history.client";
 import { type VaultActions } from "@/application/vault-actions.client";
-import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
+import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
 import {
   reconcileWorkspaces,
@@ -36,10 +36,18 @@ import {
   rememberWorkspace,
   saveWorkspaceName,
 } from "./workspace-publication.client";
-import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation.client";
-import { loadWorkspaceState } from "./workspace-state.client";
-import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
 import { type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
+import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation.client";
+import {
+  flushBeforeRoleChange,
+  loadWorkspaceState,
+  resetPagesForWorkspace,
+} from "./workspace-state.client";
+import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
+function assertWorkspaceCommit(expected: WorkspaceCheckpoint | undefined, committed: boolean) {
+  if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
+}
+
 const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
@@ -76,19 +84,31 @@ export class VaultWorkspaces {
     verified: Map<string, VerifiedWorkspaceCheckpoint>;
     expected?: WorkspaceCheckpoint;
   }) {
-    const { store, state, list, cached, history, currentKeys, isCurrent, verified, expected } = params;
+    const { store, state, list, cached, history, currentKeys, isCurrent, verified, expected } =
+      params;
     if (!isCurrent()) return false;
-    await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent, verified, expected });
+    await persistRemoteWorkspaces(store, state.workspaces, {
+      list,
+      cached,
+      history,
+      isCurrent,
+      verified,
+      expected,
+    });
     if (!isCurrent()) return false;
-    await this.flushBeforeRoleChange(state);
+    await flushBeforeRoleChange(this.runtime, this.actions(), state);
     if (!isCurrent()) return false;
-    this.resetPagesForWorkspace(state);
+    resetPagesForWorkspace(this.runtime, this.actions(), state);
     this.runtime.keys = currentKeys;
     set(state);
     return true;
   }
 
-  loadWorkspaces = async (remote = false, received?: Workspace[], expected?: WorkspaceCheckpoint) => {
+  loadWorkspaces = async (
+    remote = false,
+    received?: Workspace[],
+    expected?: WorkspaceCheckpoint,
+  ) => {
     const store = this.runtime.requireStore();
     const { accountGeneration, sessionGeneration } = this.runtime;
     const { bundle, session } = useVault.getState();
@@ -134,40 +154,11 @@ export class VaultWorkspaces {
         verified,
         expected,
       });
-      if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
+      assertWorkspaceCommit(expected, committed);
     } finally {
       if (!committed) currentKeys.clear();
     }
   };
-  private async flushBeforeRoleChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
-    const current = useVault.getState();
-    if (
-      current.workspaceId !== state.workspaceId ||
-      isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state)
-    ) {
-      return;
-    }
-    window.dispatchEvent(new Event("veylo:flush"));
-    await this.runtime.writes.catch(this.actions().report);
-  }
-  private resetPagesForWorkspace(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
-    const current = useVault.getState();
-    if (current.workspaceId !== state.workspaceId) {
-      this.runtime.generation++;
-      this.actions().clearPages();
-      set({ items: [], selected: null });
-      return;
-    }
-    if (
-      isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) ||
-      this.runtime.dirtyPages.size
-    ) {
-      return;
-    }
-    this.runtime.generation++;
-    this.actions().clearPages(false);
-    set({ items: [] });
-  }
   workspaceState = async (
     bundle: KeyBundle,
     currentKeys: Unlocked,
@@ -306,7 +297,11 @@ export class VaultWorkspaces {
       role,
     );
   };
-  private async rotateMembers(workspaceId: string, removedMembershipIds: string[], approval?: WorkspaceRosterApproval) {
+  private async rotateMembers(
+    workspaceId: string,
+    removedMembershipIds: string[],
+    approval?: WorkspaceRosterApproval,
+  ) {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
       const store = this.runtime.requireStore();

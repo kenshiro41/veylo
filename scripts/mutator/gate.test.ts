@@ -25,7 +25,7 @@ test("all 105 critical mutation targets and accepted equivalents match mutator.c
     error: "",
   });
   expect(result.stdout.toString()).toBe(
-    "Validated 105 critical mutation targets (3 accepted)\n",
+    "Validated 105 critical mutation targets (1 accepted)\n",
   );
 });
 

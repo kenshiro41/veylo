@@ -25,14 +25,20 @@ import { type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 import { publishWorkspace, responseMayHaveBeenLost } from "./workspace-publication.client";
 import {
+  assertAuthorizedRoster,
+  workspaceRotationRoster,
+  type WorkspaceRosterApproval,
+} from "./workspace-rotation-roster.client";
+import {
   loadStagedWorkspaceRotation,
+  loadPendingWorkspaceRemovals,
   loadConfirmedWorkspaceCheckpoint,
   stageWorkspaceRotation,
   discardRejectedRotation,
+  type WorkspaceRevocations,
 } from "./workspace-trust.client";
-import { assertAuthorizedRoster, workspaceRotationRoster, type WorkspaceRosterApproval } from "./workspace-rotation-roster.client";
 
-async function signAndStageRotation(params: {
+type RotationParams = {
   store: LocalStore;
   bundle: KeyBundle;
   keys: Unlocked;
@@ -41,17 +47,27 @@ async function signAndStageRotation(params: {
   removedIds: string[];
   previous: WorkspaceCheckpoint | undefined;
   staged: WorkspaceRotateBody | undefined;
+  pendingRemovals: WorkspaceRevocations;
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
-}): Promise<WorkspaceRotateBody> {
-  const { store, bundle, keys, workspace, identity, removedIds, previous, staged, assertScope, approval } = params;
+};
+
+async function signAndStageRotation(params: RotationParams): Promise<WorkspaceRotateBody> {
+  const { store, bundle, keys, workspace, identity, removedIds } = params;
+  const { previous, staged, assertScope, approval } = params;
   const baseVersion = workspace.keyVersion ?? 1;
   const { roster } = await workspaceRotationRoster(store, workspace, identity, {
     ownerId: bundle.id,
     removedIds,
     previous,
+    pendingRemovals: params.pendingRemovals,
+    roleChange: approval?.roleChange,
   });
-  await assertAuthorizedRoster(previous, workspace, roster, { removedIds, approval });
+  await assertAuthorizedRoster(previous, workspace, roster, {
+    removedIds,
+    approval,
+    pendingDeviceIds: params.pendingRemovals.deviceIds,
+  });
   const rotationId = crypto.randomUUID();
   const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
     bundle,
@@ -95,7 +111,11 @@ async function signAndStageRotation(params: {
       checkpoint,
       grants: grants.map(({ checkpoint: _checkpoint, ...grant }) => grant),
     };
-    await stageWorkspaceRotation(store, { previous, staged, payload }, assertScope);
+    await stageWorkspaceRotation(
+      store,
+      { previous, staged, pendingRemovals: params.pendingRemovals, payload },
+      assertScope,
+    );
     return payload;
   } finally {
     currentKeyBytes.fill(0);
@@ -125,7 +145,11 @@ async function assertLocalRotation(
 async function assertStagedRotation(
   staged: WorkspaceRotateBody,
   identity: NonNullable<Awaited<ReturnType<typeof loadDeviceIdentity>>>,
-  options: { previous: WorkspaceCheckpoint | undefined; workspace: Workspace; removedIds: string[] },
+  options: {
+    previous: WorkspaceCheckpoint | undefined;
+    workspace: Workspace;
+    removedIds: string[];
+  },
 ) {
   const { previous, workspace, removedIds } = options;
   if (
@@ -153,7 +177,7 @@ async function buildOrReuseRotation(params: {
   approval?: WorkspaceRosterApproval;
   assertScope: () => void;
 }): Promise<WorkspaceRotateBody> {
-  const { store, workspace, sessionDeviceId, removedIds } = params;
+  const { store, workspace, sessionDeviceId } = params;
   const identity = await loadDeviceIdentity(store);
   if (!identity || identity.deviceId !== sessionDeviceId) {
     throw new Error("承認済み端末の鍵が見つかりません。この端末を再承認してください");
@@ -162,16 +186,32 @@ async function buildOrReuseRotation(params: {
   const previous = await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
   if (previous) await assertLocalRotation(previous, workspace, identity);
   const staged = await loadStagedWorkspaceRotation(store, workspace.id);
+  const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
+  const removedIds = [
+    ...new Set([...params.removedIds, ...pendingRemovals.membershipIds]),
+  ].toSorted();
   if (staged?.baseVersion === baseVersion) {
     await assertStagedRotation(staged, identity, { previous, workspace, removedIds });
     await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
       removedIds,
       approval: params.approval,
+      pendingDeviceIds: pendingRemovals.deviceIds,
     });
-    params.assertScope();
+    await stageWorkspaceRotation(
+      store,
+      { previous, staged, pendingRemovals, payload: staged },
+      params.assertScope,
+    );
     return staged;
   }
-  return signAndStageRotation({ ...params, identity, previous, staged });
+  return signAndStageRotation({
+    ...params,
+    removedIds,
+    identity,
+    previous,
+    staged,
+    pendingRemovals,
+  });
 }
 
 export async function stopSharedWorkspace(params: {
@@ -290,7 +330,10 @@ async function rejectedBaseMatches(
   const deviceProof = await buildDeviceProof(identity, "workspace-grant", challenge);
   assertScope();
   const { grant } = await api.v1.workspaces.claimGrant(base.id, { deviceProof });
-  if ((await workspaceCheckpointDigest(grant.checkpoint)) !== (await workspaceCheckpointDigest(confirmed))) {
+  if (
+    (await workspaceCheckpointDigest(grant.checkpoint)) !==
+    (await workspaceCheckpointDigest(confirmed))
+  ) {
     return false;
   }
   const opened = await openWorkspaceKeyGrant({
@@ -305,11 +348,13 @@ async function rejectedBaseMatches(
 }
 
 function publishedVersionMatches(workspace: Workspace, payload: WorkspaceRotateBody) {
-  return workspace.id === payload.checkpoint.workspaceId &&
+  return (
+    workspace.id === payload.checkpoint.workspaceId &&
     workspace.ownerId === payload.checkpoint.ownerId &&
     workspace.grantRequired &&
     workspace.keyVersion === payload.checkpoint.keyVersion &&
-    workspace.history?.head.digest === payload.checkpoint.historyDigest;
+    workspace.history?.head.digest === payload.checkpoint.historyDigest
+  );
 }
 
 async function publishWorkspaceRotation(
@@ -328,7 +373,10 @@ async function publishWorkspaceRotation(
     assertScope();
     if (!remote?.some((workspace) => publishedVersionMatches(workspace, payload))) {
       const base = remote?.find((workspace) => workspace.id === workspaceId);
-      if (conflict && await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false)) {
+      if (
+        conflict &&
+        (await rejectedBaseMatches(store, payload, base, assertScope).catch(() => false))
+      ) {
         await discardRejectedRotation(store, payload, assertScope);
       }
       throw error;

@@ -2,19 +2,36 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { requireValue } from "@veylo/shared";
 import { type VaultWorkspaces } from "./vault-workspaces.client";
-import { previewWorkspaceRosterChange as previewRosterChange } from "./workspace-rotation-roster.client";
+import {
+  previewWorkspaceRosterChange as previewRosterChange,
+  type WorkspaceRoleChange,
+} from "./workspace-rotation-roster.client";
 import { loadConfirmedWorkspaceCheckpoint } from "./workspace-trust.client";
 
-export function createWorkspaceRosterActions(runtime: VaultRuntime, workspacesActions: VaultWorkspaces) {
-  async function preview(workspaceId: string) {
+export function createWorkspaceRosterActions(
+  runtime: VaultRuntime,
+  workspacesActions: VaultWorkspaces,
+) {
+  async function preview(
+    workspaceId: string,
+    roleChange?: WorkspaceRoleChange,
+    removedIds?: string[],
+  ) {
     workspacesActions.requireWorkspaceCloud();
     const store = runtime.requireStore();
     const state = useVault.getState();
     const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
-    if (workspace.ownerId !== state.bundle?.id) throw new Error("所有者だけが参加資格を変更できます");
-    return previewRosterChange(store, workspace, state.session?.deviceId, workspacesActions.workspaceScope(store));
+    if (workspace.ownerId !== state.bundle?.id) {
+      throw new Error("所有者だけが参加資格を変更できます");
+    }
+    return previewRosterChange(store, workspace, {
+      sessionDeviceId: state.session?.deviceId,
+      assertScope: workspacesActions.workspaceScope(store),
+      roleChange,
+      removedIds,
+    });
   }
-  
+
   async function departed(workspaceId: string) {
     const store = runtime.requireStore();
     const state = useVault.getState();

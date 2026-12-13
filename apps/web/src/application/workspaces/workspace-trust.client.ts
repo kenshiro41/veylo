@@ -12,6 +12,64 @@ import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/r
 import { type LocalStore } from "@veylo/storage";
 
 const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
+const removalsKey = (workspaceId: string) => `workspace-rotation-removals:${workspaceId}`;
+
+const revocationsSchema = v.object({
+  membershipIds: v.array(idSchema),
+  deviceIds: v.array(idSchema),
+});
+export type WorkspaceRevocations = v.InferOutput<typeof revocationsSchema>;
+
+const mergeRevocations = (left: WorkspaceRevocations, right: WorkspaceRevocations) => ({
+  membershipIds: [...new Set([...left.membershipIds, ...right.membershipIds])].toSorted(),
+  deviceIds: [...new Set([...left.deviceIds, ...right.deviceIds])].toSorted(),
+});
+
+function checkpointRevocations(checkpoint: WorkspaceCheckpoint | undefined): WorkspaceRevocations {
+  return {
+    membershipIds: checkpoint?.removedMembershipIds ?? [],
+    deviceIds: checkpoint?.retiredDeviceIds ?? [],
+  };
+}
+
+export async function loadPendingWorkspaceRemovals(store: LocalStore, workspaceId: string) {
+  const value = (await store.meta.get(removalsKey(workspaceId)))?.value;
+  const persisted = v.parse(
+    v.union([
+      revocationsSchema,
+      v.pipe(
+        v.array(idSchema),
+        v.transform((membershipIds) => ({ membershipIds, deviceIds: [] })),
+      ),
+    ]),
+    value ?? { membershipIds: [], deviceIds: [] },
+  );
+  // Preserve approvals from staged candidates written before the unified record existed.
+  const staged = await loadStagedWorkspaceRotation(store, workspaceId);
+  return mergeRevocations(persisted, checkpointRevocations(staged?.checkpoint));
+}
+
+export function isRevokedWorkspaceRecipient(
+  revocations: WorkspaceRevocations,
+  recipient: Pick<WorkspaceRecipientDevice, "membershipId" | "deviceId">,
+) {
+  return (
+    revocations.membershipIds.includes(recipient.membershipId) ||
+    revocations.deviceIds.includes(recipient.deviceId)
+  );
+}
+
+async function savePendingWorkspaceRemovals(
+  store: LocalStore,
+  workspaceId: string,
+  revocations: WorkspaceRevocations,
+) {
+  if (revocations.membershipIds.length || revocations.deviceIds.length) {
+    await store.meta.put({ key: removalsKey(workspaceId), value: revocations });
+  } else {
+    await store.meta.delete(removalsKey(workspaceId));
+  }
+}
 
 export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId: string) {
   return v.parse(
@@ -23,9 +81,15 @@ export async function loadStagedWorkspaceRotation(store: LocalStore, workspaceId
 // An uncertain request is retried with the original signed body, never inferred to be committed.
 export async function stageWorkspaceRotation(
   store: LocalStore,
-  { previous, staged, payload }: {
+  {
+    previous,
+    staged,
+    pendingRemovals,
+    payload,
+  }: {
     previous: WorkspaceCheckpoint | undefined;
     staged: WorkspaceRotateBody | undefined;
+    pendingRemovals: WorkspaceRevocations;
     payload: WorkspaceRotateBody;
   },
   assertScope: () => void,
@@ -35,12 +99,28 @@ export async function stageWorkspaceRotation(
     assertScope();
     const current = await loadStagedWorkspaceRotation(store, workspaceId);
     const confirmed = await loadConfirmedWorkspaceCheckpoint(store, workspaceId);
+    const removals = await loadPendingWorkspaceRemovals(store, workspaceId);
     if (
+      JSON.stringify(removals) !== JSON.stringify(pendingRemovals) ||
       JSON.stringify(current) !== JSON.stringify(staged) ||
       JSON.stringify(confirmed) !== JSON.stringify(previous)
     ) {
       throw new Error("共有鍵の配布状態が更新されました");
     }
+    const approved = mergeRevocations(removals, checkpointRevocations(payload.checkpoint));
+    if (
+      approved.membershipIds.some((id) => !payload.removedMembershipIds.includes(id)) ||
+      approved.deviceIds.some((id) => !payload.checkpoint.retiredDeviceIds?.includes(id)) ||
+      payload.checkpoint.members.some((member) =>
+        approved.membershipIds.includes(member.membershipId),
+      ) ||
+      payload.checkpoint.recipients.some((recipient) =>
+        isRevokedWorkspaceRecipient(approved, recipient),
+      )
+    ) {
+      throw new Error("承認済みの失効対象が更新候補に含まれていません");
+    }
+    await savePendingWorkspaceRemovals(store, workspaceId, approved);
     await store.meta.put({ key: rotationKey(workspaceId), value: payload });
     assertScope();
   });
@@ -72,6 +152,21 @@ export async function commitVerifiedWorkspaceCheckpoint(
   }
   await store.meta.put({ key: checkpointKey(next.workspaceId), value: next });
   const staged = await loadStagedWorkspaceRotation(store, next.workspaceId);
+  if (!previous || next.keyVersion > previous.keyVersion) {
+    const pending = await loadPendingWorkspaceRemovals(store, next.workspaceId);
+    await savePendingWorkspaceRemovals(store, next.workspaceId, {
+      membershipIds: pending.membershipIds.filter(
+        (id) =>
+          next.members.some((member) => member.membershipId === id) ||
+          next.recipients.some((recipient) => recipient.membershipId === id),
+      ),
+      deviceIds: pending.deviceIds.filter(
+        (id) =>
+          !next.retiredDeviceIds?.includes(id) ||
+          next.recipients.some((recipient) => recipient.deviceId === id),
+      ),
+    });
+  }
   if (staged && staged.checkpoint.keyVersion <= next.keyVersion) {
     await store.meta.delete(rotationKey(next.workspaceId));
   }
@@ -87,6 +182,11 @@ export async function discardRejectedRotation(
     const { workspaceId } = payload.checkpoint;
     const current = await loadStagedWorkspaceRotation(store, workspaceId);
     if (JSON.stringify(current) === JSON.stringify(payload)) {
+      await savePendingWorkspaceRemovals(
+        store,
+        workspaceId,
+        await loadPendingWorkspaceRemovals(store, workspaceId),
+      );
       await store.meta.delete(rotationKey(workspaceId));
     }
     assertScope();
