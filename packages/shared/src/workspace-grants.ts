@@ -1,10 +1,21 @@
 import * as v from "valibot";
-import { devicePublicKeySchema, fingerprintSchema, signatureSchema } from "./device-auth";
+import {
+  capsuleSchema,
+  PQ_REVIEW,
+  PQ_SUITE,
+  deviceEncryptionKeySchema,
+  devicePublicKeySchema,
+  fingerprintSchema,
+  signatureSchema,
+} from "./device-auth";
 import { keyHistoryDigestSchema } from "./key-history";
 import { envelopeSchema, idSchema } from "./primitives";
 import { checkedObject } from "./validation";
 
-export const WORKSPACE_GRANT_SUITE = "ecdh-p256-hkdf-sha256-aes256gcm-ecdsa-p256-v1" as const;
+const CLASSICAL_SUITE = "ecdh-p256-hkdf-sha256-aes256gcm-ecdsa-p256-v1";
+export const WORKSPACE_GRANT_SUITE: typeof PQ_SUITE | typeof CLASSICAL_SUITE = PQ_REVIEW
+  ? PQ_SUITE
+  : CLASSICAL_SUITE;
 export const MAX_WORKSPACE_ROTATION_DEVICES = 64;
 const workspaceGrantSuiteSchema = v.literal(WORKSPACE_GRANT_SUITE);
 
@@ -24,7 +35,7 @@ export const workspaceRecipientDeviceSchema = checkedObject({
   deviceId: idSchema,
   keyFingerprint: fingerprintSchema,
   signPublicKey: devicePublicKeySchema,
-  encryptPublicKey: devicePublicKeySchema,
+  encryptPublicKey: deviceEncryptionKeySchema,
 });
 export type WorkspaceRecipientDevice = v.InferOutput<typeof workspaceRecipientDeviceSchema>;
 
@@ -35,7 +46,7 @@ export const workspaceCheckpointBodySchema = checkedObject({
   ownerId: idSchema,
   ownerDeviceId: idSchema,
   ownerSignPublicKey: devicePublicKeySchema,
-  ownerEncryptPublicKey: devicePublicKeySchema,
+  ownerEncryptPublicKey: deviceEncryptionKeySchema,
   ownerKeyFingerprint: fingerprintSchema,
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
   historyDigest: keyHistoryDigestSchema,
@@ -75,7 +86,7 @@ export const workspaceGrantPayloadSchema = checkedObject({
   approverDeviceId: idSchema,
   approverSignPublicKey: devicePublicKeySchema,
   approverKeyFingerprint: fingerprintSchema,
-  ephemeralPublicKey: devicePublicKeySchema,
+  ephemeralPublicKey: capsuleSchema,
   wrappedKey: envelopeSchema,
   signature: signatureSchema,
   createdAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),

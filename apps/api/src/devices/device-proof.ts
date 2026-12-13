@@ -5,6 +5,7 @@ import {
   computeDeviceFingerprint,
   verifyDeviceGrantSignature,
   verifyDeviceProof,
+  verifyLegacyAuthentication,
 } from "@veylo/crypto";
 import { type ChallengePurpose } from "@veylo/db";
 import { type DeviceKeyGrant, type DeviceProof, type DeviceProofPurpose } from "@veylo/shared";
@@ -52,15 +53,42 @@ export async function consumeChallenge(c: Ctx, purpose: ChallengePurpose) {
   return row;
 }
 
-export async function assertDeviceProof(
-  proof: DeviceProof,
-  params: {
-    purpose: DeviceProofPurpose;
-    challenge: string;
-    expectedDeviceId: string;
-    expectedKeys?: { signPublicKey: string; encryptPublicKey: string };
-  },
-) {
+async function classicalFingerprint(proof: DeviceProof) {
+  return tokenHash(
+    JSON.stringify([
+      "veylo",
+      1,
+      "device-binding",
+      proof.deviceId,
+      proof.signPublicKey,
+      proof.encryptPublicKey,
+    ]),
+  );
+}
+
+type ProofContext = {
+  purpose: DeviceProofPurpose;
+  challenge: string;
+  expectedDeviceId: string;
+  expectedKeys?: { signPublicKey: string; encryptPublicKey: string };
+};
+type SubmittedProof = DeviceProof & { stagedProof?: DeviceProof };
+function registeredProof(proof: SubmittedProof, params: ProofContext) {
+  // A lost migration response can leave both proofs on a login. Only the
+  // registered key selects the proof. A failed signature is never retried.
+  if (
+    params.purpose === "login" &&
+    proof.stagedProof &&
+    proof.stagedProof.deviceId === proof.deviceId &&
+    params.expectedKeys?.signPublicKey === proof.stagedProof.signPublicKey
+  ) {
+    return proof.stagedProof;
+  }
+
+  return proof;
+}
+export async function assertDeviceProof(submitted: SubmittedProof, params: ProofContext) {
+  const proof = registeredProof(submitted, params);
   if (proof.deviceId !== params.expectedDeviceId) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   }
@@ -70,6 +98,14 @@ export async function assertDeviceProof(
       proof.encryptPublicKey !== params.expectedKeys.encryptPublicKey)
   ) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
+  if (
+    params.expectedKeys &&
+    (params.purpose === "reauth" || params.purpose === "login") &&
+    (await verifyLegacyAuthentication(proof, params.challenge, params.purpose))
+  ) {
+    // Already enrolled, so finishReauth never persists this result.
+    return { ...params.expectedKeys, keyFingerprint: await classicalFingerprint(proof) };
   }
   const valid = await verifyDeviceProof(proof.signPublicKey, proof.signature, {
     purpose: params.purpose,

@@ -3,6 +3,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
+import { PQ_REVIEW } from "@veylo/shared";
 import {
   registerOptionsSchema,
   registerVerifySchema,
@@ -81,6 +82,7 @@ export async function registerVerify(c: Ctx) {
   const previous = getCookie(c, cookieName(c, "session"));
   const existingCookies = await lookupCookieDevices(c);
   const registered = await accounts(c).register({
+    minDeviceSuite: PQ_REVIEW ? 2 : 1,
     bundle,
     registrationChallengeId: ch.id,
     deviceId: ch.deviceId,

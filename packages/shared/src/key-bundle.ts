@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { PQ_REVIEW, PQ_SUITE } from "./device-auth";
 import { keyHistorySegmentSchema, type KeyHistorySegment, MAX_LEGACY_KEYS } from "./key-history";
 import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 import { checkedObject, hasValidPreviousKeyVersions } from "./validation";
@@ -122,16 +123,20 @@ export function recoveryChangeTranscript(input: {
   baseVersion: number;
   bundle: KeyBundle;
   recoveryPublicKey: string;
+  migration?: { signPublicKey: string; encryptPublicKey: string };
 }): string {
   return JSON.stringify([
     "veylo",
-    1,
+    PQ_REVIEW ? PQ_SUITE : 1,
     "change-recovery",
     input.userId,
     input.deviceId,
     input.baseVersion,
     v.parse(keyBundleSchema, input.bundle),
     input.recoveryPublicKey,
+    ...(input.migration
+      ? ["migrate-device-v2", input.migration.signPublicKey, input.migration.encryptPublicKey]
+      : []),
   ]);
 }
 

@@ -26,7 +26,7 @@ import { type LocalStore, accountStoreExists, createAccountStore } from "@veylo/
 const DEVICE_IDENTITY_KEY = "deviceIdentity";
 const RUNTIME_VAK_AAD = "veylo:runtime-vak:1";
 
-function isStoredIdentity(value: unknown): value is DeviceKeyPair {
+export function isStoredIdentity(value: unknown): value is DeviceKeyPair {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<DeviceKeyPair>;
   return (
@@ -75,15 +75,19 @@ export async function prepareDeviceIdentity(
 }
 
 export async function commitDeviceIdentity(store: LocalStore, pair: DeviceKeyPair): Promise<void> {
-  const existing = await loadDeviceIdentity(store);
-  if (
-    existing &&
-    existing.deviceId === pair.deviceId &&
-    existing.fingerprint === pair.fingerprint
-  ) {
-    return;
-  }
-  await store.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
+  await store.transaction("rw", store.meta, async () => {
+    const existing = await loadDeviceIdentity(store);
+    if (existing?.deviceId === pair.deviceId) {
+      if (existing.fingerprint === pair.fingerprint) return;
+      if (
+        existing.signPrivateKey.algorithm.name === "HKDF" &&
+        pair.signPrivateKey.algorithm.name === "ECDSA"
+      ) {
+        throw new Error("移行済みの端末鍵を旧形式に戻せません");
+      }
+    }
+    await store.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
+  });
 }
 
 export async function buildDeviceProof(

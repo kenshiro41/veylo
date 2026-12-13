@@ -20,6 +20,7 @@ import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
 import { Modal } from "@/ui/vault-dialog.client";
+import { MAX_PAIRING_LENGTH } from "@veylo/shared";
 import { type Device } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
@@ -230,7 +231,13 @@ export function DevicePairing() {
       )}
       <form onSubmit={submit}>
         <Field label="相手の端末の照合情報">
-          <textarea required rows={4} maxLength={600} value={peer} onChange={changePeer} />
+          <textarea
+            required
+            rows={4}
+            maxLength={MAX_PAIRING_LENGTH}
+            value={peer}
+            onChange={changePeer}
+          />
         </Field>
         <Button label="相手の端末を照合" type="submit" busy={busy} />
       </form>

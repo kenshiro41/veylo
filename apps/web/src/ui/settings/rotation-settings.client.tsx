@@ -201,7 +201,10 @@ function useRotationSettingsModel({
     confirmation,
     reviewRecipients,
     replacement,
-    disabled: (cloudAccount && !confirmation) || !confirmed,
+    disabled:
+      (cloudAccount && !confirmation) ||
+      (!!confirmation?.migration && !nextRecoveryKey) ||
+      !confirmed,
     recoveryVersion: bundle?.passkeyAccess?.recoveryVersion ?? 1,
   };
 }
@@ -234,6 +237,11 @@ export function RotationSettings({
       {import.meta.env.DEV && <RecoveryReplacement {...replacement} />}
       {cloudAccount && !confirmation && (
         <Button label="配布先を確認" busy={busy} onClick={reviewRecipients} />
+      )}
+      {confirmation?.migration && (
+        <p>
+          新しい端末鍵へ移行します。個人利用の単一端末が対象です。バックアップを保存し、復旧キーを再発行してください。完了を確認するまで旧復旧キーも保管してください。
+        </p>
       )}
       {confirmation && (
         <>

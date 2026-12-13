@@ -9,6 +9,7 @@ import { type VaultAccountKeys } from "@/application/account/vault-account-keys.
 import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
 import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
+import { reconcilePqIdentity } from "@/application/devices/device-migration.client";
 import {
   type ApprovalRequest,
   loadApprovalRequest,
@@ -156,6 +157,9 @@ export class VaultAccountSession {
   }
 
   async sessionApproval(store: LocalStore, session: Session, priorIdentity?: DeviceKeyPair) {
+    if (session.approved) {
+      await reconcilePqIdentity(store, session.deviceId, session.keyFingerprint);
+    }
     const identity = await loadDeviceIdentity(store);
     const changed = priorIdentity && identity && priorIdentity.fingerprint !== identity.fingerprint;
     const request =

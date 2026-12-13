@@ -6,6 +6,11 @@ import {
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
+import {
+  buildLoginProof,
+  buildReauthProof,
+  confirmLoginBinding,
+} from "@/application/devices/device-migration.client";
 import { api, isApiErrorCode, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
@@ -96,7 +101,6 @@ function decodeUserHandle(userHandle: unknown): string | undefined {
 }
 
 async function resolveLoginPair(params: {
-  expectedUserId?: string;
   store?: LocalStore | null;
   peekLocalDevice?: (userId: string) => Promise<DeviceKeyPair | undefined>;
   ignoreLocalDevice: boolean;
@@ -131,7 +135,6 @@ async function attemptPasskeyLogin(params: {
   const assertion = await startAuthentication({ optionsJSON: { ...options, extensions: { prf } } });
   const userHandle = (assertion as { response?: { userHandle?: unknown } }).response?.userHandle;
   const pair = await resolveLoginPair({
-    expectedUserId: params.expectedUserId,
     store: params.store,
     peekLocalDevice: params.peekLocalDevice,
     ignoreLocalDevice: Boolean(params.ignoreLocalDevice),
@@ -139,12 +142,21 @@ async function attemptPasskeyLogin(params: {
     userHandle,
   });
   const key = await readPasskeyKey(assertion);
-  const deviceProof = await buildDeviceProof(pair, "login", options.challenge);
+  const deviceProof = await buildLoginProof(
+    pair,
+    options.challenge,
+    params.store,
+    decodeUserHandle(userHandle),
+  );
   const session = await api.v1.auth.login.verify({
     response: serverResponse(assertion),
     deviceProof,
   });
-  return { session, key, devicePair: pair };
+  return {
+    session: deviceProof.stagedProof ? await confirmLoginBinding(session) : session,
+    key,
+    devicePair: pair,
+  };
 }
 
 export async function loginWithPasskey(options?: {
@@ -354,7 +366,7 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
     optionsJSON: withPRF ? { ...options, extensions: { prf } } : options,
   });
   const key = withPRF ? await readPasskeyKey(assertion) : undefined;
-  const deviceProof = await buildDeviceProof(pair, "reauth", options.challenge);
+  const deviceProof = await buildReauthProof(pair, options.challenge);
   await api.v1.auth.reauth.verify({ response: serverResponse(assertion), deviceProof });
   if (store) await commitDeviceIdentity(store, pair);
   return key;

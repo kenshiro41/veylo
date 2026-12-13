@@ -155,6 +155,13 @@
       "when": 1796638861203,
       "tag": "0021_recovery_management",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1796638861204,
+      "tag": "0022_device_suite_floor",
+      "breakpoints": true
     }
   ]
 }

@@ -26,7 +26,13 @@ export async function updateAccountKeys(
     }
   }
   const recoveryChange = await verifyRecoveryChange(db, { userId, deviceId }, current, input);
-  await validateKeyUpdateOptions(db, { userId, deviceId, current, input });
+  await validateKeyUpdateOptions(db, {
+    userId,
+    deviceId,
+    current,
+    input,
+    migrationKeys: recoveryChange?.migration?.keys,
+  });
   const result = await db.updateKeys(userId, input.bundle, input.baseVersion, {
     nextAccessKeyVersion: input.nextAccessKeyVersion,
     grants: input.grants,

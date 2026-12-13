@@ -35,6 +35,7 @@ import {
   rotateWorkspace,
   setupSyncedVault,
   signDeviceProof,
+  signTranscript,
   signRecoveryChallenge,
   unlock,
   unlockWithAccessKey,
@@ -379,15 +380,7 @@ it("rejects tampered grant fields, re-signed key substitutions, cross-target div
     accessKeyVersion: grant.accessKeyVersion,
     createdAt: grant.createdAt,
   });
-  const forgedSig = encode(
-    new Uint8Array(
-      await crypto.subtle.sign(
-        { name: "ECDSA", hash: "SHA-256" },
-        attacker.signPrivateKey,
-        new TextEncoder().encode(forgedTranscript),
-      ),
-    ),
-  );
+  const forgedSig = await signTranscript(attacker.signPrivateKey, forgedTranscript);
   const resignedGrant = { ...grant, signature: forgedSig };
   expect(
     await verifyDeviceGrantSignature({
