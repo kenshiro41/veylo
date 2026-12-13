@@ -135,7 +135,16 @@ export const passkeyVerifyBodySchema = <T>() =>
 
 export const MAX_KEY_UPDATE_GRANTS = 64;
 
+export const compromiseStartSchema = checkedStrictObject({ expectedUserId: idSchema });
 export const keysUpdateSchema = checkedStrictObject({
+  recoveryChange: v.optional(
+    checkedStrictObject({
+      recoveryPublicKey: recoveryPublicKeySchema,
+      previousSignature: signatureSchema,
+      recoverySignature: signatureSchema,
+      deviceProof: deviceProofSchema,
+    }),
+  ),
   bundle: keyBundleSchema,
   baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),

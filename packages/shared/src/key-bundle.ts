@@ -72,6 +72,7 @@ export const vaultKeySchema = v.pipe(
 const passkeyAccessSchema = checkedObject({
   v: v.literal(1),
   keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  recoveryVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   recovery: keyEnvelopeSchema,
   credentials: v.pipe(
     v.array(checkedObject({ id: credentialIdSchema, key: keyEnvelopeSchema })),
@@ -107,35 +108,87 @@ export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
   const prevVersion = access.keyVersion ?? 1;
   const nextVersion = updated.keyVersion ?? 1;
   if (nextVersion === prevVersion + 1) return true;
-  if (nextVersion !== prevVersion) return false;
+  if (nextVersion !== prevVersion || updated.recoveryVersion !== access.recoveryVersion) {
+    return false;
+  }
   if (!sameRecoveryEnvelope(access.recovery, updated.recovery)) return false;
   return access.credentials.every(({ id, key }) =>
     sameRecoveryEnvelope(key, updated.credentials.find((entry) => entry.id === id)?.key),
   );
 }
+export function recoveryChangeTranscript(input: {
+  userId: string;
+  deviceId: string;
+  baseVersion: number;
+  bundle: KeyBundle;
+  recoveryPublicKey: string;
+}): string {
+  return JSON.stringify([
+    "veylo",
+    1,
+    "change-recovery",
+    input.userId,
+    input.deviceId,
+    input.baseVersion,
+    v.parse(keyBundleSchema, input.bundle),
+    input.recoveryPublicKey,
+  ]);
+}
+
+function generations(bundle: KeyBundle) {
+  const access = bundle.passkeyAccess;
+  return {
+    access: access?.keyVersion ?? 1,
+    recovery: access?.recoveryVersion ?? 1,
+  };
+}
+
+function recoveryAdvances(previous: KeyBundle, next: KeyBundle) {
+  const before = generations(previous);
+  const after = generations(next);
+  const advances = after.recovery - before.recovery;
+  const accessAdvances = after.access - before.access;
+  if (advances < 0 || advances > accessAdvances) return null;
+  if (
+    advances &&
+    previous.passkeyAccess &&
+    sameRecoveryEnvelope(previous.passkeyAccess.recovery, next.passkeyAccess?.recovery)
+  ) {
+    return null;
+  }
+  return advances;
+}
+
+function preservesVaultRecovery(
+  vault: KeyBundle["vaults"][number],
+  updated: KeyBundle["vaults"][number],
+  advances: number,
+) {
+  if (vault.kind === "notes" && updated.keyVersion - vault.keyVersion < advances) return false;
+  if (advances && sameRecoveryEnvelope(vault.recovery, updated.recovery)) return false;
+  if (vault.history) return preservesHistory(vault, updated, advances > 0);
+  const history = new Map(
+    (updated.legacyRecovery ?? updated.previous).map((key) => [key.keyVersion, key.recovery]),
+  );
+  if (updated.keyVersion === vault.keyVersion) history.set(updated.keyVersion, updated.recovery);
+  return [...vault.previous, vault].every(({ keyVersion, recovery }) => {
+    const current = history.get(keyVersion);
+    return current && sameRecoveryEnvelope(recovery, current) === (advances === 0);
+  });
+}
+
 export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
+  const advances = recoveryAdvances(previous, next);
+  if (advances === null) return false;
   if (next.vaults.length !== previous.vaults.length) return false;
   if (new Set(next.vaults.map((vault) => vault.id)).size !== next.vaults.length) return false;
   return previous.vaults.every((vault) => {
     const updated = next.vaults.find((entry) => entry.id === vault.id && entry.kind === vault.kind);
-    if (
-      !updated ||
-      updated.keyVersion < vault.keyVersion ||
-      !hasValidPreviousKeyVersions(updated)
-    ) {
-      return false;
-    }
-    if (vault.history) return preservesHistory(vault, updated);
-    const history = new Map(
-      (updated.legacyRecovery ?? updated.previous).map((key) => [key.keyVersion, key.recovery]),
-    );
-    const current =
-      updated.keyVersion === vault.keyVersion ? updated.recovery : history.get(vault.keyVersion);
     return (
-      sameRecoveryEnvelope(vault.recovery, current) &&
-      vault.previous.every(({ keyVersion, recovery }) =>
-        sameRecoveryEnvelope(recovery, history.get(keyVersion)),
-      )
+      !!updated &&
+      updated.keyVersion >= vault.keyVersion &&
+      hasValidPreviousKeyVersions(updated) &&
+      preservesVaultRecovery(vault, updated, advances)
     );
   });
 }
@@ -143,18 +196,19 @@ export function preservesRecoveryKeys(previous: KeyBundle, next: KeyBundle) {
 function preservesHistory(
   vault: KeyBundle["vaults"][number],
   updated: KeyBundle["vaults"][number],
+  reissued: boolean,
 ) {
   if (
     !vault.history ||
     !updated.history ||
-    !sameLegacyRecovery(vault.legacyRecovery, updated.legacyRecovery)
+    !sameLegacyRecovery(vault.legacyRecovery, updated.legacyRecovery, reissued)
   ) {
     return false;
   }
   if (updated.keyVersion === vault.keyVersion) {
     return (
       JSON.stringify(vault.history) === JSON.stringify(updated.history) &&
-      sameRecoveryEnvelope(vault.recovery, updated.recovery)
+      sameRecoveryEnvelope(vault.recovery, updated.recovery) !== reissued
     );
   }
   if (updated.keyVersion === vault.keyVersion + 1) {
@@ -167,10 +221,12 @@ function preservesHistory(
 function sameLegacyRecovery(
   previous: v.InferOutput<typeof legacyRecoverySchema> | undefined,
   next: v.InferOutput<typeof legacyRecoverySchema> | undefined,
+  reissued: boolean,
 ) {
   if (!previous || !next || previous.length !== next.length) return false;
   return previous.every(
     ({ keyVersion, recovery }, index) =>
-      keyVersion === next[index].keyVersion && sameRecoveryEnvelope(recovery, next[index].recovery),
+      keyVersion === next[index].keyVersion &&
+      sameRecoveryEnvelope(recovery, next[index].recovery) !== reissued,
   );
 }

@@ -28,10 +28,25 @@ export function wrapAAD(
   ]);
 }
 
-export const accessAAD = (bundleId: string, credentialId: string | null, keyVersion = 1) =>
-  keyVersion > 1
-    ? JSON.stringify(["veylo", 1, "vault-access", bundleId, credentialId, keyVersion])
-    : JSON.stringify(["veylo", 1, "vault-access", bundleId, credentialId]);
+export const accessAAD = (
+  bundleId: string,
+  credentialId: string | null,
+  keyVersion = 1,
+  recoveryVersion = 1,
+) =>
+  recoveryVersion > 1
+    ? JSON.stringify([
+        "veylo",
+        1,
+        "vault-access",
+        bundleId,
+        credentialId,
+        keyVersion,
+        recoveryVersion,
+      ])
+    : keyVersion > 1
+      ? JSON.stringify(["veylo", 1, "vault-access", bundleId, credentialId, keyVersion])
+      : JSON.stringify(["veylo", 1, "vault-access", bundleId, credentialId]);
 
 export async function recoveryWrappingKey(secret: string) {
   const normalized = secret.trim();
@@ -116,28 +131,72 @@ export async function unlockWithKey(
 export async function accessKeyBytes(
   key: CryptoKey,
   envelope: Envelope,
-  target: { bundleId: string; credentialId: string | null; keyVersion?: number },
+  target: {
+    bundleId: string;
+    credentialId: string | null;
+    keyVersion?: number;
+    recoveryVersion?: number;
+  },
 ) {
   const raw = await open(
     key,
     envelope,
-    accessAAD(target.bundleId, target.credentialId, target.keyVersion ?? 1),
+    accessAAD(target.bundleId, target.credentialId, target.keyVersion ?? 1, target.recoveryVersion),
   );
   if (raw.length === 32) return raw;
   raw.fill(0);
   throw new Error("保管庫の解除鍵の長さが不正です");
 }
 
-export async function rewrapVaults(bundle: KeyBundle, recovery: CryptoKey, next: CryptoKey) {
+async function replaceLegacyRecovery(
+  vault: Vault,
+  identity: { bundleId: string; vaultId: string },
+  recovery: CryptoKey,
+  replacement: CryptoKey,
+) {
+  if (!vault.legacyRecovery) return;
+  // These pre-segment envelopes use the original AAD. Their ciphertexts are
+  // authenticated by both current VMK wraps, which must be rebuilt together.
+  return Promise.all(
+    vault.legacyRecovery.map(async ({ keyVersion, recovery: envelope }) => {
+      const aad = wrapAAD(identity, keyVersion, "recovery");
+      const raw = await open(recovery, envelope, aad);
+      try {
+        if (raw.length !== 32) throw new Error("保管庫の鍵の長さが不正です");
+        return { keyVersion, recovery: await seal(replacement, raw, aad) };
+      } finally {
+        raw.fill(0);
+      }
+    }),
+  );
+}
+
+export async function rewrapVaults(
+  bundle: KeyBundle,
+  recovery: CryptoKey,
+  next: CryptoKey,
+  replacement?: CryptoKey,
+) {
   return Promise.all(
     bundle.vaults.map(async (vault) => {
+      const identity = { bundleId: bundle.id, vaultId: vault.id };
+      const legacyRecovery = replacement
+        ? await replaceLegacyRecovery(vault, identity, recovery, replacement)
+        : vault.legacyRecovery;
       const rewrap = async (wrapped: Vault["previous"][number] & HistoryBinding) => {
-        const identity = { bundleId: bundle.id, vaultId: vault.id };
         const raw = await unwrapVaultKey(recovery, identity, wrapped, "recovery");
         try {
+          const { keyVersion } = wrapped;
+          const binding = wrapped.history
+            ? { history: wrapped.history, legacyRecovery }
+            : undefined;
           return {
             ...wrapped,
-            master: await seal(next, raw, wrapAAD(identity, wrapped.keyVersion, "master", wrapped)),
+            ...binding,
+            master: await seal(next, raw, wrapAAD(identity, keyVersion, "master", binding)),
+            recovery: replacement
+              ? await seal(replacement, raw, wrapAAD(identity, keyVersion, "recovery", binding))
+              : wrapped.recovery,
           };
         } finally {
           raw.fill(0);
@@ -150,6 +209,22 @@ export async function rewrapVaults(bundle: KeyBundle, recovery: CryptoKey, next:
       };
     }),
   );
+}
+
+export async function verifyRecoveryWraps(bundle: KeyBundle, recovery: CryptoKey, vak: Uint8Array) {
+  const candidate: Unlocked = new Map();
+  try {
+    for (const vault of bundle.vaults) {
+      await unlockVaultKeys(
+        candidate,
+        { bundleId: bundle.id, key: recovery, recovery: true },
+        vault,
+      );
+    }
+    await verifyVaultWraps(bundle, vak, candidate);
+  } finally {
+    candidate.clear();
+  }
 }
 
 export async function verifyVaultWraps(bundle: KeyBundle, vak: Uint8Array, current: Unlocked) {

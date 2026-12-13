@@ -1468,6 +1468,7 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
   try {
     const { recovery, store, bundle, vaultId, item, confirmation, routes } =
       await setupCloudRotateFixture();
+    const nextRecoveryKey = generateRecoveryKey();
     let online = true;
     vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
 
@@ -1488,7 +1489,9 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
       }),
     );
 
-    await expect(rotate(vaultId, recovery, confirmation)).rejects.toThrow("Failed to fetch");
+    await expect(
+      rotate(vaultId, { recoveryKey: recovery, nextRecoveryKey }, confirmation),
+    ).rejects.toThrow("Failed to fetch");
     expect(await isEditorLockAvailable()).toBe(true);
     expect(await readPendingRotation(store)).toMatchObject({ baseVersion: 1, nextKeyVersion: 2 });
 
@@ -1503,7 +1506,8 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
 
     // Return online and unlock: reconciles via GET /api/keys and opens directly in V2.
     online = true;
-    await openVault(recovery);
+    await expect(openVault(recovery)).rejects.toThrow();
+    await openVault(nextRecoveryKey);
     const reopenedStore = requireValue(activeStore());
     expect(useVault.getState().phase).toBe("open");
     expect(useVault.getState().bundle?.vaults[0].keyVersion).toBe(2);

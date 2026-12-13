@@ -77,6 +77,7 @@ const beforeEachFixture2 = () => {
     PAGES: pages,
     APP_ORIGIN: "http://localhost",
     WORKSPACE_KEY_DISTRIBUTION: "review",
+    RECOVERY_MANAGEMENT: "review",
     RP_ID: "localhost",
     TURNSTILE_SITE_KEY: "0x4test-site-key",
     TURNSTILE_SECRET_KEY: "test-secret-key",

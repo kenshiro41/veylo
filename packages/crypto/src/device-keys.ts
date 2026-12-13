@@ -399,8 +399,8 @@ export async function verifyRecoverySignature(
     const sigBytes = decode(v.parse(signatureSchema, signature));
     if (sigBytes.length !== 64) return false;
     const key = await crypto.subtle.importKey(
-      "jwk",
-      { kty: "OKP", crv: "Ed25519", x: parsedPub, ext: true },
+      "raw",
+      decode(parsedPub),
       { name: "Ed25519" },
       false,
       ["verify"],

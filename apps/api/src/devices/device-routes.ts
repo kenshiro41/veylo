@@ -61,7 +61,11 @@ deviceRoutes.post("/api/devices/:id/:action", async (c) => {
     );
     return c.json({ ok: true });
   }
-  if (!(await accounts(c, true).changeDevice(userId, id, "revoke"))) throw new HTTPException(404);
+  const compromise = v.parse(v.optional(v.literal("1")), c.req.query("compromise"));
+  if (compromise && c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+  if (!(await accounts(c, true).changeDevice(userId, id, "revoke", !!compromise))) {
+    throw new HTTPException(404);
+  }
   c.executionCtx.waitUntil(
     notifyDeviceRoom(
       c.env,
