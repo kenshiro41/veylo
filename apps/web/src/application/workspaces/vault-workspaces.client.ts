@@ -87,7 +87,7 @@ export class VaultWorkspaces {
       if (!isCurrent()) return;
       await persistRemoteWorkspaces(store, state.workspaces, { list, cached, history, isCurrent });
       if (!isCurrent()) return;
-      await this.flushBeforeRoleChange(state);
+      await this.flushBeforeAccessChange(state);
       if (!isCurrent()) return;
       this.resetPagesForWorkspace(state);
       this.runtime.keys = currentKeys;
@@ -97,23 +97,43 @@ export class VaultWorkspaces {
       if (!committed) currentKeys.clear();
     }
   };
-  private async flushBeforeRoleChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
+  private async flushBeforeAccessChange(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
     const current = useVault.getState();
+    if (!current.workspaceId) return;
+    const version = (scope: typeof state) =>
+      scope.workspaces.find((w) => w.id === scope.workspaceId)?.keyVersion ?? 1;
     if (
-      current.workspaceId !== state.workspaceId ||
-      isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state)
+      current.workspaceId === state.workspaceId &&
+      isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state) &&
+      version(current) === version(state)
     ) {
       return;
     }
     window.dispatchEvent(new Event("veylo:flush"));
-    await this.runtime.writes.catch(this.actions().report);
+    // Revocation interrupts unrelated operations such as reordering. Only wait for
+    // edits that need to reach the old workspace's encrypted outbox.
+    if (current.workspaceId === state.workspaceId) {
+      await this.runtime.drainStorageWork();
+      return;
+    }
+    while (this.runtime.pendingPageSave) {
+      await this.runtime.pendingPageSave.catch(() => {});
+      window.dispatchEvent(new Event("veylo:flush"));
+    }
   }
   private resetPagesForWorkspace(state: Parameters<typeof isWorkspaceReadOnly>[0]) {
     const current = useVault.getState();
     if (current.workspaceId !== state.workspaceId) {
+      const unsaved = this.runtime.dirtyPages.size;
       this.runtime.generation++;
       this.actions().clearPages();
-      set({ items: [], selected: null });
+      set({
+        items: [],
+        selected: null,
+        ...(unsaved
+          ? { error: "共有が解除され、端末に保存できなかった変更は破棄されました。" }
+          : {}),
+      });
       return;
     }
     if (

@@ -165,23 +165,27 @@ it("preserves resolved attachment blob URLs across readOnly toggles and revokes 
   revoke.mockRestore();
 });
 
-it("batches local changes and flushes pending changes before leaving the editor", () => {
+it("starts the first save without a timer, batches typing and flushes IME and unmount once", async () => {
   vi.useFakeTimers();
   render(false);
   const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
   change?.();
-  vi.advanceTimersByTime(200);
+  await Promise.resolve();
+  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] }, page.doc);
   change?.();
-  vi.advanceTimersByTime(249);
-  expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
-  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(449);
+  change?.();
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(1);
-  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  change?.();
+  document.dispatchEvent(new CompositionEvent("compositionend"));
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(3);
   change?.();
   flushSync(() => root.render(null));
-  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  await Promise.resolve();
   vi.advanceTimersByTime(450);
-  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  expect(lifecycle.updatePage).toHaveBeenCalledTimes(4);
 });
 
 it("flushes before readOnly changes and does not save again without an edit", () => {
@@ -189,7 +193,7 @@ it("flushes before readOnly changes and does not save again without an edit", ()
   render(false);
   lifecycle.onChange.mock.calls.at(-1)?.[0]();
   render(false, true);
-  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] }, page.doc);
   window.dispatchEvent(new Event("veylo:flush"));
   window.dispatchEvent(new Event("pagehide"));
   vi.advanceTimersByTime(450);
@@ -264,12 +268,12 @@ it("does not carry a late save failure into a different page", async () => {
     pending.reject(new Error("previous page save failed"));
     await Promise.resolve();
     window.dispatchEvent(new Event("veylo:flush"));
-    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] }, page.doc);
 
     expect(lifecycle.report).not.toHaveBeenCalled();
     lifecycle.nextEditor.onChange.mock.calls.at(-1)?.[0]();
     window.dispatchEvent(new Event("veylo:flush"));
-    expect(lifecycle.updatePage).toHaveBeenLastCalledWith(next.id, { blocks: [] });
+    expect(lifecycle.updatePage).toHaveBeenLastCalledWith(next.id, { blocks: [] }, nextPage.doc);
     expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
   } finally {
     flushSync(() => root.render(null));
@@ -294,7 +298,7 @@ it("persists local Y.UndoManager undo/redo edits and ignores remote or readOnly 
     undoManager.undo();
     expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(450);
-    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] }, page.doc);
 
     undoManager.redo();
     expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
