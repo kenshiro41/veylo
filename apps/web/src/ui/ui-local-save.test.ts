@@ -60,10 +60,12 @@ it("keeps typing that overtakes a queued editor save through lock and reopen", a
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
   const gate = Promise.withResolvers<void>();
   const persist = currentDb().save.bind(currentDb());
-  const saving = vi.spyOn(currentDb(), "save").mockImplementationOnce(async (value) => {
-    await gate.promise;
-    await persist(value);
-  });
+  const saving = vi
+    .spyOn(currentDb(), "save")
+    .mockImplementationOnce(async (value, expectedRevision) => {
+      await gate.promise;
+      await persist(value, expectedRevision);
+    });
   const title = updatePage(a.id, { title: "New title" });
   try {
     await expect.poll(() => saving.mock.calls.length).toBe(1);
