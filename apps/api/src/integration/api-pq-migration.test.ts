@@ -130,6 +130,33 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   const rotation = { ...base, nextAccessKeyVersion: next.accessKeyVersion, grants: [grant] };
   const body = { ...rotation, recoveryChange };
 
+  // A repository without a bound session cannot select the session to keep alive.
+  const previous = requireValue((await db.account(userId))?.recoveryPublicKey);
+  await expect(
+    new D1AccountRepository(d1).updateKeys(userId, next.bundle, 1, {
+      nextAccessKeyVersion: next.accessKeyVersion,
+      grants: [grant],
+      recoveryChange: {
+        previous,
+        next: recoveryPublicKey,
+        migration: {
+          deviceId,
+          previousKeys: {
+            signPublicKey: old.signPublicKey,
+            encryptPublicKey: old.encryptPublicKey,
+          },
+          keys: {
+            signPublicKey: pair.signPublicKey,
+            encryptPublicKey: pair.encryptPublicKey,
+            keyFingerprint: pair.fingerprint,
+          },
+        },
+      },
+    }),
+  ).rejects.toThrow("SESSION_EXPIRED");
+  expect((await db.account(userId))?.bundleVersion).toBe(1);
+  expect(await db.session(sessionHash)).toBeDefined();
+
   const update = (input: unknown) =>
     call("/keys", input, "POST", { Cookie: `veylo_session=${cookie}` });
   const invalid = { ...recoveryChange, legacyDeviceSignature: recoveryChange.previousSignature };
