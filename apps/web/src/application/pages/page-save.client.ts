@@ -22,11 +22,13 @@ type Scope = {
   assertScope: () => void;
 };
 
+export type SaveMode = "edit" | "restore" | PageDocument;
+
 type Edit = {
   item: Item;
   previous?: Item;
   deleted: boolean;
-  mode: "edit" | "restore" | "editor";
+  mode: SaveMode;
 };
 
 function snapshot(runtime: VaultRuntime, page: PageDocument): Snapshot {
@@ -45,7 +47,7 @@ function openSnapshot(runtime: VaultRuntime, source: Snapshot) {
 }
 
 function applyEdit(runtime: VaultRuntime, page: PageDocument, edit: Edit) {
-  if (edit.mode === "editor") return;
+  if (typeof edit.mode === "object") return;
   requireValue(runtime.crdt).editPage(
     page,
     edit.item,

@@ -139,12 +139,14 @@ test("狭幅でオフラインのIME確定後にレンダラーが停止して�
   await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName(
     "同期ステータス（オフライン）",
   );
+  // Keep a spare target in the same context: headless Chromium can stall when
+  // creating a new target after the last renderer has crashed and been closed.
+  const reopened = await context.newPage();
+  await reopened.setViewportSize({ width: 390, height: 844 });
   const crashed = page.waitForEvent("crash");
   cdp.send("Page.crash").catch(() => {});
   await crashed;
-  await page.close();
   await context.setOffline(false);
-  const reopened = await context.newPage();
   await reopened.goto("/");
   await unlockWithRecovery(reopened, recovery);
   await expect(reopened.getByText("確定した入力", { exact: true })).toHaveCount(1);
