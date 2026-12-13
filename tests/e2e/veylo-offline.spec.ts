@@ -158,14 +158,21 @@ test("狭幅でオフラインのIME確定後にレンダラーが停止して�
   await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName(
     "同期ステータス（オフライン）",
   );
+  // IME may commit inside an existing paragraph. Check the complete saved
+  // body and count occurrences rather than assuming a separate text node.
+  const committedBody = await editor.innerText();
+  expect(committedBody.split("確定した入力")).toHaveLength(2);
+  expect(committedBody).not.toContain("かくてい");
   const crashed = page.waitForEvent("crash");
   cdp.send("Page.crash").catch(() => {});
   await crashed;
   await page.close();
   await reopened.goto("/");
   await unlockWithRecovery(reopened, recovery);
-  await expect(reopened.getByText("確定した入力", { exact: true })).toHaveCount(1);
-  await expect(reopened.getByLabel("ページ本文")).not.toContainText("かくてい");
+  const restoredEditor = reopened.getByLabel("ページ本文");
+  await expect(restoredEditor).toHaveText(committedBody, { useInnerText: true });
+  expect((await restoredEditor.innerText()).split("確定した入力")).toHaveLength(2);
+  await expect(restoredEditor).not.toContainText("かくてい");
 });
 
 test("メモ専用保管庫の暗号化バックアップと復元", async ({ page, browser }) => {
