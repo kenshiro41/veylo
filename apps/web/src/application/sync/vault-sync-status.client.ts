@@ -79,10 +79,11 @@ export class VaultSyncStatus {
     ]);
     const personalVaultIds =
       bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? [];
-    const shared = preservePendingWorkspaces(list, useVault.getState().workspaces).filter(
+    const workspaces = preservePendingWorkspaces(list, useVault.getState().workspaces);
+    const shared = workspaces.filter(
       (workspace) => workspace.access && workspaceAllowsWrites(workspace),
     );
-    const [keys, workspaces, pending, sharedPending] = await Promise.all([
+    const [keys, fingerprint, pending, sharedPending] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
       workspaceFingerprint(list.map(syncWorkspaceMetadata)),
       store.hasPendingForVaults(personalVaultIds),
@@ -92,7 +93,13 @@ export class VaultSyncStatus {
         ),
       ),
     ]);
-    return { keys, workspaces, pending: pending || sharedPending.some(Boolean), bundle };
+    return {
+      keys,
+      workspaces: fingerprint,
+      keyPending: workspaces.some((workspace) => !workspace.revoked && workspace.keyPending),
+      pending: pending || sharedPending.some(Boolean),
+      bundle,
+    };
   }
 
   syncStatus = async (status: SyncStatus, vaultId: string, workspaceId?: string) => {
@@ -113,7 +120,8 @@ export class VaultSyncStatus {
     ) {
       return;
     }
-    const workspaces = metadata.workspaces !== status.workspaces || !!pendingName;
+    const workspaces =
+      metadata.keyPending || metadata.workspaces !== status.workspaces || !!pendingName;
     const work = {
       keys: metadata.keys !== status.keys,
       workspaces,
@@ -151,7 +159,7 @@ export class VaultSyncStatus {
     const head = Math.max(cursor, ...heads.map((row) => Number(row?.value ?? 0)));
     const work = {
       keys: metadata.keys !== status.keys,
-      workspaces: metadata.workspaces !== status.workspaces || !!pendingName,
+      workspaces: metadata.keyPending || metadata.workspaces !== status.workspaces || !!pendingName,
       pull: status.cursor < head,
       cursor: status.cursor > cursor ? status.cursor : undefined,
     };
@@ -211,15 +219,18 @@ export class VaultSyncStatus {
       this.actions().conflictCount(),
     ]);
     if (!this.canPublishSync(lockEpoch, session, accountEpoch)) return;
-    const { unsaved } = useVault.getState();
+    const { unsaved, workspaces } = useVault.getState();
+    const keyPending = workspaces.some((workspace) => !workspace.revoked && workspace.keyPending);
     const incomplete = pending > 0 || conflicts > 0 || unsaved > 0;
     const syncStatus = hasPendingWork()
       ? "同期しています…"
       : unverified
         ? "未認証の更新があります。所有者に確認してください"
-        : incomplete
-          ? "同期未完了"
-          : "同期済み";
+        : keyPending
+          ? "共有鍵の受領待ち"
+          : incomplete
+            ? "同期未完了"
+            : "同期済み";
     set({ syncStatus, pending, conflicts });
   }
 

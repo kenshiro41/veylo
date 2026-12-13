@@ -1690,11 +1690,21 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   await syncNow();
   const failedEntry = useVault.getState().workspaces.find((w) => w.id === created.id);
   expect(failedEntry?.keyPending).toBe(true);
-  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState()).toMatchObject({
+    phase: "open",
+    pending: 0,
+    conflicts: 0,
+    unsaved: 0,
+    syncStatus: "共有鍵の受領待ち",
+  });
+  expect(useVault.getState().items.map(({ id }) => id)).toContain(personalPage.id);
 
   await switchWorkspace(created.id);
+  sharedPulls.length = 0;
   await syncNow();
   expect(useVault.getState().workspaceId).toBe(created.id);
+  expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+  expect(sharedPulls).toEqual([]);
   expect(useVault.getState().items.map(({ id }) => id)).not.toContain(personalPage.id);
   const ownerCode = formatWorkspaceVerificationCode({
     workspaceId: created.id,
@@ -1704,12 +1714,17 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   });
   returnBadGrant = true;
   await verifyWorkspaceDeviceCode(created.id, owner.bundle.id, ownerCode);
+  await syncNow();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
+  expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+  expect(sharedPulls).toEqual([]);
   returnBadGrant = false;
   await syncNow();
   const recoveredEntry = useVault.getState().workspaces.find((w) => w.id === created.id);
   expect(recoveredEntry?.keyPending).toBeUndefined();
   expect(recoveredEntry?.name).toBe("Member Distributed");
+  expect(sharedPulls.length).toBeGreaterThan(0);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
 
   // The unsigned list cannot upgrade a signed viewer to editor, even with a cached grant.
   memberEntry.role = "editor";
@@ -1758,6 +1773,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   await syncNow();
   expect(sharedPulls).toEqual([]);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
+  expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
   const cached = v.parse(
     v.array(workspaceSchema),
     (await currentDb().meta.get("workspaces"))?.value,
@@ -1771,6 +1787,8 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     name: "Member Distributed",
     grantDeviceId: memberDeviceId,
   });
+  expect(sharedPulls.length).toBeGreaterThan(0);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
 
   for (const [version, role] of [
     [5, "editor"],
