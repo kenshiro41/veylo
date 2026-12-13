@@ -1,9 +1,13 @@
 import { defineConfig } from "@mizchi/mutator";
 
+const ci = process.env.CI === "true";
+
 export default defineConfig({
   runner: "vitest",
   vitestConfig: "vite.config.ts",
-  concurrency: 4,
+  // Bound both the instrumented baseline and concurrent mutant sessions on CI.
+  concurrency: ci ? 2 : 4,
+  ...(ci ? { maxWorkers: 2 } : {}),
   typecheck: false,
   failOnSurvived: true,
   plugins: ["./scripts/mutator/plugin.ts"],
