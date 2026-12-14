@@ -23,6 +23,7 @@ import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.clien
 import {
   copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
   listHeldWorkspaceDrafts as listHeldDrafts,
+  recoverHeldWorkspaceDrafts,
   publishHeldWorkspaceDrafts as publishHeldDrafts,
 } from "@/application/workspaces/workspace-held-drafts.client";
 import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
@@ -202,47 +203,12 @@ export function listHeldWorkspaceDrafts() {
   });
 }
 
-async function recoverHeldWorkspaceDrafts<T>(
-  workspaceId: string,
-  recover: (context: Parameters<typeof copyHeldDrafts>[0]) => Promise<T>,
-) {
-  const store = runtime.requireStore();
-  const epoch = runtime.generation;
-  const accountEpoch = runtime.accountGeneration;
-  const sessionEpoch = runtime.sessionGeneration;
-  const bundle = requireValue(useVault.getState().bundle);
-  const assertOpen = () => {
-    actions.assertOpenGeneration(epoch);
-    if (runtime.accountGeneration !== accountEpoch || runtime.sessionGeneration !== sessionEpoch) {
-      throw new Error("クラウドセッションが切り替わりました");
-    }
-  };
-  window.dispatchEvent(new Event("veylo:flush"));
-  const write = runtime.writes.then(() => {
-    assertOpen();
-    return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
-  });
-  runtime.writes = write.then(
-    () => {
-      return;
-    },
-    () => {
-      return;
-    },
-  );
-  const result = await write;
-  assertOpen();
-  await actions.refresh();
-  actions.syncInBackground();
-  return result;
-}
-
 export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
-  recoverHeldWorkspaceDrafts(workspaceId, copyHeldDrafts);
+  recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, copyHeldDrafts);
 
 export function publishHeldWorkspaceDrafts(workspaceId: string) {
   workspacesActions.requireWorkspaceCloud();
-  return recoverHeldWorkspaceDrafts(workspaceId, publishHeldDrafts);
+  return recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, publishHeldDrafts);
 }
 
 export const {
