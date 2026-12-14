@@ -6,6 +6,7 @@ import {
   moveSidebarSwipe,
   startSidebarSwipe,
 } from "@/ui/workspaces/sidebar-swipe-model";
+import styles from "@/ui/workspaces/workspace.module.css";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const PINCH_ZOOM_SCALE_THRESHOLD = 1.05;
@@ -91,14 +92,15 @@ function applySwipePreview(
   state: Extract<SidebarSwipeState, { phase: "swiping" }>,
 ) {
   if (window.matchMedia(REDUCED_MOTION_QUERY).matches) return;
-  workspace.dataset.sidebarSwiping = state.mode;
+  workspace.classList.toggle(styles.swipingOpen, state.mode === "open");
+  workspace.classList.toggle(styles.swipingClose, state.mode === "close");
   workspace.style.setProperty("--sidebar-swipe-x", `${state.offsetX}px`);
   workspace.style.setProperty("--sidebar-swipe-progress", String(state.progress));
 }
 
 function clearSwipePreview(workspace: HTMLElement | null) {
   if (!workspace) return;
-  delete workspace.dataset.sidebarSwiping;
+  workspace.classList.remove(styles.swipingOpen, styles.swipingClose);
   workspace.style.removeProperty("--sidebar-swipe-x");
   workspace.style.removeProperty("--sidebar-swipe-progress");
 }

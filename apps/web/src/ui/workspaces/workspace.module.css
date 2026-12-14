@@ -102,7 +102,7 @@
     touch-action: none;
   }
 
-  .workspace[data-sidebar-swiping="open"] .sidebar[role="dialog"] {
+  .swipingOpen .sidebar[role="dialog"] {
     display: flex !important;
     position: fixed;
     inset: 0 auto 0 0;
@@ -114,19 +114,19 @@
     pointer-events: none;
   }
 
-  .workspace[data-sidebar-swiping="open"] .sidebarBackdrop {
+  .swipingOpen .sidebarBackdrop {
     display: block !important;
     z-index: var(--layer-backdrop) !important;
     opacity: var(--sidebar-swipe-progress, 0);
     pointer-events: none;
   }
 
-  .workspace[data-sidebar-swiping="close"] .sidebar[role="dialog"]:not([hidden]) {
+  .swipingClose .sidebar[role="dialog"]:not([hidden]) {
     transform: translate3d(var(--sidebar-swipe-x, 0px), 0, 0);
     will-change: transform;
   }
 
-  .workspace[data-sidebar-swiping="close"] .sidebarBackdrop:not([hidden]) {
+  .swipingClose .sidebarBackdrop:not([hidden]) {
     opacity: var(--sidebar-swipe-progress, 1);
   }
 
@@ -148,7 +148,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workspace[data-sidebar-swiping] .sidebar[role="dialog"] {
+  .swipingOpen .sidebar[role="dialog"],
+  .swipingClose .sidebar[role="dialog"] {
     transform: none;
     will-change: auto;
   }

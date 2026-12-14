@@ -7,6 +7,7 @@ import * as VaultModule from "@/application/vault.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
 import css from "@/styles.css?inline";
+import styles from "@/ui/workspaces/workspace.module.css";
 
 const { useVault } = VaultModule;
 
@@ -115,7 +116,7 @@ it("opens and closes the existing sidebar dialog via touch swipe in compact view
     dispatchTouchPointer(window, "pointermove", { clientX: 50, clientY: 302 });
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reducedMotion) {
-      expect(workspace.dataset.sidebarSwiping).toBe("open");
+      expect(workspace.classList.contains(styles.swipingOpen)).toBe(true);
       expect(workspace.style.getPropertyValue("--sidebar-swipe-x")).not.toBe("");
     }
     dispatchTouchPointer(window, "pointermove", { clientX: 160, clientY: 304 });
@@ -124,7 +125,8 @@ it("opens and closes the existing sidebar dialog via touch swipe in compact view
     await expect.element(sidebar).toBeVisible();
     await expect.element(sidebar).toHaveAttribute("aria-modal", "true");
     await expect.element(page.getByRole("button", { name: "メニューを閉じる" })).toHaveFocus();
-    expect(workspace.dataset.sidebarSwiping).toBeUndefined();
+    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
     expect(container.querySelectorAll('[data-testid="sidebar"]')).toHaveLength(1);
 
     // Swipe left on open sidebar to close
@@ -132,13 +134,14 @@ it("opens and closes the existing sidebar dialog via touch swipe in compact view
     dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 210, clientY: 302 });
     if (!reducedMotion) {
-      expect(workspace.dataset.sidebarSwiping).toBe("close");
+      expect(workspace.classList.contains(styles.swipingClose)).toBe(true);
     }
     dispatchTouchPointer(window, "pointermove", { clientX: 100, clientY: 304 });
     dispatchTouchPointer(window, "pointerup", { clientX: 100, clientY: 304 });
 
     await expect.element(sidebar).not.toBeVisible();
-    expect(workspace.dataset.sidebarSwiping).toBeUndefined();
+    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
 
     // Existing button and Escape still work
     await page.getByRole("button", { name: "メニュー", exact: true }).click();
@@ -170,7 +173,8 @@ it("respects prefers-reduced-motion by skipping drag transform preview while sti
 
     dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 140, clientY: 300 });
-    expect(workspace.dataset.sidebarSwiping).toBeUndefined();
+    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
     expect(workspace.style.getPropertyValue("--sidebar-swipe-x")).toBe("");
     dispatchTouchPointer(window, "pointerup", { clientX: 140, clientY: 300 });
 
@@ -235,7 +239,8 @@ it("avoids conflicts with mouse pointers, non-edge starts, vertical scroll, hori
       clientY: 300,
       isPrimary: false,
     });
-    expect(workspace.dataset.sidebarSwiping).toBeUndefined();
+    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
     dispatchTouchPointer(window, "pointerup", { pointerId: 1, clientX: 180, clientY: 300 });
     dispatchTouchPointer(window, "pointerup", {
       pointerId: 2,
@@ -306,14 +311,16 @@ it("discards transient swipe state on pointercancel, viewport resize, and works 
     dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 90, clientY: 300 });
     dispatchTouchPointer(window, "pointercancel", { clientX: 90, clientY: 300 });
-    expect(workspace.dataset.sidebarSwiping).toBeUndefined();
+    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
     await expect.element(sidebar).not.toBeVisible();
 
     // Viewport resize mid-swipe discards transient state and keeps PC resize handle intact
     dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 90, clientY: 300 });
     await page.viewport(1280, 900);
-    expect(workspace.dataset.sidebarSwiping).toBeUndefined();
+    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
     await expect
       .element(page.getByRole("separator", { name: "サイドバーの幅を変更" }))
       .toBeVisible();
