@@ -320,3 +320,61 @@ it("merges a peer body into the mounted editor without replaying a queued local 
     peer.doc.destroy();
   }
 });
+
+it("flushes offline editor edits to encrypted storage and outbox when opening an external link, preserving them across reload", async () => {
+  const { a } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  const externalUrl = "https://example.org/offline-guide";
+  await save({
+    ...a,
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "link",
+            href: externalUrl,
+            content: [{ type: "text", text: "外部資料", styles: {} }],
+          },
+        ],
+      },
+    ],
+  });
+  await expect
+    .poll(() => document.querySelector<HTMLAnchorElement>(`.bn-editor a[href="${externalUrl}"]`))
+    .not.toBeNull();
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
+
+  const store = currentDb();
+  await store.queue.where("item.id").equals(a.id).delete();
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+  try {
+    window.dispatchEvent(new Event("offline"));
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("オフライン追記");
+    expect(useVault.getState().unsaved).toBeGreaterThan(0);
+
+    const anchor = requireValue(
+      document.querySelector<HTMLAnchorElement>(`.bn-editor a[href="${externalUrl}"]`),
+    );
+    await userEvent.click(anchor);
+
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(externalUrl, "_blank", "noopener,noreferrer");
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    await expect
+      .poll(() => store.queue.where("item.id").equals(a.id).count())
+      .toBeGreaterThanOrEqual(1);
+
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const reopened = requireValue(useVault.getState().items.find((item) => item.id === a.id));
+    const serialized = JSON.stringify(reopened.blocks);
+    expect(serialized).toContain("オフライン追記");
+    expect(serialized).toContain(externalUrl);
+    expect(await store.queue.where("item.id").equals(a.id).count()).toBeGreaterThanOrEqual(1);
+  } finally {
+    onlineSpy.mockRestore();
+    openSpy.mockRestore();
+  }
+});
