@@ -457,3 +457,118 @@ it("copies the link URL from LinkToolbar and reports clipboard failures", async 
   ).click();
   await expect.poll(() => mocks.report.mock.calls).toEqual([[failure]]);
 });
+
+it("invalidates read-only toolbar when moving to an unsafe link or when remote sync updates or deletes the active link", async () => {
+  const instance = createTestEditor(doc);
+  editor = instance;
+  const choose = vi.fn();
+  flushSync(() =>
+    root.render(createElement(MountedEditorHost, { instance, readOnly: true, choose })),
+  );
+  instance.replaceBlocks(instance.document, [
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "link",
+          href: "https://example.org/safe-a",
+          content: [{ type: "text", text: "安全リンクA", styles: {} }],
+        },
+      ],
+    },
+  ]);
+
+  const safeAnchor = requireValue(container.querySelector<HTMLAnchorElement>("a[href]"));
+  await userEvent.hover(safeAnchor);
+  await vi.waitFor(() =>
+    expect(
+      container
+        .querySelector<HTMLAnchorElement>('a[aria-label="新しいタブでリンクを開く"]')
+        ?.getAttribute("href"),
+    ).toBe("https://example.org/safe-a"),
+  );
+
+  // Moving directly from safe link A to an unsafe link B must immediately discard A.
+  const unsafeAnchor = document.createElement("a");
+  unsafeAnchor.setAttribute("data-inline-content-type", "link");
+  unsafeAnchor.setAttribute("href", "javascript:alert(1)");
+  unsafeAnchor.textContent = "危険リンクB";
+  requireValue(safeAnchor.parentElement).append(unsafeAnchor);
+
+  safeAnchor.dispatchEvent(
+    new MouseEvent("mouseout", { bubbles: true, relatedTarget: unsafeAnchor }),
+  );
+  unsafeAnchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  await expect.poll(() => container.querySelector('button[aria-label="URLをコピー"]')).toBeNull();
+  unsafeAnchor.remove();
+
+  // Re-hover safe link A, then update its href in place and verify toolbar tracks the new URL.
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const liveSafeAnchor = requireValue(
+    container.querySelector<HTMLAnchorElement>('a[href="https://example.org/safe-a"]'),
+  );
+  liveSafeAnchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(
+      container
+        .querySelector<HTMLAnchorElement>('a[aria-label="新しいタブでリンクを開く"]')
+        ?.getAttribute("href"),
+    ).toBe("https://example.org/safe-a"),
+  );
+
+  liveSafeAnchor.setAttribute("href", "https://example.org/updated-a");
+  await expect
+    .poll(() =>
+      container
+        .querySelector<HTMLAnchorElement>('a[aria-label="新しいタブでリンクを開く"]')
+        ?.getAttribute("href"),
+    )
+    .toBe("https://example.org/updated-a");
+  requireValue(
+    container.querySelector<HTMLButtonElement>('button[aria-label="URLをコピー"]'),
+  ).click();
+  await expect.poll(() => writeText.mock.calls).toEqual([["https://example.org/updated-a"]]);
+
+  // Changing href to an unsafe scheme must immediately dismiss the toolbar.
+  liveSafeAnchor.setAttribute("href", "javascript:alert(1)");
+  await expect.poll(() => container.querySelector('button[aria-label="URLをコピー"]')).toBeNull();
+
+  // Remote Yjs sync deleting the link block must also immediately dismiss the toolbar.
+  instance.replaceBlocks(instance.document, [
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "link",
+          href: "https://example.org/before-remote-delete",
+          content: [{ type: "text", text: "同期削除対象", styles: {} }],
+        },
+      ],
+    },
+  ]);
+  const syncedAnchor = requireValue(
+    container.querySelector<HTMLAnchorElement>(
+      'a[href="https://example.org/before-remote-delete"]',
+    ),
+  );
+  syncedAnchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(
+      container
+        .querySelector<HTMLAnchorElement>('a[aria-label="新しいタブでリンクを開く"]')
+        ?.getAttribute("href"),
+    ).toBe("https://example.org/before-remote-delete"),
+  );
+
+  const peer = new Y.Doc();
+  try {
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const fragment = peer.getXmlFragment("body");
+    peer.transact(() => fragment.delete(0, fragment.length));
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer));
+  } finally {
+    peer.destroy();
+  }
+
+  await expect.poll(() => container.querySelector('button[aria-label="URLをコピー"]')).toBeNull();
+});

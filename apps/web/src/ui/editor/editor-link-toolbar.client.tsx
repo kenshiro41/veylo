@@ -206,6 +206,105 @@ type ActiveReadOnlyLink = {
   url: string;
 };
 
+function resolveSafeLinkAnchor(
+  target: EventTarget | null,
+  editorDOMElement: HTMLElement | null | undefined,
+): ActiveReadOnlyLink | null {
+  if (!editorDOMElement) return null;
+  const anchor = findEditorLinkAnchor(target);
+  if (!anchor || !anchor.isConnected || !editorDOMElement.contains(anchor)) return null;
+  const rawHref = anchor.getAttribute("href");
+  if (!rawHref) return null;
+  if (classifyLinkUrl(rawHref, window.location.href).kind === "unsafe") return null;
+  return { anchor, url: rawHref };
+}
+
+function reconcileActiveLink(
+  current: ActiveReadOnlyLink | null,
+  editorDOMElement: HTMLElement,
+): ActiveReadOnlyLink | null {
+  if (!current) return null;
+  const next = resolveSafeLinkAnchor(current.anchor, editorDOMElement);
+  if (!next) return null;
+  if (next.anchor === current.anchor && next.url === current.url) return current;
+  return next;
+}
+
+function classifyReadOnlyLeave(
+  related: EventTarget | null,
+  editorDOMElement: HTMLElement | null | undefined,
+  popoverEl: HTMLDivElement | null,
+): "keep" | "dismiss" | "schedule" {
+  if (related instanceof Node && popoverEl?.contains(related)) return "keep";
+  if (resolveSafeLinkAnchor(related, editorDOMElement)) return "keep";
+  return findEditorLinkAnchor(related) ? "dismiss" : "schedule";
+}
+
+function attachReadOnlyLinkListeners(
+  editorDOMElement: HTMLElement,
+  popoverRef: { current: HTMLDivElement | null },
+  hideTimer: { current: ReturnType<typeof setTimeout> | undefined },
+  setActiveLink: (
+    next:
+      | ActiveReadOnlyLink
+      | null
+      | ((current: ActiveReadOnlyLink | null) => ActiveReadOnlyLink | null),
+  ) => void,
+) {
+  const clear = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = undefined;
+  };
+  const dismissNow = () => {
+    clear();
+    setActiveLink(null);
+  };
+  const schedule = () => {
+    clear();
+    hideTimer.current = setTimeout(() => setActiveLink(null), READ_ONLY_HIDE_DELAY_MS);
+  };
+  const activate = (target: EventTarget | null) => {
+    const anchor = findEditorLinkAnchor(target);
+    if (!anchor) return;
+    clear();
+    setActiveLink(resolveSafeLinkAnchor(anchor, editorDOMElement));
+  };
+  const onMouseOver = (event: MouseEvent) => activate(event.target);
+  const onFocusIn = (event: globalThis.FocusEvent) => activate(event.target);
+  const onLeave = (related: EventTarget | null) => {
+    const action = classifyReadOnlyLeave(related, editorDOMElement, popoverRef.current);
+    if (action === "dismiss") dismissNow();
+    else if (action === "schedule") schedule();
+  };
+  const onMouseOut = (event: MouseEvent) => {
+    if (findEditorLinkAnchor(event.target)) onLeave(event.relatedTarget);
+  };
+  const onFocusOut = (event: globalThis.FocusEvent) => {
+    if (findEditorLinkAnchor(event.target)) onLeave(event.relatedTarget);
+  };
+  const observer = new MutationObserver(() => {
+    setActiveLink((current) => reconcileActiveLink(current, editorDOMElement));
+  });
+  observer.observe(editorDOMElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["href", "data-inline-content-type"],
+  });
+  editorDOMElement.addEventListener("mouseover", onMouseOver);
+  editorDOMElement.addEventListener("focusin", onFocusIn);
+  editorDOMElement.addEventListener("mouseout", onMouseOut);
+  editorDOMElement.addEventListener("focusout", onFocusOut);
+  return () => {
+    clear();
+    observer.disconnect();
+    editorDOMElement.removeEventListener("mouseover", onMouseOver);
+    editorDOMElement.removeEventListener("focusin", onFocusIn);
+    editorDOMElement.removeEventListener("mouseout", onMouseOut);
+    editorDOMElement.removeEventListener("focusout", onFocusOut);
+  };
+}
+
 function useReadOnlyLinkTarget(editorDOMElement: HTMLElement | null | undefined) {
   const [activeLink, setActiveLink] = useState<ActiveReadOnlyLink | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -215,7 +314,10 @@ function useReadOnlyLinkTarget(editorDOMElement: HTMLElement | null | undefined)
     clearTimeout(hideTimer.current);
     hideTimer.current = undefined;
   };
-
+  const dismissNow = () => {
+    cancelHide();
+    setActiveLink(null);
+  };
   const scheduleHide = () => {
     cancelHide();
     hideTimer.current = setTimeout(() => setActiveLink(null), READ_ONLY_HIDE_DELAY_MS);
@@ -223,62 +325,20 @@ function useReadOnlyLinkTarget(editorDOMElement: HTMLElement | null | undefined)
 
   useEffect(() => {
     if (!editorDOMElement) return;
-    const clear = () => {
-      clearTimeout(hideTimer.current);
-      hideTimer.current = undefined;
-    };
-    const schedule = () => {
-      clear();
-      hideTimer.current = setTimeout(() => setActiveLink(null), READ_ONLY_HIDE_DELAY_MS);
-    };
-    const activate = (target: EventTarget | null) => {
-      const anchor = findEditorLinkAnchor(target);
-      const rawHref = anchor?.getAttribute("href");
-      if (!anchor || !rawHref) return;
-      if (classifyLinkUrl(rawHref, window.location.href).kind === "unsafe") return;
-      clear();
-      setActiveLink({ anchor, url: rawHref });
-    };
-    const onMouseOver = (event: MouseEvent) => activate(event.target);
-    const onFocusIn = (event: globalThis.FocusEvent) => activate(event.target);
-    const onLeave = (related: EventTarget | null) => {
-      if (related instanceof Node && popoverRef.current?.contains(related)) return;
-      if (findEditorLinkAnchor(related)) return;
-      schedule();
-    };
-    const onMouseOut = (event: MouseEvent) => {
-      if (!findEditorLinkAnchor(event.target)) return;
-      onLeave(event.relatedTarget);
-    };
-    const onFocusOut = (event: globalThis.FocusEvent) => {
-      if (!findEditorLinkAnchor(event.target)) return;
-      onLeave(event.relatedTarget);
-    };
-    editorDOMElement.addEventListener("mouseover", onMouseOver);
-    editorDOMElement.addEventListener("focusin", onFocusIn);
-    editorDOMElement.addEventListener("mouseout", onMouseOut);
-    editorDOMElement.addEventListener("focusout", onFocusOut);
-    return () => {
-      clear();
-      editorDOMElement.removeEventListener("mouseover", onMouseOver);
-      editorDOMElement.removeEventListener("focusin", onFocusIn);
-      editorDOMElement.removeEventListener("mouseout", onMouseOut);
-      editorDOMElement.removeEventListener("focusout", onFocusOut);
-    };
+    return attachReadOnlyLinkListeners(editorDOMElement, popoverRef, hideTimer, setActiveLink);
   }, [editorDOMElement]);
 
   const onPopoverBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (event.relatedTarget instanceof Node && popoverRef.current?.contains(event.relatedTarget)) {
-      return;
-    }
-    if (findEditorLinkAnchor(event.relatedTarget)) return;
-    scheduleHide();
+    const action = classifyReadOnlyLeave(event.relatedTarget, editorDOMElement, popoverRef.current);
+    if (action === "dismiss") dismissNow();
+    else if (action === "schedule") scheduleHide();
   };
 
-  const getAnchorRect = () => activeLink?.anchor.getBoundingClientRect() ?? null;
+  const liveLink = activeLink ? resolveSafeLinkAnchor(activeLink.anchor, editorDOMElement) : null;
+  const getAnchorRect = () => liveLink?.anchor.getBoundingClientRect() ?? null;
 
   return {
-    activeLink,
+    activeLink: liveLink,
     setActiveLink,
     popoverRef,
     cancelHide,
