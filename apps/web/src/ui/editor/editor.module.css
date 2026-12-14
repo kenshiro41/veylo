@@ -1410,6 +1410,7 @@
 
 .root :global(.bn-ak-button) {
   display: inline-flex;
+  text-decoration: none;
   align-items: center;
   justify-content: center;
   gap: var(--space-1);

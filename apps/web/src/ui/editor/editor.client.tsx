@@ -39,6 +39,7 @@ import {
 } from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
+import { EditorLinkToolbar, handleEditorLinkClick } from "@/ui/editor/editor-link-toolbar.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
   CompactFormattingToolbarController,
@@ -82,6 +83,7 @@ function usePageEditor(item: Pick<Item, "id">) {
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter, restoreYUndoOnRemount],
+      links: { onClick: handleEditorLinkClick },
       uploadFile: (file) => uploadAttachment(file, page),
       resolveFileUrl: attachments.resolve,
     }),
@@ -231,7 +233,10 @@ export default function Editor({
               floatingUIOptions={emojiPickerFloatingOptions}
             />
             <FilePanelController floatingUIOptions={filePanelFloatingOptions} />
-            <LinkToolbarController floatingUIOptions={linkToolbarFloatingOptions} />
+            <LinkToolbarController
+              linkToolbar={EditorLinkToolbar}
+              floatingUIOptions={linkToolbarFloatingOptions}
+            />
             <TableHandlesController
               tableHandle={EditorTableHandle}
               tableCellHandle={EditorTableCellHandle}

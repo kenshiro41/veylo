@@ -23,6 +23,7 @@ let root: Root;
 let container: HTMLDivElement;
 let originalUrl: string;
 const choose = vi.fn();
+const preventDefault = (event: Event) => event.preventDefault();
 function Links({ href }: { href: string }) {
   return createElement(
     "main",
@@ -103,4 +104,29 @@ it("revokes completed downloads and clears their timer when the workspace unmoun
   await expect.poll(() => download.mock.calls.length).toBe(1);
   flushSync(() => root.render(null));
   expect(revoked).toHaveBeenCalledExactlyOnceWith(url);
+});
+
+it("flushes edits without preventing native navigation on external http(s) links", () => {
+  const flushed = vi.fn();
+  window.addEventListener("veylo:flush", flushed);
+  container.addEventListener("click", preventDefault);
+  try {
+    mount("https://example.org/external");
+    const anchor = requireValue(container.querySelector("a"));
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    anchor.dispatchEvent(event);
+    expect(flushed).toHaveBeenCalledOnce();
+    expect(vault.push).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
+  } finally {
+    container.removeEventListener("click", preventDefault);
+    window.removeEventListener("veylo:flush", flushed);
+  }
+});
+
+it("blocks unsafe javascript links in capture phase", () => {
+  mount("javascript:alert(1)");
+  expect(click()).toBe(false);
+  expect(vault.push).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
 });
