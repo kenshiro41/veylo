@@ -13,6 +13,7 @@ import { report } from "@/application/vault.client";
 import { classifyLinkUrl } from "@/ui/editor/external-link";
 import { run } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/primitives/icon";
+import styles from "@/ui/editor/editor.module.css";
 
 const COPY_FEEDBACK_MS = 1500;
 const LINK_SELECTOR = 'a[data-inline-content-type="link"]';
@@ -90,7 +91,7 @@ function EditorOpenLinkButton({ url }: Pick<LinkToolbarProps, "url">) {
   const item = (
     <ToolbarItem
       aria-label={label}
-      className="bn-ak-button bn-ak-secondary bn-button"
+      className={styles.linkToolbarAnchor}
       onMouseDown={preventFocusOnTap}
       onClick={flushEditorChanges}
       render={anchorElement}
@@ -101,7 +102,7 @@ function EditorOpenLinkButton({ url }: Pick<LinkToolbarProps, "url">) {
     <TooltipProvider>
       <TooltipAnchor render={item} />
       <Tooltip
-        className="bn-ak-tooltip"
+        className={styles.linkToolbarTooltip}
         gutter={6}
         portal={portalElement !== null}
         portalElement={portalElement}
