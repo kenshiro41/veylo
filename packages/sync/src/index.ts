@@ -19,7 +19,6 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   if (
     event.mutationId !== queued.id ||
     event.item.revisionId !== queued.id ||
-    event.item.id !== queued.item.id ||
     JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==
       JSON.stringify(v.parse(encryptedItemSchema, queued.item))
   ) {
