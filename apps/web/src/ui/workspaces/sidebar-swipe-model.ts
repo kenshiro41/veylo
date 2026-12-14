@@ -158,6 +158,22 @@ export function moveSidebarSwipe(
   };
 }
 
+export function shouldPreventTouchMove(
+  state: SidebarSwipeState,
+  clientX: number,
+  clientY: number,
+  timeStamp: number,
+): boolean {
+  if (state.phase === "idle") return false;
+  if (state.phase === "swiping") return true;
+  if (timeStamp - state.startTime > SIDEBAR_SWIPE_LONG_PRESS_MS) return false;
+  const dx = clientX - state.startX;
+  const dy = clientY - state.startY;
+  const validDirection = state.mode === "open" ? dx > 0 : dx < 0;
+  if (!validDirection) return false;
+  return Math.abs(dx) >= Math.abs(dy) * SIDEBAR_SWIPE_HORIZONTAL_RATIO;
+}
+
 function shouldCommitSwipe(
   directionalDistance: number,
   directionalVelocity: number,

@@ -4,6 +4,7 @@ import {
   createIdleSwipeState,
   finishSidebarSwipe,
   moveSidebarSwipe,
+  shouldPreventTouchMove,
   startSidebarSwipe,
 } from "@/ui/workspaces/sidebar-swipe-model";
 import styles from "@/ui/workspaces/workspace.module.css";
@@ -56,8 +57,11 @@ function isZoomedViewport() {
 
 function canScrollHorizontallyInSwipeDirection(element: Element, menuOpen: boolean) {
   if (element.scrollWidth <= element.clientWidth + 1) return false;
-  const { overflowX } = window.getComputedStyle(element);
-  if (overflowX !== "auto" && overflowX !== "scroll") return false;
+  const isTextInput = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+  if (!isTextInput) {
+    const { overflowX } = window.getComputedStyle(element);
+    if (overflowX !== "auto" && overflowX !== "scroll") return false;
+  }
   if (!menuOpen) return element.scrollLeft > 0;
   return element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
 }
@@ -220,7 +224,15 @@ function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {
     if (rt.state.phase !== "idle" && rt.state.pointerId === event.pointerId) rt.cancel();
   };
 
-  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel };
+  const onTouchMove = (event: TouchEvent) => {
+    if (event.touches.length !== 1 || rt.composing || !event.cancelable) return;
+    const touch = event.touches[0];
+    if (shouldPreventTouchMove(rt.state, touch.clientX, touch.clientY, event.timeStamp)) {
+      event.preventDefault();
+    }
+  };
+
+  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onTouchMove };
 }
 
 function attachSidebarSwipeListeners(ctx: SwipeControllerContext) {
@@ -257,6 +269,9 @@ function attachSidebarSwipeListeners(ctx: SwipeControllerContext) {
   window.addEventListener("pointermove", pointer.onPointerMove);
   window.addEventListener("pointerup", pointer.onPointerUp);
   window.addEventListener("pointercancel", pointer.onPointerCancel);
+  if (!ctx.menuOpen) {
+    ctx.workspace.addEventListener("touchmove", pointer.onTouchMove, { passive: false });
+  }
   window.addEventListener("compositionstart", onCompositionStart);
   window.addEventListener("compositionend", onCompositionEnd);
   window.addEventListener("dragstart", rt.cancel);
@@ -272,6 +287,9 @@ function attachSidebarSwipeListeners(ctx: SwipeControllerContext) {
     window.removeEventListener("pointermove", pointer.onPointerMove);
     window.removeEventListener("pointerup", pointer.onPointerUp);
     window.removeEventListener("pointercancel", pointer.onPointerCancel);
+    if (!ctx.menuOpen) {
+      ctx.workspace.removeEventListener("touchmove", pointer.onTouchMove);
+    }
     window.removeEventListener("compositionstart", onCompositionStart);
     window.removeEventListener("compositionend", onCompositionEnd);
     window.removeEventListener("dragstart", rt.cancel);

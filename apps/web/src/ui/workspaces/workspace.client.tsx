@@ -257,9 +257,6 @@ export default function Workspace(props: WorkspaceProps) {
         toggleDark={toggleDark}
         navigationFocus={navigationFocus}
       />
-      {compact && !menuOpen && !overlayBusy && (
-        <div className={styles.sidebarEdge} aria-hidden="true" data-testid="sidebar-swipe-edge" />
-      )}
       {!compact && <SidebarResize {...sidebar} />}
       <main className={styles.main} onClickCapture={followLink}>
         <WorkspaceDocument

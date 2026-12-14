@@ -374,10 +374,12 @@ test.describe("モバイルサイドバーのスワイプ開閉", () => {
       ).toBeFocused();
       await expect(sidebar).toHaveCount(1);
 
-      // Swiping left on the open sidebar closes it and keeps editor usable
+      // Swiping left on the open sidebar closes it and keeps left-edge editor hit-testing intact
       await touchDrag(240, 60);
       await expect(sidebar).toBeHidden();
       const title = page.getByLabel("ページタイトル");
+      await title.click({ position: { x: 4, y: 12 } });
+      await expect(title).toBeFocused();
       await title.fill("スワイプ後に編集できる");
       await expect(title).toHaveValue("スワイプ後に編集できる");
     } finally {

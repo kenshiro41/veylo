@@ -6,6 +6,7 @@ import {
   createIdleSwipeState,
   finishSidebarSwipe,
   moveSidebarSwipe,
+  shouldPreventTouchMove,
   startSidebarSwipe,
 } from "@/ui/workspaces/sidebar-swipe-model";
 
@@ -155,6 +156,35 @@ describe("sidebar-swipe-model", () => {
     );
   });
 
+  it("prevents touchmove only for rightward horizontal gestures within the long-press window", () => {
+    expect(shouldPreventTouchMove(createIdleSwipeState(), 30, 200, 10)).toBe(false);
+
+    const tracking = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 1,
+      clientX: 16,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    // Rightward horizontal movement prevents UA pan
+    expect(shouldPreventTouchMove(tracking, 22, 201, 20)).toBe(true);
+    // Vertical scroll does not prevent UA pan
+    expect(shouldPreventTouchMove(tracking, 18, 210, 20)).toBe(false);
+    // Leftward drag (e.g. horizontal table scroll) does not prevent UA pan
+    expect(shouldPreventTouchMove(tracking, 10, 200, 20)).toBe(false);
+    // Long-press followed by jitter does not prevent UA selection
+    expect(shouldPreventTouchMove(tracking, 22, 200, SIDEBAR_SWIPE_LONG_PRESS_MS + 1)).toBe(false);
+
+    const swiping = moveSidebarSwipe(tracking, {
+      pointerId: 1,
+      clientX: 40,
+      clientY: 200,
+      timeStamp: 30,
+    });
+    expect(shouldPreventTouchMove(swiping, 40, 220, 40)).toBe(true);
+  });
+
   it("rejects vertical scrolls, wrong directions, and long presses before locking", () => {
     const verticalStart = startSidebarSwipe({
       menuOpen: false,
@@ -171,13 +201,13 @@ describe("sidebar-swipe-model", () => {
     const wrongDirStart = startSidebarSwipe({
       menuOpen: false,
       pointerId: 1,
-      clientX: 30,
+      clientX: 20,
       clientY: 200,
       timeStamp: 0,
       drawerWidth: 320,
     });
     expect(
-      moveSidebarSwipe(wrongDirStart, { pointerId: 1, clientX: 10, clientY: 200, timeStamp: 30 }),
+      moveSidebarSwipe(wrongDirStart, { pointerId: 1, clientX: 4, clientY: 200, timeStamp: 30 }),
     ).toEqual(createIdleSwipeState());
 
     const longPressStart = startSidebarSwipe({
