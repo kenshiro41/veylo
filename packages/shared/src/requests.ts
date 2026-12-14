@@ -23,6 +23,11 @@ import {
   idSchema,
 } from "./primitives";
 import { checkedObject, checkedStrictObject } from "./validation";
+import {
+  MAX_WORKSPACE_ROTATION_DEVICES,
+  workspaceCheckpointSchema,
+  workspaceGrantPayloadSchema,
+} from "./workspace-grants";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
 // preserves the existing opaque JSON object check without importing its SDK.
@@ -242,6 +247,54 @@ export const workspaceJoinSchema = checkedObject({
   historyDigest: v.optional(keyHistoryDigestSchema),
 });
 export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
+
+export const workspaceRotateSchema = v.pipe(
+  checkedObject({
+    rotationId: idSchema,
+    baseVersion: v.pipe(
+      v.number(),
+      v.safeInteger(),
+      v.minValue(1),
+      v.maxValue(Number.MAX_SAFE_INTEGER - 1),
+    ),
+    baseMetadata: v.nullable(envelopeSchema),
+    metadata: envelopeSchema,
+    history: keyHistorySegmentSchema,
+    removedMembershipIds: v.pipe(v.array(idSchema), v.maxLength(256)),
+    checkpoint: workspaceCheckpointSchema,
+    grants: v.pipe(
+      v.array(workspaceGrantPayloadSchema),
+      v.maxLength(MAX_WORKSPACE_ROTATION_DEVICES),
+    ),
+  }),
+  v.check(
+    ({ rotationId, baseVersion, metadata, history, removedMembershipIds, checkpoint, grants }) => {
+      const nextVersion = baseVersion + 1;
+      return (
+        history.kind === "workspace" &&
+        history.head.keyVersion === nextVersion &&
+        checkpoint.rotationId === rotationId &&
+        checkpoint.keyVersion === nextVersion &&
+        metadata.iv === checkpoint.metadata.iv &&
+        metadata.data === checkpoint.metadata.data &&
+        JSON.stringify(removedMembershipIds.toSorted()) ===
+          JSON.stringify(checkpoint.removedMembershipIds.toSorted()) &&
+        checkpoint.historyDigest === history.head.digest &&
+        new Set(removedMembershipIds).size === removedMembershipIds.length &&
+        grants.every(
+          (grant) =>
+            grant.keyVersion === nextVersion &&
+            grant.historyDigest === history.head.digest &&
+            grant.workspaceId === checkpoint.workspaceId,
+        )
+      );
+    },
+  ),
+);
+export type WorkspaceRotateBody = v.InferInput<typeof workspaceRotateSchema>;
+
+export const workspaceGrantClaimSchema = checkedObject({ deviceProof: deviceProofSchema });
+export type WorkspaceGrantClaimBody = v.InferInput<typeof workspaceGrantClaimSchema>;
 
 export const syncCursorSchema = v.pipe(
   v.string(),

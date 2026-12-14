@@ -71,6 +71,10 @@ export const { accounts, items, webauthn } = {
     invitationKeyHistory: vi.fn(),
     joinWorkspace: vi.fn(),
     stopSharing: vi.fn(),
+    listWorkspaceRecipients: vi.fn(),
+    rotateWorkspaceMembers: vi.fn(),
+    claimWorkspaceKeyGrant: vi.fn(),
+    workspaceCheckpointAt: vi.fn(),
   },
   items: { pull: vi.fn(), pullStream: vi.fn(), push: vi.fn() },
   webauthn: {
