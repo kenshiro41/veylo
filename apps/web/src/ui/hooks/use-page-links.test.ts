@@ -23,12 +23,11 @@ let root: Root;
 let container: HTMLDivElement;
 let originalUrl: string;
 const choose = vi.fn();
-const preventDefault = (event: Event) => event.preventDefault();
-function Links({ href }: { href: string }) {
+function Links({ href, target }: { href: string; target?: string }) {
   return createElement(
     "main",
     { onClickCapture: usePageLinks(choose) },
-    createElement("a", { href }, "Linked file"),
+    createElement("a", { href, target }, "Linked file"),
   );
 }
 beforeEach(() => {
@@ -51,10 +50,11 @@ afterEach(() => {
   window.history.replaceState(window.history.state, "", originalUrl);
   vi.restoreAllMocks();
 });
-const mount = (href: string) => flushSync(() => root.render(createElement(Links, { href })));
-const click = () =>
+const mount = (href: string, target?: string) =>
+  flushSync(() => root.render(createElement(Links, { href, target })));
+const click = (init?: MouseEventInit) =>
   requireValue(container.querySelector("a")).dispatchEvent(
-    new MouseEvent("click", { bubbles: true, cancelable: true }),
+    new MouseEvent("click", { bubbles: true, cancelable: true, ...init }),
   );
 it("selects an internal page and reports a missing destination", () => {
   const item = vault.state.items[0];
@@ -70,12 +70,39 @@ it("selects an internal page and reports a missing destination", () => {
     }) as unknown,
   );
 });
-it("opens workspace page links through the router", () => {
+it("opens workspace page links through the router and preserves modifier keys and target=_blank", () => {
   const path = `/${crypto.randomUUID()}/pages/${crypto.randomUUID()}`;
   mount(path);
   expect(click()).toBe(false);
   expect(vault.push).toHaveBeenCalledExactlyOnceWith(path);
   expect(choose).not.toHaveBeenCalled();
+
+  vault.push.mockReset();
+  let preventedBeforeBubble: boolean | undefined;
+  const stopNavigation = (event: Event) => {
+    preventedBeforeBubble = event.defaultPrevented;
+    event.preventDefault();
+  };
+  container.addEventListener("click", stopNavigation);
+  try {
+    for (const init of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { shiftKey: true },
+      { altKey: true },
+    ]) {
+      preventedBeforeBubble = undefined;
+      click(init);
+      expect(preventedBeforeBubble).toBe(false);
+    }
+    mount(path, "_blank");
+    preventedBeforeBubble = undefined;
+    click();
+    expect(preventedBeforeBubble).toBe(false);
+  } finally {
+    container.removeEventListener("click", stopNavigation);
+  }
+  expect(vault.push).not.toHaveBeenCalled();
 });
 it("releases delayed attachment URLs without downloading after the workspace has closed", async () => {
   let release!: (url: string) => void;
@@ -108,18 +135,22 @@ it("revokes completed downloads and clears their timer when the workspace unmoun
 
 it("flushes edits without preventing native navigation on external http(s) links", () => {
   const flushed = vi.fn();
+  let preventedBeforeBubble: boolean | undefined;
+  const stopNavigation = (event: Event) => {
+    preventedBeforeBubble = event.defaultPrevented;
+    event.preventDefault();
+  };
   window.addEventListener("veylo:flush", flushed);
-  container.addEventListener("click", preventDefault);
+  container.addEventListener("click", stopNavigation);
   try {
-    mount("https://example.org/external");
-    const anchor = requireValue(container.querySelector("a"));
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-    anchor.dispatchEvent(event);
+    mount("https://example.org/external", "_blank");
+    click();
+    expect(preventedBeforeBubble).toBe(false);
     expect(flushed).toHaveBeenCalledOnce();
     expect(vault.push).not.toHaveBeenCalled();
     expect(choose).not.toHaveBeenCalled();
   } finally {
-    container.removeEventListener("click", preventDefault);
+    container.removeEventListener("click", stopNavigation);
     window.removeEventListener("veylo:flush", flushed);
   }
 });

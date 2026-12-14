@@ -1,4 +1,11 @@
-import { ToolbarItem, Tooltip, TooltipAnchor, TooltipProvider } from "@ariakit/react";
+import {
+  Popover,
+  ToolbarItem,
+  Tooltip,
+  TooltipAnchor,
+  TooltipProvider,
+  usePopoverStore,
+} from "@ariakit/react";
 import { ja } from "@blocknote/core/locales";
 import {
   DeleteLinkButton,
@@ -6,16 +13,18 @@ import {
   type LinkToolbarProps,
   preventFocusOnTap,
   useComponentsContext,
+  useEditorDOMElement,
   usePortalElement,
 } from "@blocknote/react";
-import { useEffect, useRef, useState } from "react";
+import { type FocusEvent, useEffect, useRef, useState } from "react";
 import { report } from "@/application/vault.client";
-import { classifyLinkUrl } from "@/ui/editor/external-link";
+import { type ClassifiedLink, classifyLinkUrl } from "@/ui/editor/external-link";
 import { run } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
 const COPY_FEEDBACK_MS = 1500;
+const READ_ONLY_HIDE_DELAY_MS = 180;
 const LINK_SELECTOR = 'a[data-inline-content-type="link"]';
 
 function flushEditorChanges() {
@@ -27,33 +36,40 @@ function findEditorLinkAnchor(target: EventTarget | null): HTMLAnchorElement | n
   return target.closest<HTMLAnchorElement>(LINK_SELECTOR);
 }
 
+function hasModifierKey(event: MouseEvent): boolean {
+  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+}
+
+function openClassifiedLink(
+  classified: ClassifiedLink,
+  anchor: HTMLAnchorElement,
+  event: MouseEvent,
+) {
+  if (classified.kind === "unsafe") return;
+  if (classified.kind === "internal") {
+    if (classified.inApp && !hasModifierKey(event)) return;
+    flushEditorChanges();
+    window.open(classified.href, anchor.target || "_blank", "noopener,noreferrer");
+    return;
+  }
+  if (classified.kind === "external") flushEditorChanges();
+  window.open(classified.href, "_blank", "noopener,noreferrer");
+}
+
 /**
  * Handles left-clicks on links while the editor is editable.
  * Flushes pending edits and opens links synchronously with noopener,noreferrer
  * without expanding BlockNote's allowed URI schemes.
  */
 export function handleEditorLinkClick(event: MouseEvent): boolean {
+  if (event.defaultPrevented) return true;
   const anchor = findEditorLinkAnchor(event.target);
   if (!anchor || anchor.hasAttribute("download")) return false;
   const rawHref = anchor.getAttribute("href");
   if (!rawHref) return false;
 
   const classified = classifyLinkUrl(rawHref, window.location.href);
-  if (classified.kind === "unsafe") return true;
-
-  if (classified.kind === "external") {
-    flushEditorChanges();
-    window.open(classified.href, "_blank", "noopener,noreferrer");
-    return true;
-  }
-
-  if (classified.kind === "internal") {
-    flushEditorChanges();
-    window.open(classified.href, anchor.target || "_blank", "noopener,noreferrer");
-    return true;
-  }
-
-  window.open(classified.href, "_blank", "noopener,noreferrer");
+  openClassifiedLink(classified, anchor, event);
   return true;
 }
 
@@ -180,5 +196,146 @@ export function EditorLinkToolbar(props: LinkToolbarProps) {
       <CopyLinkButton url={props.url} />
       <DeleteLinkButton range={props.range} setToolbarOpen={props.setToolbarOpen} />
     </ui.LinkToolbar.Root>
+  );
+}
+
+type ActiveReadOnlyLink = {
+  anchor: HTMLAnchorElement;
+  url: string;
+};
+
+function useReadOnlyLinkTarget(editorDOMElement: HTMLElement | null | undefined) {
+  const [activeLink, setActiveLink] = useState<ActiveReadOnlyLink | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const cancelHide = () => {
+    clearTimeout(hideTimer.current);
+    hideTimer.current = undefined;
+  };
+
+  const scheduleHide = () => {
+    cancelHide();
+    hideTimer.current = setTimeout(() => setActiveLink(null), READ_ONLY_HIDE_DELAY_MS);
+  };
+
+  useEffect(() => {
+    if (!editorDOMElement) return;
+    const clear = () => {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = undefined;
+    };
+    const schedule = () => {
+      clear();
+      hideTimer.current = setTimeout(() => setActiveLink(null), READ_ONLY_HIDE_DELAY_MS);
+    };
+    const activate = (target: EventTarget | null) => {
+      const anchor = findEditorLinkAnchor(target);
+      const rawHref = anchor?.getAttribute("href");
+      if (!anchor || !rawHref) return;
+      if (classifyLinkUrl(rawHref, window.location.href).kind === "unsafe") return;
+      clear();
+      setActiveLink({ anchor, url: rawHref });
+    };
+    const onMouseOver = (event: MouseEvent) => activate(event.target);
+    const onFocusIn = (event: globalThis.FocusEvent) => activate(event.target);
+    const onLeave = (related: EventTarget | null) => {
+      if (related instanceof Node && popoverRef.current?.contains(related)) return;
+      if (findEditorLinkAnchor(related)) return;
+      schedule();
+    };
+    const onMouseOut = (event: MouseEvent) => {
+      if (!findEditorLinkAnchor(event.target)) return;
+      onLeave(event.relatedTarget);
+    };
+    const onFocusOut = (event: globalThis.FocusEvent) => {
+      if (!findEditorLinkAnchor(event.target)) return;
+      onLeave(event.relatedTarget);
+    };
+    editorDOMElement.addEventListener("mouseover", onMouseOver);
+    editorDOMElement.addEventListener("focusin", onFocusIn);
+    editorDOMElement.addEventListener("mouseout", onMouseOut);
+    editorDOMElement.addEventListener("focusout", onFocusOut);
+    return () => {
+      clear();
+      editorDOMElement.removeEventListener("mouseover", onMouseOver);
+      editorDOMElement.removeEventListener("focusin", onFocusIn);
+      editorDOMElement.removeEventListener("mouseout", onMouseOut);
+      editorDOMElement.removeEventListener("focusout", onFocusOut);
+    };
+  }, [editorDOMElement]);
+
+  const onPopoverBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Node && popoverRef.current?.contains(event.relatedTarget)) {
+      return;
+    }
+    if (findEditorLinkAnchor(event.relatedTarget)) return;
+    scheduleHide();
+  };
+
+  const getAnchorRect = () => activeLink?.anchor.getBoundingClientRect() ?? null;
+
+  return {
+    activeLink,
+    setActiveLink,
+    popoverRef,
+    cancelHide,
+    scheduleHide,
+    onPopoverBlur,
+    getAnchorRect,
+  };
+}
+
+/**
+ * Minimal read-only link toolbar exposing open-anchor and URL copy actions
+ * without requiring edit permission or intercepting native link clicks.
+ */
+export function ReadOnlyLinkToolbarController() {
+  const ui = useComponentsContext();
+  const editorDOMElement = useEditorDOMElement();
+  const portalElement = usePortalElement();
+  const {
+    activeLink,
+    setActiveLink,
+    popoverRef,
+    cancelHide,
+    scheduleHide,
+    onPopoverBlur,
+    getAnchorRect,
+  } = useReadOnlyLinkTarget(editorDOMElement);
+
+  const handleOpenChange = (open: boolean) => {
+    if (!open) setActiveLink(null);
+  };
+  const popover = usePopoverStore({
+    open: activeLink !== null,
+    setOpen: handleOpenChange,
+    placement: "top-start",
+  });
+
+  if (!ui || !activeLink) return null;
+
+  return (
+    <Popover
+      ref={popoverRef}
+      store={popover}
+      gutter={8}
+      getAnchorRect={getAnchorRect}
+      modal={false}
+      autoFocusOnShow={false}
+      portal={portalElement !== null}
+      portalElement={portalElement}
+      unmountOnHide
+      className={styles.readOnlyLinkPopover}
+      onMouseEnter={cancelHide}
+      onMouseLeave={scheduleHide}
+      onFocus={cancelHide}
+      onBlur={onPopoverBlur}
+    >
+      <ui.LinkToolbar.Root className="bn-toolbar bn-link-toolbar">
+        <EditorOpenLinkButton url={activeLink.url} />
+        <CopyLinkButton url={activeLink.url} />
+      </ui.LinkToolbar.Root>
+    </Popover>
   );
 }

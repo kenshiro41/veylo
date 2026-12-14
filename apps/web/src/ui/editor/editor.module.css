@@ -1430,6 +1430,10 @@
   cursor: pointer;
 }
 
+.readOnlyLinkPopover {
+  z-index: calc(var(--layer-popover) - 2);
+}
+
 .linkToolbarAnchor {
   text-decoration: none;
 }

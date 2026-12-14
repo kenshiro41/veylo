@@ -39,7 +39,11 @@ import {
 } from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
-import { EditorLinkToolbar, handleEditorLinkClick } from "@/ui/editor/editor-link-toolbar.client";
+import {
+  EditorLinkToolbar,
+  handleEditorLinkClick,
+  ReadOnlyLinkToolbarController,
+} from "@/ui/editor/editor-link-toolbar.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
   CompactFormattingToolbarController,
@@ -257,7 +261,9 @@ export default function Editor({
               </>
             )}
           </>
-        ) : null}
+        ) : (
+          <ReadOnlyLinkToolbarController />
+        )}
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
   );
