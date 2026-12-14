@@ -11,7 +11,6 @@ import {
   reserveAuthFailureAttempt,
 } from "./auth-rate-limits";
 import { sessionIdsCondition } from "./authorization";
-import { D1PasskeyRepository } from "./passkey-accounts";
 import {
   users,
   devices,
@@ -24,13 +23,14 @@ import {
   registrationKeyHistory,
   authFailureLimits,
 } from "./schema";
+import { D1WorkspaceInvitationRepository } from "./workspace-invitations";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
 function canChangeDevice(status: string, action: "approve" | "revoke") {
   return (
     status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending")
   );
 }
-export class D1AccountRepository extends D1PasskeyRepository {
+export class D1AccountRepository extends D1WorkspaceInvitationRepository {
   session(hash: string) {
     return this.db
       .select({ session: sessions, device: devices })
