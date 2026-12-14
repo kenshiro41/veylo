@@ -329,6 +329,65 @@ test("モバイルサイドバー表示中は背景の長文をスクロール�
   await expect.poll(scrollY).toBeGreaterThan(300);
 });
 
+test.describe("モバイルサイドバーのスワイプ開閉", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("実タッチ入力で左端右スワイプから開き、左スワイプで閉じ、中央スワイプでは誤発火しない", async ({
+    page,
+  }) => {
+    await createVault(page);
+    const sidebar = page.getByTestId("sidebar");
+    const drawer = page.getByRole("dialog", { name: "サイドバー" });
+    await expect(sidebar).toBeHidden();
+
+    const cdp = await page.context().newCDPSession(page);
+    const touchDrag = async (fromX: number, toX: number, y = 360) => {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: fromX, y, id: 1 }],
+      });
+      const steps = 8;
+      for (let i = 1; i <= steps; i++) {
+        const x = Math.round(fromX + ((toX - fromX) * i) / steps);
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x, y, id: 1 }],
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    };
+
+    try {
+      // Swiping from center does not open the sidebar
+      await touchDrag(160, 320);
+      await expect(sidebar).toBeHidden();
+
+      // Swiping right from near the left edge opens the existing dialog
+      await touchDrag(18, 200);
+      await expect(drawer).toBeVisible();
+      await expect(drawer).toHaveAttribute("aria-modal", "true");
+      await expect(
+        page.getByRole("button", { name: "メニューを閉じる", exact: true }),
+      ).toBeFocused();
+      await expect(sidebar).toHaveCount(1);
+
+      // Swiping left on the open sidebar closes it and keeps left-edge editor hit-testing intact
+      await touchDrag(240, 60);
+      await expect(sidebar).toBeHidden();
+      const title = page.getByLabel("ページタイトル");
+      await title.click({ position: { x: 4, y: 12 } });
+      await expect(title).toBeFocused();
+      await title.fill("スワイプ後に編集できる");
+      await expect(title).toHaveValue("スワイプ後に編集できる");
+    } finally {
+      await cdp.detach();
+    }
+  });
+});
+
 for (const hasTouch of [false, true]) {
   test.describe(hasTouch ? "ドロップダウン（タッチ）" : "ドロップダウン（マウス）", () => {
     test.use({
