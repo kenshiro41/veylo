@@ -144,6 +144,25 @@ async function performRealTouchDrag(
   });
 }
 
+async function performRealTouchPath(points: Array<{ x: number; y: number }>) {
+  if (points.length === 0) return;
+  const session = cdp();
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: points[0].x, y: points[0].y, id: 1 }],
+  });
+  for (const point of points.slice(1)) {
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: point.x, y: point.y, id: 1 }],
+    });
+  }
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
 async function performRealTouchTap(point: { x: number; y: number }) {
   const session = cdp();
   await session.send("Input.dispatchTouchEvent", {
@@ -305,8 +324,12 @@ it("preserves real left-edge editor hit-testing, mouse clicks, taps, long-press,
     await performRealTouchDrag({ x: 160, y: 360 }, { x: 320, y: 360 });
     await expect.element(sidebar).not.toBeVisible();
 
-    // Real touch swipe right from left edge opens the existing dialog without UA pointercancel
-    await performRealTouchDrag({ x: 16, y: 360 }, { x: 200, y: 360 });
+    // Fine-step (3px increments) real touch swipe right from left edge opens without UA pointercancel
+    const fineRightSwipe = Array.from({ length: 45 }, (_, index) => ({
+      x: 16 + index * 3,
+      y: 360,
+    }));
+    await performRealTouchPath(fineRightSwipe);
     await expect.element(sidebar).toBeVisible();
     await expect.element(sidebar).toHaveAttribute("aria-modal", "true");
     expect(getComputedStyle(sidebar.element()).touchAction).toBe("pan-y pinch-zoom");
@@ -318,9 +341,16 @@ it("preserves real left-edge editor hit-testing, mouse clicks, taps, long-press,
     await performRealTouchDrag({ x: 240, y: 360 }, { x: 60, y: 360 });
     await expect.element(sidebar).not.toBeVisible();
 
-    // Real vertical touch drag starting on the left edge scrolls vertically and does NOT open
+    // Real vertical touch drag starting with 6px horizontal jitter still scrolls vertically and does NOT open
     window.scrollTo(0, 0);
-    await performRealTouchDrag({ x: 16, y: 500 }, { x: 16, y: 200 });
+    await performRealTouchPath([
+      { x: 16, y: 500 },
+      { x: 22, y: 501 },
+      { x: 22, y: 460 },
+      { x: 22, y: 400 },
+      { x: 22, y: 320 },
+      { x: 22, y: 240 },
+    ]);
     await expect.element(sidebar).not.toBeVisible();
     await expect.poll(() => window.scrollY).toBeGreaterThan(0);
     window.scrollTo(0, 0);

@@ -1,5 +1,5 @@
 export const SIDEBAR_SWIPE_EDGE_PX = 24;
-export const SIDEBAR_SWIPE_LOCK_SLOP_PX = 12;
+export const SIDEBAR_SWIPE_LOCK_SLOP_PX = 8;
 export const SIDEBAR_SWIPE_LONG_PRESS_MS = 350;
 
 const SIDEBAR_SWIPE_HORIZONTAL_RATIO = 1.5;
@@ -97,17 +97,29 @@ export function startSidebarSwipe(input: SidebarSwipeStartInput): SidebarSwipeSt
   };
 }
 
+function evaluateTrackingDirection(
+  state: Extract<SidebarSwipeState, { phase: "tracking" }>,
+  clientX: number,
+  clientY: number,
+  timeStamp: number,
+): "pending" | "lock" | "reject" {
+  if (timeStamp - state.startTime > SIDEBAR_SWIPE_LONG_PRESS_MS) return "reject";
+  const dx = clientX - state.startX;
+  const dy = clientY - state.startY;
+  if (Math.hypot(dx, dy) < SIDEBAR_SWIPE_LOCK_SLOP_PX) return "pending";
+  if (Math.abs(dx) < Math.abs(dy) * SIDEBAR_SWIPE_HORIZONTAL_RATIO) return "reject";
+  const validDirection = state.mode === "open" ? dx > 0 : dx < 0;
+  return validDirection ? "lock" : "reject";
+}
+
 function lockTrackingSwipe(
   state: Extract<SidebarSwipeState, { phase: "tracking" }>,
   input: SidebarSwipeMoveInput,
 ): SidebarSwipeState {
-  if (input.timeStamp - state.startTime > SIDEBAR_SWIPE_LONG_PRESS_MS) return IDLE_STATE;
+  const decision = evaluateTrackingDirection(state, input.clientX, input.clientY, input.timeStamp);
+  if (decision === "pending") return state;
+  if (decision === "reject") return IDLE_STATE;
   const dx = input.clientX - state.startX;
-  const dy = input.clientY - state.startY;
-  if (Math.hypot(dx, dy) < SIDEBAR_SWIPE_LOCK_SLOP_PX) return state;
-  if (Math.abs(dx) < Math.abs(dy) * SIDEBAR_SWIPE_HORIZONTAL_RATIO) return IDLE_STATE;
-  const validDirection = state.mode === "open" ? dx > 0 : dx < 0;
-  if (!validDirection) return IDLE_STATE;
   const dt = input.timeStamp - state.startTime;
   const metrics = computeSwipeMetrics(state.mode, dx, state.drawerWidth);
   return {
@@ -166,12 +178,7 @@ export function shouldPreventTouchMove(
 ): boolean {
   if (state.phase === "idle") return false;
   if (state.phase === "swiping") return true;
-  if (timeStamp - state.startTime > SIDEBAR_SWIPE_LONG_PRESS_MS) return false;
-  const dx = clientX - state.startX;
-  const dy = clientY - state.startY;
-  const validDirection = state.mode === "open" ? dx > 0 : dx < 0;
-  if (!validDirection) return false;
-  return Math.abs(dx) >= Math.abs(dy) * SIDEBAR_SWIPE_HORIZONTAL_RATIO;
+  return evaluateTrackingDirection(state, clientX, clientY, timeStamp) === "lock";
 }
 
 function shouldCommitSwipe(
