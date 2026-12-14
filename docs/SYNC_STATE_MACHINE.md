@@ -79,7 +79,9 @@ stateDiagram-v2
   Running --> DeferredSwitch : "changingWorkspace === true"
   DeferredSwitch --> Running : "clearChangingWorkspace -> syncAfterWorkspaceUpdate()"
   Coalesced --> Running : "loop next syncIteration with merged SyncWork"
-  Running --> Synced : "iteration ok & no queued updates & same scope/lockEpoch"
+  Running --> Synced : "iteration ok & no incomplete work & same scope/lockEpoch"
+  Running --> KeyPending : "active workspace key receipt pending"
+  KeyPending --> Running : "manual sync / metadata status / reconnect"
   Running --> Retrying : "background/recoverable error (not locked/stopped)"
   Retrying --> Running : "exponential backoff timer (retryScheduled)"
   Running --> Error : "foreground syncNow() rejects"
@@ -95,6 +97,8 @@ stateDiagram-v2
 | `Running`     | `lockVault()` / 別アカウント切替 / `lockEpoch` 変化 | `Aborted`          | 例外（`"ロック"` 等）または未コミット中断。`publishSyncResult` は古い結果を状態・UI に反映しない          |
 | `Running`     | `KEY_REFRESH_REQUIRED` / メタデータ 422             | `Running` (再試行) | 鍵リフレッシュ後に元の `SyncWork`（`hydrate` / `page` / `push` / `updates`）を保持したまま再試行          |
 | `Running`     | バックグラウンドでの一時的通信障害                  | `Retrying`         | `syncStatus: "同期を再試行します"` として再試行タイマーを予約。`syncNow()` からはエラーを呼び出し元へ伝播 |
+
+同期完了は選択中ワークスペースの受信処理とアカウント内の送信対象・共有鍵受領状態を評価します。失効していないワークスペースに `keyPending` が残る場合は、未送信・未保存・競合がなくても `共有鍵の受領待ち` とし、完了を表示しません。鍵受領は通常の同期要求またはステータス通知で再試行し、鍵受領待ちのワークスペース以外の同期は継続します。非選択ワークスペースの全本文取得を保証する状態ではありません。
 
 ### 2.3 受信適用・競合復旧・鍵更新
 

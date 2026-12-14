@@ -5,7 +5,10 @@ import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 export function workspaceAllowsWrites(workspace: Workspace | undefined) {
   return !(
     workspace &&
-    (workspace.role === "viewer" || workspace.rotationPending || workspace.revoked)
+    (workspace.role === "viewer" ||
+      workspace.rotationPending ||
+      workspace.revoked ||
+      workspace.keyPending)
   );
 }
 

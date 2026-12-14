@@ -48,6 +48,8 @@ export function buildActions() {
     renameWorkspace: workspaces.renameWorkspace,
     inviteToWorkspace: workspaces.inviteToWorkspace,
     stopSharing: workspaces.stopSharing,
+    rotateWorkspaceKeys: workspaces.rotateWorkspaceKeys,
+    removeWorkspaceMembers: workspaces.removeWorkspaceMembers,
     leaveWorkspace: workspaces.leaveWorkspace,
     joinWorkspace: workspaces.joinWorkspace,
     incomingCandidate: reading.incomingCandidate,

@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { recoverRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
+import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
   editPage,
   loadPage,
@@ -10,6 +11,7 @@ import {
   readPage,
   snapshotPage,
 } from "@/application/pages/page-crdt.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   add,
   backup,
@@ -18,6 +20,9 @@ import {
   copyHeldWorkspaceDraftsToPersonal,
   disconnect,
   renameWorkspace,
+  removeWorkspaceMembers,
+  rotateWorkspaceKeys,
+  previewWorkspaceRosterChange,
   switchWorkspace,
   joinWorkspace,
   listHeldWorkspaceDrafts,
@@ -28,11 +33,16 @@ import {
   restore,
   save,
   updatePage,
+  verifyWorkspaceDeviceCode,
+  workspaceVerificationCode,
   syncNow,
+  syncStatus,
   useVault,
 } from "@/application/vault.client";
 import { createItem } from "../packages/core/src/index";
 import {
+  createWorkspaceKeyGrants,
+  formatWorkspaceVerificationCode,
   decryptItem,
   decryptAttachment,
   encryptAttachment,
@@ -44,27 +54,50 @@ import {
   workspaceKeyBytes,
   encryptWorkspaceInvitation,
   encode,
+  generateDeviceKeyPair,
   itemKey,
   generateRecoveryKey,
   rotateWorkspace,
+  rotateWorkspaceForMembers,
   rotateVaultWithNewAccessKey,
   setupVault,
+  signWorkspaceCheckpoint,
+  workspaceCheckpointDigest,
   unlock,
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
 import {
+  WORKSPACE_GRANT_SUITE,
   backupSchema,
+  keyBundleSchema,
   mutationSchema,
+  syncFingerprint,
+  syncStatusSchema,
+  workspaceFingerprint,
   workspaceSchema,
   type SyncEvent,
   type Workspace,
+  type WorkspaceCheckpoint,
+  type WorkspaceRole,
 } from "../packages/shared/src/index";
+import { type KeyHistorySegment } from "../packages/shared/src/key-history";
+import { workspaceRotateSchema } from "../packages/shared/src/requests";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
+import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
+const authenticator = new VirtualPasskeyAuthenticator();
+vi.mock("@simplewebauthn/browser", () => ({
+  startRegistration: vi.fn((input: Parameters<typeof authenticator.registerInput>[0]) =>
+    authenticator.registerInput(input),
+  ),
+  startAuthentication: vi.fn((input: Parameters<typeof authenticator.authenticateInput>[0]) =>
+    authenticator.authenticateInput(input),
+  ),
+}));
 registerFixtureHooks();
 
 function workspaceSyncResponse(
@@ -1242,4 +1275,599 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const copiedAsset = requireValue(await currentDb().attachments.get(ref)).asset;
   expect(copiedAsset.vaultId).toBe(personalId);
   expect(await decryptAttachment(initial.keys, copiedAsset)).toEqual(new Uint8Array([5, 6]));
+});
+
+it("rotates shared keys idempotently with WebAuthn and verifies workspace device codes", async () => {
+  await authenticator.register({
+    rp: { id: window.location.hostname, name: "Veylo" },
+    user: { id: encode(new TextEncoder().encode("owner")), name: "owner", displayName: "owner" },
+    challenge: encode(crypto.getRandomValues(new Uint8Array(16))),
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+  });
+  const ownerDeviceId = crypto.randomUUID();
+  const ownerDevice = await generateDeviceKeyPair(ownerDeviceId);
+  await commitDeviceIdentity(currentDb(), ownerDevice);
+  const member = await setupVault(generateRecoveryKey());
+  const memberDevice = await generateDeviceKeyPair(crypto.randomUUID());
+  const secondMemberDevice = await generateDeviceKeyPair(crypto.randomUUID());
+  const created = await newWorkspace(initial.bundle, initial.keys, "Distributed Vault");
+  const membershipB = crypto.randomUUID();
+  const membershipC = crypto.randomUUID();
+  const ownerMembershipId = crypto.randomUUID();
+  const ownRecipient = {
+    membershipId: ownerMembershipId,
+    userId: initial.bundle.id,
+    role: "editor" as const,
+    deviceId: ownerDeviceId,
+    keyFingerprint: ownerDevice.fingerprint,
+    signPublicKey: ownerDevice.signPublicKey,
+    encryptPublicKey: ownerDevice.encryptPublicKey,
+  };
+  const recipientB = {
+    membershipId: membershipB,
+    userId: member.bundle.id,
+    role: "editor" as const,
+    deviceId: memberDevice.deviceId,
+    keyFingerprint: memberDevice.fingerprint,
+    signPublicKey: memberDevice.signPublicKey,
+    encryptPublicKey: memberDevice.encryptPublicKey,
+  };
+  await currentDb().meta.put({ key: "workspaces", value: [{ ...created, rotationPending: true }] });
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  await switchWorkspace(created.id);
+
+  const postedRotations: v.InferOutput<typeof workspaceRotateSchema>[] = [];
+  let failOnce = true;
+  let loseAck = false;
+  let removed = false;
+  let memberBActive = true;
+  let secondDeviceActive = true;
+  let memberRole: WorkspaceRole = "editor";
+  let conflictOnce = false;
+  const markRemoved = (ids: string[]) => {
+    removed = true;
+    if (ids.includes(membershipB)) memberBActive = false;
+  };
+  let presentedMembershipB = membershipB;
+  let ownerGrant: unknown;
+  let substituteGrant: unknown;
+  const segments = new Map<number, unknown>();
+  const grantResponse = () => Response.json({ grant: substituteGrant ?? ownerGrant });
+  let remoteList: Workspace[] = [{ ...created, rotationPending: true }];
+  const routeResponses = new Map<string, () => Response>([
+    [`GET /api/workspaces`, () => Response.json(remoteList)],
+    ["GET /api/keys", () => Response.json({ bundle: initial.bundle, version: 1 })],
+    [
+      `GET /api/workspaces/${created.id}/members`,
+      () =>
+        Response.json([
+          ...(memberBActive
+            ? [{ id: presentedMembershipB, userId: member.bundle.id, role: memberRole }]
+            : []),
+          ...(removed ? [] : [{ id: membershipC, userId: crypto.randomUUID(), role: "viewer" }]),
+        ]),
+    ],
+    [
+      `GET /api/workspaces/${created.id}/recipients`,
+      () =>
+        Response.json([
+          ownRecipient,
+          ...(memberBActive
+            ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }]
+            : []),
+          ...(memberBActive && secondDeviceActive
+            ? [
+                {
+                  ...recipientB,
+                  membershipId: presentedMembershipB,
+                  role: memberRole,
+                  deviceId: secondMemberDevice.deviceId,
+                  keyFingerprint: secondMemberDevice.fingerprint,
+                  signPublicKey: secondMemberDevice.signPublicKey,
+                  encryptPublicKey: secondMemberDevice.encryptPublicKey,
+                },
+              ]
+            : []),
+        ]),
+    ],
+    [
+      `POST /api/workspaces/${created.id}/grant/options`,
+      () => Response.json({ challenge: "wg", deviceId: ownerDeviceId }),
+    ],
+    [`POST /api/workspaces/${created.id}/grant`, grantResponse],
+    [
+      `POST /api/auth/reauth/options`,
+      () =>
+        Response.json({
+          challenge: encode(crypto.getRandomValues(new Uint8Array(16))),
+          deviceId: ownerDeviceId,
+        }),
+    ],
+    [`POST /api/auth/reauth/verify`, () => Response.json({ ok: true })],
+  ]);
+
+  const rotateResponse = (init?: RequestInit) => {
+    const body = v.parse(workspaceRotateSchema, jsonBody(init));
+    postedRotations.push(body);
+    if (failOnce) {
+      failOnce = false;
+      return Response.json({ error: "TIMEOUT" }, { status: 500 });
+    }
+    if (conflictOnce) {
+      conflictOnce = false;
+      return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+    }
+    markRemoved(body.removedMembershipIds);
+    const signedMember = body.checkpoint.members.find(
+      ({ membershipId }) => membershipId === membershipB,
+    );
+    if (signedMember) memberRole = signedMember.role;
+    segments.set(body.history.head.keyVersion, body.history);
+    ownerGrant = {
+      ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
+      checkpoint: body.checkpoint,
+    };
+    remoteList = [
+      {
+        ...created,
+        keyVersion: body.baseVersion + 1,
+        rotationPending: false,
+        access: undefined,
+        grantRequired: true,
+        membershipId: ownerMembershipId,
+        role: "editor",
+        metadata: body.metadata,
+        history: body.history,
+      },
+    ];
+    if (loseAck) return Response.json({ error: "TIMEOUT" }, { status: 500 });
+    return Response.json({ ok: true, replayed: false });
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (url === `/api/workspaces/${created.id}/rotate`) return rotateResponse(init);
+      if (url.startsWith("/api/sync")) return Response.json({ events: [], cursor: 0, more: false });
+      if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
+        return Response.json([segments.get(Number(url.split("/").at(-1)))]);
+      }
+      return routeResponses.get(`${method} ${url}`)?.() ?? Response.json({ ok: true });
+    }),
+  );
+  useVault.setState({ session: testSession(true, ownerDeviceId) });
+  await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow("端末を照合");
+  expect(postedRotations).toHaveLength(0);
+  const memberCode = formatWorkspaceVerificationCode({
+    workspaceId: created.id,
+    userId: member.bundle.id,
+    deviceId: memberDevice.deviceId,
+    keyFingerprint: memberDevice.fingerprint,
+  });
+  await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
+  await verifyWorkspaceDeviceCode(
+    created.id,
+    member.bundle.id,
+    formatWorkspaceVerificationCode({
+      workspaceId: created.id,
+      userId: member.bundle.id,
+      deviceId: secondMemberDevice.deviceId,
+      keyFingerprint: secondMemberDevice.fingerprint,
+    }),
+  );
+
+  // Verified device pins alone cannot establish initial membership eligibility.
+  await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow("変更を確認");
+  expect(postedRotations).toHaveLength(0);
+  const initialApproval = await previewWorkspaceRosterChange(created.id, undefined, [membershipC]);
+  presentedMembershipB = crypto.randomUUID();
+  await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow(
+    "変更を確認",
+  );
+  expect(postedRotations).toHaveLength(0);
+  presentedMembershipB = membershipB;
+  await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow();
+  await rotateWorkspaceKeys(created.id, initialApproval.approval);
+  expect(postedRotations).toHaveLength(2);
+  expect(postedRotations[0].rotationId).toBe(postedRotations[1].rotationId);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
+
+  conflictOnce = true;
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toMatchObject({ status: 409 });
+  const rejectedRotation = requireValue(postedRotations.at(-1)).rotationId;
+  loseAck = true;
+  substituteGrant = ownerGrant;
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
+  expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRotation);
+  substituteGrant = undefined;
+  await rotateWorkspaceKeys(created.id);
+  expect(requireValue(postedRotations.at(-1)).rotationId).toBe(
+    requireValue(postedRotations.at(-2)).rotationId,
+  );
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    name: "Distributed Vault",
+    keyVersion: 3,
+    grantRequired: true,
+    grantDeviceId: ownerDeviceId,
+  });
+  const ownerVerifyCode = await workspaceVerificationCode(created.id);
+  expect(ownerVerifyCode.startsWith("wsverify1.")).toBe(true);
+
+  // A role change must be explicitly approved against the previous signed roster.
+  const approval = await previewWorkspaceRosterChange(created.id, {
+    membershipId: membershipB,
+    role: "viewer",
+  });
+  expect(memberRole).toBe("editor");
+  expect(approval.approval.roster.members).toContainEqual({
+    membershipId: membershipB,
+    userId: member.bundle.id,
+    role: "viewer",
+  });
+  await expect(
+    rotateWorkspaceKeys(created.id, {
+      ...approval.approval,
+      roleChange: { membershipId: membershipB, role: "editor" },
+    }),
+  ).rejects.toThrow("変更を確認");
+  await rotateWorkspaceKeys(created.id, approval.approval);
+  expect(memberRole).toBe("viewer");
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
+
+  // An approved device exclusion survives a forged conflict and an old signed grant.
+  secondDeviceActive = false;
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("変更を確認");
+  const deviceApproval = await previewWorkspaceRosterChange(created.id);
+  conflictOnce = true;
+  await expect(rotateWorkspaceKeys(created.id, deviceApproval.approval)).rejects.toMatchObject({
+    status: 409,
+  });
+  const rejectedDeviceRotation = requireValue(postedRotations.at(-1));
+  expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
+  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
+    membershipIds: [],
+    deviceIds: [secondMemberDevice.deviceId],
+  });
+  secondDeviceActive = true;
+  await syncNow();
+  await rotateWorkspaceKeys(created.id);
+  const deviceRotation = requireValue(postedRotations.at(-1));
+  expect(deviceRotation.rotationId).not.toBe(rejectedDeviceRotation.rotationId);
+  expect(deviceRotation.removedMembershipIds).toEqual([]);
+  expect(deviceRotation.grants.map((grant) => grant.targetDeviceId).toSorted()).toEqual(
+    [ownerDeviceId, memberDevice.deviceId].toSorted(),
+  );
+  expect(deviceRotation.checkpoint.retiredDeviceIds).toContain(secondMemberDevice.deviceId);
+  expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(5);
+  secondDeviceActive = false;
+
+  // A member can depart independently before the owner explicitly excludes that membership.
+  memberBActive = false;
+  remoteList = remoteList.map((workspace) => ({ ...workspace, rotationPending: true }));
+  await syncNow();
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
+  conflictOnce = true;
+  await expect(removeWorkspaceMembers(created.id, [membershipB])).rejects.toMatchObject({
+    status: 409,
+  });
+  const rejectedRemoval = requireValue(postedRotations.at(-1));
+  expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
+  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
+    membershipIds: [membershipB],
+    deviceIds: [memberDevice.deviceId, secondMemberDevice.deviceId].toSorted(),
+  });
+
+  // Replaying the old valid grant and presenting B again must not undo the approved removal.
+  memberBActive = true;
+  await rotateWorkspaceKeys(created.id);
+  expect(requireValue(postedRotations.at(-1))).toMatchObject({
+    removedMembershipIds: [membershipB],
+    grants: [{ targetDeviceId: ownerDeviceId }],
+  });
+  expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRemoval.rotationId);
+  expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(6);
+  const authorizedCount = postedRotations.length;
+  memberBActive = true;
+  presentedMembershipB = crypto.randomUUID();
+  // Re-verifying the same device cannot authorize a new membership.
+  await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
+  expect(postedRotations).toHaveLength(authorizedCount);
+});
+
+function expectWorkspaceKeyPending(id: string, pending: true | undefined) {
+  expect(useVault.getState().workspaces.find((w) => w.id === id)?.keyPending).toBe(pending);
+}
+
+it("auto-claims pending grants via syncNow and fails closed per workspace on invalid grant without locking personal vault", async () => {
+  const personalPage = { ...createItem(), title: "Personal page" };
+  await save(personalPage);
+  await currentDb().queue.clear();
+  const owner = await setupVault(generateRecoveryKey());
+  const ownerDevice = await generateDeviceKeyPair(crypto.randomUUID());
+  const memberDeviceId = crypto.randomUUID();
+  const memberDevice = await generateDeviceKeyPair(memberDeviceId);
+  await commitDeviceIdentity(currentDb(), memberDevice);
+
+  const created = await newWorkspace(owner.bundle, owner.keys, "Member Distributed");
+  await unlockWorkspaces(owner.keys, owner.bundle, [created]);
+  const rotatedSource = await rotateWorkspaceForMembers(owner.bundle, owner.keys, created);
+  const membershipB = crypto.randomUUID();
+  const recipientB = {
+    membershipId: membershipB,
+    userId: initial.bundle.id,
+    role: "viewer" as const,
+    deviceId: memberDevice.deviceId,
+    keyFingerprint: memberDevice.fingerprint,
+    signPublicKey: memberDevice.signPublicKey,
+    encryptPublicKey: memberDevice.encryptPublicKey,
+  };
+  const ownerRecipient = {
+    membershipId: crypto.randomUUID(),
+    userId: owner.bundle.id,
+    role: "editor" as const,
+    deviceId: ownerDevice.deviceId,
+    keyFingerprint: ownerDevice.fingerprint,
+    signPublicKey: ownerDevice.signPublicKey,
+    encryptPublicKey: ownerDevice.encryptPublicKey,
+  };
+  const checkpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+    v: 1,
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId: created.id,
+    ownerId: owner.bundle.id,
+    ownerDeviceId: ownerDevice.deviceId,
+    ownerSignPublicKey: ownerDevice.signPublicKey,
+    ownerEncryptPublicKey: ownerDevice.encryptPublicKey,
+    rotationId: crypto.randomUUID(),
+    metadata: requireValue(rotatedSource.nextWorkspace.metadata),
+    removedMembershipIds: [],
+    ownerKeyFingerprint: ownerDevice.fingerprint,
+    keyVersion: 2,
+    historyDigest: requireValue(rotatedSource.nextWorkspace.history).head.digest,
+    members: [
+      { membershipId: membershipB, userId: initial.bundle.id, role: "viewer" },
+      { membershipId: ownerRecipient.membershipId, userId: owner.bundle.id, role: "editor" },
+    ],
+    recipients: [recipientB, ownerRecipient],
+    rotatedAt: Date.now(),
+  });
+  let [grant] = await createWorkspaceKeyGrants({
+    workspaceKeyBytes: rotatedSource.currentKeyBytes,
+    checkpoint,
+    approverDevice: ownerDevice,
+    recipients: [recipientB],
+  });
+  rotatedSource.currentKeyBytes.fill(0);
+
+  let returnBadGrant = false;
+  let publishHistory = false;
+  const missedHistory = new Map<number, KeyHistorySegment>();
+  const checkpoints = new Map<number, WorkspaceCheckpoint>([[2, checkpoint]]);
+  const sharedPulls: string[] = [];
+  const memberEntry: Workspace = {
+    ...created,
+    keyVersion: 2,
+    membershipId: membershipB,
+    role: "viewer",
+    joinedKeyVersion: 1,
+    grantRequired: true,
+    access: undefined,
+    metadata: rotatedSource.nextWorkspace.metadata,
+    history: rotatedSource.nextWorkspace.history,
+  };
+
+  const syncResponse = (url: string) => {
+    if (new URL(url, location.origin).searchParams.get("workspace") === created.id) {
+      sharedPulls.push(url);
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (url === "/api/workspaces") return Response.json([memberEntry]);
+      if (url === `/api/workspaces/${created.id}/grant/options`) {
+        return Response.json({ challenge: "wg", deviceId: memberDevice.deviceId });
+      }
+      if (url === `/api/workspaces/${created.id}/grant`) {
+        return Response.json({
+          grant: returnBadGrant ? { ...grant, signature: "A".repeat(86) } : grant,
+        });
+      }
+      if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
+        return Response.json(publishHistory ? [...missedHistory.values()] : []);
+      }
+      if (url.startsWith(`/api/workspaces/${created.id}/checkpoints/`)) {
+        return Response.json(checkpoints.get(Number(url.split("/").at(-1))));
+      }
+      if (url.startsWith("/api/sync")) return syncResponse(url);
+      return Response.json({ ok: true });
+    }),
+  );
+  useVault.setState({ session: testSession(true, memberDeviceId) });
+
+  // A valid grant without an independently verified owner is held.
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyPending: true,
+  });
+  expect(useVault.getState()).toMatchObject({
+    phase: "open",
+    pending: 0,
+    conflicts: 0,
+    unsaved: 0,
+    syncStatus: "共有鍵の受領待ち",
+  });
+  expect(useVault.getState().items.map(({ id }) => id)).toContain(personalPage.id);
+
+  await switchWorkspace(created.id);
+  sharedPulls.length = 0;
+  await syncNow();
+  expect(useVault.getState().workspaceId).toBe(created.id);
+  expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+  expect(sharedPulls).toEqual([]);
+  expect(useVault.getState().items.map(({ id }) => id)).not.toContain(personalPage.id);
+  const ownerCode = formatWorkspaceVerificationCode({
+    workspaceId: created.id,
+    userId: owner.bundle.id,
+    deviceId: ownerDevice.deviceId,
+    keyFingerprint: ownerDevice.fingerprint,
+  });
+  returnBadGrant = true;
+  await verifyWorkspaceDeviceCode(created.id, owner.bundle.id, ownerCode);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyPending: true,
+  });
+  expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+  expect(sharedPulls).toEqual([]);
+  returnBadGrant = false;
+  await syncNow();
+  const recoveredEntry = requireValue(
+    useVault.getState().workspaces.find((w) => w.id === created.id),
+  );
+  expect(recoveredEntry.keyPending).toBeUndefined();
+  expect(recoveredEntry.name).toBe("Member Distributed");
+  expect(sharedPulls.length).toBeGreaterThan(0);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+
+  // A cached verified grant must not suppress retries when the remote fingerprint returns
+  // to its previously verified value after a rejected, unsigned role change.
+  for (const selective of [false, true]) {
+    memberEntry.role = "editor";
+    await syncNow();
+    expectWorkspaceKeyPending(created.id, true);
+    expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+    memberEntry.role = "viewer";
+    const heartbeat = v.parse(syncStatusSchema, {
+      type: "status",
+      cursor: 0,
+      keys: await syncFingerprint([1, v.parse(keyBundleSchema, initial.bundle)]),
+      workspaces: await workspaceFingerprint([
+        { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
+        memberEntry,
+      ]),
+      selective,
+    });
+    await syncStatus(heartbeat, created.id, created.id);
+    await runtime.syncDone;
+    expectWorkspaceKeyPending(created.id, undefined);
+    expect(useVault.getState().syncStatus).toBe("同期済み");
+    await syncStatus(heartbeat, created.id, created.id);
+    expect(runtime.syncDone).toBeUndefined();
+  }
+
+  let latest = rotatedSource.nextWorkspace;
+  for (let version = 3; version <= 4; version++) {
+    const currentHistory = requireValue(latest.history);
+    await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
+      missedHistory.get(head.keyVersion),
+    );
+    missedHistory.set(currentHistory.head.keyVersion, currentHistory);
+    const next = await rotateWorkspaceForMembers(owner.bundle, owner.keys, latest);
+    latest = next.nextWorkspace;
+    const history = requireValue(latest.history);
+    const metadata = requireValue(latest.metadata);
+    const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+      ...checkpoint,
+      previousCheckpointDigest: await workspaceCheckpointDigest(
+        requireValue(checkpoints.get(version - 1)),
+      ),
+      rotationId: crypto.randomUUID(),
+      keyVersion: version,
+      metadata,
+      historyDigest: history.head.digest,
+    });
+    checkpoints.set(version, nextCheckpoint);
+    try {
+      [grant] = await createWorkspaceKeyGrants({
+        workspaceKeyBytes: next.currentKeyBytes,
+        checkpoint: nextCheckpoint,
+        approverDevice: ownerDevice,
+        recipients: [recipientB],
+      });
+    } finally {
+      next.currentKeyBytes.fill(0);
+    }
+    Object.assign(memberEntry, { keyVersion: version, history, metadata });
+  }
+
+  sharedPulls.length = 0;
+  await syncNow();
+  expect(sharedPulls).toEqual([]);
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
+  expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
+  const cached = v.parse(
+    v.array(workspaceSchema),
+    (await currentDb().meta.get("workspaces"))?.value,
+  );
+  expect(cached.find((w) => w.id === created.id)?.keyVersion).toBe(2);
+
+  publishHistory = true;
+  await syncNow();
+  expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+    keyVersion: 4,
+    name: "Member Distributed",
+    grantDeviceId: memberDeviceId,
+  });
+  expect(sharedPulls.length).toBeGreaterThan(0);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+
+  for (const [version, role] of [
+    [5, "editor"],
+    [6, "viewer"],
+  ] as const) {
+    const currentHistory = requireValue(latest.history);
+    await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
+      missedHistory.get(head.keyVersion),
+    );
+    missedHistory.set(currentHistory.head.keyVersion, currentHistory);
+    const next = await rotateWorkspaceForMembers(owner.bundle, owner.keys, latest);
+    latest = next.nextWorkspace;
+    const history = requireValue(latest.history);
+    const metadata = requireValue(latest.metadata);
+    const nextRecipient = { ...recipientB, role };
+    const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+      ...checkpoint,
+      previousCheckpointDigest: await workspaceCheckpointDigest(
+        requireValue(checkpoints.get(version - 1)),
+      ),
+      rotationId: crypto.randomUUID(),
+      keyVersion: version,
+      metadata,
+      historyDigest: history.head.digest,
+      members: [
+        { membershipId: membershipB, userId: initial.bundle.id, role },
+        { membershipId: ownerRecipient.membershipId, userId: owner.bundle.id, role: "editor" },
+      ],
+      recipients: [nextRecipient, ownerRecipient],
+    });
+    checkpoints.set(version, nextCheckpoint);
+    try {
+      [grant] = await createWorkspaceKeyGrants({
+        workspaceKeyBytes: next.currentKeyBytes,
+        checkpoint: nextCheckpoint,
+        approverDevice: ownerDevice,
+        recipients: [nextRecipient],
+      });
+    } finally {
+      next.currentKeyBytes.fill(0);
+    }
+    Object.assign(memberEntry, { keyVersion: version, history, metadata, role });
+    sharedPulls.length = 0;
+    await syncNow();
+    expectWorkspaceKeyPending(created.id, undefined);
+    expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
+      keyVersion: version,
+      name: "Member Distributed",
+      role,
+      grantDeviceId: memberDeviceId,
+    });
+    expect(sharedPulls.length).toBeGreaterThan(0);
+  }
 });
