@@ -5,21 +5,11 @@ import { type getRouter } from "@/router";
 import {
   classifyLinkUrl,
   isInternalHashLink,
+  isPlainLinkClick,
   isWorkspacePagePath,
 } from "@/ui/editor/external-link";
 import { run } from "@/ui/hooks/use-async-action";
 import { type Item } from "@veylo/core";
-function isPlainClick(event: MouseEvent<HTMLElement>, anchor: HTMLAnchorElement | null) {
-  return (
-    event.button === 0 &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey &&
-    !event.altKey &&
-    anchor?.target !== "_blank" &&
-    !anchor?.hasAttribute("download")
-  );
-}
 export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HTMLElement> {
   const navigation: { router?: ReturnType<typeof getRouter> } = {
     router: useRouter({ warn: false }),
@@ -59,7 +49,7 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     anchor: HTMLAnchorElement | null,
     target: URL,
   ) => {
-    if (!isPlainClick(event, anchor)) return;
+    if (!isPlainLinkClick(event, anchor)) return;
     event.preventDefault();
     event.stopPropagation();
     window.dispatchEvent(new Event("veylo:flush"));

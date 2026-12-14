@@ -24,6 +24,13 @@ export type ClassifiedLink =
   | { kind: "other-safe"; href: string }
   | { kind: "unsafe" };
 
+export type LinkClickEvent = Pick<
+  MouseEvent,
+  "button" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"
+>;
+
+export type LinkAnchorLike = Pick<HTMLAnchorElement, "target" | "hasAttribute">;
+
 function stripControlAndWhitespace(value: string): string {
   let cleaned = "";
   for (const ch of value) {
@@ -69,6 +76,41 @@ export function isWorkspacePagePath(pathname: string): RegExpExecArray | null {
 export function isInternalHashLink(target: URL, base: URL): RegExpExecArray | null {
   if (target.pathname !== base.pathname && target.pathname !== "/") return null;
   return INTERNAL_HASH_LINK.exec(target.hash);
+}
+
+/**
+ * Returns true for unmodified primary-button clicks on anchors that do not opt
+ * into a new browsing context or download. Shared between `usePageLinks` (click
+ * capture) and `handleEditorLinkClick` (ProseMirror mousedown click handler).
+ */
+export function isPlainLinkClick(event: LinkClickEvent, anchor: LinkAnchorLike | null): boolean {
+  return (
+    event.button === 0 &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    anchor?.target !== "_blank" &&
+    !anchor?.hasAttribute("download")
+  );
+}
+
+/**
+ * Returns true when `usePageLinks` will handle the link in-app on click
+ * (`#page=`/`#file=` hash links always, or workspace page routes on plain click
+ * without `target="_blank"`).
+ */
+export function isHandledByInAppPageLinks(
+  classified: ClassifiedLink,
+  event: LinkClickEvent,
+  anchor: LinkAnchorLike | null,
+  baseUrl: string,
+): boolean {
+  if (classified.kind !== "internal") return false;
+  if (!classified.target.hash && isWorkspacePagePath(classified.target.pathname)) {
+    return isPlainLinkClick(event, anchor);
+  }
+  return isInternalHashLink(classified.target, new URL(baseUrl)) !== null;
 }
 
 /**

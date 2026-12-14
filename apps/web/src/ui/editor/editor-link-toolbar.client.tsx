@@ -18,7 +18,11 @@ import {
 } from "@blocknote/react";
 import { type FocusEvent, useEffect, useRef, useState } from "react";
 import { report } from "@/application/vault.client";
-import { type ClassifiedLink, classifyLinkUrl } from "@/ui/editor/external-link";
+import {
+  type ClassifiedLink,
+  classifyLinkUrl,
+  isHandledByInAppPageLinks,
+} from "@/ui/editor/external-link";
 import { run } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
@@ -36,18 +40,14 @@ function findEditorLinkAnchor(target: EventTarget | null): HTMLAnchorElement | n
   return target.closest<HTMLAnchorElement>(LINK_SELECTOR);
 }
 
-function hasModifierKey(event: MouseEvent): boolean {
-  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-}
-
 function openClassifiedLink(
   classified: ClassifiedLink,
   anchor: HTMLAnchorElement,
   event: MouseEvent,
 ) {
   if (classified.kind === "unsafe") return;
+  if (isHandledByInAppPageLinks(classified, event, anchor, window.location.href)) return;
   if (classified.kind === "internal") {
-    if (classified.inApp && !hasModifierKey(event)) return;
     flushEditorChanges();
     window.open(classified.href, anchor.target || "_blank", "noopener,noreferrer");
     return;
@@ -58,8 +58,10 @@ function openClassifiedLink(
 
 /**
  * Handles left-clicks on links while the editor is editable.
- * Flushes pending edits and opens links synchronously with noopener,noreferrer
- * without expanding BlockNote's allowed URI schemes.
+ * ProseMirror invokes `handleClick` on `mousedown` before React's `onClickCapture`
+ * (`usePageLinks`) runs, so this defers links owned by `usePageLinks` via the shared
+ * `isHandledByInAppPageLinks` contract and opens all other valid links synchronously
+ * with `noopener,noreferrer` without expanding BlockNote's allowed URI schemes.
  */
 export function handleEditorLinkClick(event: MouseEvent): boolean {
   if (event.defaultPrevented) return true;

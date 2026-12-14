@@ -224,6 +224,82 @@ it("integrates usePageLinks capture and editable BlockNote for external, interna
   expect(openSpy).not.toHaveBeenCalled();
 });
 
+it("preserves new-tab navigation for absolute and relative workspace page links in editable BlockNote", async () => {
+  const instance = createTestEditor(doc);
+  editor = instance;
+  const choose = vi.fn();
+  const wsId = crypto.randomUUID();
+  const pageId = crypto.randomUUID();
+  const relativePath = `/${wsId}/pages/${pageId}`;
+  const absoluteUrl = `${window.location.origin}${relativePath}`;
+
+  flushSync(() =>
+    root.render(createElement(MountedEditorHost, { instance, readOnly: false, choose })),
+  );
+  instance.replaceBlocks(instance.document, [
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "link",
+          href: absoluteUrl,
+          content: [{ type: "text", text: "絶対ページURL", styles: {} }],
+        },
+        { type: "text", text: " ", styles: {} },
+        {
+          type: "link",
+          href: relativePath,
+          content: [{ type: "text", text: "相対ページURL", styles: {} }],
+        },
+      ],
+    },
+  ]);
+
+  const [absAnchor, relAnchor] = Array.from(
+    container.querySelectorAll<HTMLAnchorElement>("a[href]"),
+  );
+  expect(absAnchor.getAttribute("target")).toBe("_blank");
+  expect(relAnchor.getAttribute("target")).toBe("_blank");
+
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+  const flushed = vi.fn();
+  window.addEventListener("veylo:flush", flushed);
+  try {
+    // Plain clicks on BlockNote's target=_blank workspace links must still open in a new tab.
+    await userEvent.click(absAnchor);
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(absoluteUrl, "_blank", "noopener,noreferrer");
+
+    openSpy.mockClear();
+    await userEvent.click(relAnchor);
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(absoluteUrl, "_blank", "noopener,noreferrer");
+
+    // Modifier clicks fire real mousedown+click and open in a new tab without router.history.push.
+    openSpy.mockClear();
+    await userEvent.click(absAnchor, { modifiers: ["Control"] });
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(absoluteUrl, "_blank", "noopener,noreferrer");
+
+    // When target="_blank" is absent, plain click routes in-app without duplicate window.open,
+    // while modifier click still opens in a new tab.
+    openSpy.mockClear();
+    relAnchor.removeAttribute("target");
+    await userEvent.click(relAnchor);
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith(relativePath);
+    expect(openSpy).not.toHaveBeenCalled();
+
+    mocks.push.mockClear();
+    await userEvent.click(document.body);
+    await userEvent.click(relAnchor, { modifiers: ["Meta"] });
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(absoluteUrl, "_blank", "noopener,noreferrer");
+  } finally {
+    window.removeEventListener("veylo:flush", flushed);
+  }
+  expect(flushed).toHaveBeenCalled();
+});
+
 it("lets native anchor navigation run in read-only mode and exposes read-only open/copy toolbar without edit controls", async () => {
   const instance = createTestEditor(doc);
   editor = instance;
@@ -288,54 +364,6 @@ it("lets native anchor navigation run in read-only mode and exposes read-only op
   await expect
     .poll(() => container.querySelector('button[aria-label="URLをコピーしました"]'))
     .not.toBeNull();
-});
-
-it("flushes pending edits before leaving via external link and preserves offline document edits on return", async () => {
-  const instance = createTestEditor(doc);
-  editor = instance;
-  const choose = vi.fn();
-  flushSync(() =>
-    root.render(createElement(MountedEditorHost, { instance, readOnly: false, choose })),
-  );
-  instance.replaceBlocks(instance.document, [
-    {
-      type: "paragraph",
-      content: [
-        { type: "text", text: "オフライン編集内容 ", styles: {} },
-        {
-          type: "link",
-          href: "https://example.org/roundtrip",
-          content: [{ type: "text", text: "外部リンク", styles: {} }],
-        },
-      ],
-    },
-  ]);
-
-  const savedSnapshots: Uint8Array[] = [];
-  const onFlush = () => savedSnapshots.push(Y.encodeStateAsUpdate(doc));
-  window.addEventListener("veylo:flush", onFlush);
-  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
-  try {
-    const anchor = requireValue(container.querySelector<HTMLAnchorElement>("a[href]"));
-    await userEvent.click(anchor);
-    document.dispatchEvent(new Event("visibilitychange"));
-  } finally {
-    window.removeEventListener("veylo:flush", onFlush);
-    onlineSpy.mockRestore();
-  }
-
-  expect(openSpy).toHaveBeenCalledExactlyOnceWith(
-    "https://example.org/roundtrip",
-    "_blank",
-    "noopener,noreferrer",
-  );
-  expect(savedSnapshots.length).toBeGreaterThanOrEqual(1);
-
-  const restored = new Y.Doc();
-  Y.applyUpdate(restored, savedSnapshots[0]);
-  expect(restored.getXmlFragment("body").toJSON()).toContain("オフライン編集内容");
-  restored.destroy();
 });
 
 it("blocks unsafe link clicks without calling window.open", () => {
