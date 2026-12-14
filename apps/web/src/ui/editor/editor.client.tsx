@@ -20,7 +20,7 @@ import {
   pageDocument,
   releaseAttachmentUrl,
   report,
-  updatePage,
+  saveEditorBody,
   uploadAttachment,
   useVault,
 } from "@/application/vault.client";
@@ -105,7 +105,7 @@ function useEditorSave(
       pendingEdit = false;
       try {
         // VaultPages owns submitted writes, failure reporting and retries.
-        updatePage(itemId, { blocks: editor.document }, doc).catch(() => {});
+        saveEditorBody(itemId, doc).catch(() => {});
         return true;
       } catch (error) {
         pendingEdit = true;

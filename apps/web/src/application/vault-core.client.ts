@@ -286,6 +286,7 @@ export class VaultCore {
     this.runtime.loadedGeneration = -1;
     this.runtime.loadedAccountGeneration = -1;
     for (const url of this.runtime.attachmentUrls) this.runtime.releaseAttachmentUrl(url);
+    this.runtime.pendingPageEdits.clear();
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };

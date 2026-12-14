@@ -22,7 +22,13 @@ import {
 } from "../fixtures/browser/veylo.fixture";
 registerFixtureHooks();
 test("メモ編集・階層・検索・暗号化保存・オフライン解除・履歴", async ({ page, context }) => {
+  // A fresh account registry probes the cloud session during initialization.
+  // Start the local-only request assertion after that probe, not after rendering setup.
+  const sessionProbe = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/me",
+  );
   await page.goto("/");
+  await sessionProbe;
   await passkey(page, true);
   await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
   const apiRequests: string[] = [];
@@ -127,8 +133,21 @@ test("狭幅でオフラインのIME確定後にレンダラーが停止して�
   const editor = page.getByLabel("ページ本文");
   await editor.press("ControlOrMeta+End");
   await editor.press("Enter");
-  await context.setOffline(true);
+  // Only the editor renderer goes offline. The recovery target must stay online
+  // without broadcasting network commands to a crashed renderer.
+  const reopened = await context.newPage();
+  await reopened.setViewportSize({ width: 390, height: 844 });
   const cdp = await context.newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", {
+    offline: true,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  await expect.poll(() => reopened.evaluate(() => navigator.onLine)).toBe(true);
+  await page.bringToFront();
   await cdp.send("Input.imeSetComposition", {
     text: "かくてい",
     selectionStart: 4,
@@ -139,16 +158,21 @@ test("狭幅でオフラインのIME確定後にレンダラーが停止して�
   await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName(
     "同期ステータス（オフライン）",
   );
+  // IME may commit inside an existing paragraph. Check the complete saved
+  // body and count occurrences rather than assuming a separate text node.
+  const committedBody = await editor.innerText();
+  expect(committedBody.split("確定した入力")).toHaveLength(2);
+  expect(committedBody).not.toContain("かくてい");
   const crashed = page.waitForEvent("crash");
   cdp.send("Page.crash").catch(() => {});
   await crashed;
   await page.close();
-  await context.setOffline(false);
-  const reopened = await context.newPage();
   await reopened.goto("/");
   await unlockWithRecovery(reopened, recovery);
-  await expect(reopened.getByText("確定した入力", { exact: true })).toHaveCount(1);
-  await expect(reopened.getByLabel("ページ本文")).not.toContainText("かくてい");
+  const restoredEditor = reopened.getByLabel("ページ本文");
+  await expect(restoredEditor).toHaveText(committedBody, { useInnerText: true });
+  expect((await restoredEditor.innerText()).split("確定した入力")).toHaveLength(2);
+  await expect(restoredEditor).not.toContainText("かくてい");
 });
 
 test("メモ専用保管庫の暗号化バックアップと復元", async ({ page, browser }) => {

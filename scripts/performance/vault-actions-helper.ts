@@ -66,6 +66,7 @@ export function buildActions() {
     save: pages.save,
     restoreRevision: pages.restoreRevision,
     updatePage: pages.updatePage,
+    saveEditorBody: pages.saveEditorBody,
     retryLocalSaves: pages.retryLocalSaves,
     add: pages.add,
     movePage: pages.movePage,

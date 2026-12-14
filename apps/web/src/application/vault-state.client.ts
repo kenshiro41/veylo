@@ -9,6 +9,7 @@ import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { type PendingPageEdit } from "@/application/pages/page-save.client";
 import { PageSearchIndex } from "@/application/pages/page-search.client";
 import { type VaultSocket } from "@/application/sync/page-socket.client";
 import { type Item } from "@veylo/core";
@@ -219,6 +220,7 @@ export class VaultRuntime {
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
   pageDocuments = new Map<string, PageDocument>();
+  pendingPageEdits = new Map<string, PendingPageEdit>();
   loadedVaultId: string | null = null;
   loadedGeneration = -1;
   loadedAccountGeneration = -1;
@@ -338,6 +340,7 @@ export class VaultRuntime {
   closeStore = (): void => {
     this.clearOobApproval();
     this.pageSearchIndex.clear();
+    this.pendingPageEdits.clear();
     this.accountGeneration++;
     this.store?.close();
     this.store = null;

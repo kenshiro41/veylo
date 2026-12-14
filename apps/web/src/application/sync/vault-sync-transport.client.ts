@@ -70,7 +70,7 @@ export class VaultSyncTransport {
           if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
           }
-          await store.save(item);
+          await store.save(item, queued.item.revisionId);
           upgradedIds.add(queued.item.id);
         }
         return;

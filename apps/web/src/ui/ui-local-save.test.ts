@@ -1,7 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import * as Y from "yjs";
-import { editPage, readPage } from "@/application/pages/page-crdt.client";
+import {
+  editPage,
+  loadPage,
+  mergePage,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
 import {
   history,
   lockVault,
@@ -13,7 +19,8 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
-import { encryptAttachment } from "@veylo/crypto";
+import { decryptItem, encryptAttachment, encryptItem } from "@veylo/crypto";
+import { syncEvent } from "../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../tests/fixtures/required";
 registerFixtureHooks();
 it("shows a local write failure and retries it from the save status button", async () => {
@@ -53,10 +60,12 @@ it("keeps typing that overtakes a queued editor save through lock and reopen", a
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
   const gate = Promise.withResolvers<void>();
   const persist = currentDb().save.bind(currentDb());
-  const saving = vi.spyOn(currentDb(), "save").mockImplementationOnce(async (value) => {
-    await gate.promise;
-    await persist(value);
-  });
+  const saving = vi
+    .spyOn(currentDb(), "save")
+    .mockImplementationOnce(async (value, expectedRevision) => {
+      await gate.promise;
+      await persist(value, expectedRevision);
+    });
   const title = updatePage(a.id, { title: "New title" });
   try {
     await expect.poll(() => saving.mock.calls.length).toBe(1);
@@ -251,5 +260,63 @@ it("flushes the mounted editor's pending Undo/Redo changes before restoring a re
   } finally {
     vi.useRealTimers();
     undo.destroy();
+  }
+});
+
+it("merges a peer body into the mounted editor without replaying a queued local snapshot", async () => {
+  const { a } = await workspace();
+  const live = pageDocument(a.id);
+  await expect.poll(() => live.doc.getMap("page").get("richText")).toBe(true);
+  await updatePage(a.id, { blocks: readPage(live).blocks });
+  const store = currentDb();
+  const base = requireValue(await store.items.get(a.id));
+  const vaultId = base.item.vaultId;
+  const key = requireValue(initial.keys.get(vaultId));
+  await store.queue.where("item.id").equals(a.id).delete();
+  await store.apply(syncEvent(base.item));
+  const peer = loadPage(await decryptItem(key, base.item), base.item.revisionId);
+  const remote = readPage(peer);
+  editPage(peer, {
+    ...remote,
+    blocks: [...remote.blocks, { id: "peer-block", type: "paragraph", content: "Peer body" }],
+  });
+  const remoteItem = await encryptItem(key, vaultId, 1, a.id, snapshotPage(peer));
+
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const originalSave = store.save.bind(store);
+  vi.spyOn(store, "save").mockImplementationOnce(async (encrypted, expectedRevision) => {
+    started.resolve();
+    await release.promise;
+    await originalSave(encrypted, expectedRevision);
+  });
+  try {
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("First local");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await started.promise;
+    await userEvent.keyboard(" second local");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await store.apply(syncEvent(remoteItem, 2));
+    release.resolve();
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .toContain("Peer body");
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .toContain("First local second local");
+    const row = requireValue(await store.items.get(a.id));
+    const local = loadPage(await decryptItem(key, row.item), row.item.revisionId);
+    try {
+      expect(mergePage(peer, local)).toBe(true);
+      expect(JSON.stringify(readPage(peer).blocks)).toContain("First local second local");
+      expect(JSON.stringify(readPage(peer).blocks)).toContain("Peer body");
+    } finally {
+      local.doc.destroy();
+    }
+  } finally {
+    release.resolve();
+    peer.doc.destroy();
   }
 });
