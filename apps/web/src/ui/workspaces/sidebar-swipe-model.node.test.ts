@@ -99,7 +99,8 @@ describe("sidebar-swipe-model", () => {
     expect(finishSidebarSwipe(state, { pointerId: 1, clientX: 180, timeStamp: 200 })).toBe("open");
   });
 
-  it("opens on a short fast flick and cancels on short slow drag or reverse flick", () => {
+  it("retains short flick velocity across brief same-coordinate pointerup, but cancels on pause or reverse flick", () => {
+    // Fast flick followed by pointerup 8ms later at the same coordinate
     let flick = startSidebarSwipe({
       menuOpen: false,
       pointerId: 2,
@@ -110,8 +111,12 @@ describe("sidebar-swipe-model", () => {
     });
     flick = moveSidebarSwipe(flick, { pointerId: 2, clientX: 40, clientY: 200, timeStamp: 20 });
     flick = moveSidebarSwipe(flick, { pointerId: 2, clientX: 60, clientY: 200, timeStamp: 40 });
-    expect(finishSidebarSwipe(flick, { pointerId: 2, clientX: 60, timeStamp: 40 })).toBe("open");
+    expect(finishSidebarSwipe(flick, { pointerId: 2, clientX: 60, timeStamp: 48 })).toBe("open");
 
+    // Fast move followed by a clear stop (> 80ms) before lifting cancels short drag
+    expect(finishSidebarSwipe(flick, { pointerId: 2, clientX: 60, timeStamp: 150 })).toBe("cancel");
+
+    // Slow short drag cancels
     let slow = startSidebarSwipe({
       menuOpen: false,
       pointerId: 3,
@@ -122,8 +127,9 @@ describe("sidebar-swipe-model", () => {
     });
     slow = moveSidebarSwipe(slow, { pointerId: 3, clientX: 40, clientY: 200, timeStamp: 100 });
     slow = moveSidebarSwipe(slow, { pointerId: 3, clientX: 60, clientY: 200, timeStamp: 400 });
-    expect(finishSidebarSwipe(slow, { pointerId: 3, clientX: 60, timeStamp: 500 })).toBe("cancel");
+    expect(finishSidebarSwipe(slow, { pointerId: 3, clientX: 60, timeStamp: 408 })).toBe("cancel");
 
+    // Long drag followed by reverse flick (including brief delay before pointerup) cancels
     let reversed = startSidebarSwipe({
       menuOpen: false,
       pointerId: 4,
@@ -144,7 +150,7 @@ describe("sidebar-swipe-model", () => {
       clientY: 200,
       timeStamp: 120,
     });
-    expect(finishSidebarSwipe(reversed, { pointerId: 4, clientX: 100, timeStamp: 120 })).toBe(
+    expect(finishSidebarSwipe(reversed, { pointerId: 4, clientX: 100, timeStamp: 128 })).toBe(
       "cancel",
     );
   });
@@ -216,6 +222,6 @@ describe("sidebar-swipe-model", () => {
     expect(state.progress).toBeCloseTo(1 - 30 / 320, 5);
 
     state = moveSidebarSwipe(state, { pointerId: 7, clientX: 150, clientY: 304, timeStamp: 180 });
-    expect(finishSidebarSwipe(state, { pointerId: 7, clientX: 150, timeStamp: 180 })).toBe("close");
+    expect(finishSidebarSwipe(state, { pointerId: 7, clientX: 150, timeStamp: 188 })).toBe("close");
   });
 });

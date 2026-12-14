@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import * as VaultModule from "@/application/vault.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem } from "@veylo/core";
@@ -21,7 +21,7 @@ vi.mock("@/ui/editor/document.client", () => ({
         "div",
         {
           "data-testid": "horizontal-scroller",
-          style: { width: "200px", overflowX: "auto", whiteSpace: "nowrap" },
+          style: { width: "260px", marginLeft: "28px", overflowX: "auto", whiteSpace: "nowrap" },
         },
         createElement(
           "div",
@@ -30,6 +30,7 @@ vi.mock("@/ui/editor/document.client", () => ({
         ),
       ),
       createElement("p", { "data-testid": "selectable-text" }, "Selectable paragraph text"),
+      createElement("div", { style: { height: "1400px" } }, "Tall scrollable content"),
     ),
 }));
 
@@ -97,6 +98,85 @@ function dispatchTouchPointer(
   target.dispatchEvent(event);
 }
 
+async function performRealTouchDrag(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  steps = 8,
+) {
+  const session = cdp();
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: from.x, y: from.y, id: 1 }],
+  });
+  for (let i = 1; i <= steps; i++) {
+    const x = Math.round(from.x + ((to.x - from.x) * i) / steps);
+    const y = Math.round(from.y + ((to.y - from.y) * i) / steps);
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y, id: 1 }],
+    });
+  }
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
+it("handles real Chromium CDP touch input for edge swipe open/close, vertical scroll, and nested horizontal scroll", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    const sidebar = page.getByTestId("sidebar");
+    const main = container.querySelector<HTMLElement>("main");
+    const edge = container.querySelector<HTMLDivElement>('[data-testid="sidebar-swipe-edge"]');
+    const scroller = container.querySelector<HTMLDivElement>('[data-testid="horizontal-scroller"]');
+    if (!main || !edge || !scroller) throw new Error("Missing elements");
+
+    expect(getComputedStyle(main).touchAction).toBe("auto");
+    expect(getComputedStyle(edge).touchAction).toBe("pan-y pinch-zoom");
+    await expect.element(sidebar).not.toBeVisible();
+
+    // Real touch swipe from center does NOT open
+    await performRealTouchDrag({ x: 160, y: 360 }, { x: 320, y: 360 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    // Real horizontal touch drag inside nested overflow-x container still scrolls horizontally
+    const scrollerRect = scroller.getBoundingClientRect();
+    const scrollerY = Math.round(scrollerRect.top + scrollerRect.height / 2);
+    scroller.scrollLeft = 0;
+    await performRealTouchDrag(
+      { x: Math.round(scrollerRect.left + 200), y: scrollerY },
+      { x: Math.round(scrollerRect.left + 40), y: scrollerY },
+    );
+    await expect.poll(() => scroller.scrollLeft).toBeGreaterThan(0);
+    await expect.element(sidebar).not.toBeVisible();
+
+    // Real vertical touch drag starting on the left edge scrolls vertically and does NOT open
+    window.scrollTo(0, 0);
+    await performRealTouchDrag({ x: 18, y: 500 }, { x: 18, y: 200 });
+    await expect.element(sidebar).not.toBeVisible();
+    await expect.poll(() => window.scrollY).toBeGreaterThan(0);
+    window.scrollTo(0, 0);
+
+    // Real touch swipe right from left edge opens the existing dialog without UA pointercancel
+    await performRealTouchDrag({ x: 18, y: 360 }, { x: 200, y: 360 });
+    await expect.element(sidebar).toBeVisible();
+    await expect.element(sidebar).toHaveAttribute("aria-modal", "true");
+    expect(getComputedStyle(sidebar.element()).touchAction).toBe("pan-y pinch-zoom");
+    const backdrop = container.querySelector<HTMLElement>('[data-backdrop="workspace-sidebar"]');
+    if (!backdrop) throw new Error("Missing backdrop");
+    expect(getComputedStyle(backdrop).touchAction).toBe("pan-y pinch-zoom");
+
+    // Real touch swipe left on open sidebar closes it without UA pointercancel
+    await performRealTouchDrag({ x: 240, y: 360 }, { x: 60, y: 360 });
+    await expect.element(sidebar).not.toBeVisible();
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
+
 it("opens and closes the existing sidebar dialog via touch swipe in compact view with finger preview", async () => {
   const prevW = window.innerWidth;
   const prevH = window.innerHeight;
@@ -112,7 +192,7 @@ it("opens and closes the existing sidebar dialog via touch swipe in compact view
     expect(container.querySelectorAll('[data-testid="sidebar"]')).toHaveLength(1);
 
     // Swipe right from left edge (slightly inset to avoid OS back zone)
-    dispatchTouchPointer(main, "pointerdown", { clientX: 24, clientY: 300 });
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 50, clientY: 302 });
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reducedMotion) {

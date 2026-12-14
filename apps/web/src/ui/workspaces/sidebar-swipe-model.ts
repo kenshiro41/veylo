@@ -1,13 +1,15 @@
-export const SIDEBAR_SWIPE_EDGE_PX = 44;
+export const SIDEBAR_SWIPE_EDGE_PX = 24;
 export const SIDEBAR_SWIPE_LOCK_SLOP_PX = 12;
-export const SIDEBAR_SWIPE_HORIZONTAL_RATIO = 1.5;
 export const SIDEBAR_SWIPE_LONG_PRESS_MS = 350;
-export const SIDEBAR_SWIPE_COMMIT_DISTANCE_PX = 72;
-export const SIDEBAR_SWIPE_COMMIT_RATIO = 0.25;
-export const SIDEBAR_SWIPE_FLICK_DISTANCE_PX = 32;
-export const SIDEBAR_SWIPE_FLICK_VELOCITY_PX_PER_MS = 0.45;
 
-export type SidebarSwipeMode = "open" | "close";
+const SIDEBAR_SWIPE_HORIZONTAL_RATIO = 1.5;
+const SIDEBAR_SWIPE_COMMIT_DISTANCE_PX = 72;
+const SIDEBAR_SWIPE_COMMIT_RATIO = 0.25;
+const SIDEBAR_SWIPE_FLICK_DISTANCE_PX = 32;
+const SIDEBAR_SWIPE_FLICK_VELOCITY_PX_PER_MS = 0.45;
+const SIDEBAR_SWIPE_VELOCITY_WINDOW_MS = 80;
+
+type SidebarSwipeMode = "open" | "close";
 
 export type SidebarSwipeState =
   | { phase: "idle" }
@@ -27,13 +29,14 @@ export type SidebarSwipeState =
       startX: number;
       lastX: number;
       lastTime: number;
+      lastMoveTime: number;
       velocityX: number;
       drawerWidth: number;
       offsetX: number;
       progress: number;
     };
 
-export type SidebarSwipeStartInput = {
+type SidebarSwipeStartInput = {
   menuOpen: boolean;
   pointerId: number;
   clientX: number;
@@ -42,20 +45,20 @@ export type SidebarSwipeStartInput = {
   drawerWidth: number;
 };
 
-export type SidebarSwipeMoveInput = {
+type SidebarSwipeMoveInput = {
   pointerId: number;
   clientX: number;
   clientY: number;
   timeStamp: number;
 };
 
-export type SidebarSwipeEndInput = {
+type SidebarSwipeEndInput = {
   pointerId: number;
   clientX: number;
   timeStamp: number;
 };
 
-export type SidebarSwipeOutcome = "open" | "close" | "cancel" | "none";
+type SidebarSwipeOutcome = "open" | "close" | "cancel" | "none";
 
 const IDLE_STATE: SidebarSwipeState = { phase: "idle" };
 
@@ -114,11 +117,24 @@ function lockTrackingSwipe(
     startX: state.startX,
     lastX: input.clientX,
     lastTime: input.timeStamp,
+    lastMoveTime: input.timeStamp,
     velocityX: dt > 0 ? dx / dt : 0,
     drawerWidth: state.drawerWidth,
     offsetX: metrics.offsetX,
     progress: metrics.progress,
   };
+}
+
+function resolveVelocity(
+  state: Extract<SidebarSwipeState, { phase: "swiping" }>,
+  clientX: number,
+  timeStamp: number,
+) {
+  const delta = clientX - state.lastX;
+  const dt = timeStamp - state.lastTime;
+  if (delta !== 0 && dt > 0) return delta / dt;
+  if (timeStamp - state.lastMoveTime <= SIDEBAR_SWIPE_VELOCITY_WINDOW_MS) return state.velocityX;
+  return 0;
 }
 
 export function moveSidebarSwipe(
@@ -128,13 +144,14 @@ export function moveSidebarSwipe(
   if (state.phase === "idle" || state.pointerId !== input.pointerId) return state;
   if (state.phase === "tracking") return lockTrackingSwipe(state, input);
   const dx = input.clientX - state.startX;
-  const dt = input.timeStamp - state.lastTime;
-  const velocityX = dt > 0 ? (input.clientX - state.lastX) / dt : state.velocityX;
+  const moved = input.clientX !== state.lastX;
+  const velocityX = resolveVelocity(state, input.clientX, input.timeStamp);
   const metrics = computeSwipeMetrics(state.mode, dx, state.drawerWidth);
   return {
     ...state,
     lastX: input.clientX,
     lastTime: input.timeStamp,
+    lastMoveTime: moved ? input.timeStamp : state.lastMoveTime,
     velocityX,
     offsetX: metrics.offsetX,
     progress: metrics.progress,
@@ -165,8 +182,7 @@ export function finishSidebarSwipe(
   if (state.phase === "idle" || state.pointerId !== input.pointerId) return "none";
   if (state.phase === "tracking") return "cancel";
   const dx = input.clientX - state.startX;
-  const dt = input.timeStamp - state.lastTime;
-  const velocityX = dt > 0 ? (input.clientX - state.lastX) / dt : state.velocityX;
+  const velocityX = resolveVelocity(state, input.clientX, input.timeStamp);
   const direction = state.mode === "open" ? 1 : -1;
   return shouldCommitSwipe(dx * direction, velocityX * direction, state.drawerWidth)
     ? state.mode
