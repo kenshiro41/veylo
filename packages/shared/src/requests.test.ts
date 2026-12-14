@@ -307,9 +307,19 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   expect(v.safeParse(workspaceMemberUpdateSchema, { role: "owner" }).success).toBe(false);
   expect(v.parse(invitationTokenSchema, invitation)).toEqual(invitation);
   expect(v.safeParse(invitationTokenSchema, { ...invitation, token: "" }).success).toBe(false);
-  const join = { ...invitation, access, keyVersion: 2 };
+  const join = {
+    ...invitation,
+    membershipId: id,
+    access: { ...access, membershipId: id },
+    keyVersion: 2,
+  };
   expect(v.parse(workspaceJoinSchema, join)).toEqual(join);
-  expect(v.safeParse(workspaceJoinSchema, { ...invitation, access }).success).toBe(false);
+  expect(
+    v.safeParse(workspaceJoinSchema, { ...invitation, membershipId: id, access }).success,
+  ).toBe(false);
+  expect(v.safeParse(workspaceJoinSchema, { ...invitation, access, keyVersion: 2 }).success).toBe(
+    false,
+  );
   const create = { ...invitation, encryptedKey: manifest };
   expect(v.parse(workspaceInvitationCreateSchema, create)).toEqual({
     ...create,

@@ -108,21 +108,27 @@ it("preserves conflict errors for automatic CRDT reconciliation", async () => {
   });
   await expected;
 });
-it("retains unacknowledged changes after disconnect and reconnects without user action", async () => {
+it("retries an unacknowledged edit over HTTP during a required socket restart", async () => {
   const event = syncEvent();
-  const socket = await start();
+  const socket = await start(event.item.vaultId);
   socket.open();
-  const sent = requireValue(connection).push({
-    id: event.mutationId,
-    item: event.item,
-    baseVersion: 0,
-  });
+  const mutation = { id: event.mutationId, item: event.item, baseVersion: 0 };
+  const sent = requireValue(connection).push(mutation);
   const rejected = expect(sent).rejects.toThrow("切断");
-  socket.close();
+  socket.close(1012, "SYNC_REQUIRED");
   await rejected;
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(event));
+  await expect(requireValue(connection).push(mutation)).resolves.toEqual(event);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/sync",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify(mutation),
+    }),
+  );
   await vi.advanceTimersByTimeAsync(1000);
   await vi.waitFor(() => expect(Socket.instances).toHaveLength(2));
-  expect(Socket.instances).toHaveLength(2);
+  expect(Socket.instances[1].url.searchParams.get("workspace")).toBe(event.item.vaultId);
   Socket.instances[1].open();
   expect(Socket.instances[1].send).toHaveBeenCalledWith("ping");
 });

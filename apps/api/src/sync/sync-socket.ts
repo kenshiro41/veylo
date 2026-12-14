@@ -3,11 +3,14 @@ import * as v from "valibot";
 import { syncWorkspaceSchema } from "@veylo/shared/requests";
 import { type Ctx, accounts } from "../context";
 import { upgradeRoomSocket } from "../room-bridge";
-import { roomName } from "./page-room-protocol";
+import { roomName, scopeRoom } from "./page-room-protocol";
 
 export function upgradeSocket(c: Ctx, pageId: string) {
   return upgradeRoomSocket(c, async (session) => {
     const workspaceId = v.parse(syncWorkspaceSchema, c.req.query("workspace"));
+    if (workspaceId && pageId !== scopeRoom) {
+      throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+    }
     if (workspaceId) {
       const vault = await accounts(c).vault(session.userId, workspaceId);
       if (!vault || vault.deleted || vault.kind !== "workspace") throw new HTTPException(404);

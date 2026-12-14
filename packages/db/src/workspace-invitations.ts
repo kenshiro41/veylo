@@ -1,5 +1,6 @@
 import { and, desc, eq, gt, sql } from "drizzle-orm";
-import { type WorkspaceAccess } from "@veylo/shared";
+import { type WorkspaceJoinBody } from "@veylo/shared/requests";
+import { workspaceRotationReady } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
 import {
   keyHistorySegments,
@@ -39,6 +40,7 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
       ${input.tokenHash}, ${JSON.stringify(input.encryptedKey)}, ${input.expiresAt}, ${input.role ?? "editor"}
       from vaults where id = ${input.workspaceId} and kind = 'workspace'
       and deleted = 0 and key_version = ${keyVersion}
+      and ${workspaceRotationReady(input.workspaceId)}
       and ${workspaceHistoryMatches(input.workspaceId, keyVersion, historyDigest)}
       and ${this.authorized(actorId ?? "")} ${actorId === undefined ? sql`` : sql`and user_id = ${actorId}`}`)
       .run();
@@ -101,6 +103,7 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
           sql`${workspaceInvitations.expiresAt} > ${databaseNow}`,
           eq(vaults.kind, "workspace"),
           eq(vaults.deleted, false),
+          eq(workspaces.rotationPending, false),
           userId === undefined ? undefined : this.authorized(userId),
         ),
       )
@@ -113,32 +116,36 @@ export class D1WorkspaceInvitationRepository extends D1PasskeyRepository {
     userId: string,
     id: string,
     hash: string,
-    {
-      access,
-      keyVersion,
-      historyDigest,
-    }: {
-      access: WorkspaceAccess;
-      keyVersion: number;
-      historyDigest?: string;
-    },
+    { membershipId, access, keyVersion, historyDigest }: Omit<WorkspaceJoinBody, "id" | "token">,
   ) {
-    const memberId = crypto.randomUUID(); // The insert and token consumption are one D1 transaction, including concurrent joins.
+    if (!membershipId || access.membershipId !== membershipId) {
+      await this.assertAuthorized(userId);
+      return false;
+    }
+    // Insert and consume the token in one D1 transaction, including concurrent joins.
     const result = await this.db.batch([
       this.db
         .insert(workspaceMembers)
-        .select(sql`select ${memberId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role from workspace_invitations
+        .select(sql`select ${membershipId}, workspace_id, ${userId}, ${JSON.stringify(access)}, role, ${keyVersion}
+        from workspace_invitations
         where id = ${id} and token_hash = ${hash} and expires_at > ${databaseNow}
         and ${this.authorized(userId)}
         and ${currentWorkspaceWrappingKey(userId, access)}
         and ${workspaceHistoryMatches(sql`workspace_invitations.workspace_id`, keyVersion, historyDigest)}
+        and ${workspaceRotationReady(sql`workspace_invitations.workspace_id`)}
         and exists (select 1 from vaults where id = workspace_invitations.workspace_id
           and kind = 'workspace' and deleted = 0 and key_version = ${keyVersion})
         `)
         .onConflictDoNothing(),
-      this.db.delete(workspaceInvitations).where(sql`id = ${id} and exists (
-        select 1 from workspace_members where id = ${memberId}
-      )`),
+      this.db
+        .delete(workspaceInvitations)
+        .where(
+          and(
+            eq(workspaceInvitations.id, id),
+            eq(workspaceInvitations.tokenHash, hash),
+            sql`changes() = 1`,
+          ),
+        ),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     return result[0].meta.changes === 1;

@@ -60,7 +60,9 @@ export class PageRoom {
       (connection.pageId === scopeRoom || v.safeParse(idSchema, connection.pageId).success) &&
       Number.isFinite(connection.sessionExpiresAt) &&
       connection.sessionExpiresAt > Date.now() &&
-      (!connection.workspaceId || v.safeParse(idSchema, connection.workspaceId).success) &&
+      (!connection.workspaceId ||
+        (connection.pageId === scopeRoom &&
+          v.safeParse(idSchema, connection.workspaceId).success)) &&
       this.ctx.id.equals(this.env.PAGES.idFromName(roomName(connection)))
     );
   }
@@ -90,17 +92,22 @@ export class PageRoom {
     const accepted = await broadcast({ ctx: this.ctx, env: this.env }, source, source);
     return new Response(null, { status: accepted ? 204 : 403 });
   }
-  private async notifyWorkspace(source: Connection) {
+  private async notifyWorkspace(source: v.InferOutput<typeof workspaceNotification>) {
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
-    if (!(await this.authorized(source))) return new Response(null, { status: 403 });
+    const authorization = source.memberLeft ? { ...source, workspaceId: undefined } : source;
+    if (!(await this.authorized(authorization))) return new Response(null, { status: 403 });
     for (const socket of this.ctx.getWebSockets()) {
       const connection = recipientConnection(socket);
-      if (!connection?.selective) continue;
+      if (!connection) continue;
       if (connection.sessionExpiresAt <= Date.now()) {
         socket.close(1008, "SESSION_EXPIRED");
         continue;
       }
-      await this.checkStatus(socket, connection, true);
+      if (connection.selective) {
+        await this.checkStatus(socket, connection, true);
+      } else if (!(await this.authorized(connection))) {
+        closeAccess(socket, connection);
+      }
     }
     return new Response(null, { status: 204 });
   }
@@ -199,6 +206,14 @@ export class PageRoom {
       data: { error: code },
     });
   }
+  private readConnection(socket: RoomSocket): Connection | null {
+    const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
+    if (!parsed.success || (parsed.output.workspaceId && parsed.output.pageId !== scopeRoom)) {
+      socket.close(1012, "SYNC_REQUIRED");
+      return null;
+    }
+    return parsed.output;
+  }
   async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     const deviceConnection = isDeviceSocketAttachment(socket.deserializeAttachment());
     if (deviceConnection) {
@@ -210,12 +225,8 @@ export class PageRoom {
     const startedAt = Date.now();
     const correlation = correlationId();
     try {
-      const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
-      if (!parsed.success) {
-        socket.close(1012, "SYNC_REQUIRED");
-        return;
-      }
-      const connection = parsed.output;
+      const connection = this.readConnection(socket);
+      if (!connection) return;
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);
