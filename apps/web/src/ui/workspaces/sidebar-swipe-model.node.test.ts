@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  SIDEBAR_SWIPE_EDGE_PX,
+  SIDEBAR_SWIPE_LOCK_SLOP_PX,
+  SIDEBAR_SWIPE_LONG_PRESS_MS,
+  createIdleSwipeState,
+  finishSidebarSwipe,
+  moveSidebarSwipe,
+  startSidebarSwipe,
+} from "@/ui/workspaces/sidebar-swipe-model";
+
+describe("sidebar-swipe-model", () => {
+  it("starts tracking open swipes only within the left edge zone", () => {
+    expect(
+      startSidebarSwipe({
+        menuOpen: false,
+        pointerId: 1,
+        clientX: 0,
+        clientY: 200,
+        timeStamp: 100,
+        drawerWidth: 320,
+      }).phase,
+    ).toBe("tracking");
+
+    expect(
+      startSidebarSwipe({
+        menuOpen: false,
+        pointerId: 1,
+        clientX: SIDEBAR_SWIPE_EDGE_PX,
+        clientY: 200,
+        timeStamp: 100,
+        drawerWidth: 320,
+      }).phase,
+    ).toBe("tracking");
+
+    expect(
+      startSidebarSwipe({
+        menuOpen: false,
+        pointerId: 1,
+        clientX: SIDEBAR_SWIPE_EDGE_PX + 1,
+        clientY: 200,
+        timeStamp: 100,
+        drawerWidth: 320,
+      }),
+    ).toEqual(createIdleSwipeState());
+
+    expect(
+      startSidebarSwipe({
+        menuOpen: false,
+        pointerId: 1,
+        clientX: -1,
+        clientY: 200,
+        timeStamp: 100,
+        drawerWidth: 320,
+      }),
+    ).toEqual(createIdleSwipeState());
+
+    expect(
+      startSidebarSwipe({
+        menuOpen: false,
+        pointerId: 1,
+        clientX: 10,
+        clientY: 200,
+        timeStamp: 100,
+        drawerWidth: 0,
+      }),
+    ).toEqual(createIdleSwipeState());
+  });
+
+  it("opens on a clear rightward swipe and tracks clamped offset and progress", () => {
+    let state = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 300,
+      timeStamp: 100,
+      drawerWidth: 320,
+    });
+    state = moveSidebarSwipe(state, { pointerId: 1, clientX: 25, clientY: 300, timeStamp: 110 });
+    expect(state.phase).toBe("tracking");
+
+    state = moveSidebarSwipe(state, {
+      pointerId: 1,
+      clientX: 20 + SIDEBAR_SWIPE_LOCK_SLOP_PX + 4,
+      clientY: 302,
+      timeStamp: 120,
+    });
+    expect(state.phase).toBe("swiping");
+    if (state.phase !== "swiping") throw new Error("Expected swiping state");
+    expect(state.offsetX).toBe(16 - 320);
+    expect(state.progress).toBeCloseTo(16 / 320, 5);
+
+    state = moveSidebarSwipe(state, { pointerId: 1, clientX: 180, clientY: 305, timeStamp: 180 });
+    expect(state.phase).toBe("swiping");
+    if (state.phase !== "swiping") throw new Error("Expected swiping state");
+    expect(state.offsetX).toBe(160 - 320);
+    expect(state.progress).toBeCloseTo(0.5, 5);
+
+    expect(finishSidebarSwipe(state, { pointerId: 1, clientX: 180, timeStamp: 200 })).toBe("open");
+  });
+
+  it("opens on a short fast flick and cancels on short slow drag or reverse flick", () => {
+    let flick = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 2,
+      clientX: 20,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    flick = moveSidebarSwipe(flick, { pointerId: 2, clientX: 40, clientY: 200, timeStamp: 20 });
+    flick = moveSidebarSwipe(flick, { pointerId: 2, clientX: 60, clientY: 200, timeStamp: 40 });
+    expect(finishSidebarSwipe(flick, { pointerId: 2, clientX: 60, timeStamp: 40 })).toBe("open");
+
+    let slow = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 3,
+      clientX: 20,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    slow = moveSidebarSwipe(slow, { pointerId: 3, clientX: 40, clientY: 200, timeStamp: 100 });
+    slow = moveSidebarSwipe(slow, { pointerId: 3, clientX: 60, clientY: 200, timeStamp: 400 });
+    expect(finishSidebarSwipe(slow, { pointerId: 3, clientX: 60, timeStamp: 500 })).toBe("cancel");
+
+    let reversed = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 4,
+      clientX: 20,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    reversed = moveSidebarSwipe(reversed, {
+      pointerId: 4,
+      clientX: 140,
+      clientY: 200,
+      timeStamp: 100,
+    });
+    reversed = moveSidebarSwipe(reversed, {
+      pointerId: 4,
+      clientX: 100,
+      clientY: 200,
+      timeStamp: 120,
+    });
+    expect(finishSidebarSwipe(reversed, { pointerId: 4, clientX: 100, timeStamp: 120 })).toBe(
+      "cancel",
+    );
+  });
+
+  it("rejects vertical scrolls, wrong directions, and long presses before locking", () => {
+    const verticalStart = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 1,
+      clientX: 16,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    expect(
+      moveSidebarSwipe(verticalStart, { pointerId: 1, clientX: 24, clientY: 220, timeStamp: 30 }),
+    ).toEqual(createIdleSwipeState());
+
+    const wrongDirStart = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 1,
+      clientX: 30,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    expect(
+      moveSidebarSwipe(wrongDirStart, { pointerId: 1, clientX: 10, clientY: 200, timeStamp: 30 }),
+    ).toEqual(createIdleSwipeState());
+
+    const longPressStart = startSidebarSwipe({
+      menuOpen: false,
+      pointerId: 1,
+      clientX: 16,
+      clientY: 200,
+      timeStamp: 0,
+      drawerWidth: 320,
+    });
+    expect(
+      moveSidebarSwipe(longPressStart, {
+        pointerId: 1,
+        clientX: 40,
+        clientY: 200,
+        timeStamp: SIDEBAR_SWIPE_LONG_PRESS_MS + 1,
+      }),
+    ).toEqual(createIdleSwipeState());
+  });
+
+  it("closes an open sidebar on leftward swipe from anywhere and ignores mismatched pointers", () => {
+    let state = startSidebarSwipe({
+      menuOpen: true,
+      pointerId: 7,
+      clientX: 260,
+      clientY: 300,
+      timeStamp: 100,
+      drawerWidth: 320,
+    });
+    expect(state.phase).toBe("tracking");
+
+    // Different pointer ID is ignored
+    expect(
+      moveSidebarSwipe(state, { pointerId: 99, clientX: 100, clientY: 300, timeStamp: 120 }),
+    ).toBe(state);
+    expect(finishSidebarSwipe(state, { pointerId: 99, clientX: 100, timeStamp: 120 })).toBe("none");
+
+    state = moveSidebarSwipe(state, { pointerId: 7, clientX: 230, clientY: 302, timeStamp: 130 });
+    expect(state.phase).toBe("swiping");
+    if (state.phase !== "swiping") throw new Error("Expected swiping state");
+    expect(state.offsetX).toBe(-30);
+    expect(state.progress).toBeCloseTo(1 - 30 / 320, 5);
+
+    state = moveSidebarSwipe(state, { pointerId: 7, clientX: 150, clientY: 304, timeStamp: 180 });
+    expect(finishSidebarSwipe(state, { pointerId: 7, clientX: 150, timeStamp: 180 })).toBe("close");
+  });
+});

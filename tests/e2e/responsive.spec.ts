@@ -329,6 +329,68 @@ test("モバイルサイドバー表示中は背景の長文をスクロール�
   await expect.poll(scrollY).toBeGreaterThan(300);
 });
 
+test.describe("モバイルサイドバーのスワイプ開閉", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("左端右スワイプで開き、左スワイプで閉じ、中央スワイプでは誤発火しない", async ({ page }) => {
+    await createVault(page);
+    const sidebar = page.getByTestId("sidebar");
+    const drawer = page.getByRole("dialog", { name: "サイドバー" });
+    await expect(sidebar).toBeHidden();
+
+    const swipe = async (selector: string, startX: number, endX: number, y = 360) => {
+      await page.evaluate(
+        ({ sel, fromX, toX, clientY }) => {
+          const target = document.querySelector(sel);
+          if (!target) throw new Error(`Missing ${sel}`);
+          const send = (
+            el: EventTarget,
+            type: "pointerdown" | "pointermove" | "pointerup",
+            clientX: number,
+          ) => {
+            el.dispatchEvent(
+              new PointerEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                pointerId: 1,
+                pointerType: "touch",
+                isPrimary: true,
+                clientX,
+                clientY,
+              }),
+            );
+          };
+          send(target, "pointerdown", fromX);
+          const steps = 4;
+          for (let i = 1; i <= steps; i++) {
+            send(window, "pointermove", fromX + ((toX - fromX) * i) / steps);
+          }
+          send(window, "pointerup", toX);
+        },
+        { sel: selector, fromX: startX, toX: endX, clientY: y },
+      );
+    };
+
+    // Swiping from center does not open the sidebar
+    await swipe("main", 160, 320);
+    await expect(sidebar).toBeHidden();
+
+    // Swiping right from near the left edge opens the existing dialog
+    await swipe("main", 24, 190);
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("aria-modal", "true");
+    await expect(page.getByRole("button", { name: "メニューを閉じる", exact: true })).toBeFocused();
+    await expect(sidebar).toHaveCount(1);
+
+    // Swiping left on the open sidebar closes it and keeps editor usable
+    await swipe('[data-testid="sidebar"]', 240, 80);
+    await expect(sidebar).toBeHidden();
+    const title = page.getByLabel("ページタイトル");
+    await title.fill("スワイプ後に編集できる");
+    await expect(title).toHaveValue("スワイプ後に編集できる");
+  });
+});
+
 for (const hasTouch of [false, true]) {
   test.describe(hasTouch ? "ドロップダウン（タッチ）" : "ドロップダウン（マウス）", () => {
     test.use({

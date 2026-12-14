@@ -1,0 +1,311 @@
+import { type RefObject, useEffect } from "react";
+import {
+  type SidebarSwipeState,
+  createIdleSwipeState,
+  finishSidebarSwipe,
+  moveSidebarSwipe,
+  startSidebarSwipe,
+} from "@/ui/workspaces/sidebar-swipe-model";
+
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+const PINCH_ZOOM_SCALE_THRESHOLD = 1.05;
+const FALLBACK_DRAWER_MAX_WIDTH = 320;
+const FALLBACK_DRAWER_GUTTER = 48;
+const BLOCKED_TARGET_SELECTOR =
+  'input[type="range"], [role="slider"], [data-dragging="true"], .bn-side-menu';
+const CLOSE_BLOCKED_INPUT_SELECTOR = "input, textarea, select";
+
+type SidebarSwipeOptions = {
+  enabled: boolean;
+  menuOpen: boolean;
+  overlayBusy: boolean;
+  open: () => void;
+  close: () => void;
+  workspaceRef: RefObject<HTMLDivElement | null>;
+  sidebarRef: RefObject<HTMLDivElement | null>;
+};
+
+function hasNonSidebarOverlay(menuOpen: boolean) {
+  const dialogs = document.querySelectorAll('[role="dialog"]:not([hidden])');
+  if (Array.from(dialogs).some((el) => el.getAttribute("data-testid") !== "sidebar")) return true;
+  if (!menuOpen) return false;
+  return (
+    document.querySelector('[role="listbox"]:not([hidden]), [role="menu"]:not([hidden])') !== null
+  );
+}
+
+function hasActiveTextSelection() {
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) return true;
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+    return (
+      active.selectionStart !== null &&
+      active.selectionEnd !== null &&
+      active.selectionStart !== active.selectionEnd
+    );
+  }
+  return false;
+}
+
+function isZoomedViewport() {
+  const scale = window.visualViewport?.scale ?? 1;
+  return scale > PINCH_ZOOM_SCALE_THRESHOLD;
+}
+
+function canScrollHorizontallyInSwipeDirection(element: Element, menuOpen: boolean) {
+  if (element.scrollWidth <= element.clientWidth + 1) return false;
+  const { overflowX } = window.getComputedStyle(element);
+  if (overflowX !== "auto" && overflowX !== "scroll") return false;
+  if (!menuOpen) return element.scrollLeft > 0;
+  return element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+}
+
+function hasConflictingHorizontalScroll(target: Element, menuOpen: boolean, root: HTMLElement) {
+  let current: Element | null = target;
+  while (current && current !== root) {
+    if (canScrollHorizontallyInSwipeDirection(current, menuOpen)) return true;
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function isBlockedTarget(target: EventTarget | null, menuOpen: boolean, root: HTMLElement) {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(BLOCKED_TARGET_SELECTOR)) return true;
+  if (menuOpen && target.closest(CLOSE_BLOCKED_INPUT_SELECTOR)) return true;
+  return hasConflictingHorizontalScroll(target, menuOpen, root);
+}
+
+function measureDrawerWidth(sidebar: HTMLElement | null) {
+  const measured = sidebar?.getBoundingClientRect().width ?? 0;
+  if (measured > 0) return measured;
+  return Math.max(
+    0,
+    Math.min(FALLBACK_DRAWER_MAX_WIDTH, window.innerWidth - FALLBACK_DRAWER_GUTTER),
+  );
+}
+
+function applySwipePreview(
+  workspace: HTMLElement,
+  state: Extract<SidebarSwipeState, { phase: "swiping" }>,
+) {
+  if (window.matchMedia(REDUCED_MOTION_QUERY).matches) return;
+  workspace.dataset.sidebarSwiping = state.mode;
+  workspace.style.setProperty("--sidebar-swipe-x", `${state.offsetX}px`);
+  workspace.style.setProperty("--sidebar-swipe-progress", String(state.progress));
+}
+
+function clearSwipePreview(workspace: HTMLElement | null) {
+  if (!workspace) return;
+  delete workspace.dataset.sidebarSwiping;
+  workspace.style.removeProperty("--sidebar-swipe-x");
+  workspace.style.removeProperty("--sidebar-swipe-progress");
+}
+
+function createClickSuppressor() {
+  let timer: number | null = null;
+  let active = false;
+  const suppressClick = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    disarm();
+  };
+  const disarm = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    if (!active) return;
+    active = false;
+    window.removeEventListener("click", suppressClick, true);
+  };
+  const arm = () => {
+    disarm();
+    active = true;
+    window.addEventListener("click", suppressClick, true);
+    timer = window.setTimeout(disarm, 0);
+  };
+  return { arm, disarm };
+}
+
+type SwipeControllerContext = {
+  workspace: HTMLDivElement;
+  sidebarRef: RefObject<HTMLDivElement | null>;
+  menuOpen: boolean;
+  overlayBusy: boolean;
+  open: () => void;
+  close: () => void;
+};
+
+type SwipeRuntime = {
+  state: SidebarSwipeState;
+  composing: boolean;
+  activeTouchPointers: Set<number>;
+  clickSuppressor: ReturnType<typeof createClickSuppressor>;
+  cancel: () => void;
+  resetAll: () => void;
+};
+
+function canStartSwipe(event: PointerEvent, ctx: SwipeControllerContext, composing: boolean) {
+  if (!event.isPrimary || ctx.overlayBusy || composing) return false;
+  if (!(event.target instanceof Node) || !ctx.workspace.contains(event.target)) return false;
+  if (hasNonSidebarOverlay(ctx.menuOpen) || hasActiveTextSelection()) return false;
+  if (!ctx.menuOpen && isZoomedViewport()) return false;
+  return !isBlockedTarget(event.target, ctx.menuOpen, ctx.workspace);
+}
+
+function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== "touch") return;
+    rt.activeTouchPointers.add(event.pointerId);
+    if (rt.activeTouchPointers.size > 1) {
+      rt.cancel();
+      return;
+    }
+    if (!canStartSwipe(event, ctx, rt.composing)) return;
+    rt.state = startSidebarSwipe({
+      menuOpen: ctx.menuOpen,
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      timeStamp: event.timeStamp,
+      drawerWidth: measureDrawerWidth(ctx.sidebarRef.current),
+    });
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== "touch") return;
+    if (rt.state.phase === "idle" || rt.state.pointerId !== event.pointerId) return;
+    if (rt.composing || rt.activeTouchPointers.size > 1) {
+      rt.cancel();
+      return;
+    }
+    if (rt.state.phase === "tracking" && hasActiveTextSelection()) {
+      rt.cancel();
+      return;
+    }
+    const next = moveSidebarSwipe(rt.state, {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      timeStamp: event.timeStamp,
+    });
+    rt.state = next;
+    if (next.phase === "swiping") applySwipePreview(ctx.workspace, next);
+    else if (next.phase === "idle") clearSwipePreview(ctx.workspace);
+  };
+
+  const onPointerUp = (event: PointerEvent) => {
+    if (event.pointerType !== "touch") return;
+    rt.activeTouchPointers.delete(event.pointerId);
+    if (rt.state.phase === "idle" || rt.state.pointerId !== event.pointerId) return;
+    const wasSwiping = rt.state.phase === "swiping";
+    const outcome = finishSidebarSwipe(rt.state, {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      timeStamp: event.timeStamp,
+    });
+    rt.cancel();
+    if (wasSwiping) rt.clickSuppressor.arm();
+    if (outcome === "open") ctx.open();
+    else if (outcome === "close") ctx.close();
+  };
+
+  const onPointerCancel = (event: PointerEvent) => {
+    if (event.pointerType !== "touch") return;
+    rt.activeTouchPointers.delete(event.pointerId);
+    if (rt.state.phase !== "idle" && rt.state.pointerId === event.pointerId) rt.cancel();
+  };
+
+  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel };
+}
+
+function attachSidebarSwipeListeners(ctx: SwipeControllerContext) {
+  const rt: SwipeRuntime = {
+    state: createIdleSwipeState(),
+    composing: false,
+    activeTouchPointers: new Set<number>(),
+    clickSuppressor: createClickSuppressor(),
+    cancel: () => {
+      rt.state = createIdleSwipeState();
+      clearSwipePreview(ctx.workspace);
+    },
+    resetAll: () => {
+      rt.activeTouchPointers.clear();
+      rt.cancel();
+    },
+  };
+  const pointer = createPointerHandlers(ctx, rt);
+  const onCompositionStart = () => {
+    rt.composing = true;
+    rt.cancel();
+  };
+  const onCompositionEnd = () => {
+    rt.composing = false;
+  };
+  const onVisibilityChange = () => {
+    if (document.hidden) rt.resetAll();
+  };
+  const onSelectionChange = () => {
+    if (rt.state.phase === "tracking" && hasActiveTextSelection()) rt.cancel();
+  };
+
+  window.addEventListener("pointerdown", pointer.onPointerDown);
+  window.addEventListener("pointermove", pointer.onPointerMove);
+  window.addEventListener("pointerup", pointer.onPointerUp);
+  window.addEventListener("pointercancel", pointer.onPointerCancel);
+  window.addEventListener("compositionstart", onCompositionStart);
+  window.addEventListener("compositionend", onCompositionEnd);
+  window.addEventListener("dragstart", rt.cancel);
+  window.addEventListener("blur", rt.resetAll);
+  window.addEventListener("resize", rt.resetAll);
+  window.addEventListener("orientationchange", rt.resetAll);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  document.addEventListener("selectionchange", onSelectionChange);
+  window.visualViewport?.addEventListener("resize", rt.resetAll);
+
+  return () => {
+    window.removeEventListener("pointerdown", pointer.onPointerDown);
+    window.removeEventListener("pointermove", pointer.onPointerMove);
+    window.removeEventListener("pointerup", pointer.onPointerUp);
+    window.removeEventListener("pointercancel", pointer.onPointerCancel);
+    window.removeEventListener("compositionstart", onCompositionStart);
+    window.removeEventListener("compositionend", onCompositionEnd);
+    window.removeEventListener("dragstart", rt.cancel);
+    window.removeEventListener("blur", rt.resetAll);
+    window.removeEventListener("resize", rt.resetAll);
+    window.removeEventListener("orientationchange", rt.resetAll);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    document.removeEventListener("selectionchange", onSelectionChange);
+    window.visualViewport?.removeEventListener("resize", rt.resetAll);
+    rt.clickSuppressor.disarm();
+    clearSwipePreview(ctx.workspace);
+  };
+}
+
+export function useSidebarSwipe({
+  enabled,
+  menuOpen,
+  overlayBusy,
+  open,
+  close,
+  workspaceRef,
+  sidebarRef,
+}: SidebarSwipeOptions) {
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!enabled || !workspace) {
+      clearSwipePreview(workspace);
+      return;
+    }
+    return attachSidebarSwipeListeners({
+      workspace,
+      sidebarRef,
+      menuOpen,
+      overlayBusy,
+      open,
+      close,
+    });
+  }, [enabled, menuOpen, overlayBusy, open, close, workspaceRef, sidebarRef]);
+}
