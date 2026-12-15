@@ -244,13 +244,14 @@ it("ends every account session without losing device approval or affecting other
 it("rotates once even with a counterless authenticator and retires the successor on racing device logout", async () => {
   const user = await register();
   const old = new D1AccountRepository(d1, user.sessionHash);
+  expect(await old.listWorkspaces(user.bundle.id)).toHaveLength(1);
   const attempts = [rotation(user), rotation(user)];
   const results = await Promise.all(attempts.map((input) => old.rotateSession(input)));
   expect(results.filter(Boolean)).toHaveLength(1);
   const winner = attempts[results.indexOf(true)];
   expect(await accounts.session(user.sessionHash)).toBeUndefined();
   expect(await accounts.session(attempts[results.indexOf(false)].nextId)).toBeUndefined();
-  await expect(old.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  await expect(old.listWorkspaces(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
   expect(await old.approvedRoomSession(user.sessionHash, user.bundle.id)).toBe(false);
   expect(
     await old.deviceRoomSession(user.sessionHash, user.bundle.id, user.deviceId),
