@@ -7,12 +7,14 @@ import {
   itemKey,
   previousWorkspaceNameKeys,
   type Unlocked,
+  workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import {
   type KeyBundle,
   requireValue,
   type Workspace,
   type WorkspaceAccess,
+  type WorkspaceCheckpoint,
   workspaceSchema,
 } from "@veylo/shared";
 import { type KeyHistorySegment } from "@veylo/shared/key-history";
@@ -22,6 +24,10 @@ import {
   assertWorkspaceHistoryContinues,
   sharedGeneration,
 } from "./workspace-list.client";
+import {
+  commitVerifiedWorkspaceCheckpoint,
+  type VerifiedWorkspaceCheckpoint,
+} from "./workspace-trust.client";
 
 function workspaceNameVersion(bundle: KeyBundle, workspace: Workspace) {
   return workspace.access
@@ -131,7 +137,7 @@ export async function rememberWorkspace(
   });
 }
 
-function responseMayHaveBeenLost(error: unknown) {
+export function responseMayHaveBeenLost(error: unknown) {
   return (
     error instanceof TypeError ||
     error instanceof SyntaxError ||
@@ -140,10 +146,77 @@ function responseMayHaveBeenLost(error: unknown) {
   );
 }
 
+export async function departSharedWorkspace(params: {
+  store: LocalStore;
+  bundleId: string;
+  sessionUserId: string | undefined;
+  workspace: Workspace | undefined;
+  workspaceId: string;
+  membershipId: string;
+  assertSaved: () => void;
+  reauthenticate: (store: LocalStore) => Promise<unknown>;
+  assertScope: () => void;
+}) {
+  const {
+    store,
+    bundleId,
+    sessionUserId,
+    workspace,
+    workspaceId,
+    membershipId,
+    assertSaved,
+    reauthenticate,
+    assertScope,
+  } = params;
+  if (
+    sessionUserId !== bundleId ||
+    (!workspace?.access && !workspace?.grantRequired) ||
+    workspace.ownerId === bundleId ||
+    workspace.membershipId !== membershipId
+  ) {
+    throw new Error("ワークスペースの参加状態が変わりました");
+  }
+  assertSaved();
+  await reauthenticate(store);
+  assertScope();
+  const list = await publishWorkspaceDeparture(store, workspaceId, membershipId, assertScope);
+  assertScope();
+  return list;
+}
+
+async function publishWorkspaceDeparture(
+  store: LocalStore,
+  workspaceId: string,
+  membershipId: string,
+  assertScope: () => void,
+) {
+  try {
+    await api.v1.workspaces.members.leave(workspaceId, membershipId);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404) && !responseMayHaveBeenLost(error)) {
+      throw error;
+    }
+    assertScope();
+    const remote = await api.v1.workspaces.list().catch(() => null);
+    if (!remote || remote.some((w) => w.id === workspaceId && w.membershipId === membershipId)) {
+      throw error;
+    }
+    return remote;
+  }
+  // A successful DELETE already establishes the change if the browser goes offline.
+  assertScope();
+  return (await cachedWorkspaceList(store)).filter(({ id }) => id !== workspaceId);
+}
+
 function matchesPublication(workspace: Workspace, candidate: Workspace) {
   const actual = workspace.access;
   const expected = requireValue(candidate.access);
-  if (!actual || workspace.id !== candidate.id || workspace.ownerId !== candidate.ownerId) {
+  if (
+    !actual ||
+    workspace.id !== candidate.id ||
+    workspace.ownerId !== candidate.ownerId ||
+    (candidate.membershipId && workspace.membershipId !== candidate.membershipId)
+  ) {
     return false;
   }
   return (
@@ -157,6 +230,7 @@ function matchesWorkspaceAccess(actual: WorkspaceAccess, expected: WorkspaceAcce
   return (
     actual.vaultId === expected.vaultId &&
     actual.keyVersion === expected.keyVersion &&
+    actual.membershipId === expected.membershipId &&
     actual.wrappedKey.iv === expected.wrappedKey.iv &&
     actual.wrappedKey.data === expected.wrappedKey.data
   );
@@ -181,6 +255,42 @@ export async function publishWorkspace(
   assertScope();
 }
 
+async function assertExpectedCheckpoint(
+  expected: WorkspaceCheckpoint,
+  ready: Workspace[],
+  verified: Map<string, VerifiedWorkspaceCheckpoint>,
+) {
+  const accepted = verified.get(expected.workspaceId)?.next;
+  if (
+    !accepted ||
+    !ready.some((workspace) => workspace.id === expected.workspaceId) ||
+    (await workspaceCheckpointDigest(accepted)) !== (await workspaceCheckpointDigest(expected))
+  ) {
+    throw new Error("共有鍵の確定応答を検証できません");
+  }
+}
+
+function assertSignedHistory(
+  ready: Workspace[],
+  verified: Map<string, VerifiedWorkspaceCheckpoint>,
+  visited: ReturnType<typeof fetchKeyHistory>["visited"],
+) {
+  for (const workspace of ready) {
+    const confirmation = verified.get(workspace.id);
+    if (!confirmation) continue;
+    for (const checkpoint of confirmation.chain.slice(0, -1)) {
+      if (
+        !visited(workspace.id, {
+          keyVersion: checkpoint.keyVersion,
+          digest: checkpoint.historyDigest,
+        })
+      ) {
+        throw new Error("共有鍵の署名履歴と暗号化鍵履歴が一致しません");
+      }
+    }
+  }
+}
+
 export async function persistRemoteWorkspaces(
   store: LocalStore,
   workspaces: Workspace[],
@@ -189,16 +299,28 @@ export async function persistRemoteWorkspaces(
     cached,
     history,
     isCurrent,
+    verified,
+    expected,
   }: {
     list: Workspace[];
     cached: Workspace[];
     history?: ReturnType<typeof fetchKeyHistory>;
     isCurrent: () => boolean;
+    verified: Map<string, VerifiedWorkspaceCheckpoint>;
+    expected?: WorkspaceCheckpoint;
   },
 ) {
   if (!history) return;
-  assertWorkspaceHistoryContinues(list, cached, history.visited);
-  const next = v.parse(v.array(workspaceSchema), [...workspaces, ...list.filter((w) => w.revoked)]);
+  const pending = new Set(workspaces.filter((w) => w.keyPending).map((w) => w.id));
+  const ready = workspaces.filter((w) => !pending.has(w.id));
+  if (expected) await assertExpectedCheckpoint(expected, ready, verified);
+  assertWorkspaceHistoryContinues(ready, cached, history.visited);
+  assertSignedHistory(ready, verified, history.visited);
+  const next = v.parse(v.array(workspaceSchema), [
+    ...ready,
+    ...cached.filter((w) => pending.has(w.id)),
+    ...list.filter((w) => w.revoked),
+  ]);
   await store.transaction("rw", store.meta, async () => {
     const current = v.parse(
       v.array(workspaceSchema),
@@ -208,9 +330,13 @@ export async function persistRemoteWorkspaces(
       throw new Error("ワークスペースが更新されました。同期してからもう一度お試しください");
     }
     await writeKeyHistory(store, [
-      ...history.used,
+      ...history.used.filter(({ vaultId }) => !pending.has(vaultId)),
       ...next.flatMap(({ history: segment }) => (segment ? [segment] : [])),
     ]);
+    for (const workspace of ready) {
+      const checkpoint = verified.get(workspace.id);
+      if (checkpoint) await commitVerifiedWorkspaceCheckpoint(store, checkpoint);
+    }
     await store.meta.put({ key: "workspaces", value: next });
     if (!isCurrent()) throw new Error("保管庫はロックされています");
   });

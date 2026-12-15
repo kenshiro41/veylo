@@ -2,6 +2,8 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 
 const set = useVault.setState;
+const unsavedWarning =
+  "保存できていない変更がありました。ロックにより保存前の内容は破棄されました。保存済みデータを確認してください。";
 
 export function finishVaultLock(
   runtime: VaultRuntime,
@@ -27,9 +29,8 @@ export function finishVaultLock(
     workspaces: [],
     workspaceId: null,
     approvalNotice: undefined,
-    error: unsaved
-      ? "保存できていない変更がありました。ロックにより保存前の内容は破棄されました。保存済みデータを確認してください。"
-      : "",
+    // A BFCache restore may lock again before the user has seen the first warning.
+    error: unsaved || useVault.getState().error === unsavedWarning ? unsavedWarning : "",
   });
   window.dispatchEvent(new Event("veylo:locked"));
   return release;

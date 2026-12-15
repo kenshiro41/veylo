@@ -31,6 +31,8 @@ export { encryptItem, decryptItem, encryptPageMetadata, decryptPageMetadata } fr
 export { encode, decode, seal, open, itemKey, type Unlocked } from "./primitives";
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";
+export * from "./workspace-grants";
+export * from "./workspace-transitions";
 export * from "./device-keys";
 export * from "./device-approval";
 export * from "./account-profile";
@@ -157,10 +159,14 @@ function assertBackupPendingPages(
 ) {
   const revisions = new Map(backup.items.map((item) => [item.revisionId, item]));
   const pending = new Set<string>();
-  for (const { id, confirmed, baseVersion, initialBaseVersion } of backup.pendingPages ?? []) {
+  for (const entry of backup.pendingPages ?? []) {
+    const { id, confirmed, baseVersion, initialBaseVersion, draftKeyVersion } = entry;
     const draft = revisions.get(id);
     if (!draft || pending.has(id)) throw new Error("バックアップの未送信ページ情報が不正です");
     assertBackupInitialBase(initialBaseVersion, baseVersion);
+    if (draftKeyVersion !== undefined && draftKeyVersion > draft.keyVersion) {
+      throw new Error("バックアップの未送信ページ情報が不正です");
+    }
     if (confirmed) assertBackupConfirmedPage(draft, confirmed.item);
     pending.add(id);
   }

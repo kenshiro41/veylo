@@ -3,8 +3,8 @@ import { SESSION_LIFETIME } from "@veylo/auth";
 import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
 import { databaseNow, liveSession, sessionDeadline, sessionIdsCondition } from "./authorization";
 import { deviceRoomSession } from "./device-room-queries";
-import { D1PasskeyRepository } from "./passkey-accounts";
 import { deviceApprovalRequests, devices, passkeys, sessions, workspaceMembers } from "./schema";
+import { D1WorkspaceGrantRepository } from "./workspace-grants";
 
 type Rotation = {
   userId: string;
@@ -16,7 +16,7 @@ type Rotation = {
   enroll: boolean;
 };
 
-export class D1SessionRepository extends D1PasskeyRepository {
+export class D1SessionRepository extends D1WorkspaceGrantRepository {
   session(hash: string) {
     return this.db
       .select({ session: sessions, device: devices })

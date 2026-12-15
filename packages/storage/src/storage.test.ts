@@ -28,6 +28,34 @@ beforeEach(() => {
 afterEach(async () => {
   await deleteOwnedTestStore(db);
 });
+it("preserves pending generation provenance and resets it after confirmation", async () => {
+  const original = encryptedItem();
+  await db.save(original);
+  const upgraded = { ...original, revisionId: crypto.randomUUID(), keyVersion: 2 };
+  await db.save(upgraded);
+  expect((await db.revisions.get(upgraded.revisionId))?.draftKeyVersion).toBe(1);
+
+  // A restored confirmed snapshot may still be in the outbox for idempotent replay.
+  await db.confirmRevision(upgraded, 1);
+  const next = { ...upgraded, revisionId: crypto.randomUUID(), keyVersion: 3 };
+  await db.save(next);
+  expect((await db.revisions.get(next.revisionId))?.draftKeyVersion).toBe(3);
+  expect(await db.queue.toArray()).toEqual([{ id: next.revisionId, baseVersion: 0, item: next }]);
+});
+
+it("recovers provenance for older revision rows without a draft marker", async () => {
+  const original = encryptedItem();
+  await db.save(original);
+  const upgraded = { ...original, revisionId: crypto.randomUUID(), keyVersion: 2 };
+  await db.save(upgraded);
+  const revision = await db.revisions.get(upgraded.revisionId);
+  expect(revision?.draftKeyVersion).toBe(1);
+  await db.revisions.update(upgraded.revisionId, { draftKeyVersion: undefined });
+  const next = { ...upgraded, revisionId: crypto.randomUUID(), keyVersion: 3 };
+  await db.save(next);
+  expect((await db.revisions.get(next.revisionId))?.draftKeyVersion).toBe(1);
+});
+
 it("loads absent and persisted bundles", async () => {
   expect(await db.bundle()).toBeUndefined();
   const value = v.parse(keyBundleSchema, legacy.bundle);

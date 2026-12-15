@@ -253,7 +253,13 @@ export async function authenticator() {
 }
 export async function workspaceState(id: string) {
   const rows = await db.batch(
-    ["vaults", "workspaces", "workspace_members", "workspace_invitations"].map((table) =>
+    [
+      "vaults",
+      "workspaces",
+      "workspace_members",
+      "workspace_invitations",
+      "workspace_key_grants",
+    ].map((table) =>
       db
         .prepare(
           `SELECT * FROM ${table} WHERE ${table.startsWith("workspace_") ? "workspace_id" : "id"} = ? ORDER BY id`,
@@ -283,13 +289,21 @@ export async function workspaceChange(user: User, target: string) {
     encryptedKey: vault.master,
     expiresAt: Date.now() + 600000,
   });
-  if (target === "join")
+  if (target === "join") {
+    const membershipId = crypto.randomUUID();
     return {
       workspace,
       path: "/workspaces/join",
       method: "POST",
-      body: { id, token, access: { ...access, vaultId: user.bundle.vaults[0].id }, keyVersion: 1 },
+      body: {
+        id,
+        token,
+        membershipId,
+        access: { ...access, vaultId: user.bundle.vaults[0].id, membershipId },
+        keyVersion: 1,
+      },
     };
+  }
   if (target === "invite")
     return {
       workspace,

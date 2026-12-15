@@ -95,6 +95,39 @@
     width: min(320px, calc(100vw - 48px));
     z-index: var(--layer-sidebar);
     box-shadow: 8px 0 32px rgb(15 23 42 / 0.18);
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .sidebarBackdrop:not([hidden]) {
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .swipingOpen .sidebar[role="dialog"] {
+    display: flex !important;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(320px, calc(100vw - 48px));
+    z-index: var(--layer-sidebar);
+    box-shadow: 8px 0 32px rgb(15 23 42 / 0.18);
+    transform: translate3d(var(--sidebar-swipe-x, -100%), 0, 0);
+    will-change: transform;
+    pointer-events: none;
+  }
+
+  .swipingOpen .sidebarBackdrop {
+    display: block !important;
+    z-index: var(--layer-backdrop) !important;
+    opacity: var(--sidebar-swipe-progress, 0);
+    pointer-events: none;
+  }
+
+  .swipingClose .sidebar[role="dialog"]:not([hidden]) {
+    transform: translate3d(var(--sidebar-swipe-x, 0px), 0, 0);
+    will-change: transform;
+  }
+
+  .swipingClose .sidebarBackdrop:not([hidden]) {
+    opacity: var(--sidebar-swipe-progress, 1);
   }
 
   .topbar {
@@ -114,9 +147,35 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .swipingOpen .sidebar[role="dialog"],
+  .swipingClose .sidebar[role="dialog"] {
+    transform: none;
+    will-change: auto;
+  }
+}
+
 @media (max-height: 600px) {
   .sidebar {
     overflow-y: auto;
     scrollbar-gutter: stable;
   }
+}
+
+.managementList {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.invitationRow {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
 }

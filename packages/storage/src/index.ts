@@ -11,25 +11,27 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
+import { readSaveBase } from "./conflicts";
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
   assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
+  createPendingRevision,
   nextAppliedLocalOrder,
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
-  withHistoryOrder,
   writeConfirmedRevisionRecord,
   type HistoryCursor,
   type LocalRevision,
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export { assertConflictVersion } from "./conflicts";
+export { assertConflictVersion, saveConflictDraft, StaleLocalRevisionError } from "./conflicts";
 export {
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
   withHistoryOrder,
   type HistoryCursor,
   type LocalRevision,
@@ -205,21 +207,15 @@ export class LocalStore extends Dexie {
   acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
     return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
   }
-  async save(item: EncryptedItem) {
+  async save(item: EncryptedItem, expectedRevision?: string | null) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
-      const previous = await this.items.get(item.id);
-      const pending = previous && (await this.queue.get(previous.item.revisionId));
-      const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
-      const localOrder = (previous?.localOrder ?? 0) + 1;
+      const { previous, pending, baseVersion, localOrder } = await readSaveBase(
+        this,
+        item.id,
+        expectedRevision,
+      );
       await this.revisions.put(
-        withHistoryOrder({
-          id: item.revisionId,
-          itemId: item.id,
-          item,
-          baseVersion,
-          initialBaseVersion: baseVersion,
-          localOrder,
-        }),
+        await createPendingRevision(this.revisions, item, pending, { baseVersion, localOrder }),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();

@@ -311,6 +311,10 @@ async function verifyMultiTabLockHandoff(
   const tab2 = await context.newPage();
   const tab2Auth = await sharePasskey(authA, tab2);
   await tab2.goto("/");
+  // Wait for the existing cloud session to be restored before requesting an unlock.
+  await expect(
+    tab2.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
   await tab2.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(tab2.getByRole("alert")).toContainText("別のタブ");
 

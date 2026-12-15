@@ -13,6 +13,7 @@ export const pendingBackupPagesSchema = (item: typeof encryptedItemSchema) =>
           initialBaseVersion: v.optional(
             v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
           ),
+          draftKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
           confirmed: v.optional(
             checkedObject({
               item,

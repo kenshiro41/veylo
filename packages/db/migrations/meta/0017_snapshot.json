@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e6a717ba-8894-4584-a7d3-eba454ac9b51",
+  "id": "7ec16581-f10a-4b9e-b6c5-6e63d6b83384",
   "prevId": "a5e3418d-f2a8-4dc3-b9bc-d50d7169365f",
   "tables": {
     "attachments": {
@@ -754,31 +754,12 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "last_activity_at": {
-          "name": "last_activity_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "family_id": {
-          "name": "family_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
         "sessions_user_expires": {
           "name": "sessions_user_expires",
           "columns": ["user_id", "expires_at"],
-          "isUnique": false
-        },
-        "sessions_family": {
-          "name": "sessions_family",
-          "columns": ["family_id"],
           "isUnique": false
         }
       },
@@ -1288,6 +1269,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "rotation_pending": {
+          "name": "rotation_pending",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         }
       },
       "indexes": {},

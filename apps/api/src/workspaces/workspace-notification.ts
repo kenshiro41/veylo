@@ -3,7 +3,7 @@ import { logFailure } from "../observability/log-failure";
 import { notifyRoomBestEffort } from "../room-bridge";
 import { roomName, scopeRoom } from "../sync/page-room-protocol";
 
-export function notifyWorkspace(c: Ctx, workspaceId?: string) {
+export function notifyWorkspace(c: Ctx, workspaceId?: string, memberLeft = false) {
   const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
   const target = { userId, workspaceId, pageId: scopeRoom };
   const context = {
@@ -16,6 +16,7 @@ export function notifyWorkspace(c: Ctx, workspaceId?: string) {
     body: {
       ...target,
       type: "workspace",
+      memberLeft: memberLeft || undefined,
       sessionId,
       sessionExpiresAt,
     },

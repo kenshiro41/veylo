@@ -153,6 +153,41 @@ test("reads history, preserves the latest selection and stops broadcasting after
   );
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(403);
 });
+test("delivers a body-only save while the initial selected-page history read is pending", async () => {
+  const author = socket("approved", Date.now() + 3600000, false, {});
+  const reader = socket("approved", Date.now() + 3600000, false, {});
+  room = scopedRoom([author, reader]);
+  const historyStarted = Promise.withResolvers<void>();
+  const releaseHistory = Promise.withResolvers<void>();
+  readHistory.mockImplementationOnce(async (_user, cursor) => {
+    historyStarted.resolve();
+    await releaseHistory.promise;
+    return { events: [], cursor, more: false };
+  });
+  const readId = crypto.randomUUID();
+  const reading = room.webSocketMessage(
+    reader,
+    JSON.stringify({ type: "read", id: readId, cursor: 0, pageId, selection: 1 }),
+  );
+  await historyStarted.promise;
+  const change = mutation();
+  try {
+    await room.webSocketMessage(author, JSON.stringify(change));
+    expect(author.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+      { type: "saved", mutationId: change.id, version: 1, cursor: 1 },
+    ]);
+    expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+      { type: "update", event: syncEvent(change.item) },
+    ]);
+  } finally {
+    releaseHistory.resolve();
+    await reading;
+  }
+  expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+    { type: "update", event: syncEvent(change.item) },
+    { type: "history", id: readId, history: { events: [], cursor: 0, more: false } },
+  ]);
+});
 test("a selective save acknowledges only the version and routes a title independently from the body", async () => {
   const change = mutation();
   change.item.navigation = v.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
@@ -448,4 +483,62 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
   } finally {
     logged.mockRestore();
   }
+});
+
+test("closes hibernated per-page workspace sockets and revokes unauthorized non-selective workspace sockets", async () => {
+  const workspaceId = crypto.randomUUID();
+  const legacySocket = socket("approved", Date.now() + 3600000, false);
+  legacySocket.serializeAttachment({
+    sessionId: "approved",
+    userId,
+    pageId,
+    workspaceId,
+    sessionExpiresAt: Date.now() + 3600000,
+    cursorNotifications: true,
+    selective: false,
+  });
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `${workspaceId}:${pageId}` },
+      getWebSockets: () => [legacySocket],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  await room.webSocketMessage(legacySocket, "ping");
+  expect(legacySocket.close).toHaveBeenCalledWith(1012, "SYNC_REQUIRED");
+  expect(legacySocket.send).not.toHaveBeenCalled();
+
+  const nonSelective = socket("revoked", Date.now() + 3600000, false);
+  nonSelective.serializeAttachment({
+    sessionId: "revoked",
+    userId,
+    pageId: "scope",
+    workspaceId,
+    sessionExpiresAt: Date.now() + 3600000,
+    selective: false,
+  });
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => [nonSelective],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  const response = await room.fetch(
+    new Request("https://internal/scope", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "workspace",
+        sessionId: "approved",
+        userId,
+        workspaceId,
+        pageId: "scope",
+        sessionExpiresAt: Date.now() + 10000,
+      }),
+    }),
+  );
+  expect(response.status).toBe(204);
+  expect(nonSelective.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
 });

@@ -124,8 +124,36 @@
     {
       "idx": 17,
       "version": "6",
-      "when": 1797053591675,
-      "tag": "0017_session_lifecycle",
+      "when": 1796638861199,
+      "tag": "0017_workspace_rotation_pending",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796638861200,
+      "tag": "0018_workspace_membership_fence",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796638861201,
+      "tag": "0019_workspace_key_distribution",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1796638861202,
+      "tag": "0020_workspace_rotation_checkpoints",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797325182815,
+      "tag": "0021_session_lifecycle",
       "breakpoints": true
     }
   ]

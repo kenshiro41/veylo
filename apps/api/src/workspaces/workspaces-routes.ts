@@ -14,9 +14,16 @@ import {
   workspaceStopSharingSchema,
   workspaceUpdateSchema,
 } from "@veylo/shared/requests";
-import { currentSession, type AppEnv, accounts, recent } from "../context";
+import { currentSession, type AppEnv, type Ctx, accounts, recent } from "../context";
 import { requireWorkspaceOwner, requireCurrentAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
+import {
+  claimWorkspaceGrantHandler,
+  listWorkspaceRecipientsHandler,
+  rotateWorkspaceHandler,
+  workspaceGrantOptionsHandler,
+  workspaceCheckpointHandler,
+} from "./workspace-rotation";
 import {
   createWorkspaceInvitation,
   joinWorkspace,
@@ -31,9 +38,16 @@ function requireWorkspaceGeneration(body: unknown) {
   }
   return body;
 }
-workspacesRoutes.get("/api/workspaces", async (c) =>
-  c.json(await accounts(c).listWorkspaces(currentSession(c).userId)),
-);
+function requireWorkspaceJoinClient(body: unknown) {
+  if (isRecord(body) && (!("keyVersion" in body) || !("membershipId" in body))) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  return body;
+}
+workspacesRoutes.get("/api/workspaces", async (c) => {
+  const { userId } = currentSession(c);
+  return c.json(await accounts(c).listWorkspaces(userId));
+});
 
 workspacesRoutes.get("/api/workspaces/:id/history/:generation", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
@@ -43,8 +57,16 @@ workspacesRoutes.get("/api/workspaces/:id/history/:generation", async (c) => {
 
 workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
-  const userId = await requireWorkspaceOwner(c, id);
-  return c.json(await accounts(c).listWorkspaceMembers(userId, id));
+  const userId = currentSession(c).userId;
+  const db = accounts(c);
+  const vault = await db.vault(userId, id);
+  if (vault?.kind !== "workspace" || vault.deleted) throw new HTTPException(403);
+  const members = await db.listWorkspaceMembers(userId, id);
+  return c.json(
+    vault.userId === userId
+      ? members
+      : members.map((member) => ({ userId: member.userId, role: member.role })),
+  );
 });
 workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
@@ -55,6 +77,18 @@ workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
     throw new HTTPException(404);
   }
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
+  return c.json({ ok: true });
+});
+workspacesRoutes.delete("/api/workspaces/:id/members/:memberId", async (c) => {
+  if (c.env.WORKSPACE_DEPARTURE_REVIEW !== "1") throw new HTTPException(404);
+  recent(c);
+  const id = v.parse(idSchema, c.req.param("id"));
+  const memberId = v.parse(idSchema, c.req.param("memberId"));
+  const userId = currentSession(c).userId;
+  if (!(await accounts(c, true).leaveWorkspace(userId, id, memberId))) {
+    throw new HTTPException(404);
+  }
+  c.executionCtx.waitUntil(Promise.all([notifyWorkspace(c, id, true), notifyWorkspace(c)]));
   return c.json({ ok: true });
 });
 
@@ -98,12 +132,48 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   c.executionCtx.waitUntil(notifyWorkspace(c, id));
   return c.json({ ok: true });
 });
+function reviewKeyDistribution(handler: (c: Ctx) => Promise<Response>) {
+  return (c: Ctx) => {
+    if (c.env.WORKSPACE_KEY_DISTRIBUTION !== "review") throw new HTTPException(404);
+    return handler(c);
+  };
+}
 
+workspacesRoutes.get(
+  "/api/workspaces/:id/recipients",
+  reviewKeyDistribution(listWorkspaceRecipientsHandler),
+);
+workspacesRoutes.get(
+  "/api/workspaces/:id/checkpoints/:generation",
+  reviewKeyDistribution(workspaceCheckpointHandler),
+);
+workspacesRoutes.post("/api/workspaces/:id/rotate", reviewKeyDistribution(rotateWorkspaceHandler));
+workspacesRoutes.post(
+  "/api/workspaces/:id/grant/options",
+  reviewKeyDistribution(workspaceGrantOptionsHandler),
+);
+workspacesRoutes.post(
+  "/api/workspaces/:id/grant",
+  reviewKeyDistribution(claimWorkspaceGrantHandler),
+);
+
+workspacesRoutes.get("/api/workspaces/:id/invitations", async (c) => {
+  const workspaceId = v.parse(idSchema, c.req.param("id"));
+  const userId = await requireWorkspaceOwner(c, workspaceId);
+  return c.json(await accounts(c).listWorkspaceInvitations(userId, workspaceId));
+});
 workspacesRoutes.post("/api/workspaces/:id/invitations", async (c) => {
   const workspaceId = v.parse(idSchema, c.req.param("id"));
   const input = v.parse(workspaceInvitationCreateSchema, await c.req.json());
   const userId = await requireWorkspaceOwner(c, workspaceId);
   return c.json(await createWorkspaceInvitation(accounts(c), userId, workspaceId, input), 201);
+});
+workspacesRoutes.delete("/api/workspaces/:id/invitations/:invitationId", async (c) => {
+  const workspaceId = v.parse(idSchema, c.req.param("id"));
+  const id = v.parse(idSchema, c.req.param("invitationId"));
+  const userId = await requireWorkspaceOwner(c, workspaceId);
+  await accounts(c).cancelWorkspaceInvitation(userId, workspaceId, id);
+  return c.json({ ok: true });
 });
 workspacesRoutes.post("/api/workspaces/invitations/preview", async (c) => {
   const { id, token } = v.parse(invitationTokenSchema, await c.req.json());
@@ -130,7 +200,7 @@ workspacesRoutes.post("/api/workspaces/invitations/history", async (c) => {
   return c.json(segments);
 });
 workspacesRoutes.post("/api/workspaces/join", async (c) => {
-  const input = v.parse(workspaceJoinSchema, requireWorkspaceGeneration(await c.req.json()));
+  const input = v.parse(workspaceJoinSchema, requireWorkspaceJoinClient(await c.req.json()));
   await joinWorkspace(accounts(c), currentSession(c).userId, input);
   return c.json({ ok: true });
 });

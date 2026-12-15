@@ -9,7 +9,7 @@ import { type VaultSync } from "@/application/sync/vault-sync.client";
 import { type VaultCore } from "@/application/vault-core.client";
 import { type VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 export type VaultActions = Pick<VaultLifecycle, keyof VaultLifecycle> &
-  Pick<VaultWorkspaces, keyof VaultWorkspaces> &
+  Omit<VaultWorkspaces, "workspaceScope"> &
   Pick<VaultReading, keyof VaultReading> &
   Pick<VaultPages, keyof VaultPages> &
   Pick<VaultSync, keyof VaultSync> &

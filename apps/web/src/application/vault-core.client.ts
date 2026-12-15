@@ -289,6 +289,7 @@ export class VaultCore {
     this.runtime.loadedGeneration = -1;
     this.runtime.loadedAccountGeneration = -1;
     for (const url of this.runtime.attachmentUrls) this.runtime.releaseAttachmentUrl(url);
+    this.runtime.pendingPageEdits.clear();
     this.runtime.dirtyPages.clear();
     set({ unsaved: 0, saveFailed: false, uncachedPages: new Set() });
   };
@@ -356,7 +357,9 @@ export class VaultCore {
   personalVault = () => useVault.getState().bundle?.vaults.find((vault) => vault.kind === "notes");
   notesVault = () => {
     const state = useVault.getState();
-    const workspace = state.workspaces.find((w) => w.id === state.workspaceId && w.access);
+    const workspace = state.workspaces.find(
+      (w) => w.id === state.workspaceId && (w.access || w.grantRequired),
+    );
     return workspace
       ? { id: workspace.id, keyVersion: workspace.keyVersion ?? 1, kind: "notes" as const }
       : this.personalVault();

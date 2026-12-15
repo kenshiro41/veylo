@@ -18,6 +18,7 @@ import {
   keyVersionSchema,
   loginOptionsResponseSchema,
   passkeyRevokeResponseSchema,
+  pendingWorkspaceInvitationSchema,
   pullSchema,
   reauthOptionsResponseSchema,
   registerOptionsResponseSchema,
@@ -26,7 +27,11 @@ import {
   sessionSchema,
   streamPageSchema,
   workspaceInvitationPreviewSchema,
+  workspaceKeyGrantResponseSchema,
+  workspaceCheckpointSchema,
   workspaceMemberSchema,
+  workspaceRecipientDeviceSchema,
+  workspaceRotateResponseSchema,
   workspaceSchema,
 } from "@veylo/shared";
 import { type KeyHistorySegment, keyHistoryPageSchema } from "@veylo/shared/key-history";
@@ -51,10 +56,12 @@ import type {
   SyncStreamBody,
   SyncWorkspace,
   TurnstileVerifyBody,
+  WorkspaceGrantClaimBody,
   WorkspaceInvitationCreateBody,
   WorkspaceInvitationHistoryBody,
   WorkspaceJoinBody,
   WorkspaceMemberUpdateBody,
+  WorkspaceRotateBody,
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
@@ -256,6 +263,31 @@ export const api = {
       stopSharing: async (id: string, body: WorkspaceStopSharingBody) => {
         await request(`/workspaces/${id}/stop-sharing`, body);
       },
+      recipients: async (id: string, signal?: AbortSignal) =>
+        v.parse(
+          v.array(workspaceRecipientDeviceSchema),
+          await get(`/workspaces/${encodeURIComponent(id)}/recipients`, signal),
+        ),
+      checkpoint: async (id: string, generation: number) =>
+        v.parse(
+          workspaceCheckpointSchema,
+          await get(`/workspaces/${encodeURIComponent(id)}/checkpoints/${generation}`),
+        ),
+      rotate: async (id: string, body: WorkspaceRotateBody) =>
+        v.parse(
+          workspaceRotateResponseSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/rotate`, body),
+        ),
+      grantOptions: async (id: string) =>
+        v.parse(
+          deviceChallengeSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/grant/options`, {}),
+        ),
+      claimGrant: async (id: string, body: WorkspaceGrantClaimBody) =>
+        v.parse(
+          workspaceKeyGrantResponseSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/grant`, body),
+        ),
       join: async (body: WorkspaceJoinBody) => {
         await request("/workspaces/join", body);
       },
@@ -268,10 +300,29 @@ export const api = {
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },
+        leave: async (workspaceId: string, memberId: string) => {
+          await request(
+            `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+            {},
+            "DELETE",
+          );
+        },
       },
       invitations: {
+        list: async (workspaceId: string, signal?: AbortSignal) =>
+          v.parse(
+            v.array(pendingWorkspaceInvitationSchema),
+            await get(`/workspaces/${encodeURIComponent(workspaceId)}/invitations`, signal),
+          ),
         create: async (workspaceId: string, body: WorkspaceInvitationCreateBody) => {
           await request(`/workspaces/${workspaceId}/invitations`, body);
+        },
+        cancel: async (workspaceId: string, invitationId: string) => {
+          await request(
+            `/workspaces/${encodeURIComponent(workspaceId)}/invitations/${encodeURIComponent(invitationId)}`,
+            {},
+            "DELETE",
+          );
         },
         preview: async (body: InvitationTokenBody) =>
           v.parse(

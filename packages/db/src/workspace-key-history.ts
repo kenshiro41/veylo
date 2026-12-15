@@ -7,11 +7,12 @@ import {
   MAX_LEGACY_KEYS,
   keyHistorySegmentSchema,
 } from "@veylo/shared/key-history";
-import { databaseNow } from "./authorization";
+import { databaseNow, workspaceRotationReady } from "./authorization";
 import {
   keyHistorySegments,
   vaults,
   workspaceInvitations,
+  workspaceKeyGrants,
   workspaceMembers,
   workspaces,
 } from "./schema";
@@ -43,7 +44,8 @@ export function invitationHistoryScope(
     and ${keyHistorySegments.vaultId} = (
       select i.workspace_id from workspace_invitations i inner join vaults w on w.id = i.workspace_id
       where i.id = ${id} and i.token_hash = ${hash} and i.expires_at > ${databaseNow}
-        and w.kind = 'workspace' and w.deleted = 0 and w.key_version = ${keyVersion})`;
+        and w.kind = 'workspace' and w.deleted = 0 and w.key_version = ${keyVersion}
+        and ${workspaceRotationReady(sql`w.id`)})`;
 }
 
 function rotationSegment(workspace: Workspace, keyVersion: number) {
@@ -104,7 +106,7 @@ export async function stopWorkspaceSharing(
   const access = JSON.stringify(wrappingKey);
   const ownsCurrent = sql`exists (select 1 from vaults where id = ${workspace.id}
     and user_id = ${userId} and kind = 'workspace' and deleted = 0
-    and key_version = ${baseVersion} and exists (select 1 from workspace_members
+    and key_version = ${baseVersion} and not exists (select 1 from workspaces w where w.id = ${workspace.id} and w.last_rotation_checkpoint is not null) and exists (select 1 from workspace_members
       where workspace_id = ${workspace.id} and user_id = ${userId}))`;
   const metadata = workspace.metadata && JSON.stringify(workspace.metadata);
   const metadataMatches = sql`exists (select 1 from workspaces where id = ${workspace.id}
@@ -131,7 +133,7 @@ export async function stopWorkspaceSharing(
       ),
     db
       .update(workspaces)
-      .set({ metadata: workspace.metadata })
+      .set({ metadata: workspace.metadata, rotationPending: false })
       .where(and(eq(workspaces.id, workspace.id), changedOwner)),
     db
       .update(vaults)
@@ -155,6 +157,9 @@ export async function stopWorkspaceSharing(
     db
       .delete(workspaceInvitations)
       .where(and(eq(workspaceInvitations.workspaceId, workspace.id), ownsNext)),
+    db
+      .delete(workspaceKeyGrants)
+      .where(and(eq(workspaceKeyGrants.workspaceId, workspace.id), ownsNext)),
   ]);
   return result[0].meta.changes === 1;
 }

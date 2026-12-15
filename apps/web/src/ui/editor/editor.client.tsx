@@ -20,7 +20,7 @@ import {
   pageDocument,
   releaseAttachmentUrl,
   report,
-  updatePage,
+  saveEditorBody,
   uploadAttachment,
   useVault,
 } from "@/application/vault.client";
@@ -39,6 +39,11 @@ import {
 } from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
+import {
+  EditorLinkToolbar,
+  handleEditorLinkClick,
+  ReadOnlyLinkToolbarController,
+} from "@/ui/editor/editor-link-toolbar.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
   CompactFormattingToolbarController,
@@ -82,7 +87,8 @@ function usePageEditor(item: Pick<Item, "id">) {
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter, restoreYUndoOnRemount],
-      uploadFile: (file) => uploadAttachment(file, item),
+      links: { onClick: handleEditorLinkClick },
+      uploadFile: (file) => uploadAttachment(file, page),
       resolveFileUrl: attachments.resolve,
     }),
     [page.doc],
@@ -100,23 +106,35 @@ function useEditorSave(
   useEffect(() => {
     let pendingEdit = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      if (!pendingEdit || useVault.getState().phase !== "open") return;
+    const submit = () => {
+      if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return false;
       pendingEdit = false;
       try {
         // VaultPages owns submitted writes, failure reporting and retries.
-        updatePage(itemId, { blocks: editor.document }).catch(() => {});
+        saveEditorBody(itemId, doc).catch(() => {});
+        return true;
       } catch (error) {
         pendingEdit = true;
         report(error);
+        return false;
       }
     };
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      submit();
+    };
+    const saveBatch = () => {
+      timer = submit() ? setTimeout(saveBatch, 450) : undefined;
+    };
     const markDirty = () => {
+      if (doc.isDestroyed || useVault.getState().phase !== "open") return;
       pendingEdit = true;
       markPageDirty(itemId);
-      timer ??= setTimeout(flush, 450);
+      if (timer !== undefined) return;
+      // Let the current editor transaction finish, without waiting for a lifecycle event.
+      queueMicrotask(submit);
+      timer = setTimeout(saveBatch, 450);
     };
     const unsubscribe = readOnly ? undefined : editor.onChange(markDirty, false);
     const onUndoRedo = (transaction: Y.Transaction) => {
@@ -129,6 +147,7 @@ function useEditorSave(
     const visibility = () => {
       if (document.hidden) flush();
     };
+    document.addEventListener("compositionend", flush);
     window.addEventListener("veylo:flush", flush);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visibility);
@@ -136,6 +155,7 @@ function useEditorSave(
       flush();
       unsubscribe?.();
       if (!readOnly) doc.off("afterTransaction", onUndoRedo);
+      document.removeEventListener("compositionend", flush);
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
@@ -217,7 +237,10 @@ export default function Editor({
               floatingUIOptions={emojiPickerFloatingOptions}
             />
             <FilePanelController floatingUIOptions={filePanelFloatingOptions} />
-            <LinkToolbarController floatingUIOptions={linkToolbarFloatingOptions} />
+            <LinkToolbarController
+              linkToolbar={EditorLinkToolbar}
+              floatingUIOptions={linkToolbarFloatingOptions}
+            />
             <TableHandlesController
               tableHandle={EditorTableHandle}
               tableCellHandle={EditorTableCellHandle}
@@ -238,7 +261,9 @@ export default function Editor({
               </>
             )}
           </>
-        ) : null}
+        ) : (
+          <ReadOnlyLinkToolbarController />
+        )}
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
   );

@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type OobApprovalCommit } from "@veylo/shared";
 import { databaseNow, liveSessionAlias } from "./authorization";
 import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
+import { revokeOtherDevicesStatements } from "./device-revocation-queries";
 import { hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
 import { challenges, deviceKeyGrants, devices, passkeys, sessions, users } from "./schema";
 
@@ -201,34 +202,6 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
     return true;
   }
 
-  private revokeOtherDevicesOps(userId: string, deviceId: string) {
-    const revoked = sql`select id from devices where user_id = ${userId} and status = 'revoked'`;
-    return [
-      this.db
-        .update(devices)
-        .set({ status: "revoked" })
-        .where(
-          and(
-            eq(devices.userId, userId),
-            ne(devices.id, deviceId),
-            ne(devices.status, "revoked"),
-            sql`changes() = 1`,
-          ),
-        ),
-      this.db
-        .delete(sessions)
-        .where(and(eq(sessions.userId, userId), inArray(sessions.deviceId, sql`(${revoked})`))),
-      this.db
-        .delete(deviceKeyGrants)
-        .where(
-          and(
-            eq(deviceKeyGrants.userId, userId),
-            inArray(deviceKeyGrants.targetDeviceId, sql`(${revoked})`),
-          ),
-        ),
-    ] as const;
-  }
-
   async recoverPendingDevice(
     userId: string,
     deviceId: string,
@@ -274,7 +247,7 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
     const [approved] = await this.db.batch([
       approveStmt,
       ...grantOps,
-      ...(input.revokeOtherDevices ? this.revokeOtherDevicesOps(userId, deviceId) : []),
+      ...(input.revokeOtherDevices ? revokeOtherDevicesStatements(this.db, userId, deviceId) : []),
     ]);
     return approved.meta.changes === 1;
   }

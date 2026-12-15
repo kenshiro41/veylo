@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import { requireValue } from "@veylo/shared";
 import { MAX_LEGACY_KEYS, type KeyHistorySegment } from "@veylo/shared/key-history";
 import { d1 } from "../../../tests/fixtures/d1";
-import { accounts, register, registerFixtureHooks } from "./db.fixture";
+import { accounts, register, registerFixtureHooks, workspaceJoin } from "./db.fixture";
 import { database, eq, schema, D1AccountRepository } from "./index";
 
 registerFixtureHooks();
@@ -62,32 +62,47 @@ async function fixture(keyVersion: number) {
     memberId: member.id,
     deviceId: registeredMember.deviceId,
     nextMetadata: vault.recovery,
-    memberAccess: { ...access, vaultId: member.vaults[0].id },
+    join: workspaceJoin(member, keyVersion),
   };
 }
 
+it("rejects missing or mismatched membership IDs without consuming the invitation", async () => {
+  const { ownerDb, memberDb, invite, ownerId, memberId, join } = await fixture(1);
+  const { id, tokenHash } = invite;
+  expect((await ownerDb.addInvitation(invite, 1, ownerId)).meta.changes).toBe(1);
+
+  const { membershipId, ...legacyAccess } = join.access;
+  for (const access of [legacyAccess, join.access]) {
+    const missingId = { access, keyVersion: 1 };
+    // @ts-expect-error Older callers can still omit the required ID at runtime.
+    expect(await memberDb.joinWorkspace(memberId, id, tokenHash, missingId)).toBe(false);
+  }
+  expect(
+    await memberDb.joinWorkspace(memberId, id, tokenHash, {
+      membershipId,
+      access: legacyAccess,
+      keyVersion: 1,
+    }),
+  ).toBe(false);
+  expect(
+    await memberDb.joinWorkspace(memberId, id, tokenHash, {
+      ...join,
+      membershipId: crypto.randomUUID(),
+    }),
+  ).toBe(false);
+  expect(await memberDb.vault(memberId, invite.workspaceId)).toBeUndefined();
+  expect(await memberDb.invitation(id, tokenHash, memberId)).toBeDefined();
+  expect(await memberDb.joinWorkspace(memberId, id, tokenHash, join)).toBe(true);
+});
+
 it("migrates the maximum legacy generation in one batch and leaves no partial state on conflicts", async () => {
   const base = MAX_LEGACY_KEYS;
-  const {
-    db,
-    ownerDb,
-    memberDb,
-    workspace,
-    invite,
-    ownerId,
-    memberId,
-    memberAccess,
-    nextMetadata,
-  } = await fixture(base);
+  const { db, ownerDb, memberDb, workspace, invite, ownerId, memberId, join, nextMetadata } =
+    await fixture(base);
   const { id } = workspace;
   const pending = { ...invite, id: crypto.randomUUID() };
   expect((await ownerDb.addInvitation(invite, base, ownerId)).meta.changes).toBe(1);
-  expect(
-    await memberDb.joinWorkspace(memberId, invite.id, invite.tokenHash, {
-      access: memberAccess,
-      keyVersion: base,
-    }),
-  ).toBe(true);
+  expect(await memberDb.joinWorkspace(memberId, invite.id, invite.tokenHash, join)).toBe(true);
   expect((await ownerDb.addInvitation(pending, base, ownerId)).meta.changes).toBe(1);
 
   const history = segment(id, base);
@@ -180,7 +195,7 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
 
 it("pages approved member and live invitation history within the current generation", async () => {
   const current = 41;
-  const { db, ownerDb, memberDb, workspace, invite, ownerId, memberId, deviceId, memberAccess } =
+  const { db, ownerDb, memberDb, workspace, invite, ownerId, memberId, deviceId, join } =
     await fixture(current);
   const { id } = workspace;
   const history = [segment(id, 1)];
@@ -234,7 +249,6 @@ it("pages approved member and live invitation history within the current generat
   );
   expect(await memberDb.invitationKeyHistory(memberId, { ...token, id: expired.id })).toEqual([]);
 
-  const join = { access: memberAccess, keyVersion: current };
   expect(await memberDb.joinWorkspace(memberId, invite.id, invite.tokenHash, join)).toBe(false);
   expect(
     await memberDb.joinWorkspace(memberId, invite.id, invite.tokenHash, {

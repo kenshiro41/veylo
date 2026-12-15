@@ -11,6 +11,7 @@ import {
   reserveAuthFailureAttempt,
 } from "./auth-rate-limits";
 import { liveSessionAlias, sessionDeadline } from "./authorization";
+import { revokeDeviceCleanupStatements } from "./device-revocation-queries";
 import {
   users,
   devices,
@@ -224,23 +225,6 @@ export class D1AccountRepository extends D1SessionRepository {
       .from(devices)
       .where(eq(devices.userId, userId));
   }
-  private revokeCleanupStatements(userId: string, id: string) {
-    const revokedGuard = sql`exists (select 1 from devices d where d.id = ${id} and d.user_id = ${userId} and d.status = 'revoked')`;
-    return [
-      this.db
-        .delete(sessions)
-        .where(and(eq(sessions.deviceId, id), eq(sessions.userId, userId), revokedGuard)),
-      this.db
-        .delete(deviceKeyGrants)
-        .where(
-          and(
-            eq(deviceKeyGrants.targetDeviceId, id),
-            eq(deviceKeyGrants.userId, userId),
-            revokedGuard,
-          ),
-        ),
-    ];
-  }
   private async handleDeviceChangeMiss(userId: string, revokingApproved: boolean): Promise<false> {
     await this.assertAuthorized(userId);
     if (revokingApproved) throw new Error("LAST_APPROVED_DEVICE");
@@ -270,7 +254,7 @@ export class D1AccountRepository extends D1SessionRepository {
         ),
       );
     const cleanup = [];
-    if (action === "revoke") cleanup.push(...this.revokeCleanupStatements(userId, id));
+    if (action === "revoke") cleanup.push(...revokeDeviceCleanupStatements(this.db, userId, id));
     const [updated] = await this.db.batch([updateStmt, ...cleanup]);
     if (updated.meta.changes === 0) return this.handleDeviceChangeMiss(userId, revokingApproved);
     return true;

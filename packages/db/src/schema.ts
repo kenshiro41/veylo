@@ -9,6 +9,8 @@ import {
 } from "drizzle-orm/sqlite-core";
 import type {
   Workspace,
+  WorkspaceCheckpoint,
+  WorkspaceKeyGrant,
   Envelope,
   KeyBundle,
   EncryptedItem,
@@ -156,6 +158,7 @@ export const challenges = sqliteTable("auth_challenges", {
       "reauth",
       "add-passkey",
       "device-grant",
+      "workspace-grant",
       "device-approval-request",
       "device-recover",
       "device-enroll",
@@ -239,7 +242,53 @@ export const workspaces = sqliteTable("workspaces", {
     .notNull()
     .references(() => users.id),
   metadata: text({ mode: "json" }).$type<Envelope>(),
+  rotationPending: integer({ mode: "boolean" }).notNull().default(false),
+  lastRotationCommit: text(),
+  lastRotationDigest: text(),
+  lastRotationCheckpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>(),
 });
+export const workspaceRotationCheckpoints = sqliteTable(
+  "workspace_rotation_checkpoints",
+  {
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    keyVersion: integer().notNull(),
+    digest: text().notNull(),
+    checkpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.keyVersion] })],
+);
+export const workspaceKeyGrants = sqliteTable(
+  "workspace_key_grants",
+  {
+    id: text().primaryKey(),
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    keyVersion: integer().notNull(),
+    membershipId: text().notNull(),
+    targetUserId: text()
+      .notNull()
+      .references(() => users.id),
+    targetDeviceId: text()
+      .notNull()
+      .references(() => devices.id),
+    targetKeyFingerprint: text().notNull(),
+    approverDeviceId: text().notNull(),
+    approverSignPublicKey: text().notNull(),
+    approverKeyFingerprint: text().notNull(),
+    suite: text().$type<WorkspaceKeyGrant["suite"]>().notNull(),
+    ephemeralPublicKey: text().notNull(),
+    wrappedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+    signature: text().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [
+    uniqueIndex("workspace_key_grants_target").on(t.workspaceId, t.targetDeviceId),
+    index("workspace_key_grants_membership").on(t.workspaceId, t.membershipId),
+  ],
+);
 export const workspaceMembers = sqliteTable(
   "workspace_members",
   {
@@ -254,6 +303,7 @@ export const workspaceMembers = sqliteTable(
     role: text({ enum: ["viewer", "editor"] })
       .notNull()
       .default("editor"),
+    joinedKeyVersion: integer().notNull().default(1),
   },
   (t) => [
     uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),

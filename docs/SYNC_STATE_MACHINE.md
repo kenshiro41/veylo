@@ -85,7 +85,9 @@ stateDiagram-v2
   Running --> DeferredSwitch : "changingWorkspace === true"
   DeferredSwitch --> Running : "clearChangingWorkspace -> syncAfterWorkspaceUpdate()"
   Coalesced --> Running : "loop next syncIteration with merged SyncWork"
-  Running --> Synced : "iteration ok & no queued updates & same scope/lockEpoch"
+  Running --> Synced : "iteration ok & no incomplete work & same scope/lockEpoch"
+  Running --> KeyPending : "active workspace key receipt pending"
+  KeyPending --> Running : "manual sync / metadata status / reconnect"
   Running --> Retrying : "background/recoverable error (not locked/stopped)"
   Retrying --> Running : "pollSync() / next sync request"
   Running --> Error : "foreground syncNow() rejects"
@@ -103,6 +105,8 @@ stateDiagram-v2
 | `Running`     | バックグラウンドでの一時的通信障害                  | `Retrying`         | 未完了の作業をキューへ戻し、次の同期要求で再試行。`syncNow()` からはエラーを呼び出し元へ伝播     |
 
 同期中の `401 SESSION_EXPIRED` は別タブでの Cookie 交換でも起こります。ログアウトは排他ロック内で同期の終了を待つため、同期の再確認は共有ロックを待たずに取得します（`ifAvailable: true`）。取得できない場合は旧 Cookie で失効を判定せず、その回の同期を終了します。ロック競合時も `/api/me` の一時障害時も `SyncWork.verifySession` を保持し、ソケットが接続済みでも `pollSync()` で再試行します。確認成功までは鍵取得・未送信データの送信を保留します。同じ利用者と承認端末を確認して再開し、401 確定や利用者・端末の不一致では古い同期を終了します。明示的な端末失効はロック処理へ進みます。
+
+同期完了は選択中ワークスペースの受信処理とアカウント内の送信対象・共有鍵受領状態を評価します。失効していないワークスペースに `keyPending` が残る場合は、未送信・未保存・競合がなくても `共有鍵の受領待ち` とし、完了を表示しません。鍵受領は通常の同期要求またはステータス通知で再試行し、鍵受領待ちのワークスペース以外の同期は継続します。非選択ワークスペースの全本文取得を保証する状態ではありません。
 
 ### 2.3 受信適用・競合復旧・鍵更新
 

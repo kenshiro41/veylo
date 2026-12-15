@@ -279,9 +279,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "packages/sync/src/index.ts",
-    "snippet": "event.item.id !== queued.item.id",
+    "snippet": "JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==\n      JSON.stringify(v.parse(encryptedItemSchema, queued.item))",
     "mutator": "ConditionalExpression",
-    "original": "event.item.id !== queued.item.id",
+    "original": "JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==\n      JSON.stringify(v.parse(encryptedItemSchema, queued.item))",
     "replacement": "false"
   },
   {

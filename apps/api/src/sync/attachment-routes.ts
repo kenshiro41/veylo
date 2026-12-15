@@ -45,10 +45,12 @@ async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, obje
     );
     if (stored.meta.changes === 0) {
       await db.assertAuthorized(userId);
-      if ((await db.vault(userId, asset.vaultId))?.writable === false) {
+      const current = await db.vault(userId, asset.vaultId);
+      if (!current || current.deleted) throw new HTTPException(404);
+      if (!current.writable) {
         throw new HTTPException(403, { message: "WORKSPACE_READ_ONLY" });
       }
-      if (!(await db.attachment(id))) {
+      if (current.keyVersion !== asset.keyVersion || !(await db.attachment(id))) {
         throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
       } // Another request may have registered the same immutable attachment first.
       await storeImmutableAttachment(c, id, objectKey, asset);
@@ -90,5 +92,11 @@ export async function getAttachment(c: Ctx) {
   }
   const file = await c.env.FILES.get(attachment.objectKey);
   if (!file) throw new HTTPException(502, { message: "ATTACHMENT_STORAGE_MISSING" });
-  return c.json(v.parse(attachmentSchema, JSON.parse(await file.text())));
+  const asset = v.parse(attachmentSchema, JSON.parse(await file.text()));
+  await db.assertAuthorized(userId);
+  const current = await db.vault(userId, attachment.vaultId);
+  if (!current || current.deleted) {
+    throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
+  }
+  return c.json(asset);
 }

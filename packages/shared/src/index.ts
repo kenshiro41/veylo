@@ -5,9 +5,29 @@ import { keyBundleSchema } from "./key-bundle";
 import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import { accountDisplayNameEnvelopeSchema, b64, envelopeSchema, idSchema } from "./primitives";
 import { checkedObject, checkedVariant } from "./validation";
+import { workspaceRoleSchema } from "./workspace-grants";
 export * from "./primitives";
 export * from "./device-auth";
 export * from "./device-approval";
+export {
+  WORKSPACE_GRANT_SUITE,
+  type WorkspaceGrantPayload,
+  workspaceCheckpointBodySchema,
+  workspaceCheckpointSchema,
+  workspaceKeyGrantResponseSchema,
+  workspaceKeyGrantSchema,
+  workspaceRecipientDeviceSchema,
+  workspaceRoleSchema,
+  workspaceRotateResponseSchema,
+  workspaceCheckpointTranscript,
+  workspaceGrantAAD,
+  workspaceGrantSignTranscript,
+  type WorkspaceCheckpoint,
+  type WorkspaceCheckpointBody,
+  type WorkspaceKeyGrant,
+  type WorkspaceRecipientDevice,
+  type WorkspaceRole,
+} from "./workspace-grants";
 export {
   kdfSchema,
   keyBundleSchema,
@@ -102,23 +122,34 @@ export type Attachment = v.InferOutput<typeof attachmentSchema>;
 export const workspaceAccessSchema = checkedObject({
   vaultId: idSchema,
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  membershipId: v.optional(idSchema),
   wrappedKey: envelopeSchema,
 });
 export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
-export const workspaceRoleSchema = v.picklist(["viewer", "editor"]);
-export type WorkspaceRole = v.InferOutput<typeof workspaceRoleSchema>;
 export const workspaceMemberSchema = checkedObject({
-  id: idSchema,
+  id: v.optional(idSchema),
   userId: idSchema,
   role: workspaceRoleSchema,
 });
 export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
+export const pendingWorkspaceInvitationSchema = checkedObject({
+  id: idSchema,
+  role: workspaceRoleSchema,
+  expiresAt: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+
 const workspaceFields = checkedObject({
   id: idSchema,
   ownerId: idSchema,
   keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   history: v.optional(keyHistorySegmentSchema),
   revoked: v.optional(v.boolean()),
+  membershipId: v.optional(idSchema),
+  joinedKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  rotationPending: v.optional(v.boolean()),
+  keyPending: v.optional(v.boolean()),
+  grantRequired: v.optional(v.boolean()),
+  grantDeviceId: v.optional(idSchema),
   metadata: v.nullable(envelopeSchema),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
@@ -136,6 +167,17 @@ function validWorkspaceHistory({
 }
 export const workspaceSchema = v.pipe(...workspaceFields.pipe, v.check(validWorkspaceHistory));
 export type Workspace = v.InferOutput<typeof workspaceSchema>;
+export function withoutWorkspaceMembership({
+  membershipId: _id,
+  joinedKeyVersion: _joined,
+  rotationPending: _pending,
+  keyPending: _keyPending,
+  grantRequired: _grant,
+  grantDeviceId: _grantDevice,
+  ...workspace
+}: Workspace) {
+  return workspace;
+}
 const workspaceInvitationPreviewFields = checkedObject({
   ...workspaceSchema.pipe[1].entries,
   keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),

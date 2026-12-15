@@ -238,6 +238,7 @@ export class VaultRotation {
           { vaultId, keyVersion, id: row.id, deleted: row.item.deleted },
           value,
         ),
+        row.item.revisionId,
       );
     }
   }
