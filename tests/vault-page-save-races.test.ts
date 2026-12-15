@@ -9,16 +9,24 @@ import {
 } from "@/application/pages/page-crdt.client";
 import { runtime } from "@/application/vault-runtime.client";
 import {
+  ensurePageDocument,
   movePage,
   pageDocument,
   retryLocalSaves,
   save,
+  switchWorkspace,
   syncNow,
   updatePage,
+  uploadAttachment,
   useVault,
 } from "@/application/vault.client";
 import { createItem, itemSchema, orderedPages } from "../packages/core/src/index";
-import { decryptItem, encryptItem } from "../packages/crypto/src/index";
+import {
+  decryptItem,
+  encryptItem,
+  newWorkspace,
+  unlockWorkspaces,
+} from "../packages/crypto/src/index";
 import { type SyncEvent, mutationSchema, recordSchema } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
@@ -251,4 +259,139 @@ it("retains queued metadata edits when the first document read fails", async () 
   expect(persisted.icon).toBe("test");
   expect(useVault.getState().unsaved).toBe(0);
   expect(useVault.getState().saveFailed).toBe(false);
+});
+
+it.each(["viewer", "keyPending"] as const)(
+  "recovers a failed local edit into encrypted outbox after %s transition without pushing or deadlocking",
+  async (transition) => {
+    const personalId = requireValue(useVault.getState().workspaceId);
+    const shared = {
+      ...(await newWorkspace(initial.bundle, initial.keys, "Shared")),
+      role: "editor" as const,
+    };
+    await unlockWorkspaces(initial.keys, initial.bundle, [shared]);
+    const sharedKeyV1 = requireValue(initial.keys.get(shared.id));
+    await currentDb().meta.put({ key: "workspaces", value: [shared] });
+
+    const confirmedPage = { ...createItem(), title: "Confirmed server snapshot" };
+    const confirmedCipher = await encryptItem(
+      sharedKeyV1,
+      shared.id,
+      1,
+      confirmedPage.id,
+      confirmedPage,
+    );
+    await currentDb().apply(syncEvent(confirmedCipher, 1, 1));
+    await switchWorkspace(shared.id);
+
+    vi.spyOn(currentDb(), "save").mockRejectedValueOnce(
+      new DOMException("full", "QuotaExceededError"),
+    );
+    await expect(
+      updatePage(confirmedPage.id, { title: "Pre-downgrade offline draft" }),
+    ).rejects.toThrow("full");
+    expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
+
+    const pushed: unknown[] = [];
+    const remoteWorkspace =
+      transition === "viewer"
+        ? { ...shared, role: "viewer" as const }
+        : {
+            ...shared,
+            access: undefined,
+            grantRequired: true,
+            keyVersion: 2,
+          };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (url === "/api/workspaces") return Response.json([remoteWorkspace]);
+        if (url.includes("/grant")) return Response.json({ error: "NOT_READY" }, { status: 404 });
+        if (url === "/api/sync" && init?.method === "POST") {
+          pushed.push(jsonBody(init));
+          return Response.json({}, { status: 403 });
+        }
+        return syncPullResponse(url, [syncEvent(confirmedCipher, 1, 1)]);
+      }),
+    );
+    useVault.setState({ session: testSession() });
+    await syncNow();
+
+    expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
+    await retryLocalSaves();
+
+    expect(useVault.getState()).toMatchObject({
+      unsaved: 0,
+      saveFailed: false,
+      selected: confirmedPage.id,
+    });
+    expect(useVault.getState().items.find(({ id }) => id === confirmedPage.id)?.title).toBe(
+      "Confirmed server snapshot",
+    );
+    expect(pushed).toEqual([]);
+
+    const queued = await currentDb().queueByVault(shared.id);
+    expect(queued).toHaveLength(1);
+    expect(queued[0].item.keyVersion).toBe(1);
+    expect(v.parse(itemSchema, await decryptItem(sharedKeyV1, queued[0].item)).title).toBe(
+      "Pre-downgrade offline draft",
+    );
+
+    await switchWorkspace(personalId);
+    expect(useVault.getState().workspaceId).toBe(personalId);
+  },
+);
+
+it("keeps cached shared pages readable when an editor workspace enters keyPending and tracks interrupted attachments in pending", async () => {
+  const shared = {
+    ...(await newWorkspace(initial.bundle, initial.keys, "Team")),
+    role: "editor" as const,
+  };
+  await unlockWorkspaces(initial.keys, initial.bundle, [shared]);
+  const sharedKey = requireValue(initial.keys.get(shared.id));
+  await currentDb().meta.put({ key: "workspaces", value: [shared] });
+  const item = { ...createItem(), title: "Cached confirmed note" };
+  const second = { ...createItem(), title: "Second note" };
+  const confirmed = await encryptItem(sharedKey, shared.id, 1, item.id, item);
+  const confirmedSecond = await encryptItem(sharedKey, shared.id, 1, second.id, second);
+  await currentDb().apply(syncEvent(confirmed, 1, 1));
+  await currentDb().apply(syncEvent(confirmedSecond, 2, 2));
+  await switchWorkspace(shared.id);
+  useVault.setState({ selected: item.id });
+  const doc = await ensurePageDocument(item.id);
+
+  const table = currentDb().attachments;
+  const switchSelection = () => {
+    useVault.setState({ selected: second.id });
+  };
+  table.hook("creating", switchSelection);
+  try {
+    await expect(uploadAttachment(new File(["bytes"], "note.txt"), doc)).rejects.toThrow(
+      "対象のページが変更されました",
+    );
+  } finally {
+    table.hook("creating").unsubscribe(switchSelection);
+  }
+  expect(useVault.getState().pending).toBe(1);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (url === "/api/workspaces") {
+        return Response.json([
+          { ...shared, access: undefined, grantRequired: true, keyVersion: 2 },
+        ]);
+      }
+      if (url.includes("/grant")) return Response.json({ error: "NOT_READY" }, { status: 404 });
+      return syncPullResponse(url, []);
+    }),
+  );
+  useVault.setState({ session: testSession(), selected: item.id });
+  await syncNow();
+
+  expect(useVault.getState().workspaces.find(({ id }) => id === shared.id)?.keyPending).toBe(true);
+  expect(useVault.getState().items.map(({ title }) => title)).toContain("Cached confirmed note");
+  expect(useVault.getState().selected).toBe(item.id);
 });

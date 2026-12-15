@@ -3,8 +3,11 @@ import { persistNotionImport } from "@/application/notion-import/notion-import-s
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import {
+  awaitSettledWrites,
+  finishReadOnlyRetry,
   PageEditStaging,
   persistEditedPages,
+  resolveStagedWriteTarget,
   type SaveMode,
 } from "@/application/pages/page-save.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -12,6 +15,7 @@ import {
   type VaultRuntime,
   useVault,
   assertWorkspaceWritable,
+  isWorkspaceReadOnly,
 } from "@/application/vault-state.client";
 import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
@@ -84,7 +88,12 @@ export class VaultPages {
 
   private async afterLocalWrite(vaultId: string, epoch: number, accountEpoch: number) {
     await this.actions().evictIdlePageDocuments(vaultId, { epoch, accountEpoch });
-    if (this.runtime.socket && navigator.onLine) {
+    if (
+      !this.runtime.locking &&
+      !isWorkspaceReadOnly(useVault.getState()) &&
+      this.runtime.socket &&
+      navigator.onLine
+    ) {
       this.actions().syncInBackground({ work: { push: true } });
     }
   }
@@ -151,6 +160,7 @@ export class VaultPages {
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch, mode);
     const staged = this.staging.stage(
       { item: currentItem, previous, deleted, mode },
+      vault,
       () =>
         this.actions().ensurePageDocument(currentItem.id, {
           createFrom: currentItem,
@@ -198,12 +208,7 @@ export class VaultPages {
       throw new Error("ページが見つかりません");
     }
     // A destructive replacement must not erase an edit whose snapshot failed to persist.
-    window.dispatchEvent(new Event("veylo:flush"));
-    let pendingWrites: Promise<void>;
-    do {
-      pendingWrites = this.runtime.writes;
-      await pendingWrites;
-    } while (pendingWrites !== this.runtime.writes);
+    await this.runtime.flushWrites();
     this.assertWriteGeneration(generation, accountGeneration);
     this.actions().assertNotLocked(lockGeneration);
     if (this.runtime.changingWorkspace) throw new Error("ワークスペースの処理中です");
@@ -238,7 +243,6 @@ export class VaultPages {
   private retryStagedSaves() {
     const { generation: epoch, accountGeneration: accountEpoch } = this.runtime;
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
-    assertWorkspaceWritable();
     assertScope();
     const entries = [...this.runtime.dirtyPages].flatMap(([id, sequence]) => {
       const staged = this.staging.retry(id);
@@ -246,8 +250,11 @@ export class VaultPages {
     });
     if (!entries.length) return Promise.resolve();
     const store = this.runtime.requireStore();
-    const vault = requireValue(this.actions().notesVault());
-    const key = requireValue(this.runtime.keys.get(vault.id));
+    const { vault, key } = resolveStagedWriteTarget(
+      this.runtime,
+      this.actions().notesVault(),
+      entries,
+    );
     return this.enqueueStagedWrites(
       { runtime: this.runtime, store, key, vault, assertScope, epoch, accountEpoch },
       entries,
@@ -257,15 +264,13 @@ export class VaultPages {
 
   retryLocalSaves = async () => {
     const { generation: epoch, accountGeneration: accountEpoch } = this.runtime;
-    window.dispatchEvent(new Event("veylo:flush"));
-    let pendingWrites: Promise<void>;
-    do {
-      pendingWrites = this.runtime.writes;
-      await pendingWrites.catch(() => {});
-    } while (pendingWrites !== this.runtime.writes);
+    await awaitSettledWrites(this.runtime);
     this.assertWriteGeneration(epoch, accountEpoch);
     await this.retryStagedSaves();
     this.assertWriteGeneration(epoch, accountEpoch);
+    if (isWorkspaceReadOnly(useVault.getState())) {
+      return finishReadOnlyRetry(this.runtime, this.actions());
+    }
     for (const id of this.runtime.dirtyPages.keys()) {
       if (this.runtime.pendingPageEdits.has(id)) continue;
       const page = await this.actions().ensurePageDocument(id);
@@ -315,6 +320,7 @@ export class VaultPages {
           deleted: false,
           mode: "edit",
         },
+        vault,
         () => this.actions().ensurePageDocument(item.id),
         assertScope,
       ),

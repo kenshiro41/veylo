@@ -224,3 +224,21 @@ it("preserves an unmatched URL reached during a workspace switch", async () => {
   expect(history.location.pathname).toBe("/missing-route");
   expect(useVault.getState().selected).toBe(first.id);
 });
+
+it("restores the active page selection and URL when a cross-workspace navigation is rejected", async () => {
+  useVault.setState({
+    workspaces: [
+      ...useVault.getState().workspaces,
+      { id: otherWorkspaceId, ownerId: crypto.randomUUID(), metadata: null, name: "Shared" },
+    ],
+  });
+  navigation.switchWorkspace.mockRejectedValueOnce(
+    new Error("この端末に保存できていない変更があります。保存を再試行してください"),
+  );
+  mount(path(first.id));
+  history.push(path(second.id, otherWorkspaceId));
+  await expect.poll(() => navigation.report.mock.calls.length).toBe(1);
+  expect(useVault.getState().workspaceId).toBe(workspaceId);
+  expect(useVault.getState().selected).toBe(first.id);
+  expect(history.location.pathname).toBe(path(first.id));
+});

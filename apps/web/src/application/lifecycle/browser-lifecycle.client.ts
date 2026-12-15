@@ -31,11 +31,17 @@ export function registerServiceWorker(onError: (cause: unknown) => void) {
 }
 
 const leaving = (event: BeforeUnloadEvent) => {
+  if (useVault.getState().phase === "open") window.dispatchEvent(new Event("veylo:flush"));
   if (!useVault.getState().unsaved) return;
   event.preventDefault();
 };
 // Lock only this tab on pagehide/freeze/BFCache restore so reloading, freezing, or closing a background tab never locks another open tab.
 const hide = () => run(() => lockVault(false, false));
+function flushHiddenVault(expired: () => boolean) {
+  if (!expired() && useVault.getState().phase === "open") {
+    window.dispatchEvent(new Event("veylo:flush"));
+  }
+}
 function initializeBrowserApp() {
   run(initialize);
   if (import.meta.env.PROD) registerServiceWorker(report);
@@ -89,7 +95,7 @@ export function subscribeBrowserLifecycle() {
     polling = setInterval(poll, 30000);
   };
   const visibility = () => {
-    if (document.hidden) expired();
+    if (document.hidden) flushHiddenVault(expired);
     else resume();
   };
 

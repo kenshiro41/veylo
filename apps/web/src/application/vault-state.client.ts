@@ -279,6 +279,16 @@ export class VaultRuntime {
     });
   }
 
+  flushWrites = async (): Promise<void> => {
+    window.dispatchEvent(new Event("veylo:flush"));
+    let pendingWrites: Promise<void>;
+    do {
+      pendingWrites = this.writeChain;
+      await pendingWrites;
+      if (this.dirtyPages.size) window.dispatchEvent(new Event("veylo:flush"));
+    } while (pendingWrites !== this.writeChain);
+  };
+
   drainStorageWork = async (): Promise<void> => {
     while (this.hasPendingWrites) {
       const pendingWrites = this.writeChain;

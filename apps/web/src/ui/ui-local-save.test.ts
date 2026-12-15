@@ -76,6 +76,12 @@ it("keeps typing that overtakes a queued editor save through lock and reopen", a
     gate.resolve();
     await title;
     await expect.poll(() => saving.mock.calls.length).toBeGreaterThan(1);
+    const firstEditorWrite = requireValue(saving.mock.calls[1]?.[0]);
+    const persisted = await decryptItem(
+      requireValue(initial.keys.get(firstEditorWrite.vaultId)),
+      firstEditorWrite,
+    );
+    expect(JSON.stringify(persisted)).toContain("first-second");
     await expect.element(page.getByLabelText("ページ本文")).toHaveTextContent("first-second");
     await lockVault();
     await openVault(initial.recoveryKey);
@@ -376,5 +382,51 @@ it("flushes offline editor edits to encrypted storage and outbox when opening an
   } finally {
     onlineSpy.mockRestore();
     openSpy.mockRestore();
+  }
+});
+
+it("commits IME title edits once without saving intermediate pre-edit kana and flushes mid-IME on background", async () => {
+  const { a } = await workspace();
+  const titleInput = requireValue(
+    document.querySelector<HTMLInputElement>('input[aria-label="ページタイトル"]'),
+  );
+  const setInputValue = (value: string) => {
+    Reflect.set(HTMLInputElement.prototype, "value", value, titleInput);
+  };
+  const baselineCount = (await history(a.id)).items.length;
+
+  titleInput.focus();
+  titleInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  setInputValue("か");
+  titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  setInputValue("かくてい");
+  titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  expect((await history(a.id)).items).toHaveLength(baselineCount);
+  expect(titleInput.value).toBe("かくてい");
+
+  setInputValue("確定タイトル");
+  titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  titleInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
+  await expect
+    .poll(async () => (await history(a.id)).items.map((entry) => entry.item.title))
+    .toContain("確定タイトル");
+  const titlesAfterCommit = (await history(a.id)).items.map((entry) => entry.item.title);
+  expect(titlesAfterCommit).not.toContain("か");
+  expect(titlesAfterCommit).not.toContain("かくてい");
+
+  // Mid-IME backgrounding flushes the in-progress draft so mobile OS suspension does not drop it.
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    titleInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    setInputValue("退避中の下書き");
+    titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    window.dispatchEvent(new Event("veylo:flush"));
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    expect(useVault.getState().items.find((item) => item.id === a.id)?.title).toBe(
+      "退避中の下書き",
+    );
+  } finally {
+    hidden.mockRestore();
   }
 });

@@ -1,6 +1,11 @@
 import { type PageDocument, type snapshotPage } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultRuntime } from "@/application/vault-state.client";
+import { type VaultActions } from "@/application/vault-actions.client";
+import {
+  assertWorkspaceWritable,
+  type VaultRuntime,
+  useVault,
+} from "@/application/vault-state.client";
 import { type Item } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
@@ -11,10 +16,16 @@ import {
   StaleLocalRevisionError,
 } from "@veylo/storage";
 
+export type VaultTarget = {
+  id: string;
+  keyVersion: number;
+};
+
 type Snapshot = {
   value: ReturnType<typeof snapshotPage>;
   deleted: boolean;
   revision?: string;
+  liveDoc?: PageDocument["doc"];
 };
 
 type Scope = {
@@ -57,6 +68,7 @@ function applyEdit(runtime: VaultRuntime, page: PageDocument, edit: Edit) {
 }
 
 export type PendingPageEdit = {
+  vault: VaultTarget;
   ready: Promise<Snapshot>;
   retry: () => Promise<Snapshot>;
   release: () => void;
@@ -70,7 +82,12 @@ export class PageEditStaging {
 
   constructor(private runtime: VaultRuntime) {}
 
-  stage(edit: Edit, load: () => Promise<PageDocument>, assertScope: () => void) {
+  stage(
+    edit: Edit,
+    vault: VaultTarget,
+    load: () => Promise<PageDocument>,
+    assertScope: () => void,
+  ) {
     const { runtime } = this;
     const id = edit.item.id;
     const previous = this.pending.get(id);
@@ -79,6 +96,7 @@ export class PageEditStaging {
     const prepare = (prior?: Promise<Snapshot>) =>
       this.prepare(edit, { previous: prior, captured, load, assertScope });
     const entry: PendingPageEdit = {
+      vault,
       ready: prepare(previous?.ready),
       retry: () => {
         entry.ready = entry.ready.catch(() => {
@@ -101,7 +119,7 @@ export class PageEditStaging {
     if (!entry) return;
     const ready = entry.retry();
     ready.catch(() => {});
-    return { ready, release: entry.release };
+    return { vault: entry.vault, ready, release: entry.release };
   }
 
   private async prepare(
@@ -127,7 +145,9 @@ export class PageEditStaging {
     try {
       applyEdit(runtime, page, edit);
       if (prior && captured) this.mergeCaptured(page, captured);
-      return snapshot(runtime, page);
+      const next = snapshot(runtime, page);
+      const liveDoc = typeof edit.mode === "object" ? edit.mode.doc : undefined;
+      return liveDoc ? { ...next, liveDoc } : next;
     } finally {
       page.doc.destroy();
     }
@@ -175,6 +195,10 @@ async function prepareWrite(write: PageWrite, source: Snapshot) {
   const page = openSnapshot(runtime, source);
   try {
     assertScope();
+    const live = runtime.pageDocuments.get(page.id);
+    if (source.liveDoc && live?.doc === source.liveDoc) {
+      requireValue(runtime.crdt).mergePage(page, live);
+    }
     const row = await store.items.get(page.id);
     assertScope();
     const conflict =
@@ -256,4 +280,55 @@ export async function persistEditedPages(write: PageWrite, sources: Snapshot[]) 
     return prepared.map((entry) => publishWrite(write, entry));
   }
   throw new StaleLocalRevisionError();
+}
+
+export function resolveStagedWriteTarget(
+  runtime: VaultRuntime,
+  currentVault: VaultTarget | undefined,
+  entries: readonly { vault: VaultTarget }[],
+): { vault: VaultTarget; key: CryptoKey } {
+  const stagedVault = requireValue(entries[0]).vault;
+  if (
+    !currentVault ||
+    currentVault.id !== stagedVault.id ||
+    entries.some(({ vault }) => vault.id !== stagedVault.id)
+  ) {
+    throw new Error("保管庫が変更されました");
+  }
+  const currentKey =
+    runtime.keys.get(`${currentVault.id}:${currentVault.keyVersion}`) ??
+    (currentVault.keyVersion === 1 ? runtime.keys.get(currentVault.id) : undefined);
+  if (currentKey) return { vault: currentVault, key: currentKey };
+  const keyVersion = Math.max(...entries.map(({ vault }) => vault.keyVersion));
+  return {
+    vault: { id: stagedVault.id, keyVersion },
+    key: itemKey(runtime.keys, { vaultId: stagedVault.id, keyVersion }),
+  };
+}
+
+export async function awaitSettledWrites(runtime: VaultRuntime) {
+  window.dispatchEvent(new Event("veylo:flush"));
+  let pendingWrites: Promise<void>;
+  do {
+    pendingWrites = runtime.writes;
+    await pendingWrites.catch(() => {});
+  } while (pendingWrites !== runtime.writes);
+}
+
+export async function finishReadOnlyRetry(
+  runtime: VaultRuntime,
+  actions: Pick<VaultActions, "clearPages" | "notesVault" | "refresh">,
+) {
+  if (runtime.dirtyPages.size > 0) assertWorkspaceWritable();
+  const vaultId = actions.notesVault()?.id;
+  const hasKey = Boolean(vaultId && runtime.keys.has(vaultId));
+  runtime.generation++;
+  actions.clearPages(false);
+  useVault.setState({ items: [], ...(hasKey ? {} : { selected: null }) });
+  if (!hasKey) return;
+  await actions.refresh();
+  const after = useVault.getState();
+  if (after.selected && !after.items.some((item) => item.id === after.selected)) {
+    useVault.setState({ selected: after.items.at(0)?.id ?? null });
+  }
 }

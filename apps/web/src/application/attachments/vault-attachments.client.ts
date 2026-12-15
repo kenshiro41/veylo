@@ -57,6 +57,9 @@ export class VaultAttachments {
     };
     assertCurrent();
     await store.attachments.put({ id: asset.id, asset, uploaded: 0 });
+    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration) {
+      useVault.setState({ pending: await this.actions().pendingCount() });
+    }
     assertCurrent();
     return `veylo-file:${asset.id}`;
   };

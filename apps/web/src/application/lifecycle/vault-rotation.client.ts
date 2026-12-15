@@ -255,8 +255,7 @@ export class VaultRotation {
     if (!bundle.passkeyAccess) throw new Error("先にパスキー形式へ移行してください");
     const cloud = await this.actions().requireKeyChangeCloud();
     if (cloud && !confirmation) throw new Error("配布先を確認してください");
-    window.dispatchEvent(new Event("veylo:flush"));
-    await this.runtime.writes;
+    await this.runtime.flushWrites();
     this.actions().assertSaved();
     this.assertSameScope(epoch, accountEpoch);
     return {

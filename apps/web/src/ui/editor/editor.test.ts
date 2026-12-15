@@ -167,7 +167,7 @@ it("preserves resolved attachment blob URLs across readOnly toggles and revokes 
   revoke.mockRestore();
 });
 
-it("starts the first save without a timer, batches typing and flushes IME and unmount once", async () => {
+it("starts the first save without a timer, batches typing, holds pre-edit IME and flushes on commit or hide", async () => {
   vi.useFakeTimers();
   render(false);
   const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
@@ -180,14 +180,35 @@ it("starts the first save without a timer, batches typing and flushes IME and un
   expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(1);
   expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
+
+  // Hold uncommitted IME updates across batch intervals until compositionend flushes after ProseMirror's microtask.
+  document.dispatchEvent(new CompositionEvent("compositionstart"));
   change?.();
+  await Promise.resolve();
+  vi.advanceTimersByTime(900);
+  change?.();
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
   document.dispatchEvent(new CompositionEvent("compositionend"));
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
+  await Promise.resolve();
   expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(3);
+
+  // Flush synchronously if backgrounded mid-composition on mobile without compositionend.
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    document.dispatchEvent(new CompositionEvent("compositionstart"));
+    change?.();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(4);
+  } finally {
+    hidden.mockRestore();
+  }
+
   change?.();
   flushSync(() => root.render(null));
   await Promise.resolve();
   vi.advanceTimersByTime(450);
-  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(4);
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(5);
 });
 
 it("flushes before readOnly changes and does not save again without an edit", () => {

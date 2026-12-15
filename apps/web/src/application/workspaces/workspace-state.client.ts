@@ -65,7 +65,7 @@ export function resetPagesForWorkspace(
   runtime: VaultRuntime,
   actions: VaultActions,
   state: Parameters<typeof isWorkspaceReadOnly>[0],
-) {
+): boolean {
   const current = useVault.getState();
   if (current.workspaceId !== state.workspaceId) {
     const unsaved = runtime.dirtyPages.size;
@@ -77,11 +77,28 @@ export function resetPagesForWorkspace(
       selected: null,
       ...(unsaved ? { error } : {}),
     });
-    return;
+    return false;
   }
   const sameRole = isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state);
-  if (sameRole || runtime.dirtyPages.size) return;
+  if (sameRole || runtime.dirtyPages.size) return false;
   runtime.generation++;
   actions.clearPages(false);
   useVault.setState({ items: [] });
+  return true;
+}
+
+export async function refreshResetWorkspacePages(
+  runtime: VaultRuntime,
+  actions: Pick<VaultActions, "refresh">,
+) {
+  const { workspaceId } = useVault.getState();
+  if (!workspaceId || !runtime.keys.has(workspaceId)) {
+    useVault.setState({ selected: null });
+    return;
+  }
+  await actions.refresh();
+  const after = useVault.getState();
+  if (after.selected && !after.items.some((item) => item.id === after.selected)) {
+    useVault.setState({ selected: after.items.at(0)?.id ?? null });
+  }
 }

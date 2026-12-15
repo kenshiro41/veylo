@@ -41,6 +41,7 @@ import { rotateSharedWorkspace, stopSharedWorkspace } from "./workspace-rotation
 import {
   flushBeforeAccessChange,
   loadWorkspaceState,
+  refreshResetWorkspacePages,
   resetPagesForWorkspace,
 } from "./workspace-state.client";
 import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
@@ -98,9 +99,10 @@ export class VaultWorkspaces {
     if (!isCurrent()) return false;
     await flushBeforeAccessChange(this.runtime, state);
     if (!isCurrent()) return false;
-    resetPagesForWorkspace(this.runtime, this.actions(), state);
+    const pagesReset = resetPagesForWorkspace(this.runtime, this.actions(), state);
     this.runtime.keys = currentKeys;
     set(state);
+    if (pagesReset) await refreshResetWorkspacePages(this.runtime, this.actions());
     return true;
   }
 
@@ -204,15 +206,14 @@ export class VaultWorkspaces {
     let switched = false;
     let returnedId: string | undefined;
     try {
-      window.dispatchEvent(new Event("veylo:flush"));
-      await this.runtime.writes;
+      await this.runtime.flushWrites();
       await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
       if (useVault.getState().phase !== "open" || accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
       }
       const id = await action();
       await this.loadWorkspaces();
-      await this.runtime.writes;
+      await this.runtime.flushWrites();
       this.actions().assertSaved();
       if (id) {
         returnedId = id;

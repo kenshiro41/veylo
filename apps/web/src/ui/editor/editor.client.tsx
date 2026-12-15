@@ -97,45 +97,77 @@ function usePageEditor(item: Pick<Item, "id">) {
   return { editor, doc: page.doc };
 }
 
-function useEditorSave(
-  editor: ReturnType<typeof usePageEditor>["editor"],
-  doc: Y.Doc,
-  itemId: string,
-  readOnly: boolean,
-) {
-  useEffect(() => {
-    let pendingEdit = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const submit = () => {
-      if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return false;
-      pendingEdit = false;
-      try {
-        // VaultPages owns submitted writes, failure reporting and retries.
-        saveEditorBody(itemId, doc).catch(() => {});
-        return true;
-      } catch (error) {
-        pendingEdit = true;
-        report(error);
-        return false;
-      }
-    };
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      submit();
-    };
-    const saveBatch = () => {
-      timer = submit() ? setTimeout(saveBatch, 450) : undefined;
-    };
-    const markDirty = () => {
-      if (doc.isDestroyed || useVault.getState().phase !== "open") return;
+type SaveableEditor = Pick<ReturnType<typeof usePageEditor>["editor"], "onChange"> & {
+  prosemirrorView?: { readonly composing: boolean; readonly dom?: HTMLElement };
+};
+
+function createEditorSaveScheduler(editor: SaveableEditor, doc: Y.Doc, itemId: string) {
+  let pendingEdit = false;
+  let composing = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const isEditorTarget = (target: EventTarget | null) => {
+    const dom = editor.prosemirrorView?.dom;
+    return !dom || (target instanceof Node && dom.contains(target));
+  };
+  const isComposing = () => {
+    if (!composing) return false;
+    if (editor.prosemirrorView?.composing === false) composing = false;
+    return composing;
+  };
+  const submit = () => {
+    if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return false;
+    pendingEdit = false;
+    try {
+      // VaultPages owns submitted writes, failure reporting and retries.
+      saveEditorBody(itemId, doc).catch(() => {});
+      return true;
+    } catch (error) {
       pendingEdit = true;
-      markPageDirty(itemId);
-      if (timer !== undefined) return;
-      // Let the current editor transaction finish, without waiting for a lifecycle event.
-      queueMicrotask(submit);
+      report(error);
+      return false;
+    }
+  };
+  const flush = () => {
+    composing = false;
+    clearTimeout(timer);
+    timer = undefined;
+    submit();
+  };
+  const saveBatch = () => {
+    if (isComposing()) {
       timer = setTimeout(saveBatch, 450);
-    };
+      return;
+    }
+    timer = submit() ? setTimeout(saveBatch, 450) : undefined;
+  };
+  const markDirty = () => {
+    if (doc.isDestroyed || useVault.getState().phase !== "open") return;
+    pendingEdit = true;
+    markPageDirty(itemId);
+    if (timer !== undefined) return;
+    // Hold pre-edit IME text until commit or teardown, while saving non-IME edits immediately.
+    if (!isComposing()) queueMicrotask(submit);
+    timer = setTimeout(saveBatch, 450);
+  };
+  const startComposition = (event: CompositionEvent) => {
+    if (isEditorTarget(event.target)) composing = true;
+  };
+  const endComposition = (event: CompositionEvent) => {
+    if (!composing && !isEditorTarget(event.target)) return;
+    composing = false;
+    // ProseMirror flushes pending composition DOM mutations in a microtask on compositionend.
+    queueMicrotask(flush);
+  };
+  return { flush, markDirty, startComposition, endComposition };
+}
+
+function useEditorSave(editor: SaveableEditor, doc: Y.Doc, itemId: string, readOnly: boolean) {
+  useEffect(() => {
+    const { flush, markDirty, startComposition, endComposition } = createEditorSaveScheduler(
+      editor,
+      doc,
+      itemId,
+    );
     const unsubscribe = readOnly ? undefined : editor.onChange(markDirty, false);
     const onUndoRedo = (transaction: Y.Transaction) => {
       // BlockNote's onChange(..., false) filters y-sync$ transactions including local Undo/Redo.
@@ -143,19 +175,25 @@ function useEditorSave(
         markDirty();
       }
     };
-    if (!readOnly) doc.on("afterTransaction", onUndoRedo);
+    if (!readOnly) {
+      doc.on("afterTransaction", onUndoRedo);
+      document.addEventListener("compositionstart", startComposition);
+      document.addEventListener("compositionend", endComposition);
+    }
     const visibility = () => {
       if (document.hidden) flush();
     };
-    document.addEventListener("compositionend", flush);
     window.addEventListener("veylo:flush", flush);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       flush();
       unsubscribe?.();
-      if (!readOnly) doc.off("afterTransaction", onUndoRedo);
-      document.removeEventListener("compositionend", flush);
+      if (!readOnly) {
+        doc.off("afterTransaction", onUndoRedo);
+        document.removeEventListener("compositionstart", startComposition);
+        document.removeEventListener("compositionend", endComposition);
+      }
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);

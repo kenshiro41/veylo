@@ -173,6 +173,18 @@ test("狭幅でオフラインのIME確定後にレンダラーが停止して�
   await expect(restoredEditor).toHaveText(committedBody, { useInnerText: true });
   expect((await restoredEditor.innerText()).split("確定した入力")).toHaveLength(2);
   await expect(restoredEditor).not.toContainText("かくてい");
+  await reopened.getByRole("button", { name: "変更履歴", exact: true }).click();
+  const historyDialog = reopened.getByRole("dialog", { name: "変更履歴", exact: true });
+  await expect(historyDialog).toBeVisible();
+  await expect(historyDialog.getByText("履歴を読み込んでいます…")).toBeHidden();
+  const revisionButtons = historyDialog.getByRole("button", { name: /内容を確認/ });
+  await expect(revisionButtons.first()).toBeVisible();
+  const count = await revisionButtons.count();
+  expect(count).toBeGreaterThan(0);
+  for (let index = 0; index < count; index++) {
+    await revisionButtons.nth(index).click();
+    await expect(historyDialog.getByRole("region", { name: "本文" })).not.toContainText("かくてい");
+  }
 });
 
 test("メモ専用保管庫の暗号化バックアップと復元", async ({ page, browser }) => {
