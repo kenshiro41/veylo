@@ -9,6 +9,7 @@
     "react-perf",
     "jsx-a11y"
   ],
+  "jsPlugins": ["eslint-plugin-sonarjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -27,13 +28,7 @@
     "**/.cache/**"
   ],
   "rules": {
-    "complexity": [
-      "error",
-      {
-        "max": 10,
-        "variant": "classic"
-      }
-    ],
+    "sonarjs/cognitive-complexity": ["error", 15],
     "max-depth": ["error", { "max": 3 }],
     "max-params": ["error", { "max": 4 }],
     "max-lines-per-function": [

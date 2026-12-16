@@ -69,6 +69,7 @@
     "@vitest/browser-playwright": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "drizzle-kit": "0.31.11",
+    "eslint-plugin-sonarjs": "4.2.3",
     "fast-check": "4.11.0",
     "fflate": "0.8.3",
     "jscpd": "5.4.3",

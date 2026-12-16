@@ -35,29 +35,42 @@ export function createItem(parentId: string | null = null): Item {
 }
 export const pageMetadata = checkedObject(v.omit(itemSchema.pipe[1], ["blocks"]).entries);
 const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
+function findChainRoot(
+  start: Item,
+  pages: ReadonlyMap<string, Item>,
+  visited: Set<string>,
+): string | undefined {
+  const path = new Map<string, number>();
+  const chain: Item[] = [];
+  let current = start;
+  let rootId: string | undefined;
+  while (!visited.has(current.id)) {
+    const cycle = path.get(current.id);
+    if (cycle !== undefined) {
+      // Independent CRDT parent fields can form cycles; every device projects the same root.
+      rootId = chain.slice(cycle).reduce((id, page) => (page.id < id ? page.id : id), current.id);
+      break;
+    }
+    path.set(current.id, chain.length);
+    chain.push(current);
+    if (!current.parentId) break;
+    const parent = pages.get(current.parentId);
+    if (!parent) {
+      rootId = current.id;
+      break;
+    }
+    current = parent;
+  }
+  for (const page of chain) visited.add(page.id);
+  return rootId;
+}
 export function pageHierarchy(items: Item[]) {
   const pages = new Map(items.map((item) => [item.id, item]));
   const visited = new Set<string>();
   const roots = new Set<string>();
   for (const item of items) {
-    const path = new Map<string, number>();
-    const chain: Item[] = [];
-    let current: Item | undefined = item;
-    while (current && !visited.has(current.id)) {
-      const cycle = path.get(current.id);
-      if (cycle !== undefined) {
-        // Independent CRDT parent fields can form cycles; every device projects the same root.
-        roots.add(
-          chain.slice(cycle).reduce((id, page) => (page.id < id ? page.id : id), current.id),
-        );
-        break;
-      }
-      path.set(current.id, chain.length);
-      chain.push(current);
-      if (current.parentId && !pages.has(current.parentId)) roots.add(current.id);
-      current = current.parentId ? pages.get(current.parentId) : undefined;
-    }
-    for (const page of chain) visited.add(page.id);
+    const rootId = findChainRoot(item, pages, visited);
+    if (rootId !== undefined) roots.add(rootId);
   }
   return items.map((item) => (roots.has(item.id) ? { ...item, parentId: null } : item));
 }
