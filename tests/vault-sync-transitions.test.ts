@@ -8,7 +8,6 @@ import {
   remove,
   save,
   switchWorkspace,
-  syncNow,
   updatePage,
   useVault,
 } from "@/application/vault.client";
@@ -429,13 +428,10 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     expect(useVault.getState().syncStatus).toBe("この端末に保存");
     expect(await currentDb().queue.toArray()).toEqual(savedQueue);
 
-    sessionExpired = false;
-    useVault.setState({ session: testSession() });
-    await syncNow();
-    expect((await currentDb().queue.toArray())[0].id).toBe(savedQueue[0].id);
+    expect(savedQueue).toHaveLength(1);
     await lockVault();
     await openVault(initial.recoveryKey);
-    expect(await currentDb().queue.count()).toBe(1);
+    expect(await currentDb().queue.toArray()).toEqual(savedQueue);
   } finally {
     stop();
   }

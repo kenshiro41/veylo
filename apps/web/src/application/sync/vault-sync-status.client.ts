@@ -1,4 +1,8 @@
 import * as v from "valibot";
+import {
+  verifyCurrentSession,
+  withSessionProbe,
+} from "@/application/account/session-changes.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -9,7 +13,7 @@ import {
   workspaceAllowsWrites,
 } from "@/application/workspaces/workspace-drafts.client";
 import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
-import { ApiError } from "@veylo/api-client";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
 import {
   type Session,
   type SyncStatus,
@@ -205,6 +209,18 @@ export class VaultSyncStatus {
     );
   }
 
+  shouldRequeueOnError(
+    error: unknown,
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch: number,
+  ) {
+    return (
+      !(error instanceof ApiError && error.status === 401) &&
+      this.canPublishSync(lockEpoch, session, accountEpoch)
+    );
+  }
+
   async publishSyncResult(
     lockEpoch: number,
     session: Session | null,
@@ -234,6 +250,34 @@ export class VaultSyncStatus {
     set({ syncStatus, pending, conflicts });
   }
 
+  async verifySession(work: SyncWork, session: Session | null) {
+    await withSessionProbe("sync", () => verifyCurrentSession(session, true));
+    work.verifySession = false;
+  }
+
+  async checkSessionFailure(
+    error: unknown,
+    session: Session | null,
+    accountEpoch: number,
+    work: SyncWork,
+  ) {
+    if (
+      work.verifySession ||
+      !isApiErrorCode(error, "SESSION_EXPIRED", 401) ||
+      !this.isSameApprovedSession(session, accountEpoch)
+    ) {
+      return error;
+    }
+    // Keep the check on the requeued work until the cookie's scope is known.
+    work.verifySession = true;
+    try {
+      await this.verifySession(work, session);
+      return new TypeError("Session changed during sync", { cause: error });
+    } catch (cause) {
+      return cause;
+    }
+  }
+
   async handleRunSyncError(
     e: unknown,
     session: Session | null,
@@ -245,7 +289,7 @@ export class VaultSyncStatus {
         await this.actions().lockRevokedDevice(true);
       }
     } else if (e instanceof ApiError && e.status === 401) {
-      if (accountEpoch === this.runtime.accountGeneration) this.actions().clearCloudSession();
+      if (this.isSameApprovedSession(session, accountEpoch)) this.actions().clearCloudSession();
     } else if (
       this.isSameApprovedSession(session, accountEpoch) &&
       lockEpoch === this.runtime.lockGeneration

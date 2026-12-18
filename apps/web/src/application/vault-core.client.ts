@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { reportVaultError } from "@/application/account/session-failure.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import {
   type EditorLockLease,
@@ -14,7 +15,7 @@ import {
   useVault,
 } from "@/application/vault-state.client";
 import { ApiError, isApiErrorCode } from "@veylo/api-client";
-import { idSchema } from "@veylo/shared";
+import { type Session, idSchema } from "@veylo/shared";
 const set = useVault.setState;
 const validSelectedId = (selected: string | null) =>
   selected && v.safeParse(idSchema, selected).success ? selected : null;
@@ -139,9 +140,10 @@ export class VaultCore {
     this.runtime.pageDocuments.set(id, page);
     return page;
   };
-  private createVaultSocket(vaultId: string, workspaceId?: string) {
+  private createVaultSocket(session: Session, vaultId: string, workspaceId?: string) {
     const connection = new VaultSocket(
       {
+        session,
         changed: (cursor) => {
           if (this.runtime.socket !== connection) return;
           this.actions().syncHint(cursor, workspaceId).catch(this.actions().reportSyncFailure);
@@ -200,7 +202,7 @@ export class VaultCore {
     }
     const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
     const vaultId = state.workspaceId;
-    const connection = this.createVaultSocket(vaultId, workspaceId);
+    const connection = this.createVaultSocket(state.session, vaultId, workspaceId);
     this.runtime.socket = connection;
     const unwatch = this.watchSelection(connection, vaultId);
     const stop = () => {
@@ -248,6 +250,7 @@ export class VaultCore {
     if (state.session.approved && state.phase !== "open") return;
     const role = state.session.approved ? "approved" : "pending";
     const connection = new DeviceSocket(role, {
+      session: state.session,
       onDevicesChanged: (event) => {
         if (this.runtime.deviceSocket === connection) onDevicesChanged?.(event);
       },
@@ -368,18 +371,8 @@ export class VaultCore {
     if (!this.runtime.store || !vaultId) return Promise.resolve(0);
     return this.runtime.store.conflictCountByVault(vaultId);
   };
-  report = (e: unknown, options?: { notify?: boolean }) => {
-    if (isDeviceRevokedError(e)) {
-      reportFrontendException(e);
-      if (useVault.getState().session) {
-        this.actions().lockRevokedDevice(true).catch(reportFrontendException);
-      }
-      return;
-    }
-    if (e instanceof ApiError && e.status === 401) this.actions().clearCloudSession();
-    reportFrontendException(e);
-    if (options?.notify !== false) set({ error: this.errorMessage(e) });
-  };
+  report = (error: unknown, options?: { notify?: boolean }) =>
+    reportVaultError(this.runtime, this.actions(), error, options?.notify !== false);
   errorMessage = (error: unknown) => {
     if (error instanceof v.ValiError) {
       return validationMessages.has(error.message) ? error.message : "入力データの形式が不正です";

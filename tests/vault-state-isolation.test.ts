@@ -694,8 +694,11 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
 it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles BroadcastChannel device-revoked", async () => {
   const { runtime, actions, bundle, cleanup } = await seedSyncedIsolatedVault();
   try {
+    const fetch = vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
     actions.report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-    expect(useVault.getState().session).toBeNull();
+    await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
+    expect(fetch).toHaveBeenCalledOnce();
     expect(useVault.getState().phase).toBe("open");
     expect(runtime.keys.size).toBeGreaterThan(0);
 
@@ -774,8 +777,7 @@ it.each([
       expect(err401).toBeInstanceOf(ApiError);
       expect(err401).toMatchObject({ status: 401, data: null });
       actions.report(err401);
-      await Promise.resolve();
-      expect(useVault.getState().session).toBeNull();
+      await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
       expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
       expect(sentPayloads).toHaveLength(0);
 

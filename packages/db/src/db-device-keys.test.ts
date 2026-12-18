@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { accounts, mutation, register, registerFixtureHooks } from "./db.fixture";
+import { accounts, mutation, register, rotation, registerFixtureHooks } from "./db.fixture";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 
 registerFixtureHooks();
@@ -986,8 +986,20 @@ it("withholds device grants when session reauthentication has expired and restor
     .where(eq(schema.sessions.id, user.sessionHash));
   expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
 
-  await db.reauthenticate(user.sessionHash);
-  expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
+  const next = {
+    ...rotation(user),
+    enroll: false,
+    keys: { signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fp },
+  };
+  expect(await db.rotateSession({ ...next, enroll: true })).toBe(false);
+  expect(
+    await db.rotateSession({ ...next, keys: { ...next.keys, keyFingerprint: "changed" } }),
+  ).toBe(false);
+  expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
+  expect(await db.rotateSession(next)).toBe(true);
+  expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
+  const fresh = new D1AccountRepository(d1, next.nextId, 300_000);
+  expect((await fresh.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
 });
 
 it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPublicKey overwrite, and previous keyVersion overwrite", async () => {

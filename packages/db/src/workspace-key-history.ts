@@ -7,7 +7,7 @@ import {
   MAX_LEGACY_KEYS,
   keyHistorySegmentSchema,
 } from "@veylo/shared/key-history";
-import { workspaceRotationReady } from "./authorization";
+import { databaseNow, workspaceRotationReady } from "./authorization";
 import {
   keyHistorySegments,
   vaults,
@@ -16,8 +16,6 @@ import {
   workspaceMembers,
   workspaces,
 } from "./schema";
-
-export const databaseNow = sql`cast(unixepoch('subsec') * 1000 as integer)`;
 export const currentWorkspaceHistory = and(
   eq(keyHistorySegments.vaultId, vaults.id),
   eq(keyHistorySegments.keyVersion, vaults.keyVersion),

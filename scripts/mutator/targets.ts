@@ -399,10 +399,10 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/context.ts",
-    "snippet": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
+    "snippet": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME",
     "mutator": "EqualityOperator",
-    "original": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
-    "replacement": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME"
+    "original": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME",
+    "replacement": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME"
   },
   {
     "file": "apps/api/src/auth/session-middleware.ts",
@@ -462,9 +462,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/auth/auth-session.ts",
-    "snippet": "if (!updated) throw new HTTPException(409, { message: \"AUTH_RETRY\" });\n  if (!device.signPublicKey)",
+    "snippet": "if (!rotated) throw new HTTPException(409, { message: \"AUTH_RETRY\" });",
     "mutator": "ConditionalExpression",
-    "original": "!updated",
+    "original": "!rotated",
     "replacement": "false"
   },
   {
@@ -504,7 +504,7 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/devices/device-recovery.ts",
-    "snippet": "if (!ok) throw new HTTPException(400, { message: \"RECOVERY_KEY_INVALID\" });\n  return {\n    device,",
+    "snippet": "if (!ok) throw new HTTPException(400, { message: \"RECOVERY_KEY_INVALID\" });\n  return {\n    enrollment:",
     "mutator": "ConditionalExpression",
     "original": "!ok",
     "replacement": "false"
@@ -538,11 +538,11 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "undefined"
   },
   {
-    "file": "packages/db/src/accounts.ts",
-    "snippet": "eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())",
+    "file": "packages/db/src/sessions.ts",
+    "snippet": "eq(sessions.id, hash), liveSession",
     "mutator": "DrizzlePredicates",
-    "original": "Date.now()",
-    "replacement": "Date.now() - 1"
+    "original": "liveSession",
+    "replacement": "undefined"
   },
   {
     "file": "packages/db/src/accounts.ts",
