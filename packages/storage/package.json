@@ -8,6 +8,6 @@
   "dependencies": {
     "@veylo/shared": "workspace:*",
     "dexie": "4.4.7",
-    "valibot": "1.5.0"
+    "valibot": "1.6.0"
   }
 }

@@ -6,12 +6,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "14.2.0",
     "@veylo/auth": "workspace:*",
     "@veylo/crypto": "workspace:*",
     "@veylo/db": "workspace:*",
     "@veylo/shared": "workspace:*",
-    "hono": "4.13.23",
-    "valibot": "1.5.0"
+    "hono": "5.0.1",
+    "valibot": "1.6.0"
   }
 }
