@@ -12,8 +12,10 @@ async function profileKeyHistory() {
   const samples: unknown[] = [];
   const reads: unknown[] = [];
   const tracked = new WeakSet<D1PreparedStatement>();
-  const measuredDb = {
-    ...d1,
+  const measuredDb: D1Database = {
+    exec: d1.exec,
+    withSession: d1.withSession,
+    dump: d1.dump,
     prepare(sql: string) {
       const query = d1.prepare(sql);
       if (sql.startsWith('update "users"') || sql.startsWith('update "workspace_members"')) tracked.add(query);

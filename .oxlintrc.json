@@ -141,9 +141,10 @@
   },
   "overrides": [
     {
-      "files": ["tests/fixtures/cloudflare.ts"],
+      "files": ["tests/fixtures/cloudflare.ts", "tests/fixtures/d1.ts"],
       "rules": {
-        "typescript/no-deprecated": "off"
+        "typescript/no-deprecated": "off",
+        "typescript/no-unsafe-class-instance-assignment": "off"
       }
     },
     {
