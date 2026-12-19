@@ -89,6 +89,7 @@ const actions: VaultActions = {
   save: pagesActions.save,
   restoreRevision: pagesActions.restoreRevision,
   updatePage: pagesActions.updatePage,
+  saveEditorBody: pagesActions.saveEditorBody,
   retryLocalSaves: pagesActions.retryLocalSaves,
   add: pagesActions.add,
   movePage: pagesActions.movePage,
@@ -211,6 +212,7 @@ export function publishHeldWorkspaceDrafts(workspaceId: string) {
 }
 
 export const {
+  refreshSession,
   markPageDirty,
   hasPageDocument,
   ensurePageDocument,
@@ -236,6 +238,7 @@ export const {
   save,
   restoreRevision,
   updatePage,
+  saveEditorBody,
   retryLocalSaves,
   add,
   movePage,
@@ -336,7 +339,7 @@ export async function verifyWorkspaceDeviceCode(
     expectedDevices,
     assertScope,
   });
-  await workspacesActions.loadWorkspaces(true);
+  await syncNow();
 }
 
 export function matchesVaultPageSearch(item: Item, search: string): boolean {

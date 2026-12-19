@@ -1,17 +1,10 @@
 import { type D1Database } from "@cloudflare/workers-types";
-import { type SQL, and, eq, exists, getTableColumns, gt, ne, sql } from "drizzle-orm";
+import { type SQL, and, eq, exists, getTableColumns, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
-import {
-  sessionCondition,
-  sessionIdsCondition,
-  vaultAccessCondition,
-  workspaceRotationReady,
-} from "./authorization";
+import { sessionCondition, vaultAccessCondition, workspaceRotationReady } from "./authorization";
 import {
   users,
-  devices,
-  sessions,
   vaults,
   keyHistorySegments,
   attachments,
@@ -178,6 +171,8 @@ export class D1VaultRepository {
           this.authorized(userId),
         ),
       );
+    // An empty shared list revokes cached memberships. Rule out a rotated session first.
+    if (!shared.length && this.sessionId) await this.assertAuthorized(userId);
     return [
       { id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null },
       ...shared.map(
@@ -336,28 +331,5 @@ export class D1VaultRepository {
     });
     if (!stopped) await this.assertAuthorized(userId);
     return stopped;
-  }
-  approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[]) {
-    return this.db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .innerJoin(
-        devices,
-        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
-      )
-      .innerJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.userId, sessions.userId),
-          eq(workspaceMembers.workspaceId, workspaceId),
-        ),
-      )
-      .where(
-        and(
-          gt(sessions.expiresAt, Date.now()),
-          eq(devices.status, "approved"),
-          sessionIds && sessionIdsCondition(sessionIds),
-        ),
-      );
   }
 }

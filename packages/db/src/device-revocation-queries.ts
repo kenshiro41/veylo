@@ -1,4 +1,4 @@
-import { and, eq, ne, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { type drizzle } from "drizzle-orm/d1";
 import { deviceKeyGrants, devices, sessions, workspaceKeyGrants } from "./schema";
 
@@ -31,11 +31,8 @@ export function revokeDeviceCleanupStatements(db: RepositoryDb, userId: string, 
   ] as const;
 }
 
-export function revokeOtherDevicesStatements(
-  db: RepositoryDb,
-  params: { userId: string; deviceId: string; guard: SQL },
-) {
-  const { userId, deviceId, guard } = params;
+export function revokeOtherDevicesStatements(db: RepositoryDb, userId: string, deviceId: string) {
+  const revoked = sql`select id from devices where user_id = ${userId} and status = 'revoked'`;
   return [
     db
       .update(devices)
@@ -45,19 +42,18 @@ export function revokeOtherDevicesStatements(
           eq(devices.userId, userId),
           ne(devices.id, deviceId),
           ne(devices.status, "revoked"),
-          guard,
+          sql`changes() = 1`,
         ),
       ),
     db
       .delete(sessions)
-      .where(and(eq(sessions.userId, userId), ne(sessions.deviceId, deviceId), guard)),
+      .where(and(eq(sessions.userId, userId), inArray(sessions.deviceId, sql`(${revoked})`))),
     db
       .delete(deviceKeyGrants)
       .where(
         and(
           eq(deviceKeyGrants.userId, userId),
-          ne(deviceKeyGrants.targetDeviceId, deviceId),
-          guard,
+          inArray(deviceKeyGrants.targetDeviceId, sql`(${revoked})`),
         ),
       ),
     db
@@ -65,8 +61,7 @@ export function revokeOtherDevicesStatements(
       .where(
         and(
           eq(workspaceKeyGrants.targetUserId, userId),
-          ne(workspaceKeyGrants.targetDeviceId, deviceId),
-          guard,
+          inArray(workspaceKeyGrants.targetDeviceId, sql`(${revoked})`),
         ),
       ),
   ] as const;

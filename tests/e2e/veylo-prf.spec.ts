@@ -183,7 +183,19 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   expect(response.bundle.passkeyAccess?.credentials).toHaveLength(1);
   expect(await unlock(response.bundle, recovery)).toBeInstanceOf(Map);
 
+  let activityCount = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/session/activity")) activityCount++;
+  });
+  const activity = page.waitForResponse("**/api/session/activity");
+  await page.getByLabel("ページタイトル").click();
+  expect((await activity).status()).toBe(200);
+  await page.keyboard.press("ArrowLeft");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  const sessionCookie = async () =>
+    (await page.context().cookies()).find((cookie) => cookie.name === "veylo_session");
+  const original = await sessionCookie();
+  expect(original).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
   let assertions = 0;
   let loginCalls = 0;
   await page.route("**/api/auth/login/**", async (route) => {
@@ -213,7 +225,15 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   });
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  expect(activityCount).toBe(1);
   expect(assertions).toBe(1);
+  const rotated = await sessionCookie();
+  expect(Boolean(rotated && original && rotated.value !== original.value)).toBe(true);
+  const stale = await page.request.get("/api/me", {
+    headers: { Cookie: `veylo_session=${original?.value}` },
+  });
+  expect(stale.status()).toBe(401);
+  expect((await api(page, "/me")).status).toBe(200);
   expect(loginCalls).toBe(0);
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
@@ -541,8 +561,9 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await page.getByRole("button", { name: "登録済みパスキーを表示" }).click();
   const row = page.getByRole("listitem").filter({ hasText: removedId?.slice(-8) });
   await row.getByRole("button", { name: "パスキーを失効" }).click();
+  // Revocation reauthenticated with the spare, so the replacement is bound to that passkey.
   await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
-  expect((await api(page, "/me")).status).toBe(401);
+  expect((await api(page, "/me")).status).toBe(200);
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   const after = v.parse(keyResponseSchema, (await api(page, "/keys")).body);

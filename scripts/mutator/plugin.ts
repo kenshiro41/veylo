@@ -141,7 +141,7 @@ const drizzlePredicates = defineMutator({
     if (isIdentifier(node.callee, "and") && args.length >= 2) {
       const specs: MutationSpec[] = [];
       for (const arg of args) {
-        if (arg.type === "CallExpression" && isIdentifier(arg.callee, "eq")) {
+        if ((arg.type === "CallExpression" && isIdentifier(arg.callee, "eq")) || isIdentifier(arg, "liveSession")) {
           specs.push({ range: arg, replacement: "undefined" });
         }
       }

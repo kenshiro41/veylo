@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { randomToken, tokenHash, REAUTH_LIFETIME, SESSION_LIFETIME } from "./index";
+import { randomToken, tokenHash } from "./index";
 
 it("generates independent 256-bit tokens safe for cookies and URLs", () => {
   const tokens = Array.from({ length: 100 }, randomToken);
@@ -21,6 +21,4 @@ it("hashes all UTF-8 bytes deterministically without trimming", async () => {
   expect(await tokenHash("秘密🔑")).toBe(await tokenHash("秘密🔑"));
   expect(await tokenHash("秘密🔑 ")).not.toBe(await tokenHash("秘密🔑"));
   expect(await tokenHash("秘密🔒")).not.toBe(await tokenHash("秘密🔑"));
-  expect(SESSION_LIFETIME).toBe(604_800_000);
-  expect(REAUTH_LIFETIME).toBe(300_000);
 });

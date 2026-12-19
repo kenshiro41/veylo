@@ -78,6 +78,33 @@ function handleVaultNavigationChange(params: {
   }
 }
 
+function switchLocationWorkspace(params: {
+  workspaceId: string;
+  previousWorkspaceId: string;
+  previousSelected: string | null;
+  history: ReturnType<typeof getRouter>["history"];
+  canApply: () => boolean;
+  selectRequested: () => void;
+}) {
+  const { workspaceId, previousWorkspaceId, previousSelected, history, canApply, selectRequested } =
+    params;
+  useVault.setState({ selected: "" });
+  return switchWorkspace(workspaceId).then(
+    () => {
+      if (canApply()) selectRequested();
+      return;
+    },
+    (error: unknown) => {
+      const current = useVault.getState();
+      if (canApply() && current.workspaceId === previousWorkspaceId && current.selected === "") {
+        useVault.setState({ selected: previousSelected });
+        navigateSelection(history, useVault.getState(), previousSelected);
+      }
+      throw error;
+    },
+  );
+}
+
 function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   const lifecycle = { active: true };
   let following = false;
@@ -104,10 +131,13 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
       if (pathname === "/") router.history.replace(`/${workspaceId}/pages/${requested}`);
     };
     if (workspaceId !== state.workspaceId) {
-      useVault.setState({ selected: "" });
-      return switchWorkspace(workspaceId).then(() => {
-        if (!lifecycle.active || again || useVault.getState().phase !== "open") return;
-        return selectRequested();
+      return switchLocationWorkspace({
+        workspaceId,
+        previousWorkspaceId: state.workspaceId,
+        previousSelected: state.selected,
+        history: router.history,
+        canApply: () => lifecycle.active && !again && useVault.getState().phase === "open",
+        selectRequested,
       });
     }
     selectRequested();

@@ -3,6 +3,7 @@ import {
   registerFixtureHooks,
   db,
   connect,
+  nextClose,
   request,
   eventMessage,
   errorMessage,
@@ -20,6 +21,7 @@ import {
 } from "../packages/shared/src/index";
 import { expect, test } from "bun:test";
 import { tokenHash } from "../packages/auth/src/index";
+import { D1AccountRepository } from "../packages/db/src/index";
 import { sealKeyHistorySegment } from "../packages/crypto/src/key-history";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import legacy from "../tests/fixtures/legacy-backup.json";
@@ -158,6 +160,54 @@ test("different accounts share only their joined workspace over HTTP, R2 and Web
   } finally {
     owner.close(1000);
     member.close(1000);
+  }
+}, 15000);
+
+test("workspace updates reach only the member's replacement session after rotation", async () => {
+  const old = "workspace-before-rotation";
+  const next = "workspace-after-rotation";
+  const { memberVault, memberHeaders, memberId, deviceId } = await registerWorkspaceMember(old);
+  const { workspaceId } = await provisionSharedWorkspace(memberHeaders, memberVault);
+  const accounts = new D1AccountRepository(db, await tokenHash(old));
+  const credential = { id: crypto.randomUUID(), publicKey: "member-key", counter: 0 };
+  await accounts.addPasskey(memberId, { ...credential, transports: ["internal"] });
+  const socketPath = `/sync/socket?workspace=${workspaceId}`;
+  const stale = await connect(old, socketPath);
+  const closed = nextClose(stale);
+  const staleMessages: unknown[] = [];
+  stale.addEventListener("message", ({ data }) => staleMessages.push(data));
+  try {
+    expect(
+      await accounts.rotateSession({
+        userId: memberId,
+        deviceId,
+        credential,
+        nextId: await tokenHash(next),
+        newCounter: 1,
+        enroll: true,
+        keys: { signPublicKey: "sign", encryptPublicKey: "encrypt", keyFingerprint: "fp" },
+      }),
+    ).toBe(true);
+    await expect(accounts.listWorkspaces(memberId)).rejects.toThrow("SESSION_EXPIRED");
+    const fresh = await connect(next, socketPath);
+    try {
+      const hint = receive(fresh, "sync");
+      const item = encryptedItem({ vaultId: workspaceId });
+      const body = JSON.stringify({ id: item.revisionId, baseVersion: 0, item });
+      expect((await request("/sync", { method: "POST", body })).status).toBe(200);
+      expect(await closed).toEqual({ code: 4004, reason: "WORKSPACE_ACCESS_CHANGED" });
+      expect(staleMessages).toEqual([]);
+      expect(JSON.parse(await hint)).toMatchObject({ pageId: item.id });
+      const path = `/sync?workspace=${workspaceId}`;
+      expect((await request(path, { headers: memberHeaders })).status).toBe(401);
+      const headers = { Cookie: `__Host-veylo_session=${next}` };
+      const shared = v.parse(pullSchema, await (await request(path, { headers })).json());
+      expect(shared.events.map((event) => event.item)).toEqual([item]);
+    } finally {
+      fresh.close(1000);
+    }
+  } finally {
+    stale.close(1000);
   }
 }, 15000);
 
@@ -309,7 +359,7 @@ async function registerWorkspaceMember(token = "member-token") {
       ),
   ]);
   const memberHeaders = { Cookie: `__Host-veylo_session=${token}` };
-  return { memberVault, memberHeaders };
+  return { memberVault, memberHeaders, memberId, deviceId };
 }
 
 async function provisionSharedWorkspace(

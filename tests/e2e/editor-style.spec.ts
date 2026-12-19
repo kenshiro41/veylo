@@ -9,10 +9,23 @@ test("PC のブロックメニューは本文の上下中央に揃い、狭い�
   const blocks = page.locator(".bn-editor .bn-block-content");
   for (const block of await blocks.all()) {
     if (!(await block.isVisible())) continue;
-    await block.scrollIntoViewIfNeeded();
-    await block.hover({ position: { x: 40, y: 10 } });
-    await expect(menu).toBeVisible();
     const type = await block.getAttribute("data-content-type");
+    // Center the block below the sticky header before entering it. A scroll
+    // caused by hover itself can hide the side menu after the pointer arrives.
+    await page.mouse.move(0, 0);
+    await block.evaluate((element) =>
+      element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }),
+    );
+    await expect
+      .poll(() =>
+        block.evaluate((element) => {
+          const { left, top } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(left + 40, top + 10));
+        }),
+      )
+      .toBe(true);
+    await block.hover({ position: { x: 40, y: 10 } });
+    await expect(menu, `${type}: ブロックメニューが表示される`).toBeVisible();
     await expect
       .poll(
         async () => {

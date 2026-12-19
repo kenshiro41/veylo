@@ -92,13 +92,11 @@ export class VaultStream {
       1;
     if (event.page.keyVersion > version) throw new ApiError(422, { error: "KEY_REFRESH_REQUIRED" });
     const verified = await openNavigation(this.runtime.keys, event.page).catch((error: unknown) => {
-      if (
-        !(
-          error instanceof SyntaxError ||
-          error instanceof v.ValiError ||
-          (error instanceof DOMException && error.name === "OperationError")
-        )
-      ) {
+      if (!(
+        error instanceof SyntaxError ||
+        error instanceof v.ValiError ||
+        (error instanceof DOMException && error.name === "OperationError")
+      )) {
         throw error;
       }
       this.report(new Error("認証できないページ一覧の更新を隔離しました"));

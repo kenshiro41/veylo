@@ -5,6 +5,7 @@ import {
   useVault,
   syncNow,
   retryLocalSaves,
+  isCloudAccount,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -30,7 +31,7 @@ function syncIndicator(
       ? { label: "この端末への保存に失敗", icon: "alert" }
       : { label: "この端末に保存しています…", icon: "sync" };
   }
-  if (!online) return { label: "オフライン", icon: "alert" };
+  if (!online) return { label: "オフライン", icon: "alert", offlinePending: pending };
   if (syncStatus === "同期しています…") return { label: syncStatus, icon: "sync" };
   if (pending) return { label: `${pending}件の未同期`, icon: "sync" };
   const icon = syncIcons[syncStatus] ?? "alert";
@@ -138,7 +139,7 @@ function useSyncStatusModel(
   const state = useVault(
     (candidateState) => ({
       canSync: candidateState.session?.approved && !candidateState.pendingKeys,
-      pending: candidateState.pending,
+      pending: isCloudAccount(candidateState) ? candidateState.pending : 0,
       error: candidateState.error,
       unsaved: candidateState.unsaved,
       saveFailed: candidateState.saveFailed,
@@ -159,7 +160,7 @@ function useSyncStatusModel(
       ? "同期しています…"
       : state.syncStatus;
   const recovery = useRecoveryAnnouncement(recoveringStatus, Boolean(state.canSync));
-  const action = useSyncAction(state.unsaved, state.syncStatus);
+  const action = useSyncAction(state.unsaved, recoveringStatus);
   const openConflicts = (event: MouseEvent<HTMLButtonElement>) =>
     panel("conflicts", { origin: (compact ? triggerRef.current : null) ?? event.currentTarget });
   const syncing = indicator.label === "同期しています…";
@@ -231,6 +232,7 @@ export function SyncStatus({ panel, compact }: { panel: OpenPanel; compact: bool
         >
           <div className={styles.syncStatusDetails}>
             <span>{status.label}</span>
+            {Boolean(status.offlinePending) && <span>{status.offlinePending}件の未同期</span>}
             {compact && status.conflicts > 0 && (
               <PopoverDismiss className={styles.conflictChip} onClick={status.openConflicts}>
                 {conflictsLabel}

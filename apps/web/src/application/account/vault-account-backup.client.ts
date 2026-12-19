@@ -29,7 +29,7 @@ export class VaultAccountBackup {
     const store = this.runtime.requireStore();
     window.dispatchEvent(new Event("veylo:flush"));
     await this.related().keys.verifyMaster(recoveryKey);
-    await this.runtime.writes;
+    await this.runtime.flushWrites();
     this.actions().assertSaved();
     await this.actions().syncForBackup();
     const bundle = await store.bundle();

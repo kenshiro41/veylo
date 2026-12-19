@@ -1,9 +1,10 @@
-CREATE TABLE compromise_targets (
-  user_id text NOT NULL REFERENCES users(id),
-  scope_id text NOT NULL,
-  owner integer NOT NULL,
-  required_version integer NOT NULL,
-  PRIMARY KEY (user_id, scope_id)
+CREATE TABLE `compromise_targets` (
+	`user_id` text NOT NULL,
+	`scope_id` text NOT NULL,
+	`owner` integer NOT NULL,
+	`required_version` integer NOT NULL,
+	PRIMARY KEY(`user_id`, `scope_id`),
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
 -- The recovery generation is independent of ordinary VAK changes. An already

@@ -27,6 +27,7 @@ import { IconTooltip } from "@/ui/primitives/tooltip.client";
 import { RevocationRotationNotice } from "@/ui/settings/rotation-settings.client";
 import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.client";
+import { useSidebarSwipe } from "@/ui/workspaces/sidebar-swipe.client";
 import { SyncStatus } from "@/ui/workspaces/sync-status.client";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/workspaces/workspace.module.css";
@@ -148,14 +149,90 @@ function useWorkspaceLayout({
   };
   return { sidebar, menu, choose, openPanel, openQuickOpen, followLink, reviewRotation, style };
 }
-export default function Workspace(props: WorkspaceProps) {
-  const { dark, toggleDark, panel, navigationFocus } = props;
-  const { sidebar, menu, choose, openPanel, openQuickOpen, followLink, reviewRotation, style } =
-    useWorkspaceLayout(props);
+
+type WorkspaceSidebarProps = {
+  menu: ReturnType<typeof useSidebarMenu>;
+  sidebarRef: RefObject<HTMLDivElement | null>;
+  choose: (item: Item) => void;
+  openPanel: SidebarPanel;
+  dark: boolean;
+  toggleDark: () => void;
+  navigationFocus?: RefObject<HTMLButtonElement | null>;
+};
+
+function WorkspaceSidebar({
+  menu,
+  sidebarRef,
+  choose,
+  openPanel,
+  dark,
+  toggleDark,
+  navigationFocus,
+}: WorkspaceSidebarProps) {
   const { compact, menuOpen, store, closeButton, autoFocusOnHide } = menu;
   const sidebarDialogProps = compact
     ? ({ role: "dialog", "aria-label": "サイドバー", "aria-modal": "true" } as const)
     : ({ role: "presentation" } as const);
+  return (
+    <aside
+      className={styles.sidebarShell}
+      role={compact ? "presentation" : undefined}
+      aria-label={compact ? undefined : "サイドバー"}
+    >
+      <Dialog
+        ref={sidebarRef}
+        store={store}
+        id="workspace-sidebar"
+        {...sidebarDialogProps}
+        data-testid="sidebar"
+        className={styles.sidebar}
+        modal={compact}
+        portal={false}
+        alwaysVisible={!compact}
+        unmountOnHide={false}
+        focusable={compact}
+        autoFocusOnShow={compact}
+        autoFocusOnHide={autoFocusOnHide}
+        initialFocus={closeButton}
+        backdrop={compact && <div className={styles.sidebarBackdrop} />}
+      >
+        <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
+          <Sidebar
+            choose={choose}
+            panel={openPanel}
+            dark={dark}
+            toggleDark={toggleDark}
+            settingsRef={compact ? undefined : navigationFocus}
+          >
+            {compact && (
+              <DialogDismiss
+                ref={closeButton}
+                render={<IconButton name="close" size="row" label="メニューを閉じる" />}
+              />
+            )}
+          </Sidebar>
+        </FocusTrapRegion>
+      </Dialog>
+    </aside>
+  );
+}
+
+export default function Workspace(props: WorkspaceProps) {
+  const { dark, toggleDark, panel, navigationFocus, overlayBusy = false } = props;
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const { sidebar, menu, choose, openPanel, openQuickOpen, followLink, reviewRotation, style } =
+    useWorkspaceLayout(props);
+  const { compact, menuOpen, store } = menu;
+  useSidebarSwipe({
+    enabled: compact,
+    menuOpen,
+    overlayBusy,
+    open: store.show,
+    close: store.hide,
+    workspaceRef,
+    sidebarRef,
+  });
   const menuTrigger = compact && (
     <DialogDisclosure
       store={store}
@@ -165,50 +242,21 @@ export default function Workspace(props: WorkspaceProps) {
   );
   return (
     <div
+      ref={workspaceRef}
       className={styles.workspace}
       data-testid="workspace"
       data-sidebar-modal-open={menuOpen || undefined}
       style={style}
     >
-      <aside
-        className={styles.sidebarShell}
-        role={compact ? "presentation" : undefined}
-        aria-label={compact ? undefined : "サイドバー"}
-      >
-        <Dialog
-          store={store}
-          id="workspace-sidebar"
-          {...sidebarDialogProps}
-          data-testid="sidebar"
-          className={styles.sidebar}
-          modal={compact}
-          portal={false}
-          alwaysVisible={!compact}
-          unmountOnHide={false}
-          focusable={compact}
-          autoFocusOnShow={compact}
-          autoFocusOnHide={autoFocusOnHide}
-          initialFocus={closeButton}
-          backdrop={compact && <div className={styles.sidebarBackdrop} />}
-        >
-          <FocusTrapRegion enabled={menuOpen} className={styles.sidebarContent}>
-            <Sidebar
-              choose={choose}
-              panel={openPanel}
-              dark={dark}
-              toggleDark={toggleDark}
-              settingsRef={compact ? undefined : navigationFocus}
-            >
-              {compact && (
-                <DialogDismiss
-                  ref={closeButton}
-                  render={<IconButton name="close" size="row" label="メニューを閉じる" />}
-                />
-              )}
-            </Sidebar>
-          </FocusTrapRegion>
-        </Dialog>
-      </aside>
+      <WorkspaceSidebar
+        menu={menu}
+        sidebarRef={sidebarRef}
+        choose={choose}
+        openPanel={openPanel}
+        dark={dark}
+        toggleDark={toggleDark}
+        navigationFocus={navigationFocus}
+      />
       {!compact && <SidebarResize {...sidebar} />}
       <main className={styles.main} onClickCapture={followLink}>
         <WorkspaceDocument

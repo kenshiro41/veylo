@@ -34,9 +34,9 @@ const Editor = lazy(() => import("@/ui/editor/editor.client"));
 const emptyTags: string[] = [];
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
 const createPage = () => run(() => add());
-function usePageTitle(item: DocumentItem): ComponentProps<"input">["onChange"] {
-  return (event) => {
-    run(() => updatePage(item.id, { title: event.target.value }));
+function usePageTitle(item: DocumentItem) {
+  return (title: string) => {
+    run(() => updatePage(item.id, { title }));
   };
 }
 function usePageDocumentReady(itemId: string, loading: boolean) {
@@ -135,7 +135,7 @@ function DocumentView({
       <PageTitleInput
         title={item.title}
         readOnly={readOnly}
-        onChange={changeTitle}
+        onCommit={changeTitle}
         inputRef={titleInputRef}
         matches={search.titleMatches}
         activeMatch={search.activeMatch}

@@ -30,7 +30,7 @@ const lifecycle = vi.hoisted(() => {
     },
     nextDoc: undefined as Y.Doc | undefined,
     markPageDirty: vi.fn<(id: string) => void>(),
-    updatePage: vi.fn<(id: string, changes: { blocks: unknown[] }) => Promise<void>>(),
+    saveEditorBody: vi.fn<(id: string, doc: Y.Doc) => Promise<void>>(),
     report: vi.fn<(error: unknown) => void>(),
     attachmentUrl: vi.fn(async (value: string) => `blob:${value}`),
     resolveFileUrl: undefined as ((value: string) => Promise<string>) | undefined,
@@ -42,7 +42,7 @@ vi.mock("@/application/vault.client", () => ({
   releaseAttachmentUrl: (url: string) => URL.revokeObjectURL(url),
   pageDocument: lifecycle.page,
   markPageDirty: lifecycle.markPageDirty,
-  updatePage: lifecycle.updatePage,
+  saveEditorBody: lifecycle.saveEditorBody,
   report: lifecycle.report,
   useVault: Object.assign(
     (select: (state: { session: null }) => boolean) => select({ session: null }),
@@ -54,7 +54,9 @@ vi.mock("@blocknote/react", () => ({
     createElement("div", { contentEditable: editable }),
   BlockPopover: () => null,
   ComponentsContext: createContext(undefined),
+  DeleteLinkButton: () => null,
   DesktopFormattingToolbarController: () => null,
+  EditLinkButton: () => null,
   DragHandleMenu: () => null,
   EmojiPickerController: () => null,
   ExtendButton: () => null,
@@ -110,7 +112,7 @@ beforeEach(() => {
   lifecycle.nextEditor.onChange.mockClear();
   lifecycle.nextDoc = undefined;
   lifecycle.markPageDirty.mockClear();
-  lifecycle.updatePage.mockReset().mockResolvedValue(undefined);
+  lifecycle.saveEditorBody.mockReset().mockResolvedValue(undefined);
   lifecycle.report.mockClear();
   lifecycle.state.phase = "open";
   container = document.createElement("div");
@@ -165,23 +167,48 @@ it("preserves resolved attachment blob URLs across readOnly toggles and revokes 
   revoke.mockRestore();
 });
 
-it("batches local changes and flushes pending changes before leaving the editor", () => {
+it("starts the first save without a timer, batches typing, holds pre-edit IME and flushes on commit or hide", async () => {
   vi.useFakeTimers();
   render(false);
   const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
   change?.();
-  vi.advanceTimersByTime(200);
+  await Promise.resolve();
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledExactlyOnceWith(item.id, page.doc);
   change?.();
-  vi.advanceTimersByTime(249);
-  expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
-  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(449);
+  change?.();
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(1);
-  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
+
+  // Hold uncommitted IME updates across batch intervals until compositionend flushes after ProseMirror's microtask.
+  document.dispatchEvent(new CompositionEvent("compositionstart"));
+  change?.();
+  await Promise.resolve();
+  vi.advanceTimersByTime(900);
+  change?.();
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
+  document.dispatchEvent(new CompositionEvent("compositionend"));
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
+  await Promise.resolve();
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(3);
+
+  // Flush synchronously if backgrounded mid-composition on mobile without compositionend.
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    document.dispatchEvent(new CompositionEvent("compositionstart"));
+    change?.();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(4);
+  } finally {
+    hidden.mockRestore();
+  }
+
   change?.();
   flushSync(() => root.render(null));
-  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  await Promise.resolve();
   vi.advanceTimersByTime(450);
-  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(5);
 });
 
 it("flushes before readOnly changes and does not save again without an edit", () => {
@@ -189,17 +216,17 @@ it("flushes before readOnly changes and does not save again without an edit", ()
   render(false);
   lifecycle.onChange.mock.calls.at(-1)?.[0]();
   render(false, true);
-  expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledExactlyOnceWith(item.id, page.doc);
   window.dispatchEvent(new Event("veylo:flush"));
   window.dispatchEvent(new Event("pagehide"));
   vi.advanceTimersByTime(450);
-  expect(lifecycle.updatePage).toHaveBeenCalledTimes(1);
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(1);
 });
 
 it("leaves submitted failures to the vault and does not resubmit after a later successful edit", async () => {
   vi.useFakeTimers();
   const pending = Promise.withResolvers<void>();
-  lifecycle.updatePage.mockReturnValueOnce(pending.promise);
+  lifecycle.saveEditorBody.mockReturnValueOnce(pending.promise);
   render(false);
   const change = lifecycle.onChange.mock.calls.at(-1)?.[0];
   change?.();
@@ -209,7 +236,7 @@ it("leaves submitted failures to the vault and does not resubmit after a later s
   pending.reject(new Error("older save failed"));
   await Promise.resolve();
   window.dispatchEvent(new Event("veylo:flush"));
-  expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+  expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
   expect(lifecycle.report).not.toHaveBeenCalled();
 });
 
@@ -220,7 +247,7 @@ it("does not flush a dirty editor while the vault is locked", () => {
   lifecycle.state.phase = "locked";
   window.dispatchEvent(new Event("veylo:flush"));
   vi.advanceTimersByTime(450);
-  expect(lifecycle.updatePage).not.toHaveBeenCalled();
+  expect(lifecycle.saveEditorBody).not.toHaveBeenCalled();
 });
 
 it("revokes attachment URLs resolved after the editor has unmounted", async () => {
@@ -242,7 +269,7 @@ it("revokes attachment URLs resolved after the editor has unmounted", async () =
 it("does not carry a late save failure into a different page", async () => {
   vi.useFakeTimers();
   const pending = Promise.withResolvers<void>();
-  lifecycle.updatePage.mockReturnValueOnce(pending.promise);
+  lifecycle.saveEditorBody.mockReturnValueOnce(pending.promise);
   render(false);
   lifecycle.onChange.mock.calls.at(-1)?.[0]();
   window.dispatchEvent(new Event("veylo:flush"));
@@ -264,13 +291,13 @@ it("does not carry a late save failure into a different page", async () => {
     pending.reject(new Error("previous page save failed"));
     await Promise.resolve();
     window.dispatchEvent(new Event("veylo:flush"));
-    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledExactlyOnceWith(item.id, page.doc);
 
     expect(lifecycle.report).not.toHaveBeenCalled();
     lifecycle.nextEditor.onChange.mock.calls.at(-1)?.[0]();
     window.dispatchEvent(new Event("veylo:flush"));
-    expect(lifecycle.updatePage).toHaveBeenLastCalledWith(next.id, { blocks: [] });
-    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+    expect(lifecycle.saveEditorBody).toHaveBeenLastCalledWith(next.id, nextPage.doc);
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
   } finally {
     flushSync(() => root.render(null));
     nextPage.doc.destroy();
@@ -294,12 +321,12 @@ it("persists local Y.UndoManager undo/redo edits and ignores remote or readOnly 
     undoManager.undo();
     expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(450);
-    expect(lifecycle.updatePage).toHaveBeenCalledExactlyOnceWith(item.id, { blocks: [] });
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledExactlyOnceWith(item.id, page.doc);
 
     undoManager.redo();
     expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(450);
-    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
 
     const remote = new Y.Doc();
     try {
@@ -307,7 +334,7 @@ it("persists local Y.UndoManager undo/redo edits and ignores remote or readOnly 
       Y.applyUpdate(page.doc, Y.encodeStateAsUpdate(remote), "remote");
       vi.advanceTimersByTime(450);
       expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
-      expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+      expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
     } finally {
       remote.destroy();
     }
@@ -316,7 +343,7 @@ it("persists local Y.UndoManager undo/redo edits and ignores remote or readOnly 
     undoManager.undo();
     vi.advanceTimersByTime(450);
     expect(lifecycle.markPageDirty).toHaveBeenCalledTimes(2);
-    expect(lifecycle.updatePage).toHaveBeenCalledTimes(2);
+    expect(lifecycle.saveEditorBody).toHaveBeenCalledTimes(2);
   } finally {
     undoManager.destroy();
   }

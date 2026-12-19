@@ -1,4 +1,8 @@
 import * as v from "valibot";
+import {
+  verifyCurrentSession,
+  withSessionProbe,
+} from "@/application/account/session-changes.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
@@ -9,7 +13,7 @@ import {
   workspaceAllowsWrites,
 } from "@/application/workspaces/workspace-drafts.client";
 import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
-import { ApiError } from "@veylo/api-client";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
 import {
   type Session,
   type SyncStatus,
@@ -71,7 +75,7 @@ export class VaultSyncStatus {
     }
   };
 
-  private async localMetadata(store: LocalStore) {
+  private async localMetadata(store: LocalStore, remoteWorkspaces: string) {
     const [keyVersion, bundle, list] = await Promise.all([
       store.meta.get("keyVersion"),
       store.bundle(),
@@ -79,10 +83,11 @@ export class VaultSyncStatus {
     ]);
     const personalVaultIds =
       bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? [];
-    const shared = preservePendingWorkspaces(list, useVault.getState().workspaces).filter(
+    const workspaces = preservePendingWorkspaces(list, useVault.getState().workspaces);
+    const shared = workspaces.filter(
       (workspace) => workspace.access && workspaceAllowsWrites(workspace),
     );
-    const [keys, workspaces, pending, sharedPending] = await Promise.all([
+    const [keys, fingerprint, pending, sharedPending] = await Promise.all([
       syncFingerprint([Number(keyVersion?.value ?? 0), bundle]),
       workspaceFingerprint(list.map(syncWorkspaceMetadata)),
       store.hasPendingForVaults(personalVaultIds),
@@ -92,7 +97,14 @@ export class VaultSyncStatus {
         ),
       ),
     ]);
-    return { keys, workspaces, pending: pending || sharedPending.some(Boolean), bundle };
+    return {
+      keys,
+      refreshWorkspaces:
+        fingerprint !== remoteWorkspaces ||
+        workspaces.some((workspace) => !workspace.revoked && workspace.keyPending),
+      pending: pending || sharedPending.some(Boolean),
+      bundle,
+    };
   }
 
   syncStatus = async (status: SyncStatus, vaultId: string, workspaceId?: string) => {
@@ -103,7 +115,7 @@ export class VaultSyncStatus {
     const selected = selectedPageId(useVault.getState().selected);
     const [cursor, metadata, pendingName, version] = await Promise.all([
       navigationCursor(store, vaultId),
-      this.localMetadata(store),
+      this.localMetadata(store, status.workspaces),
       store.meta.get("workspaceNamePending"),
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
@@ -113,7 +125,7 @@ export class VaultSyncStatus {
     ) {
       return;
     }
-    const workspaces = metadata.workspaces !== status.workspaces || !!pendingName;
+    const workspaces = metadata.refreshWorkspaces || !!pendingName;
     const work = {
       keys: metadata.keys !== status.keys,
       workspaces,
@@ -137,7 +149,7 @@ export class VaultSyncStatus {
     const epoch = this.runtime.generation;
     const [cursor, metadata, pendingName] = await Promise.all([
       this.syncCursor(workspaceId),
-      this.localMetadata(store),
+      this.localMetadata(store, status.workspaces),
       store.meta.get("workspaceNamePending"),
     ]);
     const ids = workspaceId ? [workspaceId] : (metadata.bundle?.vaults ?? []).map(({ id }) => id);
@@ -151,7 +163,7 @@ export class VaultSyncStatus {
     const head = Math.max(cursor, ...heads.map((row) => Number(row?.value ?? 0)));
     const work = {
       keys: metadata.keys !== status.keys,
-      workspaces: metadata.workspaces !== status.workspaces || !!pendingName,
+      workspaces: metadata.refreshWorkspaces || !!pendingName,
       pull: status.cursor < head,
       cursor: status.cursor > cursor ? status.cursor : undefined,
     };
@@ -197,7 +209,24 @@ export class VaultSyncStatus {
     );
   }
 
-  async publishSyncResult(lockEpoch: number, session: Session | null, accountEpoch: number) {
+  shouldRequeueOnError(
+    error: unknown,
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch: number,
+  ) {
+    return (
+      !(error instanceof ApiError && error.status === 401) &&
+      this.canPublishSync(lockEpoch, session, accountEpoch)
+    );
+  }
+
+  async publishSyncResult(
+    lockEpoch: number,
+    session: Session | null,
+    accountEpoch: number,
+    hasPendingWork: () => boolean,
+  ) {
     const store = this.runtime.store;
     if (!store || !this.canPublishSync(lockEpoch, session, accountEpoch)) return;
     const [unverified, pending, conflicts] = await Promise.all([
@@ -206,11 +235,47 @@ export class VaultSyncStatus {
       this.actions().conflictCount(),
     ]);
     if (!this.canPublishSync(lockEpoch, session, accountEpoch)) return;
-    set({
-      syncStatus: unverified ? "未認証の更新があります。所有者に確認してください" : "同期済み",
-      pending,
-      conflicts,
-    });
+    const { unsaved, workspaces } = useVault.getState();
+    const keyPending = workspaces.some((workspace) => !workspace.revoked && workspace.keyPending);
+    const incomplete = pending > 0 || conflicts > 0 || unsaved > 0;
+    const syncStatus = hasPendingWork()
+      ? "同期しています…"
+      : unverified
+        ? "未認証の更新があります。所有者に確認してください"
+        : keyPending
+          ? "共有鍵の受領待ち"
+          : incomplete
+            ? "同期未完了"
+            : "同期済み";
+    set({ syncStatus, pending, conflicts });
+  }
+
+  async verifySession(work: SyncWork, session: Session | null) {
+    await withSessionProbe("sync", () => verifyCurrentSession(session, true));
+    work.verifySession = false;
+  }
+
+  async checkSessionFailure(
+    error: unknown,
+    session: Session | null,
+    accountEpoch: number,
+    work: SyncWork,
+  ) {
+    if (
+      work.verifySession ||
+      !isApiErrorCode(error, "SESSION_EXPIRED", 401) ||
+      !this.isSameApprovedSession(session, accountEpoch)
+    ) {
+      return error;
+    }
+    // Keep the check on the requeued work until the cookie's scope is known.
+    work.verifySession = true;
+    try {
+      await this.verifySession(work, session);
+      return new TypeError("Session changed during sync", { cause: error });
+    } catch (cause) {
+      return cause;
+    }
   }
 
   async handleRunSyncError(
@@ -224,7 +289,7 @@ export class VaultSyncStatus {
         await this.actions().lockRevokedDevice(true);
       }
     } else if (e instanceof ApiError && e.status === 401) {
-      if (accountEpoch === this.runtime.accountGeneration) this.actions().clearCloudSession();
+      if (this.isSameApprovedSession(session, accountEpoch)) this.actions().clearCloudSession();
     } else if (
       this.isSameApprovedSession(session, accountEpoch) &&
       lockEpoch === this.runtime.lockGeneration
