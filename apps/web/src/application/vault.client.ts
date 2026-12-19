@@ -212,6 +212,7 @@ export function publishHeldWorkspaceDrafts(workspaceId: string) {
 }
 
 export const {
+  refreshSession,
   markPageDirty,
   hasPageDocument,
   ensurePageDocument,

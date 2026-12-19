@@ -90,6 +90,9 @@ export {
 export const api = {
   v1: {
     me: async (signal?: AbortSignal) => v.parse(sessionSchema, await get("/me", signal)),
+    recordActivity: async (userId: string, deviceId: string) => {
+      await request("/session/activity", { userId, deviceId });
+    },
     logout: async () => {
       await request("/logout", {});
     },

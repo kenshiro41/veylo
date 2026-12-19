@@ -9,6 +9,7 @@ import {
   register,
   mutation,
   workspaceJoin,
+  rotation,
 } from "./db.fixture";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 registerFixtureHooks();
@@ -126,15 +127,17 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
   await expect(recent.updateKeys(user.bundle.id, user.bundle, 2)).rejects.toThrow(
     "REAUTH_REQUIRED",
   );
-  await recent.reauthenticate(user.sessionHash);
-  await recent.assertAuthorized(user.bundle.id);
+  const next = rotation(user);
+  expect(await regular.rotateSession(next)).toBe(true);
+  await new D1AccountRepository(d1, next.nextId, 300000).assertAuthorized(user.bundle.id);
+  const rotated = new D1AccountRepository(d1, next.nextId);
   await database(d1)
     .update(schema.devices)
     .set({ status: "pending" })
     .where(eq(schema.devices.id, user.deviceId));
-  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  await expect(rotated.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
   expect(
-    (await regular.updateDeviceName(user.bundle.id, user.deviceId, "pending browser")).meta.changes,
+    (await rotated.updateDeviceName(user.bundle.id, user.deviceId, "pending browser")).meta.changes,
   ).toBe(1);
   expect((await accounts.listDevices(user.bundle.id))[0].name).toBe("pending browser");
   await database(d1)
@@ -144,8 +147,8 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
   await database(d1)
     .update(schema.sessions)
     .set({ expiresAt: Date.now() - 1 })
-    .where(eq(schema.sessions.id, user.sessionHash));
-  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+    .where(eq(schema.sessions.id, next.nextId));
+  await expect(rotated.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
 });
 async function assertSessionWriteRejections({
   scoped,
@@ -196,7 +199,7 @@ async function assertSessionWriteRejections({
         invitation.tokenHash,
         workspaceJoin(user.bundle),
       ),
-    () => scoped.reauthenticate(user.sessionHash),
+    () => scoped.recordActivity(user.bundle.id),
     () => scopedItems.push(user.bundle.id, mutation(vault.id)),
     () => scopedItems.push(user.bundle.id, change),
   ];

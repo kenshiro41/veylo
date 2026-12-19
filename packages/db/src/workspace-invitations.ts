@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { type WorkspaceJoinBody } from "@veylo/shared/requests";
-import { workspaceRotationReady } from "./authorization";
+import { databaseNow, workspaceRotationReady } from "./authorization";
 import { D1PasskeyRepository } from "./passkey-accounts";
 import {
   keyHistorySegments,
@@ -12,7 +12,6 @@ import {
 import {
   currentWorkspaceHistory,
   currentWorkspaceWrappingKey,
-  databaseNow,
   invitationHistoryScope,
   type InvitationHistoryRequest,
   keyHistoryPage,

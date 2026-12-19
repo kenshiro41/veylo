@@ -55,7 +55,9 @@ export async function authenticateRequest(c: Ctx, next: Next) {
   }
   const value = getCookie(c, cookieName(c, "session"));
   if (!value) {
-    if (c.req.path === "/api/me") throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+    if (c.req.path === "/api/me" || c.req.path === "/api/session/activity") {
+      throw new HTTPException(401, { message: "AUTH_REQUIRED" });
+    }
     const denied = await verifyHumanClearance(c);
     if (denied) return denied;
     throw new HTTPException(401, { message: "AUTH_REQUIRED" });

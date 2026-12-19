@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { type OobApprovalRegistration, type DeviceKeyGrant } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { accounts, register, registerFixtureHooks } from "./db.fixture";
+import { accounts, register, registerFixtureHooks, rotation } from "./db.fixture";
 import { D1AccountRepository, database, schema, eq } from "./index";
 
 registerFixtureHooks();
@@ -136,6 +136,16 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   const receipt = await target.approvalReceipt(session, id);
   expect(receipt?.receipt?.grantId).toBe(grant?.grant.id);
   expect(await target.approvalReceipt(session, id)).toEqual(receipt);
+  const next = {
+    ...rotation(f.user),
+    deviceId,
+    enroll: false,
+    keys: { signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fingerprint },
+  };
+  expect(await target.rotateSession(next)).toBe(true);
+  expect(await target.approvalReceipt(session, id)).toBeUndefined();
+  const fresh = new D1AccountRepository(d1, next.nextId);
+  expect(await fresh.approvalReceipt({ ...session, id: next.nextId }, id)).toEqual(receipt);
   expect(await approver.approvalRequest(userId, id)).toBeUndefined();
   expect(await approver.approveDevice(userId, deviceId, approval(f, id, true))).toBe(false);
 });

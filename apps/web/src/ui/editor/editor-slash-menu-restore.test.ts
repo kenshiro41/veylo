@@ -427,7 +427,8 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
-    expect(editor.document[1]).toMatchObject({ type: "heading", props: { level: 2 } });
+    const heading = editor.document[1];
+    expect(heading).toMatchObject({ type: "heading", props: { level: 2 }, content: [] });
     expect(editor.isFocused()).toBe(true);
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
     assert(undoManager);
@@ -438,6 +439,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
     expect(editor.document).toHaveLength(2);
     expect(editor.document[1]).toMatchObject({
+      id: heading.id,
       type: "heading",
       props: { level: 2 },
     });
