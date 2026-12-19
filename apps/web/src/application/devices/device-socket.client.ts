@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { deviceScopeChanged } from "@/application/account/session-changes.client";
 import {
   ManagedSocket,
   type ManagedSocketCloseContext,
@@ -6,13 +7,14 @@ import {
   type ManagedSocketVerifyOutcome,
 } from "@/application/managed-socket.client";
 import { api, ApiError } from "@veylo/api-client";
-import { type DeviceSocketMessage, deviceSocketMessageSchema } from "@veylo/shared";
+import { type Session, type DeviceSocketMessage, deviceSocketMessageSchema } from "@veylo/shared";
 
 type DeviceSocketRole = "approved" | "pending";
 type DeviceApprovalOutcome = "approved" | "rejected" | "revoked";
 export type DeviceApprovalConfirmation = "confirmed" | "pending" | "expired";
 
 type DeviceSocketCallbacks = {
+  session: Session;
   onDevicesChanged?: (event: { hasPending: boolean; live: boolean }) => void;
   onApprovalOutcome?: (
     status: DeviceApprovalOutcome,
@@ -201,9 +203,7 @@ export class DeviceSocket {
       this.notifyRevoked();
       return true;
     }
-    this.close();
-    this.callbacks.onSessionExpired();
-    return true;
+    return false;
   }
 
   private handleTerminalClose(code: number, reason: string) {
@@ -220,10 +220,13 @@ export class DeviceSocket {
     reason,
     opened,
   }: ManagedSocketCloseContext): ManagedSocketReconnectAction {
-    if (this.connection.isStopped || this.handleTerminalClose(code, reason) || !navigator.onLine) {
+    if (this.connection.isStopped || this.handleTerminalClose(code, reason)) {
       return "stop";
     }
     if (this.confirming || this.confirmTimer || this.pendingOutcome) return "stop";
+    if (code === 1008 && reason === "SESSION_EXPIRED") {
+      return { required: true, verify: () => this.probeSession() };
+    }
     if (!opened) return { verify: () => this.probeSession() };
     return "reconnect";
   }
@@ -259,6 +262,9 @@ export class DeviceSocket {
   private async probeSession(): Promise<() => ManagedSocketVerifyOutcome> {
     try {
       const me = await api.v1.me();
+      if (deviceScopeChanged(this.callbacks.session, me)) {
+        return () => this.handleProbeError(new ApiError(401, { error: "SESSION_CHANGED" }));
+      }
       return () => this.applyProbeSession(me.approved);
     } catch (error) {
       return () => this.handleProbeError(error);

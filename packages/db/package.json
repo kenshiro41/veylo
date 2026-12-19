@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@veylo/auth": "workspace:*",
     "@veylo/core": "workspace:*",
     "@veylo/shared": "workspace:*",
     "drizzle-orm": "0.45.4",

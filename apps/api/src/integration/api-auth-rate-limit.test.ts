@@ -388,7 +388,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
     ),
   ).toEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
   expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
-  expect(accounts.reauthenticate).not.toHaveBeenCalled();
+  expect(accounts.rotateSession).not.toHaveBeenCalled();
 
   accounts.reserveAuthFailure.mockResolvedValueOnce(false);
   expect(
@@ -414,7 +414,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
       ),
     ),
   ).toEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
-  expect(accounts.reauthenticate).not.toHaveBeenCalled();
+  expect(accounts.rotateSession).not.toHaveBeenCalled();
 
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
   expect(

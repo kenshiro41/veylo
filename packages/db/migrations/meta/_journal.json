@@ -148,6 +148,13 @@
       "when": 1796638861202,
       "tag": "0020_workspace_rotation_checkpoints",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797325182815,
+      "tag": "0021_session_lifecycle",
+      "breakpoints": true
     }
   ]
 }

@@ -137,3 +137,32 @@ test("fails before dropping a legacy revision missing from the sync history", as
   expect(db.query("SELECT id FROM item_revisions").all()).toHaveLength(2);
   expect(db.query("SELECT cursor FROM sync_events").values()).toEqual([[2]]);
 });
+
+test("expires legacy sessions while preserving workspace grants, key history and ciphertext", async () => {
+  using db = new Database(":memory:");
+  const name = "0021_session_lifecycle.sql";
+  await priorSchema(db, name);
+  db.exec(`INSERT INTO devices (id,user_id,token_hash,name,status,created_at,last_seen_at)
+    VALUES ('dev','owner','hash','browser','approved',1,1);
+    INSERT INTO passkeys (id,user_id,public_key,counter,transports,created_at)
+    VALUES ('pk','owner','pub',0,'[]',1);
+    INSERT INTO workspaces (id, owner_id, metadata, rotation_pending) VALUES ('workspace','owner','{}',1);
+    INSERT INTO workspace_members (id, workspace_id, user_id, access, role)
+      VALUES ('membership','workspace','owner','"wrapped"','editor');
+    INSERT INTO workspace_key_grants VALUES
+      ('grant','workspace',1,'membership','owner','dev','fp','dev','pub','fp','suite','key','wrapped','sig',1);
+    INSERT INTO workspace_rotation_checkpoints VALUES ('workspace',1,'digest','checkpoint');
+    INSERT INTO key_history_segments VALUES ('workspace',1,'segment');
+    INSERT INTO sync_events (user_id,vault_id,mutation_id,item_id,version,ciphertext,workspace_id)
+      VALUES ('owner','workspace','mutation','page',1,'ciphertext','workspace');
+    INSERT INTO sessions (id,user_id,device_id,credential_id,expires_at,reauth_at,created_at)
+    VALUES ('old','owner','dev','pk',9999999999999,1,1)`);
+  const durable = () =>
+    ["users", "devices", "passkeys", "vaults", "workspaces", "workspace_members", "workspace_key_grants", "workspace_rotation_checkpoints", "key_history_segments", "sync_events"].map((table) =>
+      db.query(`SELECT * FROM ${table}`).all(),
+    );
+  const before = durable();
+  db.exec(await Bun.file(new URL(name, directory)).text());
+  expect(db.query("SELECT id,expires_at FROM sessions").values()).toEqual([["old", 0]]);
+  expect(durable()).toEqual(before);
+});

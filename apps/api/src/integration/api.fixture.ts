@@ -113,6 +113,7 @@ const beforeEachFixture2 = () => {
   accounts.hasBlockedAuthFailure.mockResolvedValue(false);
   accounts.reserveAuthFailure.mockResolvedValue(true);
   accounts.clearAuthFailures.mockImplementation(async () => {});
+  accounts.rotateSession.mockResolvedValue(true);
   accounts.startPasskeySession.mockResolvedValue(true);
   accounts.createWorkspace.mockResolvedValue(true);
   accounts.renameWorkspace.mockResolvedValue(true);
