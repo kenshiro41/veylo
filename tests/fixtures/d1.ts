@@ -86,7 +86,16 @@ class Query implements D1PreparedStatement {
   }
 }
 
-export const d1 = {
+interface TestD1PreparedStatement extends D1PreparedStatement {
+  readonly sql: string;
+  readonly params: unknown[];
+}
+
+interface TestD1Database extends D1Database {
+  prepare(query: string): TestD1PreparedStatement;
+}
+
+export const d1: TestD1Database = {
   prepare: (sql: string) => new Query(sql),
   batch<T = unknown>(statements: D1PreparedStatement[]) {
     const database = getDatabase();
