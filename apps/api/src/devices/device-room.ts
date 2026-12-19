@@ -147,18 +147,17 @@ async function notifyApprovedSockets(
   if (!sockets.length) return;
   const repo = new D1AccountRepository(env.DB);
   const ids = [...new Set(sockets.map(({ connection }) => connection.sessionId))];
-  const [authorizedRows, hasPending] = await Promise.all([
-    repo.approvedSessions(userId, ids),
-    repo.hasPendingDevices(userId),
-  ]);
+  const hasPending = await repo.hasPendingDevices(userId);
+  // Keep the recipient check adjacent to dispatch, before any revocation lookup.
+  const authorizedRows = await repo.approvedSessions(userId, ids);
   const authorized = new Set(authorizedRows.map((row) => row.id));
-  const unauthorized = sockets.filter(({ connection }) => !authorized.has(connection.sessionId));
-  await closeUnauthorizedApprovedSockets(repo, userId, unauthorized, env.APP_ORIGIN);
   for (const { socket, connection } of sockets) {
     if (authorized.has(connection.sessionId)) {
       sendDeviceMessage(socket, { type: "devices", hasPending }, env.APP_ORIGIN);
     }
   }
+  const unauthorized = sockets.filter(({ connection }) => !authorized.has(connection.sessionId));
+  await closeUnauthorizedApprovedSockets(repo, userId, unauthorized, env.APP_ORIGIN);
 }
 
 async function notifyPendingSockets(

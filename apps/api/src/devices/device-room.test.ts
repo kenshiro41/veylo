@@ -167,6 +167,56 @@ it("enforces connection validation, role boundaries, and Upgrade header on GET /
   ).toBe(426);
 });
 
+it("delivers pending hints only to sessions still authorized after the pending read", async () => {
+  const old = makeSocket("approved", "old");
+  const replacement = makeSocket("approved", "replacement");
+  const other = makeSocket("approved", "other", crypto.randomUUID());
+  const room = createRoom([old, replacement, other]);
+  let current = "old";
+  approvedSessions.mockImplementation(async () => [{ id: current }, { id: "other" }]);
+  hasPendingDevices.mockImplementationOnce(async () => {
+    await Promise.resolve();
+    current = "replacement";
+    return true;
+  });
+  const response = await room.fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId, event: "pending", targetDeviceId: pendingDeviceId }),
+  });
+  expect(response.status).toBe(204);
+  expect(old.send).not.toHaveBeenCalled();
+  expect(old.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+  for (const socket of [replacement, other]) {
+    expect(parseDeviceMsg(socket.send.mock.calls[0][0])).toEqual({
+      type: "devices",
+      hasPending: true,
+    });
+    expect(socket.close).not.toHaveBeenCalled();
+  }
+});
+
+it("delivers authorized hints even if classifying an invalid session fails", async () => {
+  const valid = makeSocket("approved", "valid");
+  const invalid = makeSocket("approved", "invalid");
+  hasPendingDevices.mockResolvedValueOnce(false);
+  approvedSessions.mockResolvedValueOnce([{ id: "valid" }]);
+  revokedDeviceIds.mockRejectedValueOnce(new Error("D1_BUSY"));
+  const response = await createRoom([valid, invalid]).fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId, event: "rejected", targetDeviceId: pendingDeviceId }),
+  });
+  expect(response.status).toBe(500);
+  expect(invalid.send).not.toHaveBeenCalled();
+  expect(parseDeviceMsg(valid.send.mock.calls[0][0])).toEqual({
+    type: "devices",
+    hasPending: false,
+  });
+});
+
 it("broadcasts pending notifications only to authorized approved sockets and outcomes only to matching pending sockets", async () => {
   const approved1 = makeSocket("approved", "app-1");
   const revokedApproved = makeSocket("approved", "app-revoked");
