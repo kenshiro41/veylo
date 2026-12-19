@@ -290,11 +290,10 @@ export class VaultDevices {
       return;
     }
     await api.v1.devices.revoke(deviceId, compromise);
-    try {
-      await rememberRevokedDevices(store, userId, [deviceId]);
-    } finally {
-      useVault.setState({ revocationRotation: { userId, deviceId: currentDeviceId } });
-    }
+    useVault.setState({
+      revocationRotation: compromise ? undefined : { userId, deviceId: currentDeviceId },
+    });
+    await rememberRevokedDevices(store, userId, [deviceId]);
   };
 
   private consumeDeferredSelfRevocation(revoked: boolean) {

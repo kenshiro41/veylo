@@ -163,6 +163,8 @@ test("expires legacy sessions while preserving workspace grants, key history and
     );
   const before = durable();
   db.exec(await Bun.file(new URL(name, directory)).text());
+  db.exec(await Bun.file(new URL("0022_recovery_management.sql", directory)).text());
+  expect(db.query("SELECT * FROM compromise_targets").all()).toEqual([]);
   expect(db.query("SELECT id,expires_at FROM sessions").values()).toEqual([["old", 0]]);
   expect(durable()).toEqual(before);
 });

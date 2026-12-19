@@ -32,7 +32,7 @@ function RecoveryProgress({ status }: { status: NonNullable<CompromiseStatus> })
         const name = workspaces.find(({ id }) => id === scope.id)?.name ?? scope.id;
         const next =
           scope.owner && scope.keyVersion !== null
-            ? "配布先を確認して共有鍵を更新"
+            ? "配布先を確認し「メンバーを維持して鍵を更新」を実行"
             : "所有者に共有鍵の更新を依頼";
         return (
           <p key={scope.id}>
@@ -67,6 +67,9 @@ function useProgress(userId: string, deviceId: string, perform: Action["perform"
   const version = useVault((state) => state.bundle?.passkeyAccess?.recoveryVersion);
   const status = useQuery({
     queryKey: ["devices", "compromise", userId, deviceId, version],
+    networkMode: "always",
+    refetchOnReconnect: true,
+    refetchOnWindowFocus: true,
     queryFn: ({ signal }) => api.v1.account.compromise.status(userId, signal),
   });
 

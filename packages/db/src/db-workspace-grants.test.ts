@@ -577,18 +577,28 @@ it("requires an owner checkpoint after personal recovery and invalidates progres
     previous: history.head,
     keyVersions: [2],
   });
+  const checkpoint = {
+    ...rotation.checkpoint,
+    previousCheckpointDigest: early.checkpointDigest,
+    removedMembershipIds: [],
+  };
   expect(
     await ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, {
       ...rotation,
       baseMetadata: history.envelope,
       removedMembershipIds: [],
-      checkpoint: {
-        ...rotation.checkpoint,
-        previousCheckpointDigest: early.checkpointDigest,
-        removedMembershipIds: [],
-      },
+      checkpoint,
     }),
   ).toBe("committed");
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(true);
+  const replaceRecipients = (devices: WorkspaceRecipientDevice[]) =>
+    database(d1)
+      .update(schema.workspaces)
+      .set({ lastRotationCheckpoint: { ...checkpoint, recipients: devices } })
+      .where(eq(schema.workspaces.id, workspaceId));
+  await replaceRecipients(recipients.map((r) => ({ ...r, deviceId: crypto.randomUUID() })));
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(false);
+  await replaceRecipients(recipients);
   expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(true);
   await database(d1)
     .delete(schema.workspaceKeyGrants)

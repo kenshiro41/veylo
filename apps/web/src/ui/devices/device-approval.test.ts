@@ -588,13 +588,17 @@ it("reloads unfinished recovery after remount and distinguishes owners from part
   const panel = createElement(CompromiseSettings, { busy: false, perform: vi.fn() });
   renderWithQuery(panel);
   await page.getByText("侵害後の復旧（対応中）").click();
-  await expect.element(page.getByText(/配布先を確認して共有鍵を更新/)).toBeVisible();
+  await expect.element(page.getByText(/メンバーを維持して鍵を更新/)).toBeVisible();
   await expect.element(page.getByText(/所有者に共有鍵の更新を依頼/)).toBeVisible();
   flushSync(() => root.render(null));
   queryClient.clear();
   renderWithQuery(panel);
   await page.getByText("侵害後の復旧", { exact: true }).click();
   await expect.element(page.getByText(/3 \/ 3.*更新・配布済み/).nth(1)).toBeVisible();
+  fetch.mockRejectedValueOnce(new TypeError("offline"));
+  await queryClient.invalidateQueries({ queryKey: ["devices", "compromise"] });
+  await expect.element(page.getByText(/復旧状況を確認できません/)).toBeVisible();
+  await expect.element(page.getByText(/個人鍵を更新・配布済み/)).not.toBeInTheDocument();
   fetch.mockResolvedValueOnce(Response.json(progress));
   useVault.setState({ bundle });
   await expect.element(page.getByText(/復旧鍵世代が一致しません/)).toBeVisible();
