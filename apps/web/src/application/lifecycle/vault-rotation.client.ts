@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { lockedStateFromSnapshot, readKeyState } from "@/application/account/key-state.client";
 import { assertLocalPasskey, loadLocalPasskeys } from "@/application/account/local-passkeys.client";
-import { assertPasskey } from "@/application/account/passkeys.client";
+import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
 import { readPersonalHistory } from "@/application/account/personal-history.client";
 import { sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { reconcilePqIdentity } from "@/application/devices/device-migration.client";
@@ -130,7 +130,7 @@ export class VaultRotation {
   }) {
     const { store, bundle, vaultId, recoveryKey, confirmation, epoch, accountEpoch, signal } =
       params;
-    const prfKey = await assertPasskey(true, store);
+    const prfKey = await withSessionChange(() => assertPasskey(true, store), signal);
     const recipients = await verifyRotationRecipients(store, bundle.id, confirmation);
     this.assertSameScope(epoch, accountEpoch);
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
@@ -242,6 +242,7 @@ export class VaultRotation {
           { vaultId, keyVersion, id: row.id, deleted: row.item.deleted },
           value,
         ),
+        row.item.revisionId,
       );
     }
   }
@@ -258,8 +259,7 @@ export class VaultRotation {
     if (!bundle.passkeyAccess) throw new Error("先にパスキー形式へ移行してください");
     const cloud = await this.actions().requireKeyChangeCloud();
     if (cloud && !confirmation) throw new Error("配布先を確認してください");
-    window.dispatchEvent(new Event("veylo:flush"));
-    await this.runtime.writes;
+    await this.runtime.flushWrites();
     this.actions().assertSaved();
     this.assertSameScope(epoch, accountEpoch);
     return { store, accountEpoch, epoch, bundle, followUp: state.revocationRotation, cloud };

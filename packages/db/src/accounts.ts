@@ -16,7 +16,7 @@ import {
   hasBlockedAuthFailure,
   reserveAuthFailureAttempt,
 } from "./auth-rate-limits";
-import { sessionIdsCondition, sessionKeysCondition, type SessionKeys } from "./authorization";
+import { liveSessionAlias, sessionDeadline } from "./authorization";
 import { readCompromise, recordCompromise } from "./compromise";
 import { revokeDeviceCleanupStatements } from "./device-revocation-queries";
 import {
@@ -31,57 +31,14 @@ import {
   registrationKeyHistory,
   authFailureLimits,
 } from "./schema";
-import { D1WorkspaceGrantRepository } from "./workspace-grants";
+import { D1SessionRepository } from "./sessions";
 export type ChallengePurpose = typeof challenges.$inferSelect.purpose;
 function canChangeDevice(status: string, action: "approve" | "revoke") {
   return (
     status !== "revoked" && status !== "rejected" && (action !== "approve" || status === "pending")
   );
 }
-export class D1AccountRepository extends D1WorkspaceGrantRepository {
-  session(hash: string) {
-    return this.db
-      .select({ session: sessions, device: devices })
-      .from(sessions)
-      .innerJoin(
-        devices,
-        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
-      )
-      .where(and(eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())))
-      .get();
-  }
-  approvedSessions(userId: string, sessionIds?: string[]) {
-    return this.db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .innerJoin(
-        devices,
-        and(eq(sessions.deviceId, devices.id), eq(sessions.userId, devices.userId)),
-      )
-      .where(
-        and(
-          eq(sessions.userId, userId),
-          gt(sessions.expiresAt, Date.now()),
-          eq(devices.status, "approved"),
-          sessionIds && sessionIdsCondition(sessionIds),
-        ),
-      );
-  }
-  approvedRoomRecipients(
-    { userId, workspaceId }: { userId: string; workspaceId?: string },
-    sessionIds: string[],
-    sourceSessionId?: string,
-  ) {
-    const recipients = workspaceId
-      ? this.approvedWorkspaceSessions(workspaceId, sessionIds)
-      : this.approvedSessions(userId, sessionIds);
-    if (sourceSessionId === undefined) return recipients;
-    const approved = this.roomSessionCondition(sourceSessionId, userId, workspaceId);
-    // The null row records the source authorization independently of recipient membership.
-    return this.db.all<{ id: string | null }>(
-      sql`select null as id where ${approved} union all ${recipients.getSQL()}`,
-    );
-  }
+export class D1AccountRepository extends D1SessionRepository {
   async addChallenge(input: typeof challenges.$inferInsert) {
     const result = await this.db
       .insert(challenges)
@@ -130,23 +87,6 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
         .all()
     ).at(0);
   }
-  async reauthenticate(hash: string, verifiedKeys: SessionKeys) {
-    const result = await this.db
-      .update(sessions)
-      .set({ reauthAt: Date.now() })
-      .where(
-        and(
-          eq(sessions.id, hash),
-          sql`exists (select 1 from devices d
-        where d.id = sessions.device_id and d.user_id = sessions.user_id and d.status = 'approved'
-        and ${sessionKeysCondition(verifiedKeys)})`,
-          sql`${sessions.expiresAt} > cast(unixepoch('subsec') * 1000 as integer)`,
-        ),
-      )
-      .run();
-    if (result.meta.changes === 0) throw new Error("SESSION_EXPIRED");
-    return result;
-  }
   deviceByToken(userId: string, hash: string) {
     return this.db
       .select()
@@ -169,22 +109,11 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
             ? undefined
             : sql`exists (select 1 from sessions s
           where s.id = ${this.sessionId} and s.user_id = ${userId} and s.device_id = ${deviceId}
-          and s.expires_at > cast(unixepoch('subsec') * 1000 as integer)
+          and ${liveSessionAlias}
           and ${devices.status} <> 'revoked')`,
         ),
       )
       .run();
-  }
-  removeSession(hash: string) {
-    return this.db.delete(sessions).where(eq(sessions.id, hash)).run();
-  }
-  async removeSessions(userId: string) {
-    const result = await this.db
-      .delete(sessions)
-      .where(and(eq(sessions.userId, userId), this.authorized(userId)))
-      .run();
-    if (result.meta.changes === 0) await this.assertAuthorized(userId);
-    return result;
   }
   removeExpiredAuthData() {
     const now = Date.now();
@@ -192,43 +121,10 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
       this.db.delete(challenges).where(lte(challenges.expiresAt, now)),
       this.db.delete(registrationKeyHistory).where(lte(registrationKeyHistory.expiresAt, now)),
       this.db.delete(deviceApprovalRequests).where(lte(deviceApprovalRequests.expiresAt, now)),
-      this.db.delete(sessions).where(lte(sessions.expiresAt, now)),
+      this.db.delete(sessions).where(lte(sessionDeadline, now)),
       this.db.delete(workspaceInvitations).where(lte(workspaceInvitations.expiresAt, now)),
       this.db.delete(authFailureLimits).where(lte(authFailureLimits.windowEndsAt, now)),
     ]);
-  }
-  async startSession(input: typeof sessions.$inferInsert) {
-    await this.db.batch([
-      this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
-      this.db.insert(sessions).values(input),
-    ]);
-  }
-  async startPasskeySession(
-    input: typeof sessions.$inferInsert & { verifiedKeys: SessionKeys },
-    credentialId: string,
-    expectedStatus: "approved" | "pending",
-    previousSessionId?: string,
-  ) {
-    // Update lastSeenAt and retire the old session only when this batch inserts a replacement.
-    const [inserted] = await this.db.batch([
-      this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
-        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}
-        from devices
-        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus} and ${sessionKeysCondition(input.verifiedKeys)}
-        and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
-      this.db
-        .update(devices)
-        .set({ lastSeenAt: Date.now() })
-        .where(and(eq(devices.id, input.deviceId), sql`changes() = 1`)),
-      ...(previousSessionId
-        ? [
-            this.db
-              .delete(sessions)
-              .where(and(eq(sessions.id, previousSessionId), sql`changes() = 1`)),
-          ]
-        : []),
-    ]);
-    return inserted.meta.changes === 1;
   }
   async updateKeys(
     userId: string,
@@ -317,7 +213,6 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
     return this.account(userId);
   }
   listDevices(userId: string) {
-    const now = Date.now();
     return this.db
       .select({
         id: devices.id,
@@ -330,7 +225,7 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
         keyFingerprint: devices.keyFingerprint,
         approvedAt: devices.approvedAt,
         approvedByDeviceId: devices.approvedByDeviceId,
-        sessionCount: sql<number>`(select count(*) from sessions s where s.device_id = devices.id and s.user_id = devices.user_id and s.expires_at > ${now})`,
+        sessionCount: sql<number>`(select count(*) from sessions s where s.device_id = devices.id and s.user_id = devices.user_id and ${liveSessionAlias})`,
       })
       .from(devices)
       .where(eq(devices.userId, userId));
@@ -380,16 +275,6 @@ export class D1AccountRepository extends D1WorkspaceGrantRepository {
     const [updated] = await this.db.batch([updateStmt, ...cleanup]);
     if (updated.meta.changes === 0) return this.handleDeviceChangeMiss(userId, revokingApproved);
     return true;
-  }
-  listSessions(userId: string) {
-    return this.db
-      .select({
-        deviceId: sessions.deviceId,
-        expiresAt: sessions.expiresAt,
-        createdAt: sessions.createdAt,
-      })
-      .from(sessions)
-      .where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, Date.now())));
   }
   hasBlockedAuthFailure(keyHashes: string[], now?: number) {
     return hasBlockedAuthFailure(this.db, keyHashes, now);

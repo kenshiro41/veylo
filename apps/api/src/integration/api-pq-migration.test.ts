@@ -63,8 +63,19 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
     encryptPublicKey: encode(
       new Uint8Array(await crypto.subtle.exportKey("spki", encryption.publicKey)),
     ),
-    fingerprint: await tokenHash(crypto.randomUUID()),
+    fingerprint: "",
   };
+  const binding = JSON.stringify([
+    "veylo",
+    1,
+    "device-binding",
+    deviceId,
+    old.signPublicKey,
+    old.encryptPublicKey,
+  ]);
+  old.fingerprint = Buffer.from(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding)),
+  ).toString("base64url");
   const proof = await signLegacyAuthentication(old, "reauth", "reauth");
   expect(await verifyLegacyAuthentication(proof, "reauth", "reauth")).toBe(true);
   expect(await verifyLegacyAuthentication(proof, "different", "reauth")).toBe(false);
@@ -197,10 +208,29 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   expect(await db.startPasskeySession(earlier, credential.id, "approved")).toBe(true);
   expect((await update(body)).status).toBe(409);
   expect(await db.session(earlier.id)).toBeDefined();
+  const successor = crypto.randomUUID();
+  const legacyKeys = await assertDeviceProof(proof, {
+    purpose: "reauth",
+    challenge: "reauth",
+    expectedDeviceId: deviceId,
+    expectedKeys: old,
+  });
+  expect(
+    await new D1AccountRepository(d1, earlier.id).rotateSession({
+      userId,
+      deviceId,
+      nextId: successor,
+      credential,
+      newCounter: 0,
+      enroll: false,
+      keys: legacyKeys,
+    }),
+  ).toBe(true);
+  expect(await db.session(successor)).toBeDefined();
   expect(await db.changeDevice(userId, peer, "revoke")).toBe(true);
   const response = await result(await update(body));
   expect(response).toMatchObject({ status: 200 });
-  expect(await db.session(earlier.id)).toBeUndefined();
+  expect(await db.session(successor)).toBeUndefined();
   expect(await db.deviceById(userId, deviceId)).toMatchObject({
     signPublicKey: pair.signPublicKey,
     encryptPublicKey: pair.encryptPublicKey,
@@ -209,13 +239,28 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
   expect((await update(body)).status).toBe(409);
   expect((await db.account(userId))?.minDeviceSuite).toBe(2);
+  const nextId = crypto.randomUUID();
+  const renew = (keys: typeof old | typeof pair) =>
+    db.rotateSession({
+      userId,
+      deviceId,
+      nextId,
+      credential,
+      newCounter: 0,
+      enroll: false,
+      keys: {
+        signPublicKey: keys.signPublicKey,
+        encryptPublicKey: keys.encryptPublicKey,
+        keyFingerprint: keys.fingerprint,
+      },
+    });
   // Proof verification started before the upgrade. It must not renew or replace the session.
   for (const verifiedKeys of [
     old,
     { ...pair, encryptPublicKey: old.encryptPublicKey },
     { ...pair, signPublicKey: old.signPublicKey },
   ]) {
-    await expect(db.reauthenticate(sessionHash, verifiedKeys)).rejects.toThrow("SESSION_EXPIRED");
+    expect(await renew(verifiedKeys)).toBe(false);
     expect(
       await db.startPasskeySession(
         { ...session, verifiedKeys },
@@ -226,7 +271,7 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
     ).toBe(false);
   }
   expect(await db.session(session.id)).toBeUndefined();
-  await db.reauthenticate(sessionHash, pair);
+  expect(await db.session(nextId)).toBeUndefined();
   expect(
     await db.startPasskeySession({ ...session, verifiedKeys: pair }, credential.id, "approved"),
   ).toBe(true);
@@ -248,4 +293,7 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   const committed = requireValue(await db.account(userId)).bundle;
   await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
   expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toEqual(next.vakBytes);
+  expect(await renew(pair)).toBe(true);
+  expect(await db.session(sessionHash)).toBeUndefined();
+  expect(await db.session(nextId)).toBeDefined();
 });

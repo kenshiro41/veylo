@@ -20,7 +20,7 @@ import {
   pageDocument,
   releaseAttachmentUrl,
   report,
-  updatePage,
+  saveEditorBody,
   uploadAttachment,
   useVault,
 } from "@/application/vault.client";
@@ -39,6 +39,11 @@ import {
 } from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
+import {
+  EditorLinkToolbar,
+  handleEditorLinkClick,
+  ReadOnlyLinkToolbarController,
+} from "@/ui/editor/editor-link-toolbar.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
   CompactFormattingToolbarController,
@@ -82,7 +87,8 @@ function usePageEditor(item: Pick<Item, "id">) {
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
       extensions: [keepColorsOnEnter, restoreYUndoOnRemount],
-      uploadFile: (file) => uploadAttachment(file, item),
+      links: { onClick: handleEditorLinkClick },
+      uploadFile: (file) => uploadAttachment(file, page),
       resolveFileUrl: attachments.resolve,
     }),
     [page.doc],
@@ -91,33 +97,77 @@ function usePageEditor(item: Pick<Item, "id">) {
   return { editor, doc: page.doc };
 }
 
-function useEditorSave(
-  editor: ReturnType<typeof usePageEditor>["editor"],
-  doc: Y.Doc,
-  itemId: string,
-  readOnly: boolean,
-) {
-  useEffect(() => {
-    let pendingEdit = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      if (!pendingEdit || useVault.getState().phase !== "open") return;
-      pendingEdit = false;
-      try {
-        // VaultPages owns submitted writes, failure reporting and retries.
-        updatePage(itemId, { blocks: editor.document }).catch(() => {});
-      } catch (error) {
-        pendingEdit = true;
-        report(error);
-      }
-    };
-    const markDirty = () => {
+type SaveableEditor = Pick<ReturnType<typeof usePageEditor>["editor"], "onChange"> & {
+  prosemirrorView?: { readonly composing: boolean; readonly dom?: HTMLElement };
+};
+
+function createEditorSaveScheduler(editor: SaveableEditor, doc: Y.Doc, itemId: string) {
+  let pendingEdit = false;
+  let composing = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const isEditorTarget = (target: EventTarget | null) => {
+    const dom = editor.prosemirrorView?.dom;
+    return !dom || (target instanceof Node && dom.contains(target));
+  };
+  const isComposing = () => {
+    if (!composing) return false;
+    if (editor.prosemirrorView?.composing === false) composing = false;
+    return composing;
+  };
+  const submit = () => {
+    if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return false;
+    pendingEdit = false;
+    try {
+      // VaultPages owns submitted writes, failure reporting and retries.
+      saveEditorBody(itemId, doc).catch(() => {});
+      return true;
+    } catch (error) {
       pendingEdit = true;
-      markPageDirty(itemId);
-      timer ??= setTimeout(flush, 450);
-    };
+      report(error);
+      return false;
+    }
+  };
+  const flush = () => {
+    composing = false;
+    clearTimeout(timer);
+    timer = undefined;
+    submit();
+  };
+  const saveBatch = () => {
+    if (isComposing()) {
+      timer = setTimeout(saveBatch, 450);
+      return;
+    }
+    timer = submit() ? setTimeout(saveBatch, 450) : undefined;
+  };
+  const markDirty = () => {
+    if (doc.isDestroyed || useVault.getState().phase !== "open") return;
+    pendingEdit = true;
+    markPageDirty(itemId);
+    if (timer !== undefined) return;
+    // Hold pre-edit IME text until commit or teardown, while saving non-IME edits immediately.
+    if (!isComposing()) queueMicrotask(submit);
+    timer = setTimeout(saveBatch, 450);
+  };
+  const startComposition = (event: CompositionEvent) => {
+    if (isEditorTarget(event.target)) composing = true;
+  };
+  const endComposition = (event: CompositionEvent) => {
+    if (!composing && !isEditorTarget(event.target)) return;
+    composing = false;
+    // ProseMirror flushes pending composition DOM mutations in a microtask on compositionend.
+    queueMicrotask(flush);
+  };
+  return { flush, markDirty, startComposition, endComposition };
+}
+
+function useEditorSave(editor: SaveableEditor, doc: Y.Doc, itemId: string, readOnly: boolean) {
+  useEffect(() => {
+    const { flush, markDirty, startComposition, endComposition } = createEditorSaveScheduler(
+      editor,
+      doc,
+      itemId,
+    );
     const unsubscribe = readOnly ? undefined : editor.onChange(markDirty, false);
     const onUndoRedo = (transaction: Y.Transaction) => {
       // BlockNote's onChange(..., false) filters y-sync$ transactions including local Undo/Redo.
@@ -125,7 +175,11 @@ function useEditorSave(
         markDirty();
       }
     };
-    if (!readOnly) doc.on("afterTransaction", onUndoRedo);
+    if (!readOnly) {
+      doc.on("afterTransaction", onUndoRedo);
+      document.addEventListener("compositionstart", startComposition);
+      document.addEventListener("compositionend", endComposition);
+    }
     const visibility = () => {
       if (document.hidden) flush();
     };
@@ -135,7 +189,11 @@ function useEditorSave(
     return () => {
       flush();
       unsubscribe?.();
-      if (!readOnly) doc.off("afterTransaction", onUndoRedo);
+      if (!readOnly) {
+        doc.off("afterTransaction", onUndoRedo);
+        document.removeEventListener("compositionstart", startComposition);
+        document.removeEventListener("compositionend", endComposition);
+      }
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
@@ -217,7 +275,10 @@ export default function Editor({
               floatingUIOptions={emojiPickerFloatingOptions}
             />
             <FilePanelController floatingUIOptions={filePanelFloatingOptions} />
-            <LinkToolbarController floatingUIOptions={linkToolbarFloatingOptions} />
+            <LinkToolbarController
+              linkToolbar={EditorLinkToolbar}
+              floatingUIOptions={linkToolbarFloatingOptions}
+            />
             <TableHandlesController
               tableHandle={EditorTableHandle}
               tableCellHandle={EditorTableCellHandle}
@@ -238,7 +299,9 @@ export default function Editor({
               </>
             )}
           </>
-        ) : null}
+        ) : (
+          <ReadOnlyLinkToolbarController />
+        )}
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
   );

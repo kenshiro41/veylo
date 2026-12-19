@@ -1383,6 +1383,7 @@
 }
 
 /* Floating surfaces: toolbar, menu, popover, tooltip */
+.linkToolbarTooltip,
 .root
   :global(
     :is(.bn-ak-menu, .bn-ak-popover:not(.bn-ak-panel-popover), .bn-ak-toolbar, .bn-ak-tooltip)
@@ -1408,6 +1409,7 @@
   scrollbar-width: thin;
 }
 
+.linkToolbarAnchor,
 .root :global(.bn-ak-button) {
   display: inline-flex;
   align-items: center;
@@ -1428,6 +1430,15 @@
   cursor: pointer;
 }
 
+.readOnlyLinkPopover {
+  z-index: calc(var(--layer-popover) - 2);
+}
+
+.linkToolbarAnchor {
+  text-decoration: none;
+}
+
+.linkToolbarAnchor:hover,
 .root :global(.bn-ak-button:hover:not(:disabled):not([aria-disabled="true"])) {
   background: var(--hover);
 }
@@ -1443,6 +1454,8 @@
   cursor: not-allowed;
 }
 
+.linkToolbarAnchor:focus-visible,
+.linkToolbarAnchor[data-focus-visible],
 .root :global(.bn-ak-button:focus-visible),
 .root :global(.bn-ak-button[data-focus-visible]) {
   outline: var(--focus-ring) solid var(--accent);
@@ -1587,6 +1600,7 @@
   scroll-margin-top: 2.5rem;
 }
 
+.linkToolbarTooltip,
 .root :global(.bn-ak-tooltip) {
   z-index: var(--layer-popover);
   display: inline-flex;
@@ -1921,6 +1935,7 @@
 }
 
 @media (pointer: coarse) {
+  .linkToolbarAnchor,
   .root :global(.bn-toolbar .bn-ak-button) {
     min-width: var(--control-touch);
     height: var(--control-touch);

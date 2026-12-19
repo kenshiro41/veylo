@@ -393,7 +393,11 @@ async function openSecuritySettings(page: Page) {
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
 }
 
-async function reissueRecoveryKey(page: Page, current: string, synced: boolean) {
+async function reissueRecoveryKey(
+  page: Page,
+  current: string,
+  mode: "local" | "synced" | "lost-response",
+) {
   await page.getByText("暗号鍵の更新", { exact: true }).click();
   const start = page.getByRole("button", { name: "復旧キーも再発行する", exact: true });
   if (test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts")) {
@@ -406,12 +410,29 @@ async function reissueRecoveryKey(page: Page, current: string, synced: boolean) 
   const submit = page.getByRole("button", { name: "復旧キーを再発行して鍵を更新" });
   await expect(submit).toBeDisabled();
   await page.getByLabel("保管した新しい復旧キー").fill(key);
-  if (synced) {
+  if (mode !== "local") {
     await expect(submit).toBeDisabled();
     await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
     await expect(page.getByRole("listitem").filter({ hasText: "この端末" })).toBeVisible();
   }
-  await submit.click();
+  if (mode === "lost-response") {
+    await page.route("**/api/keys", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort();
+    });
+    const lost = page.waitForEvent(
+      "requestfailed",
+      (request) => request.method() === "POST" && request.url().endsWith("/api/keys"),
+    );
+    await submit.click();
+    await lost;
+    await page.reload();
+    await syncAndUnlockWithPasskey(page, "使い方");
+  } else {
+    await submit.click();
+  }
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   return key;
@@ -422,7 +443,7 @@ test("local recovery key reissue revokes the previous key and preserves pages of
 }) => {
   const current = await createVault(page);
   await openSecuritySettings(page);
-  const key = await reissueRecoveryKey(page, current, false);
+  const key = await reissueRecoveryKey(page, current, "local");
   if (!key) return;
   await page.context().setOffline(true);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
@@ -435,7 +456,7 @@ test("local recovery key reissue revokes the previous key and preserves pages of
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });
 
-test("synced recovery key reissue reconciles compromise progress and authenticates a new device", async ({
+test("synced recovery key reissue reconciles a lost response and authenticates a new device", async ({
   page,
   browser,
 }) => {
@@ -444,13 +465,13 @@ test("synced recovery key reissue reconciles compromise progress and authenticat
   const progress = page.getByText(/^侵害後の復旧/);
   if (test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts")) {
     await expect(progress).toHaveCount(0);
-    await reissueRecoveryKey(page, recovery, true);
+    await reissueRecoveryKey(page, recovery, "synced");
     return;
   }
   await progress.click();
   await page.getByRole("button", { name: "侵害の疑いを記録" }).click();
   await expect(page.getByText(/復旧キーを再発行してください/)).toBeVisible();
-  const key = requireValue(await reissueRecoveryKey(page, recovery, true));
+  const key = requireValue(await reissueRecoveryKey(page, recovery, "lost-response"));
   await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
   await openSecuritySettings(page);
   await progress.click();
@@ -521,13 +542,25 @@ test("recovery key reissue preserves offline edits on another approved device", 
     await peer.page.getByRole("button", { name: "ロック", exact: true }).click();
     await expect(page.locator(".bn-editor")).not.toContainText("offline before recovery");
     await openSecuritySettings(page);
-    requireValue(await reissueRecoveryKey(page, recovery, true));
+    const next = requireValue(await reissueRecoveryKey(page, recovery, "synced"));
     await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+    await openSecuritySettings(page);
+    requireValue(await reissueRecoveryKey(page, next, "synced"));
+    await page.locator(".bn-editor").click();
+    await page.keyboard.type("online after recovery");
+    await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+    // Model a return after two missed generations, with no surviving session or in-memory edits.
+    await peer.ctx.clearCookies({ name: "veylo_session" });
     await peer.ctx.setOffline(false);
+    await peer.page.reload();
+    await human(peer.page);
+    expect((await api(peer.page, "/me")).status).toBe(401);
     await syncAndUnlockWithPasskey(peer.page, "使い方");
+    await expect(peer.page.locator(".bn-editor")).toContainText("online after recovery");
     await expect(peer.page.locator(".bn-editor")).toContainText("offline before recovery");
     await expect(status).toHaveAccessibleName("同期済み");
     await expect(page.locator(".bn-editor")).toContainText("offline before recovery");
+    await expect(page.locator(".bn-editor")).toContainText("online after recovery");
   } finally {
     await peer.ctx.close();
   }

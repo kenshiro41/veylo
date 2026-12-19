@@ -152,15 +152,22 @@
     {
       "idx": 21,
       "version": "6",
-      "when": 1796638861203,
-      "tag": "0021_recovery_management",
+      "when": 1797325182815,
+      "tag": "0021_session_lifecycle",
       "breakpoints": true
     },
     {
       "idx": 22,
       "version": "6",
-      "when": 1796638861204,
-      "tag": "0022_device_suite_floor",
+      "when": 1797711995540,
+      "tag": "0022_recovery_management",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797712190387,
+      "tag": "0023_device_suite_floor",
       "breakpoints": true
     }
   ]

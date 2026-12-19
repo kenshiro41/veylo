@@ -6,9 +6,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@veylo/auth": "workspace:*",
     "@veylo/core": "workspace:*",
     "@veylo/shared": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "valibot": "1.5.0"
+    "valibot": "1.6.0"
   }
 }

@@ -185,7 +185,12 @@ it.each(["removed", "conflicted"])(
     useVault.setState({ session: testSession() });
     await syncNow();
     expect(await currentDb().queue.toArray()).toEqual([queued]);
-    expect(useVault.getState()).toMatchObject({ pending: 1, workspaceId: personal, items: [] });
+    expect(useVault.getState()).toMatchObject({
+      pending: 1,
+      workspaceId: personal,
+      items: [],
+      syncStatus: "同期未完了",
+    });
     expect(await currentDb().conflicts.count()).toBe(condition === "conflicted" ? 1 : 0);
     expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
       condition === "conflicted" ? 1 : 0,

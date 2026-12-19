@@ -1,5 +1,6 @@
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
 import * as v from "valibot";
+import { SESSION_LOCK, SESSION_ROTATED } from "@/application/account/session-changes.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
@@ -352,7 +353,7 @@ async function optionalRegistrationPrf(
 export async function withSessionChange<T>(action: () => Promise<T>, signal?: AbortSignal) {
   const browser: Partial<Pick<Navigator, "locks">> = navigator;
   signal?.throwIfAborted();
-  return browser.locks ? browser.locks.request("veylo-session", { signal }, action) : action();
+  return browser.locks ? browser.locks.request(SESSION_LOCK, { signal }, action) : action();
 }
 
 export function reauthenticate(store?: LocalStore | null) {
@@ -368,6 +369,8 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
   const key = withPRF ? await readPasskeyKey(assertion) : undefined;
   const deviceProof = await buildReauthProof(pair, options.challenge);
   await api.v1.auth.reauth.verify({ response: serverResponse(assertion), deviceProof });
+  // Stop using old sockets before a follow-up operation can dispatch sync.
+  window.dispatchEvent(new Event(SESSION_ROTATED));
   if (store) await commitDeviceIdentity(store, pair);
   return key;
 }

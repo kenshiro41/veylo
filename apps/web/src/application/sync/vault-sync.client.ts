@@ -89,7 +89,9 @@ export class VaultSync {
   pollSync = () => {
     if (this.retryInitialization()) return;
     if (useVault.getState().session?.approved === false) return;
-    if (!this.runtime.socket?.ready) this.syncInBackground({ ifIdle: true });
+    if (this.requested.verifySession || !this.runtime.socket?.ready) {
+      this.syncInBackground({ ifIdle: true });
+    }
   };
 
   private resumePendingDevice() {
@@ -200,6 +202,10 @@ export class VaultSync {
     this.runtime.syncAgain = false;
     await this.runtime.writes.catch(() => {});
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    if (work.verifySession) {
+      await this.status.verifySession(work, session);
+      if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    }
     if (work.keys) await this.actions().connectKeys();
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
     if (!this.status.isVaultOpenForSync()) {
@@ -371,20 +377,6 @@ export class VaultSync {
     if (useVault.getState().phase === "open") await this.actions().refresh({ ids: changedIds });
   }
 
-  private shouldRequeueOnError(
-    error: unknown,
-    lockEpoch: number,
-    session: Session | null,
-    accountEpoch: number,
-  ) {
-    if (error instanceof ApiError && error.status === 401) return false;
-    return (
-      this.status.isSameApprovedSession(session, accountEpoch) &&
-      lockEpoch === this.runtime.lockGeneration &&
-      useVault.getState().phase === "open"
-    );
-  }
-
   private throwIfLockedMidSync(error: unknown, lockEpoch: number, accountEpoch: number) {
     if (
       !(error instanceof ApiError && error.status === 401) &&
@@ -408,8 +400,11 @@ export class VaultSync {
       }
     } catch (error) {
       this.throwIfLockedMidSync(error, lockEpoch, accountEpoch);
-      if (this.shouldRequeueOnError(error, lockEpoch, session, accountEpoch)) this.request(work);
-      throw error;
+      const failure = await this.status.checkSessionFailure(error, session, accountEpoch, work);
+      if (this.status.shouldRequeueOnError(failure, lockEpoch, session, accountEpoch)) {
+        this.request(work);
+      }
+      throw failure;
     }
   }
 
@@ -422,7 +417,7 @@ export class VaultSync {
       do {
         if (!(await this.runIteration(lockEpoch, session, accountEpoch))) return;
       } while (this.shouldSyncAgain());
-      await this.status.publishSyncResult(lockEpoch, session, accountEpoch);
+      await this.status.publishSyncResult(lockEpoch, session, accountEpoch, this.hasPendingSync);
     } catch (e) {
       await this.status.handleRunSyncError(e, session, lockEpoch, accountEpoch);
       throw e;

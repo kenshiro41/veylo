@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { randomToken, tokenHash } from "@veylo/auth";
 import {
   computeDeviceFingerprint,
+  encode,
   verifyDeviceGrantSignature,
   verifyDeviceProof,
   verifyLegacyAuthentication,
@@ -54,16 +55,16 @@ export async function consumeChallenge(c: Ctx, purpose: ChallengePurpose) {
 }
 
 async function classicalFingerprint(proof: DeviceProof) {
-  return tokenHash(
-    JSON.stringify([
-      "veylo",
-      1,
-      "device-binding",
-      proof.deviceId,
-      proof.signPublicKey,
-      proof.encryptPublicKey,
-    ]),
-  );
+  const transcript = JSON.stringify([
+    "veylo",
+    1,
+    "device-binding",
+    proof.deviceId,
+    proof.signPublicKey,
+    proof.encryptPublicKey,
+  ]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(transcript));
+  return encode(new Uint8Array(digest));
 }
 
 type ProofContext = {
@@ -104,7 +105,7 @@ export async function assertDeviceProof(submitted: SubmittedProof, params: Proof
     (params.purpose === "reauth" || params.purpose === "login") &&
     (await verifyLegacyAuthentication(proof, params.challenge, params.purpose))
   ) {
-    // Already enrolled, so finishReauth never persists this result.
+    // Session rotation compares the original base64url fingerprint before migration.
     return { ...params.expectedKeys, keyFingerprint: await classicalFingerprint(proof) };
   }
   const valid = await verifyDeviceProof(proof.signPublicKey, proof.signature, {

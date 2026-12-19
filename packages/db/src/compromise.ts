@@ -58,6 +58,13 @@ const workspaceComplete = sql`
         and g.membership_id = m.id and g.target_user_id = m.user_id
         and g.target_device_id = d.id and g.target_key_fingerprint = d.key_fingerprint
         and g.key_version = vaults.key_version
+        and exists (
+          select 1 from json_each(workspaces.last_rotation_checkpoint, '$.recipients') r
+          where json_extract(r.value, '$.membershipId') = m.id
+            and json_extract(r.value, '$.userId') = m.user_id
+            and json_extract(r.value, '$.deviceId') = d.id
+            and json_extract(r.value, '$.keyFingerprint') = d.key_fingerprint
+        )
     )
   )
 `.mapWith(Boolean);

@@ -1,7 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import * as Y from "yjs";
-import { editPage, readPage } from "@/application/pages/page-crdt.client";
+import {
+  editPage,
+  loadPage,
+  mergePage,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
 import {
   history,
   lockVault,
@@ -13,7 +19,8 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
-import { encryptAttachment } from "@veylo/crypto";
+import { decryptItem, encryptAttachment, encryptItem } from "@veylo/crypto";
+import { syncEvent } from "../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../tests/fixtures/required";
 registerFixtureHooks();
 it("shows a local write failure and retries it from the save status button", async () => {
@@ -48,6 +55,44 @@ it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot",
     JSON.stringify(useVault.getState().items.find((item) => item.id === a.id)?.blocks),
   ).toContain("body awaiting local storage");
 });
+it("keeps typing that overtakes a queued editor save through lock and reopen", async () => {
+  const { a } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  const gate = Promise.withResolvers<void>();
+  const persist = currentDb().save.bind(currentDb());
+  const saving = vi
+    .spyOn(currentDb(), "save")
+    .mockImplementationOnce(async (value, expectedRevision) => {
+      await gate.promise;
+      await persist(value, expectedRevision);
+    });
+  const title = updatePage(a.id, { title: "New title" });
+  try {
+    await expect.poll(() => saving.mock.calls.length).toBe(1);
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("first");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await userEvent.keyboard("-second");
+    gate.resolve();
+    await title;
+    await expect.poll(() => saving.mock.calls.length).toBeGreaterThan(1);
+    const firstEditorWrite = requireValue(saving.mock.calls[1]?.[0]);
+    const persisted = await decryptItem(
+      requireValue(initial.keys.get(firstEditorWrite.vaultId)),
+      firstEditorWrite,
+    );
+    expect(JSON.stringify(persisted)).toContain("first-second");
+    await expect.element(page.getByLabelText("ページ本文")).toHaveTextContent("first-second");
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const saved = requireValue(useVault.getState().items.find((item) => item.id === a.id));
+    expect(saved.title).toBe("New title");
+    expect(JSON.stringify(saved.blocks).match(/first-second/g)).toHaveLength(1);
+  } finally {
+    gate.resolve();
+  }
+});
+
 it("recovers a failed editor write after switching to another page", async () => {
   const { a, b } = await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
@@ -55,7 +100,7 @@ it("recovers a failed editor write after switching to another page", async () =>
   const saveSpy = vi.spyOn(currentDb(), "save").mockReturnValueOnce(pending.promise);
   try {
     await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
-    await userEvent.keyboard("body from the previous page");
+    await userEvent.keyboard("A");
     window.dispatchEvent(new Event("veylo:flush"));
     await expect.poll(() => saveSpy.mock.calls.length).toBe(1);
     await page
@@ -76,9 +121,7 @@ it("recovers a failed editor write after switching to another page", async () =>
     await lockVault();
     await openVault(initial.recoveryKey);
     const items = useVault.getState().items;
-    expect(JSON.stringify(items.find((item) => item.id === a.id)?.blocks)).toContain(
-      "body from the previous page",
-    );
+    expect(JSON.stringify(items.find((item) => item.id === a.id)?.blocks)).toContain('"text":"A"');
     expect(items.find((item) => item.id === b.id)?.blocks).toEqual(b.blocks);
   } finally {
     pending.resolve();
@@ -99,6 +142,9 @@ it("keeps the unsaved-change warning when a failed editor is unmounted by lockin
     .element(page.getByRole("alert").filter({ hasText: "保存できていない変更" }))
     .toBeVisible();
   expect(document.querySelector(".bn-editor")).toBeNull();
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  await lockVault(false, false);
+  expect(useVault.getState().error).toContain("保存できていない変更");
 });
 it("searches parent pages, cancels unmatched input and persists selection and removal", async () => {
   const { a, b } = await workspace();
@@ -220,5 +266,167 @@ it("flushes the mounted editor's pending Undo/Redo changes before restoring a re
   } finally {
     vi.useRealTimers();
     undo.destroy();
+  }
+});
+
+it("merges a peer body into the mounted editor without replaying a queued local snapshot", async () => {
+  const { a } = await workspace();
+  const live = pageDocument(a.id);
+  await expect.poll(() => live.doc.getMap("page").get("richText")).toBe(true);
+  await updatePage(a.id, { blocks: readPage(live).blocks });
+  const store = currentDb();
+  const base = requireValue(await store.items.get(a.id));
+  const vaultId = base.item.vaultId;
+  const key = requireValue(initial.keys.get(vaultId));
+  await store.queue.where("item.id").equals(a.id).delete();
+  await store.apply(syncEvent(base.item));
+  const peer = loadPage(await decryptItem(key, base.item), base.item.revisionId);
+  const remote = readPage(peer);
+  editPage(peer, {
+    ...remote,
+    blocks: [...remote.blocks, { id: "peer-block", type: "paragraph", content: "Peer body" }],
+  });
+  const remoteItem = await encryptItem(key, vaultId, 1, a.id, snapshotPage(peer));
+
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const originalSave = store.save.bind(store);
+  vi.spyOn(store, "save").mockImplementationOnce(async (encrypted, expectedRevision) => {
+    started.resolve();
+    await release.promise;
+    await originalSave(encrypted, expectedRevision);
+  });
+  try {
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("First local");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await started.promise;
+    await userEvent.keyboard(" second local");
+    window.dispatchEvent(new Event("veylo:flush"));
+    await store.apply(syncEvent(remoteItem, 2));
+    release.resolve();
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .toContain("Peer body");
+    await expect
+      .poll(() => document.querySelector(".bn-editor")?.textContent)
+      .toContain("First local second local");
+    const row = requireValue(await store.items.get(a.id));
+    const local = loadPage(await decryptItem(key, row.item), row.item.revisionId);
+    try {
+      expect(mergePage(peer, local)).toBe(true);
+      expect(JSON.stringify(readPage(peer).blocks)).toContain("First local second local");
+      expect(JSON.stringify(readPage(peer).blocks)).toContain("Peer body");
+    } finally {
+      local.doc.destroy();
+    }
+  } finally {
+    release.resolve();
+    peer.doc.destroy();
+  }
+});
+
+it("flushes offline editor edits to encrypted storage and outbox when opening an external link, preserving them across reload", async () => {
+  const { a } = await workspace();
+  await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
+  const externalUrl = "https://example.org/offline-guide";
+  await save({
+    ...a,
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "link",
+            href: externalUrl,
+            content: [{ type: "text", text: "外部資料", styles: {} }],
+          },
+        ],
+      },
+    ],
+  });
+  await expect
+    .poll(() => document.querySelector<HTMLAnchorElement>(`.bn-editor a[href="${externalUrl}"]`))
+    .not.toBeNull();
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
+
+  const store = currentDb();
+  await store.queue.where("item.id").equals(a.id).delete();
+  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+  try {
+    window.dispatchEvent(new Event("offline"));
+    await userEvent.click(requireValue(document.querySelector<HTMLElement>(".bn-editor")));
+    await userEvent.keyboard("オフライン追記");
+    expect(useVault.getState().unsaved).toBeGreaterThan(0);
+
+    const anchor = requireValue(
+      document.querySelector<HTMLAnchorElement>(`.bn-editor a[href="${externalUrl}"]`),
+    );
+    await userEvent.click(anchor);
+
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(externalUrl, "_blank", "noopener,noreferrer");
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    await expect
+      .poll(() => store.queue.where("item.id").equals(a.id).count())
+      .toBeGreaterThanOrEqual(1);
+
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const reopened = requireValue(useVault.getState().items.find((item) => item.id === a.id));
+    const serialized = JSON.stringify(reopened.blocks);
+    expect(serialized).toContain("オフライン追記");
+    expect(serialized).toContain(externalUrl);
+    expect(await store.queue.where("item.id").equals(a.id).count()).toBeGreaterThanOrEqual(1);
+  } finally {
+    onlineSpy.mockRestore();
+    openSpy.mockRestore();
+  }
+});
+
+it("commits IME title edits once without saving intermediate pre-edit kana and flushes mid-IME on background", async () => {
+  const { a } = await workspace();
+  const titleInput = requireValue(
+    document.querySelector<HTMLInputElement>('input[aria-label="ページタイトル"]'),
+  );
+  const setInputValue = (value: string) => {
+    Reflect.set(HTMLInputElement.prototype, "value", value, titleInput);
+  };
+  const baselineCount = (await history(a.id)).items.length;
+
+  titleInput.focus();
+  titleInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  setInputValue("か");
+  titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  setInputValue("かくてい");
+  titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  expect((await history(a.id)).items).toHaveLength(baselineCount);
+  expect(titleInput.value).toBe("かくてい");
+
+  setInputValue("確定タイトル");
+  titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+  titleInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
+  await expect
+    .poll(async () => (await history(a.id)).items.map((entry) => entry.item.title))
+    .toContain("確定タイトル");
+  const titlesAfterCommit = (await history(a.id)).items.map((entry) => entry.item.title);
+  expect(titlesAfterCommit).not.toContain("か");
+  expect(titlesAfterCommit).not.toContain("かくてい");
+
+  // Mid-IME backgrounding flushes the in-progress draft so mobile OS suspension does not drop it.
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  try {
+    titleInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    setInputValue("退避中の下書き");
+    titleInput.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    window.dispatchEvent(new Event("veylo:flush"));
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    expect(useVault.getState().items.find((item) => item.id === a.id)?.title).toBe(
+      "退避中の下書き",
+    );
+  } finally {
+    hidden.mockRestore();
   }
 });

@@ -166,16 +166,28 @@ it("removes timers and external event subscriptions when unmounted", async () =>
   expect(vault.lock).not.toHaveBeenCalled();
   expect(locked).toHaveBeenCalledTimes(1);
 });
-it("warns before leaving only while changes have not reached local storage", () => {
-  mount();
-  expect(leave()).toBe(false);
-  vault.state.unsaved = 1;
-  expect(leave()).toBe(true);
-  vault.state.unsaved = 0;
-  expect(leave()).toBe(false);
-  flushSync(() => root.render(null));
-  vault.state.unsaved = 1;
-  expect(leave()).toBe(false);
+it("warns before leaving only while changes have not reached local storage and flushes first", () => {
+  const flushed = vi.fn();
+  window.addEventListener("veylo:flush", flushed);
+  try {
+    mount();
+    expect(leave()).toBe(false);
+    expect(flushed).toHaveBeenCalledTimes(1);
+    vault.state.unsaved = 1;
+    expect(leave()).toBe(true);
+    expect(flushed).toHaveBeenCalledTimes(2);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    expect(flushed).toHaveBeenCalledTimes(3);
+    vault.state.unsaved = 0;
+    expect(leave()).toBe(false);
+    flushSync(() => root.render(null));
+    vault.state.unsaved = 1;
+    expect(leave()).toBe(false);
+  } finally {
+    window.removeEventListener("veylo:flush", flushed);
+  }
 });
 it("reports initialization and automatic lock failures", async () => {
   vault.initialize.mockRejectedValue(new Error("Initialization failed"));

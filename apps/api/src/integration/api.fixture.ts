@@ -105,6 +105,7 @@ const beforeEachFixture2 = () => {
     keyFingerprint: null,
   });
   accounts.listPasskeys.mockResolvedValue([]);
+  accounts.listDevices.mockResolvedValue([]);
   accounts.passkeyCredentials.mockResolvedValue([
     { id: "credential-id", transports: ["internal"] },
   ]);
@@ -113,6 +114,7 @@ const beforeEachFixture2 = () => {
   accounts.hasBlockedAuthFailure.mockResolvedValue(false);
   accounts.reserveAuthFailure.mockResolvedValue(true);
   accounts.clearAuthFailures.mockImplementation(async () => {});
+  accounts.rotateSession.mockResolvedValue(true);
   accounts.startPasskeySession.mockResolvedValue(true);
   accounts.createWorkspace.mockResolvedValue(true);
   accounts.renameWorkspace.mockResolvedValue(true);

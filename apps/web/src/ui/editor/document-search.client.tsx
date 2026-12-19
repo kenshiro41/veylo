@@ -182,24 +182,110 @@ function useTitleScrollSync(backdropRef: RefObject<HTMLDivElement | null>) {
   return onScroll;
 }
 
+type TitleCompositionRefs = {
+  composingRef: RefObject<boolean>;
+  draftRef: RefObject<string | null>;
+  titleRef: RefObject<string>;
+  onCommitRef: RefObject<((value: string) => void) | undefined>;
+};
+
+function commitTitleDraft(refs: TitleCompositionRefs, clearDraft?: () => void) {
+  refs.composingRef.current = false;
+  const commit = refs.onCommitRef.current;
+  const next = refs.draftRef.current;
+  if (!commit || next === null) return;
+  refs.draftRef.current = null;
+  clearDraft?.();
+  if (next !== refs.titleRef.current) {
+    refs.titleRef.current = next;
+    commit(next);
+  }
+}
+
+function useTitleComposition(
+  title: string,
+  onCommit?: (value: string) => void,
+  onChange?: ComponentProps<"input">["onChange"],
+) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const composingRef = useRef(false);
+  const draftRef = useRef<string | null>(null);
+  const titleRef = useRef(title);
+  const onCommitRef = useRef(onCommit);
+  const refs: TitleCompositionRefs = { composingRef, draftRef, titleRef, onCommitRef };
+  const clearDraft = () => setDraft(null);
+
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+  }, [onCommit]);
+
+  useEffect(() => {
+    if (draftRef.current === null) titleRef.current = title;
+  }, [title]);
+
+  useEffect(() => {
+    const flushRefs: TitleCompositionRefs = { composingRef, draftRef, titleRef, onCommitRef };
+    const flush = () => commitTitleDraft(flushRefs, () => setDraft(null));
+    window.addEventListener("veylo:flush", flush);
+    return () => {
+      window.removeEventListener("veylo:flush", flush);
+      commitTitleDraft(flushRefs);
+    };
+  }, []);
+
+  const handleChange: ComponentProps<"input">["onChange"] = (event) => {
+    if (!onCommit) {
+      onChange?.(event);
+      return;
+    }
+    const next = event.target.value;
+    if (composingRef.current) {
+      draftRef.current = next;
+      setDraft(next);
+      return;
+    }
+    draftRef.current = null;
+    setDraft(null);
+    if (next !== titleRef.current) {
+      titleRef.current = next;
+      onCommit(next);
+    }
+  };
+
+  const onCompositionStart = () => {
+    if (onCommit) composingRef.current = true;
+  };
+  const onCompositionEnd = () => {
+    if (!onCommit) return;
+    composingRef.current = false;
+    queueMicrotask(() => commitTitleDraft(refs, clearDraft));
+  };
+  const onBlur = () => commitTitleDraft(refs, clearDraft);
+  const value = onCommit && draft !== null ? draft : title;
+  return { value, handleChange, onCompositionStart, onCompositionEnd, onBlur };
+}
+
 export function PageTitleInput({
   title,
   readOnly,
   onChange,
+  onCommit,
   inputRef,
   matches,
   activeMatch,
 }: {
   title: string;
   readOnly: boolean;
-  onChange: ComponentProps<"input">["onChange"];
+  onChange?: ComponentProps<"input">["onChange"];
+  onCommit?: (value: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   matches: readonly TitleSearchMatch[];
   activeMatch: PageSearchMatch | undefined;
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const onScroll = useTitleScrollSync(backdropRef);
-  const segments = splitTitleHighlights(title, matches, activeMatch);
+  const input = useTitleComposition(title, onCommit, onChange);
+  const segments = splitTitleHighlights(input.value, matches, activeMatch);
   return (
     <div className={documentStyles.titleWrap}>
       {segments.length > 0 && (
@@ -233,10 +319,13 @@ export function PageTitleInput({
         className={documentStyles.title}
         data-editor-title=""
         aria-label="ページタイトル"
-        value={title}
+        value={input.value}
         maxLength={300}
         placeholder="無題のページ"
-        onChange={onChange}
+        onChange={input.handleChange}
+        onCompositionStart={input.onCompositionStart}
+        onCompositionEnd={input.onCompositionEnd}
+        onBlur={input.onBlur}
         onScroll={onScroll}
         readOnly={readOnly}
       />
