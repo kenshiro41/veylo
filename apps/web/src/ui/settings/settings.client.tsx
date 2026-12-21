@@ -13,6 +13,7 @@ import {
   estimateLocalBackupSize,
   isWorkspaceReadOnly,
 } from "@/application/vault.client";
+import { SettingsUpdateAction } from "@/ui/app-update-banner.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { RecoverySettings } from "@/ui/devices/passkeys-section.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -206,6 +207,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
         </div>
       )}
       {message && <Notice variant="success">{message}</Notice>}
+      <SettingsUpdateAction />
       <div className={styles.version}>Veylo {appVersion}</div>
     </>
   );

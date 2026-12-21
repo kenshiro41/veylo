@@ -3,10 +3,8 @@ import {
   subscribeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
 import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
-import {
-  initPostHogErrorTracking,
-  reportFrontendException,
-} from "@/application/observability/error-tracking.client";
+import { startServiceWorkerUpdates } from "@/application/lifecycle/sw-update.client";
+import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { run } from "@/application/run-action.client";
 import {
   initialize,
@@ -22,15 +20,7 @@ import { api, ApiError } from "@veylo/api-client";
 import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
 
 export function registerServiceWorker(onError: (cause: unknown) => void) {
-  if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("/sw.js").catch((cause: unknown) => {
-    reportFrontendException(cause, {
-      category: "service_worker",
-      operation: "sw_register",
-      errorCode: "SW_REGISTER_FAILED",
-    });
-    onError(cause);
-  });
+  return startServiceWorkerUpdates({ onRegisterError: onError });
 }
 
 const leaving = (event: BeforeUnloadEvent) => {
@@ -47,7 +37,6 @@ function flushHiddenVault(expired: () => boolean) {
 }
 function initializeBrowserApp() {
   run(initialize);
-  if (import.meta.env.PROD) registerServiceWorker(report);
 }
 
 function sessionActivity() {
@@ -188,6 +177,7 @@ export function startBrowserRuntime() {
     cleanup.push(subscribeBrowserLifecycle());
     cleanup.push(subscribeVaultConnection());
     cleanup.push(subscribeDeviceConnection());
+    if (import.meta.env.PROD) cleanup.push(registerServiceWorker(report));
     initializeBrowserApp();
     return stop;
   } catch (error) {

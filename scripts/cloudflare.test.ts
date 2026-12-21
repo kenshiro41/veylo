@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "bun:test";
-import { posthogConnectOrigin, prerenderHeaders, renderServiceWorker } from "../apps/web/pwa";
+import {
+  posthogConnectOrigin,
+  prerenderHeaders,
+  renderServiceWorker,
+  stampShellHtml,
+} from "../apps/web/pwa";
 
 function parseHeadersBlocks(headers: string) {
   const blocks = new Map<string, string[]>();
@@ -145,6 +150,359 @@ test("service worker navigate fallback uses ignoreVary and returns a network err
   }
 });
 
+test("stampShellHtml injects idempotent generation meta without changing CSP inline hashes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-stamp-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    await writeFile(join(dir, "assets/app.js"), "console.log('ok');");
+    await writeFile(join(dir, "icon.svg"), "<svg/>");
+    await writeFile(join(dir, "manifest.webmanifest"), "{}");
+    const rawHtml =
+      '<!doctype html><html><head><script>window.ok=1;</script><script src="/assets/app.js"></script></head><body></body></html>';
+    const first = stampShellHtml(dir, rawHtml);
+    expect(first.generation).toMatch(/^[0-9a-f]{16}$/u);
+    expect(first.html).toContain(`<meta name="veylo-generation" content="${first.generation}">`);
+    const second = stampShellHtml(dir, first.html);
+    expect(second).toEqual(first);
+    expect(prerenderHeaders(first.html, "https://vault.example.org")).toBe(
+      prerenderHeaders(rawHtml, "https://vault.example.org"),
+    );
+    const sw = renderServiceWorker(dir, first.html);
+    expect(sw).toContain(`const GENERATION = '${first.generation}';`);
+    expect(sw).toContain(`const EXPECTED_META_GENERATION = "${first.generation}";`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+interface MockCacheEntry {
+  response: Response;
+}
+
+class MockCache {
+  entries = new Map<string, MockCacheEntry>();
+
+  private keyOf(input: RequestInfo | URL): string {
+    if (typeof input === "string") return input;
+    return input instanceof URL ? input.pathname : new URL(input.url, "https://vault.example.org").pathname;
+  }
+
+  async put(req: RequestInfo | URL, response: Response) {
+    this.entries.set(this.keyOf(req), { response: response.clone() });
+  }
+
+  async match(req: RequestInfo | URL) {
+    return this.entries.get(this.keyOf(req))?.response.clone();
+  }
+}
+
+class MockCacheStorage {
+  stores = new Map<string, MockCache>();
+
+  async open(name: string) {
+    let cache = this.stores.get(name);
+    if (!cache) {
+      cache = new MockCache();
+      this.stores.set(name, cache);
+    }
+    return cache;
+  }
+
+  async keys() {
+    return [...this.stores.keys()];
+  }
+
+  async delete(name: string) {
+    return this.stores.delete(name);
+  }
+}
+
+function createSwHarness(
+  source: string,
+  options: {
+    fetchImpl: (input: RequestInfo | URL) => Promise<Response>;
+    clients?: { id: string; reply?: unknown }[];
+    waiting?: { cacheName: string } | null;
+    installing?: boolean;
+  },
+) {
+  const caches = new MockCacheStorage();
+  const listeners = new Map<string, (event: unknown) => void>();
+  let skipWaitingCalled = false;
+  let claimed = false;
+  const self = {
+    location: { origin: "https://vault.example.org" },
+    registration: {
+      installing: options.installing ? {} : null,
+      waiting: options.waiting
+        ? {
+            postMessage: (data: unknown, ports: MessagePort[]) => {
+              if ((data as { type?: string }).type === "VEYLO_SW_GET_INFO") {
+                ports[0]?.postMessage({ type: "VEYLO_SW_INFO", cacheName: options.waiting?.cacheName });
+              }
+            },
+          }
+        : null,
+    },
+    clients: {
+      claim: async () => {
+        claimed = true;
+      },
+      matchAll: async () =>
+        (options.clients ?? []).map((client) => ({
+          id: client.id,
+          postMessage: (_data: unknown, ports: MessagePort[]) => {
+            if (client.reply !== undefined) ports[0]?.postMessage(client.reply);
+          },
+        })),
+    },
+    skipWaiting: async () => {
+      skipWaitingCalled = true;
+    },
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
+      listeners.set(type, listener);
+    },
+  };
+  runInNewContext(source, {
+    URL,
+    Headers,
+    Request,
+    Response,
+    TextEncoder,
+    TextDecoder,
+    MessageChannel,
+    btoa,
+    crypto,
+    caches,
+    self,
+    setTimeout,
+    clearTimeout,
+    fetch: (input: RequestInfo | URL) => options.fetchImpl(input),
+  });
+  const dispatch = async (type: string, event: Record<string, unknown>) => {
+    const waits: Promise<unknown>[] = [];
+    const listener = requireValue(listeners.get(type));
+    listener({
+      ...event,
+      waitUntil: (promise: Promise<unknown>) => waits.push(promise),
+    });
+    await Promise.all(waits);
+  };
+  return {
+    caches,
+    dispatch,
+    wasSkipped: () => skipWaitingCalled,
+    wasClaimed: () => claimed,
+  };
+}
+
+function makeAssetResponse(body: string, contentType: string, status = 200) {
+  return new Response(body, { status, headers: { "content-type": contentType } });
+}
+
+test("service worker validates integrity, stages commits, rejects corrupt installs, enforces exclusions, and gates skipWaiting", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-runtime-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    const jsBody = "console.log('v1');";
+    const cssBody = "body{color:#000}";
+    const svgBody = "<svg xmlns='http://www.w3.org/2000/svg'/>";
+    const manifestBody = '{"name":"Veylo"}';
+    await writeFile(join(dir, "assets/app.js"), jsBody);
+    await writeFile(join(dir, "assets/app.css"), cssBody);
+    await writeFile(join(dir, "icon.svg"), svgBody);
+    await writeFile(join(dir, "manifest.webmanifest"), manifestBody);
+    const stamped = stampShellHtml(
+      dir,
+      '<!doctype html><html><head><link rel="stylesheet" href="/assets/app.css"><script src="/assets/app.js"></script></head><body>ok</body></html>',
+    );
+    const swSource = renderServiceWorker(dir, stamped.html);
+    const cacheName = `veylo-shell-${stamped.generation}`;
+    const validFiles: Record<string, () => Response> = {
+      "/": () => makeAssetResponse(stamped.html, "text/html; charset=utf-8"),
+      "/assets/app.js": () => makeAssetResponse(jsBody, "application/javascript; charset=utf-8"),
+      "/assets/app.css": () => makeAssetResponse(cssBody, "text/css; charset=utf-8"),
+      "/icon.svg": () => makeAssetResponse(svgBody, "image/svg+xml"),
+      "/manifest.webmanifest": () => makeAssetResponse(manifestBody, "application/manifest+json"),
+    };
+    const pathOf = (input: RequestInfo | URL) =>
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.pathname
+          : new URL(input.url, "https://vault.example.org").pathname;
+
+    // 1. Valid install commits atomically without skipWaiting and clears staging.
+    const okHarness = createSwHarness(swSource, {
+      fetchImpl: async (input) => validFiles[pathOf(input)](),
+    });
+    await okHarness.dispatch("install", {});
+    expect(okHarness.wasSkipped()).toBe(false);
+    expect(await okHarness.caches.keys()).toEqual([cacheName]);
+    const committedRoot = await (await okHarness.caches.open(cacheName)).match("/");
+    expect(committedRoot?.headers.get("x-veylo-sw-committed")).toBe("1");
+
+    // 2. Reject 404, 200 text/html misdelivery for JS, corrupt bytes, and mismatched HTML generation.
+    const faults: Record<string, () => Response>[] = [
+      { ...validFiles, "/assets/app.js": () => makeAssetResponse("missing", "text/plain", 404) },
+      { ...validFiles, "/assets/app.js": () => makeAssetResponse(stamped.html, "text/html") },
+      { ...validFiles, "/assets/app.js": () => makeAssetResponse("corrupt!", "application/javascript") },
+      {
+        ...validFiles,
+        "/": () =>
+          makeAssetResponse(
+            stamped.html.replace(stamped.generation, "aaaaaaaaaaaaaaaa"),
+            "text/html",
+          ),
+      },
+    ];
+    for (const faultMap of faults) {
+      const badHarness = createSwHarness(swSource, {
+        fetchImpl: async (input) => faultMap[pathOf(input)](),
+      });
+      await expect(badHarness.dispatch("install", {})).rejects.toThrow();
+      expect(await badHarness.caches.keys()).toEqual([]);
+    }
+
+    // 3. Activation message requires exact expectedGeneration.
+    const replies: unknown[] = [];
+    await okHarness.dispatch("message", {
+      data: { type: "VEYLO_SW_ACTIVATE", expectedGeneration: "deadbeefdeadbeef" },
+      ports: [{ postMessage: (msg: unknown) => replies.push(msg) }],
+    });
+    expect(okHarness.wasSkipped()).toBe(false);
+    expect(replies[0]).toEqual({ ok: false, generation: stamped.generation });
+    await okHarness.dispatch("message", {
+      data: { type: "VEYLO_SW_ACTIVATE", expectedGeneration: stamped.generation },
+      ports: [{ postMessage: (msg: unknown) => replies.push(msg) }],
+    });
+    expect(okHarness.wasSkipped()).toBe(true);
+    expect(replies[1]).toEqual({ ok: true, generation: stamped.generation });
+
+    // 4. Excludes /api, /device-approval, /sw.js, POST, cross-origin.
+    for (const [url, method, mode] of [
+      ["https://vault.example.org/api/health", "GET", "cors"],
+      ["https://vault.example.org/device-approval/extra", "GET", "navigate"],
+      ["https://vault.example.org/sw.js", "GET", "same-origin"],
+      ["https://vault.example.org/assets/app.js", "POST", "cors"],
+      ["https://other.example.org/assets/app.js", "GET", "cors"],
+    ] as const) {
+      let intercepted = false;
+      await okHarness.dispatch("fetch", {
+        request: { url, method, mode },
+        respondWith: () => {
+          intercepted = true;
+        },
+      });
+      expect(intercepted).toBe(false);
+    }
+
+    // 5. Cache-first navigate returns committed cached HTML even offline; returns error on miss offline.
+    let navResponse: Promise<Response> | undefined;
+    const offlineHarness = createSwHarness(swSource, {
+      fetchImpl: async () => {
+        throw new TypeError("offline");
+      },
+    });
+    await offlineHarness.caches.open(cacheName).then(async (cache) => {
+      for (const [path, entry] of (await okHarness.caches.open(cacheName)).entries) {
+        await cache.put(path, entry.response);
+      }
+    });
+    await offlineHarness.dispatch("fetch", {
+      request: { url: "https://vault.example.org/workspace/1", method: "GET", mode: "navigate" },
+      respondWith: (res: Promise<Response>) => {
+        navResponse = res;
+      },
+    });
+    expect(await (await requireValue(navResponse)).text()).toBe(stamped.html);
+
+    const emptyOffline = createSwHarness(swSource, {
+      fetchImpl: async () => {
+        throw new TypeError("offline");
+      },
+    });
+    let missResponse: Promise<Response> | undefined;
+    await emptyOffline.dispatch("fetch", {
+      request: { url: "https://vault.example.org/", method: "GET", mode: "navigate" },
+      respondWith: (res: Promise<Response>) => {
+        missResponse = res;
+      },
+    });
+    expect((await requireValue(missResponse)).type).toBe("error");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("service worker retains active client, waiting, and bounded unknown caches and prunes obsolete generations", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-prune-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    await writeFile(join(dir, "assets/app.js"), "console.log('cur');");
+    await writeFile(join(dir, "icon.svg"), "<svg/>");
+    await writeFile(join(dir, "manifest.webmanifest"), "{}");
+    const stamped = stampShellHtml(dir, "<!doctype html><html><head></head><body>cur</body></html>");
+    const swSource = renderServiceWorker(dir, stamped.html);
+    const curCache = `veylo-shell-${stamped.generation}`;
+    const oldActive = "veylo-shell-1111111111111111";
+    const oldUnused = "veylo-shell-2222222222222222";
+    const waitingCache = "veylo-shell-3333333333333333";
+
+    const seed = async (caches: MockCacheStorage, name: string, installedAt: number) => {
+      const c = await caches.open(name);
+      await c.put(
+        "/",
+        new Response("<!doctype html><html></html>", {
+          headers: {
+            "content-type": "text/html",
+            "x-veylo-sw-committed": "1",
+            "x-veylo-sw-installed-at": String(installedAt),
+          },
+        }),
+      );
+    };
+
+    const h1 = createSwHarness(swSource, {
+      fetchImpl: async () => new Response("nope", { status: 404 }),
+      clients: [
+        { id: "tab-old", reply: { generation: "1111111111111111" } },
+        { id: "tab-cur", reply: { generation: stamped.generation } },
+      ],
+      waiting: { cacheName: waitingCache },
+    });
+    await seed(h1.caches, curCache, 500);
+    await seed(h1.caches, oldActive, 400);
+    await seed(h1.caches, oldUnused, 300);
+    await seed(h1.caches, waitingCache, 600);
+    await h1.caches.open(`veylo-shell-staging-${stamped.generation}-dead`);
+    await h1.dispatch("activate", {});
+    expect(h1.wasClaimed()).toBe(true);
+    expect((await h1.caches.keys()).sort()).toEqual([oldActive, waitingCache, curCache].sort());
+
+    // Unresponsive unknown client retains up to 3 newest caches (not unbounded).
+    const h2 = createSwHarness(swSource, {
+      fetchImpl: async () => new Response("nope", { status: 404 }),
+      clients: [{ id: "legacy-tab" }],
+    });
+    await seed(h2.caches, curCache, 500);
+    await seed(h2.caches, "veylo-shell-aaaaaaaaaaaaaaaa", 450);
+    await seed(h2.caches, "veylo-shell-bbbbbbbbbbbbbbbb", 400);
+    await seed(h2.caches, "veylo-shell-cccccccccccccccc", 350);
+    await seed(h2.caches, "veylo-shell-dddddddddddddddd", 300);
+    await h2.dispatch("activate", {});
+    expect((await h2.caches.keys()).sort()).toEqual(
+      [
+        "veylo-shell-aaaaaaaaaaaaaaaa",
+        "veylo-shell-bbbbbbbbbbbbbbbb",
+        curCache,
+      ].sort(),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 function expectApprovalNavigationNotIntercepted(source: string) {
   type FetchEvent = {
     request: { url: string; method: string; mode: string };
@@ -154,6 +512,8 @@ function expectApprovalNavigationNotIntercepted(source: string) {
   const origin = "https://vault.example.org";
   runInNewContext(source, {
     URL,
+    Response,
+    caches: { open: async () => ({ match: async () => undefined }) },
     self: {
       location: { origin },
       addEventListener: (type: string, listener: (event: FetchEvent) => void) =>
