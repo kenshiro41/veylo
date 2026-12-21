@@ -1905,6 +1905,66 @@
   touch-action: pan-x;
 }
 
+.compactDock {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: calc(var(--layer-backdrop) - 5);
+  display: flex;
+  justify-content: center;
+  padding: var(--space-1) var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom, 0));
+  pointer-events: none;
+}
+
+.compactDock :global(.bn-toolbar) {
+  max-width: calc(100vw - var(--space-2));
+  touch-action: pan-x;
+  pointer-events: auto;
+}
+
+.mobileBlockMenu {
+  width: min(280px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: min(
+    420px,
+    60dvh,
+    calc(var(--bn-vv-height, 100dvh) * 0.6),
+    var(--popover-available-height, 60dvh)
+  );
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.mobileMenuLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mobileMenuSubList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  padding-inline-start: var(--space-3);
+}
+
+.colorIconBox {
+  width: 18px;
+  height: 18px;
+  font-size: 13px;
+  line-height: 16px;
+  flex-shrink: 0;
+}
+
+.dangerItem {
+  color: var(--danger);
+}
+
+.dangerItem:hover:not([aria-disabled="true"]) {
+  color: var(--danger);
+}
+
 .root :global(.bn-scroll-container) {
   position: fixed;
   top: var(--bn-vv-top, 0px);
