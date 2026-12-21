@@ -78,7 +78,8 @@
 
 ### ブラウザランタイムの寿命
 
-- `BrowserRuntimeOwner` は公開 HTML シェルに属し、初回の保管庫 UI マウントから `startBrowserRuntime()` の初期化・自動ロック・保存保護・同期および端末接続を所有します。直接 404 画面にアクセスした場合は保管庫ランタイムを初期化しません。
+- `BrowserRuntimeOwner` は公開 HTML シェルに属し、初回の保管庫 UI マウントから `startBrowserRuntime()` の初期化・自動ロック・保存保護・同期・端末接続・本番 Service Worker 更新監視（`useAppUpdate`、`startServiceWorkerUpdates`）を所有します。直接 404 画面にアクセスした場合は保管庫ランタイムを初期化しません。
+- `useAppUpdate`（`apps/web/src/application/lifecycle/sw-update.client.ts`）は非機密の更新状態（`idle` / `available` / `applying` / `failed`、対象世代・`controllerSwitched`・`dismissed`・`deferredReason`）のみをメモリ保持し、復号済みデータやエラー詳細を通知へ載せません。更新適用時は `veylo:flush` と `runtime.drainStorageWork()` で保存完了と途中再編集の有無を確認し、未保存・保存失敗がある場合は再起動を延期します。切替可能な状態でのみこのタブ単独の `lockVault(false, false)`（暗号化 IndexedDB・outbox は保持、他タブはロックしない）を実行したうえで再読み込みします。
 - SPA 内の画面離脱はドキュメント離脱ではありません。保管庫 UI が 404 画面へ切り替わる前に編集中の変更をフラッシュし、画面固有のフォーム・クエリ・通知購読は破棄します。解除状態と自動ロック期限、同期、端末失効監視は継続します。`pagehide` / BFCache 復帰と自動ロックは既存の `lockVault()` 経路を使用します。
 - `subscribeDeviceConnection` はセッションスコープごとの端末接続を所有します。画面の通知購読は最新の承認待ち有無を受け取り、復帰時は現在のスコープで再取得します。端末失効・セッション終了の処理は画面の購読有無に依存しません。
 

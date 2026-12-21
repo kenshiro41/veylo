@@ -461,7 +461,7 @@ sequenceDiagram
 ## 添付と PWA
 
 - **添付ファイル**: ファイルごとに新しい 256-bit 鍵を生成して VMK でラップし、暗号文のみを IndexedDB と R2 へ保存します（添付 ID・Vault ID・鍵バージョン・用途を AAD に束縛）。ファイル名と参照はメモの暗号化ブロック内に保持します。R2 は所有者名前空間（`ownerId/attachmentId[/keyVersion]/<試行UUID>`）と条件付き書き込みでアクセス・上書きを制限し、D1 `attachments` に登録済みの `objectKey` で参照します。表示時はメモリ内の Blob URL へ変換し、エディタ破棄時に revoke します。HTML / SVG を自動実行する表示は行いません。
-- **PWA**: ビルド時にコンテンツハッシュ付きアセット一覧と `sw.js` を生成します。Service Worker がキャッシュするのは公開 HTML シェルと静的アセットのみで、`/api` と `/device-approval` は汎用キャッシュフォールバック対象外とし、復号済みデータも保存しません。公開静的ファイルに限定して `ignoreVary` を使用し、モジュールリクエストの Origin によるオフラインキャッシュ不一致を防ぎます。更新時は既存タブを強制リロードせず、通常の Service Worker 更新ライフサイクルに従います。承認リンクの早期除去と旧配布世代の保証範囲は [SECURITY.md](SECURITY.md) を参照してください。
+- **PWA**: ビルド時に HTML へ世代メタタグ（`<meta name="veylo-generation" content="<16桁hex>">`）を刻印し、コンテンツハッシュ付きアセット一覧・SHA-256 ダイジェスト・期待するインラインスクリプトハッシュを組み込んだ `sw.js` を生成します。Service Worker は一時キャッシュ（`veylo-shell-staging-*`）で全資産と HTML の世代整合性・HTTP 状態・Content-Type（JS/CSS 等への `text/html` 誤配信拒否を含む）・ハッシュを検証した後に `/` を末尾に書き込んで確定し、不完全な install は有効化しません。Service Worker がキャッシュするのは公開 HTML シェルと静的アセットのみで、`/api`、`/device-approval`、`/sw.js` は汎用キャッシュフォールバック対象外とし、復号済みデータも保存しません。公開静的ファイルに限定して `ignoreVary` を使用し、モジュールリクエストの Origin によるオフラインキャッシュ不一致を防ぎます。更新時は無条件の `skipWaiting()` や強制リロードを行わず、待機通知（`useAppUpdate` / `AppUpdateBanner`）から未保存編集のフラッシュ・保存確認・このタブのみのロック解放を経て切り替えます。未保存または保存失敗がある間は再起動を延期し、既存タブが参照する旧世代キャッシュはクライアント応答・`waiting` 保護・上限（未応答互換保護最大 3 世代、全体上限 6 世代）付きで保持します。新 HTML と旧 controller の不一致時は、待機中 SW の世代がドキュメント世代と一致する場合のみリロードなしで controller を整合します。承認リンクの早期除去と旧配布世代の保証範囲は [SECURITY.md](SECURITY.md) を参照してください。
 
 ## Notion インポート
 

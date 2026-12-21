@@ -12,6 +12,7 @@ import { useVault } from "@/application/vault.client";
 import Gate from "@/ui/account/gate.client";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { AppLinkDialog } from "@/ui/app-link-dialog.client";
+import { AppUpdateBanner } from "@/ui/app-update-banner.client";
 import { Brand } from "@/ui/brand";
 import { DeviceApprovalBanner, PendingApprovalModal } from "@/ui/devices/device-approval.client";
 import { AppErrorBoundary } from "@/ui/error-boundary.client";
@@ -178,23 +179,27 @@ function deriveOverlayVisibility({
 }) {
   const currentPanel = visiblePanel(panel, phase);
   if (phase !== "open") {
+    const showError = !currentPanel;
     return {
       currentPanel,
       activeLink: null,
-      showError: !currentPanel,
+      showError,
       showApprovalBanner: false,
       showApprovalModal: false,
+      showUpdateBanner: !currentPanel,
       overlayBusy: false,
     };
   }
   const activeLink = !currentPanel && !modalOpen ? link : null;
   const blocked = Boolean(activeLink) || modalOpen;
+  const showApprovalBanner = hasPending && !currentPanel && !blocked;
   return {
     currentPanel,
     activeLink,
     showError: !currentPanel && !blocked,
-    showApprovalBanner: hasPending && !currentPanel && !blocked,
+    showApprovalBanner,
     showApprovalModal: modalOpen,
+    showUpdateBanner: !currentPanel && !blocked && !showApprovalBanner,
     overlayBusy: blocked || isOtherPanelOpen(currentPanel),
   };
 }
@@ -302,6 +307,7 @@ function AppShell() {
     showError,
     showApprovalBanner,
     showApprovalModal,
+    showUpdateBanner,
   } = overlay;
   return (
     <div className={`app ${state.dark ? "dark" : ""}`}>
@@ -354,6 +360,7 @@ function AppShell() {
             finalFocus={refs.approvalFinalFocus}
           />
         )}
+        {showUpdateBanner && <AppUpdateBanner />}
       </TurnstileChallenge>
     </div>
   );
