@@ -1,8 +1,24 @@
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { type drizzle } from "drizzle-orm/d1";
-import { deviceKeyGrants, devices, sessions, workspaceKeyGrants } from "./schema";
+import { deviceKeyGrants, devices, sessions, workspaceKeyGrants, workspaces } from "./schema";
 
 type RepositoryDb = ReturnType<typeof drizzle>;
+
+function revokeWorkspaceGrants(db: RepositoryDb, userId: string, revokedTarget: SQL) {
+  const affected = and(eq(workspaceKeyGrants.targetUserId, userId), revokedTarget);
+  // Grants describe the current generation only. Fence writes before deleting that evidence.
+  const workspaceIds = db
+    .select({ id: workspaceKeyGrants.workspaceId })
+    .from(workspaceKeyGrants)
+    .where(affected);
+  return [
+    db
+      .update(workspaces)
+      .set({ rotationPending: true })
+      .where(inArray(workspaces.id, workspaceIds)),
+    db.delete(workspaceKeyGrants).where(affected),
+  ] as const;
+}
 
 export function revokeDeviceCleanupStatements(db: RepositoryDb, userId: string, deviceId: string) {
   const revokedGuard = sql`exists (select 1 from devices d where d.id = ${deviceId} and d.user_id = ${userId} and d.status = 'revoked')`;
@@ -19,15 +35,11 @@ export function revokeDeviceCleanupStatements(db: RepositoryDb, userId: string, 
           revokedGuard,
         ),
       ),
-    db
-      .delete(workspaceKeyGrants)
-      .where(
-        and(
-          eq(workspaceKeyGrants.targetDeviceId, deviceId),
-          eq(workspaceKeyGrants.targetUserId, userId),
-          revokedGuard,
-        ),
-      ),
+    ...revokeWorkspaceGrants(
+      db,
+      userId,
+      sql`${workspaceKeyGrants.targetDeviceId} = ${deviceId} and ${revokedGuard}`,
+    ),
   ] as const;
 }
 
@@ -56,13 +68,10 @@ export function revokeOtherDevicesStatements(db: RepositoryDb, userId: string, d
           inArray(deviceKeyGrants.targetDeviceId, sql`(${revoked})`),
         ),
       ),
-    db
-      .delete(workspaceKeyGrants)
-      .where(
-        and(
-          eq(workspaceKeyGrants.targetUserId, userId),
-          inArray(workspaceKeyGrants.targetDeviceId, sql`(${revoked})`),
-        ),
-      ),
+    ...revokeWorkspaceGrants(
+      db,
+      userId,
+      inArray(workspaceKeyGrants.targetDeviceId, sql`(${revoked})`),
+    ),
   ] as const;
 }

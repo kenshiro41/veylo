@@ -387,32 +387,31 @@ test("rotates shared workspace with 3 accounts, delivers E2E grants to multi-dev
     const decryptedOld = await decryptItem(itemKey(keysMap, v1Item), v1Item);
     expect(decryptedOld).toMatchObject({ title: "V1 shared note" });
 
-    if (label === "b1") {
-      const v2PageId = crypto.randomUUID();
-      const v2Item = await encryptItem(
-        requireValue(keysMap.get(workspace.id)),
-        workspace.id,
-        2,
-        v2PageId,
-        { title: "V2 by retained member" },
-      );
-      expect(
-        (
-          await callJson(
-            "/sync",
-            "POST",
-            { id: v2Item.revisionId, baseVersion: 0, item: v2Item },
-            devHeaders,
-          )
-        ).status,
-      ).toBe(200);
-    }
-
     const postList = v.parse(
       v.array(workspaceSchema),
       await (await callJson("/workspaces", "GET", undefined, devHeaders)).json(),
     );
     expect(postList.find((w) => w.id === workspace.id)?.grantRequired).toBe(true);
+
+    // Both devices know generation 2. Revoking B2 must also fence fresh writes from B1.
+    if (label === "b2") {
+      const revoke = await callJson(`/devices/${devPair.deviceId}/revoke`, "POST", {}, memberB.headers);
+      expect(revoke.status).toBe(200);
+    }
+    const v2Item = await encryptItem(
+      requireValue(keysMap.get(workspace.id)),
+      workspace.id,
+      2,
+      crypto.randomUUID(),
+      { title: "V2 by retained member" },
+    );
+    const write = await callJson(
+      "/sync",
+      "POST",
+      { id: v2Item.revisionId, baseVersion: 0, item: v2Item },
+      memberB.headers,
+    );
+    expect(write.status).toBe(label === "b1" ? 200 : 403);
   }
 
   // Verify database state: C has no membership or grant rows left.

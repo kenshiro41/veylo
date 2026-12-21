@@ -304,7 +304,7 @@ it("commits a shared rotation exactly once and keeps per-device grants available
   expect(invitation.meta.changes).toBe(0);
 });
 
-it("retires individual grants on device revocation, recovery, and member departure", async () => {
+it("pauses writes when a recipient device is revoked without removing the member", async () => {
   const f = await setupSharedFixture();
   const extraDeviceId = crypto.randomUUID();
   const db = database(d1);
@@ -343,16 +343,46 @@ it("retires individual grants on device revocation, recovery, and member departu
   expect(
     await f.memberDb.claimWorkspaceKeyGrant(f.member.bundle.id, extraDeviceId, f.workspaceId),
   ).toBeUndefined();
-  // Revoking secondary device deletes its workspace key grant cleanly.
+  const rename = () =>
+    f.ownerDb.renameWorkspace(f.owner.bundle.id, f.workspaceId, {
+      keyVersion: 2,
+      metadata: history.envelope,
+    });
+  const [personal] = f.member.bundle.vaults;
+  const renamePersonal = () =>
+    f.memberDb.renameWorkspace(f.member.bundle.id, personal.id, {
+      keyVersion: 1,
+      metadata: personal.master,
+    });
+  expect(await renamePersonal()).toBe(true);
+  expect(await rename()).toBe(true);
   expect(await f.memberDb.changeDevice(f.member.bundle.id, extraDeviceId, "revoke")).toBe(true);
-  expect(
-    await f.memberDb.claimWorkspaceKeyGrant(f.member.bundle.id, extraDeviceId, f.workspaceId),
-  ).toBeUndefined();
+  expect(await rename()).toBe(false);
+  expect(await renamePersonal()).toBe(true);
+  const grants = await db
+    .select()
+    .from(schema.workspaceKeyGrants)
+    .where(eq(schema.workspaceKeyGrants.workspaceId, f.workspaceId));
+  expect(grants.map(({ targetDeviceId }) => targetDeviceId).toSorted()).toEqual(
+    [f.owner.deviceId, f.member.deviceId].toSorted(),
+  );
   expect(
     await f.memberDb.claimWorkspaceKeyGrant(f.member.bundle.id, f.member.deviceId, f.workspaceId),
   ).toBeDefined();
+});
 
-  // Recovery revoking other devices also clears workspace key grants on revoked devices.
+it("pauses writes on recovery revocation and resumes after rotation following departure", async () => {
+  const f = await setupSharedFixture();
+  const db = database(d1);
+  const recipients = await f.ownerDb.listWorkspaceRecipients(f.owner.bundle.id, f.workspaceId);
+  const history = makeHistorySegment(f.workspaceId, 1, "J");
+  expect(
+    await f.ownerDb.rotateWorkspaceMembers(
+      f.owner.bundle.id,
+      f.workspaceId,
+      makeRotation(f, recipients, history),
+    ),
+  ).toBe("committed");
   const recoveryDeviceId = crypto.randomUUID();
   const recoverySessionHash = crypto.randomUUID();
   await f.memberDb.addDevice({
@@ -381,6 +411,9 @@ it("retires individual grants on device revocation, recovery, and member departu
       revokeOtherDevices: true,
     }),
   ).toBe(true);
+  expect(
+    (await f.ownerDb.listWorkspaces(f.owner.bundle.id)).find((w) => w.id === f.workspaceId),
+  ).toMatchObject({ rotationPending: true, keyVersion: 2 });
   const remainingGrants = await db
     .select()
     .from(schema.workspaceKeyGrants)
