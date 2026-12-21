@@ -1,6 +1,11 @@
 import * as v from "valibot";
 import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
-import { devicePublicKeySchema, deviceStatusSchema, fingerprintSchema } from "./device-auth";
+import {
+  listedEncryptionKey,
+  listedSigningKey,
+  deviceStatusSchema,
+  fingerprintSchema,
+} from "./device-auth";
 import { keyBundleSchema } from "./key-bundle";
 import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import { accountDisplayNameEnvelopeSchema, b64, envelopeSchema, idSchema } from "./primitives";
@@ -324,8 +329,8 @@ export const deviceSchema = checkedObject({
   status: deviceStatusSchema,
   createdAt: v.pipe(v.number(), v.finite()),
   lastSeenAt: v.pipe(v.number(), v.finite()),
-  signPublicKey: v.optional(v.nullable(devicePublicKeySchema)),
-  encryptPublicKey: v.optional(v.nullable(devicePublicKeySchema)),
+  signPublicKey: v.optional(v.nullable(listedSigningKey)),
+  encryptPublicKey: v.optional(v.nullable(listedEncryptionKey)),
   keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
   approvedAt: v.optional(v.nullable(v.pipe(v.number(), v.finite()))),
   approvedByDeviceId: v.optional(v.nullable(idSchema)),

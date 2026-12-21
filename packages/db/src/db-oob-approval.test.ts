@@ -36,6 +36,7 @@ async function fixture() {
   });
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id,
       userId,
       deviceId,

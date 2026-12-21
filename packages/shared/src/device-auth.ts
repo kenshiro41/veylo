@@ -38,19 +38,35 @@ export const localPasskeySchema = checkedObject({
 });
 export type LocalPasskeyRecord = v.InferOutput<typeof localPasskeySchema>;
 
-export const devicePublicKeySchema = v.pipe(
+// A deployment selects one suite. A peer cannot negotiate a weaker one.
+export const PQ_REVIEW =
+  typeof import.meta.env === "object" &&
+  import.meta.env.DEV &&
+  import.meta.env.MODE === "pq-review";
+export const PQ_SUITE = "mlkem768-hkdf-sha256-aes256gcm-mldsa65-ed25519-sha512-v2";
+const suite = PQ_REVIEW ? PQ_SUITE : 1;
+export const MAX_PAIRING_LENGTH = PQ_REVIEW ? 4400 : 600;
+
+const classicalKey = v.pipe(
   v.string(),
   v.minLength(40),
   v.maxLength(256),
   v.regex(/^[A-Za-z0-9_-]+$/),
 );
 
-export const signatureSchema = v.pipe(
-  v.string(),
-  v.minLength(64),
-  v.maxLength(160),
-  v.regex(/^[A-Za-z0-9_-]+$/),
-);
+// Exact unpadded base64url sizes, including zero padding bits.
+export const devicePublicKeySchema = PQ_REVIEW
+  ? v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{2645}[AQgw]$/))
+  : classicalKey;
+export const deviceEncryptionKeySchema = PQ_REVIEW
+  ? v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1578}[AEIMQUYcgkosw048]$/))
+  : classicalKey;
+export const capsuleSchema = PQ_REVIEW
+  ? v.pipe(v.string(), v.regex(/^VQ2_[A-Za-z0-9_-]{1450}[AEIMQUYcgkosw048]$/))
+  : classicalKey;
+export const signatureSchema = PQ_REVIEW
+  ? v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{4497}[AQgw]$/))
+  : v.pipe(v.string(), v.minLength(64), v.maxLength(160), v.regex(/^[A-Za-z0-9_-]+$/));
 
 export const fingerprintSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
@@ -63,10 +79,25 @@ export const approvalRequestSchema = checkedObject({
   manualSelected: v.optional(v.literal(true)),
 });
 
+// Legacy keys are visible only for revocation, migration, and direct reauthentication.
+const legacySpki = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{121}[AQgw]$/));
+export const legacySignature = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{85}[AQgw]$/));
+export const listedSigningKey = PQ_REVIEW
+  ? v.union([devicePublicKeySchema, legacySpki])
+  : devicePublicKeySchema;
+export const listedEncryptionKey = PQ_REVIEW
+  ? v.union([deviceEncryptionKeySchema, legacySpki])
+  : deviceEncryptionKeySchema;
+export const migrationProofSchema = checkedObject({
+  deviceId: idSchema,
+  signPublicKey: legacySpki,
+  encryptPublicKey: legacySpki,
+  signature: legacySignature,
+});
 const devicePinSchema = checkedObject({
   id: idSchema,
-  signPublicKey: devicePublicKeySchema,
-  encryptPublicKey: devicePublicKeySchema,
+  signPublicKey: listedSigningKey,
+  encryptPublicKey: listedEncryptionKey,
   keyFingerprint: fingerprintSchema,
 });
 
@@ -76,7 +107,9 @@ export const deviceTrustSchema = checkedObject({
   revoked: v.array(idSchema),
 });
 
-export const recoveryPublicKeySchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
+export const recoveryPublicKeySchema = PQ_REVIEW
+  ? devicePublicKeySchema
+  : v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
 export const deviceStatusSchema = v.picklist(["pending", "approved", "revoked", "rejected"]);
 
@@ -99,7 +132,7 @@ export type DeviceProofPurpose = v.InferOutput<typeof deviceProofPurposeSchema>;
 export const deviceProofSchema = checkedObject({
   deviceId: idSchema,
   signPublicKey: devicePublicKeySchema,
-  encryptPublicKey: devicePublicKeySchema,
+  encryptPublicKey: deviceEncryptionKeySchema,
   signature: signatureSchema,
 });
 export type DeviceProof = v.InferOutput<typeof deviceProofSchema>;
@@ -110,7 +143,7 @@ export const deviceKeyGrantSchema = checkedObject({
   approverDeviceId: idSchema,
   approverKind: v.picklist(["device", "recovery"]),
   accessKeyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-  ephemeralPublicKey: devicePublicKeySchema,
+  ephemeralPublicKey: capsuleSchema,
   wrappedKey: envelopeSchema,
   signature: signatureSchema,
   createdAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
@@ -122,7 +155,7 @@ export const deviceGrantClaimResponseSchema = checkedObject({
   approverSignPublicKey: v.nullable(devicePublicKeySchema),
   recoveryPublicKey: v.nullable(recoveryPublicKeySchema),
   targetSignPublicKey: devicePublicKeySchema,
-  targetEncryptPublicKey: devicePublicKeySchema,
+  targetEncryptPublicKey: deviceEncryptionKeySchema,
 });
 export type DeviceGrantClaimResponse = v.InferOutput<typeof deviceGrantClaimResponseSchema>;
 
@@ -191,7 +224,14 @@ export function deviceBindingTranscript(
   signPublicKey: string,
   encryptPublicKey: string,
 ): string {
-  return JSON.stringify(["veylo", 1, "device-binding", deviceId, signPublicKey, encryptPublicKey]);
+  return JSON.stringify([
+    "veylo",
+    suite,
+    "device-binding",
+    deviceId,
+    signPublicKey,
+    encryptPublicKey,
+  ]);
 }
 
 export function deviceProofTranscript(input: {
@@ -203,7 +243,7 @@ export function deviceProofTranscript(input: {
 }): string {
   return JSON.stringify([
     "veylo",
-    1,
+    suite,
     "device-proof",
     input.purpose,
     input.challenge,
@@ -227,7 +267,7 @@ export function deviceGrantAAD(input: {
 }): string {
   return JSON.stringify([
     "veylo",
-    1,
+    suite,
     "device-grant-aad",
     input.grantId,
     input.userId,
@@ -258,7 +298,7 @@ export function deviceGrantSignTranscript(input: {
 }): string {
   return JSON.stringify([
     "veylo",
-    1,
+    suite,
     "device-grant-sig",
     input.grantId,
     input.userId,
@@ -287,7 +327,7 @@ export function deviceRecoveryTranscript(input: {
 }): string {
   return JSON.stringify([
     "veylo",
-    1,
+    suite,
     "device-recover",
     input.challenge,
     input.userId,
@@ -306,7 +346,7 @@ export function recoveryRegistrationTranscript(input: {
 }): string {
   return JSON.stringify([
     "veylo",
-    1,
+    suite,
     "register-recovery",
     input.challenge,
     input.userId,

@@ -1,4 +1,9 @@
-import { buildDeviceProof, loadDeviceIdentity } from "@/application/devices/device-identity.client";
+import {
+  buildDeviceProof,
+  createGrantsForDevices,
+  loadDeviceIdentity,
+} from "@/application/devices/device-identity.client";
+import { stagePqIdentity, recordPqDispatch } from "@/application/devices/device-migration.client";
 import {
   type DevicePin,
   devicePin,
@@ -7,14 +12,22 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
-import { type DeviceKeyPair, deriveRecoveryPublicKey, signRecoveryChallenge } from "@veylo/crypto";
-import { type KeyBundle, recoveryChangeTranscript } from "@veylo/shared";
+import {
+  type DeviceKeyPair,
+  type rotateVaultWithNewAccessKey,
+  type RotationRecovery,
+  deriveRecoveryPublicKey,
+  signLegacyMigration,
+  signRecoveryChallenge,
+} from "@veylo/crypto";
+import { type KeyBundle, PQ_REVIEW, recoveryChangeTranscript } from "@veylo/shared";
 import { MAX_KEY_UPDATE_GRANTS } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 
 export type RotationRecipients = {
   userId: string;
   deviceId: string;
+  migration?: boolean;
   recipients: Pick<DevicePin, "id" | "keyFingerprint">[];
 };
 
@@ -79,6 +92,16 @@ async function localRotationTargets(store: LocalStore, userId: string, deviceId:
     throw new Error("この端末の暗号鍵を確認できません");
   }
   assertNoUncertainRecipients(trust);
+  return resolveTargets(store, identity, pins, revoked);
+}
+
+async function resolveTargets(
+  store: LocalStore,
+  identity: DeviceKeyPair,
+  pins: DevicePin[],
+  revoked: string[],
+) {
+  const { deviceId } = identity;
   const revokedIds = new Set(revoked);
   const targets = [
     devicePin(identity),
@@ -89,6 +112,15 @@ async function localRotationTargets(store: LocalStore, userId: string, deviceId:
   if (new Set(targets.map(({ id }) => id)).size !== targets.length) {
     throw new Error(recipientsChanged);
   }
+  if (PQ_REVIEW && identity.signPrivateKey.algorithm.name === "ECDSA") {
+    if (targets.length !== 1) {
+      throw new Error(
+        "複数端末の一括移行には対応していません。未同期の編集と旧端末を保持してください",
+      );
+    }
+    const next = await stagePqIdentity(store, identity);
+    return { identity: next, targets: [devicePin(next)], previous: identity };
+  }
   return { identity, targets };
 }
 
@@ -96,10 +128,11 @@ export async function rotationRecipients(store: LocalStore): Promise<RotationRec
   const { session } = useVault.getState();
   if (!session?.approved) throw new Error("配布先を確認するには承認済み端末でログインしてください");
   const { userId, deviceId } = session;
-  const { targets } = await localRotationTargets(store, userId, deviceId);
+  const { targets, previous } = await localRotationTargets(store, userId, deviceId);
   return {
     userId,
     deviceId,
+    ...(previous ? { migration: true } : {}),
     recipients: targets.map(({ id, keyFingerprint }) => ({ id, keyFingerprint })),
   };
 }
@@ -112,6 +145,7 @@ export async function requireCurrentRotationTargets(
   if (confirmed.userId !== userId) throw new Error(recipientsChanged);
   const current = await localRotationTargets(store, userId, confirmed.deviceId);
   if (
+    !!confirmed.migration !== !!current.previous ||
     confirmed.recipients.length !== current.targets.length ||
     current.targets.some(
       ({ id, keyFingerprint }, index) =>
@@ -149,7 +183,16 @@ export async function verifyRotationRecipients(
   const devices = await listDevicesAndRememberRevocations(store, userId);
   assertRotationRecipientLimit(devices);
   const current = await requireCurrentRotationTargets(store, userId, confirmed);
-  const expected = new Map(current.targets.map((target) => [target.id, target]));
+  const targets = current.previous ? [devicePin(current.previous)] : current.targets;
+  assertListedTargets(devices, targets);
+  return current;
+}
+
+function assertListedTargets(
+  devices: Awaited<ReturnType<typeof api.v1.devices.list>>,
+  targets: DevicePin[],
+) {
+  const expected = new Map(targets.map((target) => [target.id, target]));
   const seen = new Set<string>();
   for (const device of devices) {
     if (seen.has(device.id)) throw new Error(recipientsChanged);
@@ -167,15 +210,18 @@ export async function verifyRotationRecipients(
     expected.delete(device.id);
   }
   if (expected.size) throw new Error(recipientsChanged);
-  return current;
 }
 
-export async function signRecoveryChange(
-  identity: DeviceKeyPair,
+async function signRecoveryChange(
+  { identity, previous }: Awaited<ReturnType<typeof verifyRotationRecipients>>,
   bundle: KeyBundle,
   baseVersion: number,
-  keys: { recoveryKey: string; nextRecoveryKey: string },
+  keys: { recoveryKey: string; nextRecoveryKey: string } | string,
 ) {
+  if (typeof keys === "string") {
+    if (previous) throw new Error("端末鍵の移行には復旧キーの再発行が必要です");
+    return;
+  }
   const userId = bundle.id;
   const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
   const challenge = recoveryChangeTranscript({
@@ -184,11 +230,51 @@ export async function signRecoveryChange(
     baseVersion,
     bundle,
     recoveryPublicKey,
+    migration: previous ? identity : undefined,
   });
   return {
     recoveryPublicKey,
-    previousSignature: await signRecoveryChallenge(keys.recoveryKey, userId, challenge),
+    ...(previous
+      ? await signLegacyMigration({
+          devicePrivateKey: previous.signPrivateKey,
+          recoveryKey: keys.recoveryKey,
+          userId,
+          transcript: challenge,
+        })
+      : { previousSignature: await signRecoveryChallenge(keys.recoveryKey, userId, challenge) }),
     recoverySignature: await signRecoveryChallenge(keys.nextRecoveryKey, userId, challenge),
     deviceProof: await buildDeviceProof(identity, "change-recovery", challenge),
   };
+}
+
+export async function prepareRotationGrants(
+  store: LocalStore,
+  recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>,
+  rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
+  params: { baseVersion: number; recoveryKey: RotationRecovery },
+) {
+  const { identity, previous, targets } = recipients;
+  const { bundle, vakBytes, accessKeyVersion } = rotated;
+  const recoveryChange = await signRecoveryChange(
+    recipients,
+    bundle,
+    params.baseVersion,
+    params.recoveryKey,
+  );
+  const grants = await createGrantsForDevices({
+    vakBytes,
+    userId: bundle.id,
+    approver: identity,
+    targets,
+    accessKeyVersion,
+  });
+  if (previous) {
+    await recordPqDispatch(store, previous, identity, {
+      bundle,
+      grant: grants[0],
+      vakBytes,
+      version: params.baseVersion + 1,
+    });
+  }
+  return { grants, recoveryChange };
 }

@@ -1,7 +1,21 @@
+import {
+  ECDSA_ALGO,
+  ECDSA_SIGN,
+  deriveLegacyRecoveryAuthKeyPair,
+  deriveRecoverySeed,
+  verifyClassical,
+} from "./legacy-auth";
+export {
+  signLegacyMigration,
+  verifyLegacyMigrationSignatures,
+  deriveLegacyRecoveryAuthKeyPair,
+} from "./legacy-auth";
 import * as v from "valibot";
 import {
   type DeviceKeyGrant,
   type DeviceProofPurpose,
+  migrationProofSchema,
+  type DeviceProof,
   type Envelope,
   deviceBindingTranscript,
   deviceGrantAAD,
@@ -9,10 +23,19 @@ import {
   deviceKeyGrantSchema,
   deviceProofTranscript,
   devicePublicKeySchema,
+  deviceEncryptionKeySchema,
+  PQ_REVIEW,
   fingerprintSchema,
   recoveryPublicKeySchema,
   signatureSchema,
 } from "@veylo/shared";
+import {
+  loadPqSuite,
+  prepareGrant,
+  openGrantSource,
+  deriveGrantAesKey,
+  ECDH_ALGO,
+} from "./grant-key";
 import { decode, encode, encoder, open, seal } from "./primitives";
 
 export interface DeviceKeyPair {
@@ -24,13 +47,6 @@ export interface DeviceKeyPair {
   fingerprint: string;
 }
 
-const ECDSA_ALGO = { name: "ECDSA", namedCurve: "P-256" } as const;
-const ECDSA_SIGN = { name: "ECDSA", hash: "SHA-256" } as const;
-const ECDH_ALGO = { name: "ECDH", namedCurve: "P-256" } as const;
-const PKCS8_ED25519_PREFIX = new Uint8Array([
-  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
-]);
-
 export async function computeDeviceFingerprint(
   deviceId: string,
   signPublicKey: string,
@@ -39,13 +55,30 @@ export async function computeDeviceFingerprint(
   const transcript = deviceBindingTranscript(
     deviceId,
     v.parse(devicePublicKeySchema, signPublicKey),
-    v.parse(devicePublicKeySchema, encryptPublicKey),
+    v.parse(deviceEncryptionKeySchema, encryptPublicKey),
   );
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(transcript)));
   return v.parse(fingerprintSchema, encode(digest));
 }
 
 export async function generateDeviceKeyPair(deviceId: string): Promise<DeviceKeyPair> {
+  if (PQ_REVIEW) {
+    const pq = await loadPqSuite();
+    const [signPrivateKey, encryptPrivateKey] = await Promise.all([
+      pq.createRoot(),
+      pq.createRoot(),
+    ]);
+    const signPublicKey = await pq.compositePublicKey(signPrivateKey);
+    const encryptPublicKey = await pq.kemPublicKey(encryptPrivateKey);
+    return {
+      deviceId,
+      signPrivateKey,
+      encryptPrivateKey,
+      signPublicKey,
+      encryptPublicKey,
+      fingerprint: await computeDeviceFingerprint(deviceId, signPublicKey, encryptPublicKey),
+    };
+  }
   const [signing, encrypting] = await Promise.all([
     crypto.subtle.generateKey(ECDSA_ALGO, false, ["sign", "verify"]),
     crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]),
@@ -77,14 +110,45 @@ export async function signDeviceProof(
     encryptPublicKey: string;
   },
 ): Promise<string> {
-  const sig = new Uint8Array(
-    await crypto.subtle.sign(
-      ECDSA_SIGN,
-      signPrivateKey,
-      encoder.encode(deviceProofTranscript(params)),
-    ),
+  return signTranscript(signPrivateKey, deviceProofTranscript(params));
+}
+
+export async function signLegacyAuthentication(
+  pair: DeviceKeyPair,
+  challenge: string,
+  purpose: "reauth" | "login",
+): Promise<DeviceProof> {
+  if (!PQ_REVIEW) throw new Error("鍵の移行は有効ではありません");
+  const { deviceId, signPublicKey, encryptPublicKey } = pair;
+  const data = deviceProofTranscript({
+    deviceId,
+    signPublicKey,
+    encryptPublicKey,
+    challenge,
+    purpose,
+  });
+  const signature = encode(
+    new Uint8Array(await crypto.subtle.sign(ECDSA_SIGN, pair.signPrivateKey, encoder.encode(data))),
   );
-  return v.parse(signatureSchema, encode(sig));
+  return v.parse(migrationProofSchema, { deviceId, signPublicKey, encryptPublicKey, signature });
+}
+
+export async function verifyLegacyAuthentication(
+  proof: DeviceProof,
+  challenge: string,
+  purpose: "reauth" | "login",
+) {
+  if (!PQ_REVIEW || !v.safeParse(migrationProofSchema, proof).success) return false;
+  try {
+    return await verifyClassical(
+      proof.signPublicKey,
+      proof.signature,
+      deviceProofTranscript({ ...proof, challenge, purpose }),
+      false,
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function verifyDeviceProof(
@@ -99,79 +163,49 @@ export async function verifyDeviceProof(
   },
 ): Promise<boolean> {
   if (signPublicKey !== params.signPublicKey) return false;
-  return verifyEcdsaSignature(signPublicKey, signature, deviceProofTranscript(params));
+  return verifyDeviceSignature(signPublicKey, signature, deviceProofTranscript(params));
 }
 
-export async function verifyEcdsaSignature(
+export async function verifyDeviceSignature(
   publicKeyB64: string,
   signatureB64: string,
   transcript: string,
 ): Promise<boolean> {
   try {
     const parsedPub = v.parse(devicePublicKeySchema, publicKeyB64);
-    const sigBytes = decode(v.parse(signatureSchema, signatureB64));
-    if (sigBytes.length !== 64) return false;
-    const key = await crypto.subtle.importKey("spki", decode(parsedPub), ECDSA_ALGO, false, [
-      "verify",
-    ]);
-    return await crypto.subtle.verify(ECDSA_SIGN, key, sigBytes, encoder.encode(transcript));
+    v.parse(signatureSchema, signatureB64);
+    if (PQ_REVIEW) {
+      return (await loadPqSuite()).verifyComposite(
+        decode(parsedPub),
+        decode(signatureB64),
+        encoder.encode(transcript),
+      );
+    }
+    return await verifyClassical(parsedPub, signatureB64, transcript, false);
   } catch {
     return false;
   }
 }
 
-export async function signEcdsaTranscript(
+export async function signTranscript(
   signPrivateKey: CryptoKey,
   transcript: string,
+  recovery = false,
 ): Promise<string> {
+  if (PQ_REVIEW) {
+    const signature = await (
+      await loadPqSuite()
+    ).signComposite(signPrivateKey, encoder.encode(transcript));
+    return v.parse(signatureSchema, signature);
+  }
   const sig = new Uint8Array(
-    await crypto.subtle.sign(ECDSA_SIGN, signPrivateKey, encoder.encode(transcript)),
+    await crypto.subtle.sign(
+      recovery ? "Ed25519" : ECDSA_SIGN,
+      signPrivateKey,
+      encoder.encode(transcript),
+    ),
   );
   return v.parse(signatureSchema, encode(sig));
-}
-
-export async function generateEphemeralEcdhPair() {
-  const ephemeral = await crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]);
-  const spki = await crypto.subtle.exportKey("spki", ephemeral.publicKey);
-  return {
-    privateKey: ephemeral.privateKey,
-    publicKey: v.parse(devicePublicKeySchema, encode(new Uint8Array(spki))),
-  };
-}
-
-export async function deriveGrantAesKey(
-  privateKey: CryptoKey,
-  peerSpkiB64: string,
-  aad: string,
-  salt = "veylo:device-grant:1",
-): Promise<CryptoKey> {
-  const peerPublicKey = await crypto.subtle.importKey(
-    "spki",
-    decode(v.parse(devicePublicKeySchema, peerSpkiB64)),
-    ECDH_ALGO,
-    false,
-    [],
-  );
-  const shared = new Uint8Array(
-    await crypto.subtle.deriveBits({ name: "ECDH", public: peerPublicKey }, privateKey, 256),
-  );
-  try {
-    const hkdf = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
-    return await crypto.subtle.deriveKey(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: encoder.encode(salt),
-        info: encoder.encode(aad),
-      },
-      hkdf,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["encrypt", "decrypt"],
-    );
-  } finally {
-    shared.fill(0);
-  }
 }
 
 export async function wrapVaultAccessKeyForDevice(params: {
@@ -196,10 +230,8 @@ export async function wrapVaultAccessKeyForDevice(params: {
     approverKind === "recovery"
       ? v.parse(recoveryPublicKeySchema, params.approverSignPublicKey)
       : v.parse(devicePublicKeySchema, params.approverSignPublicKey);
-  const ephemeral = await crypto.subtle.generateKey(ECDH_ALGO, false, ["deriveBits"]);
-  const ephemeralPublicKey = v.parse(
-    devicePublicKeySchema,
-    encode(new Uint8Array(await crypto.subtle.exportKey("spki", ephemeral.publicKey))),
+  const { publicKey: ephemeralPublicKey, source } = await prepareGrant(
+    params.targetEncryptPublicKey,
   );
   const aad = deviceGrantAAD({
     grantId,
@@ -213,7 +245,7 @@ export async function wrapVaultAccessKeyForDevice(params: {
     targetEncryptPublicKey: params.targetEncryptPublicKey,
     accessKeyVersion: params.accessKeyVersion,
   });
-  const aesKey = await deriveGrantAesKey(ephemeral.privateKey, params.targetEncryptPublicKey, aad);
+  const aesKey = await deriveGrantAesKey(source, aad);
   const wrappedKey: Envelope = await seal(aesKey, params.vakBytes, aad);
   const transcript = deviceGrantSignTranscript({
     grantId,
@@ -229,12 +261,10 @@ export async function wrapVaultAccessKeyForDevice(params: {
     accessKeyVersion: params.accessKeyVersion,
     createdAt,
   });
-  const sig = new Uint8Array(
-    await crypto.subtle.sign(
-      approverKind === "recovery" ? { name: "Ed25519" } : ECDSA_SIGN,
-      params.approverSignKey,
-      encoder.encode(transcript),
-    ),
+  const signature = await signTranscript(
+    params.approverSignKey,
+    transcript,
+    approverKind === "recovery",
   );
   return v.parse(deviceKeyGrantSchema, {
     id: grantId,
@@ -244,7 +274,7 @@ export async function wrapVaultAccessKeyForDevice(params: {
     accessKeyVersion: params.accessKeyVersion,
     ephemeralPublicKey,
     wrappedKey,
-    signature: encode(sig),
+    signature,
     createdAt,
   });
 }
@@ -257,6 +287,13 @@ export async function verifyDeviceGrantSignature(params: {
   targetEncryptPublicKey: string;
 }): Promise<boolean> {
   const { grant, userId, approverPublicKey, targetSignPublicKey, targetEncryptPublicKey } = params;
+  if (
+    !v.safeParse(deviceKeyGrantSchema, grant).success ||
+    !v.safeParse(devicePublicKeySchema, targetSignPublicKey).success ||
+    !v.safeParse(deviceEncryptionKeySchema, targetEncryptPublicKey).success
+  ) {
+    return false;
+  }
   const transcript = deviceGrantSignTranscript({
     grantId: grant.id,
     userId,
@@ -274,7 +311,7 @@ export async function verifyDeviceGrantSignature(params: {
   if (grant.approverKind === "recovery") {
     return verifyRecoverySignature(approverPublicKey, grant.signature, transcript);
   }
-  return verifyEcdsaSignature(approverPublicKey, grant.signature, transcript);
+  return verifyDeviceSignature(approverPublicKey, grant.signature, transcript);
 }
 
 export async function unwrapVaultAccessKeyForDevice(params: {
@@ -315,8 +352,7 @@ export async function unwrapVaultAccessKeyForDevice(params: {
     accessKeyVersion: grant.accessKeyVersion,
   });
   const aesKey = await deriveGrantAesKey(
-    targetDevice.encryptPrivateKey,
-    grant.ephemeralPublicKey,
+    await openGrantSource(targetDevice.encryptPrivateKey, grant.ephemeralPublicKey),
     aad,
   );
   const raw = await open(aesKey, grant.wrappedKey, aad);
@@ -325,48 +361,17 @@ export async function unwrapVaultAccessKeyForDevice(params: {
   throw new Error("保管庫の解除鍵の長さが不正です");
 }
 
-async function deriveRecoverySeed(recoveryKey: string, userId: string): Promise<Uint8Array> {
-  const normalized = recoveryKey.trim();
-  if (!/^[A-Za-z0-9_-]{43}$/.test(normalized)) throw new Error("復旧キーの形式を確認してください");
-  const raw = decode(normalized);
-  try {
-    const hkdf = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveBits"]);
-    const bits = await crypto.subtle.deriveBits(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: encoder.encode("veylo:recovery-auth:1"),
-        info: encoder.encode(userId),
-      },
-      hkdf,
-      256,
-    );
-    return new Uint8Array(bits);
-  } finally {
-    raw.fill(0);
-  }
-}
-
 export async function deriveRecoveryAuthKeyPair(
   recoveryKey: string,
   userId: string,
 ): Promise<{ privateKey: CryptoKey; publicKey: string }> {
-  const seed = await deriveRecoverySeed(recoveryKey, userId);
-  const pkcs8 = new Uint8Array(PKCS8_ED25519_PREFIX.length + seed.length);
-  pkcs8.set(PKCS8_ED25519_PREFIX);
-  pkcs8.set(seed, PKCS8_ED25519_PREFIX.length);
-  try {
-    const temp = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
-    const jwk = await crypto.subtle.exportKey("jwk", temp);
-    const publicKey = v.parse(recoveryPublicKeySchema, jwk.x);
-    const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, [
-      "sign",
-    ]);
-    return { privateKey, publicKey };
-  } finally {
-    seed.fill(0);
-    pkcs8.fill(0);
+  if (PQ_REVIEW) {
+    const seed = await deriveRecoverySeed(recoveryKey, userId, 2);
+    const pq = await loadPqSuite();
+    const privateKey = await pq.createRoot(seed);
+    return { privateKey, publicKey: await pq.compositePublicKey(privateKey) };
   }
+  return deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId);
 }
 
 export async function deriveRecoveryPublicKey(
@@ -383,10 +388,7 @@ export async function signRecoveryChallenge(
   transcript: string,
 ): Promise<string> {
   const { privateKey } = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
-  const sig = new Uint8Array(
-    await crypto.subtle.sign({ name: "Ed25519" }, privateKey, encoder.encode(transcript)),
-  );
-  return v.parse(signatureSchema, encode(sig));
+  return signTranscript(privateKey, transcript, true);
 }
 
 export async function verifyRecoverySignature(
@@ -394,23 +396,10 @@ export async function verifyRecoverySignature(
   signature: string,
   transcript: string,
 ): Promise<boolean> {
+  if (PQ_REVIEW) return verifyDeviceSignature(recoveryPublicKey, signature, transcript);
   try {
     const parsedPub = v.parse(recoveryPublicKeySchema, recoveryPublicKey);
-    const sigBytes = decode(v.parse(signatureSchema, signature));
-    if (sigBytes.length !== 64) return false;
-    const key = await crypto.subtle.importKey(
-      "raw",
-      decode(parsedPub),
-      { name: "Ed25519" },
-      false,
-      ["verify"],
-    );
-    return await crypto.subtle.verify(
-      { name: "Ed25519" },
-      key,
-      sigBytes,
-      encoder.encode(transcript),
-    );
+    return await verifyClassical(parsedPub, v.parse(signatureSchema, signature), transcript, true);
   } catch {
     return false;
   }

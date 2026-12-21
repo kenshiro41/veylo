@@ -21,11 +21,10 @@ import {
 import {
   computeDeviceFingerprint,
   type DeviceKeyPair,
-  deriveGrantAesKey,
-  generateEphemeralEcdhPair,
-  signEcdsaTranscript,
-  verifyEcdsaSignature,
+  signTranscript,
+  verifyDeviceSignature,
 } from "./device-keys";
+import { prepareGrant, openGrantSource, deriveGrantAesKey } from "./grant-key";
 import { aes, encode, encoder, open, random, seal, type Unlocked } from "./primitives";
 import {
   decryptWorkspaceName,
@@ -55,10 +54,7 @@ export async function signWorkspaceCheckpoint(
   body: WorkspaceCheckpointBody,
 ): Promise<WorkspaceCheckpoint> {
   const parsed = v.parse(workspaceCheckpointBodySchema, body);
-  const signature = await signEcdsaTranscript(
-    signPrivateKey,
-    workspaceCheckpointTranscript(parsed),
-  );
+  const signature = await signTranscript(signPrivateKey, workspaceCheckpointTranscript(parsed));
   return v.parse(workspaceCheckpointSchema, { ...parsed, signature });
 }
 
@@ -103,7 +99,7 @@ export async function verifyWorkspaceCheckpoint(checkpoint: WorkspaceCheckpoint)
     );
     if (fingerprint !== r.keyFingerprint) return false;
   }
-  return verifyEcdsaSignature(
+  return verifyDeviceSignature(
     parsed.output.ownerSignPublicKey,
     parsed.output.signature,
     workspaceCheckpointTranscript(body),
@@ -159,7 +155,7 @@ export async function createWorkspaceKeyGrants(params: {
   const checkpointDigest = await workspaceCheckpointDigest(checkpointBody);
   const grants: WorkspaceKeyGrant[] = [];
   for (const recipient of recipients) {
-    const ephemeral = await generateEphemeralEcdhPair();
+    const ephemeral = await prepareGrant(recipient.encryptPublicKey);
     const base = {
       id: crypto.randomUUID(),
       suite: WORKSPACE_GRANT_SUITE,
@@ -176,14 +172,9 @@ export async function createWorkspaceKeyGrants(params: {
       ephemeralPublicKey: ephemeral.publicKey,
     };
     const aad = workspaceGrantAAD({ ...base, checkpointDigest });
-    const aesKey = await deriveGrantAesKey(
-      ephemeral.privateKey,
-      recipient.encryptPublicKey,
-      aad,
-      WORKSPACE_GRANT_SALT,
-    );
+    const aesKey = await deriveGrantAesKey(ephemeral.source, aad, WORKSPACE_GRANT_SALT);
     const wrappedKey = await seal(aesKey, keyBytes, aad);
-    const signature = await signEcdsaTranscript(
+    const signature = await signTranscript(
       approverDevice.signPrivateKey,
       workspaceGrantSignTranscript({ ...base, wrappedKey, createdAt }, checkpointDigest),
     );
@@ -258,7 +249,7 @@ export async function verifyWorkspaceGrantSet(
     targets.delete(grant.targetDeviceId);
     if (!grantMatchesCheckpoint({ ...grant, checkpoint })) return false;
     if (
-      !(await verifyEcdsaSignature(
+      !(await verifyDeviceSignature(
         grant.approverSignPublicKey,
         grant.signature,
         workspaceGrantSignTranscript(grant, digest),
@@ -294,7 +285,7 @@ export async function openWorkspaceKeyGrant(params: {
   const checkpointDigest = await workspaceCheckpointDigest(
     checkpointBodyFromSigned(parsed.checkpoint),
   );
-  const validSig = await verifyEcdsaSignature(
+  const validSig = await verifyDeviceSignature(
     parsed.approverSignPublicKey,
     parsed.signature,
     workspaceGrantSignTranscript(parsed, checkpointDigest),
@@ -302,8 +293,7 @@ export async function openWorkspaceKeyGrant(params: {
   if (!validSig) throw new Error("ワークスペース鍵配布の署名を検証できません");
   const aad = workspaceGrantAAD({ ...parsed, checkpointDigest });
   const aesKey = await deriveGrantAesKey(
-    params.targetDevice.encryptPrivateKey,
-    parsed.ephemeralPublicKey,
+    await openGrantSource(params.targetDevice.encryptPrivateKey, parsed.ephemeralPublicKey),
     aad,
     WORKSPACE_GRANT_SALT,
   );

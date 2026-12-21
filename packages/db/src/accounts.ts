@@ -4,6 +4,7 @@ import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import {
   type KeyUpdateOptions,
   grantUpdateConditions,
+  migrateDevice,
   keyUpdateSet,
   ownedVaultsCondition,
 } from "./account-keys";
@@ -201,6 +202,7 @@ export class D1AccountRepository extends D1SessionRepository {
           ];
     const [updated] = await this.db.batch([
       this.db.update(users).set(setValues).where(whereClause),
+      ...migrateDevice(this.db, userId, options, this.sessionId),
       ...grantInserts,
       ...cleanup,
     ]);

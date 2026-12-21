@@ -202,7 +202,15 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
   ).toEqual({ status: 200, body: { ok: true } });
   expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
   expect(accounts.rotateSession).toHaveBeenCalledWith(
-    expect.objectContaining({ userId, deviceId, newCounter: 2 }) as unknown,
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
   );
 
   // Omitted userHandle with another user's validly signed credential still fails ownership check after verification.
@@ -403,7 +411,15 @@ it("refuses reauthentication with another account or session and updates only th
   ).toEqual({ status: 200, body: { ok: true } });
   expect(cookies()).toMatch(/veylo_session=[\w-]{43}\.original-hash;/u);
   expect(accounts.rotateSession).toHaveBeenCalledWith(
-    expect.objectContaining({ userId, deviceId, newCounter: 2 }) as unknown,
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
   );
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });

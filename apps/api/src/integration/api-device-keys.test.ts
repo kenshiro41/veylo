@@ -201,7 +201,15 @@ it("enrolls legacy approved device once on reauth", async () => {
     },
   });
   expect(accounts.rotateSession).toHaveBeenCalledWith(
-    expect.objectContaining({ userId, deviceId, newCounter: 2 }) as unknown,
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
   );
 });
 
@@ -1393,7 +1401,15 @@ it("reauthenticates an enrolled device only after the credential counter advance
   expect(cookies()).not.toContain("veylo_session=");
   expect(await result(await reauth())).toEqual({ status: 200, body: { ok: true } });
   expect(accounts.rotateSession).toHaveBeenCalledWith(
-    expect.objectContaining({ userId, deviceId, newCounter: 2 }) as unknown,
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
   );
   expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });

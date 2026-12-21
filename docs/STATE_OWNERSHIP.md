@@ -46,6 +46,10 @@
 - `loadWorkspaces()`・`joinWorkspace()`・`restore()` の途中中断や失敗時は、一時作成した `CryptoKey` マップ（`currentKeys` / `candidateKeys` / `restoredKeys`）と `sealedVak` を `finally` / `catch` で確実に破棄します。
 - `uploadAttachment()` と `attachmentUrl()` は暗号化・復号の `Uint8Array` 平文バッファを `try ... finally { bytes.fill(0); }` でゼロ化します。
 
+### 検証環境の端末鍵移行
+
+アカウント別 `LocalStore.meta` の `deviceIdentity` は切替確認まで旧鍵を保持する。`pendingPqIdentity` は配布先確認で作る同じ端末 ID の候補鍵で、複数タブは同一候補を再利用する。自己 Grant の復号照合後に `pqCommit` へ旧・新指紋、次の鍵束のダイジェスト、版、Grant 署名を保存する。応答喪失後の再ログインは登録中の公開鍵に対応する証明だけを検証する。サーバーから鍵束と署名済み自己 Grant を再取得し、記録と照合できた場合だけ同じトランザクションで端末鍵を確定し、候補と記録を消す。通常の `pendingRotation` は鍵束の更新結果を調停し、端末鍵の採用は決めない。
+
 ### アカウント切替・ログアウト・401 失効・端末失効
 
 - `queryKeys` の全認証付きキー（`devices`, `deviceSettings`, `passkeys`, `workspaceMembers`）に `userId` と `deviceId` の両方を含めます。

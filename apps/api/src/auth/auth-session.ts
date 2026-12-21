@@ -110,6 +110,7 @@ export async function loginSession(params: {
   const started = await db.startPasskeySession(
     {
       id: await tokenHash(raw),
+      verifiedKeys,
       userId: credential.userId,
       deviceId: device.id,
       expiresAt: now + SESSION_LIFETIME,

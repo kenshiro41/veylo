@@ -1,7 +1,14 @@
 import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { SESSION_LIFETIME } from "@veylo/auth";
 import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
-import { databaseNow, liveSession, sessionDeadline, sessionIdsCondition } from "./authorization";
+import {
+  databaseNow,
+  liveSession,
+  sessionDeadline,
+  sessionIdsCondition,
+  sessionKeysCondition,
+  type SessionKeys,
+} from "./authorization";
 import { deviceRoomSession } from "./device-room-queries";
 import { deviceApprovalRequests, devices, passkeys, sessions, workspaceMembers } from "./schema";
 import { D1WorkspaceGrantRepository } from "./workspace-grants";
@@ -206,7 +213,7 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
     ]);
   }
   async startPasskeySession(
-    input: typeof sessions.$inferInsert,
+    input: typeof sessions.$inferInsert & { verifiedKeys: SessionKeys },
     credentialId: string,
     expectedStatus: "approved" | "pending",
     previousSessionId?: string,
@@ -216,7 +223,7 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
       this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
         ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}, null, null
         from devices
-        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus}
+        where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus} and ${sessionKeysCondition(input.verifiedKeys)}
         and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
       this.db
         .update(devices)

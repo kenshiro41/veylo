@@ -9,6 +9,7 @@ import { type VaultAccountKeys } from "@/application/account/vault-account-keys.
 import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
 import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
+import { reconcilePqIdentity } from "@/application/devices/device-migration.client";
 import {
   type ApprovalRequest,
   loadApprovalRequest,
@@ -30,6 +31,15 @@ type SessionRefreshResult =
   | { status: "pending"; session: Session }
   | { status: "expired" }
   | { status: "stale" };
+
+function identityChanged(
+  prior: DeviceKeyPair | undefined,
+  identity: DeviceKeyPair | undefined,
+  migration: Awaited<ReturnType<typeof reconcilePqIdentity>>,
+) {
+  if (!prior || !identity || prior.fingerprint === identity.fingerprint) return false;
+  return migration?.previous !== prior.fingerprint || migration.next !== identity.fingerprint;
+}
 
 export class VaultAccountSession {
   logout: VaultAccountLogout["logout"];
@@ -156,8 +166,11 @@ export class VaultAccountSession {
   }
 
   async sessionApproval(store: LocalStore, session: Session, priorIdentity?: DeviceKeyPair) {
+    const migration = session.approved
+      ? await reconcilePqIdentity(store, session.deviceId, session.keyFingerprint)
+      : undefined;
     const identity = await loadDeviceIdentity(store);
-    const changed = priorIdentity && identity && priorIdentity.fingerprint !== identity.fingerprint;
+    const changed = identityChanged(priorIdentity, identity, migration);
     const request =
       identity?.deviceId === session.deviceId
         ? await prepareApprovalRequest(

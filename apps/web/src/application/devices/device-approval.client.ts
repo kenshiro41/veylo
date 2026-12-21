@@ -12,6 +12,7 @@ import {
   type KeyResponse,
   type OobApprovalRequest,
   deviceKeyGrantSchema,
+  deviceEncryptionKeySchema,
   devicePublicKeySchema,
   fingerprintSchema,
   idSchema,
@@ -64,7 +65,7 @@ function parseConfirmation(confirmation: string) {
     parts.length !== 4 ||
     !v.safeParse(idSchema, id).success ||
     !v.safeParse(devicePublicKeySchema, signPublicKey).success ||
-    !v.safeParse(devicePublicKeySchema, encryptPublicKey).success ||
+    !v.safeParse(deviceEncryptionKeySchema, encryptPublicKey).success ||
     !v.safeParse(fingerprintSchema, digest).success
   ) {
     throw new Error("承認確認情報の形式が一致しません");

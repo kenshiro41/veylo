@@ -1,5 +1,6 @@
 import { type Browser, type CDPSession, expect, type Page, test } from "@playwright/test";
 import * as v from "valibot";
+import { generateDeviceKeyPair } from "../../packages/crypto/src/device-keys";
 import {
   deviceGrantClaimResponseSchema,
   deviceSchema,
@@ -288,17 +289,7 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
 
-  const decoySpki = Buffer.from(
-    await crypto.subtle.exportKey(
-      "spki",
-      (
-        await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
-          "deriveBits",
-        ])
-      ).publicKey,
-    ),
-  ).toString("base64url");
-
+  const decoy = await generateDeviceKeyPair(crypto.randomUUID());
   let approvePosts = 0;
   await page.route(`**/api/devices/${device2.deviceId}/approve`, (route) => {
     approvePosts++;
@@ -308,7 +299,7 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
     const response = await route.fetch();
     const list = v.parse(v.array(deviceSchema), await response.json());
     const tampered = list.map((d) =>
-      d.id === device2.deviceId ? { ...d, encryptPublicKey: decoySpki } : d,
+      d.id === device2.deviceId ? { ...d, encryptPublicKey: decoy.encryptPublicKey } : d,
     );
     await route.fulfill({ response, json: tampered });
   });
@@ -337,7 +328,7 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
     const payload = v.parse(deviceGrantClaimResponseSchema, await response.json());
     const tamperedPayload = {
       ...payload,
-      grant: { ...payload.grant, signature: "A".repeat(86) },
+      grant: { ...payload.grant, signature: "A".repeat(payload.grant.signature.length) },
     };
     await route.fulfill({ response, json: tamperedPayload });
   });
