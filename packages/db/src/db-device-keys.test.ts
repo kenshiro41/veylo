@@ -218,6 +218,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
 
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDevice, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSession,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -232,6 +233,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
 
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDevice, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSession,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -426,6 +428,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   };
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSess,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -441,6 +444,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   };
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSess,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -781,6 +785,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
   );
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: keepSession,
       recentFor: 300_000,
       revokeOtherDevices: false,
@@ -789,6 +794,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
   ).toBe(false);
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: keepSession,
       recentFor: 300_000,
       revokeOtherDevices: false,
@@ -887,6 +893,7 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   ).toBe(false);
   expect(
     await accounts.recoverPendingDevice(userB.bundle.id, expiredB.devId, {
+      expectedAccessKeyVersion: 1,
       sessionId: expiredB.sessId,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -931,6 +938,7 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   const bGrant = { ...makeGrant(validB.devId, validB.devId, 1), approverKind: "recovery" as const };
   expect(
     await accounts.recoverPendingDevice(userB.bundle.id, validB.devId, {
+      expectedAccessKeyVersion: 1,
       sessionId: validB.sessId,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -957,6 +965,7 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   );
   expect(
     await accounts.recoverPendingDevice(userB.bundle.id, validB.devId, {
+      expectedAccessKeyVersion: 1,
       sessionId: validB.sessId,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -1238,4 +1247,53 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   expect(await dbFence.changeDevice(userFence.bundle.id, secondDev.deviceId, "revoke")).toBe(true);
   await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
   expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
+});
+
+it("fences compromise revocation against a concurrent reissue and restores progress on other devices", async () => {
+  const { userId, dev1, session1, syncedBundle } = await setupSyncedAccountForRotation();
+  const db = new D1AccountRepository(d1, session1, 300_000);
+  const second = await addApprovedDevice(db, userId, dev1, "trusted");
+  const lost = await addApprovedDevice(db, userId, dev1, "lost");
+  const other = new D1AccountRepository(d1, second.sessionHash, 300_000);
+  const previous = "A".repeat(43);
+  const next = "B".repeat(43);
+  await db.setRecoveryPublicKey(userId, previous);
+  expect(await db.compromiseStatus(userId)).toBeNull();
+  const bundle = buildRotatedBundle(syncedBundle, 2, 2);
+  const updated = v.parse(keyBundleSchema, {
+    ...bundle,
+    passkeyAccess: { ...bundle.passkeyAccess, recoveryVersion: 2 },
+  });
+  const grants = [makeGrant(dev1, dev1, 2), makeGrant(second.deviceId, dev1, 2)];
+  const options = { nextAccessKeyVersion: 2, grants, recoveryChange: { previous, next } };
+  const stale = { ...options, grants: [...grants, makeGrant(lost.deviceId, dev1, 2)] };
+  expect(await db.changeDevice(userId, lost.deviceId, "revoke", true)).toBe(true);
+  const revoked = new D1AccountRepository(d1, lost.sessionHash, 300_000);
+  await expect(revoked.startCompromise(userId)).rejects.toThrow("SESSION_EXPIRED");
+  expect(await revoked.compromiseStatus(userId)).toBeNull();
+  expect(await db.updateKeys(userId, updated, 1, stale)).toBeUndefined();
+  expect(
+    await db.updateKeys(userId, updated, 1, { nextAccessKeyVersion: 2, grants }),
+  ).toBeUndefined();
+  expect(await db.updateKeys(userId, bundle, 1, options)).toBeUndefined();
+  expect(await other.compromiseStatus(userId)).toMatchObject({
+    requiredRecoveryVersion: 2,
+    personalComplete: false,
+  });
+  expect(await db.updateKeys(userId, updated, 1, options)).toMatchObject({
+    recoveryPublicKey: next,
+  });
+  expect(await other.compromiseStatus(userId)).toMatchObject({
+    requiredRecoveryVersion: 2,
+    personalComplete: true,
+  });
+  await database(d1)
+    .delete(schema.deviceKeyGrants)
+    .where(eq(schema.deviceKeyGrants.targetDeviceId, second.deviceId));
+  expect((await other.compromiseStatus(userId))?.personalComplete).toBe(false);
+  await other.startCompromise(userId);
+  expect(await db.compromiseStatus(userId)).toMatchObject({
+    requiredRecoveryVersion: 3,
+    personalComplete: false,
+  });
 });

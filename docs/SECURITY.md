@@ -53,6 +53,14 @@ Veylo の脅威モデル、暗号形式 v1、鍵ローテーション、認証�
 | 暗号化バックアップ（`createBackup` / `verifyBackup`）                                | `bundle`（現行・過去 `VMK`）+ マニフェスト（現行個人 `notes` `VMK`）            | 混合世代の `items`・`attachments`・共有 `workspaces` を含めて検証・復元可能。`verifyLocalKeys` が `items` / `revisions` / `queue` / `conflicts` / `attachments` / 共有 `workspaces` の全世代鍵を事前検証する                                                                                                                                                                                                              |
 | `passkeyAccess` / `device_key_grants`                                                | 256-bit `VAK`（`accessKeyVersion`）を復旧鍵 / PRF / ECDH Grant で保護           | 他端末が `connect("login")` で新 `passkeyAccess` から外れた PRF パスキーを使った場合も `unwrapWithPrfOrGrant` が `claimDeviceAccessKey` へフォールバックし、新 `accessKeyVersion` の署名付き Grant で開く。`validateRemoteBundle` / `assertRecoveryPaths` は `bundleVersion` と `passkeyAccess.keyVersion` 双方の巻き戻しを拒否し、`getDeviceGrant` / `unwrapVaultAccessKeyForDevice` は旧世代 Grant や失効端末を拒否する |
 
+### 復旧起点の更新と侵害記録
+
+通常の鍵更新では復旧起点を維持する。開発環境での明示的な再発行では `passkeyAccess.recoveryVersion`（未指定は 1）を 1 進め、独立に生成した VAK・個人 VMK とともに更新する。復旧用 VAK ラップの AAD に新世代を含める。現行・過去・退役 Vault の復旧ラップを置換し、分割履歴の世代集合と参照を維持する。保管確認と新キーによる復号検証後、ローカルでは鍵束とローカル認証器記録を同一トランザクションで保存する。
+
+同期では承認済み端末・直近の再認証・ローカルピンとの全数照合に加え、アカウント、端末、基準版、正規化した次の鍵束と新しい復旧認証公開鍵に対する新旧復旧署名と端末証明を要求する。D1 は旧公開鍵・基準版・認可・配布先を確定時に照合し、鍵束・全 Grant・旧 challenge の廃棄を一括確定する。応答喪失後は既存の pendingRotation と fence で正本を再取得する。旧キーによる過去のバックアップや暗号文の復号には遡及しない。
+
+侵害として記録した場合だけ、個人の必要復旧世代と共有先ごとの必要鍵世代を保存する。個人更新の確定時に共有先の必要世代を再設定する。未同期編集や他アカウントの可用性を守るため、侵害申告だけで一括書込禁止にはしない。従来の世代フェンスと共有先の送信保留を維持する。管理画面が確認できるのは現行の承認済み端末への配布記録と署名済み共有更新の反映までであり、各端末の実受領や既取得データの消去、悪意あるサーバーが隠した変更は保証できない。再発行と侵害記録は開発 UI と API の `RECOVERY_MANAGEMENT=review` に限定し、実機・独立レビューを公開条件とする。
+
 ### バックアップ・URL・共有ワークスペースの保護
 
 個別失効と本人脱退は [Issue #218 の設計レビュー案](WORKSPACE_MEMBERSHIP_DESIGN.md) を参照してください。

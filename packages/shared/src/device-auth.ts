@@ -92,6 +92,7 @@ const deviceProofPurposeSchema = v.picklist([
   "device-recover",
   "device-enroll",
   "register-recovery",
+  "change-recovery",
 ]);
 export type DeviceProofPurpose = v.InferOutput<typeof deviceProofPurposeSchema>;
 

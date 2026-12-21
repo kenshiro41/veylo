@@ -341,3 +341,16 @@ export const authFailureLimits = sqliteTable(
     index("auth_failure_limits_expiry").on(t.windowEndsAt),
   ],
 );
+
+export const compromiseTargets = sqliteTable(
+  "compromise_targets",
+  {
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    scopeId: text().notNull(),
+    owner: integer({ mode: "boolean" }).notNull(),
+    requiredVersion: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.scopeId] })],
+);

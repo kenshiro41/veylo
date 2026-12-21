@@ -11,6 +11,7 @@ import {
 } from "@/application/account/key-state.client";
 import {
   rememberActiveLocalPasskey,
+  saveLocalPasskeys,
   removeLocalPasskey,
 } from "@/application/account/local-passkeys.client";
 import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
@@ -44,7 +45,13 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { addPasskeyWrapWithAccessKey, unlock, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
-import { type Envelope, type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
+import {
+  type Envelope,
+  type KeyBundle,
+  type KeyResponse,
+  type LocalPasskeyRecord,
+  requireValue,
+} from "@veylo/shared";
 import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
 
@@ -242,13 +249,14 @@ export class VaultAccountKeys {
       verified?: KeyResponse;
       approval?: ApprovalCommit;
       expectedBundle?: KeyBundle;
+      rotatedRecords?: LocalPasskeyRecord[];
       epoch?: number;
       accountEpoch?: number;
       sealedVak?: SealedVak;
       history?: readonly KeyHistorySegment[];
     } = {},
   ) => {
-    const { version, verified, approval, expectedBundle, epoch, sealedVak } = options;
+    const { version, verified, approval, expectedBundle, epoch, sealedVak, history = [] } = options;
     const accountEpoch = options.accountEpoch ?? this.runtime.accountGeneration;
     const published = await this.runtime.trackStorageWork(async () => {
       if (accountEpoch !== this.runtime.accountGeneration || this.runtime.store !== store) {
@@ -275,7 +283,8 @@ export class VaultAccountKeys {
             approval.assertCurrent,
           );
         }
-        await writePersonalHistory(store, bundle, options.history ?? []);
+        await writePersonalHistory(store, bundle, history);
+        if (options.rotatedRecords) await saveLocalPasskeys(store, options.rotatedRecords);
         await store.meta.put({ key: "bundle", value: bundle });
         if (version !== undefined) await store.meta.put({ key: "keyVersion", value: version });
         await store.meta.delete("pendingKeys");

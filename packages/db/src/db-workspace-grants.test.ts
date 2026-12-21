@@ -375,6 +375,7 @@ it("retires individual grants on device revocation, recovery, and member departu
   const recoveryRepo = new D1AccountRepository(d1, recoverySessionHash, 60_000);
   expect(
     await recoveryRepo.recoverPendingDevice(f.member.bundle.id, recoveryDeviceId, {
+      expectedAccessKeyVersion: 1,
       sessionId: recoverySessionHash,
       recentFor: 60_000,
       revokeOtherDevices: true,
@@ -514,4 +515,99 @@ it("commits signed role changes with the key generation and retains member acces
   });
   const upgradeGrant = await memberDb.claimWorkspaceKeyGrant(memberId, deviceId, workspaceId);
   expect(upgradeGrant).toMatchObject({ checkpoint: upgrade.checkpoint });
+});
+
+it("requires an owner checkpoint after personal recovery and invalidates progress when recipients change", async () => {
+  const f = await setupSharedFixture();
+  const { ownerDb, memberDb, owner, member, workspaceId } = f;
+  const ownerId = owner.bundle.id;
+  const userId = member.bundle.id;
+  await ownerDb.startCompromise(ownerId);
+  await memberDb.startCompromise(userId);
+  expect((await ownerDb.compromiseStatus(ownerId))?.workspaces).toEqual([
+    { id: workspaceId, owner: true, keyVersion: 1, requiredKeyVersion: 2, complete: false },
+  ]);
+  expect(await ownerDb.compromiseStatus(userId)).toBeNull();
+  const recipients = await ownerDb.listWorkspaceRecipients(ownerId, workspaceId);
+  const history = makeHistorySegment(workspaceId, 1);
+  const early = makeRotation(f, recipients, history);
+  expect(await ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, early)).toBe("committed");
+  expect((await memberDb.compromiseStatus(userId))?.workspaces).toEqual([
+    { id: workspaceId, owner: false, keyVersion: 2, requiredKeyVersion: 2, complete: false },
+  ]);
+  const [notes, ...remaining] = member.bundle.vaults;
+  const previous = "A".repeat(43);
+  await memberDb.setRecoveryPublicKey(userId, previous);
+  const replacement = {
+    ...member.bundle,
+    kdf: null,
+    vaults: [{ ...notes, keyVersion: 2, previous: [notes] }, ...remaining],
+    passkeyAccess: {
+      v: 1 as const,
+      keyVersion: 2,
+      recoveryVersion: 2,
+      credentials: [],
+      recovery: history.envelope,
+    },
+  };
+  const next = await memberDb.updateKeys(userId, replacement, 1, {
+    recoveryChange: { previous, next: "C".repeat(43) },
+    nextAccessKeyVersion: 2,
+    grants: [
+      {
+        id: crypto.randomUUID(),
+        approverKind: "device",
+        targetDeviceId: member.deviceId,
+        approverDeviceId: member.deviceId,
+        accessKeyVersion: 2,
+        ephemeralPublicKey: pub,
+        wrappedKey: history.envelope,
+        signature: sig,
+        createdAt: Date.now(),
+      },
+    ],
+  });
+  expect(next?.accessKeyVersion).toBe(2);
+  expect(await memberDb.compromiseStatus(userId)).toMatchObject({
+    personalComplete: true,
+    workspaces: [{ id: workspaceId, keyVersion: 2, requiredKeyVersion: 3, complete: false }],
+  });
+  const rotation = makeRotation(f, recipients, {
+    ...makeHistorySegment(workspaceId, 2, "H"),
+    previous: history.head,
+    keyVersions: [2],
+  });
+  const checkpoint = {
+    ...rotation.checkpoint,
+    previousCheckpointDigest: early.checkpointDigest,
+    removedMembershipIds: [],
+  };
+  expect(
+    await ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, {
+      ...rotation,
+      baseMetadata: history.envelope,
+      removedMembershipIds: [],
+      checkpoint,
+    }),
+  ).toBe("committed");
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(true);
+  const replaceRecipients = (devices: WorkspaceRecipientDevice[]) =>
+    database(d1)
+      .update(schema.workspaces)
+      .set({ lastRotationCheckpoint: { ...checkpoint, recipients: devices } })
+      .where(eq(schema.workspaces.id, workspaceId));
+  await replaceRecipients(recipients.map((r) => ({ ...r, deviceId: crypto.randomUUID() })));
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(false);
+  await replaceRecipients(recipients);
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(true);
+  await database(d1)
+    .delete(schema.workspaceKeyGrants)
+    .where(eq(schema.workspaceKeyGrants.targetDeviceId, owner.deviceId));
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0].complete).toBe(false);
+  expect(await memberDb.leaveWorkspace(userId, workspaceId, f.membership1)).toBe(true);
+  expect((await memberDb.compromiseStatus(userId))?.workspaces[0]).toMatchObject({
+    id: workspaceId,
+    keyVersion: null,
+    complete: false,
+  });
 });

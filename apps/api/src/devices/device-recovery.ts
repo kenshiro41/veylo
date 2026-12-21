@@ -123,6 +123,7 @@ export async function recoverVerify(c: Ctx) {
     sessionId,
     enrollment,
     recentFor: REAUTH_LIFETIME,
+    expectedAccessKeyVersion: accessKeyVersion,
     revokeOtherDevices: body.revokeOtherDevices,
     grant: body.grant,
   });

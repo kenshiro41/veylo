@@ -208,6 +208,7 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
     input: {
       sessionId: string;
       recentFor: number;
+      expectedAccessKeyVersion: number;
       revokeOtherDevices: boolean;
       grant?: DeviceKeyGrant;
       enrollment?: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
@@ -220,9 +221,12 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
         and d.user_id = ${userId} and d.status = 'pending'
         and ${liveSessionAlias} and s.reauth_at > ${databaseNow} - ${input.recentFor}
     )`;
-    const recoverGuard = input.grant
-      ? sql`${pendingValid} and exists (select 1 from users u where u.id = ${userId} and u.access_key_version = ${input.grant.accessKeyVersion})`
-      : pendingValid;
+    if (input.grant && input.grant.accessKeyVersion !== input.expectedAccessKeyVersion) {
+      return false;
+    }
+    // Recheck even when no self grant is requested. Reissue can race the signature check.
+    const recoverGuard = sql`${pendingValid} and exists (select 1 from users u
+      where u.id = ${userId} and u.access_key_version = ${input.expectedAccessKeyVersion})`;
     const approveStmt = this.db
       .update(devices)
       .set({

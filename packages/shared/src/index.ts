@@ -32,10 +32,30 @@ export {
   kdfSchema,
   keyBundleSchema,
   vaultKeySchema,
+  recoveryChangeTranscript,
   preservesPasskeyAccess,
   preservesRecoveryKeys,
   type KeyBundle,
 } from "./key-bundle";
+const generationSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+export const compromiseStatusSchema = v.nullable(
+  checkedObject({
+    userId: idSchema,
+    recoveryVersion: generationSchema,
+    requiredRecoveryVersion: generationSchema,
+    personalComplete: v.boolean(),
+    workspaces: v.array(
+      checkedObject({
+        id: idSchema,
+        owner: v.boolean(),
+        requiredKeyVersion: generationSchema,
+        keyVersion: v.nullable(generationSchema),
+        complete: v.boolean(),
+      }),
+    ),
+  }),
+);
+export type CompromiseStatus = v.InferOutput<typeof compromiseStatusSchema>;
 export const pageMetadataSchema = checkedObject({
   ...envelopeSchema.pipe[1].entries,
   data: v.pipe(b64, v.maxLength(8192)),

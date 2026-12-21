@@ -1,7 +1,12 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
-import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { type KeyBundle } from "@veylo/shared";
 import { type KeyHistorySegment } from "@veylo/shared/key-history";
-import { grantUpdateConditions, keyUpdateSet, ownedVaultsCondition } from "./account-keys";
+import {
+  type KeyUpdateOptions,
+  grantUpdateConditions,
+  keyUpdateSet,
+  ownedVaultsCondition,
+} from "./account-keys";
 import { type RegisterInput, registerAccount } from "./account-registration";
 import { stageRegistrationKeyHistory } from "./account-registration-history";
 import {
@@ -11,6 +16,7 @@ import {
   reserveAuthFailureAttempt,
 } from "./auth-rate-limits";
 import { liveSessionAlias, sessionDeadline } from "./authorization";
+import { readCompromise, recordCompromise } from "./compromise";
 import { revokeDeviceCleanupStatements } from "./device-revocation-queries";
 import {
   users,
@@ -123,10 +129,7 @@ export class D1AccountRepository extends D1SessionRepository {
     userId: string,
     bundle: KeyBundle,
     baseVersion: number,
-    options?: {
-      nextAccessKeyVersion?: number;
-      grants?: DeviceKeyGrant[];
-    },
+    options?: KeyUpdateOptions,
   ) {
     const setValues = keyUpdateSet(bundle, baseVersion, options);
     const whereClause = and(
@@ -172,7 +175,7 @@ export class D1AccountRepository extends D1SessionRepository {
     userId: string,
     setValues: ReturnType<typeof keyUpdateSet>,
     whereClause: ReturnType<typeof and>,
-    options: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
+    options: KeyUpdateOptions,
   ) {
     const grants = options.grants ?? [];
     const grantInserts = grants.map((grant, index) =>
@@ -230,7 +233,16 @@ export class D1AccountRepository extends D1SessionRepository {
     if (revokingApproved) throw new Error("LAST_APPROVED_DEVICE");
     return false;
   }
-  async changeDevice(userId: string, id: string, action: "approve" | "revoke") {
+  async startCompromise(userId: string) {
+    const result = await recordCompromise(this.db, userId, this.authorized(userId)).run();
+    if (!result.meta.changes) await this.assertAuthorized(userId);
+  }
+
+  compromiseStatus(userId: string) {
+    return readCompromise(this.db, userId, this.authorized(userId));
+  }
+
+  async changeDevice(userId: string, id: string, action: "approve" | "revoke", compromise = false) {
     const current = await this.db
       .select()
       .from(devices)
@@ -254,6 +266,9 @@ export class D1AccountRepository extends D1SessionRepository {
         ),
       );
     const cleanup = [];
+    if (compromise) {
+      cleanup.push(recordCompromise(this.db, userId, sql`changes() = 1`));
+    }
     if (action === "revoke") cleanup.push(...revokeDeviceCleanupStatements(this.db, userId, id));
     const [updated] = await this.db.batch([updateStmt, ...cleanup]);
     if (updated.meta.changes === 0) return this.handleDeviceChangeMiss(userId, revokingApproved);

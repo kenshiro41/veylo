@@ -2,27 +2,34 @@ import { eq, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
 import { users } from "./schema";
 
-export function keyUpdateSet(
-  bundle: KeyBundle,
-  baseVersion: number,
-  options?: { nextAccessKeyVersion?: number },
-) {
+export interface KeyUpdateOptions {
+  nextAccessKeyVersion?: number;
+  recoveryChange?: { previous: string; next: string };
+  grants?: DeviceKeyGrant[];
+}
+
+export function keyUpdateSet(bundle: KeyBundle, baseVersion: number, options?: KeyUpdateOptions) {
   return {
     bundle,
     bundleVersion: baseVersion + 1,
+    ...(options?.recoveryChange ? { recoveryPublicKey: options.recoveryChange.next } : {}),
     ...(options?.nextAccessKeyVersion !== undefined
       ? { accessKeyVersion: options.nextAccessKeyVersion }
       : {}),
   };
 }
 
-export function grantUpdateConditions(
-  userId: string,
-  options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
-) {
+export function grantUpdateConditions(userId: string, options?: KeyUpdateOptions) {
   const nextVersion = options?.nextAccessKeyVersion;
   if (!options?.grants) return nextVersion === undefined ? [] : [sql`0`];
   const conditions = [];
+  if (options.recoveryChange) {
+    conditions.push(
+      eq(users.recoveryPublicKey, options.recoveryChange.previous),
+      sql`not exists (select 1 from devices d where d.user_id = ${userId} and d.status = 'approved'
+        and (d.sign_public_key is null or d.encrypt_public_key is null))`,
+    );
+  }
   if (nextVersion !== undefined) conditions.push(eq(users.accessKeyVersion, nextVersion - 1));
   const targets = JSON.stringify(
     options.grants.map(({ targetDeviceId, accessKeyVersion }) => ({

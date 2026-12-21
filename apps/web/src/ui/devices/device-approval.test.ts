@@ -19,6 +19,7 @@ import {
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
+import { CompromiseSettings } from "@/ui/settings/compromise-settings.client";
 import {
   generateDeviceKeyPair,
   generateRecoveryKey,
@@ -554,4 +555,52 @@ it("keeps pending approval screen without rejection notice on valid manual check
       ),
     )
     .toBeVisible();
+});
+
+it("reloads unfinished recovery after remount and distinguishes owners from participants", async () => {
+  const { bundle } = await setupSyncedVault(generateRecoveryKey());
+  const session = { ...testSession(true), userId: bundle.id };
+  if (!bundle.passkeyAccess) throw new Error("Missing access");
+  useVault.setState({
+    session,
+    bundle: { ...bundle, passkeyAccess: { ...bundle.passkeyAccess, recoveryVersion: 2 } },
+  });
+  const scopes = [true, false].map((owner) => ({
+    id: crypto.randomUUID(),
+    owner,
+    requiredKeyVersion: 3,
+    keyVersion: 2,
+    complete: false,
+  }));
+  const progress = {
+    userId: bundle.id,
+    recoveryVersion: 2,
+    requiredRecoveryVersion: 2,
+    personalComplete: true,
+    workspaces: scopes,
+  };
+  fetch.mockResolvedValueOnce(Response.json(progress)).mockResolvedValueOnce(
+    Response.json({
+      ...progress,
+      workspaces: scopes.map((scope) => ({ ...scope, keyVersion: 3, complete: true })),
+    }),
+  );
+  const panel = createElement(CompromiseSettings, { busy: false, perform: vi.fn() });
+  renderWithQuery(panel);
+  await page.getByText("侵害後の復旧（対応中）").click();
+  await expect.element(page.getByText(/メンバーを維持して鍵を更新/)).toBeVisible();
+  await expect.element(page.getByText(/所有者に共有鍵の更新を依頼/)).toBeVisible();
+  flushSync(() => root.render(null));
+  queryClient.clear();
+  renderWithQuery(panel);
+  await page.getByText("侵害後の復旧", { exact: true }).click();
+  await expect.element(page.getByText(/3 \/ 3.*更新・配布済み/).nth(1)).toBeVisible();
+  fetch.mockRejectedValueOnce(new TypeError("offline"));
+  await queryClient.invalidateQueries({ queryKey: ["devices", "compromise"] });
+  await expect.element(page.getByText(/復旧状況を確認できません/)).toBeVisible();
+  await expect.element(page.getByText(/個人鍵を更新・配布済み/)).not.toBeInTheDocument();
+  fetch.mockResolvedValueOnce(Response.json(progress));
+  useVault.setState({ bundle });
+  await expect.element(page.getByText(/復旧鍵世代が一致しません/)).toBeVisible();
+  await expect.element(page.getByText(/個人鍵を更新・配布済み/)).not.toBeInTheDocument();
 });

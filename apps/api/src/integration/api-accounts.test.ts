@@ -71,7 +71,7 @@ it("applies approve, reject, and revoke only to owned devices and validates para
     status: 200,
     body: { ok: true },
   });
-  expect(accounts.changeDevice).toHaveBeenCalledWith(userId, deviceId, "revoke");
+  expect(accounts.changeDevice).toHaveBeenCalledWith(userId, deviceId, "revoke", false);
   expect((await call(`/devices/${deviceId}/revoke`, {})).status).toBe(404);
 
   accounts.rejectDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
