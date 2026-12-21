@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { PQ_REVIEW, PQ_SUITE } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
 import { api, ApiError, isApiErrorCode, setTurnstileHandler } from "./index";
 import { request } from "./transport";
@@ -136,7 +137,11 @@ it.each([null, {}, [], "", false, 0])(
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify(body),
-        headers: { "Content-Type": "application/json", "X-Veylo-Request": "1" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Veylo-Request": "1",
+          ...(PQ_REVIEW && { "X-Veylo-Suite": PQ_SUITE }),
+        },
       }) as unknown,
     );
   },

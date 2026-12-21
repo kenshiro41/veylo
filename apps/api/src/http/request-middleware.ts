@@ -1,5 +1,6 @@
 import { type Next } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { PQ_REVIEW, PQ_SUITE } from "@veylo/shared";
 import { type Ctx, assertRequestOrigin } from "../context";
 import { correlationId } from "../observability/log-failure";
 
@@ -34,6 +35,14 @@ export async function requestMiddleware(c: Ctx, next: Next) {
   c.header("Cache-Control", "no-store");
   c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   assertRequestOrigin(c);
+  if (
+    PQ_REVIEW &&
+    !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
+    c.req.path !== "/api/logout" &&
+    c.req.header("X-Veylo-Suite") !== PQ_SUITE
+  ) {
+    throw new HTTPException(400, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
   if (!c.env.RATE_LIMITER) throw new HTTPException(503, { message: "RATE_LIMITER_REQUIRED" });
   const ip = c.req.header("CF-Connecting-IP") ?? "local";
   const auth = isAuthRateLimitedPath(c.req.path);

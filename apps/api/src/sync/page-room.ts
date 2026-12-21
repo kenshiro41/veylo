@@ -6,6 +6,8 @@ import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
+  PQ_REVIEW,
+  PQ_SUITE,
   type StreamRequest,
   idSchema,
   isRecord,
@@ -231,7 +233,7 @@ export class PageRoom {
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);
-      const payload: unknown = JSON.parse(accepted);
+      let payload: unknown = JSON.parse(accepted);
       if (isRecord(payload) && payload.type === "read") {
         const read = v.parse(streamRequestSchema, payload);
         readId = read.id;
@@ -244,6 +246,13 @@ export class PageRoom {
           d1Writes: 0,
         });
         return;
+      }
+      if (PQ_REVIEW) {
+        if (!isRecord(payload) || payload.suite !== PQ_SUITE) {
+          socket.close(1008, "CLIENT_UPDATE_REQUIRED");
+          return;
+        }
+        payload = payload.mutation;
       }
       const mutation = v.parse(mutationSchema, payload);
       mutationId = mutation.id;

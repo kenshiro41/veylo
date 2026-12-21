@@ -19,7 +19,15 @@ import { D1AccountRepository } from "@veylo/db";
 import { PQ_REVIEW, requireValue, recoveryChangeTranscript } from "@veylo/shared";
 import { d1, disposeD1, initD1 } from "../../../../tests/fixtures/d1";
 import { assertDeviceProof } from "../devices/device-proof";
-import { call, env, makeDeviceProof, registerFixtureHooks, result } from "./api.fixture";
+import { app } from "../index";
+import {
+  call,
+  env,
+  makeDeviceProof,
+  registerFixtureHooks,
+  result,
+  serverRequest,
+} from "./api.fixture";
 
 registerFixtureHooks();
 beforeAll(initD1);
@@ -27,6 +35,29 @@ afterAll(disposeD1);
 
 vi.hoisted(() => {
   vi.stubEnv("MODE", "pq-review");
+});
+
+const legacyPost = (path: string) =>
+  app.request(
+    serverRequest(path, {
+      method: "POST",
+      headers: {
+        Origin: env.APP_ORIGIN,
+        "Content-Type": "application/json",
+        "X-Veylo-Request": "1",
+      },
+      body: "{}",
+    }),
+    undefined,
+    env,
+  );
+
+it("rejects legacy writes without a suite but still permits logout", async () => {
+  expect(await result(await legacyPost("/sync"))).toEqual({
+    status: 400,
+    body: { error: "CLIENT_UPDATE_REQUIRED" },
+  });
+  expect((await legacyPost("/logout")).status).toBe(200);
 });
 
 it("binds a one-way device upgrade to both recovery roots, the original device and the new self grant", async () => {
@@ -228,6 +259,15 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   ).toBe(true);
   expect(await db.session(successor)).toBeDefined();
   expect(await db.changeDevice(userId, peer, "revoke")).toBe(true);
+  for (const suite of ["1", "unknown"]) {
+    const stale = await call("/keys", body, "POST", {
+      Cookie: `veylo_session=${cookie}`,
+      "X-Veylo-Suite": suite,
+    });
+    expect(stale.status).toBe(400);
+    expect(await stale.json()).toEqual({ error: "CLIENT_UPDATE_REQUIRED" });
+  }
+  expect((await db.account(userId))?.minDeviceSuite).toBe(1);
   const response = await result(await update(body));
   expect(response).toMatchObject({ status: 200 });
   expect(await db.session(successor)).toBeUndefined();

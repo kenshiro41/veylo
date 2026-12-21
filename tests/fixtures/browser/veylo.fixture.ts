@@ -8,6 +8,7 @@ import {
   test,
   expect,
 } from "@playwright/test";
+import { PQ_SUITE } from "../../../packages/shared/src/device-auth";
 import { humanCookie } from "../human";
 
 const authenticators = new WeakMap<Page, { cdp: CDPSession; authenticatorId: string }>();
@@ -17,8 +18,13 @@ function clientIpForTest(suffix?: string) {
   return suffix ? `${base}-${suffix}` : base;
 }
 
+const suiteHeaders: Record<string, string> =
+  process.env.MODE === "pq-review" && process.env.DEV === "true"
+    ? { "X-Veylo-Suite": PQ_SUITE }
+    : {};
+
 export function apiHeaders(headers: Record<string, string> = {}, clientIp = clientIpForTest()) {
-  return { ...headers, "CF-Connecting-IP": clientIp };
+  return { ...suiteHeaders, ...headers, "CF-Connecting-IP": clientIp };
 }
 
 export async function newClientContext(
@@ -108,20 +114,25 @@ export async function api(
   method = body === undefined ? "GET" : "POST",
 ) {
   return page.evaluate(
-    async ({ path: candidatePath, body: candidateBody, method: candidateMethod }) => {
+    async ({
+      path: candidatePath,
+      body: candidateBody,
+      method: candidateMethod,
+      suiteHeaders: suite,
+    }) => {
       const r = await fetch(`/api${candidatePath}`, {
         method: candidateMethod,
         credentials: "same-origin",
         headers:
           candidateBody === undefined
             ? {}
-            : { "Content-Type": "application/json", "X-Veylo-Request": "1" },
+            : { ...suite, "Content-Type": "application/json", "X-Veylo-Request": "1" },
         body: candidateBody === undefined ? undefined : JSON.stringify(candidateBody),
       });
       const data: unknown = await r.json();
       return { status: r.status, body: data };
     },
-    { path, body, method },
+    { path, body, method, suiteHeaders },
   );
 }
 export async function passkey(page: Page, hasPrf = false) {

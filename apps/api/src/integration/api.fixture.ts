@@ -8,7 +8,7 @@ import {
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
-import { type DeviceProofPurpose } from "@veylo/shared";
+import { PQ_REVIEW, PQ_SUITE, type DeviceProofPurpose } from "@veylo/shared";
 import { unusedDatabase } from "../../../../tests/fixtures/cloudflare";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
@@ -140,6 +140,7 @@ export async function call(
         Origin: env.APP_ORIGIN,
         "X-Veylo-Request": "1",
         "Content-Type": "application/json",
+        ...(PQ_REVIEW && { "X-Veylo-Suite": PQ_SUITE }),
         ...headers,
         Cookie: [cookie, human].filter(Boolean).join("; "),
       },

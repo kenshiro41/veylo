@@ -8,6 +8,8 @@ import {
 } from "@/application/managed-socket.client";
 import { api, ApiError } from "@veylo/api-client";
 import {
+  PQ_REVIEW,
+  PQ_SUITE,
   type Session,
   type Mutation,
   pageSocketMessageSchema,
@@ -271,7 +273,12 @@ export class VaultSocket {
   push = async (mutation: Mutation) => {
     const socket = this.connection.socket;
     if (socket?.readyState !== WebSocket.OPEN) return api.v1.sync.push(mutation);
-    const reply = await this.send(socket, this.pending, mutation.id, mutation);
+    const reply = await this.send(
+      socket,
+      this.pending,
+      mutation.id,
+      PQ_REVIEW ? { suite: PQ_SUITE, mutation } : mutation,
+    );
     if ("item" in reply) return reply;
     const { cursor, version, mutationId, previous } = reply;
     const event = { cursor, version, mutationId, item: mutation.item };

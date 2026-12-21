@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { VaultSocket } from "@/application/sync/page-socket.client";
+import { PQ_REVIEW, PQ_SUITE } from "@veylo/shared";
 import { syncEvent } from "../../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../../tests/fixtures/required";
 class Socket extends EventTarget {
@@ -83,7 +84,9 @@ it("transports encrypted mutations and validates the acknowledgement ID", async 
   socket.open();
   const mutation = { id: event.mutationId, item: event.item, baseVersion: event.version - 1 };
   const sent = requireValue(connection).push(mutation);
-  expect(socket.send).toHaveBeenCalledWith(JSON.stringify(mutation));
+  expect(socket.send).toHaveBeenCalledWith(
+    JSON.stringify(PQ_REVIEW ? { suite: PQ_SUITE, mutation } : mutation),
+  );
   socket.message({ type: "ack", mutationId: mutation.id, event });
   await expect(sent).resolves.toEqual(event);
   expect(changed).not.toHaveBeenCalled();
@@ -168,7 +171,9 @@ it("retries rate-limited changes after the limit period without reporting an aut
   reconnected.open();
   expect(Socket.instances[1].send).toHaveBeenCalledWith("ping");
   const retried = requireValue(connection).push(mutation);
-  expect(reconnected.send).toHaveBeenCalledWith(JSON.stringify(mutation));
+  expect(reconnected.send).toHaveBeenCalledWith(
+    JSON.stringify(PQ_REVIEW ? { suite: PQ_SUITE, mutation } : mutation),
+  );
   reconnected.message({ type: "ack", mutationId: mutation.id, event });
   await expect(retried).resolves.toEqual(event);
   expect(failed).not.toHaveBeenCalled();

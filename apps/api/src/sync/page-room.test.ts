@@ -1,7 +1,12 @@
 import * as v from "valibot";
 import { beforeEach, expect, vi, test } from "vite-plus/test";
 import { type D1ItemRepository } from "../../../../packages/db/src/index";
-import { pageSocketMessageSchema, pageMetadataSchema } from "../../../../packages/shared/src/index";
+import {
+  PQ_REVIEW,
+  PQ_SUITE,
+  pageSocketMessageSchema,
+  pageMetadataSchema,
+} from "../../../../packages/shared/src/index";
 import { workerEnv, unavailable } from "../../../../tests/fixtures/cloudflare";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
@@ -141,7 +146,7 @@ test("reads history, preserves the latest selection and stops broadcasting after
   await read(null, 3);
   await read(pageId, 1);
   const change = mutation();
-  await room.webSocketMessage(sender, JSON.stringify(change));
+  await room.webSocketMessage(sender, writeFrame(change));
   expect(selective.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual([
     "history",
     "history",
@@ -172,7 +177,7 @@ test("delivers a body-only save while the initial selected-page history read is 
   await historyStarted.promise;
   const change = mutation();
   try {
-    await room.webSocketMessage(author, JSON.stringify(change));
+    await room.webSocketMessage(author, writeFrame(change));
     expect(author.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
       { type: "saved", mutationId: change.id, version: 1, cursor: 1 },
     ]);
@@ -196,7 +201,7 @@ test("a selective save acknowledges only the version and routes a title independ
   const other = socket("other", Date.now() + 3600000, false, {});
   room = scopedRoom([author, same, other]);
   push.mockResolvedValueOnce({ ok: true, event: syncEvent(change.item), navigationPrevious: 0 });
-  await room.webSocketMessage(author, JSON.stringify(change));
+  await room.webSocketMessage(author, writeFrame(change));
   expect(parseMessage(author.send.mock.calls[0][0])).toEqual({
     type: "saved",
     mutationId: change.id,
@@ -245,9 +250,24 @@ const mutation = () => {
   const item = encryptedItem({ id: pageId, vaultId: legacy.bundle.vaults[0].id });
   return { id: item.revisionId, baseVersion: 0, item };
 };
+function writeFrame(change: ReturnType<typeof mutation>) {
+  return JSON.stringify(PQ_REVIEW ? { suite: PQ_SUITE, mutation: change } : change);
+}
+test.runIf(PQ_REVIEW)(
+  "WebSocket writes require the current suite even on existing connections",
+  async () => {
+    const change = mutation();
+    for (const payload of [change, { suite: "unknown", mutation: change }]) {
+      const stale = socket();
+      await room.webSocketMessage(stale, JSON.stringify(payload));
+      expect(stale.close).toHaveBeenCalledWith(1008, "CLIENT_UPDATE_REQUIRED");
+      expect(push).not.toHaveBeenCalled();
+    }
+  },
+);
 test("WebSocket writes persist before ack and broadcast, and exclude revoked recipients", async () => {
   const change = mutation();
-  await room.webSocketMessage(sender, JSON.stringify(change));
+  await room.webSocketMessage(sender, writeFrame(change));
   expect(push).toHaveBeenCalledWith(userId, change, userId);
   expect(sender.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual(["ack"]);
   expect(session).not.toHaveBeenCalled();
@@ -262,7 +282,7 @@ test("a save with only the sending socket needs no recipient lookup", async () =
     { id: { equals: () => true }, getWebSockets: () => [sender], acceptWebSocket: unavailable },
     env,
   );
-  await room.webSocketMessage(sender, JSON.stringify(mutation()));
+  await room.webSocketMessage(sender, writeFrame(mutation()));
   expect(parseMessage(requireValue(sender.send.mock.calls[0])[0]).type).toBe("ack");
   expect(approvedRoomRecipients).not.toHaveBeenCalled();
 });
@@ -273,7 +293,7 @@ test("a sender disconnecting during ACK does not suppress delivery to approved p
   });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    await room.webSocketMessage(sender, JSON.stringify(change));
+    await room.webSocketMessage(sender, writeFrame(change));
     expect(push).toHaveBeenCalledTimes(1);
     expect(sender.send).toHaveBeenCalledTimes(1);
     expect(parseMessage(requireValue(peer.send.mock.calls[0])[0])).toEqual({
@@ -328,7 +348,7 @@ test("HTTP notifications reconnect older clients and skip D1 for an empty room",
 });
 test("expired session attachments cannot write or receive WebSocket events", async () => {
   const expired = socket("approved", Date.now() - 1);
-  await room.webSocketMessage(expired, JSON.stringify(mutation()));
+  await room.webSocketMessage(expired, writeFrame(mutation()));
   expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(push).not.toHaveBeenCalled();
   room = new PageRoom(
@@ -340,7 +360,7 @@ test("expired session attachments cannot write or receive WebSocket events", asy
     env,
   );
   expired.close.mockClear();
-  await room.webSocketMessage(sender, JSON.stringify(mutation()));
+  await room.webSocketMessage(sender, writeFrame(mutation()));
   expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(expired.send).not.toHaveBeenCalled();
   expect(peer.send).toHaveBeenCalledTimes(1);
@@ -356,7 +376,7 @@ test("broadcasts to more than 100 distinct sessions with one authorization query
     },
     env,
   );
-  await room.webSocketMessage(sender, JSON.stringify(mutation()));
+  await room.webSocketMessage(sender, writeFrame(mutation()));
   expect(approvedRoomRecipients).toHaveBeenCalledTimes(1);
   expect(approvedRoomRecipients).toHaveBeenCalledWith(
     expect.objectContaining({ userId }),
@@ -371,11 +391,11 @@ test("rejects cross-page writes, expired sessions, malformed frames and oversize
   const change = mutation();
   await room.webSocketMessage(
     sender,
-    JSON.stringify({ ...change, item: { ...change.item, id: crypto.randomUUID() } }),
+    writeFrame({ ...change, item: { ...change.item, id: crypto.randomUUID() } }),
   );
   expect(parseError(sender.send.mock.calls[0][0]).status).toBe(403);
   expect(push).not.toHaveBeenCalled();
-  await room.webSocketMessage(revoked, JSON.stringify(change));
+  await room.webSocketMessage(revoked, writeFrame(change));
   expect(revoked.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   await room.webSocketMessage(sender, "{");
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(400);
@@ -387,7 +407,7 @@ test("revalidates idle sessions on ping and rate limits WebSocket frames", async
   expect(sender.send).toHaveBeenCalledWith("pong");
   expect(session).toHaveBeenCalledWith("approved", userId, undefined);
   requireValue(env.RATE_LIMITER).limit = vi.fn(async () => ({ success: false }));
-  await room.webSocketMessage(sender, JSON.stringify(mutation()));
+  await room.webSocketMessage(sender, writeFrame(mutation()));
   expect(sender.close).toHaveBeenCalledWith(1008, "RATE_LIMITED");
   expect(push).not.toHaveBeenCalled();
 });
@@ -395,12 +415,12 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
   const change = mutation();
   await room.webSocketMessage(
     sender,
-    JSON.stringify({ ...change, item: { ...change.item, keyVersion: 999 } }),
+    writeFrame({ ...change, item: { ...change.item, keyVersion: 999 } }),
   );
   expect(parseError(sender.send.mock.calls[0][0]).status).toBe(422);
   expect(push).not.toHaveBeenCalled();
   push.mockResolvedValueOnce({ ok: false, item: change.item, version: 2 });
-  await room.webSocketMessage(sender, JSON.stringify(change));
+  await room.webSocketMessage(sender, writeFrame(change));
   expect(parseMessage(requireValue(sender.send.mock.calls.at(-1))[0])).toMatchObject({
     type: "error",
     mutationId: change.id,
@@ -413,11 +433,11 @@ test("rejects retired WebSocket write keys, including rotations racing with pers
   const change = mutation();
   const rotated = { ...legacy.bundle.vaults[0], userId, deleted: false, keyVersion: 2 };
   roomMutationVault.mockResolvedValueOnce({ approved: 1, vault: rotated });
-  await room.webSocketMessage(sender, JSON.stringify(change));
+  await room.webSocketMessage(sender, writeFrame(change));
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(422);
   expect(push).not.toHaveBeenCalled();
   push.mockRejectedValueOnce(new Error("KEY_REFRESH_REQUIRED"));
-  await room.webSocketMessage(sender, JSON.stringify(change));
+  await room.webSocketMessage(sender, writeFrame(change));
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(422);
   expect(peer.send).not.toHaveBeenCalled();
 });
@@ -430,7 +450,7 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     push.mockRejectedValueOnce(failure);
-    await room.webSocketMessage(sender, JSON.stringify(change));
+    await room.webSocketMessage(sender, writeFrame(change));
     expect(parseMessage(sender.send.mock.calls[0][0])).toMatchObject({
       status: 500,
       data: { error: "SYNC_FAILED" },
@@ -439,7 +459,7 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
     peer.send.mockImplementationOnce(() => {
       throw failure;
     });
-    await room.webSocketMessage(sender, JSON.stringify(mutation()));
+    await room.webSocketMessage(sender, writeFrame(mutation()));
     expect(peer.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
     room.webSocketError(sender, failure);
     expect(sender.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");

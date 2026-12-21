@@ -1429,13 +1429,13 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
     await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
     await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
     await expect(page.getByRole("listitem").filter({ hasText: peer.code })).toBeVisible();
+    const updated = page.waitForResponse(
+      (response) => response.url().endsWith("/api/keys") && response.request().method() === "POST",
+    );
     await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
-    await expect
-      .poll(async () => {
-        const keys = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
-        return keys.bundle.passkeyAccess?.keyVersion;
-      })
-      .toBe(2);
+    expect((await updated).status()).toBe(200);
+    const keys = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
+    expect(keys.bundle.passkeyAccess?.keyVersion).toBe(2);
   } finally {
     await peer.ctx.close();
   }

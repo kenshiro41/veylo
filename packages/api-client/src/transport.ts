@@ -1,4 +1,4 @@
-import { isRecord } from "@veylo/shared";
+import { PQ_REVIEW, PQ_SUITE, isRecord } from "@veylo/shared";
 
 export class TurnstileWaitError extends Error {}
 
@@ -82,7 +82,13 @@ function requestInit(body: unknown, method: string): RequestInit {
     method,
     credentials: "same-origin",
     headers:
-      body === undefined ? {} : { "Content-Type": "application/json", "X-Veylo-Request": "1" },
+      body === undefined
+        ? {}
+        : {
+            "Content-Type": "application/json",
+            "X-Veylo-Request": "1",
+            ...(PQ_REVIEW && { "X-Veylo-Suite": PQ_SUITE }),
+          },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   };
