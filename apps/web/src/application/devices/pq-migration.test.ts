@@ -6,6 +6,7 @@ import {
   recordPqDispatch,
   buildLoginProof,
 } from "@/application/devices/device-migration.client";
+import { pqNotesKey } from "@/application/sync/pq-notes.client";
 import { VaultRuntime } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
@@ -110,6 +111,7 @@ it("keeps the original device through concurrent staging and commits only the co
     const restored = await sessions.sessionApproval(store, session, old);
     expect(restored.request).toBeUndefined();
     expect(restored.fingerprint).toBe(first.fingerprint);
+    expect((await store.meta.get(pqNotesKey(bundle.vaults[0].id)))?.value).toBe(1);
     const current = await loadDeviceIdentity(store);
     if (!current) throw new Error("missing device");
     expect(current.fingerprint).toBe(first.fingerprint);

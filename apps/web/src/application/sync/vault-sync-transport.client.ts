@@ -2,6 +2,7 @@ import {
   recoverRegisteredAttachment,
   putPendingAttachment,
 } from "@/application/attachments/registered-attachment.client";
+import { resumePqNotes } from "@/application/sync/pq-notes.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -16,7 +17,13 @@ import {
 import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
-import { type EncryptedItem, type Workspace, type Attachment, requireValue } from "@veylo/shared";
+import {
+  type EncryptedItem,
+  type Workspace,
+  type Attachment,
+  PQ_REVIEW,
+  requireValue,
+} from "@veylo/shared";
 import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 import { synchronize } from "@veylo/sync";
 
@@ -193,11 +200,14 @@ export class VaultSyncTransport {
 
   syncVault = async (
     vaultId: string,
-    currentVaultId: string,
-    workspaces: Workspace[],
-    pull: boolean,
+    {
+      store,
+      currentVaultId,
+      workspaces,
+      pull,
+    }: { store: LocalStore; currentVaultId: string; workspaces: Workspace[]; pull: boolean },
+    assertCurrent: () => void,
   ): Promise<Set<string>> => {
-    const store = this.runtime.requireStore();
     const target = this.resolveSyncTarget(vaultId, workspaces);
     if (!target) return new Set();
     const { shared, version } = target;
@@ -205,22 +215,50 @@ export class VaultSyncTransport {
     const accountId = useVault.getState().bundle?.id;
     const floor = workspaceDraftFloor(shared, accountId);
     const scope = workspaceDraftScope(shared, accountId);
-    const changedIds = writable
-      ? await this.prepareWrites({ store, vaultId, version, floor, scope })
-      : new Set<string>();
-    const synced = await synchronize(
-      store,
-      {
-        ...this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
-        canPush:
-          scope !== undefined
-            ? (item) => canPublishWorkspaceItem(store, item, this.runtime.keys, { version, floor })
-            : undefined,
-      },
-      vaultId,
-      this.validateSyncItem,
-    );
-    for (const id of synced.changedIds) changedIds.add(id);
+    const changedIds = new Set<string>();
+    let prepared = false;
+    const sync = async (includeBodies: boolean) => {
+      if (!prepared && writable) {
+        const preparedIds = await this.prepareWrites({ store, vaultId, version, floor, scope });
+        for (const id of preparedIds) changedIds.add(id);
+        prepared = true;
+      }
+      assertCurrent();
+      const synced = await synchronize(
+        store,
+        {
+          ...this.workspaceTransport(
+            shared?.id,
+            includeBodies,
+            writable,
+            vaultId === currentVaultId,
+          ),
+          canPush:
+            scope !== undefined
+              ? (item) =>
+                  canPublishWorkspaceItem(store, item, this.runtime.keys, { version, floor })
+              : undefined,
+        },
+        vaultId,
+        this.validateSyncItem,
+      );
+      for (const id of synced.changedIds) changedIds.add(id);
+    };
+    if (PQ_REVIEW && !shared) {
+      const migrating = await resumePqNotes(
+        {
+          store,
+          vaultId,
+          version,
+          runtime: this.runtime,
+          validate: (item) => this.actions().validateIncomingItem(item),
+          assertCurrent,
+        },
+        () => sync(true),
+      );
+      if (migrating) return changedIds;
+    }
+    await sync(pull);
     return changedIds;
   };
 
