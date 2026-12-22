@@ -17,6 +17,7 @@ import { ApiError, isApiErrorCode } from "@veylo/api-client";
 import {
   type Session,
   type SyncStatus,
+  PQ_REVIEW,
   idSchema,
   syncFingerprint,
   workspaceFingerprint,
@@ -229,15 +230,16 @@ export class VaultSyncStatus {
   ) {
     const store = this.runtime.store;
     if (!store || !this.canPublishSync(lockEpoch, session, accountEpoch)) return;
-    const [unverified, pending, conflicts] = await Promise.all([
+    const [unverified, pending, conflicts, migrating] = await Promise.all([
       store.meta.where("key").startsWithAnyOf("unverified:", "unverified-navigation:").count(),
       this.actions().pendingCount(),
       this.actions().conflictCount(),
+      PQ_REVIEW && store.meta.where("key").startsWith("pqNotes:").count(),
     ]);
     if (!this.canPublishSync(lockEpoch, session, accountEpoch)) return;
     const { unsaved, workspaces } = useVault.getState();
     const keyPending = workspaces.some((workspace) => !workspace.revoked && workspace.keyPending);
-    const incomplete = pending > 0 || conflicts > 0 || unsaved > 0;
+    const incomplete = !!migrating || pending > 0 || conflicts > 0 || unsaved > 0;
     const syncStatus = hasPendingWork()
       ? "同期しています…"
       : unverified

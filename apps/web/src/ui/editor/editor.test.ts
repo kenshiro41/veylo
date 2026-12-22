@@ -68,7 +68,6 @@ vi.mock("@blocknote/react", () => ({
   FileDeleteButton: () => null,
   FileDownloadButton: () => null,
   FilePanelController: () => null,
-  FilePreviewButton: () => null,
   FileRenameButton: () => null,
   FileReplaceButton: () => null,
   FormattingToolbar: () => null,

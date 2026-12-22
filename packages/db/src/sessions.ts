@@ -7,6 +7,7 @@ import {
   sessionDeadline,
   sessionIdsCondition,
   sessionKeysCondition,
+  supportedDeviceSuite,
   type SessionKeys,
 } from "./authorization";
 import { deviceRoomSession } from "./device-room-queries";
@@ -224,6 +225,7 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
         ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}, null, null
         from devices
         where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus} and ${sessionKeysCondition(input.verifiedKeys)}
+        and ${supportedDeviceSuite(input.userId)}
         and exists (select 1 from passkeys where id = ${credentialId} and user_id = ${input.userId})`),
       this.db
         .update(devices)

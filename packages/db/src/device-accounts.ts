@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type DeviceKeyGrant, type OobApprovalCommit } from "@veylo/shared";
-import { databaseNow, liveSessionAlias } from "./authorization";
+import { databaseNow, liveSessionAlias, supportedDeviceSuite } from "./authorization";
 import { approvalRequestGuard, D1ApprovalRequestRepository } from "./device-approval-requests";
 import { revokeOtherDevicesStatements } from "./device-revocation-queries";
 import { hasPendingDevices, revokedDeviceIds } from "./device-room-queries";
@@ -87,6 +87,7 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
         and(
           eq(devices.id, deviceId),
           eq(devices.userId, userId),
+          supportedDeviceSuite(userId),
           isNull(devices.signPublicKey),
           ne(devices.status, "revoked"),
           ne(devices.status, "rejected"),

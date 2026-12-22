@@ -1,5 +1,6 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
 import { SESSION_IDLE, SESSION_LIFETIME } from "@veylo/auth";
+import { PQ_REVIEW } from "@veylo/shared";
 import { devices, sessions } from "./schema";
 
 export type SessionKeys = Pick<typeof devices.$inferSelect, "signPublicKey" | "encryptPublicKey">;
@@ -60,9 +61,18 @@ export const sessionDeadline = deadline(
   sql`${sessions.lastActivityAt}`,
   sql`${sessions.createdAt}`,
 );
-export const liveSession = sql`${sessionDeadline} > ${databaseNow}`;
+// Check the build's suite at the D1 write boundary, including sockets opened before migration.
+export function supportedDeviceSuite(userId: string | SQL) {
+  const supported = PQ_REVIEW ? sql`in (1, 2)` : sql`= 1`;
+  return sql`exists (select 1 from users suite_owner where suite_owner.id = ${userId}
+    and suite_owner.min_device_suite ${supported})`;
+}
+
+export const liveSession = sql`${sessionDeadline} > ${databaseNow}
+  and ${supportedDeviceSuite(sql`sessions.user_id`)}`;
 // Correlated authorization subqueries consistently alias sessions as s.
-export const liveSessionAlias = sql`${deadline(sql`s.expires_at`, sql`s.last_activity_at`, sql`s.created_at`)} > ${databaseNow}`;
+export const liveSessionAlias = sql`${deadline(sql`s.expires_at`, sql`s.last_activity_at`, sql`s.created_at`)} > ${databaseNow}
+  and ${supportedDeviceSuite(sql`s.user_id`)}`;
 
 // Omitted only for trusted repository setup/maintenance; HTTP and WS bind their session hash.
 export function sessionCondition(
