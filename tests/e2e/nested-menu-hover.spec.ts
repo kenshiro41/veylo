@@ -56,4 +56,21 @@ test("エディタのブロックメニューで斜め移動時に色サブメ�
   await expect(third.blueText).toBeVisible();
   await page.mouse.click(1000, 120);
   await expect(page.getByRole("menu")).toHaveCount(0);
+
+  // Pausing over Delete in the corridor closes the submenu after the 150ms rest timer
+  const fourth = await openColorSubmenu();
+  await page.mouse.move(fourth.deleteBox.x + fourth.deleteBox.width - 8, fourth.deleteBox.y + 8, {
+    steps: 6,
+  });
+  await expect(fourth.blueText).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  // Escape during active transit closes all menus cleanly
+  const fifth = await openColorSubmenu();
+  await page.mouse.move(fifth.deleteBox.x + fifth.deleteBox.width - 8, fifth.deleteBox.y + 8, {
+    steps: 6,
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
 });

@@ -357,3 +357,58 @@ it("preserves keyboard traversal and touch tap without interference", async () =
   await tapTouch(centerOf(alphaTop.element()));
   await expect.element(page.getByTestId("picked")).toHaveTextContent("alpha-top");
 });
+
+it("does not suppress hover outside the menu tree and resets anchor on scroll/resize/blur/visibilitychange", async () => {
+  await page.viewport(1024, 720);
+  mountFixture();
+  const outside = document.createElement("div");
+  outside.style.cssText = "position: fixed; left: 500px; top: 40px; width: 120px; height: 60px;";
+  document.body.appendChild(outside);
+  let outsideMouseMoves = 0;
+  let outsideMouseOvers = 0;
+  outside.addEventListener("mousemove", () => {
+    outsideMouseMoves += 1;
+  });
+  outside.addEventListener("mouseover", () => {
+    outsideMouseOvers += 1;
+  });
+  try {
+    await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+    const alpha = page.getByRole("menuitem", { name: "Alpha Sub" });
+    const beta = page.getByRole("menuitem", { name: "Beta Sub" });
+    const alphaPoint = {
+      x: Math.round(rectOf(alpha.element()).left + 24),
+      y: Math.round(rectOf(alpha.element()).top + 18),
+    };
+    await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+    const alphaLow = page.getByRole("menuitem", { name: "Alpha Low" });
+    await expect.element(alphaLow).toBeVisible();
+
+    const betaPoint = {
+      x: Math.round(rectOf(beta.element()).left + 120),
+      y: Math.round(rectOf(beta.element()).top + 18),
+    };
+    await moveMouse(alphaPoint, betaPoint, 3);
+    // Hover events on unrelated elements outside the menu tree must still propagate
+    outside.dispatchEvent(
+      new MouseEvent("mousemove", { bubbles: true, clientX: 520, clientY: 60 }),
+    );
+    outside.dispatchEvent(
+      new MouseEvent("mouseover", { bubbles: true, clientX: 520, clientY: 60 }),
+    );
+    expect(outsideMouseMoves).toBe(1);
+    expect(outsideMouseOvers).toBe(1);
+
+    // Scroll / resize / blur / visibilitychange reset anchor so stale corridor no longer holds
+    window.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("resize"));
+    window.dispatchEvent(new Event("blur"));
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Reflect.deleteProperty(document, "hidden");
+    await userEvent.keyboard("{Escape}");
+  } finally {
+    Reflect.deleteProperty(document, "hidden");
+    outside.remove();
+  }
+});
