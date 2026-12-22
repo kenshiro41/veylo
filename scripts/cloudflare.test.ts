@@ -645,6 +645,104 @@ test("service worker fetches optional emoji locales on demand with integrity che
   }
 });
 
+test("service worker falls back to network when Cache Storage open, match, or put fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-cache-fail-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    const bodies: Record<string, string> = {
+      "/assets/app.js": "export const app = 1;",
+      "/assets/ar-1.js": 'export default "ar";',
+      "/assets/ja-1.js": 'export default "ja";',
+      "/assets/other.js": "export const other = 2;",
+      "/icon.svg": "<svg/>",
+      "/manifest.webmanifest": "{}",
+    };
+    for (const [path, body] of Object.entries(bodies)) {
+      await writeFile(join(dir, path.slice(1)), body);
+    }
+    const stamped = stampShellHtml(dir, "<!doctype html><html><head></head><body>ok</body></html>");
+    bodies["/"] = stamped.html;
+    const swSource = renderServiceWorker(dir, stamped.html);
+    const cacheName = `veylo-shell-${stamped.generation}`;
+    const harness = createSwHarness(swSource, {
+      fetchImpl: async (input) => {
+        const pathname =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.pathname
+              : new URL(input.url, "https://vault.example.org").pathname;
+        const type =
+          pathname === "/"
+            ? "text/html"
+            : pathname.endsWith(".svg")
+              ? "image/svg+xml"
+              : pathname.endsWith(".webmanifest")
+                ? "application/manifest+json"
+                : "application/javascript";
+        return makeAssetResponse(bodies[pathname], type);
+      },
+    });
+    const dispatchFetch = async (pathname: string, mode = "cors") => {
+      let pending: Promise<Response> | undefined;
+      await harness.dispatch("fetch", {
+        request: { url: `https://vault.example.org${pathname}`, method: "GET", mode },
+        respondWith: (res: Promise<Response>) => {
+          pending = res;
+        },
+      });
+      return requireValue(pending);
+    };
+
+    const originalOpen = harness.caches.open.bind(harness.caches);
+    const originalKeys = harness.caches.keys.bind(harness.caches);
+    let openCalls = 0;
+    let failOpen = true;
+    harness.caches.open = async (name: string) => {
+      openCalls += 1;
+      if (failOpen) throw new Error("CacheStorage unavailable");
+      return originalOpen(name);
+    };
+    harness.caches.keys = async () => {
+      throw new Error("CacheStorage keys unavailable");
+    };
+
+    // 1. Navigate & known asset fall back to network when caches.open fails.
+    expect(await (await dispatchFetch("/", "navigate")).text()).toBe(bodies["/"]);
+    expect(await (await dispatchFetch("/assets/app.js")).text()).toBe(bodies["/assets/app.js"]);
+    // 2. Unknown /assets/* falls back to network when caches.keys fails.
+    expect(await (await dispatchFetch("/assets/other.js")).text()).toBe(bodies["/assets/other.js"]);
+
+    // 3. Known & optional assets still return fetched responses when cache.put throws, and resetActiveCache() reopens on next fetch.
+    failOpen = false;
+    harness.caches.keys = originalKeys;
+    const cache = await originalOpen(cacheName);
+    const originalPut = cache.put.bind(cache);
+    let failPut = true;
+    cache.put = async (req, res) => {
+      if (failPut) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      return originalPut(req, res);
+    };
+
+    const openCallsBeforeKnown = openCalls;
+    expect(await (await dispatchFetch("/assets/app.js")).text()).toBe(bodies["/assets/app.js"]);
+    expect(openCalls).toBe(openCallsBeforeKnown + 1);
+
+    const openCallsBeforeOpt = openCalls;
+    expect(await (await dispatchFetch("/assets/ar-1.js")).text()).toBe(bodies["/assets/ar-1.js"]);
+    expect(openCalls).toBe(openCallsBeforeOpt + 1);
+
+    // Subsequent fetch reopens active cache (proving resetActiveCache ran) and caches normally once put recovers.
+    failPut = false;
+    const openCallsBeforeRecover = openCalls;
+    expect(await (await dispatchFetch("/assets/app.js")).text()).toBe(bodies["/assets/app.js"]);
+    expect(openCalls).toBe(openCallsBeforeRecover + 1);
+    expect(await (await cache.match("/assets/app.js"))?.text()).toBe(bodies["/assets/app.js"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 function expectApprovalNavigationNotIntercepted(source: string) {
   type FetchEvent = {
     request: { url: string; method: string; mode: string };

@@ -12,10 +12,14 @@ function resetActiveCache() {
 }
 // Optional chunk cache uses FIFO eviction ordered by insertion timestamp + monotonic counter.
 async function evictOverflowOptional(cache) {
-  const keys = await cache.keys();
+  const keys = (await cache.keys()).filter(req => OPTIONAL_ASSET_SET.has(new URL(req.url).pathname));
+  if (keys.length <= MAX_OPTIONAL_CACHE_ENTRIES) return;
+  const matches = await Promise.all(keys.map(async req => ({
+    req,
+    res: await cache.match(req, { ignoreVary: true }),
+  })));
   const optionalEntries = [];
-  for (const req of keys) {
-    const res = await cache.match(req, { ignoreVary: true });
+  for (const { req, res } of matches) {
     if (!res || res.headers.get('x-veylo-sw-optional') !== '1') continue;
     const at = Number(res.headers.get('x-veylo-sw-optional-at') || '0');
     optionalEntries.push({ req, at: Number.isFinite(at) ? at : 0 });
@@ -38,35 +42,35 @@ function enqueueOptionalEviction(cache) {
 function renderSwNavigateHandler(): string {
   return `
 async function handleNavigateFetch(request) {
+  let cached = null;
   try {
     const cache = await openActiveCache();
-    const cached = await cache.match('/', {ignoreVary: true});
+    cached = (await cache.match('/', {ignoreVary: true})) ?? null;
     if (cached && cached.headers.get('x-veylo-sw-committed') === '1') return cached;
-    try {
-      const res = await fetch(request);
-      if (isValidBasicResponse(res) && isValidContentType('/', res.headers.get('content-type'))) return res;
-      return cached ?? Response.error();
-    } catch {
-      return cached ?? Response.error();
-    }
   } catch {
     resetActiveCache();
-    return Response.error();
+  }
+  try {
+    const res = await fetch(request);
+    if (isValidBasicResponse(res) && isValidContentType('/', res.headers.get('content-type'))) return res;
+    return cached ?? Response.error();
+  } catch {
+    return cached ?? Response.error();
   }
 }`;
 }
 
-function renderSwAssetHandlers(): string {
+function renderSwKnownAssetHandlers(): string {
   return `
 async function handleKnownAssetFetch(pathname) {
-  let cache;
+  let cache = null;
   try {
     cache = await openActiveCache();
     const cached = await cache.match(pathname, {ignoreVary: true});
     if (cached) return cached;
   } catch {
     resetActiveCache();
-    return Response.error();
+    cache = null;
   }
   let entry;
   try {
@@ -74,23 +78,24 @@ async function handleKnownAssetFetch(pathname) {
   } catch {
     return Response.error();
   }
-  try {
-    await cache.put(pathname, createResponse(entry.bytes, entry.headers));
-  } catch {
-    resetActiveCache();
-    return Response.error();
+  if (cache) {
+    try {
+      await cache.put(pathname, createResponse(entry.bytes, entry.headers));
+    } catch {
+      resetActiveCache();
+    }
   }
   return createResponse(entry.bytes, entry.headers);
 }
 async function handleOptionalAssetFetch(pathname) {
-  let cache;
+  let cache = null;
   try {
     cache = await openActiveCache();
     const cached = await cache.match(pathname, {ignoreVary: true});
     if (cached) return cached;
   } catch {
     resetActiveCache();
-    return Response.error();
+    cache = null;
   }
   let entry;
   try {
@@ -101,23 +106,32 @@ async function handleOptionalAssetFetch(pathname) {
   const headers = new Headers(entry.headers);
   headers.set('x-veylo-sw-optional', '1');
   headers.set('x-veylo-sw-optional-at', String(Date.now() * 1000 + (optionalSeq++ % 1000)));
-  try {
-    await cache.put(pathname, createResponse(entry.bytes, headers));
-  } catch {
-    resetActiveCache();
-    return Response.error();
+  if (cache) {
+    try {
+      await cache.put(pathname, createResponse(entry.bytes, headers));
+      enqueueOptionalEviction(cache);
+    } catch {
+      resetActiveCache();
+    }
   }
-  enqueueOptionalEviction(cache);
   return createResponse(entry.bytes, headers);
+}`;
 }
+
+function renderSwOtherAssetHandler(): string {
+  return `
 async function handleOtherAssetFetch(pathname, request) {
-  const names = (await caches.keys()).filter(name => isShellCacheName(name) && name !== CACHE);
-  for (const name of names) {
-    const cache = await caches.open(name);
-    const root = await cache.match('/', { ignoreVary: true });
-    if (!root) continue;
-    const hit = await cache.match(pathname, { ignoreVary: true });
-    if (hit) return hit;
+  try {
+    const names = (await caches.keys()).filter(name => isShellCacheName(name) && name !== CACHE);
+    for (const name of names) {
+      const cache = await caches.open(name);
+      const root = await cache.match('/', { ignoreVary: true });
+      if (!root) continue;
+      const hit = await cache.match(pathname, { ignoreVary: true });
+      if (hit) return hit;
+    }
+  } catch {
+    // Fall through to network when Cache Storage is unavailable.
   }
   try {
     const res = await fetch(request);
@@ -155,7 +169,8 @@ export function renderSwFetch(): string {
   return [
     renderSwActiveCache(),
     renderSwNavigateHandler(),
-    renderSwAssetHandlers(),
+    renderSwKnownAssetHandlers(),
+    renderSwOtherAssetHandler(),
     renderSwFetchListener(),
   ].join("\n");
 }
