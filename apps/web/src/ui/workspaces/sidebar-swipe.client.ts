@@ -1,5 +1,6 @@
 import { type RefObject, useEffect } from "react";
 import {
+  SIDEBAR_SWIPE_EDGE_PX,
   type SidebarSwipeState,
   createIdleSwipeState,
   finishSidebarSwipe,
@@ -31,9 +32,19 @@ function isVisibleOverlay(el: Element): boolean {
   if (el.closest('[hidden], [aria-hidden="true"], [inert]') !== null) return false;
   if (el.getClientRects().length === 0) return false;
   const style = window.getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden") return false;
+  if (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.visibility === "collapse"
+  ) {
+    return false;
+  }
   if (style.pointerEvents === "none") return false;
   return Number.parseFloat(style.opacity || "1") > 0;
+}
+
+function isElementPopoverOpen(el: Element): boolean {
+  return el.matches(":popover-open");
 }
 
 function isPopupContainer(el: Element): boolean {
@@ -44,7 +55,8 @@ function isPopupContainer(el: Element): boolean {
       style.position === "fixed" ||
       style.position === "absolute" ||
       current.hasAttribute("data-dialog") ||
-      current.getAttribute("aria-modal") === "true"
+      current.getAttribute("aria-modal") === "true" ||
+      isElementPopoverOpen(current)
     ) {
       return true;
     }
@@ -55,7 +67,7 @@ function isPopupContainer(el: Element): boolean {
 
 function hasNonSidebarOverlay() {
   const overlays = document.querySelectorAll(
-    '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"]:not([hidden]), [role="menu"]:not([hidden])',
+    '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"]:not([hidden]), [role="menu"]:not([hidden]), :popover-open',
   );
   return Array.from(overlays).some((el) => {
     const role = el.getAttribute("role");
@@ -189,10 +201,12 @@ type SwipeRuntime = {
 
 function canStartSwipe(event: PointerEvent, ctx: SwipeControllerContext, composing: boolean) {
   if (!event.isPrimary || ctx.overlayBusy || composing) return false;
+  if (!ctx.menuOpen && (event.clientX < 0 || event.clientX > SIDEBAR_SWIPE_EDGE_PX)) return false;
   if (!(event.target instanceof Node) || !ctx.workspace.contains(event.target)) return false;
-  if (hasNonSidebarOverlay() || hasActiveTextSelection()) return false;
   if (!ctx.menuOpen && isZoomedViewport()) return false;
-  return !isBlockedTarget(event.target, ctx.menuOpen, ctx.workspace);
+  if (hasActiveTextSelection()) return false;
+  if (isBlockedTarget(event.target, ctx.menuOpen, ctx.workspace)) return false;
+  return !hasNonSidebarOverlay();
 }
 
 function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {

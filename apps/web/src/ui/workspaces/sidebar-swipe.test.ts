@@ -644,6 +644,9 @@ it("blocks left-edge open swipe while modal/popup overlays are open or starting 
         el.style.display = "none";
       },
       (el: HTMLDivElement) => {
+        el.style.visibility = "collapse";
+      },
+      (el: HTMLDivElement) => {
         el.style.pointerEvents = "none";
       },
       (el: HTMLDivElement) => {
@@ -723,6 +726,51 @@ it("blocks left-edge open swipe while modal/popup overlays are open or starting 
       await expect.element(sidebar).toBeVisible();
     } finally {
       toolbar.remove();
+    }
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
+
+it("skips overlay DOM queries on non-edge pointerdown and honors native :popover-open state", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    const querySpy = vi.spyOn(document, "querySelectorAll");
+    try {
+      dispatchTouchPointer(main, "pointerdown", { clientX: 160, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 280, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 280, clientY: 300 });
+      expect(querySpy).not.toHaveBeenCalled();
+    } finally {
+      querySpy.mockRestore();
+    }
+
+    const nativePopover = document.createElement("div");
+    nativePopover.setAttribute("popover", "manual");
+    nativePopover.style.cssText = "width: 100px; height: 40px;";
+    document.body.appendChild(nativePopover);
+    try {
+      nativePopover.showPopover();
+      dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+
+      nativePopover.hidePopover();
+      dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      if (nativePopover.matches(":popover-open")) nativePopover.hidePopover();
+      nativePopover.remove();
     }
   } finally {
     await page.viewport(prevW, prevH);
