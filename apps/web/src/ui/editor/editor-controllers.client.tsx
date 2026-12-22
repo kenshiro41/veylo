@@ -29,12 +29,12 @@ function useAddBlockClick(editor: VeyloEditor, blockId: string | undefined) {
 function EditorAddBlockButton() {
   const ui = useComponentsContext();
   const editor: VeyloEditor = useBlockNoteEditor();
-  const block = useExtensionState(SideMenuExtension, {
+  const blockId = useExtensionState(SideMenuExtension, {
     editor,
-    selector: (state) => state?.block,
+    selector: (state) => state?.blockId,
   });
-  const handleClick = useAddBlockClick(editor, block?.id);
-  if (!ui || block === undefined) return null;
+  const handleClick = useAddBlockClick(editor, blockId);
+  if (!ui || blockId === undefined) return null;
   return (
     <ui.SideMenu.Button
       className="bn-button"
@@ -48,16 +48,14 @@ function EditorAddBlockButton() {
 
 function useDragHandleHandlers(
   sideMenu: ReturnType<typeof useExtension<typeof SideMenuExtension>>,
-  block:
-    | NonNullable<ReturnType<typeof useExtensionState<typeof SideMenuExtension>>>["block"]
-    | undefined,
+  blockId: string | undefined,
 ) {
   const handleOpenChange = (open: boolean) => {
     if (open) sideMenu.freezeMenu();
     else sideMenu.unfreezeMenu();
   };
   const handleDragStart = (event: DragEvent) => {
-    if (block) sideMenu.blockDragStart(event, block);
+    if (blockId) sideMenu.blockDragStart(event, blockId);
   };
   return { handleOpenChange, handleDragStart };
 }
@@ -66,11 +64,11 @@ function EditorDragHandleButton() {
   const ui = useComponentsContext();
   const portalElement = usePortalElement();
   const sideMenu = useExtension(SideMenuExtension);
-  const block = useExtensionState(SideMenuExtension, {
-    selector: (state) => state?.block,
+  const blockId = useExtensionState(SideMenuExtension, {
+    selector: (state) => state?.blockId,
   });
-  const { handleOpenChange, handleDragStart } = useDragHandleHandlers(sideMenu, block);
-  if (!ui || block === undefined) return null;
+  const { handleOpenChange, handleDragStart } = useDragHandleHandlers(sideMenu, blockId);
+  if (!ui || blockId === undefined) return null;
   return (
     <ui.Generic.Menu.Root
       onOpenChange={handleOpenChange}
