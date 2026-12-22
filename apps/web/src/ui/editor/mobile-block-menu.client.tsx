@@ -8,21 +8,10 @@ import {
   ToolbarItem,
 } from "@ariakit/react";
 import { ja } from "@blocknote/core/locales";
+import { useBlockNoteEditor, useEditorState, usePortalElement, useUIMode } from "@blocknote/react";
+import { useRef, useState } from "react";
 import {
-  preventFocusOnTap,
-  useBlockNoteEditor,
-  useEditorState,
-  usePortalElement,
-  useUIMode,
-} from "@blocknote/react";
-import { useState } from "react";
-import {
-  deleteEditorBlock,
-  duplicateEditorBlock,
   getBlockActionCapabilities,
-  moveEditorBlock,
-  nestEditorBlock,
-  unnestEditorBlock,
   type VeyloBlock,
 } from "@/ui/editor/editor-block-actions.client";
 import {
@@ -30,7 +19,7 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { CalloutVariantSection } from "@/ui/editor/mobile-block-callout.client";
-import { ColorPickerSubList } from "@/ui/editor/mobile-block-colors.client";
+import { BlockColorSection, ColorPickerSubList } from "@/ui/editor/mobile-block-colors.client";
 import {
   ActionItem,
   AlignmentItems,
@@ -42,26 +31,18 @@ import {
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
 import {
+  useBlockActions,
+  useMenuAutoFocus,
+  useMenuOpenChange,
+  useMenuTriggerHandlers,
+} from "@/ui/editor/mobile-block-menu-trigger.client";
+import {
   TableCopyStatusOutput,
   TableOperationsGroup,
   useTableCopyStatus,
 } from "@/ui/editor/mobile-block-table.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
-
-const preventAutoFocus = () => false;
-
-const useMoveAction = (editor: VeyloEditor, direction: "up" | "down", blockId: string) => () =>
-  moveEditorBlock(editor, direction, blockId);
-const useNestAction = (editor: VeyloEditor) => () => nestEditorBlock(editor);
-const useUnnestAction = (editor: VeyloEditor) => () => unnestEditorBlock(editor);
-const useDuplicateAction = (editor: VeyloEditor, blockId: string) => () =>
-  duplicateEditorBlock(editor, blockId);
-const useDeleteAction = (editor: VeyloEditor, blockId: string) => () =>
-  deleteEditorBlock(editor, blockId);
-const useMenuOpenChange = (setExpanded: (next: ExpandedSection) => void) => (open: boolean) => {
-  if (!open) setExpanded("none");
-};
 
 function InlineStyleGroup({
   editor,
@@ -123,45 +104,6 @@ function InlineStyleGroup({
   );
 }
 
-function BlockColorSection({
-  editor,
-  block,
-  expanded,
-  preventFocusOnOpen,
-  onToggle,
-}: {
-  editor: VeyloEditor;
-  block: VeyloBlock;
-  expanded: boolean;
-  preventFocusOnOpen: boolean;
-  onToggle: () => void;
-}) {
-  const props: Record<string, unknown> = block.props;
-  const activeText = typeof props.textColor === "string" ? props.textColor : undefined;
-  const activeBg = typeof props.backgroundColor === "string" ? props.backgroundColor : undefined;
-
-  return (
-    <>
-      <SectionToggleItem
-        iconName="palette"
-        label={ja.drag_handle.colors_menuitem}
-        expanded={expanded}
-        preventFocusOnOpen={preventFocusOnOpen}
-        onToggle={onToggle}
-      />
-      {expanded ? (
-        <ColorPickerSubList
-          editor={editor}
-          blockId={block.id}
-          activeText={activeText}
-          activeBg={activeBg}
-          preventFocusOnOpen={preventFocusOnOpen}
-        />
-      ) : null}
-    </>
-  );
-}
-
 function ReorderIndentItems({
   editor,
   blockId,
@@ -173,10 +115,7 @@ function ReorderIndentItems({
   capabilities: ReturnType<typeof getBlockActionCapabilities>;
   preventFocusOnOpen: boolean;
 }) {
-  const moveUp = useMoveAction(editor, "up", blockId);
-  const moveDown = useMoveAction(editor, "down", blockId);
-  const nest = useNestAction(editor);
-  const unnest = useUnnestAction(editor);
+  const { moveUp, moveDown, nest, unnest } = useBlockActions(editor, blockId);
   return (
     <>
       <ActionItem
@@ -269,8 +208,7 @@ function BlockOperationsGroup({
   setExpanded: (next: ExpandedSection) => void;
   preventFocusOnOpen: boolean;
 }) {
-  const duplicate = useDuplicateAction(editor, block.id);
-  const remove = useDeleteAction(editor, block.id);
+  const { duplicate, remove } = useBlockActions(editor, block.id);
   const toggleBlockColor = useToggleMenuSection("blockColor", expanded, setExpanded);
   const toggleMediaWidth = useToggleMenuSection("mediaWidth", expanded, setExpanded);
   const canResizeMedia = block.type === "image" || block.type === "video";
@@ -328,15 +266,89 @@ function BlockOperationsGroup({
   );
 }
 
+function MobileBlockMenuContent({
+  editor,
+  block,
+  capabilities,
+  activeStyles,
+  showFormatting,
+  expanded,
+  setExpanded,
+  preventFocusOnOpen,
+  onCopyStatus,
+}: {
+  editor: VeyloEditor;
+  block: VeyloBlock;
+  capabilities: ReturnType<typeof getBlockActionCapabilities>;
+  activeStyles: Record<string, unknown>;
+  showFormatting: boolean;
+  expanded: ExpandedSection;
+  setExpanded: (next: ExpandedSection) => void;
+  preventFocusOnOpen: boolean;
+  onCopyStatus: (message: string) => void;
+}) {
+  const props: Record<string, unknown> = block.props;
+  const currentAlign = typeof props.textAlignment === "string" ? props.textAlignment : "left";
+
+  return (
+    <>
+      {capabilities.isTable ? (
+        <>
+          <TableOperationsGroup
+            editor={editor}
+            expanded={expanded}
+            setExpanded={setExpanded}
+            preventFocusOnOpen={preventFocusOnOpen}
+            onCopyStatus={onCopyStatus}
+          />
+          <MenuSeparator className="bn-ak-separator" />
+        </>
+      ) : null}
+      {showFormatting && capabilities.supportsInlineStyles ? (
+        <>
+          <InlineStyleGroup
+            editor={editor}
+            blockId={block.id}
+            activeStyles={activeStyles}
+            expanded={expanded}
+            setExpanded={setExpanded}
+            preventFocusOnOpen={preventFocusOnOpen}
+            supportsTextAlign={capabilities.supportsTextAlign}
+            currentAlign={currentAlign}
+          />
+          <MenuSeparator className="bn-ak-separator" />
+        </>
+      ) : null}
+      <BlockOperationsGroup
+        editor={editor}
+        block={block}
+        capabilities={capabilities}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        preventFocusOnOpen={preventFocusOnOpen}
+      />
+    </>
+  );
+}
+
 /** Tap-accessible block operations and formatting overflow menu for compact viewports. */
 export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boolean }) {
   const editor: VeyloEditor = useBlockNoteEditor();
   const portalElement = usePortalElement();
   const uiMode = useUIMode();
-  const preventFocusOnOpen = uiMode === "mobile";
+  const [openedByKeyboard, setOpenedByKeyboard] = useState(false);
+  const openedByKeyboardRef = useRef(false);
+  const preventFocusOnOpen = uiMode === "mobile" && !openedByKeyboard;
   const [expanded, setExpanded] = useState<ExpandedSection>("none");
   const { copyStatus, announceCopyStatus } = useTableCopyStatus();
-  const handleOpenChange = useMenuOpenChange(setExpanded);
+  const handleOpenChange = useMenuOpenChange(setExpanded, setOpenedByKeyboard, openedByKeyboardRef);
+  const autoFocusOnShow = useMenuAutoFocus(uiMode, openedByKeyboardRef);
+  const {
+    handleTriggerPointerDown,
+    handleTriggerMouseDown,
+    handleTriggerKeyDown,
+    handleTriggerClick,
+  } = useMenuTriggerHandlers(setOpenedByKeyboard, openedByKeyboardRef);
 
   const snapshot = useEditorState({
     editor,
@@ -348,8 +360,6 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
 
   const block = snapshot.capabilities.block;
   if (!block) return null;
-  const props: Record<string, unknown> = block.props;
-  const currentAlign = typeof props.textAlignment === "string" ? props.textAlignment : "left";
 
   return (
     <>
@@ -358,7 +368,10 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
         <MenuButton
           aria-label="ブロック操作・その他の装飾"
           className="bn-ak-button bn-ak-secondary"
-          onMouseDown={preventFocusOnTap}
+          onPointerDown={handleTriggerPointerDown}
+          onMouseDown={handleTriggerMouseDown}
+          onKeyDownCapture={handleTriggerKeyDown}
+          onClick={handleTriggerClick}
           render={<ToolbarItem />}
         >
           <Icon name="moreHorizontal" size={16} />
@@ -368,44 +381,20 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
           gutter={6}
           overflowPadding={8}
           className={`bn-ak-menu ${styles.mobileBlockMenu}`}
-          autoFocusOnShow={preventFocusOnOpen ? preventAutoFocus : true}
+          autoFocusOnShow={autoFocusOnShow}
           portal={portalElement !== null}
           portalElement={portalElement}
         >
-          {snapshot.capabilities.isTable ? (
-            <>
-              <TableOperationsGroup
-                editor={editor}
-                expanded={expanded}
-                setExpanded={setExpanded}
-                preventFocusOnOpen={preventFocusOnOpen}
-                onCopyStatus={announceCopyStatus}
-              />
-              <MenuSeparator className="bn-ak-separator" />
-            </>
-          ) : null}
-          {showFormatting && snapshot.capabilities.supportsInlineStyles ? (
-            <>
-              <InlineStyleGroup
-                editor={editor}
-                blockId={block.id}
-                activeStyles={snapshot.activeStyles}
-                expanded={expanded}
-                setExpanded={setExpanded}
-                preventFocusOnOpen={preventFocusOnOpen}
-                supportsTextAlign={snapshot.capabilities.supportsTextAlign}
-                currentAlign={currentAlign}
-              />
-              <MenuSeparator className="bn-ak-separator" />
-            </>
-          ) : null}
-          <BlockOperationsGroup
+          <MobileBlockMenuContent
             editor={editor}
             block={block}
             capabilities={snapshot.capabilities}
+            activeStyles={snapshot.activeStyles}
+            showFormatting={showFormatting}
             expanded={expanded}
             setExpanded={setExpanded}
             preventFocusOnOpen={preventFocusOnOpen}
+            onCopyStatus={announceCopyStatus}
           />
         </Menu>
       </MenuProvider>

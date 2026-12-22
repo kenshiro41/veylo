@@ -1,7 +1,12 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
-import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
+import {
+  BlockNoteViewRaw,
+  ComponentsContext,
+  FormattingToolbar,
+  UIModeContext,
+} from "@blocknote/react";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -18,6 +23,7 @@ import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.clien
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import { setEditorTextSelection } from "@/ui/editor/editor-table-context.client";
 import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
+import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
 import styles from "@/ui/editor/editor.module.css";
 
 let root: Root;
@@ -508,6 +514,9 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       await expect
         .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
         .toBe("表をTSV形式でコピーしました");
+      const copyOutput = container.querySelector<HTMLElement>("[data-table-copy-status]");
+      expect(copyOutput?.className).toBe(styles.copyStatusToast);
+      if (copyOutput) expect(getComputedStyle(copyOutput).position).toBe("fixed");
 
       Object.defineProperty(navigator.clipboard, "writeText", {
         configurable: true,
@@ -520,15 +529,107 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       await expect
         .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
         .toBe("表をコピーできませんでした");
+      expect(copyOutput?.className).toBe(styles.copyStatusToast);
+      if (copyOutput) expect(getComputedStyle(copyOutput).position).toBe("fixed");
       await expect
         .poll(() => container.querySelector("[data-table-copy-status]")?.textContent, {
           timeout: 3000,
         })
         .toBe("");
+      expect(copyOutput?.className).toBe(styles.srOnly);
     });
   } finally {
     if (originalDescriptor) {
       Object.defineProperty(navigator.clipboard, "writeText", originalDescriptor);
     }
+  }
+});
+
+it("moves focus into MobileBlockActionsMenu on keyboard activation and preserves editor focus on mobile pointer tap", async () => {
+  await withCompactViewport(async (editor) => {
+    const first = editor.document[0];
+    editor.updateBlock(first, { content: "キーボード操作" });
+    editor.setTextCursorPosition(first);
+    editor.focus();
+
+    const trigger = page.getByRole("button", { name: "ブロック操作・その他の装飾" });
+    await expect.element(trigger).toBeVisible();
+    trigger.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
+    const firstFocused = document.activeElement;
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .poll(
+        () =>
+          menu.element().contains(document.activeElement) &&
+          document.activeElement !== firstFocused,
+      )
+      .toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+  });
+
+  // In soft-keyboard mobile UIMode, pointer tap keeps focus in editor while Enter focuses the menu.
+  const doc = new Y.Doc();
+  const editor = createCollaborativeEditor(doc);
+  try {
+    flushSync(() => {
+      root.render(
+        createElement(
+          ComponentsContext.Provider,
+          { value: editorComponents },
+          createElement(
+            UIModeContext.Provider,
+            { value: "mobile" },
+            createElement(
+              BlockNoteViewRaw<
+                typeof editorSchema.blockSchema,
+                typeof editorSchema.inlineContentSchema,
+                typeof editorSchema.styleSchema
+              >,
+              {
+                className: `veylo-editor ${styles.root}`,
+                editor,
+                theme: "light",
+                sideMenu: false,
+                formattingToolbar: false,
+                slashMenu: false,
+                linkToolbar: false,
+                filePanel: false,
+                tableHandles: false,
+                emojiPicker: false,
+              },
+              createElement(
+                FormattingToolbar,
+                null,
+                createElement(MobileBlockActionsMenu, { showFormatting: true }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+    editor.updateBlock(editor.document[0], { content: "タッチ操作" });
+    editor.setTextCursorPosition(editor.document[0]);
+    editor.focus();
+
+    const trigger = page.getByRole("button", { name: "ブロック操作・その他の装飾" });
+    await userEvent.click(trigger);
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    expect(menu.element().contains(document.activeElement)).toBe(false);
+    await userEvent.click(trigger);
+    await expect.element(menu).not.toBeInTheDocument();
+
+    trigger.element().focus();
+    await expect.element(trigger).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
+  } finally {
+    doc.destroy();
   }
 });

@@ -51,8 +51,9 @@ let container: HTMLDivElement;
 let activeEditor: typeof editorSchema.BlockNoteEditor | undefined;
 let activeDoc: Y.Doc | undefined;
 
-const waitMenusClosed = () =>
-  expect.poll(() => document.querySelectorAll('[role="menu"]').length).toBe(0);
+const waitMenusClosed = async () => {
+  await expect.poll(() => document.querySelectorAll('[role="menu"]').length).toBe(0);
+};
 
 beforeEach(() => {
   container = document.createElement("div");
@@ -274,6 +275,17 @@ describe("table editing integration", () => {
       cancelable: true,
     });
     container.dispatchEvent(imeEvent);
+    expect(tableGrid(editor, "t3")).toHaveLength(2);
+
+    // Safari IME confirmation reports Tab with keyCode=229 and isComposing=false.
+    const tab229Event = new KeyboardEvent("keydown", {
+      key: "Tab",
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(tab229Event, "keyCode", { value: 229 });
+    container.dispatchEvent(tab229Event);
     expect(tableGrid(editor, "t3")).toHaveLength(2);
 
     // Tab at last cell appends a new row.

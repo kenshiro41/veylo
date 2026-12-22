@@ -378,6 +378,17 @@ test.describe("モバイルサイドバーのスワイプ開閉", () => {
       await touchDrag(240, 60);
       await expect(sidebar).toBeHidden();
       const title = page.getByLabel("ページタイトル");
+      await expect
+        .poll(async () =>
+          page.evaluate(() => {
+            const input = document.querySelector<HTMLElement>('[aria-label="ページタイトル"]');
+            if (!input) return false;
+            const rect = input.getBoundingClientRect();
+            const topEl = document.elementFromPoint(rect.left + 4, rect.top + 12);
+            return topEl !== null && (topEl === input || input.contains(topEl));
+          }),
+        )
+        .toBe(true);
       await title.click({ position: { x: 4, y: 12 } });
       await expect(title).toBeFocused();
       await title.fill("スワイプ後に編集できる");
@@ -480,9 +491,11 @@ async function checkDropdownSize(
     let bounds = { sh: 0, oh: 0 };
     await expect
       .poll(async () => {
-        const inputHandle = await input.elementHandle();
-        const optionHandle = await option.elementHandle();
+        let inputHandle: Awaited<ReturnType<typeof input.elementHandle>> | undefined;
+        let optionHandle: Awaited<ReturnType<typeof option.elementHandle>> | undefined;
         try {
+          inputHandle = await input.elementHandle();
+          optionHandle = await option.elementHandle();
           const result = await page.evaluate(
             ([inp, opt]) => {
               const s = inp.getBoundingClientRect();
@@ -504,8 +517,8 @@ async function checkDropdownSize(
           bounds = { sh: result.sh, oh: result.oh };
           return { aligned: result.aligned, dx: result.dx, dw: result.dw, dh: result.dh };
         } finally {
-          await inputHandle.dispose();
-          await optionHandle.dispose();
+          await inputHandle?.dispose();
+          await optionHandle?.dispose();
         }
       })
       .toMatchObject({ aligned: true });

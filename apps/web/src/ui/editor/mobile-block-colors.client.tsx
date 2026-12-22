@@ -1,7 +1,11 @@
 import { ja } from "@blocknote/core/locales";
-import { type BlockColor, setBlockColor } from "@/ui/editor/editor-block-actions.client";
+import {
+  type BlockColor,
+  setBlockColor,
+  type VeyloBlock,
+} from "@/ui/editor/editor-block-actions.client";
 import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
-import { ActionItem } from "@/ui/editor/mobile-block-menu-sections.client";
+import { ActionItem, SectionToggleItem } from "@/ui/editor/mobile-block-menu-sections.client";
 import styles from "@/ui/editor/editor.module.css";
 
 export const BLOCK_COLORS: readonly BlockColor[] = [
@@ -158,5 +162,45 @@ export function ColorPickerSubList({
           ))
         : null}
     </div>
+  );
+}
+
+/** Expandable block color section for compact block action menus. */
+export function BlockColorSection({
+  editor,
+  block,
+  expanded,
+  preventFocusOnOpen,
+  onToggle,
+}: {
+  editor: VeyloEditor;
+  block: VeyloBlock;
+  expanded: boolean;
+  preventFocusOnOpen: boolean;
+  onToggle: () => void;
+}) {
+  const props: Record<string, unknown> = block.props;
+  const activeText = typeof props.textColor === "string" ? props.textColor : undefined;
+  const activeBg = typeof props.backgroundColor === "string" ? props.backgroundColor : undefined;
+
+  return (
+    <>
+      <SectionToggleItem
+        iconName="palette"
+        label={ja.drag_handle.colors_menuitem}
+        expanded={expanded}
+        preventFocusOnOpen={preventFocusOnOpen}
+        onToggle={onToggle}
+      />
+      {expanded ? (
+        <ColorPickerSubList
+          editor={editor}
+          blockId={block.id}
+          activeText={activeText}
+          activeBg={activeBg}
+          preventFocusOnOpen={preventFocusOnOpen}
+        />
+      ) : null}
+    </>
   );
 }

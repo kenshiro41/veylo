@@ -91,8 +91,30 @@ describe("callout and tableOfContents blocks", () => {
     const blocks = editor.document;
     const external = editor.blocksToHTMLLossy([blocks[0]]);
     expect(external).toContain('data-callout-variant="danger"');
+    expect(external).toContain('data-callout-label="true"');
+    const firstRound = editor.tryParseHTMLToBlocks(external);
+    expect(firstRound[0]).toMatchObject({
+      type: "callout",
+      props: { variant: "danger" },
+      content: [{ type: "text", text: "補足メモ" }],
+    });
+    const secondRound = editor.tryParseHTMLToBlocks(editor.blocksToHTMLLossy(firstRound));
+    expect(secondRound[0]).toMatchObject({
+      type: "callout",
+      props: { variant: "danger" },
+      content: [{ type: "text", text: "補足メモ" }],
+    });
+
     const markdown = editor.blocksToMarkdownLossy([blocks[0]]);
     expect(markdown).toContain("\\[警告\\]");
+    const parsedMarkdown = editor.tryParseMarkdownToBlocks(markdown);
+    expect(parsedMarkdown[0]).toMatchObject({
+      type: "quote",
+      content: [
+        { type: "text", text: "[警告]" },
+        { type: "text", text: " 補足メモ" },
+      ],
+    });
 
     editor.isEditable = false;
     await Promise.resolve();

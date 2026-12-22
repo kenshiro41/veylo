@@ -215,6 +215,9 @@ const calloutBlockSpec = createBlockSpec(
       if (tag !== "ASIDE" && !el.hasAttribute("data-callout-variant")) {
         return;
       }
+      for (const node of el.querySelectorAll("[data-callout-label]")) {
+        node.remove();
+      }
       const attr = el.getAttribute("data-callout-variant");
       const inferred = attr ? null : inferCalloutVariantFromText(el.textContent);
       return {
@@ -229,6 +232,7 @@ const calloutBlockSpec = createBlockSpec(
       const blockquote = document.createElement("blockquote");
       blockquote.setAttribute("data-callout-variant", variant);
       const label = document.createElement("strong");
+      label.setAttribute("data-callout-label", "true");
       label.textContent = `[${info.label}] `;
       const content = document.createElement("p");
       content.appendChild(label);

@@ -15,8 +15,11 @@ test.describe("テーブル編集機能 (Desktop)", () => {
 
     const rowHandle = page.getByRole("button", { name: "行を操作", exact: true });
     const colHandle = page.getByRole("button", { name: "列を操作", exact: true });
+    const cellHandle = page.locator(".bn-table-cell-handle").first();
     await table.locator("tr").first().locator("th, td").first().hover();
+    await expect(rowHandle).toBeVisible();
     await expect(colHandle).toBeVisible();
+    await expect(cellHandle).toBeVisible();
 
     const firstCell = table.locator("tr").nth(1).locator("td").first();
     await firstCell.hover();
@@ -38,7 +41,6 @@ test.describe("テーブル編集機能 (Desktop)", () => {
 
     // Merge right and split cell via cell handle menu
     await table.locator("tr").nth(1).locator("td").first().hover();
-    const cellHandle = page.locator(".bn-table-cell-handle").first();
     await expect(cellHandle).toBeVisible();
     await cellHandle.click();
     await page

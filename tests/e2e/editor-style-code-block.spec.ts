@@ -17,13 +17,23 @@ for (const theme of ["light", "dark"] as const) {
 
       await expect
         .poll(() =>
-          page.evaluate(
-            () =>
-              (CSS.highlights.get("veylo-code-keyword")?.size ?? 0) > 0 &&
-              (CSS.highlights.get("veylo-code-string")?.size ?? 0) > 0,
-          ),
+          page.evaluate(() => {
+            const keyword = getComputedStyle(document.documentElement)
+              .getPropertyValue("--code-tok-keyword")
+              .trim()
+              .toLowerCase();
+            return {
+              keyword,
+              hasKeyword: (CSS.highlights.get("veylo-code-keyword")?.size ?? 0) > 0,
+              hasString: (CSS.highlights.get("veylo-code-string")?.size ?? 0) > 0,
+            };
+          }),
         )
-        .toBe(true);
+        .toEqual({
+          keyword: theme === "light" ? "#6b21a8" : "#d8b4fe",
+          hasKeyword: true,
+          hasString: true,
+        });
 
       const pre = codeBlock.locator("pre.bn-code-pre");
       const overflowsBefore = await pre.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
@@ -51,6 +61,14 @@ for (const theme of ["light", "dark"] as const) {
 
       await codeBlock.locator("code").click();
       await expect(page.getByLabel("ページ本文")).toBeFocused();
+      await expect
+        .poll(() =>
+          codeBlock.evaluate((el) => {
+            const anchor = window.getSelection()?.anchorNode;
+            return anchor !== null && anchor !== undefined && el.contains(anchor);
+          }),
+        )
+        .toBe(true);
       await page.keyboard.press("End");
       await page.keyboard.press("Enter");
       await page.keyboard.press("Tab");

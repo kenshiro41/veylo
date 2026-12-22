@@ -48,7 +48,6 @@ function shouldAppendRowOnTab(event: KeyboardEvent, editor: TableActionEditor): 
     event.ctrlKey ||
     event.metaKey ||
     event.altKey ||
-    event.isComposing ||
     !editor.isEditable
   ) {
     return false;
@@ -62,6 +61,7 @@ function createKeyDownHandler(editor: TableActionEditor) {
   return (event: KeyboardEvent) => {
     if (
       event.key === "Process" ||
+      Reflect.get(event, "keyCode") === 229 ||
       (event.isComposing && (event.key === "Enter" || event.key === "Tab"))
     ) {
       if (getTableCursorContext(editor)) event.stopPropagation();

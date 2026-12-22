@@ -28,11 +28,17 @@ export function extractInlineText(content: unknown): string {
   return out;
 }
 
+/**
+ * Quote TSV cells containing tabs, newlines, or double quotes.
+ * Leading formula characters (`=`, `+`, `-`, `@`) are deliberately preserved verbatim so negative
+ * numbers and formulas round-trip losslessly inside user-owned E2EE notes.
+ */
 function escapeTsvCell(value: string): string {
   if (!/[\t\r\n"]/.test(value)) return value;
   return `"${value.replaceAll('"', '""')}"`;
 }
 
+/** Serialize a rectangular text grid into TSV, keeping formula-like prefixes verbatim. */
 export function serializeTableToTsv(rows: readonly (readonly string[])[]): string {
   return rows.map((row) => row.map(escapeTsvCell).join("\t")).join("\n");
 }

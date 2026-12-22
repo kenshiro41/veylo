@@ -15,7 +15,6 @@ import {
   MobileFormattingToolbarController,
   NestBlockButton,
   TableCellMergeButton,
-  UIModeContext,
   UnnestBlockButton,
   useBlockNoteEditor,
   useComponentsContext,
@@ -376,15 +375,13 @@ function CompactSelectionFormattingToolbar() {
 function CompactBottomDock() {
   useKeepMobileCaretVisible();
   return (
-    <UIModeContext.Provider value="mobile">
-      <section
-        className={styles.compactDock}
-        data-testid="compact-editor-dock"
-        aria-label="モバイル編集ツールバー"
-      >
-        <CompactToolbarContent />
-      </section>
-    </UIModeContext.Provider>
+    <section
+      className={styles.compactDock}
+      data-testid="compact-editor-dock"
+      aria-label="モバイル編集ツールバー"
+    >
+      <CompactToolbarContent />
+    </section>
   );
 }
 

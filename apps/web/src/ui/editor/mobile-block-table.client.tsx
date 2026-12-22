@@ -244,14 +244,14 @@ export function useTableCopyStatus() {
   return { copyStatus, announceCopyStatus };
 }
 
-/** Visually hidden live region announcing table TSV copy outcomes. */
+/** Live region announcing table TSV copy outcomes, displayed as a brief toast above the compact dock. */
 export function TableCopyStatusOutput({ copyStatus }: { copyStatus: string }) {
   return (
     <output
       aria-live="polite"
       aria-atomic="true"
       data-table-copy-status="true"
-      className={styles.srOnly}
+      className={copyStatus ? styles.copyStatusToast : styles.srOnly}
     >
       {copyStatus}
     </output>
@@ -276,16 +276,12 @@ export function TableOperationsGroup({
   const onPickColor = usePickCellColor(editor);
   const onResetWidths = useAction(() => resetActiveTableColumnWidths(editor));
   const onCopyTsv = useAction(() => {
-    copyTableAsTsv(editor).then(
-      (copied) => {
-        onCopyStatus(copied ? "表をTSV形式でコピーしました" : "表をコピーできませんでした");
-        return;
-      },
-      () => {
-        onCopyStatus("表をコピーできませんでした");
-        return;
-      },
-    );
+    const reportError = () => onCopyStatus("表をコピーできませんでした");
+    copyTableAsTsv(editor).then((copied) => {
+      if (copied) onCopyStatus("表をTSV形式でコピーしました");
+      else reportError();
+      return;
+    }, reportError);
   });
   const ctx = useEditorState({
     editor,
