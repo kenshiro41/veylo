@@ -51,6 +51,9 @@ let container: HTMLDivElement;
 let activeEditor: typeof editorSchema.BlockNoteEditor | undefined;
 let activeDoc: Y.Doc | undefined;
 
+const waitMenusClosed = () =>
+  expect.poll(() => document.querySelectorAll('[role="menu"]').length).toBe(0);
+
 beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -613,18 +616,19 @@ describe("table editing integration", () => {
 
       const firstCell = page.elementLocator(container.querySelectorAll("td")[0]);
       await userEvent.hover(firstCell);
-      await expect
-        .poll(() => container.querySelectorAll(".bn-table-handle").length)
-        .toBeGreaterThanOrEqual(2);
+      const rowHandle = page.getByRole("button", { name: "行を操作", exact: true });
+      const colHandle = page.getByRole("button", { name: "列を操作", exact: true });
+      await expect.element(rowHandle).toBeVisible();
+      await expect.element(colHandle).toBeVisible();
 
-      // Row handle menu (first handle)
+      // Row handle menu
       const openRowMenu = async (rowIndex = 0) => {
+        await waitMenusClosed();
         const cell = container.querySelectorAll("tr")[rowIndex]?.querySelector("td, th");
         if (!cell) throw new Error(`Missing row ${rowIndex} cell`);
         await userEvent.hover(page.elementLocator(cell));
-        await userEvent.click(
-          page.elementLocator(container.querySelectorAll(".bn-table-handle")[0]),
-        );
+        await expect.element(rowHandle).toBeVisible();
+        await userEvent.click(rowHandle);
       };
       await openRowMenu(0);
       await userEvent.click(
@@ -670,8 +674,9 @@ describe("table editing integration", () => {
       );
       await expect.poll(() => tableGrid(editor, "t-desk").length).toBe(3);
 
-      // Column handle menu (second handle) — default rowIndex = 0 verifies row 0 hover exposes the column handle
+      // Column handle menu — default rowIndex = 0 verifies row 0 hover exposes the column handle
       const openColMenu = async (colIndex = 0, rowIndex = 0) => {
+        await waitMenusClosed();
         const rows = Array.from(container.querySelectorAll("tr"));
         const targetRow = rows.at(rowIndex) ?? rows.at(0);
         const cell = targetRow
@@ -679,9 +684,8 @@ describe("table editing integration", () => {
           : null;
         if (!cell) throw new Error(`Missing column ${colIndex} cell`);
         await userEvent.hover(page.elementLocator(cell));
-        await userEvent.click(
-          page.elementLocator(container.querySelectorAll(".bn-table-handle")[1]),
-        );
+        await expect.element(colHandle).toBeVisible();
+        await userEvent.click(colHandle);
       };
       await openColMenu(0);
       await userEvent.click(page.getByRole("menuitem", { name: "列幅を均等化" }));
@@ -737,6 +741,7 @@ describe("table editing integration", () => {
 
       // Cell handle menu
       const openCellMenu = async () => {
+        await waitMenusClosed();
         await userEvent.hover(page.elementLocator(container.querySelectorAll("td, th")[0]));
         await expect
           .poll(() => container.querySelector(".bn-table-cell-handle") !== null)

@@ -13,9 +13,13 @@ test.describe("テーブル編集機能 (Desktop)", () => {
     const initialRows = await table.locator("tr").count();
     const initialCols = await table.locator("tr").first().locator("th, td").count();
 
+    const rowHandle = page.getByRole("button", { name: "行を操作", exact: true });
+    const colHandle = page.getByRole("button", { name: "列を操作", exact: true });
+    await table.locator("tr").first().locator("th, td").first().hover();
+    await expect(colHandle).toBeVisible();
+
     const firstCell = table.locator("tr").nth(1).locator("td").first();
     await firstCell.hover();
-    const rowHandle = page.locator(".bn-table-handle").first();
     await expect(rowHandle).toBeVisible();
     await rowHandle.click();
     const menu = page.getByRole("menu");
@@ -25,7 +29,7 @@ test.describe("テーブル編集機能 (Desktop)", () => {
 
     // Move added row up via menu (non-drag alternative)
     await table.locator("tr").nth(2).locator("td").first().hover();
-    await page.locator(".bn-table-handle").first().click();
+    await rowHandle.click();
     await page
       .getByRole("menu")
       .getByRole("menuitem", { name: "行を上へ移動", exact: true })

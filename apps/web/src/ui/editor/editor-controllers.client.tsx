@@ -21,6 +21,7 @@ import {
   EditorTableCellMenu,
 } from "@/ui/editor/editor-table-menus.client";
 import { Icon } from "@/ui/primitives/icon";
+import styles from "@/ui/editor/editor.module.css";
 
 const rotate90 = { transform: "rotate(90deg)" } as const;
 
@@ -107,11 +108,12 @@ export function EditorSideMenu() {
 }
 
 export function EditorTableHandle(props: ComponentProps<typeof TableHandle>) {
-  const menu =
-    props.orientation === "column" ? EditorColumnTableHandleMenu : EditorRowTableHandleMenu;
+  const isColumn = props.orientation === "column";
+  const menu = isColumn ? EditorColumnTableHandleMenu : EditorRowTableHandleMenu;
   return (
     <TableHandle {...props} tableHandleMenu={menu}>
       <Icon name="grip" size={14} />
+      <span className={styles.srOnly}>{isColumn ? "列を操作" : "行を操作"}</span>
     </TableHandle>
   );
 }
