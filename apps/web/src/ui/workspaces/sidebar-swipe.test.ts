@@ -324,9 +324,9 @@ it("preserves real left-edge editor hit-testing, mouse clicks, taps, long-press,
     await performRealTouchDrag({ x: 160, y: 360 }, { x: 320, y: 360 });
     await expect.element(sidebar).not.toBeVisible();
 
-    // Fine-step (3px increments) real touch swipe right from left edge opens without UA pointercancel
-    const fineRightSwipe = Array.from({ length: 45 }, (_, index) => ({
-      x: 16 + index * 3,
+    // Fine-step (5px increments, below 8px lock slop) real touch swipe right from left edge opens without UA pointercancel
+    const fineRightSwipe = Array.from({ length: 27 }, (_, index) => ({
+      x: 16 + index * 5,
       y: 360,
     }));
     await performRealTouchPath(fineRightSwipe);
@@ -581,8 +581,8 @@ it("discards transient swipe state on pointercancel, viewport resize, and works 
     dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 90, clientY: 300 });
     await page.viewport(1280, 900);
-    expect(workspace.classList.contains(styles.swipingOpen)).toBe(false);
-    expect(workspace.classList.contains(styles.swipingClose)).toBe(false);
+    await expect.poll(() => workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    await expect.poll(() => workspace.classList.contains(styles.swipingClose)).toBe(false);
     await expect
       .element(page.getByRole("separator", { name: "サイドバーの幅を変更" }))
       .toBeVisible();

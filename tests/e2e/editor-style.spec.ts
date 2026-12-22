@@ -7,9 +7,19 @@ test("PC のブロックメニューは本文の上下中央に揃い、狭い�
   await openSample(page);
   const menu = page.locator(".bn-side-menu");
   const blocks = page.locator(".bn-editor .bn-block-content");
+  const verifiedTypes = new Set<string>();
+  let checkedBlocks = 0;
+  let hiddenToggleChildren = 0;
   for (const block of await blocks.all()) {
-    if (!(await block.isVisible())) continue;
     const type = await block.getAttribute("data-content-type");
+    if (!(await block.isVisible())) {
+      // Collapsed toggle headings hide their child paragraphs until expanded.
+      expect(type).toBe("paragraph");
+      expect((await block.textContent())?.trim()).toBe("見出しの子ブロック");
+      hiddenToggleChildren += 1;
+      continue;
+    }
+    if (!type) throw new Error("Missing data-content-type on visible block");
     // Center the block below the sticky header before entering it. A scroll
     // caused by hover itself can hide the side menu after the pointer arrives.
     await page.mouse.move(0, 0);
@@ -37,7 +47,25 @@ test("PC のブロックメニューは本文の上下中央に揃い、狭い�
         { message: `${type}: メニューと本文の中心が揃う` },
       )
       .toBeLessThan(1);
+    verifiedTypes.add(type);
+    checkedBlocks += 1;
   }
+  expect(hiddenToggleChildren).toBe(3);
+  expect(checkedBlocks).toBeGreaterThanOrEqual(24);
+  expect([...verifiedTypes].toSorted()).toEqual([
+    "bulletListItem",
+    "checkListItem",
+    "codeBlock",
+    "divider",
+    "file",
+    "heading",
+    "image",
+    "numberedListItem",
+    "paragraph",
+    "quote",
+    "table",
+    "toggleListItem",
+  ]);
   const last = page.getByText("最後の段落", { exact: true });
   await page.setViewportSize({ width: 390, height: 1000 });
   await last.hover();
@@ -383,8 +411,9 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
   const probe = page.getByText("undo-probe", { exact: true });
   await expect(probe).toBeVisible();
 
-  // Wait past the 450ms autosave debounce before undoing so Undo persistence is also verified.
-  await page.waitForTimeout(600);
+  const syncStatus = page.getByTestId("sync-status-button");
+  await expect(syncStatus).toHaveAccessibleName("この端末に保存しています…");
+  await expect(syncStatus).toHaveAccessibleName("この端末に保存");
 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(probe).toHaveCount(0);
