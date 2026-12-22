@@ -142,7 +142,7 @@
     flex: 1 1 0;
   }
 
-  .workspace:has([data-editor-title]:focus, :global(.bn-editor):focus) .topbar {
+  .workspace:has([data-testid="document"]:focus-within) .topbar {
     position: static;
   }
 }

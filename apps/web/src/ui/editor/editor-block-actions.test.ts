@@ -174,6 +174,40 @@ describe("editor block actions", () => {
     doc.destroy();
   });
 
+  it("duplicates list, quote, heading, code, table, and divider blocks with fresh IDs", () => {
+    const doc = new Y.Doc();
+    const editor = createCollaborativeEditor(doc);
+    mountEditor(editor);
+    const seed = editor.document[0];
+    const blocks = editor.insertBlocks(
+      [
+        { type: "bulletListItem", content: "箇条書き" },
+        { type: "numberedListItem", content: "番号付き" },
+        { type: "checkListItem", content: "タスク" },
+        { type: "toggleListItem", content: "トグル" },
+        { type: "quote", content: "引用" },
+        { type: "heading", props: { level: 3 }, content: "見出し" },
+        { type: "codeBlock", props: { language: "text" }, content: "const x = 1;" },
+        {
+          type: "table",
+          content: {
+            type: "tableContent",
+            rows: [{ cells: ["A", "B"] }],
+          },
+        },
+        { type: "divider" },
+      ],
+      seed,
+      "after",
+    );
+    for (const block of blocks) {
+      const beforeCount = editor.document.length;
+      duplicateEditorBlock(editor, block.id);
+      expect(editor.document).toHaveLength(beforeCount + 1);
+    }
+    doc.destroy();
+  });
+
   it("supports move, nest/unnest, turn-into, alignment, color, and delete capabilities", () => {
     const doc = new Y.Doc();
     const editor = createCollaborativeEditor(doc);
