@@ -28,11 +28,21 @@ async function evictOverflowOptional(cache) {
 
 function renderSwFetchHandlers(): string {
   return `
-async function handleNavigateFetch(request) {
+async function handleNavigateFetch(request, preloadResponse) {
   try {
     const cache = await openActiveCache();
     const cached = await cache.match('/', {ignoreVary: true});
     if (cached && cached.headers.get('x-veylo-sw-committed') === '1') return cached;
+    if (preloadResponse) {
+      try {
+        const preloaded = await preloadResponse;
+        if (isValidBasicResponse(preloaded) && isValidContentType('/', preloaded.headers.get('content-type'))) {
+          return preloaded;
+        }
+      } catch {
+        // Fall through to normal network fetch if preload fails.
+      }
+    }
     try {
       const res = await fetch(request);
       if (isValidBasicResponse(res) && isValidContentType('/', res.headers.get('content-type'))) return res;
@@ -103,7 +113,7 @@ self.addEventListener('fetch', event => {
   if (url.pathname === '/device-approval' || url.pathname.startsWith('/device-approval/')) return;
   if (url.pathname === '/sw.js') return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(handleNavigateFetch(event.request));
+    event.respondWith(handleNavigateFetch(event.request, event.preloadResponse));
   } else if (ASSET_SET.has(url.pathname)) {
     event.respondWith(handleKnownAssetFetch(url.pathname));
   } else if (OPTIONAL_ASSET_SET.has(url.pathname)) {

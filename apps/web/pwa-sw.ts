@@ -263,6 +263,10 @@ async function installGeneration() {
 }
 self.addEventListener('install', event => event.waitUntil(installGeneration()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
+  const preload = self.registration && self.registration.navigationPreload;
+  if (preload && typeof preload.disable === 'function') {
+    await preload.disable().catch(() => {});
+  }
   await self.clients.claim();
   await pruneUnusedCaches();
 })()));
