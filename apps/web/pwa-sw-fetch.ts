@@ -1,6 +1,8 @@
 function renderSwActiveCache(): string {
   return `
 let activeCachePromise = null;
+let optionalSeq = 0;
+let optionalEvictQueue = Promise.resolve();
 function openActiveCache() {
   if (!activeCachePromise) activeCachePromise = caches.open(CACHE);
   return activeCachePromise;
@@ -8,6 +10,7 @@ function openActiveCache() {
 function resetActiveCache() {
   activeCachePromise = null;
 }
+// Optional chunk cache uses FIFO eviction ordered by insertion timestamp + monotonic counter.
 async function evictOverflowOptional(cache) {
   const keys = await cache.keys();
   const optionalEntries = [];
@@ -23,16 +26,27 @@ async function evictOverflowOptional(cache) {
   for (let i = 0; i < removeCount; i++) {
     await cache.delete(optionalEntries[i].req);
   }
+}
+function enqueueOptionalEviction(cache) {
+  optionalEvictQueue = optionalEvictQueue
+    .then(() => evictOverflowOptional(cache))
+    .catch(() => {});
+  return optionalEvictQueue;
 }`;
 }
 
-function renderSwFetchHandlers(): string {
+function renderSwNavigateHandler(): string {
   return `
 async function handleNavigateFetch(request, preloadResponse) {
   try {
     const cache = await openActiveCache();
     const cached = await cache.match('/', {ignoreVary: true});
-    if (cached && cached.headers.get('x-veylo-sw-committed') === '1') return cached;
+    if (cached && cached.headers.get('x-veylo-sw-committed') === '1') {
+      if (preloadResponse && typeof preloadResponse.catch === 'function') {
+        preloadResponse.catch(() => {});
+      }
+      return cached;
+    }
     if (preloadResponse) {
       try {
         const preloaded = await preloadResponse;
@@ -54,36 +68,62 @@ async function handleNavigateFetch(request, preloadResponse) {
     resetActiveCache();
     return Response.error();
   }
+}`;
 }
+
+function renderSwAssetHandlers(): string {
+  return `
 async function handleKnownAssetFetch(pathname) {
+  let cache;
   try {
-    const cache = await openActiveCache();
+    cache = await openActiveCache();
     const cached = await cache.match(pathname, {ignoreVary: true});
     if (cached) return cached;
-    const entry = await fetchValidatedAsset(pathname);
+  } catch {
+    resetActiveCache();
+    return Response.error();
+  }
+  let entry;
+  try {
+    entry = await fetchValidatedAsset(pathname);
+  } catch {
+    return Response.error();
+  }
+  try {
     await cache.put(pathname, createResponse(entry.bytes, entry.headers));
-    return createResponse(entry.bytes, entry.headers);
   } catch {
     resetActiveCache();
     return Response.error();
   }
+  return createResponse(entry.bytes, entry.headers);
 }
-async function handleOptionalAssetFetch(pathname) {
+async function handleOptionalAssetFetch(pathname, waitUntil) {
+  let cache;
   try {
-    const cache = await openActiveCache();
+    cache = await openActiveCache();
     const cached = await cache.match(pathname, {ignoreVary: true});
     if (cached) return cached;
-    const entry = await fetchValidatedAsset(pathname);
-    const headers = new Headers(entry.headers);
-    headers.set('x-veylo-sw-optional', '1');
-    headers.set('x-veylo-sw-optional-at', String(Date.now()));
-    await cache.put(pathname, createResponse(entry.bytes, headers));
-    await evictOverflowOptional(cache);
-    return createResponse(entry.bytes, headers);
   } catch {
     resetActiveCache();
     return Response.error();
   }
+  let entry;
+  try {
+    entry = await fetchValidatedAsset(pathname);
+  } catch {
+    return Response.error();
+  }
+  const headers = new Headers(entry.headers);
+  headers.set('x-veylo-sw-optional', '1');
+  headers.set('x-veylo-sw-optional-at', String(Date.now() * 1000 + (optionalSeq++ % 1000)));
+  try {
+    await cache.put(pathname, createResponse(entry.bytes, headers));
+    waitUntil(enqueueOptionalEviction(cache));
+  } catch {
+    resetActiveCache();
+    return Response.error();
+  }
+  return createResponse(entry.bytes, headers);
 }
 async function handleOtherAssetFetch(pathname, request) {
   const names = (await caches.keys()).filter(name => isShellCacheName(name) && name !== CACHE);
@@ -117,7 +157,7 @@ self.addEventListener('fetch', event => {
   } else if (ASSET_SET.has(url.pathname)) {
     event.respondWith(handleKnownAssetFetch(url.pathname));
   } else if (OPTIONAL_ASSET_SET.has(url.pathname)) {
-    event.respondWith(handleOptionalAssetFetch(url.pathname));
+    event.respondWith(handleOptionalAssetFetch(url.pathname, p => event.waitUntil(p)));
   } else if (url.pathname.startsWith('/assets/')) {
     event.respondWith(handleOtherAssetFetch(url.pathname, event.request));
   }
@@ -125,5 +165,10 @@ self.addEventListener('fetch', event => {
 }
 
 export function renderSwFetch(): string {
-  return [renderSwActiveCache(), renderSwFetchHandlers(), renderSwFetchListener()].join("\n");
+  return [
+    renderSwActiveCache(),
+    renderSwNavigateHandler(),
+    renderSwAssetHandlers(),
+    renderSwFetchListener(),
+  ].join("\n");
 }
