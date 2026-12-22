@@ -270,6 +270,10 @@ it("resizes image blocks via the compact media width submenu", async () => {
     editor.setTextCursorPosition(image);
     editor.focus();
 
+    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    const expectedHalf = Math.max(64, Math.round(containerWidth * 0.5));
+    const expectedFull = Math.max(64, Math.round(containerWidth * 1));
+
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
     await userEvent.click(page.getByRole("menuitem", { name: "小 (50%)" }));
@@ -278,11 +282,17 @@ it("resizes image blocks via the compact media width submenu", async () => {
         const current = editor.getBlock(image.id);
         return current?.type === "image" ? current.props.previewWidth : undefined;
       })
-      .toBeDefined();
+      .toBe(expectedHalf);
 
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
     await userEvent.click(page.getByRole("menuitem", { name: "全幅 (100%)" }));
+    await expect
+      .poll(() => {
+        const current = editor.getBlock(image.id);
+        return current?.type === "image" ? current.props.previewWidth : undefined;
+      })
+      .toBe(expectedFull);
   });
 });
 

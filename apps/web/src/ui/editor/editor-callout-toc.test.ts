@@ -192,4 +192,18 @@ describe("callout and tableOfContents blocks", () => {
     expect(container.querySelector(".bn-callout-body")?.textContent).toBe("便利なコツ");
     expect(container.querySelector(".bn-toc-list")?.textContent).toContain("プレビュー見出し");
   });
+
+  it("jumps to headings whose IDs contain selector metacharacters without throwing", async () => {
+    const specialId = 'heading-"a"[0]';
+    const { editor } = mountEditor([
+      { id: "toc-special", type: "tableOfContents" },
+      { id: specialId, type: "heading", props: { level: 2 }, content: "特殊ID見出し" },
+    ]);
+
+    const link = container.querySelector<HTMLButtonElement>(".bn-toc-link");
+    expect(link?.textContent).toBe("特殊ID見出し");
+    link?.click();
+    await Promise.resolve();
+    expect(editor.getTextCursorPosition().block.id).toBe(specialId);
+  });
 });
