@@ -14,7 +14,7 @@ const PINCH_ZOOM_SCALE_THRESHOLD = 1.05;
 const FALLBACK_DRAWER_MAX_WIDTH = 320;
 const FALLBACK_DRAWER_GUTTER = 48;
 const BLOCKED_TARGET_SELECTOR =
-  'input[type="range"], [role="slider"], [data-dragging="true"], .bn-side-menu';
+  'input[type="range"], [role="slider"], [role="toolbar"], [data-dragging="true"], .bn-side-menu';
 const CLOSE_BLOCKED_INPUT_SELECTOR = "input, textarea, select";
 
 type SidebarSwipeOptions = {
@@ -27,10 +27,11 @@ type SidebarSwipeOptions = {
   sidebarRef: RefObject<HTMLDivElement | null>;
 };
 
-function hasNonSidebarOverlay(menuOpen: boolean) {
-  const dialogs = document.querySelectorAll('[role="dialog"]:not([hidden])');
+function hasNonSidebarOverlay() {
+  const dialogs = document.querySelectorAll(
+    '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden])',
+  );
   if (Array.from(dialogs).some((el) => el.getAttribute("data-testid") !== "sidebar")) return true;
-  if (!menuOpen) return false;
   return (
     document.querySelector('[role="listbox"]:not([hidden]), [role="menu"]:not([hidden])') !== null
   );
@@ -156,7 +157,7 @@ type SwipeRuntime = {
 function canStartSwipe(event: PointerEvent, ctx: SwipeControllerContext, composing: boolean) {
   if (!event.isPrimary || ctx.overlayBusy || composing) return false;
   if (!(event.target instanceof Node) || !ctx.workspace.contains(event.target)) return false;
-  if (hasNonSidebarOverlay(ctx.menuOpen) || hasActiveTextSelection()) return false;
+  if (hasNonSidebarOverlay() || hasActiveTextSelection()) return false;
   if (!ctx.menuOpen && isZoomedViewport()) return false;
   return !isBlockedTarget(event.target, ctx.menuOpen, ctx.workspace);
 }

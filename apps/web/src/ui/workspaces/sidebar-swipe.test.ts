@@ -600,3 +600,44 @@ it("discards transient swipe state on pointercancel, viewport resize, and works 
     await page.viewport(prevW, prevH);
   }
 });
+
+it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open, or when starting on a toolbar", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    for (const role of ["menu", "listbox", "alertdialog"] as const) {
+      const overlay = document.createElement("div");
+      overlay.setAttribute("role", role);
+      document.body.appendChild(overlay);
+      try {
+        dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+        dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+        dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+        await expect.element(sidebar).not.toBeVisible();
+      } finally {
+        overlay.remove();
+      }
+    }
+
+    const toolbar = document.createElement("div");
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.style.cssText = "width: 120px; height: 44px;";
+    main.appendChild(toolbar);
+    try {
+      dispatchTouchPointer(toolbar, "pointerdown", { clientX: 16, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+    } finally {
+      toolbar.remove();
+    }
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
