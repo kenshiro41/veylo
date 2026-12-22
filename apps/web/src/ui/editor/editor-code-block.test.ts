@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as Y from "yjs";
 import { observeEditable } from "@/application/pages/editor-code-block.client";
 import { editorSchema } from "@/application/pages/editor-schema.client";
-import { codeHighlightExtension } from "@/ui/editor/code-highlight-plugin.client";
+import { tokenizeCode } from "@/ui/editor/code-highlight-engine";
+import {
+  codeHighlightExtension,
+  createCodeHighlightExtension,
+} from "@/ui/editor/code-highlight-plugin.client";
 import { getEditorHistoryState } from "@/ui/editor/editor-block-actions.client";
 
 let container: HTMLDivElement;
@@ -438,5 +442,135 @@ describe("code block enhancements", () => {
     editor.updateBlock("code-a", { props: { language: "text" } });
     editor.updateBlock("code-b", { props: { language: "text" } });
     await expect.poll(() => CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(0);
+  });
+
+  it("replaces BlockNote native select with Veylo header and closes picker on outside focusout/composedPath", () => {
+    mountEditor([
+      {
+        id: "code-dom",
+        type: "codeBlock",
+        props: { language: "typescript" },
+        content: "const domCheck = 1;",
+      },
+    ]);
+
+    const blockEl = container.querySelector<HTMLElement>('[data-content-type="codeBlock"]');
+    const pre = blockEl?.querySelector("pre.bn-code-pre");
+    const header = pre?.previousElementSibling;
+    expect(blockEl?.querySelector("select")).toBeNull();
+    expect(header?.classList.contains("bn-code-header")).toBe(true);
+    expect(header?.querySelector(".bn-code-lang-trigger")).not.toBeNull();
+
+    const trigger = container.querySelector<HTMLButtonElement>(".bn-code-lang-trigger");
+    const popover = container.querySelector<HTMLElement>(".bn-code-lang-popover");
+    const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    const wrapper = container.querySelector<HTMLElement>(".bn-code-lang-wrapper");
+    const option = container.querySelector<HTMLButtonElement>(".bn-code-lang-option");
+    if (!trigger || !popover || !search || !wrapper) {
+      throw new Error("Missing language picker elements");
+    }
+
+    // focusout moving to a sibling inside the wrapper keeps the popover open.
+    trigger.click();
+    expect(popover.hidden).toBe(false);
+    const insideFocusOut = new FocusEvent("focusout", {
+      bubbles: true,
+      relatedTarget: option ?? trigger,
+    });
+    search.dispatchEvent(insideFocusOut);
+    expect(popover.hidden).toBe(false);
+
+    // focusout moving outside closes the popover without pulling focus back to trigger.
+    const external = document.createElement("button");
+    document.body.appendChild(external);
+    try {
+      external.focus();
+      search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: external }));
+      expect(popover.hidden).toBe(true);
+      expect(document.activeElement).toBe(external);
+    } finally {
+      external.remove();
+    }
+
+    // Outside pointerdown detected via composedPath() closes the popover.
+    trigger.click();
+    expect(popover.hidden).toBe(false);
+    const outsideDown = new PointerEvent("pointerdown", { bubbles: true });
+    document.body.dispatchEvent(outsideDown);
+    expect(popover.hidden).toBe(true);
+  });
+
+  it("reports tokenizer load failures, enforces retry cooldown, and shares in-flight loads across editors", async () => {
+    const loadError = new Error("chunk fetch failed");
+    const reportError = vi.fn();
+    let now = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const loadTokenizer = vi
+      .fn<() => Promise<{ tokenizeCode: typeof tokenizeCode }>>()
+      .mockRejectedValueOnce(loadError)
+      .mockResolvedValueOnce({ tokenizeCode });
+
+    const ext = createCodeHighlightExtension({
+      loadTokenizer,
+      reportError,
+      retryCooldownMs: 5_000,
+    });
+
+    const mountWithExt = (host: HTMLElement, text: string) => {
+      const doc = new Y.Doc();
+      const editor = BlockNoteEditor.create(
+        withCollaboration({
+          schema: editorSchema,
+          extensions: [ext],
+          collaboration: {
+            fragment: doc.getXmlFragment("body"),
+            user: { name: "tester", color: "#2563eb" },
+          },
+        }),
+      );
+      editor.mount(host);
+      editor.replaceBlocks(editor.document, [
+        { id: "code-retry", type: "codeBlock", props: { language: "typescript" }, content: text },
+      ]);
+      return { editor, doc };
+    };
+
+    const hostA = document.createElement("div");
+    const hostB = document.createElement("div");
+    document.body.append(hostA, hostB);
+    const a = mountWithExt(hostA, "const first = 1;");
+    try {
+      await expect.poll(() => reportError.mock.calls.length).toBe(1);
+      expect(reportError).toHaveBeenCalledWith(loadError, {
+        category: "runtime",
+        operation: "app_action",
+        screen: "workspace",
+        handled: true,
+      });
+      expect(loadTokenizer).toHaveBeenCalledTimes(1);
+
+      // Immediate edit during cooldown must not retry.
+      a.editor.updateBlock("code-retry", { content: "const stillCooling = 2;" });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(loadTokenizer).toHaveBeenCalledTimes(1);
+
+      // After cooldown elapses, two concurrent editors share one loader request.
+      now += 5_001;
+      const b = mountWithExt(hostB, "const second = 3;");
+      try {
+        a.editor.updateBlock("code-retry", { content: "const retried = 4;" });
+        await expect.poll(() => CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(2);
+        expect(loadTokenizer).toHaveBeenCalledTimes(2);
+      } finally {
+        b.editor.unmount();
+        b.doc.destroy();
+      }
+    } finally {
+      a.editor.unmount();
+      a.doc.destroy();
+      hostA.remove();
+      hostB.remove();
+    }
   });
 });

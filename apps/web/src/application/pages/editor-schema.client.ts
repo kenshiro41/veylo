@@ -215,7 +215,9 @@ const calloutBlockSpec = createBlockSpec(
       if (tag !== "ASIDE" && !el.hasAttribute("data-callout-variant")) {
         return;
       }
-      for (const node of el.querySelectorAll("[data-callout-label]")) {
+      for (const node of el.querySelectorAll(
+        ":scope > [data-callout-label], :scope > p > [data-callout-label]",
+      )) {
         node.remove();
       }
       const attr = el.getAttribute("data-callout-variant");
@@ -226,6 +228,12 @@ const calloutBlockSpec = createBlockSpec(
       };
     },
     runsBefore: ["quote"],
+    /**
+     * Serializes callouts as `<blockquote data-callout-variant="...">` with a labeled prefix.
+     * HTML round-trips preserve `callout` via `data-callout-variant`/`data-callout-label`.
+     * Direct `tryParseMarkdownToBlocks` turns Markdown output into `quote`, while
+     * `prepareNotionImport` restores `callout` from both `[!ALERT]` and Japanese labels.
+     */
     toExternalHTML(block) {
       const variant = normalizeCalloutVariant(block.props.variant);
       const info = CALLOUT_VARIANT_META[variant];
@@ -243,12 +251,7 @@ const calloutBlockSpec = createBlockSpec(
 );
 
 function tocSignature(entries: readonly TocHeadingEntry[]): string {
-  return entries
-    .map(
-      (entry) =>
-        `${entry.id}\t${entry.level}\t${entry.depth}\t${entry.duplicateIndex}\t${entry.text}`,
-    )
-    .join("\n");
+  return JSON.stringify(entries);
 }
 
 function jumpToHeading(
@@ -276,6 +279,9 @@ function jumpToHeading(
   if (editor.isEditable) {
     editor.setTextCursorPosition(headingId, "start");
     editor.focus();
+  } else if (target) {
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
   }
 }
 

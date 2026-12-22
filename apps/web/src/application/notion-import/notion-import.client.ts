@@ -206,23 +206,42 @@ function extractBlockText(content: unknown): string {
     .join("");
 }
 
-function stripPrefixFromInlineContent(content: unknown, prefixLength: number): unknown[] {
-  if (!Array.isArray(content)) return [];
+function stripPrefixFromInline(
+  content: unknown,
+  prefixLength: number,
+): { nodes: unknown[]; remaining: number } {
+  if (!Array.isArray(content)) return { nodes: [], remaining: prefixLength };
   let remaining = prefixLength;
-  const result: unknown[] = [];
+  const nodes: unknown[] = [];
   for (const node of content) {
-    if (remaining <= 0 || !isRecord(node) || typeof node.text !== "string") {
-      result.push(node);
+    if (remaining <= 0 || !isRecord(node)) {
+      nodes.push(node);
       continue;
     }
-    if (node.text.length <= remaining) {
-      remaining -= node.text.length;
+    if (typeof node.text === "string") {
+      if (node.text.length <= remaining) {
+        remaining -= node.text.length;
+        continue;
+      }
+      nodes.push({ ...node, text: node.text.slice(remaining) });
+      remaining = 0;
       continue;
     }
-    result.push({ ...node, text: node.text.slice(remaining) });
-    remaining = 0;
+    if (Array.isArray(node.content)) {
+      const nested = stripPrefixFromInline(node.content, remaining);
+      remaining = nested.remaining;
+      if (nested.nodes.length > 0) {
+        nodes.push({ ...node, content: nested.nodes });
+      }
+      continue;
+    }
+    nodes.push(node);
   }
-  return result;
+  return { nodes, remaining };
+}
+
+function stripPrefixFromInlineContent(content: unknown, prefixLength: number): unknown[] {
+  return stripPrefixFromInline(content, prefixLength).nodes;
 }
 
 function normalizeQuoteToCallout(
@@ -249,7 +268,7 @@ function normalizeImportedBlock(raw: unknown): unknown {
     : undefined;
   if (
     raw.type === "paragraph" &&
-    /^\[{1,2}_?TOC_?\]{1,2}$/i.test(extractBlockText(raw.content).trim())
+    /^(?:\[_?TOC_?\]|\[\[_?TOC_?\]\])$/i.test(extractBlockText(raw.content).trim())
   ) {
     return {
       ...(raw.id ? { id: raw.id } : {}),

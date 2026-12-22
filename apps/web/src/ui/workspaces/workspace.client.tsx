@@ -47,7 +47,9 @@ const ORIENTATION_WIDTH_DELTA_PX = 20;
 
 function readViewportKeyboardOpen(baseline: { width: number; height: number }): boolean {
   const width = window.innerWidth;
-  const vvHeight = window.visualViewport?.height ?? window.innerHeight;
+  const vv = window.visualViewport;
+  const scale = vv?.scale ?? 1;
+  const vvHeight = (vv?.height ?? window.innerHeight) * scale;
   const fullHeight = Math.max(window.innerHeight, vvHeight);
   if (baseline.width === 0 || Math.abs(width - baseline.width) > ORIENTATION_WIDTH_DELTA_PX) {
     baseline.width = width;
