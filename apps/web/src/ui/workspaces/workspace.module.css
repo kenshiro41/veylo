@@ -144,7 +144,25 @@
 }
 
 @media (max-width: 960px) and (pointer: coarse) {
-  .workspace:has([data-testid="document"]:focus-within) .topbar {
+  .workspace:has(
+      [data-testid="document"]
+        :is(
+          textarea,
+          [contenteditable="true"],
+          [contenteditable=""],
+          input:not(
+            [type="checkbox"],
+            [type="radio"],
+            [type="button"],
+            [type="submit"],
+            [type="reset"],
+            [type="range"],
+            [type="color"],
+            [type="file"]
+          )
+        ):focus
+    )
+    .topbar {
     position: static;
   }
 }

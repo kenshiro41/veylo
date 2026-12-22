@@ -120,5 +120,46 @@ describe("extractDocumentHeadings", () => {
       [],
     );
     expect(extractDocumentHeadings([])).toEqual([]);
+    expect(
+      extractDocumentHeadings([
+        null,
+        "bad",
+        { id: "h-no-content", type: "heading", props: { level: 2 }, content: 123 },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("handles malformed heading levels, missing props, and mixed inline arrays", () => {
+    const entries = extractDocumentHeadings([
+      {
+        id: "h-bad-level",
+        type: "heading",
+        props: { level: 99 },
+        content: ["前", null, { type: "other" }, { type: "text", text: "後" }],
+      },
+      {
+        id: "h-no-props",
+        type: "heading",
+        content: "見出し",
+      },
+      {
+        id: "h-5",
+        type: "heading",
+        props: { level: 5 },
+        content: "H5",
+      },
+      {
+        id: "h-6",
+        type: "heading",
+        props: { level: 6 },
+        content: "H6",
+      },
+    ]);
+    expect(entries).toEqual([
+      { id: "h-bad-level", level: 1, text: "前後", depth: 0, duplicateIndex: 0 },
+      { id: "h-no-props", level: 1, text: "見出し", depth: 0, duplicateIndex: 0 },
+      { id: "h-5", level: 5, text: "H5", depth: 1, duplicateIndex: 0 },
+      { id: "h-6", level: 6, text: "H6", depth: 2, duplicateIndex: 0 },
+    ]);
   });
 });
