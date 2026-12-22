@@ -144,7 +144,7 @@
 }
 
 @media (max-width: 960px) and (pointer: coarse) {
-  .workspace:has(
+  .workspace[data-virtual-keyboard="true"]:has(
       [data-testid="document"]
         :is(
           textarea,

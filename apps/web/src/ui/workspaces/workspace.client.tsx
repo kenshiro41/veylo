@@ -14,6 +14,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useVault } from "@/application/vault.client";
 import Document from "@/ui/editor/document.client";
@@ -42,6 +43,34 @@ type WorkspaceProps = {
 };
 
 const compactQuery = "(max-width: 960px)";
+const SHORT_VIEWPORT_HEIGHT_PX = 600;
+const VIRTUAL_KEYBOARD_INSET_PX = 120;
+
+function isShortOrKeyboardViewport(): boolean {
+  const vv = window.visualViewport;
+  const height = vv ? vv.height : window.innerHeight;
+  return (
+    height <= SHORT_VIEWPORT_HEIGHT_PX || window.innerHeight - height >= VIRTUAL_KEYBOARD_INSET_PX
+  );
+}
+
+function subscribeViewportResize(onStoreChange: () => void): () => void {
+  window.addEventListener("resize", onStoreChange);
+  window.visualViewport?.addEventListener("resize", onStoreChange);
+  return () => {
+    window.removeEventListener("resize", onStoreChange);
+    window.visualViewport?.removeEventListener("resize", onStoreChange);
+  };
+}
+
+function useVirtualKeyboardViewport(enabled: boolean): boolean {
+  const shortViewport = useSyncExternalStore(
+    subscribeViewportResize,
+    isShortOrKeyboardViewport,
+    () => false,
+  );
+  return enabled && shortViewport;
+}
 
 function useSidebarMenu() {
   const compact = useMediaQuery(compactQuery);
@@ -224,6 +253,7 @@ export default function Workspace(props: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, openQuickOpen, followLink, reviewRotation, style } =
     useWorkspaceLayout(props);
   const { compact, menuOpen, store } = menu;
+  const virtualKeyboardOpen = useVirtualKeyboardViewport(compact);
   useSidebarSwipe({
     enabled: compact,
     menuOpen,
@@ -246,6 +276,7 @@ export default function Workspace(props: WorkspaceProps) {
       className={styles.workspace}
       data-testid="workspace"
       data-sidebar-modal-open={menuOpen || undefined}
+      data-virtual-keyboard={virtualKeyboardOpen ? "true" : undefined}
       style={style}
     >
       <WorkspaceSidebar
