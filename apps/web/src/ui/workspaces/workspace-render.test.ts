@@ -716,3 +716,46 @@ it("marks compact workspace with data-virtual-keyboard only when height shrinks 
     await page.viewport(prevW, prevH);
   }
 });
+
+it("normalizes visualViewport height by pinch-zoom scale before flagging data-virtual-keyboard", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  const originalVv = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  const vvTarget = new EventTarget();
+  let vvHeight = 844;
+  let vvScale = 1;
+  Object.defineProperty(vvTarget, "height", { get: () => vvHeight });
+  Object.defineProperty(vvTarget, "scale", { get: () => vvScale });
+  Object.defineProperty(window, "visualViewport", {
+    configurable: true,
+    value: vvTarget,
+  });
+  try {
+    await page.viewport(390, 844);
+    mountWorkspace();
+    const workspace = page.getByTestId("workspace");
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Pinch-zoom without keyboard (scale 2, height 422 -> normalized 844) must stay unset.
+    vvScale = 2;
+    vvHeight = 422;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Keyboard opening while zoomed (scale 2, height 270 -> normalized 540) flags keyboard.
+    vvHeight = 270;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).toHaveAttribute("data-virtual-keyboard", "true");
+  } finally {
+    if (originalVv) {
+      Object.defineProperty(window, "visualViewport", originalVv);
+    } else {
+      Reflect.deleteProperty(window, "visualViewport");
+    }
+    await page.viewport(prevW, prevH);
+  }
+});
