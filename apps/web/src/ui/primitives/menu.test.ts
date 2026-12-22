@@ -412,3 +412,68 @@ it("does not suppress hover outside the menu tree and resets anchor on scroll/re
     outside.remove();
   }
 });
+
+it("resets stale pointer coordinates on keyboard navigation and scopes hover suppression / synthetic mousemove to the parent menu", async () => {
+  await page.viewport(1024, 720);
+  mountFixture();
+
+  // 1) Hover Trigger A, then open Trigger B via keyboard -> stale Trigger A coords must not form a corridor.
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  const alpha = page.getByRole("menuitem", { name: "Alpha Sub" });
+  const beta = page.getByRole("menuitem", { name: "Beta Sub" });
+  const alphaRect = rectOf(alpha.element());
+  const alphaPoint = { x: Math.round(alphaRect.left + 24), y: Math.round(alphaRect.top + 18) };
+  await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+  await expect.element(page.getByRole("menuitem", { name: "Alpha Low" })).toBeVisible();
+
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(beta).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  const beta1 = page.getByRole("menuitem", { name: "Beta 1" });
+  await expect.element(beta1).toBeVisible();
+  // Moving across the old Alpha trigger point must not keep Beta open via a stale Safe Triangle.
+  await moveMouse(alphaPoint, { x: Math.round(alphaRect.left + 120), y: alphaPoint.y }, 2);
+  expect(document.querySelector("[data-submenu-transit]")).toBeNull();
+  await expect.element(beta1).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  // 2) Overlapping higher z-index external element inside the corridor still receives mousemove/mouseover
+  //    and receives no synthetic mousemove after the 150ms rest-hide timer.
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  await expect.element(alpha).toBeVisible();
+  const overlayAlphaRect = rectOf(alpha.element());
+  const overlayBetaRect = rectOf(beta.element());
+  const start = {
+    x: Math.round(overlayAlphaRect.left + 24),
+    y: Math.round(overlayAlphaRect.top + 18),
+  };
+  await moveMouse({ x: 0, y: 0 }, start, 2);
+  const alphaLow = page.getByRole("menuitem", { name: "Alpha Low" });
+  await expect.element(alphaLow).toBeVisible();
+
+  const overlay = document.createElement("div");
+  const corridorX = Math.round(overlayBetaRect.left + 90);
+  const corridorY = Math.round(overlayBetaRect.top + 18);
+  overlay.style.cssText = `position: fixed; left: ${corridorX - 20}px; top: ${corridorY - 12}px; width: 40px; height: 24px; z-index: 200;`;
+  document.body.appendChild(overlay);
+  let overlayMouseMoves = 0;
+  let overlayMouseOvers = 0;
+  overlay.addEventListener("mousemove", () => {
+    overlayMouseMoves += 1;
+  });
+  overlay.addEventListener("mouseover", () => {
+    overlayMouseOvers += 1;
+  });
+  try {
+    await moveMouse(start, { x: corridorX, y: corridorY }, 4);
+    expect(overlayMouseMoves).toBeGreaterThanOrEqual(1);
+    expect(overlayMouseOvers).toBeGreaterThanOrEqual(1);
+    const movesBeforeRest = overlayMouseMoves;
+    await sleep(220);
+    await expect.element(alphaLow).not.toBeInTheDocument();
+    expect(overlayMouseMoves).toBe(movesBeforeRest);
+    await userEvent.keyboard("{Escape}");
+  } finally {
+    overlay.remove();
+  }
+});

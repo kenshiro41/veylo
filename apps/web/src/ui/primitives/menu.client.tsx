@@ -14,6 +14,7 @@ import {
 import {
   createContext,
   forwardRef,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -63,6 +64,10 @@ function useMenuTriggerPointerValue() {
         if (lastPointerTypeRef.current === "mouse") {
           lastPointRef.current = [event.clientX, event.clientY];
         }
+      },
+      resetForKeyboard: () => {
+        lastPointRef.current = null;
+        lastPointerTypeRef.current = "keyboard";
       },
     };
   });
@@ -129,12 +134,31 @@ export function MenuRoot({ children, ...props }: MenuProviderProps) {
   );
 }
 
-export function MenuTrigger({ children, ...props }: MenuButtonProps) {
-  return <MenuButton {...props}>{children}</MenuButton>;
+function useKeyboardResetHandler<T>(onKeyDown: ((event: T) => void) | undefined) {
+  const pointer = useContext(MenuTriggerPointerContext);
+  return (event: T) => {
+    pointer?.resetForKeyboard();
+    onKeyDown?.(event);
+  };
+}
+
+export function MenuTrigger({
+  children,
+  onKeyDown,
+  ...props
+}: Omit<MenuButtonProps, "onKeyDown"> & {
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void;
+}) {
+  const handleKeyDown = useKeyboardResetHandler<ReactKeyboardEvent<HTMLElement>>(onKeyDown);
+  return (
+    <MenuButton {...props} onKeyDown={handleKeyDown}>
+      {children}
+    </MenuButton>
+  );
 }
 
 export const MenuDropdown = forwardRef<HTMLDivElement, MenuProps>(function MenuDropdown(
-  { children, hideOnHoverOutside: hideProp, disablePointerEventsOnApproach, ...props },
+  { children, hideOnHoverOutside: hideProp, disablePointerEventsOnApproach, onKeyDown, ...props },
   ref,
 ) {
   const store = useMenuContext();
@@ -143,11 +167,14 @@ export const MenuDropdown = forwardRef<HTMLDivElement, MenuProps>(function MenuD
   const { hideOnHoverOutside } = useSubmenuSafeTriangle(store, menuRef, childrenRef);
   const isSubmenu = Boolean(store?.parent);
   useImperativeHandle<HTMLDivElement | null, HTMLDivElement | null>(ref, () => menuRef.current);
+  const handleKeyDown =
+    useKeyboardResetHandler<Parameters<NonNullable<MenuProps["onKeyDown"]>>[0]>(onKeyDown);
 
   return (
     <Menu
       {...props}
       ref={menuRef}
+      onKeyDown={handleKeyDown}
       disablePointerEventsOnApproach={isSubmenu ? false : disablePointerEventsOnApproach}
       hideOnHoverOutside={hideProp ?? hideOnHoverOutside}
     >
@@ -166,6 +193,7 @@ function useSubTriggerPointerHandlers(
   onPointerMove: AriakitMenuItemProps["onPointerMove"],
   onPointerDown: AriakitMenuItemProps["onPointerDown"],
   onMouseMove: AriakitMenuItemProps["onMouseMove"],
+  onKeyDown: AriakitMenuItemProps["onKeyDown"],
 ) {
   const pointer = useContext(MenuTriggerPointerContext);
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -188,7 +216,11 @@ function useSubTriggerPointerHandlers(
     pointer?.recordPointer({ clientX: event.clientX, clientY: event.clientY });
     onMouseMove?.(event);
   };
-  return { handlePointerMove, handlePointerDown, handleMouseMove };
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    pointer?.resetForKeyboard();
+    onKeyDown?.(event);
+  };
+  return { handlePointerMove, handlePointerDown, handleMouseMove, handleKeyDown };
 }
 
 export const MenuItem = forwardRef<HTMLDivElement, SharedMenuItemProps>(function MenuItem(
@@ -199,6 +231,7 @@ export const MenuItem = forwardRef<HTMLDivElement, SharedMenuItemProps>(function
     onPointerMove,
     onPointerDown,
     onMouseMove,
+    onKeyDown,
     children,
     className,
     disabled,
@@ -207,11 +240,8 @@ export const MenuItem = forwardRef<HTMLDivElement, SharedMenuItemProps>(function
   },
   ref,
 ) {
-  const { handlePointerMove, handlePointerDown, handleMouseMove } = useSubTriggerPointerHandlers(
-    onPointerMove,
-    onPointerDown,
-    onMouseMove,
-  );
+  const { handlePointerMove, handlePointerDown, handleMouseMove, handleKeyDown } =
+    useSubTriggerPointerHandlers(onPointerMove, onPointerDown, onMouseMove, onKeyDown);
   if (subTrigger) {
     const item = (
       <AriakitMenuItem
@@ -220,6 +250,7 @@ export const MenuItem = forwardRef<HTMLDivElement, SharedMenuItemProps>(function
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}
         onMouseMove={handleMouseMove}
+        onKeyDown={handleKeyDown}
       />
     );
     return (
@@ -247,6 +278,7 @@ export const MenuItem = forwardRef<HTMLDivElement, SharedMenuItemProps>(function
       onPointerMove={onPointerMove}
       onPointerDown={onPointerDown}
       onMouseMove={onMouseMove}
+      onKeyDown={handleKeyDown}
     >
       {children}
     </AriakitMenuItem>
