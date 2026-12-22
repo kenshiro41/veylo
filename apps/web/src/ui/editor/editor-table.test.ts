@@ -1,9 +1,13 @@
 import { BlockNoteEditor } from "@blocknote/core";
+import { TableHandlesExtension } from "@blocknote/core/extensions";
+import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
+import { BlockNoteViewRaw, ComponentsContext, TableHandlesController } from "@blocknote/react";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/application/pages/editor-schema.client";
@@ -16,16 +20,21 @@ import {
 import { extractTableTextGrid } from "@/application/pages/table-tsv";
 import { EDITOR_TABLE_OPTIONS, normalizeTableContent } from "@/application/pages/table-utils";
 import { getEditorHistoryState } from "@/ui/editor/editor-block-actions.client";
+import { editorComponents } from "@/ui/editor/editor-components.client";
+import { EditorTableCellHandle, EditorTableHandle } from "@/ui/editor/editor-controllers.client";
 import {
   addTableColumn,
   addTableRow,
+  copyTableAsTsv,
   deleteTableColumn,
   deleteTableRow,
   getTableBlockContext,
   getTableCursorContext,
   mergeTableNeighbor,
+  mergeTableSelection,
   moveTableColumn,
   moveTableRow,
+  resetActiveTableColumnWidths,
   setTableCellColor,
   splitActiveTableCell,
   toggleTableHeader,
@@ -37,6 +46,7 @@ import {
 } from "@/ui/editor/editor-table-extension.client";
 import { TablePreview } from "@/ui/page-preview-blocks";
 import { createItem } from "@veylo/core";
+import styles from "@/ui/editor/editor.module.css";
 
 let container: HTMLDivElement;
 let activeEditor: typeof editorSchema.BlockNoteEditor | undefined;
@@ -195,11 +205,11 @@ describe("table editing integration", () => {
     expect(tableGrid(editor, "t2")[0][0]).toContain("B1");
 
     // CRDT snapshot round-trip
-    const page = loadPage({ ...createItem(), blocks: [mergedBlock] }, crypto.randomUUID());
-    prepareBody(page);
-    const reopened = loadPage(snapshotPage(page), page.base);
+    const loadedPage = loadPage({ ...createItem(), blocks: [mergedBlock] }, crypto.randomUUID());
+    prepareBody(loadedPage);
+    const reopened = loadPage(snapshotPage(loadedPage), loadedPage.base);
     const roundTripped = readPage(reopened).blocks[0];
-    page.doc.destroy();
+    loadedPage.doc.destroy();
     reopened.doc.destroy();
     expect(roundTripped).toMatchObject({ type: "table" });
 
@@ -297,5 +307,407 @@ describe("table editing integration", () => {
     ]);
     editor.undo();
     expect(tableGrid(editor, "t3")[0][0]).toBe("L1");
+  });
+
+  it("handles row/column colors, width resets, TSV clipboard results, paste delegation, and guards", async () => {
+    const { editor } = mountEditor([
+      { id: "p0", type: "paragraph", content: "outside table" },
+      {
+        id: "t4",
+        type: "table",
+        content: {
+          type: "tableContent",
+          columnWidths: [140, 140],
+          rows: [
+            { cells: [{ type: "tableCell", content: "Merged", props: { colspan: 2 } }] },
+            { cells: ["A2", "B2"] },
+          ],
+        },
+      },
+    ]);
+
+    // Actions on a non-table block must safely return false.
+    expect(addTableRow(editor, "below", { blockId: "p0", rowIndex: 0 })).toBe(false);
+    expect(addTableColumn(editor, "right", { blockId: "p0", colIndex: 0 })).toBe(false);
+    expect(deleteTableRow(editor, { blockId: "p0", rowIndex: 0 })).toBe(false);
+    expect(deleteTableColumn(editor, { blockId: "p0", colIndex: 0 })).toBe(false);
+    expect(moveTableRow(editor, "down", { blockId: "p0", rowIndex: 0 })).toBe(false);
+    expect(moveTableColumn(editor, "right", { blockId: "p0", colIndex: 0 })).toBe(false);
+    expect(toggleTableHeader(editor, "row", "p0")).toBe(false);
+    expect(mergeTableNeighbor(editor, "down", { blockId: "p0", rowIndex: 0, colIndex: 0 })).toBe(
+      false,
+    );
+    expect(splitActiveTableCell(editor, { blockId: "p0", rowIndex: 0, colIndex: 0 })).toBe(false);
+    expect(
+      setTableCellColor(editor, {
+        kind: "text",
+        color: "blue",
+        scope: "row",
+        target: { blockId: "p0", rowIndex: 0, colIndex: 0 },
+      }),
+    ).toBe(false);
+    expect(await copyTableAsTsv(editor)).toBe(false);
+
+    // Row and column scoped colors (column spans deduplicated across colspan=2 row).
+    expect(
+      setTableCellColor(editor, {
+        kind: "text",
+        color: "blue",
+        scope: "row",
+        target: { blockId: "t4", rowIndex: 1, colIndex: 0 },
+      }),
+    ).toBe(true);
+    expect(
+      setTableCellColor(editor, {
+        kind: "background",
+        color: "green",
+        scope: "column",
+        target: { blockId: "t4", rowIndex: 1, colIndex: 0 },
+      }),
+    ).toBe(true);
+    const coloredBlock = editor.getBlock("t4");
+    if (!coloredBlock || coloredBlock.type !== "table") throw new Error("Missing t4");
+    const colored = normalizeTableContent(coloredBlock.content);
+    expect(colored.rows[1]?.cells[0]?.props.textColor).toBe("blue");
+    expect(colored.rows[1]?.cells[1]?.props.textColor).toBe("blue");
+    expect(colored.rows[0]?.cells[0]?.props.backgroundColor).toBe("green");
+    expect(colored.rows[1]?.cells[0]?.props.backgroundColor).toBe("green");
+
+    // Reset column widths: true when custom widths present, false once cleared.
+    expect(resetActiveTableColumnWidths(editor, "t4")).toBe(true);
+    expect(resetActiveTableColumnWidths(editor, "t4")).toBe(false);
+
+    // Merge down after splitting row 0 back into 2 columns.
+    expect(splitActiveTableCell(editor, { blockId: "t4", rowIndex: 0, colIndex: 0 })).toBe(true);
+    expect(mergeTableNeighbor(editor, "down", { blockId: "t4", rowIndex: 0, colIndex: 0 })).toBe(
+      true,
+    );
+    expect(getTableBlockContext(editor, "t4", { row: 0, col: 0 })?.cell.props.rowspan).toBe(2);
+
+    // Single-cell mergeTableSelection returns false; multi-cell wrapper merges cleanly.
+    const td = container.querySelector("td");
+    if (!td) throw new Error("Missing td");
+    focusCellDom(editor, td);
+    expect(mergeTableSelection(editor)).toBe(false);
+    expect(splitActiveTableCell(editor, { blockId: "t4", rowIndex: 0, colIndex: 0 })).toBe(true);
+
+    // TSV clipboard success & failure branches.
+    const originalDescriptor = Object.getOwnPropertyDescriptor(navigator.clipboard, "writeText");
+    const written: string[] = [];
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (text: string) => {
+        written.push(text);
+      },
+    });
+    try {
+      expect(await copyTableAsTsv(editor)).toBe(true);
+      expect(written[0]).toContain("Merged");
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async () => {
+          throw new Error("denied");
+        },
+      });
+      expect(await copyTableAsTsv(editor)).toBe(false);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(navigator.clipboard, "writeText", originalDescriptor);
+      }
+    }
+
+    // Paste delegation branches.
+    let delegated = 0;
+    const delegate = () => {
+      delegated += 1;
+      return false;
+    };
+    const bnTransfer = new DataTransfer();
+    bnTransfer.setData("blocknote/html", "<p>x</p>");
+    expect(
+      handleEditorPaste({
+        event: new ClipboardEvent("paste", { clipboardData: bnTransfer }),
+        editor,
+        defaultPasteHandler: delegate,
+      }),
+    ).toBe(false);
+    const htmlTableTransfer = new DataTransfer();
+    htmlTableTransfer.setData("text/html", "<table><tr><td>1</td></tr></table>");
+    expect(
+      handleEditorPaste({
+        event: new ClipboardEvent("paste", { clipboardData: htmlTableTransfer }),
+        editor,
+        defaultPasteHandler: delegate,
+      }),
+    ).toBe(false);
+    const plainTransfer = new DataTransfer();
+    plainTransfer.setData("text/plain", "single cell text");
+    expect(
+      handleEditorPaste({
+        event: new ClipboardEvent("paste", { clipboardData: plainTransfer }),
+        editor,
+        defaultPasteHandler: delegate,
+      }),
+    ).toBe(false);
+    expect(delegated).toBe(3);
+
+    // Non-editable editor and Shift+Tab / non-last-cell Tab / copy guards.
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
+    );
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+    );
+    const copyTransfer = new DataTransfer();
+    container.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: copyTransfer, bubbles: true }),
+    );
+    expect(copyTransfer.getData("text/plain")).toBe("");
+    editor.isEditable = false;
+    const tsvTransfer = new DataTransfer();
+    tsvTransfer.setData("text/plain", "1\t2\n3\t4");
+    expect(
+      handleEditorPaste({
+        event: new ClipboardEvent("paste", { clipboardData: tsvTransfer }),
+        editor,
+        defaultPasteHandler: delegate,
+      }),
+    ).toBe(false);
+    editor.isEditable = true;
+    editor.setTextCursorPosition("p0");
+    expect(
+      handleEditorPaste({
+        event: new ClipboardEvent("paste", { clipboardData: tsvTransfer }),
+        editor,
+        defaultPasteHandler: delegate,
+      }),
+    ).toBe(false);
+
+    // Multi-cell mergeTableSelection and TSV copy handler via spied TableHandlesExtension selection.
+    focusCellDom(editor, container.querySelectorAll("td")[0]);
+    const handles = editor.getExtension(TableHandlesExtension);
+    if (!handles) throw new Error("Missing TableHandlesExtension");
+    const spy = vi.spyOn(handles, "getCellSelection").mockReturnValue({
+      from: { row: 0, col: 0 },
+      to: { row: 0, col: 1 },
+      cells: [
+        { row: 0, col: 0 },
+        { row: 0, col: 1 },
+      ],
+    });
+    try {
+      const multiCopyTransfer = new DataTransfer();
+      container.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: multiCopyTransfer, bubbles: true }),
+      );
+      expect(multiCopyTransfer.getData("text/plain")).toContain("\t");
+      expect(mergeTableSelection(editor)).toBe(true);
+      expect(getTableBlockContext(editor, "t4", { row: 0, col: 0 })?.cell.props.colspan).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("drives desktop table row, column, and cell handle menus", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    await page.viewport(1280, 900);
+    const doc = new Y.Doc();
+    const editor = BlockNoteEditor.create(
+      withCollaboration({
+        schema: editorSchema,
+        tables: EDITOR_TABLE_OPTIONS,
+        dictionary: ja,
+        collaboration: {
+          fragment: doc.getXmlFragment("body"),
+          user: { name: "tester", color: "#2563eb" },
+        },
+      }),
+    );
+    const root = createRoot(container);
+    container.style.padding = "48px";
+    try {
+      flushSync(() => {
+        root.render(
+          createElement(
+            ComponentsContext.Provider,
+            { value: editorComponents },
+            createElement(
+              BlockNoteViewRaw<
+                typeof editorSchema.blockSchema,
+                typeof editorSchema.inlineContentSchema,
+                typeof editorSchema.styleSchema
+              >,
+              {
+                className: `veylo-editor ${styles.root}`,
+                editor,
+                theme: "light",
+                sideMenu: false,
+                formattingToolbar: false,
+                slashMenu: false,
+                linkToolbar: false,
+                filePanel: false,
+                tableHandles: false,
+                emojiPicker: false,
+              },
+              createElement(TableHandlesController, {
+                tableHandle: EditorTableHandle,
+                tableCellHandle: EditorTableCellHandle,
+              }),
+            ),
+          ),
+        );
+      });
+      editor.replaceBlocks(editor.document, [
+        {
+          id: "t-desk",
+          type: "table",
+          content: {
+            type: "tableContent",
+            columnWidths: [140, 140],
+            rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+          },
+        },
+      ]);
+
+      const firstCell = page.elementLocator(container.querySelectorAll("td")[0]);
+      await userEvent.hover(firstCell);
+      await expect
+        .poll(() => container.querySelectorAll(".bn-table-handle").length)
+        .toBeGreaterThanOrEqual(2);
+
+      // Row handle menu (first handle)
+      const openRowMenu = async (rowIndex = 0) => {
+        const cell = container.querySelectorAll("tr")[rowIndex]?.querySelector("td, th");
+        if (!cell) throw new Error(`Missing row ${rowIndex} cell`);
+        await userEvent.hover(page.elementLocator(cell));
+        await userEvent.click(
+          page.elementLocator(container.querySelectorAll(".bn-table-handle")[0]),
+        );
+      };
+      await openRowMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.add_below_menuitem }),
+      );
+      await expect.poll(() => tableGrid(editor, "t-desk").length).toBe(3);
+
+      await openRowMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.add_above_menuitem }),
+      );
+      await expect.poll(() => tableGrid(editor, "t-desk").length).toBe(4);
+
+      await openRowMenu(0);
+      await userEvent.click(page.getByRole("menuitem", { name: "行を下へ移動" }));
+      await openRowMenu(1);
+      await userEvent.click(page.getByRole("menuitem", { name: "行を上へ移動" }));
+      await openRowMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.drag_handle.header_row_menuitem }),
+      );
+      await openRowMenu(0);
+      await userEvent.click(page.getByRole("menuitem", { name: ja.drag_handle.colors_menuitem }));
+      await userEvent.click(
+        page
+          .getByRole("menuitem", {
+            name: `${ja.color_picker.text_title}: ${ja.color_picker.colors.blue}`,
+          })
+          .first(),
+      );
+      await openRowMenu(0);
+      await userEvent.click(page.getByRole("menuitem", { name: ja.drag_handle.colors_menuitem }));
+      await userEvent.click(
+        page
+          .getByRole("menuitem", {
+            name: `${ja.color_picker.background_title}: ${ja.color_picker.colors.yellow}`,
+          })
+          .first(),
+      );
+      await openRowMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.delete_row_menuitem }),
+      );
+      await expect.poll(() => tableGrid(editor, "t-desk").length).toBe(3);
+
+      // Column handle menu (second handle)
+      const openColMenu = async (colIndex = 0) => {
+        const rows = Array.from(container.querySelectorAll("tr"));
+        const targetRow = rows.at(1) ?? rows.at(0);
+        const cell = targetRow
+          ? Array.from(targetRow.querySelectorAll("td, th")).at(colIndex)
+          : null;
+        if (!cell) throw new Error(`Missing column ${colIndex} cell`);
+        await userEvent.hover(page.elementLocator(cell));
+        await userEvent.click(
+          page.elementLocator(container.querySelectorAll(".bn-table-handle")[1]),
+        );
+      };
+      await openColMenu(0);
+      await userEvent.click(page.getByRole("menuitem", { name: "列幅を均等化" }));
+      await expect
+        .poll(() => {
+          const blk = editor.getBlock("t-desk");
+          return (
+            blk?.type === "table" &&
+            normalizeTableContent(blk.content).columnWidths.every((w) => w === undefined)
+          );
+        })
+        .toBe(true);
+
+      await openColMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.add_right_menuitem }),
+      );
+      await expect.poll(() => tableGrid(editor, "t-desk")[0]?.length).toBe(3);
+      await openColMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.add_left_menuitem }),
+      );
+      await expect.poll(() => tableGrid(editor, "t-desk")[0]?.length).toBe(4);
+      await openColMenu(0);
+      await userEvent.click(page.getByRole("menuitem", { name: "列を右へ移動" }));
+      await openColMenu(1);
+      await userEvent.click(page.getByRole("menuitem", { name: "列を左へ移動" }));
+      await openColMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.drag_handle.header_column_menuitem }),
+      );
+      await openColMenu(0);
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.delete_column_menuitem }),
+      );
+      await expect.poll(() => tableGrid(editor, "t-desk")[0]?.length).toBe(3);
+
+      // Cell handle menu
+      const openCellMenu = async () => {
+        await userEvent.hover(page.elementLocator(container.querySelectorAll("td, th")[0]));
+        await expect
+          .poll(() => container.querySelector(".bn-table-cell-handle") !== null)
+          .toBe(true);
+        const cellHandle = container.querySelector(".bn-table-cell-handle");
+        if (!cellHandle) throw new Error("Missing table cell handle");
+        await userEvent.click(page.elementLocator(cellHandle));
+      };
+      await openCellMenu();
+      await userEvent.click(page.getByRole("menuitem", { name: "右のセルと結合" }));
+      await expect.poll(() => container.querySelector('[colspan="2"]')).not.toBeNull();
+      await openCellMenu();
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
+      );
+      await expect.poll(() => container.querySelector('[colspan="2"]')).toBeNull();
+      await openCellMenu();
+      await userEvent.click(page.getByRole("menuitem", { name: "下のセルと結合" }));
+      await expect.poll(() => container.querySelector('[rowspan="2"]')).not.toBeNull();
+      await openCellMenu();
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
+      );
+      await expect.poll(() => container.querySelector('[rowspan="2"]')).toBeNull();
+    } finally {
+      flushSync(() => root.unmount());
+      doc.destroy();
+      await page.viewport(prevW, prevH);
+    }
   });
 });
