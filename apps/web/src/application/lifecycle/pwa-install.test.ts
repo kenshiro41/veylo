@@ -62,4 +62,53 @@ describe("pwa-install.client", () => {
       stop();
     }
   });
+
+  it("restores the deferred prompt on transient prompt() failure and discards it on InvalidStateError", async () => {
+    const stop = startPwaInstallTracking();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      flushSync(() => root.render(createElement(Probe)));
+
+      const transientPrompt = vi
+        .fn<() => Promise<void>>()
+        .mockRejectedValueOnce(new Error("user gesture expired"))
+        .mockResolvedValueOnce(undefined);
+      const transientEvent = new Event("beforeinstallprompt", { cancelable: true });
+      Object.defineProperty(transientEvent, "prompt", { value: transientPrompt });
+      Object.defineProperty(transientEvent, "userChoice", {
+        value: Promise.resolve({ outcome: "accepted" }),
+      });
+
+      flushSync(() => {
+        window.dispatchEvent(transientEvent);
+      });
+      expect(host.textContent).toBe("prompt");
+      expect(await promptPwaInstall()).toBe("unavailable");
+      expect(host.textContent).toBe("prompt");
+      expect(await promptPwaInstall()).toBe("accepted");
+      expect(transientPrompt).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toBe("unavailable");
+
+      const invalidPrompt = vi.fn(async () => {
+        throw new DOMException("already used", "InvalidStateError");
+      });
+      const invalidEvent = new Event("beforeinstallprompt", { cancelable: true });
+      Object.defineProperty(invalidEvent, "prompt", { value: invalidPrompt });
+      Object.defineProperty(invalidEvent, "userChoice", {
+        value: Promise.resolve({ outcome: "dismissed" }),
+      });
+
+      flushSync(() => {
+        window.dispatchEvent(invalidEvent);
+      });
+      expect(host.textContent).toBe("prompt");
+      expect(await promptPwaInstall()).toBe("unavailable");
+      expect(host.textContent).toBe("unavailable");
+    } finally {
+      flushSync(() => root.unmount());
+      stop();
+    }
+  });
 });

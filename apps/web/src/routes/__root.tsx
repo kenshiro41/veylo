@@ -3,6 +3,7 @@ import { type ReactNode, useEffect } from "react";
 import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import {
   LIGHT_THEME_COLOR,
+  statusBarStyleForMode,
   THEME_INIT_SCRIPT,
   themeColorForMode,
   useTheme,
@@ -46,6 +47,9 @@ function RootDocument({ children }: { children: ReactNode }) {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", themeColorForMode(dark));
+    document
+      .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
+      ?.setAttribute("content", statusBarStyleForMode(dark));
   }, [dark]);
   return (
     <html lang="ja" data-mode={dark ? "dark" : "light"}>

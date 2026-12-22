@@ -83,15 +83,31 @@ export function startPwaInstallTracking(): () => void {
   };
 }
 
+function restoreDeferredPrompt(promptEvent: BeforeInstallPromptEvent) {
+  if (!trackingActive || deferredPrompt !== null) return;
+  deferredPrompt = promptEvent;
+  emit();
+}
+
 /** Invoke the stored browser install prompt when supported. */
 export async function promptPwaInstall(): Promise<"accepted" | "dismissed" | "unavailable"> {
   const promptEvent = deferredPrompt;
   if (!trackingActive || !promptEvent) return "unavailable";
   deferredPrompt = null;
   emit();
-  await promptEvent.prompt();
-  const choice = await promptEvent.userChoice;
-  return choice.outcome;
+  let promptShown = false;
+  try {
+    await promptEvent.prompt();
+    promptShown = true;
+    const choice = await promptEvent.userChoice;
+    return choice.outcome;
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : undefined;
+    if (!promptShown && errorName !== "InvalidStateError") {
+      restoreDeferredPrompt(promptEvent);
+    }
+    return "unavailable";
+  }
 }
 
 export function usePwaInstall(): PwaInstallState {

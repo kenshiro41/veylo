@@ -117,15 +117,30 @@ test("theme-color meta syncs dynamically and persists dark mode before paint wit
 
   await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#f8faff");
+  await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute(
+    "content",
+    "default",
+  );
 
   await page.getByRole("button", { name: "テーマ切り替え", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0d0d0d");
+  await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute(
+    "content",
+    "black",
+  );
 
   await page.reload({ waitUntil: "domcontentloaded" });
   const initialState = await page.evaluate(() => ({
     mode: document.documentElement.dataset.mode,
     themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+    statusBarStyle: document
+      .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
+      ?.getAttribute("content"),
   }));
-  expect(initialState).toEqual({ mode: "dark", themeColor: "#0d0d0d" });
+  expect(initialState).toEqual({
+    mode: "dark",
+    themeColor: "#0d0d0d",
+    statusBarStyle: "black",
+  });
 });
