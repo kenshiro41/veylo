@@ -50,6 +50,7 @@ for (const theme of ["light", "dark"] as const) {
       expect(clipboard).toContain("const url =");
 
       await codeBlock.locator("code").click();
+      await expect(page.getByLabel("ページ本文")).toBeFocused();
       await page.keyboard.press("End");
       await page.keyboard.press("Enter");
       await page.keyboard.press("Tab");

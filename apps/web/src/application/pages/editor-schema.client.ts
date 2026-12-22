@@ -256,11 +256,12 @@ function jumpToHeading(
   },
   headingId: string,
 ): void {
-  const escaped =
-    typeof CSS !== "undefined" && typeof CSS.escape === "function"
-      ? CSS.escape(headingId)
-      : headingId;
-  const target = editor.domElement?.querySelector<HTMLElement>(`[data-id="${escaped}"]`);
+  const target =
+    (editor.domElement
+      ? Array.from(editor.domElement.querySelectorAll<HTMLElement>("[data-id]")).find(
+          (el) => el.dataset.id === headingId,
+        )
+      : undefined) ?? null;
   if (target) {
     const reduceMotion =
       typeof window !== "undefined" &&
