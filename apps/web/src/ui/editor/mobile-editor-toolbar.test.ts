@@ -1,7 +1,12 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
-import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
+import {
+  BlockNoteViewRaw,
+  ComponentsContext,
+  FormattingToolbar,
+  UIModeContext,
+} from "@blocknote/react";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +21,7 @@ import { editorComponents } from "@/ui/editor/editor-components.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
+import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
 import styles from "@/ui/editor/editor.module.css";
 
 let root: Root;
@@ -317,4 +323,93 @@ it("switches callout variants via the compact callout submenu", async () => {
       })
       .toBe("warning");
   });
+});
+
+it("moves focus into MobileBlockActionsMenu on keyboard activation and preserves editor focus on mobile pointer tap", async () => {
+  await withCompactViewport(async (editor) => {
+    const first = editor.document[0];
+    editor.updateBlock(first, { content: "キーボード操作" });
+    editor.setTextCursorPosition(first);
+    editor.focus();
+
+    const trigger = page.getByRole("button", { name: "ブロック操作・その他の装飾" });
+    await expect.element(trigger).toBeVisible();
+    trigger.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
+    const firstFocused = document.activeElement;
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .poll(
+        () =>
+          menu.element().contains(document.activeElement) &&
+          document.activeElement !== firstFocused,
+      )
+      .toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+  });
+
+  // In soft-keyboard mobile UIMode, pointer tap keeps focus in editor while Enter focuses the menu.
+  const doc = new Y.Doc();
+  const editor = createCollaborativeEditor(doc);
+  try {
+    flushSync(() => {
+      root.render(
+        createElement(
+          ComponentsContext.Provider,
+          { value: editorComponents },
+          createElement(
+            UIModeContext.Provider,
+            { value: "mobile" },
+            createElement(
+              BlockNoteViewRaw<
+                typeof editorSchema.blockSchema,
+                typeof editorSchema.inlineContentSchema,
+                typeof editorSchema.styleSchema
+              >,
+              {
+                className: `veylo-editor ${styles.root}`,
+                editor,
+                theme: "light",
+                sideMenu: false,
+                formattingToolbar: false,
+                slashMenu: false,
+                linkToolbar: false,
+                filePanel: false,
+                tableHandles: false,
+                emojiPicker: false,
+              },
+              createElement(
+                FormattingToolbar,
+                null,
+                createElement(MobileBlockActionsMenu, { showFormatting: true }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+    editor.updateBlock(editor.document[0], { content: "タッチ操作" });
+    editor.setTextCursorPosition(editor.document[0]);
+    editor.focus();
+
+    const trigger = page.getByRole("button", { name: "ブロック操作・その他の装飾" });
+    await userEvent.click(trigger);
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    expect(menu.element().contains(document.activeElement)).toBe(false);
+    await userEvent.click(trigger);
+    await expect.element(menu).not.toBeInTheDocument();
+
+    trigger.element().focus();
+    await expect.element(trigger).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
+  } finally {
+    doc.destroy();
+  }
 });

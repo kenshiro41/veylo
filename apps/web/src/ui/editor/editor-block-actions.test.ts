@@ -238,7 +238,16 @@ describe("editor block actions", () => {
     expect(editor.document).toHaveLength(2);
 
     moveEditorBlock(editor, "up", second.id);
-    expect(editor.document[0]?.id).toBe(second.id);
+    expect(editor.document.map((b) => b.id)).toEqual([second.id, first.id]);
+    expect(editor.getTextCursorPosition().block.id).toBe(second.id);
+
+    moveEditorBlock(editor, "down", second.id);
+    expect(editor.document.map((b) => b.id)).toEqual([first.id, second.id]);
+    expect(editor.getTextCursorPosition().block.id).toBe(second.id);
+
+    moveEditorBlock(editor, "up", second.id);
+    expect(editor.document.map((b) => b.id)).toEqual([second.id, first.id]);
+    expect(editor.getTextCursorPosition().block.id).toBe(second.id);
 
     turnBlockInto(editor, second.id, { type: "heading", props: { level: 2 } });
     expect(editor.document[0]?.type).toBe("heading");
@@ -253,6 +262,15 @@ describe("editor block actions", () => {
     deleteEditorBlock(editor, second.id);
     expect(editor.document).toHaveLength(1);
     expect(editor.document[0]?.id).toBe(first.id);
+
+    const [divider] = editor.insertBlocks([{ type: "divider" }], first, "after");
+    editor.setTextCursorPosition(divider);
+    moveEditorBlock(editor, "up", divider.id);
+    expect(editor.document.map((b) => b.id)).toEqual([divider.id, first.id]);
+    expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
+    moveEditorBlock(editor, "down", divider.id);
+    expect(editor.document.map((b) => b.id)).toEqual([first.id, divider.id]);
+    expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
     doc.destroy();
   });
 
