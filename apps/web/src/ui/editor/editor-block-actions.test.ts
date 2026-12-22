@@ -220,6 +220,23 @@ describe("editor block actions", () => {
     expect(firstCaps.canMoveDown).toBe(true);
     expect(firstCaps.canTurnInto).toBe(true);
     expect(firstCaps.canChangeColor).toBe(true);
+    expect(firstCaps.canNest).toBe(false);
+    expect(firstCaps.canUnnest).toBe(false);
+
+    // Querying and nesting/unnesting a non-cursor block uses targetBlockId semantics.
+    editor.setTextCursorPosition(first);
+    const nonCursorSecondCaps = getBlockActionCapabilities(editor, second.id);
+    expect(nonCursorSecondCaps.canNest).toBe(true);
+    expect(nonCursorSecondCaps.canUnnest).toBe(false);
+    nestEditorBlock(editor, second.id);
+    expect(editor.document).toHaveLength(1);
+    expect(editor.document[0]?.children[0]?.id).toBe(second.id);
+    editor.setTextCursorPosition(first);
+    const nestedNonCursorCaps = getBlockActionCapabilities(editor, second.id);
+    expect(nestedNonCursorCaps.canNest).toBe(false);
+    expect(nestedNonCursorCaps.canUnnest).toBe(true);
+    unnestEditorBlock(editor, second.id);
+    expect(editor.document).toHaveLength(2);
 
     editor.setTextCursorPosition(second);
     const secondCaps = getBlockActionCapabilities(editor, second.id);
@@ -269,6 +286,21 @@ describe("editor block actions", () => {
     moveEditorBlock(editor, "down", divider.id);
     expect(editor.document.map((b) => b.id)).toEqual([first.id, divider.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
+
+    // Deleting a block adjacent to a non-inline divider moves cursor safely without "end".
+    const [afterDivider] = editor.insertBlocks(
+      [{ type: "paragraph", content: "削除対象" }],
+      divider,
+      "after",
+    );
+    editor.setTextCursorPosition(afterDivider, "end");
+    deleteEditorBlock(editor, afterDivider.id);
+    expect(editor.document.map((b) => b.id)).toEqual([first.id, divider.id]);
+    expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
+
+    // Unknown targetBlockId is safely ignored.
+    nestEditorBlock(editor, "missing-block");
+    unnestEditorBlock(editor, "missing-block");
     doc.destroy();
   });
 

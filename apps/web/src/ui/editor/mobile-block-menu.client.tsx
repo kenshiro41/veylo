@@ -54,8 +54,8 @@ function useBlockActions(editor: VeyloEditor, blockId: string) {
   return {
     moveUp: () => moveEditorBlock(editor, "up", blockId),
     moveDown: () => moveEditorBlock(editor, "down", blockId),
-    nest: () => nestEditorBlock(editor),
-    unnest: () => unnestEditorBlock(editor),
+    nest: () => nestEditorBlock(editor, blockId),
+    unnest: () => unnestEditorBlock(editor, blockId),
     duplicate: () => duplicateEditorBlock(editor, blockId),
     remove: () => deleteEditorBlock(editor, blockId),
   };
