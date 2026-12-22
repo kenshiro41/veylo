@@ -407,13 +407,37 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
 
   await page.locator(".bn-trailing-block").click();
   await expect(page.getByLabel("ページ本文")).toBeFocused();
-  await page.keyboard.type("undo-probe");
-  const probe = page.getByText("undo-probe", { exact: true });
-  await expect(probe).toBeVisible();
-
   const syncStatus = page.getByTestId("sync-status-button");
-  await expect(syncStatus).toHaveAccessibleName("この端末に保存しています…");
   await expect(syncStatus).toHaveAccessibleName("この端末に保存");
+  const probe = page.getByText("undo-probe", { exact: true });
+  const saveObserver = await syncStatus.evaluateHandle((el) => {
+    const state = { sawSaving: false, done: false };
+    const observer = new MutationObserver(() => {
+      const label = el.getAttribute("aria-label");
+      if (label === "この端末に保存しています…") {
+        state.sawSaving = true;
+      } else if (state.sawSaving && label === "この端末に保存") {
+        state.done = true;
+        observer.disconnect();
+      }
+    });
+    if (el.getAttribute("aria-label") === "この端末に保存しています…") {
+      state.sawSaving = true;
+    }
+    observer.observe(el, { attributes: true, attributeFilter: ["aria-label"] });
+    return {
+      isDone: () => state.done,
+      dispose: () => observer.disconnect(),
+    };
+  });
+  try {
+    await page.keyboard.type("undo-probe");
+    await expect(probe).toBeVisible();
+    await page.waitForFunction((handle) => handle.isDone(), saveObserver);
+  } finally {
+    await saveObserver.evaluate((handle) => handle.dispose());
+    await saveObserver.dispose();
+  }
 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(probe).toHaveCount(0);

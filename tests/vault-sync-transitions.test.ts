@@ -145,9 +145,9 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
     expect(conflictsSpy.mock.calls.length).toBe(1);
     onlineSpy.mockRestore();
+    expect(socketErrors).toEqual([]);
   } finally {
     stop();
-    expect(socketErrors).toEqual([]);
   }
 });
 
@@ -216,9 +216,9 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     useVault.setState({ session });
     await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
     await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
+    expect(socketErrors).toEqual([]);
   } finally {
     stop();
-    expect(socketErrors).toEqual([]);
   }
 });
 
@@ -290,9 +290,9 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
       title: "Merged local title",
       favorite: true,
     });
+    expect(socketErrors).toEqual([]);
   } finally {
     stop();
-    expect(socketErrors).toEqual([]);
   }
 });
 
@@ -454,8 +454,8 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await lockVault();
     await openVault(initial.recoveryKey);
     expect(await currentDb().queue.toArray()).toEqual(savedQueue);
+    expect(socketErrors).toEqual([]);
   } finally {
     stop();
-    expect(socketErrors).toEqual([]);
   }
 });

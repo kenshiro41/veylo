@@ -581,11 +581,11 @@ it("discards transient swipe state on pointercancel, viewport resize, and works 
     dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
     dispatchTouchPointer(window, "pointermove", { clientX: 90, clientY: 300 });
     await page.viewport(1280, 900);
-    await expect.poll(() => workspace.classList.contains(styles.swipingOpen)).toBe(false);
-    await expect.poll(() => workspace.classList.contains(styles.swipingClose)).toBe(false);
     await expect
       .element(page.getByRole("separator", { name: "サイドバーの幅を変更" }))
       .toBeVisible();
+    await expect.poll(() => workspace.classList.contains(styles.swipingOpen)).toBe(false);
+    await expect.poll(() => workspace.classList.contains(styles.swipingClose)).toBe(false);
     dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
 
     // Back to compact view in read-only offline mode: swipe still opens sidebar

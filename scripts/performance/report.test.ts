@@ -21,7 +21,7 @@ const environment = {
   revision: "abc123",
   platform: "linux",
   arch: "x64",
-  bun: "1.4.5",
+  bun: "1.5.0",
   chromium: "159.0.0.0",
 };
 
