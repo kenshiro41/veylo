@@ -397,3 +397,13 @@ for (const viewport of [
     });
   }
 }
+
+test("nested menu renders and supports keyboard traversal in Storybook", async ({ page }) => {
+  await page.goto(storyUrl("primitives-nestedmenu--default", "light"));
+  const trigger = page.getByRole("button", { name: "操作メニューを開く", exact: true });
+  await trigger.click();
+  await expect(page.getByRole("menuitem", { name: "ブロック色", exact: true })).toBeVisible();
+  await checkAccessibility(page);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});

@@ -1551,6 +1551,13 @@
 
 .root
   :global(
+    .bn-ak-menu[data-submenu-transit="true"] .bn-ak-menu-item:hover:not([aria-expanded="true"])
+  ) {
+  background: transparent;
+}
+
+.root
+  :global(
     .bn-ak-menu-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
   ),
 .root

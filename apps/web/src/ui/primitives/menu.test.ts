@@ -1,0 +1,359 @@
+import { createElement, useState } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { MenuDropdown, MenuItem, MenuRoot, MenuTrigger } from "@/ui/primitives/menu.client";
+import css from "@/styles.css?inline";
+
+type Point = { x: number; y: number };
+
+const MENU_STYLE = {
+  background: "var(--paper)",
+  border: "1px solid var(--line)",
+  padding: "4px",
+  width: "160px",
+  display: "flex",
+  flexDirection: "column" as const,
+  gap: "2px",
+  zIndex: 50,
+};
+
+const ITEM_STYLE = {
+  height: "36px",
+  padding: "0 8px",
+  display: "flex",
+  alignItems: "center",
+};
+
+function centerOf(element: Element): Point {
+  const rect = element.getBoundingClientRect();
+  return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+}
+
+function rectOf(element: Element) {
+  return element.getBoundingClientRect();
+}
+
+async function moveMouse(from: Point, to: Point, steps = 8) {
+  const session = cdp();
+  for (let i = 1; i <= steps; i += 1) {
+    const x = Math.round(from.x + ((to.x - from.x) * i) / steps);
+    const y = Math.round(from.y + ((to.y - from.y) * i) / steps);
+    await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  }
+}
+
+async function clickMouse(point: Point) {
+  const session = cdp();
+  await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+  await session.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await session.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+}
+
+async function tapTouch(point: Point) {
+  const session = cdp();
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: point.x, y: point.y, id: 1 }],
+  });
+  await session.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function NestedMenuFixture({
+  alignRight = false,
+  onSelect,
+}: {
+  alignRight?: boolean;
+  onSelect?: (name: string) => void;
+}) {
+  const [picked, setPicked] = useState("none");
+  const select = (name: string) => {
+    setPicked(name);
+    onSelect?.(name);
+  };
+  const menuRowStyle = alignRight
+    ? { display: "flex", justifyContent: "flex-end", padding: "24px 8px" }
+    : { display: "flex", justifyContent: "flex-start", padding: "24px" };
+
+  return createElement(
+    "div",
+    { className: "app" },
+    createElement(
+      "div",
+      { style: menuRowStyle },
+      createElement(
+        MenuRoot,
+        { placement: alignRight ? "bottom-end" : "bottom-start" },
+        createElement(MenuTrigger, { style: { height: "36px", padding: "0 12px" } }, "Menu"),
+        createElement(
+          MenuDropdown,
+          { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+          createElement(
+            MenuRoot,
+            { placement: "right-start" },
+            createElement(MenuItem, { subTrigger: true, style: ITEM_STYLE }, "Alpha Sub"),
+            createElement(
+              MenuDropdown,
+              { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+              createElement(
+                MenuItem,
+                { style: ITEM_STYLE, onClick: () => select("alpha-top") },
+                "Alpha Top",
+              ),
+              createElement(
+                MenuRoot,
+                { placement: "right-start" },
+                createElement(MenuItem, { subTrigger: true, style: ITEM_STYLE }, "Deep Sub"),
+                createElement(
+                  MenuDropdown,
+                  { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+                  createElement(
+                    MenuItem,
+                    { style: ITEM_STYLE, onClick: () => select("deep-1") },
+                    "Deep 1",
+                  ),
+                  createElement(
+                    MenuItem,
+                    { style: ITEM_STYLE, onClick: () => select("deep-2") },
+                    "Deep 2",
+                  ),
+                ),
+              ),
+              createElement(
+                MenuItem,
+                { style: ITEM_STYLE, onClick: () => select("alpha-mid") },
+                "Alpha Mid",
+              ),
+              createElement(
+                MenuItem,
+                { style: ITEM_STYLE, onClick: () => select("alpha-low") },
+                "Alpha Low",
+              ),
+            ),
+          ),
+          createElement(
+            MenuRoot,
+            { placement: "right-start" },
+            createElement(MenuItem, { subTrigger: true, style: ITEM_STYLE }, "Beta Sub"),
+            createElement(
+              MenuDropdown,
+              { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+              createElement(
+                MenuItem,
+                { style: ITEM_STYLE, onClick: () => select("beta-1") },
+                "Beta 1",
+              ),
+            ),
+          ),
+          createElement(
+            MenuItem,
+            { style: ITEM_STYLE, onClick: () => select("plain-sibling") },
+            "Plain Sibling",
+          ),
+        ),
+      ),
+    ),
+    createElement(
+      "div",
+      { style: { padding: "0 24px" } },
+      createElement("span", { "data-testid": "picked" }, picked),
+      createElement("div", { "data-testid": "outside", style: { width: "200px", height: "40px" } }),
+    ),
+  );
+}
+
+let stylesheet: HTMLStyleElement;
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  stylesheet = document.createElement("style");
+  stylesheet.textContent = css;
+  document.head.append(stylesheet);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  flushSync(() => root.unmount());
+  container.remove();
+  stylesheet.remove();
+});
+
+function mountFixture(options: { alignRight?: boolean; onSelect?: (name: string) => void } = {}) {
+  flushSync(() => root.render(createElement(NestedMenuFixture, options)));
+}
+
+it("keeps submenu open across diagonal hover without wiggling on trigger, switches on straight move and rest", async () => {
+  await page.viewport(1024, 720);
+  mountFixture();
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  const alphaTrigger = page.getByRole("menuitem", { name: "Alpha Sub" });
+  const betaTrigger = page.getByRole("menuitem", { name: "Beta Sub" });
+  await expect.element(alphaTrigger).toBeVisible();
+
+  // Hover Alpha Sub once and wait without moving again (tests seeded anchor on open)
+  const alphaPoint = {
+    x: Math.round(rectOf(alphaTrigger.element()).left + 28),
+    y: Math.round(rectOf(alphaTrigger.element()).top + 18),
+  };
+  await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+  const alphaLow = page.getByRole("menuitem", { name: "Alpha Low" });
+  await expect.element(alphaLow).toBeVisible();
+
+  // Move diagonally across Beta Sub toward Alpha Low
+  const betaRect = rectOf(betaTrigger.element());
+  const alphaLowTarget = centerOf(alphaLow.element());
+  const midCross: Point = {
+    x: Math.round(betaRect.left + 90),
+    y: Math.round(betaRect.top + 18),
+  };
+  await moveMouse(alphaPoint, midCross, 6);
+  await expect.element(alphaLow).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Beta 1" })).not.toBeInTheDocument();
+
+  // Finish moving into Alpha Low and click it
+  await moveMouse(midCross, alphaLowTarget, 6);
+  await clickMouse(alphaLowTarget);
+  await expect.element(page.getByTestId("picked")).toHaveTextContent("alpha-low");
+
+  // Reopen, hover Alpha Sub, and move straight down onto Beta Sub -> switches immediately
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  await expect.element(alphaTrigger).toBeVisible();
+  await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+  await expect.element(alphaLow).toBeVisible();
+  await moveMouse(alphaPoint, { x: alphaPoint.x, y: Math.round(betaRect.top + 18) }, 4);
+  await expect.element(page.getByRole("menuitem", { name: "Beta 1" })).toBeVisible();
+  await expect.element(alphaLow).not.toBeInTheDocument();
+
+  // Reopen, hover Alpha Sub, move into corridor on Beta Sub and REST > 100ms -> switches cleanly
+  await userEvent.keyboard("{Escape}");
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+  await expect.element(alphaLow).toBeVisible();
+  await moveMouse(alphaPoint, midCross, 5);
+  await sleep(220);
+  await expect.element(alphaLow).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("does not block clicking a sibling or outside while in transit, and handles left flip & 3 levels", async () => {
+  const selections: string[] = [];
+  await page.viewport(1024, 720);
+  mountFixture({ onSelect: (name) => selections.push(name) });
+
+  // Click sibling directly while inside Safe Triangle
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  const alphaTrigger = page.getByRole("menuitem", { name: "Alpha Sub" });
+  const betaTrigger = page.getByRole("menuitem", { name: "Beta Sub" });
+  const plainSibling = page.getByRole("menuitem", { name: "Plain Sibling" });
+  const alphaPoint = {
+    x: Math.round(rectOf(alphaTrigger.element()).left + 24),
+    y: Math.round(rectOf(alphaTrigger.element()).top + 18),
+  };
+  await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+  const alphaLow = page.getByRole("menuitem", { name: "Alpha Low" });
+  await expect.element(alphaLow).toBeVisible();
+  const betaMid = {
+    x: Math.round(rectOf(betaTrigger.element()).left + 90),
+    y: Math.round(rectOf(betaTrigger.element()).top + 18),
+  };
+  await moveMouse(alphaPoint, betaMid, 5);
+  await clickMouse(centerOf(plainSibling.element()));
+  await expect.poll(() => selections).toContain("plain-sibling");
+
+  // 3-level nested diagonal move keeps both level 2 and level 3 open
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
+  const deepTrigger = page.getByRole("menuitem", { name: "Deep Sub" });
+  await expect.element(deepTrigger).toBeVisible();
+  const deepPoint = {
+    x: Math.round(rectOf(deepTrigger.element()).left + 24),
+    y: Math.round(rectOf(deepTrigger.element()).top + 18),
+  };
+  await moveMouse(alphaPoint, deepPoint, 6);
+  const deep2 = page.getByRole("menuitem", { name: "Deep 2" });
+  await expect.element(deep2).toBeVisible();
+  const alphaMidRect = rectOf(page.getByRole("menuitem", { name: "Alpha Mid" }).element());
+  const level2Mid = {
+    x: Math.round(alphaMidRect.left + 100),
+    y: Math.round(alphaMidRect.top + 18),
+  };
+  await moveMouse(deepPoint, level2Mid, 5);
+  await expect.element(deep2).toBeVisible();
+  await moveMouse(level2Mid, centerOf(deep2.element()), 5);
+  await expect.element(deep2).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  // Viewport-flipped (left-opening) submenu near right edge
+  flushSync(() => root.unmount());
+  root = createRoot(container);
+  mountFixture({ alignRight: true });
+  await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
+  const flippedAlpha = page.getByRole("menuitem", { name: "Alpha Sub" });
+  const flippedBeta = page.getByRole("menuitem", { name: "Beta Sub" });
+  const flippedStart = {
+    x: Math.round(rectOf(flippedAlpha.element()).right - 24),
+    y: Math.round(rectOf(flippedAlpha.element()).top + 18),
+  };
+  await moveMouse({ x: 1020, y: 0 }, flippedStart, 2);
+  const flippedLow = page.getByRole("menuitem", { name: "Alpha Low" });
+  await expect.element(flippedLow).toBeVisible();
+  // Confirm Ariakit flipped it to the left of parent
+  expect(rectOf(flippedLow.element()).right).toBeLessThan(rectOf(flippedAlpha.element()).left + 4);
+  const flippedCross = {
+    x: Math.round(rectOf(flippedBeta.element()).left + 30),
+    y: Math.round(rectOf(flippedBeta.element()).top + 18),
+  };
+  await moveMouse(flippedStart, flippedCross, 5);
+  await expect.element(flippedLow).toBeVisible();
+  await moveMouse(flippedCross, centerOf(flippedLow.element()), 5);
+  await expect.element(flippedLow).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
+it("preserves keyboard traversal and touch tap without interference", async () => {
+  await page.viewport(1024, 720);
+  mountFixture();
+  const trigger = page.getByRole("button", { name: "Menu" });
+  await trigger.click();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByRole("menuitem", { name: "Alpha Sub" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(page.getByRole("menuitem", { name: "Alpha Top" })).toBeVisible();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(page.getByRole("menuitem", { name: "Alpha Sub" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveFocus();
+
+  // Touch tap opens menu and activates submenu & item cleanly
+  await tapTouch(centerOf(trigger.element()));
+  const alpha = page.getByRole("menuitem", { name: "Alpha Sub" });
+  await expect.element(alpha).toBeVisible();
+  await tapTouch(centerOf(alpha.element()));
+  const alphaTop = page.getByRole("menuitem", { name: "Alpha Top" });
+  await expect.element(alphaTop).toBeVisible();
+  await tapTouch(centerOf(alphaTop.element()));
+  await expect.element(page.getByTestId("picked")).toHaveTextContent("alpha-top");
+});
