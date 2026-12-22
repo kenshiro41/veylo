@@ -16,7 +16,7 @@ import {
   hasBlockedAuthFailure,
   reserveAuthFailureAttempt,
 } from "./auth-rate-limits";
-import { liveSessionAlias, sessionDeadline } from "./authorization";
+import { liveSessionAlias, sessionDeadline, supportedDeviceSuite } from "./authorization";
 import { readCompromise, recordCompromise } from "./compromise";
 import { revokeDeviceCleanupStatements } from "./device-revocation-queries";
 import {
@@ -80,6 +80,7 @@ export class D1AccountRepository extends D1SessionRepository {
           and(
             eq(passkeys.id, id),
             eq(passkeys.counter, old),
+            supportedDeviceSuite(sql`passkeys.user_id`),
             this.authorized(sql`${passkeys.userId}`),
           ),
         )
@@ -95,7 +96,16 @@ export class D1AccountRepository extends D1SessionRepository {
       .get();
   }
   async addDevice(input: typeof devices.$inferInsert) {
-    return (await this.db.insert(devices).values(input).returning().all()).at(0);
+    const inserted = await this.db
+      .insert(devices)
+      .select(sql`select ${input.id}, ${input.userId}, ${input.tokenHash}, ${input.name},
+        ${input.status}, ${input.createdAt}, ${input.lastSeenAt}, ${input.signPublicKey ?? null},
+        ${input.encryptPublicKey ?? null}, ${input.keyFingerprint ?? null},
+        ${input.approvedAt ?? null}, ${input.approvedByDeviceId ?? null}
+        where ${supportedDeviceSuite(input.userId)}`)
+      .returning()
+      .all();
+    return inserted.at(0);
   }
   updateDeviceName(userId: string, deviceId: string, name: string) {
     return this.db
