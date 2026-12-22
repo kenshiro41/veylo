@@ -116,6 +116,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
   const firstMutationId = (await currentDb().queue.toArray())[0].id;
   useVault.setState({ session: testSession(), selected: item.id });
   const stop = subscribeVaultConnection();
+  let onlineSpy: { mockRestore: () => void } | undefined;
   try {
     await expect.poll(() => useVault.getState().pending).toBe(0);
     expect(events[0].mutationId).toBe(firstMutationId);
@@ -130,7 +131,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     expect(conflictsSpy.mock.calls.length).toBe(1);
 
     let online = false;
-    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
     latestSocket().close(1006, "");
     await updatePage(item.id, { title: "Offline edit" });
     const offlineMutationId = (await currentDb().queue.toArray())[0].id;
@@ -144,9 +145,16 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     expect(httpPaths).toEqual([]);
     expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
     expect(conflictsSpy.mock.calls.length).toBe(1);
-    onlineSpy.mockRestore();
     expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
+    onlineSpy?.mockRestore();
     stop();
   }
 });
@@ -217,6 +225,13 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
     await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
     expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
     stop();
   }
@@ -291,6 +306,13 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
       favorite: true,
     });
     expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
     stop();
   }
@@ -455,6 +477,13 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await openVault(initial.recoveryKey);
     expect(await currentDb().queue.toArray()).toEqual(savedQueue);
     expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
     stop();
   }

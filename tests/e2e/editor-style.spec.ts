@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { unlockPasskey } from "../fixtures/browser/veylo.fixture";
 import { openSample, selectSampleText } from "./editor-style.fixture";
 
@@ -399,6 +399,55 @@ test("reduced-motion指定時はネストブロックのインデント線transi
   expect(indentTransition).toBe("none");
 });
 
+async function readPersistedItemRevisions(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(
+    async () =>
+      new Promise<Record<string, string>>((resolve, reject) => {
+        const rawRegistry = localStorage.getItem("veylo-accounts-v1");
+        const parsed: unknown = rawRegistry ? JSON.parse(rawRegistry) : null;
+        const activeId =
+          parsed &&
+          typeof parsed === "object" &&
+          "activeAccountId" in parsed &&
+          typeof parsed.activeAccountId === "string"
+            ? parsed.activeAccountId
+            : null;
+        if (!activeId) {
+          reject(new Error("Missing active account ID"));
+          return;
+        }
+        const open = indexedDB.open(`veylo-account-${activeId}`);
+        open.addEventListener("error", () => reject(open.error));
+        open.onsuccess = () => {
+          const tx = open.result.transaction(["items"], "readonly");
+          const req = tx.objectStore("items").getAll();
+          req.addEventListener("error", () => reject(req.error));
+          req.onsuccess = () => {
+            const revisions: Record<string, string> = {};
+            const rows: unknown[] = Array.isArray(req.result) ? req.result : [];
+            for (const row of rows) {
+              if (
+                row &&
+                typeof row === "object" &&
+                "id" in row &&
+                typeof row.id === "string" &&
+                "item" in row &&
+                row.item &&
+                typeof row.item === "object" &&
+                "revisionId" in row.item &&
+                typeof row.item.revisionId === "string"
+              ) {
+                revisions[row.id] = row.item.revisionId;
+              }
+            }
+            resolve(revisions);
+          };
+          tx.oncomplete = () => open.result.close();
+        };
+      }),
+  );
+}
+
 test("キーボードショートカットで本文を Undo/Redo でき、ロックと再読込後も維持される", async ({
   page,
 }) => {
@@ -410,34 +459,16 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
   const syncStatus = page.getByTestId("sync-status-button");
   await expect(syncStatus).toHaveAccessibleName("この端末に保存");
   const probe = page.getByText("undo-probe", { exact: true });
-  const saveObserver = await syncStatus.evaluateHandle((el) => {
-    const state = { sawSaving: false, done: false };
-    const observer = new MutationObserver(() => {
-      const label = el.getAttribute("aria-label");
-      if (label === "この端末に保存しています…") {
-        state.sawSaving = true;
-      } else if (state.sawSaving && label === "この端末に保存") {
-        state.done = true;
-        observer.disconnect();
-      }
-    });
-    if (el.getAttribute("aria-label") === "この端末に保存しています…") {
-      state.sawSaving = true;
-    }
-    observer.observe(el, { attributes: true, attributeFilter: ["aria-label"] });
-    return {
-      isDone: () => state.done,
-      dispose: () => observer.disconnect(),
-    };
-  });
-  try {
-    await page.keyboard.type("undo-probe");
-    await expect(probe).toBeVisible();
-    await page.waitForFunction((handle) => handle.isDone(), saveObserver);
-  } finally {
-    await saveObserver.evaluate((handle) => handle.dispose());
-    await saveObserver.dispose();
-  }
+  const beforeRevisions = await readPersistedItemRevisions(page);
+  await page.keyboard.type("undo-probe");
+  await expect(probe).toBeVisible();
+  await expect
+    .poll(async () => {
+      const current = await readPersistedItemRevisions(page);
+      return Object.entries(current).some(([id, rev]) => beforeRevisions[id] !== rev);
+    })
+    .toBe(true);
+  await expect(syncStatus).toHaveAccessibleName("この端末に保存");
 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(probe).toHaveCount(0);
