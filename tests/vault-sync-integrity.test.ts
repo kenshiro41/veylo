@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
+import { pqNotesKey } from "@/application/sync/pq-notes.client";
 import {
   switchWorkspace,
   history,
@@ -14,13 +15,20 @@ import {
 import { createItem } from "../packages/core/src/index";
 import {
   decryptItem,
+  rotateVaultWithNewAccessKey,
+  unlockWithAccessKey,
   encryptItem,
   unlockWorkspaces,
   newWorkspace,
   open,
   seal,
 } from "../packages/crypto/src/index";
-import { recordSchema, type EncryptedItem, mutationSchema } from "../packages/shared/src/index";
+import {
+  PQ_REVIEW,
+  recordSchema,
+  type EncryptedItem,
+  mutationSchema,
+} from "../packages/shared/src/index";
 import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
 import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
@@ -350,3 +358,49 @@ function stubRealtimeUpdates() {
   );
   return () => receive;
 }
+
+it.runIf(PQ_REVIEW)(
+  "migrates an uncached CRDT page after reopening the committed vault",
+  async () => {
+    const store = currentDb();
+    const { id: vaultId } = initial.bundle.vaults[0];
+    const oldKey = requireValue(initial.keys.get(vaultId));
+    const page = createItem();
+    const doc = loadPage(page, crypto.randomUUID());
+    const snapshot = snapshotPage(doc);
+    doc.doc.destroy();
+    const original = await encryptItem(oldKey, vaultId, 1, page.id, snapshot);
+    const events = [syncEvent(original)];
+    await lockVault();
+    const next = await rotateVaultWithNewAccessKey(initial.bundle, vaultId, initial.recoveryKey);
+    const key = requireValue((await unlockWithAccessKey(next.bundle, next.vakBytes)).get(vaultId));
+    await store.meta.bulkPut([
+      { key: "bundle", value: next.bundle },
+      { key: "keyVersion", value: 2 },
+      { key: pqNotesKey(vaultId), value: 2 },
+    ]);
+    await openVault(initial.recoveryKey);
+    useVault.setState({ session: testSession() });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/keys") return Response.json({ bundle: next.bundle, version: 2 });
+        if (path === "/api/workspaces") return Response.json([]);
+        if (path === "/api/sync") {
+          const mutation = v.parse(mutationSchema, jsonBody(init));
+          const event = syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
+          events.push(event);
+          return Response.json(event);
+        }
+        return syncPullResponse(path, events);
+      }),
+    );
+    await syncNow();
+    expect(events).toHaveLength(2);
+    const migrated = events[1].item;
+    expect(migrated.navigation).toBeDefined();
+    expect(await decryptItem(key, migrated)).toEqual(snapshot);
+    await expect(decryptItem(oldKey, migrated)).rejects.toThrow();
+    expect(await store.meta.get(pqNotesKey(vaultId))).toBeUndefined();
+  },
+);
