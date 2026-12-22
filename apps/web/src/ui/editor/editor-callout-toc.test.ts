@@ -5,6 +5,8 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
+import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
+import { inferCalloutVariantFromText } from "@/application/pages/editor-block-models";
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import {
   duplicateEditorBlock,
@@ -115,6 +117,20 @@ describe("callout and tableOfContents blocks", () => {
         { type: "text", text: " 補足メモ" },
       ],
     });
+    const reimported = await prepareNotionImport(
+      new File([markdown], "roundtrip.md", { type: "text/markdown" }),
+    );
+    expect(reimported.pages[0]?.blocks).toMatchObject([
+      {
+        type: "callout",
+        props: { variant: "danger" },
+        content: [{ type: "text", text: "補足メモ" }],
+      },
+    ]);
+    expect(inferCalloutVariantFromText("[情報] a")).toEqual({ variant: "info", stripped: "a" });
+    expect(inferCalloutVariantFromText("[ヒント] b")).toEqual({ variant: "tip", stripped: "b" });
+    expect(inferCalloutVariantFromText("[注意] c")).toEqual({ variant: "warning", stripped: "c" });
+    expect(inferCalloutVariantFromText("[警告] d")).toEqual({ variant: "danger", stripped: "d" });
 
     editor.isEditable = false;
     await Promise.resolve();
@@ -267,6 +283,9 @@ describe("callout and tableOfContents blocks", () => {
       await Promise.resolve();
       expect(scrollCalls).toContainEqual({ behavior: "instant", block: "start" });
       expect(focusSpy).not.toHaveBeenCalled();
+      const headingEl = container.querySelector<HTMLElement>('[data-id="h-ro"]');
+      expect(headingEl?.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(headingEl);
 
       // Re-enabling edit mode removes tabindex=-1 and allows cycling again.
       editor.isEditable = true;
@@ -282,6 +301,16 @@ describe("callout and tableOfContents blocks", () => {
       expect(parsedQuoteAlert[0]).toMatchObject({ type: "callout", props: { variant: "tip" } });
       const parsedPlainQuote = editor.tryParseHTMLToBlocks("<blockquote>通常の引用</blockquote>");
       expect(parsedPlainQuote[0]?.type).toBe("quote");
+
+      // Nested data-callout-label deeper than direct child / <p> child is preserved.
+      const parsedNestedLabel = editor.tryParseHTMLToBlocks(
+        '<blockquote data-callout-variant="info"><p><strong data-callout-label="true">[情報] </strong><span><span data-callout-label="true">残す</span>本文</span></p></blockquote>',
+      );
+      expect(parsedNestedLabel[0]).toMatchObject({
+        type: "callout",
+        props: { variant: "info" },
+        content: [{ type: "text", text: "残す本文" }],
+      });
     } finally {
       matchMediaSpy.mockRestore();
       scrollSpy.mockRestore();

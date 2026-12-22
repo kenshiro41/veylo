@@ -46,6 +46,10 @@ const CALLOUT_PREFIX_MAP: Record<string, CalloutVariant> = {
   important: "warning",
   caution: "danger",
   danger: "danger",
+  情報: "info",
+  ヒント: "tip",
+  注意: "warning",
+  警告: "danger",
 };
 
 /** Normalize arbitrary persisted values into a supported callout variant. */
@@ -59,15 +63,21 @@ export function nextCalloutVariant(current: CalloutVariant): CalloutVariant {
   return CALLOUT_VARIANTS[(index + 1) % CALLOUT_VARIANTS.length];
 }
 
-/** Detect GitHub/Notion-style alert prefixes such as `[!NOTE]` or `[!WARNING]`. */
+/**
+ * Detect GitHub/Notion alert prefixes (`[!NOTE]`, `[!WARNING]`, etc.) and Veylo's exported
+ * Japanese callout labels (`[情報]`, `[ヒント]`, `[注意]`, `[警告]`).
+ * Direct `tryParseMarkdownToBlocks` yields `quote` because Markdown lacks a native callout block,
+ * while `prepareNotionImport` uses this matcher to restore `callout` blocks losslessly.
+ */
 export function inferCalloutVariantFromText(
   rawText: string,
 ): { variant: CalloutVariant; stripped: string } | null {
   const match = rawText.match(
-    /^\s*\[!(NOTE|INFO|TIP|WARNING|IMPORTANT|CAUTION|DANGER)\](?:\s+|$)/i,
+    /^\s*\[(!(?:NOTE|INFO|TIP|WARNING|IMPORTANT|CAUTION|DANGER)|情報|ヒント|注意|警告)\](?:\s+|$)/i,
   );
   if (!match) return null;
-  const variant = CALLOUT_PREFIX_MAP[match[1].toLowerCase()];
+  const key = match[1].replace(/^!/, "").toLowerCase();
+  const variant = CALLOUT_PREFIX_MAP[key];
   return { variant, stripped: rawText.slice(match[0].length) };
 }
 
