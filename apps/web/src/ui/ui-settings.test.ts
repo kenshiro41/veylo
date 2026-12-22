@@ -248,7 +248,7 @@ it("searches page tags, selects multiple existing tags and saves additions and r
   ]);
   expect(useVault.getState().items.find((item) => item.id === b.id)?.tags).toEqual(["personal"]);
 });
-it.each([
+it.for([
   {
     description: "a tag name exceeds 40 characters",
     query: "あ".repeat(41),

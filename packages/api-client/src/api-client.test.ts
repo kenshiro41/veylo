@@ -35,14 +35,15 @@ it("keeps the current verification handler when an older registration is removed
     removeCurrent();
   }
 });
-it.each([
+it.for([
   ["headers", false],
   ["headers", true],
   ["body", false],
   ["body", true],
 ] as const)(
   "times out stalled %s with caller signal: %s",
-  async (stage, withCaller) => {
+  { timeout: 1000 },
+  async ([stage, withCaller]) => {
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
     const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
       const signal = init?.signal;
@@ -70,7 +71,6 @@ it.each([
     expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
     expect(fetch).toHaveBeenCalledTimes(1);
   },
-  1000,
 );
 it("waits for human verification and retries only the rejected request once", async () => {
   const fetch = vi
@@ -126,7 +126,7 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
     signal: expect.any(AbortSignal) as unknown,
   });
 });
-it.each([null, {}, [], "", false, 0])(
+it.for([null, {}, [], "", false, 0])(
   "serializes %j as a POST body with CSRF headers",
   async (body) => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
@@ -248,7 +248,7 @@ it("also times out the request retried after human verification", async () => {
     unregister();
   }
 }, 1000);
-it.each([400, 401, 403, 409, 429, 500])(
+it.for([400, 401, 403, 409, 429, 500])(
   "preserves status %i and server details in ApiError",
   async (status) => {
     const data = { error: "rejected", version: 2 };
@@ -307,7 +307,7 @@ it("validates push and pull responses and retains complete sync events", async (
   await expect(api.v1.sync.pull(1)).rejects.toThrow();
 });
 
-it.each([
+it.for([
   [401, "<html><body>401 Unauthorized</body></html>", "text/html"],
   [401, "", "text/plain"],
   [502, "<html><body>502 Bad Gateway</body></html>", "text/html"],
@@ -316,7 +316,7 @@ it.each([
   [503, "", ""],
 ] as const)(
   "converts non-JSON or empty %i error responses (%j) into ApiError instead of SyntaxError",
-  async (status, body, contentType) => {
+  async ([status, body, contentType]) => {
     const headers = contentType ? { "Content-Type": contentType } : undefined;
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status, headers })));
     const error = await request("/sync").catch((e: unknown) => e);
@@ -325,7 +325,7 @@ it.each([
   },
 );
 
-it.each([false, true])(
+it.for([false, true])(
   "replays a challenged registration only within its monotonic wait budget: expired=%s",
   async (expired) => {
     const fetch = vi

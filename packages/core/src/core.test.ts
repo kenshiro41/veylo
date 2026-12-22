@@ -104,7 +104,7 @@ it("creates independent defaults and accepts valid multi-level parents", () => {
   expect(() => assertParent({ ...root, parentId: root.id }, [root])).toThrow("循環");
 });
 
-it.each([
+it.for([
   ["titles over 300 characters", { title: "a".repeat(301) }],
   ["icons over 16 characters", { icon: "a".repeat(17) }],
   ["more than 20 tags", { tags: Array(21).fill("tag") }],
@@ -118,7 +118,7 @@ it.each([
   ["undefined titles", { title: undefined }],
   ["null tags", { tags: null }],
   ["null blocks", { blocks: null }],
-])("rejects %s", (_description, change) => {
+] as const)("rejects %s", ([_description, change]) => {
   expect(v.safeParse(itemSchema, { ...createItem(), ...change }).success).toBe(false);
 });
 
@@ -194,18 +194,19 @@ it("treats missing pages and moves onto themselves as no-ops", () => {
   expect(reorderPages([a], a.id, "missing", "before")).toEqual([]);
 });
 
-it("changes only the moved page when ordinary siblings leave room for its position", () => {
-  const pages = [0, 1, 2, 3].map((order) => ({ ...createItem(), order }));
-  for (const [source, target, placement] of [
-    [0, 3, "after"],
-    [3, 1, "before"],
-  ] as const) {
+it.for([
+  [0, 3, "after"],
+  [3, 1, "before"],
+] as const)(
+  "changes only the moved page when ordinary siblings leave room (%i -> %i %s)",
+  ([source, target, placement]) => {
+    const pages = [0, 1, 2, 3].map((order) => ({ ...createItem(), order }));
     const changes = reorderPages(pages, pages[source].id, pages[target].id, placement);
     expect(changes).toHaveLength(1);
     expect(changes[0].id).toBe(pages[source].id);
     expect({ ...changes[0], order: pages[source].order }).toEqual(pages[source]);
-  }
-});
+  },
+);
 
 function expectedMove(pages: Item[], source: Item, target: Item, placement: "before" | "after") {
   const expected = [...pages];
@@ -217,11 +218,11 @@ function expectedMove(pages: Item[], source: Item, target: Item, placement: "bef
 }
 
 // Exhaustive finite-domain properties need no random seed or additional dependency.
-it.each([
+it.for([
   [0, 1, 2, 3],
   [0, 0, 0, 0],
   [-Number.MAX_VALUE, 0, Number.EPSILON, Number.MAX_VALUE],
-])("preserves the sequence and descendants for every move: %j", (...orders) => {
+])("preserves the sequence and descendants for every move: %j", (orders) => {
   const pages = orders.map((order, i) => ({
     ...createItem(),
     order,

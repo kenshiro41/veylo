@@ -189,7 +189,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   expect(captured.client?.getQueryCache().getAll()).toEqual([]);
 });
 
-it.each(["account", "device", "approval", "expired"] as const)(
+it.for(["account", "device", "approval", "expired"] as const)(
   "clears QueryCache on %s scope transition",
   async (transition) => {
     vi.stubGlobal("fetch", stubAppFetch());

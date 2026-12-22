@@ -261,7 +261,7 @@ it("retains queued metadata edits when the first document read fails", async () 
   expect(useVault.getState().saveFailed).toBe(false);
 });
 
-it.each(["viewer", "keyPending"] as const)(
+it.for(["viewer", "keyPending"] as const)(
   "recovers a failed local edit into encrypted outbox after %s transition without pushing or deadlocking",
   async (transition) => {
     const personalId = requireValue(useVault.getState().workspaceId);

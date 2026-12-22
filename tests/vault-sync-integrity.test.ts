@@ -79,7 +79,7 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
   });
   expect(JSON.stringify(await currentDb().items.toArray())).not.toContain("local title");
 });
-it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
+it.for(["ciphertext", "document", "vault", "revision", "key-generation"])(
   "preserves saved CRDT data after an unauthentic %s update",
   async (change) => {
     const item = createItem();
@@ -128,7 +128,7 @@ it.each(["ciphertext", "document", "vault", "revision", "key-generation"])(
     expect(useVault.getState().items).toEqual([item]);
   },
 );
-it.each([
+it.for([
   ["pull", "crdt"],
   ["conflict", "crdt"],
   ["realtime", "crdt"],
@@ -138,7 +138,7 @@ it.each([
   ["pull", "json"],
 ])(
   "isolates an authenticated %s update with invalid %s, syncs later pages, and restores good history",
-  async (channel, invalid) => {
+  async ([channel, invalid]) => {
     const item = createItem();
     await save(item);
     if (channel !== "conflict") await currentDb().queue.clear();
@@ -246,7 +246,7 @@ it("isolates an unauthentic conflict without trusting its version or losing the 
   });
   expect(useVault.getState().syncStatus).toContain("未認証");
 });
-it.each([false, true])(
+it.for([false, true])(
   "SA-02: isolates invalid GCM and accepts authenticated repair across a pull boundary: %s",
   async (boundary) => {
     const workspace = await newWorkspace(initial.bundle, initial.keys, "audit shared workspace");

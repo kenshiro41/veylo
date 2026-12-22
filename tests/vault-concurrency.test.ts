@@ -334,7 +334,7 @@ it("keeps history newest first and returns no revisions for an unknown page", as
     reset: false,
   });
 });
-it.each([100, 200])(
+it.for([100, 200])(
   "keeps offline history in save order when the clock changes to %s",
   async (time) => {
     const item = createItem();

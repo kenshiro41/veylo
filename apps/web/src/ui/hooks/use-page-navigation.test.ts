@@ -119,18 +119,21 @@ it("switches only to a workspace in the unlocked vault", async () => {
   expect(history.length).toBe(1);
   expect(history.location.pathname).toBe(path(second.id, otherWorkspaceId));
 });
-it.each([
-  () => path(first.id, crypto.randomUUID()),
-  () => path(first.id, "invalid-workspace"),
-  () => path("invalid-page"),
-])("does not select a current page or switch workspaces for an inaccessible URL", (url) => {
-  mount(url());
-  expect(useVault.getState().items.some((item) => item.id === useVault.getState().selected)).toBe(
-    false,
-  );
-  expect(navigation.switchWorkspace).not.toHaveBeenCalled();
-  expect(history.length).toBe(1);
-});
+it.for([
+  ["unknown workspace", () => path(first.id, crypto.randomUUID())],
+  ["invalid workspace", () => path(first.id, "invalid-workspace")],
+  ["invalid page", () => path("invalid-page")],
+] as const)(
+  "does not select a current page or switch workspaces for an inaccessible URL (%s)",
+  ([_label, url]) => {
+    mount(url());
+    expect(useVault.getState().items.some((item) => item.id === useVault.getState().selected)).toBe(
+      false,
+    );
+    expect(navigation.switchWorkspace).not.toHaveBeenCalled();
+    expect(history.length).toBe(1);
+  },
+);
 it("keeps a missing page URL until synchronization supplies the page", () => {
   const missing = createItem();
   mount(path(missing.id));

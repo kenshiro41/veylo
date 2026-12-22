@@ -31,7 +31,7 @@ import {
   cookies,
 } from "./api.fixture";
 registerFixtureHooks();
-it.each<Record<string, string>>([
+it.for<Record<string, string>>([
   { Origin: "https://evil.example" },
   { Origin: "" },
   { "X-Veylo-Request": "" },
@@ -145,7 +145,7 @@ it("distinguishes missing sessions on revoked devices from expired sessions usin
     body: { error: "SESSION_EXPIRED" },
   });
 });
-it.each(["approved", "pending"])(
+it.for(["approved", "pending"])(
   "refreshes the current %s device name from its own browser without changing its approval",
   async (status) => {
     const device = { id: deviceId, status, name: "このブラウザ" };
@@ -269,7 +269,7 @@ it("logs out over HTTPS and expires the Secure host session cookie", async () =>
     expect(cookies()).toContain(attribute);
   }
 });
-it.each(["", "veylo_session=expired-session"])(
+it.for(["", "veylo_session=expired-session"])(
   "logs out without human verification even when the session is missing or expired (%s)",
   async (cookie) => {
     accounts.session.mockImplementation(async () => {});

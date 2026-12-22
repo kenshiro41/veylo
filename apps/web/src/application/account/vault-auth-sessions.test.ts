@@ -47,7 +47,7 @@ import { type SyncEvent, mutationSchema } from "@veylo/shared";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 registerFixtureHooks();
-it.each([true, false])(
+it.for([true, false])(
   "only queues another pull for an explicit trigger (ifIdle=%s)",
   async (ifIdle) => {
     useVault.setState({ session: testSession() });
@@ -72,7 +72,7 @@ it.each([true, false])(
     expect(pull).toHaveBeenCalledTimes(ifIdle ? 1 : 2);
   },
 );
-it.each(["retry", "logout"])(
+it.for(["retry", "logout"])(
   "allows %s after synchronization times out without losing local data",
   async (action) => {
     await save(createItem());
@@ -200,7 +200,7 @@ it("discards a key response that arrives after the session ended", async () => {
   expect(await currentDb().meta.get("keyVersion")).toBeUndefined();
   expect(useVault.getState().session).toBeNull();
 });
-it.each([new TypeError("network unavailable"), new DOMException("timeout", "TimeoutError")])(
+it.for([new TypeError("network unavailable"), new DOMException("timeout", "TimeoutError")])(
   "retries cloud initialization after %s without an online or visibility event",
   async (error) => {
     const fetch = vi.fn(async (path: string) => {
@@ -252,7 +252,7 @@ it("waits for stale initialization to finish before starting a new login", async
   await Promise.all([starting, login]);
   expect(useVault.getState()).toMatchObject({ session: { approved: false }, error: "" });
 });
-it.each(["bundle", "bound-user"])(
+it.for(["bundle", "bound-user"])(
   "logs out a mismatched %s account without binding or replacing local keys",
   async (kind) => {
     useVault.setState({ session: testSession() });
@@ -340,7 +340,7 @@ async function seedPasskeyVault(mode: "prf" | "grant") {
   return { bundle, deviceId, pair, prfRaw, grant };
 }
 
-it.each(["prf", "grant"] as const)(
+it.for(["prf", "grant"] as const)(
   "unlocks a locked passkey vault via reauth (%s) without starting a new login session",
   async (mode) => {
     const { bundle, deviceId, pair, prfRaw, grant } = await seedPasskeyVault(mode);
@@ -578,13 +578,13 @@ it("locks the open vault on device revocation without any mounted screen", async
   }
 });
 
-it.each([
+it.for([
   ["ACCOUNT_MISMATCH", /別のアカウントのパスキーが選択されました/],
   ["SESSION_CHANGED", /セッションの状態が変わりました/],
   ["PASSKEY_INVALID", /パスキーを確認できませんでした/],
 ] as const)(
   "maps reauth 400 %s to a clear Japanese error message and retries with a fresh challenge",
-  async (code, expectedMessage) => {
+  async ([code, expectedMessage]) => {
     const { bundle, deviceId, prfRaw } = await seedPasskeyVault("prf");
     let attempt = 0;
     const challenges: string[] = [];
@@ -635,7 +635,7 @@ it.each([
 
 const expired = () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
 
-it.each(["rotated", "expired", "offline", "503", "changed"] as const)(
+it.for(["rotated", "expired", "offline", "503", "changed"] as const)(
   "retains encrypted edits across a %s session and retries only in the same account",
   async (reason) => {
     await save(createItem());
@@ -762,7 +762,7 @@ it("waits for cookie rotation after a delayed invitation 401 without replaying t
   ]);
 });
 
-it.each(["account", "device", "approval"] as const)(
+it.for(["account", "device", "approval"] as const)(
   "ends the old cloud session when a 401 probe detects a change in %s",
   async (change) => {
     const session = testSession();
@@ -778,7 +778,7 @@ it.each(["account", "device", "approval"] as const)(
   },
 );
 
-it.each(["rotated", "changed", "503", "offline", "superseded"] as const)(
+it.for(["rotated", "changed", "503", "offline", "superseded"] as const)(
   "verifies ordinary HTTP 401 against the current cookie (%s)",
   async (reason) => {
     const session = testSession(false);

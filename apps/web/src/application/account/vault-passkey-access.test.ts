@@ -177,7 +177,7 @@ it("keeps one verified PRF result during an interrupted keys download and never 
   });
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "keeps approval distinct from release of keys when a lock intervenes: %s",
   async (locked) => {
     const cloud = server(testSession(false));
@@ -283,7 +283,7 @@ it("reports a server-expired WebAuthn challenge as unregistered without creating
   expect(useVault.getState().phase).toBe("setup");
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "reconciles a lost registration response only with the matching server session: %s",
   async (committed) => {
     const recovery = await prepareNewRegistration();
@@ -346,7 +346,7 @@ it("abandoning a rejected registration verification does not restart the ceremon
   }
 });
 
-it.each([-600000, 600000])(
+it.for([-600000, 600000])(
   "registers an existing vault regardless of a wall-clock offset: %i",
   async (offset) => {
     server(testSession());
@@ -358,7 +358,7 @@ it.each([-600000, 600000])(
   },
 );
 
-it.each([-600000, 600000])(
+it.for([-600000, 600000])(
   "registers a new vault despite wall-clock skew and a clock change during its ceremony: %i",
   async (offset) => {
     const recovery = await prepareNewRegistration();

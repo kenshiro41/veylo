@@ -21,17 +21,14 @@ const context = { props: {}, waitUntil: vi.fn(), passThroughOnException: vi.fn()
 it("exports the API's scheduled handler on the deployed worker", () => {
   expect(server.scheduled).toBe(handlers.scheduled);
 });
-it.each(["/api", "/api/me"])(
-  "delegates %s with the original bindings and context",
-  async (path) => {
-    const request = new Request(`https://vault.example.org${path}`);
-    const bindings = env("https://vault.example.org");
-    const response = await server.fetch(request, bindings, context);
-    expect(await response.json()).toEqual({ ok: true });
-    expect(handlers.api).toHaveBeenCalledExactlyOnceWith(request, bindings, context);
-    expect(handlers.html).not.toHaveBeenCalled();
-  },
-);
+it.for(["/api", "/api/me"])("delegates %s with the original bindings and context", async (path) => {
+  const request = new Request(`https://vault.example.org${path}`);
+  const bindings = env("https://vault.example.org");
+  const response = await server.fetch(request, bindings, context);
+  expect(await response.json()).toEqual({ ok: true });
+  expect(handlers.api).toHaveBeenCalledExactlyOnceWith(request, bindings, context);
+  expect(handlers.html).not.toHaveBeenCalled();
+});
 it("sets production security headers and a fresh nonce matching the rendering context", async () => {
   const bindings = env("https://vault.example.org");
   const a = await server.fetch(new Request(bindings.APP_ORIGIN), bindings, context);
@@ -70,7 +67,7 @@ it("sets production security headers and a fresh nonce matching the rendering co
   expect(a.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(a.headers.get("Permissions-Policy")).toBe("camera=(self), microphone=(), geolocation=()");
 });
-it.each(["http://localhost:4317", "http://127.0.0.1:4317"])(
+it.for(["http://localhost:4317", "http://127.0.0.1:4317"])(
   "permits development sockets only on %s",
   async (origin) => {
     const response = await server.fetch(new Request(origin), env(origin), context);

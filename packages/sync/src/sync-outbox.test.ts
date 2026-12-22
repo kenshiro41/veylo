@@ -117,7 +117,7 @@ it("never rewinds a newer item version or rebased queue entry on a delayed ACK",
   expect((await db.revisions.get(later.revisionId))?.historyOrder[1]).toBe(3);
 });
 
-it.each([
+it.for([
   { sentBase: 3, currentBase: 3 },
   { sentBase: 1, currentBase: 3 },
   { sentBase: 3, currentBase: null },
@@ -149,7 +149,7 @@ it.each([
   },
 );
 
-it.each([
+it.for([
   { version: 3, sameRevision: true, accepted: true },
   { version: 3, sameRevision: false, accepted: false },
   { version: 4, sameRevision: false, accepted: true },

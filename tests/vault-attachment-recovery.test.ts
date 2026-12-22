@@ -27,13 +27,13 @@ import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixtu
 
 registerFixtureHooks();
 
-it.each([
+it.for([
   ["gcm", "unauthenticated", "添付ファイルの認証に失敗しました"],
   ["foreign-vault", "foreign-vault", "添付ファイルの保管庫が一致しません"],
   ["corrupt", "corrupt", "添付IDが不正です"],
 ] as const)(
   "SA-05: quarantines poisoned uploaded cache (%s), prevents silent backup omission, and recovers",
-  async (kind, reason, message) => {
+  async ([kind, reason, message]) => {
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
     const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([5, 6, 7]));

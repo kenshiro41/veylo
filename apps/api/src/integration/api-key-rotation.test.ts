@@ -224,7 +224,7 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
   }
   expect(accounts.register).not.toHaveBeenCalled();
 });
-it.each([
+it.for([
   { transports: undefined, userAgent: "" },
   { transports: ["internal"], userAgent: chromeUserAgent },
 ])(

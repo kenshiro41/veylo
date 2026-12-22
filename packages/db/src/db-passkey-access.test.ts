@@ -84,13 +84,13 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   expect(await accounts.startPasskeySession(session, credential.id, "approved")).toBe(true);
 });
 
-it.each([
+it.for([
   ["approved", "revoke", "revoked"],
   ["pending", "reject", "rejected"],
   ["pending", "approve", "approved"],
 ] as const)(
   "does not start a session for a device read as %s after %s wins the race",
-  async (expectedStatus, action, currentStatus) => {
+  async ([expectedStatus, action, currentStatus]) => {
     const { bundle, credential, sessionHash, expiresAt } = await register();
     const deviceId = crypto.randomUUID();
     await accounts.addDevice({

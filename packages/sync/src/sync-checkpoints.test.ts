@@ -62,7 +62,7 @@ it("rejects another workspace's pull event without changing either sync cursor",
   expect(await db.items.count()).toBe(0);
   expect(await db.revisions.count()).toBe(0);
 });
-it.each(["item", "vault"])(
+it.for(["item", "vault"])(
   "rejects a conflict for a different %s without replacing local data",
   async (field) => {
     const db = store();
@@ -127,7 +127,7 @@ it("retains an orphaned queued change when the server reports a conflict", async
   expect(await db.queue.count()).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
 });
-it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
+it.for(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
   "rejects a mismatched %s acknowledgement without losing the pending edit",
   async (field) => {
     const db = store();

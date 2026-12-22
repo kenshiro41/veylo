@@ -633,12 +633,12 @@ it("preserves client wire payloads without applying server defaults or transform
   });
 });
 
-it.each([
+it.for([
   [401, ""],
   [502, "<html><body>502 Bad Gateway</body></html>"],
 ] as const)(
   "throws ApiError(%i) on non-JSON or empty error response (%j)",
-  async (status, body) => {
+  async ([status, body]) => {
     vi.stubGlobal(
       "fetch",
       vi

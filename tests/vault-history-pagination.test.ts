@@ -419,7 +419,7 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   expect(reset3.items[0].item.title).toBe("draft-B");
 });
 
-it.each(["storage failure", "changed conflict"] as const)(
+it.for(["storage failure", "changed conflict"] as const)(
   "keeps live CRDT and subsequent saves unchanged on automatic merge %s",
   async (failure) => {
     const item = createItem();
@@ -488,7 +488,7 @@ it.each(["storage failure", "changed conflict"] as const)(
   },
 );
 
-it.each(["pending autosave", "diverged document"] as const)(
+it.for(["pending autosave", "diverged document"] as const)(
   "restores the selected revision into the live CRDT and encrypted storage with %s",
   async (scenario) => {
     const parent = createItem();
@@ -624,7 +624,7 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
   }
 });
 
-it.each(["page", "permission", "lock", "dirty"] as const)(
+it.for(["page", "permission", "lock", "dirty"] as const)(
   "rejects a waiting restore when its %s precondition changes",
   async (change) => {
     const item = createItem();

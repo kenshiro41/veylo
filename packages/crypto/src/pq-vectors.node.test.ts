@@ -184,11 +184,8 @@ it("verifies RFC 10073 and binds the context", async () => {
   expect(await verifyComposite(publicKey, signature, message, new Uint8Array([0]))).toBe(false);
 });
 
-it.each([0, 3309])(
-  "rejects an altered RFC 10073 signature component at byte %i",
-  async (offset) => {
-    const altered = signature.slice();
-    altered[offset] ^= 1;
-    expect(await verifyComposite(publicKey, altered, message)).toBe(false);
-  },
-);
+it.for([0, 3309])("rejects an altered RFC 10073 signature component at byte %i", async (offset) => {
+  const altered = signature.slice();
+  altered[offset] ^= 1;
+  expect(await verifyComposite(publicKey, altered, message)).toBe(false);
+});

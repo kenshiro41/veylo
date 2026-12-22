@@ -105,7 +105,7 @@ it("allows only the owner to set member permissions in the workspace settings", 
   expect(jsonBody(fetch.mock.calls[1][1])).toEqual({ role: "editor" });
 });
 
-it.each(["viewer", "editor"] as const)(
+it.for(["viewer", "editor"] as const)(
   "lists the owner and members without exposing owner controls to a %s",
   async (role) => {
     const ownerId = crypto.randomUUID();
@@ -201,7 +201,7 @@ it("keeps the workspace name entered while checking server-side device approval"
   await expect.element(page.getByRole("button", { name: "ワークスペースを作成" })).toBeDisabled();
 });
 
-it.each(["unmount", "unapproved"])(
+it.for(["unmount", "unapproved"])(
   "cancels pending member requests after %s without reporting an error",
   async (reason) => {
     let signal: AbortSignal | null | undefined;
@@ -268,7 +268,7 @@ it("reports a failed member list request and allows refetching members", async (
   expect(memberAttempt).toBe(2);
 });
 
-it.each(["forbidden", "network"] as const)(
+it.for(["forbidden", "network"] as const)(
   "distinguishes loading, %s failure and an empty successful member list",
   async (failure) => {
     const first = Promise.withResolvers<Response>();

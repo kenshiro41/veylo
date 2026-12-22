@@ -24,7 +24,7 @@ const changes: Partial<Session>[] = [
   { rpId: "example.com" },
 ];
 
-it.each(changes)("detects changed session fields %j", (change) => {
+it.for(changes)("detects changed session fields %j", (change) => {
   expect(sessionChanged(session, { ...session, ...change })).toBe(true);
 });
 

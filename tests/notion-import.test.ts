@@ -38,7 +38,7 @@ it("restores page hierarchy, headings, lists, code, tables, attachments and page
   expect(JSON.stringify(csv.blocks)).toContain("一行目\\n二行目");
   expect(JSON.stringify(csv.blocks)).toContain('a\\"b');
 });
-it.each([7, 8])("respects the import work budget at %d ms", async (elapsed) => {
+it.for([7, 8])("respects the import work budget at %d ms", async (elapsed) => {
   const archive = file(notionZip());
   const read = archive.arrayBuffer.bind(archive);
   let now = 0;
@@ -112,7 +112,7 @@ it("keeps unsafe links and external media out of imported blocks and reports mis
   expect(data.warnings.some((w) => w.includes("外部"))).toBe(true);
   expect(data.warnings.some((w) => w.includes("missing.pdf"))).toBe(true);
 });
-it.each(['a"b,c', 'a"b",c', '"closed"x,c', '"a""'])(
+it.for(['a"b,c', 'a"b",c', '"closed"x,c', '"a""'])(
   "rejects malformed CSV quotes in %j",
   async (text) => {
     await expect(prepareNotionImport(file(strToU8(text), "table.csv"))).rejects.toThrow("引用符");
@@ -146,7 +146,7 @@ it("enforces CSV column and total-cell limits including padding of ragged rows",
     await expect(prepareNotionImport(file(strToU8(text), "limit.csv"))).rejects.toThrow("セル数");
   }
 });
-it.each(["/absolute.md", "C:drive.md", "back\\slash.md", "control\u0000.md"])(
+it.for(["/absolute.md", "C:drive.md", "back\\slash.md", "control\u0000.md"])(
   "rejects unsafe archive path %j",
   async (path) => {
     await expect(prepareNotionImport(file(zipSync({ [path]: strToU8("page") })))).rejects.toThrow(

@@ -16,27 +16,34 @@ import {
   encode,
 } from "./index";
 registerFixtureHooks();
-it("authenticates ciphertext, AAD and tombstones", async () => {
-  const v = initial.bundle.vaults[0];
-  const key = requireValue(initial.keys.get(v.id));
-  const a = await encryptItem(key, v.id, 1, crypto.randomUUID(), "secret");
-  for (const changed of [
-    { ...a, deleted: true },
-    { ...a, id: crypto.randomUUID() },
-    { ...a, keyVersion: 2 },
-    { ...a, cryptoVersion: 2 },
-    { ...a, updatedAt: a.updatedAt + 1 },
-    {
+it.for([
+  ["deleted", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, deleted: true })],
+  ["id", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, id: crypto.randomUUID() })],
+  ["keyVersion", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, keyVersion: 2 })],
+  ["cryptoVersion", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, cryptoVersion: 2 })],
+  [
+    "updatedAt",
+    (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, updatedAt: a.updatedAt + 1 }),
+  ],
+  [
+    "content.data",
+    (a: Awaited<ReturnType<typeof encryptItem>>) => ({
       ...a,
       content: {
         ...a.content,
         data: `${a.content.data[0] === "A" ? "B" : "A"}${a.content.data.slice(1)}`,
       },
-    },
-  ]) {
-    await expect(decryptItem(key, changed)).rejects.toThrow();
-  }
-});
+    }),
+  ],
+] as const)(
+  "authenticates ciphertext, AAD and tombstones: tampered %s",
+  async ([_field, mutate]) => {
+    const v = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(v.id));
+    const a = await encryptItem(key, v.id, 1, crypto.randomUUID(), "secret");
+    await expect(decryptItem(key, mutate(a))).rejects.toThrow();
+  },
+);
 it("checks recovery key length and accepts whitespace surrounding a pasted key", async () => {
   await expect(unlock(initial.bundle, "short-recovery-key")).rejects.toThrow("復旧キー");
   await expect(unlock(initial.bundle, encode(new Uint8Array(32)))).rejects.toThrow();

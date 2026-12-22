@@ -141,7 +141,7 @@ it("fences segmented stop-sharing, invitation publication, join and paged reads"
     { membershipId, access: memberAccess, keyVersion: 102, historyDigest: history.head.digest },
   );
 });
-it.each(["notes", "workspace"])(
+it.for(["notes", "workspace"])(
   "publishes a saved %s rename and tolerates notification failure",
   async (kind) => {
     const id = crypto.randomUUID();
@@ -433,7 +433,7 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   expect(items.push).toHaveBeenCalledExactlyOnceWith(ownerId, mutation, userId);
   expect(notifyRoom).toHaveBeenCalledOnce();
 });
-it.each([undefined, { userId, kind: "passwords" }])(
+it.for([undefined, { userId, kind: "passwords" }])(
   "denies workspace renaming and invitations without an eligible owned vault: %j",
   async (vault) => {
     const id = crypto.randomUUID();
@@ -466,7 +466,7 @@ it("acknowledges a durable sync event when notification delivery fails", async (
   });
   expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
 });
-it.each(["workspace", "notes", undefined])(
+it.for(["workspace", "notes", undefined])(
   "checks workspace membership and rejects legacy per-page shared sockets: %s",
   async (kind) => {
     const id = crypto.randomUUID();

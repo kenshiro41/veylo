@@ -70,7 +70,7 @@ it("forwards the workspace invitation and callbacks", async () => {
   expect(devices).toHaveBeenCalledOnce();
 });
 
-it.each([
+it.for([
   { request: undefined, expected: false },
   { request: "approval-request", expected: true },
 ])("forwards device approval data %j", async ({ request, expected }) => {
