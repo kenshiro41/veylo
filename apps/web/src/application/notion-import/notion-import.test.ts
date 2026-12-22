@@ -33,4 +33,23 @@ describe("prepareNotionImport callout and tableOfContents normalization", () => 
       { type: "tableOfContents" },
     ]);
   });
+
+  it("normalizes escaped \\[TOC\\] and escaped alert prefixes produced by Markdown exporters", async () => {
+    const markdown = ["# エスケープ確認", "", "\\[TOC\\]", "", "> \\[!WARNING\\] 注意本文"].join(
+      "\n",
+    );
+    const file = new File([markdown], "escaped.md", { type: "text/markdown" });
+
+    const result = await prepareNotionImport(file);
+
+    expect(result.pages).toHaveLength(1);
+    expect(result.pages[0].blocks).toMatchObject([
+      { type: "tableOfContents" },
+      {
+        type: "callout",
+        props: { variant: "warning" },
+        content: [{ type: "text", text: "注意本文" }],
+      },
+    ]);
+  });
 });

@@ -211,10 +211,11 @@ test.describe("forced-colors と reduced-motion の適合", () => {
 test.describe("モバイルのトップバー sticky 切替条件", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("通常高さとテキスト入力以外のフォーカスでは sticky を維持し、キーボード表示中のタイトル・本文フォーカス時のみ static に切り替える", async ({
+  test("通常高さと初期低画面では sticky を維持し、同一幅での縮小（キーボード表示）中のみ blur・非テキストフォーカスでも static を維持する", async ({
     page,
   }) => {
     await openSample(page);
+    const workspace = page.getByTestId("workspace");
     const topbar = page.locator('[data-testid="topbar"]');
     const editor = page.getByLabel("ページ本文");
     const titleInput = page.locator("[data-editor-title]");
@@ -228,25 +229,31 @@ test.describe("モバイルのトップバー sticky 切替条件", () => {
     await expect(topbar).toHaveCSS("position", "sticky");
 
     await page.setViewportSize({ width: 390, height: 420 });
-    await expect(page.getByTestId("workspace")).toHaveAttribute("data-virtual-keyboard", "true");
+    await expect(workspace).toHaveAttribute("data-virtual-keyboard", "true");
+    await expect(topbar).toHaveCSS("position", "static");
 
+    // Non-text focus and blur keep topbar static while the virtual keyboard stays open
+    // to prevent Shift+Tab jumps or iOS Safari blur-before-click coordinate drift.
     const toggleBtn = editor.locator(".bn-toggle-button").first();
     await toggleBtn.focus();
     await expect(toggleBtn).toBeFocused();
-    await expect(topbar).toHaveCSS("position", "sticky");
+    await expect(topbar).toHaveCSS("position", "static");
 
     const checkbox = editor.locator('input[type="checkbox"]').first();
     await checkbox.focus();
     await expect(checkbox).toBeFocused();
-    await expect(topbar).toHaveCSS("position", "sticky");
+    await expect(topbar).toHaveCSS("position", "static");
 
     await titleInput.focus();
     await expect(titleInput).toBeFocused();
     await expect(topbar).toHaveCSS("position", "static");
 
-    await editor.focus();
-    await expect(editor).toBeFocused();
+    await titleInput.blur();
     await expect(topbar).toHaveCSS("position", "static");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(workspace).not.toHaveAttribute("data-virtual-keyboard");
+    await expect(topbar).toHaveCSS("position", "sticky");
   });
 });
 
