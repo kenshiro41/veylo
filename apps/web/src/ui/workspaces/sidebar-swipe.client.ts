@@ -31,7 +31,26 @@ function isVisibleOverlay(el: Element): boolean {
   if (el.closest('[hidden], [aria-hidden="true"], [inert]') !== null) return false;
   if (el.getClientRects().length === 0) return false;
   const style = window.getComputedStyle(el);
-  return style.display !== "none" && style.visibility !== "hidden";
+  if (style.display === "none" || style.visibility === "hidden") return false;
+  if (style.pointerEvents === "none") return false;
+  return Number.parseFloat(style.opacity || "1") > 0;
+}
+
+function isPopupContainer(el: Element): boolean {
+  let current: Element | null = el;
+  while (current && current !== document.body) {
+    const style = window.getComputedStyle(current);
+    if (
+      style.position === "fixed" ||
+      style.position === "absolute" ||
+      current.hasAttribute("data-dialog") ||
+      current.getAttribute("aria-modal") === "true"
+    ) {
+      return true;
+    }
+    current = current.parentElement;
+  }
+  return false;
 }
 
 function hasNonSidebarOverlay() {
@@ -46,6 +65,7 @@ function hasNonSidebarOverlay() {
     ) {
       return false;
     }
+    if (role === "listbox" && !isPopupContainer(el)) return false;
     return isVisibleOverlay(el);
   });
 }

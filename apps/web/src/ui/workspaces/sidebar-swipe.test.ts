@@ -601,7 +601,7 @@ it("discards transient swipe state on pointercancel, viewport resize, and works 
   }
 });
 
-it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open, or when starting on a toolbar", async () => {
+it("blocks left-edge open swipe while modal/popup overlays are open or starting on the compact editor dock, without blocking generic toolbars or non-interactive overlays", async () => {
   const prevW = window.innerWidth;
   const prevH = window.innerHeight;
   await page.viewport(390, 844);
@@ -614,7 +614,10 @@ it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open
     for (const role of ["menu", "listbox", "alertdialog"] as const) {
       const overlay = document.createElement("div");
       overlay.setAttribute("role", role);
-      overlay.style.cssText = "width: 100px; height: 40px;";
+      overlay.style.cssText =
+        role === "listbox"
+          ? "position: fixed; width: 100px; height: 40px;"
+          : "width: 100px; height: 40px;";
       document.body.appendChild(overlay);
       try {
         dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
@@ -626,7 +629,7 @@ it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open
       }
     }
 
-    // Hidden / aria-hidden / inert / display:none overlays must NOT block edge swipe
+    // Hidden / aria-hidden / inert / display:none / pointer-events:none / opacity:0 overlays and inline listboxes must NOT block edge swipe
     for (const setup of [
       (el: HTMLDivElement) => {
         el.hidden = true;
@@ -639,6 +642,15 @@ it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open
       },
       (el: HTMLDivElement) => {
         el.style.display = "none";
+      },
+      (el: HTMLDivElement) => {
+        el.style.pointerEvents = "none";
+      },
+      (el: HTMLDivElement) => {
+        el.style.opacity = "0";
+      },
+      (el: HTMLDivElement) => {
+        el.setAttribute("role", "listbox");
       },
     ]) {
       const inactive = document.createElement("div");
