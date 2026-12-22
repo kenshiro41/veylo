@@ -81,4 +81,27 @@ describe("menu-safe-triangle", () => {
     expect(shouldAdvanceAnchor([120, 140], [140, 170], belowSubmenu)).toBe(true);
     expect(shouldAdvanceAnchor([220, 140], [230, 150], rightSubmenu)).toBe(false);
   });
+
+  it("handles origin inside target, upward expansion, and zero-area collinear rects", () => {
+    const aboveSubmenu: Rect = { left: 100, right: 260, top: 20, bottom: 120 };
+    expect(isInSafeCorridor([220, 140], [230, 150], rightSubmenu)).toBe(true);
+    expect(isInSafeCorridor([180, 180], [160, 140], aboveSubmenu)).toBe(true);
+    expect(isInSafeCorridor([180, 180], [180, 210], aboveSubmenu)).toBe(false);
+    expect(shouldAdvanceAnchor([180, 180], [180, 150], aboveSubmenu)).toBe(true);
+    expect(shouldAdvanceAnchor([180, 180], [180, 195], aboveSubmenu)).toBe(false);
+
+    const zeroArea: Rect = { left: 200, right: 200, top: 100, bottom: 100 };
+    expect(buildSafePolygon([150, 100], zeroArea, 0).length).toBeGreaterThanOrEqual(2);
+    expect(
+      isPointInConvexPolygon(
+        [150, 100],
+        [
+          [150, 100],
+          [200, 100],
+        ],
+      ),
+    ).toBe(false);
+    expect(isInSafeCorridor([150, 100], [200, 100], zeroArea, 0)).toBe(true);
+    expect(isInSafeCorridor([150, 100], [120, 100], zeroArea, 0)).toBe(false);
+  });
 });

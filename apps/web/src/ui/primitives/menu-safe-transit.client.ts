@@ -39,8 +39,10 @@ export type TransitControllerDeps = {
 export type TransitController = {
   evaluateHoverEvent: (event: MouseEvent) => boolean;
   isEventInCorridor: (event: MouseEvent) => boolean;
+  shouldStopHoverEvent: (event: MouseEvent) => boolean;
   isHoldingPointer: (point: Point) => boolean;
   clearTransit: () => void;
+  resetTransit: () => void;
   setPointerType: (pointerType: string) => void;
   isTransitActive: () => boolean;
   seedFromTrigger: () => void;
@@ -137,6 +139,31 @@ function isPointInCorridor(deps: TransitControllerDeps, runtime: TransitRuntime,
   );
 }
 
+function isParentMenuOrTriggerEvent(deps: TransitControllerDeps, event: MouseEvent): boolean {
+  const { disclosureElement, anchorElement } = deps.store.getState();
+  const parentEl = deps.parentTree?.menuElementRef.current;
+  const menuEl = resolveMenuElement(deps);
+  const candidates =
+    event.type === "mouseout" || event.type === "mouseleave"
+      ? [event.target, event.relatedTarget]
+      : [event.target];
+  for (const candidate of candidates) {
+    if (!(candidate instanceof Node)) continue;
+    if (menuEl?.contains(candidate)) continue;
+    if (deps.childrenRef.current.some((child) => child.elementRef.current?.contains(candidate))) {
+      continue;
+    }
+    if (
+      disclosureElement?.contains(candidate) ||
+      anchorElement?.contains(candidate) ||
+      parentEl?.contains(candidate)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function scheduleRestHide(deps: TransitControllerDeps, runtime: TransitRuntime) {
   if (runtime.restTimer !== null) window.clearTimeout(runtime.restTimer);
   runtime.restTimer = window.setTimeout(() => {
@@ -145,6 +172,7 @@ function scheduleRestHide(deps: TransitControllerDeps, runtime: TransitRuntime) 
     clearTransitState(deps, runtime);
     runtime.anchorPoint = null;
     if (!point || !deps.store.getState().open) return;
+    if (!isMousePointer(runtime.lastPointerType) || document.hidden) return;
     if (isInsideTreeOrDisclosure(deps, point, null) !== "outside") return;
     if (isFocusInsideMenuTree(resolveMenuElement(deps), deps.childrenRef.current)) return;
     deps.store.hide();
@@ -201,19 +229,22 @@ export function createSafeTransitController(deps: TransitControllerDeps): Transi
     decisionCache: new WeakMap<MouseEvent, boolean>(),
   };
 
+  const isEventInCorridor = (event: MouseEvent) => {
+    const point: Point = [event.clientX, event.clientY];
+    const relevantTarget =
+      event.type === "mouseout" || event.type === "mouseleave" ? event.relatedTarget : event.target;
+    return (
+      isInsideTreeOrDisclosure(deps, point, relevantTarget) === "outside" &&
+      isPointInCorridor(deps, runtime, point)
+    );
+  };
+
   return {
     evaluateHoverEvent: (event) => evaluateHover(deps, runtime, event),
-    isEventInCorridor: (event) => {
-      const point: Point = [event.clientX, event.clientY];
-      const relevantTarget =
-        event.type === "mouseout" || event.type === "mouseleave"
-          ? event.relatedTarget
-          : event.target;
-      return (
-        isInsideTreeOrDisclosure(deps, point, relevantTarget) === "outside" &&
-        isPointInCorridor(deps, runtime, point)
-      );
-    },
+    isEventInCorridor,
+    shouldStopHoverEvent: (event) =>
+      (runtime.inTransit || isEventInCorridor(event)) &&
+      (isParentMenuOrTriggerEvent(deps, event) || isEventInCorridor(event)),
     isHoldingPointer: (point) => {
       const menuEl = resolveMenuElement(deps);
       if (menuEl && isPointInRect(point, menuEl.getBoundingClientRect())) return true;
@@ -221,6 +252,10 @@ export function createSafeTransitController(deps: TransitControllerDeps): Transi
       return isPointInCorridor(deps, runtime, point);
     },
     clearTransit: () => clearTransitState(deps, runtime),
+    resetTransit: () => {
+      runtime.anchorPoint = null;
+      clearTransitState(deps, runtime);
+    },
     setPointerType: (pointerType) => {
       runtime.lastPointerType = pointerType;
       if (!isMousePointer(pointerType)) {
@@ -242,18 +277,21 @@ export function createSafeTransitController(deps: TransitControllerDeps): Transi
 export function attachSafeTransitListeners(controller: TransitController) {
   const onPointer = (event: PointerEvent) => {
     controller.setPointerType(event.pointerType);
-    if (event.type === "pointerdown") controller.clearTransit();
+    if (event.type === "pointerdown") controller.resetTransit();
   };
   const onMouseMove = (event: MouseEvent) => {
     const shouldHide = controller.evaluateHoverEvent(event);
-    if (!shouldHide && controller.isTransitActive()) event.stopPropagation();
+    if (!shouldHide && controller.shouldStopHoverEvent(event)) event.stopPropagation();
   };
   const onSecondaryHover = (event: MouseEvent) => {
-    if (controller.isTransitActive() || controller.isEventInCorridor(event)) {
+    if (controller.shouldStopHoverEvent(event)) {
       event.stopPropagation();
     }
   };
-  const onReset = () => controller.clearTransit();
+  const onReset = () => controller.resetTransit();
+  const onVisibilityChange = () => {
+    if (document.hidden) controller.resetTransit();
+  };
 
   window.addEventListener("pointerdown", onPointer, true);
   window.addEventListener("pointermove", onPointer, true);
@@ -264,6 +302,8 @@ export function attachSafeTransitListeners(controller: TransitController) {
   window.addEventListener("keydown", onReset, true);
   window.addEventListener("scroll", onReset, true);
   window.addEventListener("resize", onReset, true);
+  window.addEventListener("blur", onReset);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   return () => {
     window.removeEventListener("pointerdown", onPointer, true);
@@ -275,6 +315,8 @@ export function attachSafeTransitListeners(controller: TransitController) {
     window.removeEventListener("keydown", onReset, true);
     window.removeEventListener("scroll", onReset, true);
     window.removeEventListener("resize", onReset, true);
-    controller.clearTransit();
+    window.removeEventListener("blur", onReset);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    controller.resetTransit();
   };
 }
