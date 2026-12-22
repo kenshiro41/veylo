@@ -29,10 +29,17 @@ describe("code-languages", () => {
   });
 
   it("filters languages across English, Japanese, and katakana aliases", () => {
+    expect(filterCodeLanguages("")).toBeDefined();
+    expect(filterCodeLanguages("").length).toBeGreaterThanOrEqual(10);
     expect(filterCodeLanguages("ts").map((lang) => lang.id)).toContain("typescript");
+    expect(filterCodeLanguages("TypeScript").map((lang) => lang.id)).toContain("typescript");
+    expect(filterCodeLanguages("typescript").map((lang) => lang.id)).toContain("typescript");
     expect(filterCodeLanguages("たいぷすくりぷと").map((lang) => lang.id)).toContain("typescript");
+    expect(filterCodeLanguages("ｔｓ").map((lang) => lang.id)).toContain("typescript");
     expect(filterCodeLanguages("しぇる").map((lang) => lang.id)).toContain("bash");
     expect(filterCodeLanguages("存在しない言語")).toEqual([]);
+    expect(getCodeLanguageLabel(undefined)).toBe("プレーンテキスト");
+    expect(getCodeLanguageLabel("no-such-lang")).toBe("プレーンテキスト");
   });
 });
 
@@ -115,6 +122,54 @@ describe("tokenizeCode", () => {
     expect(tokenizeCode("const a = 1;", "text")).toEqual([]);
     expect(tokenizeCode("const a = 1;", "brainfuck")).toEqual([]);
     expect(tokenizeCode("", "typescript")).toEqual([]);
+  });
+
+  it("handles unterminated strings, block comments, edge HTML/CSS/YAML/Markdown constructs", () => {
+    const cases: Array<{ language: string; code: string; expectedTypes: string[] }> = [
+      {
+        language: "typescript",
+        code: '/* block */ const obj = { key: "esc\\"unterm',
+        expectedTypes: ["comment", "keyword", "property", "string"],
+      },
+      {
+        language: "typescript",
+        code: "/* unterminated comment",
+        expectedTypes: ["comment"],
+      },
+      {
+        language: "html",
+        code: "<!-- unclosed<div class='a' disabled><unclosed",
+        expectedTypes: ["comment"],
+      },
+      {
+        language: "html",
+        code: "<div class='x'>text</div><broken",
+        expectedTypes: ["tag", "property", "string"],
+      },
+      {
+        language: "css",
+        code: "/* c */ @media { content: 'ok'; 12px; ! }",
+        expectedTypes: ["comment", "keyword", "property", "string", "number"],
+      },
+      {
+        language: "yaml",
+        code: "\n# c\nno-colon\nempty:\nneg: -5\nplain: hello\n",
+        expectedTypes: ["comment", "property", "number"],
+      },
+      {
+        language: "markdown",
+        code: "plain `unclosed\n`closed` text\n",
+        expectedTypes: ["string"],
+      },
+    ];
+    for (const c of cases) {
+      const tokens = tokenizeCode(c.code, c.language);
+      assertValidRanges(c.code, tokens);
+      const types = new Set<string>(tokens.map((t) => t.type));
+      for (const expected of c.expectedTypes) {
+        expect(types.has(expected)).toBe(true);
+      }
+    }
   });
 
   it("runs in linear time on a 50KB single-line input", () => {

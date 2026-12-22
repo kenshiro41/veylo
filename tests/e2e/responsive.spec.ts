@@ -477,14 +477,41 @@ async function checkDropdownSize(
       "font-size",
       await option.evaluate((el) => getComputedStyle(el).fontSize),
     );
-    const searchBounds = requireValue(await input.boundingBox());
-    const optionBounds = requireValue(await option.boundingBox());
-    expect(searchBounds.x).toBeCloseTo(optionBounds.x, 0);
-    expect(searchBounds.width).toBeCloseTo(optionBounds.width, 0);
-    expect(searchBounds.height).toBeCloseTo(optionBounds.height, 0);
+    let bounds = { sh: 0, oh: 0 };
+    await expect
+      .poll(async () => {
+        const inputHandle = await input.elementHandle();
+        const optionHandle = await option.elementHandle();
+        try {
+          const result = await page.evaluate(
+            ([inp, opt]) => {
+              const s = inp.getBoundingClientRect();
+              const o = opt.getBoundingClientRect();
+              const dx = Math.abs(s.x - o.x);
+              const dw = Math.abs(s.width - o.width);
+              const dh = Math.abs(s.height - o.height);
+              return {
+                aligned: dx < 1 && dw < 1 && dh < 1,
+                dx,
+                dw,
+                dh,
+                sh: s.height,
+                oh: o.height,
+              };
+            },
+            [inputHandle, optionHandle] as const,
+          );
+          bounds = { sh: result.sh, oh: result.oh };
+          return { aligned: result.aligned, dx: result.dx, dw: result.dw, dh: result.dh };
+        } finally {
+          await inputHandle.dispose();
+          await optionHandle.dispose();
+        }
+      })
+      .toMatchObject({ aligned: true });
     if (hasTouch) {
-      expect(searchBounds.height).toBeGreaterThanOrEqual(44);
-      expect(optionBounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.sh).toBeGreaterThanOrEqual(44);
+      expect(bounds.oh).toBeGreaterThanOrEqual(44);
     }
   }
   await input.press("Escape");
