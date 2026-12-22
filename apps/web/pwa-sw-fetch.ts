@@ -97,7 +97,7 @@ async function handleKnownAssetFetch(pathname) {
   }
   return createResponse(entry.bytes, entry.headers);
 }
-async function handleOptionalAssetFetch(pathname, waitUntil) {
+async function handleOptionalAssetFetch(pathname) {
   let cache;
   try {
     cache = await openActiveCache();
@@ -118,11 +118,11 @@ async function handleOptionalAssetFetch(pathname, waitUntil) {
   headers.set('x-veylo-sw-optional-at', String(Date.now() * 1000 + (optionalSeq++ % 1000)));
   try {
     await cache.put(pathname, createResponse(entry.bytes, headers));
-    waitUntil(enqueueOptionalEviction(cache));
   } catch {
     resetActiveCache();
     return Response.error();
   }
+  enqueueOptionalEviction(cache);
   return createResponse(entry.bytes, headers);
 }
 async function handleOtherAssetFetch(pathname, request) {
@@ -157,7 +157,9 @@ self.addEventListener('fetch', event => {
   } else if (ASSET_SET.has(url.pathname)) {
     event.respondWith(handleKnownAssetFetch(url.pathname));
   } else if (OPTIONAL_ASSET_SET.has(url.pathname)) {
-    event.respondWith(handleOptionalAssetFetch(url.pathname, p => event.waitUntil(p)));
+    const responsePromise = handleOptionalAssetFetch(url.pathname);
+    event.respondWith(responsePromise);
+    event.waitUntil(responsePromise.then(() => optionalEvictQueue, () => {}));
   } else if (url.pathname.startsWith('/assets/')) {
     event.respondWith(handleOtherAssetFetch(url.pathname, event.request));
   }
