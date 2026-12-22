@@ -144,15 +144,25 @@ function hasNextOrAncestorNext(editor: VeyloEditor, block: VeyloBlock): boolean 
   return false;
 }
 
+function focusBlockCursor(
+  editor: VeyloEditor,
+  block: { id: string; type: VeyloBlock["type"] },
+): void {
+  if (editor.schema.blockSchema[block.type].content === "inline") {
+    editor.setTextCursorPosition(block.id, "end");
+  } else {
+    editor.setTextCursorPosition(block.id);
+  }
+}
+
 /** Compute enabled/disabled capabilities for the target (or cursor) block. */
 export function getBlockActionCapabilities(
   editor: VeyloEditor,
   targetBlockId?: string,
 ): BlockActionCapabilities {
+  const cursorBlock = editor.getTextCursorPosition().block;
   const block =
-    targetBlockId !== undefined
-      ? (editor.getBlock(targetBlockId) ?? null)
-      : editor.getTextCursorPosition().block;
+    targetBlockId !== undefined ? (editor.getBlock(targetBlockId) ?? null) : cursorBlock;
   if (!block) {
     return {
       block: null,
@@ -169,6 +179,7 @@ export function getBlockActionCapabilities(
       supportsTextAlign: false,
     };
   }
+  const isCursorBlock = block.id === cursorBlock.id;
   const turnIntoItems = getEditorBlockTypeSelectItems(editor);
   const canTurnInto = turnIntoItems.some((item) => item.type === block.type);
   const canChangeColor =
@@ -179,8 +190,8 @@ export function getBlockActionCapabilities(
     canTurnInto,
     canMoveUp: Boolean(editor.getPrevBlock(block) || editor.getParentBlock(block)),
     canMoveDown: hasNextOrAncestorNext(editor, block),
-    canNest: editor.canNestBlock(),
-    canUnnest: editor.canUnnestBlock(),
+    canNest: isCursorBlock ? editor.canNestBlock() : Boolean(editor.getPrevBlock(block)),
+    canUnnest: isCursorBlock ? editor.canUnnestBlock() : Boolean(editor.getParentBlock(block)),
     canChangeColor,
     isFileBlock: FILE_BLOCK_TYPES.has(block.type),
     isChecklist: block.type === "checkListItem",
@@ -199,15 +210,15 @@ export function duplicateEditorBlock(editor: VeyloEditor, targetBlockId?: string
   if (!target) return;
   const clone = stripBlockIds(target);
   const [inserted] = editor.insertBlocks([clone], target, "after");
-  if (editor.schema.blockSchema[target.type].content === "inline") {
-    editor.setTextCursorPosition(inserted, "end");
-  } else {
-    editor.setTextCursorPosition(inserted);
-  }
+  focusBlockCursor(editor, { id: inserted.id, type: target.type });
   editor.focus();
 }
 
-/** Move the target or currently selected block up or down. */
+/**
+ * Move the target or currently selected block up or down.
+ * Intentionally places the cursor at `"end"` for inline blocks after moving, matching
+ * `duplicateEditorBlock` and `toggleEditorChecklist` so typing can continue cleanly.
+ */
 export function moveEditorBlock(
   editor: VeyloEditor,
   direction: "up" | "down",
@@ -218,11 +229,7 @@ export function moveEditorBlock(
   else editor.moveBlocksDown(blockId);
   const moved = editor.getBlock(blockId);
   if (moved) {
-    if (editor.schema.blockSchema[moved.type].content === "inline") {
-      editor.setTextCursorPosition(moved, "end");
-    } else {
-      editor.setTextCursorPosition(moved);
-    }
+    focusBlockCursor(editor, moved);
   }
   editor.focus();
 }
@@ -338,21 +345,30 @@ export function deleteEditorBlock(editor: VeyloEditor, targetBlockId?: string): 
     editor.getPrevBlock(target) ?? editor.getNextBlock(target) ?? editor.getParentBlock(target);
   editor.removeBlocks([target]);
   if (fallback && editor.getBlock(fallback.id)) {
-    editor.setTextCursorPosition(fallback, "end");
+    focusBlockCursor(editor, fallback);
   }
   editor.focus();
 }
 
-/** Nest (indent) the current block when permitted by BlockNote. */
-export function nestEditorBlock(editor: VeyloEditor): void {
-  if (!editor.canNestBlock()) return;
+function selectTargetForNesting(editor: VeyloEditor, targetBlockId?: string): boolean {
+  if (targetBlockId === undefined) return true;
+  if (editor.getTextCursorPosition().block.id === targetBlockId) return true;
+  const target = editor.getBlock(targetBlockId);
+  if (!target) return false;
+  focusBlockCursor(editor, target);
+  return true;
+}
+
+/** Nest (indent) the target (or current) block when permitted by BlockNote. */
+export function nestEditorBlock(editor: VeyloEditor, targetBlockId?: string): void {
+  if (!selectTargetForNesting(editor, targetBlockId) || !editor.canNestBlock()) return;
   editor.nestBlock();
   editor.focus();
 }
 
-/** Unnest (outdent) the current block when permitted by BlockNote. */
-export function unnestEditorBlock(editor: VeyloEditor): void {
-  if (!editor.canUnnestBlock()) return;
+/** Unnest (outdent) the target (or current) block when permitted by BlockNote. */
+export function unnestEditorBlock(editor: VeyloEditor, targetBlockId?: string): void {
+  if (!selectTargetForNesting(editor, targetBlockId) || !editor.canUnnestBlock()) return;
   editor.unnestBlock();
   editor.focus();
 }
