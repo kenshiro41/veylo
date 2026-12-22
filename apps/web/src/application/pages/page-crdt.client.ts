@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { prosemirrorToYXmlFragment } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/application/pages/editor-schema.client";
+import { EDITOR_TABLE_OPTIONS } from "@/application/pages/table-utils";
 import { itemSchema, type Item } from "@veylo/core";
 import {
   compressBytes,
@@ -24,7 +25,8 @@ let converter: typeof editorSchema.BlockNoteEditor | undefined;
 const maxContentLength =
   encryptedItemSchema.pipe[1].entries.content.pipe[1].entries.data.pipe[1].requirement;
 const itemFields = v.keyof(itemSchema.pipe[1]).options;
-const editor = () => (converter ??= BlockNoteEditor.create({ schema: editorSchema }));
+const editor = () =>
+  (converter ??= BlockNoteEditor.create({ schema: editorSchema, tables: EDITOR_TABLE_OPTIONS }));
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const identify = (blocks: unknown[], path: string): unknown[] =>
   blocks.map((value, i) => {

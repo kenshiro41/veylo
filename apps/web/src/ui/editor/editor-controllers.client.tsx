@@ -15,6 +15,11 @@ import {
 } from "@blocknote/react";
 import type { ComponentProps, DragEvent, MouseEvent } from "react";
 import { openEditorInsertMenu, type VeyloEditor } from "@/ui/editor/editor-commands.client";
+import {
+  EditorColumnTableHandleMenu,
+  EditorRowTableHandleMenu,
+  EditorTableCellMenu,
+} from "@/ui/editor/editor-table-menus.client";
 import { Icon } from "@/ui/primitives/icon";
 
 const rotate90 = { transform: "rotate(90deg)" } as const;
@@ -104,8 +109,10 @@ export function EditorSideMenu() {
 }
 
 export function EditorTableHandle(props: ComponentProps<typeof TableHandle>) {
+  const menu =
+    props.orientation === "column" ? EditorColumnTableHandleMenu : EditorRowTableHandleMenu;
   return (
-    <TableHandle {...props}>
+    <TableHandle {...props} tableHandleMenu={menu}>
       <Icon name="grip" size={14} />
     </TableHandle>
   );
@@ -113,7 +120,7 @@ export function EditorTableHandle(props: ComponentProps<typeof TableHandle>) {
 
 export function EditorTableCellHandle(props: ComponentProps<typeof TableCellButton>) {
   return (
-    <TableCellButton {...props}>
+    <TableCellButton {...props} tableCellMenu={EditorTableCellMenu}>
       <Icon name="chevron" size={14} style={rotate90} />
     </TableCellButton>
   );

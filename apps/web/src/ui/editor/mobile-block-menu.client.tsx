@@ -41,6 +41,7 @@ import {
   TurnIntoSection,
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
+import { TableOperationsGroup } from "@/ui/editor/mobile-block-table.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
@@ -51,38 +52,15 @@ function useMoveAction(editor: VeyloEditor, direction: "up" | "down", blockId: s
     moveEditorBlock(editor, direction, blockId);
   };
 }
-
-function useBlockCommandAction(action: () => void) {
-  return () => {
-    action();
-  };
-}
-
-function useNestAction(editor: VeyloEditor) {
-  return useBlockCommandAction(() => nestEditorBlock(editor));
-}
-
-function useUnnestAction(editor: VeyloEditor) {
-  return useBlockCommandAction(() => unnestEditorBlock(editor));
-}
-
-function useDuplicateAction(editor: VeyloEditor, blockId: string) {
-  return () => {
-    duplicateEditorBlock(editor, blockId);
-  };
-}
-
-function useDeleteAction(editor: VeyloEditor, blockId: string) {
-  return () => {
-    deleteEditorBlock(editor, blockId);
-  };
-}
-
-function useMenuOpenChange(setExpanded: (next: ExpandedSection) => void) {
-  return (open: boolean) => {
-    if (!open) setExpanded("none");
-  };
-}
+const useNestAction = (editor: VeyloEditor) => () => nestEditorBlock(editor);
+const useUnnestAction = (editor: VeyloEditor) => () => unnestEditorBlock(editor);
+const useDuplicateAction = (editor: VeyloEditor, blockId: string) => () =>
+  duplicateEditorBlock(editor, blockId);
+const useDeleteAction = (editor: VeyloEditor, blockId: string) => () =>
+  deleteEditorBlock(editor, blockId);
+const useMenuOpenChange = (setExpanded: (next: ExpandedSection) => void) => (open: boolean) => {
+  if (!open) setExpanded("none");
+};
 
 function InlineStyleGroup({
   editor,
@@ -390,6 +368,17 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
         portal={portalElement !== null}
         portalElement={portalElement}
       >
+        {snapshot.capabilities.isTable ? (
+          <>
+            <TableOperationsGroup
+              editor={editor}
+              expanded={expanded}
+              setExpanded={setExpanded}
+              preventFocusOnOpen={preventFocusOnOpen}
+            />
+            <MenuSeparator className="bn-ak-separator" />
+          </>
+        ) : null}
         {showFormatting && snapshot.capabilities.supportsInlineStyles ? (
           <>
             <InlineStyleGroup

@@ -19,6 +19,7 @@ export type ExpandedSection =
   | "calloutVariant"
   | "textColor"
   | "blockColor"
+  | "tableCellColor"
   | "mediaWidth";
 
 const chevronStyle = { marginInlineStart: "auto", transform: "rotate(90deg)" } as const;

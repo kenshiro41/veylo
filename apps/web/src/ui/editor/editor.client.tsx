@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { prepareBody } from "@/application/pages/page-crdt.client";
+import { EDITOR_TABLE_OPTIONS } from "@/application/pages/table-utils";
 import {
   attachmentUrl,
   markPageDirty,
@@ -46,6 +47,10 @@ import {
   ReadOnlyLinkToolbarController,
 } from "@/ui/editor/editor-link-toolbar.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
+import {
+  handleEditorPaste,
+  tableEnhancementsExtension,
+} from "@/ui/editor/editor-table-extension.client";
 import {
   CompactFormattingToolbarController,
   EditorFormattingToolbar,
@@ -85,10 +90,17 @@ function usePageEditor(item: Pick<Item, "id">) {
         user: { name: "この端末", color: "#2563eb" },
       },
       schema: editorSchema,
+      tables: EDITOR_TABLE_OPTIONS,
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
-      extensions: [keepColorsOnEnter, restoreYUndoOnRemount, codeHighlightExtension],
+      extensions: [
+        keepColorsOnEnter,
+        restoreYUndoOnRemount,
+        codeHighlightExtension,
+        tableEnhancementsExtension,
+      ],
       links: { onClick: handleEditorLinkClick },
+      pasteHandler: handleEditorPaste,
       uploadFile: (file) => uploadAttachment(file, page),
       resolveFileUrl: attachments.resolve,
     }),
@@ -280,15 +292,15 @@ export default function Editor({
               linkToolbar={EditorLinkToolbar}
               floatingUIOptions={linkToolbarFloatingOptions}
             />
-            <TableHandlesController
-              tableHandle={EditorTableHandle}
-              tableCellHandle={EditorTableCellHandle}
-              extendButton={EditorTableExtendButton}
-            />
             {compact ? (
               <CompactFormattingToolbarController />
             ) : (
               <>
+                <TableHandlesController
+                  tableHandle={EditorTableHandle}
+                  tableCellHandle={EditorTableCellHandle}
+                  extendButton={EditorTableExtendButton}
+                />
                 <DesktopFormattingToolbarController
                   formattingToolbar={EditorFormattingToolbar}
                   floatingUIOptions={formattingToolbarFloatingOptions}

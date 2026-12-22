@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  canMergeRect,
+  canMergeWithNeighbor,
+  canSplitTableCell,
+  deleteTableColumnData,
+  deleteTableRowData,
+  getNeighborMergeRect,
+  mergeTableRectData,
+  resetTableColumnWidths,
+  setTableCellsColor,
+  splitTableCellData,
+  toggleTableHeaderCol,
+  toggleTableHeaderRow,
+} from "@/application/pages/table-geometry";
+import {
+  applyTsvGridToTable,
+  extractInlineText,
+  extractTableTextGrid,
+  parseTsvGrid,
+  serializeTableToTsv,
+} from "@/application/pages/table-tsv";
+import {
+  addTableColumnData,
+  addTableRowData,
+  buildOccupancyGrid,
+  canDeleteColumn,
+  canDeleteRow,
+  canMoveColumn,
+  canMoveRow,
+  getTableDimensions,
+  moveTableColumnData,
+  moveTableRowData,
+  normalizeTableContent,
+} from "@/application/pages/table-utils";
+
+function gridText(raw: unknown): string[][] {
+  return extractTableTextGrid(normalizeTableContent(raw));
+}
+
+describe("table utilities", () => {
+  it("normalizes legacy string, array, and tableCell formats without losing metadata", () => {
+    const normalized = normalizeTableContent({
+      type: "tableContent",
+      headerRows: 1,
+      columnWidths: [140],
+      rows: [
+        {
+          cells: ["見出し", [{ type: "text", text: "配列", styles: { bold: true } }]],
+        },
+        {
+          cells: [
+            {
+              type: "tableCell",
+              content: [{ type: "text", text: "セル", styles: {} }],
+              props: { backgroundColor: "blue", textColor: "gray" },
+            },
+            [],
+          ],
+        },
+      ],
+    });
+    expect(normalized.headerRows).toBe(1);
+    expect(normalized.columnWidths).toEqual([140, undefined]);
+    expect(extractInlineText(normalized.rows[0].cells[0].content)).toBe("見出し");
+    expect(normalized.rows[1].cells[0].props).toMatchObject({
+      colspan: 1,
+      rowspan: 1,
+      backgroundColor: "blue",
+      textColor: "gray",
+      textAlignment: "left",
+    });
+  });
+
+  it("enforces delete and move boundaries and blocks moves across merged spans", () => {
+    const single = normalizeTableContent({ rows: [{ cells: ["only"] }] });
+    expect(canDeleteRow(single)).toBe(false);
+    expect(canDeleteColumn(single)).toBe(false);
+    expect(deleteTableRowData(single, 0)).toBeNull();
+    expect(deleteTableColumnData(single, 0)).toBeNull();
+
+    const basic = normalizeTableContent({
+      headerRows: 1,
+      columnWidths: [100, 200],
+      rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+    });
+    expect(canMoveRow(basic, 0, "up")).toBe(false);
+    expect(canMoveRow(basic, 1, "down")).toBe(false);
+    const movedRow = moveTableRowData(basic, 0, "down");
+    expect(gridText(movedRow)).toEqual([
+      ["A2", "B2"],
+      ["A1", "B1"],
+    ]);
+
+    expect(canMoveColumn(basic, 0, "left")).toBe(false);
+    expect(canMoveColumn(basic, 1, "right")).toBe(false);
+    const movedCol = moveTableColumnData(basic, 0, "right");
+    expect(gridText(movedCol)).toEqual([
+      ["B1", "A1"],
+      ["B2", "A2"],
+    ]);
+    expect(movedCol?.columnWidths).toEqual([200, 100]);
+
+    const mergedRow = mergeTableRectData(basic, { top: 0, left: 0, bottom: 2, right: 1 });
+    expect(mergedRow).not.toBeNull();
+    if (!mergedRow) return;
+    expect(canMoveRow(mergedRow, 0, "down")).toBe(false);
+    expect(canMoveRow(mergedRow, 1, "up")).toBe(false);
+
+    const mergedCol = mergeTableRectData(basic, { top: 0, left: 0, bottom: 1, right: 2 });
+    expect(mergedCol).not.toBeNull();
+    if (!mergedCol) return;
+    expect(canMoveColumn(mergedCol, 0, "right")).toBe(false);
+    expect(canMoveColumn(mergedCol, 1, "left")).toBe(false);
+  });
+
+  it("merges without silent data loss, rejects partial overlaps, and splits back cleanly", () => {
+    const table = normalizeTableContent({
+      rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+    });
+    expect(canMergeWithNeighbor(table, { row: 0, col: 0 }, "right")).toBe(true);
+    expect(canMergeWithNeighbor(table, { row: 0, col: 1 }, "right")).toBe(false);
+
+    const rightRect = getNeighborMergeRect(table, { row: 0, col: 0 }, "right");
+    expect(rightRect).toEqual({ top: 0, left: 0, bottom: 1, right: 2 });
+    if (!rightRect) return;
+
+    const merged = mergeTableRectData(table, rightRect);
+    expect(merged).not.toBeNull();
+    if (!merged) return;
+    expect(merged.rows[0].cells).toHaveLength(1);
+    expect(merged.rows[0].cells[0].props.colspan).toBe(2);
+    expect(extractInlineText(merged.rows[0].cells[0].content)).toBe("A1\nB1");
+
+    // Partial overlap with the 2-column merged cell is rejected.
+    expect(canMergeRect(merged, { top: 0, left: 0, bottom: 2, right: 1 })).toBe(false);
+    expect(canMergeWithNeighbor(merged, { row: 0, col: 0 }, "down")).toBe(false);
+
+    expect(canSplitTableCell(merged, { row: 0, col: 0 })).toBe(true);
+    const split = splitTableCellData(merged, { row: 0, col: 0 });
+    expect(split?.rows[0].cells).toHaveLength(2);
+    expect(gridText(split)).toEqual([
+      ["A1\nB1", ""],
+      ["A2", "B2"],
+    ]);
+  });
+
+  it("preserves occupancy when adding or deleting rows and columns through spans", () => {
+    const base = normalizeTableContent({
+      headerRows: 1,
+      headerCols: 1,
+      rows: [{ cells: ["A1", "B1", "C1"] }, { cells: ["A2", "B2", "C2"] }],
+    });
+    const spanned = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 1 });
+    expect(spanned).not.toBeNull();
+    if (!spanned) return;
+
+    const withRow = addTableRowData(spanned, 0, "below");
+    expect(getTableDimensions(withRow)).toEqual({ rows: 3, cols: 3 });
+    expect(buildOccupancyGrid(withRow)[0][0]?.rowspan).toBe(3);
+
+    const afterDeleteRow = deleteTableRowData(withRow, 0);
+    expect(afterDeleteRow).not.toBeNull();
+    if (!afterDeleteRow) return;
+    expect(getTableDimensions(afterDeleteRow)).toEqual({ rows: 2, cols: 3 });
+    expect(afterDeleteRow.headerRows).toBeUndefined();
+    expect(extractInlineText(afterDeleteRow.rows[0].cells[0].content)).toBe("A1\nA2");
+
+    const withCol = addTableColumnData(spanned, 1, "right");
+    expect(getTableDimensions(withCol)).toEqual({ rows: 2, cols: 4 });
+    const afterDeleteCol = deleteTableColumnData(withCol, 0);
+    expect(afterDeleteCol).not.toBeNull();
+    if (!afterDeleteCol) return;
+    expect(getTableDimensions(afterDeleteCol)).toEqual({ rows: 2, cols: 3 });
+    expect(afterDeleteCol.headerCols).toBeUndefined();
+  });
+
+  it("toggles headers, updates cell colors, resets column widths, and handles TSV round-trips", () => {
+    let table = normalizeTableContent({
+      columnWidths: [150, 220],
+      rows: [{ cells: ["a", "b"] }, { cells: ["c", "d"] }],
+    });
+    table = toggleTableHeaderRow(table);
+    table = toggleTableHeaderCol(table);
+    table = setTableCellsColor(table, [{ row: 0, col: 1 }], "background", "yellow");
+    table = setTableCellsColor(table, [{ row: 0, col: 1 }], "text", "red");
+    expect(table.headerRows).toBe(1);
+    expect(table.headerCols).toBe(1);
+    expect(table.rows[0].cells[1].props).toMatchObject({
+      backgroundColor: "yellow",
+      textColor: "red",
+    });
+    expect(resetTableColumnWidths(table).columnWidths).toEqual([undefined, undefined]);
+
+    const tsv = serializeTableToTsv([
+      ["A\t1", 'B"2'],
+      ["C\n3", "D"],
+    ]);
+    expect(parseTsvGrid(tsv)).toEqual([
+      ["A\t1", 'B"2'],
+      ["C\n3", "D"],
+    ]);
+    expect(parseTsvGrid("plain text without tabs")).toBeNull();
+    expect(parseTsvGrid("a\tb\nc\r\n")).toEqual([
+      ["a", "b"],
+      ["c", ""],
+    ]);
+
+    const expanded = applyTsvGridToTable(
+      normalizeTableContent({ rows: [{ cells: ["x"] }] }),
+      { row: 0, col: 0 },
+      [
+        ["1", "2"],
+        ["3", "4"],
+      ],
+    );
+    expect(getTableDimensions(expanded)).toEqual({ rows: 2, cols: 2 });
+    expect(gridText(expanded)).toEqual([
+      ["1", "2"],
+      ["3", "4"],
+    ]);
+  });
+});

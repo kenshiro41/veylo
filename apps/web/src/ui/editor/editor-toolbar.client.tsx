@@ -15,6 +15,7 @@ import {
   FormattingToolbar,
   MobileFormattingToolbarController,
   NestBlockButton,
+  TableCellMergeButton,
   UIModeContext,
   UnnestBlockButton,
   useBlockNoteEditor,
@@ -38,6 +39,8 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { formattingToolbarFloatingOptions } from "@/ui/editor/editor-controllers.client";
+import { getTableCursorContext } from "@/ui/editor/editor-table-actions.client";
+import { TableEditingToolbarItems } from "@/ui/editor/editor-toolbar-table.client";
 import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
@@ -104,7 +107,15 @@ function useCompactToolbarMode(editor: VeyloEditor) {
     editor,
     selector: () => isChecklistBlockActive(editor),
   });
-  return { isFileBlock, hasSelection, canUndo, canRedo, isChecklist };
+  const isInTable = useEditorState({
+    editor,
+    selector: () => getTableCursorContext(editor) !== null,
+  });
+  const canMergeSelection = useEditorState({
+    editor,
+    selector: () => getTableCursorContext(editor)?.canMergeSelection ?? false,
+  });
+  return { isFileBlock, hasSelection, canUndo, canRedo, isChecklist, isInTable, canMergeSelection };
 }
 
 function useAddBlockAction(editor: VeyloEditor) {
@@ -220,11 +231,13 @@ function SelectionToolbarItems({
   wide,
   canUndo,
   canRedo,
+  canMergeSelection,
 }: {
   editor: VeyloEditor;
   wide: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  canMergeSelection: boolean;
 }) {
   const blockTypeItems = wide ? getEditorBlockTypeSelectItems(editor) : undefined;
   if (wide) {
@@ -239,6 +252,7 @@ function SelectionToolbarItems({
         <BasicTextStyleButton basicTextStyle="strike" />
         <ColorStyleButton />
         <CreateLinkButton />
+        {canMergeSelection ? <TableCellMergeButton /> : null}
         <NestBlockButton />
         <UnnestBlockButton />
         <MobileBlockActionsMenu showFormatting />
@@ -252,6 +266,7 @@ function SelectionToolbarItems({
       <BasicTextStyleButton basicTextStyle="underline" />
       <ColorStyleButton />
       <CreateLinkButton />
+      {canMergeSelection ? <TableCellMergeButton /> : null}
       <MobileBlockActionsMenu showFormatting />
     </>
   );
@@ -301,7 +316,7 @@ function EditingToolbarItems({
 function CompactToolbarContent({ forceSelectionMode }: { forceSelectionMode?: boolean }) {
   const editor: VeyloEditor = useBlockNoteEditor();
   const wide = useMediaQuery("(min-width: 520px)");
-  const { isFileBlock, hasSelection, canUndo, canRedo, isChecklist } =
+  const { isFileBlock, hasSelection, canUndo, canRedo, isChecklist, isInTable, canMergeSelection } =
     useCompactToolbarMode(editor);
 
   if (isFileBlock) {
@@ -314,7 +329,27 @@ function CompactToolbarContent({ forceSelectionMode }: { forceSelectionMode?: bo
   if (forceSelectionMode || hasSelection) {
     return (
       <FormattingToolbar>
-        <SelectionToolbarItems editor={editor} wide={wide} canUndo={canUndo} canRedo={canRedo} />
+        <SelectionToolbarItems
+          editor={editor}
+          wide={wide}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          canMergeSelection={canMergeSelection}
+        />
+      </FormattingToolbar>
+    );
+  }
+  if (isInTable) {
+    return (
+      <FormattingToolbar>
+        <TableEditingToolbarItems
+          editor={editor}
+          wide={wide}
+          addBlockButton={<AddBlockToolbarButton editor={editor} />}
+          historyButtons={
+            <HistoryToolbarButtons editor={editor} canUndo={canUndo} canRedo={canRedo} />
+          }
+        />
       </FormattingToolbar>
     );
   }
