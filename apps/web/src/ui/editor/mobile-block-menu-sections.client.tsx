@@ -3,9 +3,9 @@ import { ja } from "@blocknote/core/locales";
 import { type BlockTypeSelectItem, preventFocusOnTap } from "@blocknote/react";
 import type { ReactNode } from "react";
 import {
-  type BlockColor,
-  setBlockColor,
+  type MediaWidthRatio,
   setBlockTextAlignment,
+  setMediaPreviewWidth,
   turnBlockInto,
   type VeyloBlock,
 } from "@/ui/editor/editor-block-actions.client";
@@ -13,20 +13,7 @@ import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
-export const BLOCK_COLORS: readonly BlockColor[] = [
-  "default",
-  "gray",
-  "brown",
-  "red",
-  "orange",
-  "yellow",
-  "green",
-  "blue",
-  "purple",
-  "pink",
-];
-
-export type ExpandedSection = "none" | "turnInto" | "textColor" | "blockColor";
+export type ExpandedSection = "none" | "turnInto" | "textColor" | "blockColor" | "mediaWidth";
 
 const chevronStyle = { marginInlineStart: "auto", transform: "rotate(90deg)" } as const;
 const chevronClosedStyle = { marginInlineStart: "auto" } as const;
@@ -178,140 +165,6 @@ export function TurnIntoSection({
   );
 }
 
-function ColorOptionItem({
-  label,
-  textColor,
-  backgroundColor,
-  selected,
-  preventFocusOnOpen,
-  onClick,
-}: {
-  label: string;
-  textColor?: BlockColor;
-  backgroundColor?: BlockColor;
-  selected: boolean;
-  preventFocusOnOpen: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <ActionItem
-      icon={
-        <span
-          className={`bn-color-icon ${styles.colorIconBox}`}
-          data-text-color={textColor ?? "default"}
-          data-background-color={backgroundColor ?? "default"}
-          aria-hidden="true"
-        >
-          A
-        </span>
-      }
-      label={label}
-      selected={selected}
-      preventFocusOnOpen={preventFocusOnOpen}
-      onClick={onClick}
-    />
-  );
-}
-
-function useTextColorAction(editor: VeyloEditor, color: BlockColor, kind: "text" | "background") {
-  return () => {
-    editor.focus();
-    if (kind === "text") {
-      if (color === "default") editor.removeStyles({ textColor: color });
-      else editor.addStyles({ textColor: color });
-      return;
-    }
-    if (color === "default") editor.removeStyles({ backgroundColor: color });
-    else editor.addStyles({ backgroundColor: color });
-  };
-}
-
-function useBlockColorAction(
-  editor: VeyloEditor,
-  blockId: string,
-  color: BlockColor,
-  kind: "text" | "background",
-) {
-  return () => {
-    setBlockColor(editor, blockId, kind, color);
-  };
-}
-
-function ColorChoiceItem({
-  editor,
-  blockId,
-  color,
-  kind,
-  activeColor,
-  preventFocusOnOpen,
-}: {
-  editor: VeyloEditor;
-  blockId?: string;
-  color: BlockColor;
-  kind: "text" | "background";
-  activeColor: string;
-  preventFocusOnOpen: boolean;
-}) {
-  const onStyle = useTextColorAction(editor, color, kind);
-  const onBlock = useBlockColorAction(editor, blockId ?? "", color, kind);
-  const title = kind === "text" ? ja.color_picker.text_title : ja.color_picker.background_title;
-  return (
-    <ColorOptionItem
-      label={`${title}: ${ja.color_picker.colors[color]}`}
-      textColor={kind === "text" ? color : undefined}
-      backgroundColor={kind === "background" ? color : undefined}
-      selected={activeColor === color}
-      preventFocusOnOpen={preventFocusOnOpen}
-      onClick={blockId ? onBlock : onStyle}
-    />
-  );
-}
-
-export function ColorPickerSubList({
-  editor,
-  blockId,
-  activeText,
-  activeBg,
-  preventFocusOnOpen,
-}: {
-  editor: VeyloEditor;
-  blockId?: string;
-  activeText?: string;
-  activeBg?: string;
-  preventFocusOnOpen: boolean;
-}) {
-  return (
-    <div className={styles.mobileMenuSubList}>
-      {activeText !== undefined
-        ? BLOCK_COLORS.map((color) => (
-            <ColorChoiceItem
-              key={`text-${color}`}
-              editor={editor}
-              blockId={blockId}
-              color={color}
-              kind="text"
-              activeColor={activeText}
-              preventFocusOnOpen={preventFocusOnOpen}
-            />
-          ))
-        : null}
-      {activeBg !== undefined
-        ? BLOCK_COLORS.map((color) => (
-            <ColorChoiceItem
-              key={`bg-${color}`}
-              editor={editor}
-              blockId={blockId}
-              color={color}
-              kind="background"
-              activeColor={activeBg}
-              preventFocusOnOpen={preventFocusOnOpen}
-            />
-          ))
-        : null}
-    </div>
-  );
-}
-
 function useStyleAction(editor: VeyloEditor, style: "italic" | "underline" | "strike" | "code") {
   return () => {
     editor.focus();
@@ -413,6 +266,82 @@ export function AlignmentItems({
         preventFocusOnOpen={preventFocusOnOpen}
         onClick={alignRight}
       />
+    </>
+  );
+}
+
+const MEDIA_WIDTH_PRESETS: readonly { ratio: MediaWidthRatio; label: string }[] = [
+  { ratio: 0.5, label: "小 (50%)" },
+  { ratio: 0.75, label: "中 (75%)" },
+  { ratio: 1, label: "全幅 (100%)" },
+];
+
+function useMediaWidthAction(editor: VeyloEditor, blockId: string, ratio: MediaWidthRatio) {
+  return () => {
+    setMediaPreviewWidth(editor, blockId, ratio);
+  };
+}
+
+function MediaWidthItem({
+  editor,
+  blockId,
+  ratio,
+  label,
+  preventFocusOnOpen,
+}: {
+  editor: VeyloEditor;
+  blockId: string;
+  ratio: MediaWidthRatio;
+  label: string;
+  preventFocusOnOpen: boolean;
+}) {
+  const handleSelect = useMediaWidthAction(editor, blockId, ratio);
+  return (
+    <ActionItem
+      icon={<Icon name="image" size={16} />}
+      label={label}
+      preventFocusOnOpen={preventFocusOnOpen}
+      onClick={handleSelect}
+    />
+  );
+}
+
+export function MediaWidthSection({
+  editor,
+  blockId,
+  expanded,
+  preventFocusOnOpen,
+  onToggle,
+}: {
+  editor: VeyloEditor;
+  blockId: string;
+  expanded: boolean;
+  preventFocusOnOpen: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <>
+      <SectionToggleItem
+        iconName="image"
+        label="表示幅"
+        expanded={expanded}
+        preventFocusOnOpen={preventFocusOnOpen}
+        onToggle={onToggle}
+      />
+      {expanded ? (
+        <div className={styles.mobileMenuSubList}>
+          {MEDIA_WIDTH_PRESETS.map((preset) => (
+            <MediaWidthItem
+              key={preset.ratio}
+              editor={editor}
+              blockId={blockId}
+              ratio={preset.ratio}
+              label={preset.label}
+              preventFocusOnOpen={preventFocusOnOpen}
+            />
+          ))}
+        </div>
+      ) : null}
     </>
   );
 }

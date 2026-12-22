@@ -21,6 +21,7 @@ import {
   runEditorUndo,
   setBlockColor,
   setBlockTextAlignment,
+  setMediaPreviewWidth,
   toggleEditorChecklist,
   turnBlockInto,
   unnestEditorBlock,
@@ -278,6 +279,45 @@ describe("editor block actions", () => {
     expect(container.querySelector(".bn-mobile-formatting-toolbar")).toBeNull();
     expect(container.querySelector('[data-testid="compact-editor-dock"]')).toBeNull();
     expect(container.querySelector('[aria-label="ブロック操作・その他の装飾"]')).toBeNull();
+    doc.destroy();
+  });
+
+  it("applies non-drag media width presets in one undo step for image blocks", async () => {
+    const doc = new Y.Doc();
+    const editor = createCollaborativeEditor(doc);
+    mountEditor(editor);
+    await Promise.resolve();
+    const first = editor.document[0];
+    const [image] = editor.insertBlocks(
+      [
+        {
+          type: "image",
+          props: {
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQTX4NAAIkAXSaGkHUAAAAAElFTkSuQmCC",
+            previewWidth: 400,
+          },
+        },
+      ],
+      first,
+      "after",
+    );
+    const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+    undoManager?.stopCapturing();
+
+    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    const halfWidth = Math.max(64, Math.round(containerWidth * 0.5));
+    const fullWidth = Math.max(64, Math.round(containerWidth));
+    setMediaPreviewWidth(editor, image.id, 0.5);
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: halfWidth });
+    undoManager?.stopCapturing();
+
+    setMediaPreviewWidth(editor, image.id, 1);
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: fullWidth });
+
+    undoManager?.undo();
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: halfWidth });
+    undoManager?.undo();
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 400 });
     doc.destroy();
   });
 });

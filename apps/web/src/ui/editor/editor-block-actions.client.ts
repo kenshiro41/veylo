@@ -1,24 +1,17 @@
-import type { Block, PartialBlock } from "@blocknote/core";
 import { blockHasType } from "@blocknote/core";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { yUndoPluginKey } from "y-prosemirror";
-import type { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import {
+  stripBlockIds,
+  type VeyloBlock,
+  type VeyloPartialBlock,
+} from "@/ui/editor/editor-block-clone";
 import {
   getEditorBlockTypeSelectItems,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 
-export type VeyloBlock = Block<
-  typeof editorSchema.blockSchema,
-  typeof editorSchema.inlineContentSchema,
-  typeof editorSchema.styleSchema
->;
-
-export type VeyloPartialBlock = PartialBlock<
-  typeof editorSchema.blockSchema,
-  typeof editorSchema.inlineContentSchema,
-  typeof editorSchema.styleSchema
->;
+export type { VeyloBlock, VeyloPartialBlock };
 
 export type EditorHistoryState = {
   canUndo: boolean;
@@ -188,98 +181,6 @@ export function getBlockActionCapabilities(
   };
 }
 
-function cloneChildren(block: VeyloBlock): { children?: VeyloPartialBlock[] } {
-  return block.children.length > 0 ? { children: block.children.map(stripBlockIds) } : {};
-}
-
-function cloneListOrQuoteBlock(block: VeyloBlock): VeyloPartialBlock | null {
-  const children = cloneChildren(block);
-  if (block.type === "bulletListItem") {
-    return {
-      type: "bulletListItem",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "numberedListItem") {
-    return {
-      type: "numberedListItem",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "checkListItem") {
-    return {
-      type: "checkListItem",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "toggleListItem") {
-    return {
-      type: "toggleListItem",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "quote") {
-    return {
-      type: "quote",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  return null;
-}
-
-function stripBlockIds(block: VeyloBlock): VeyloPartialBlock {
-  const listOrQuote = cloneListOrQuoteBlock(block);
-  if (listOrQuote) return listOrQuote;
-  const children = cloneChildren(block);
-  if (block.type === "paragraph") {
-    return {
-      type: "paragraph",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "heading") {
-    return {
-      type: "heading",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "codeBlock") {
-    return {
-      type: "codeBlock",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  if (block.type === "table") {
-    return {
-      type: "table",
-      props: structuredClone(block.props),
-      content: structuredClone(block.content),
-      ...children,
-    };
-  }
-  return {
-    type: block.type,
-    props: structuredClone(block.props),
-    ...children,
-  };
-}
-
 /** Duplicate the target block (and descendants) immediately below with fresh IDs in one undo step. */
 export function duplicateEditorBlock(editor: VeyloEditor, targetBlockId?: string): void {
   const target =
@@ -417,5 +318,25 @@ export function nestEditorBlock(editor: VeyloEditor): void {
 export function unnestEditorBlock(editor: VeyloEditor): void {
   if (!editor.canUnnestBlock()) return;
   editor.unnestBlock();
+  editor.focus();
+}
+
+export type MediaWidthRatio = 0.5 | 0.75 | 1;
+
+/** Apply a non-drag width preset to an image or video block in one undo step. */
+export function setMediaPreviewWidth(
+  editor: VeyloEditor,
+  blockId: string,
+  ratio: MediaWidthRatio,
+): void {
+  const block = editor.getBlock(blockId);
+  if (!block || (block.type !== "image" && block.type !== "video")) return;
+  const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+  const previewWidth = Math.max(64, Math.round(containerWidth * ratio));
+  if (block.type === "image") {
+    editor.updateBlock(block, { type: "image", props: { previewWidth } });
+  } else {
+    editor.updateBlock(block, { type: "video", props: { previewWidth } });
+  }
   editor.focus();
 }
