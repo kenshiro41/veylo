@@ -141,7 +141,9 @@
     min-width: 0;
     flex: 1 1 0;
   }
+}
 
+@media (max-width: 960px) and (pointer: coarse) {
   .workspace:has([data-testid="document"]:focus-within) .topbar {
     position: static;
   }
