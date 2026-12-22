@@ -41,7 +41,12 @@ async function handleNavigateFetch(request, preloadResponse) {
   try {
     const cache = await openActiveCache();
     const cached = await cache.match('/', {ignoreVary: true});
-    if (cached && cached.headers.get('x-veylo-sw-committed') === '1') return cached;
+    if (cached && cached.headers.get('x-veylo-sw-committed') === '1') {
+      if (preloadResponse && typeof preloadResponse.catch === 'function') {
+        preloadResponse.catch(() => {});
+      }
+      return cached;
+    }
     if (preloadResponse) {
       try {
         const preloaded = await preloadResponse;
