@@ -92,7 +92,7 @@ describe("callout and tableOfContents blocks", () => {
     const external = editor.blocksToHTMLLossy([blocks[0]]);
     expect(external).toContain('data-callout-variant="danger"');
     const markdown = editor.blocksToMarkdownLossy([blocks[0]]);
-    expect(markdown).toContain("[警告]");
+    expect(markdown).toContain("\\[警告\\]");
 
     editor.isEditable = false;
     await Promise.resolve();

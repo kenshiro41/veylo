@@ -312,6 +312,7 @@ export class VaultRotation {
           await this.persistRotation({
             store,
             expectedBundle: bundle,
+            migrating: cloud && confirmation?.migration === true,
             ...res,
             vaultId,
             keyVersion: vault.keyVersion,
@@ -347,6 +348,7 @@ export class VaultRotation {
   private async persistRotation(params: {
     store: LocalStore;
     expectedBundle: KeyBundle;
+    migrating: boolean;
     next: KeyBundle;
     version: number | undefined;
     rotatedRecords: LocalPasskeyRecord[] | undefined;
@@ -365,7 +367,8 @@ export class VaultRotation {
         epoch: params.epoch,
         accountEpoch: params.accountEpoch,
       });
-      await this.reencryptVaultItems(params);
+      // PQ migration also needs uncached heads and must resume after a lost response.
+      if (!params.migrating) await this.reencryptVaultItems(params);
     });
   }
 

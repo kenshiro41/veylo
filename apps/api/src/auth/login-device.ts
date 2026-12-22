@@ -57,7 +57,7 @@ async function createPendingDevice(params: {
     lastSeenAt: now,
     ...verifiedKeys,
   });
-  if (!created) throw new Error("Device insert failed");
+  if (!created) throw new HTTPException(409, { message: "AUTH_RETRY" });
   upsertDeviceCookieToken(c, userId, newToken, entries);
   return created;
 }

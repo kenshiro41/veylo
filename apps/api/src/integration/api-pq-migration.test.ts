@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
 import { tokenHash } from "@veylo/auth";
 import {
+  decryptItem,
+  encryptItem,
+  unlockWithAccessKey,
+  unwrapVaultAccessKeyForDevice,
   deriveRecoveryPublicKey,
   generateDeviceKeyPair,
   deriveLegacyRecoveryAuthKeyPair,
@@ -15,7 +19,7 @@ import {
   unwrapAccessKeyWithRecovery,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
-import { D1AccountRepository } from "@veylo/db";
+import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import { PQ_REVIEW, requireValue, recoveryChangeTranscript } from "@veylo/shared";
 import { d1, disposeD1, initD1 } from "../../../../tests/fixtures/d1";
 import { assertDeviceProof } from "../devices/device-proof";
@@ -259,6 +263,16 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   ).toBe(true);
   expect(await db.session(successor)).toBeDefined();
   expect(await db.changeDevice(userId, peer, "revoke")).toBe(true);
+  const pending = {
+    id: crypto.randomUUID(),
+    userId,
+    name: "pending",
+    tokenHash: crypto.randomUUID(),
+    status: "pending" as const,
+    createdAt: Date.now(),
+    lastSeenAt: Date.now(),
+  };
+  await db.addDevice(pending);
   for (const suite of ["1", "unknown"]) {
     const stale = await call("/keys", body, "POST", {
       Cookie: `veylo_session=${cookie}`,
@@ -333,6 +347,55 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   const committed = requireValue(await db.account(userId)).bundle;
   await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
   expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toEqual(next.vakBytes);
+  const vault = committed.vaults[0];
+  const access = await unwrapVaultAccessKeyForDevice({
+    grant: requireValue(await db.getDeviceGrant(userId, deviceId)).grant,
+    userId,
+    approverPublicKey: pair.signPublicKey,
+    targetDevice: pair,
+    expectedAccessKeyVersion: next.accessKeyVersion,
+  });
+  await expect(unlockWithAccessKey(committed, original.vakBytes)).rejects.toThrow();
+  const current = requireValue((await unlockWithAccessKey(committed, access)).get(vault.id));
+  const value = { title: "after migration" };
+  const item = await encryptItem(current, vault.id, vault.keyVersion, crypto.randomUUID(), value);
+  await expect(decryptItem(requireValue(original.keys.get(vault.id)), item)).rejects.toThrow();
+  expect(await decryptItem(current, item)).toEqual(value);
+
+  // Reopen the same D1 database with the classical build and the still-valid session ID.
+  vi.stubEnv("MODE", "production");
+  vi.resetModules();
+  const classic = await import("@veylo/db");
+  vi.stubEnv("MODE", "pq-review");
+  const rollback = new classic.D1AccountRepository(d1);
+  expect(await rollback.session(sessionHash)).toBeUndefined();
+  expect(await rollback.approvedSessions(userId)).toEqual([]);
+  expect(await rollback.advanceCounter(credential.id, 0, 1)).toBeUndefined();
+  expect(
+    await rollback.addDevice({
+      ...pending,
+      id: crypto.randomUUID(),
+      tokenHash: crypto.randomUUID(),
+    }),
+  ).toBeUndefined();
+  expect(await rollback.enrollDeviceKey(userId, pending.id, legacyKeys)).toBe(false);
+  expect((await db.deviceById(userId, pending.id))?.signPublicKey).toBeNull();
+  expect(
+    await rollback.startPasskeySession(
+      { ...session, id: crypto.randomUUID(), verifiedKeys: pair },
+      credential.id,
+      "approved",
+      sessionHash,
+    ),
+  ).toBe(false);
+  const edit = { id: item.revisionId, item, baseVersion: 0 };
+  await expect(new classic.D1ItemRepository(d1, sessionHash).push(userId, edit)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
+  await expect(new D1ItemRepository(d1, sessionHash).push(userId, edit)).resolves.toMatchObject({
+    ok: true,
+    event: { version: 1 },
+  });
   expect(await renew(pair)).toBe(true);
   expect(await db.session(sessionHash)).toBeUndefined();
   expect(await db.session(nextId)).toBeDefined();

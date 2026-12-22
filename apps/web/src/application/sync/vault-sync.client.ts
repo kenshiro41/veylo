@@ -1,5 +1,6 @@
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import type { VaultSocket } from "@/application/sync/page-socket.client";
+import { pqNotesKey } from "@/application/sync/pq-notes.client";
 import {
   hasPendingSyncWork,
   mergeSyncWork,
@@ -13,7 +14,7 @@ import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { ApiError, isApiErrorCode } from "@veylo/api-client";
-import { type Session, type Workspace, requireValue } from "@veylo/shared";
+import { type Session, type Workspace, PQ_REVIEW, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { withSyncLock } from "@veylo/sync";
 
@@ -237,6 +238,8 @@ export class VaultSync {
     const pendingAttachmentVaultIds = (
       await store.attachments.where("uploaded").equals(0).toArray()
     ).map((r) => r.asset.vaultId);
+    const personal = PQ_REVIEW && this.actions().personalVault()?.id;
+    if (personal && (await store.meta.get(pqNotesKey(personal)))) pendingVaultIds.push(personal);
     return new Set([currentVaultId, ...pendingVaultIds, ...pendingAttachmentVaultIds]);
   }
 
@@ -307,12 +310,12 @@ export class VaultSync {
     for (const vaultId of await this.pendingSyncVaultIds(target.store, target.currentVaultId)) {
       if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) return changedIds;
       this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
-      const ids = await this.syncVault(
-        vaultId,
-        target.currentVaultId,
-        target.workspaces,
-        target.pull,
-      );
+      const ids = await this.syncVault(vaultId, target, () => {
+        this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
+        if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) {
+          throw new Error("アカウントが変更されました");
+        }
+      });
       if (vaultId === target.currentVaultId) {
         for (const id of ids) changedIds.add(id);
       }
