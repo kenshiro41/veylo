@@ -60,9 +60,24 @@ for (const layout of [
       await dock.getByRole("button", { name: "ブロック操作・その他の装飾", exact: true }).click();
       await page.getByRole("menu").getByRole("menuitem", { name: "複製", exact: true }).click();
       await expect(editor.getByRole("heading", { name: "最後の段落", exact: true })).toHaveCount(2);
+      await page.keyboard.type("2");
+      const movedHeading = editor.getByRole("heading", { name: "最後の段落2", exact: true });
+      const originalHeading = editor.getByRole("heading", { name: "最後の段落", exact: true });
+      await expect(movedHeading).toBeVisible();
+      await expect(originalHeading).toBeVisible();
 
       await dock.getByRole("button", { name: "ブロック操作・その他の装飾", exact: true }).click();
       await page.getByRole("menu").getByRole("menuitem", { name: "上へ移動", exact: true }).click();
+      await expect
+        .poll(() =>
+          editor.evaluate((el) => {
+            const headings = Array.from(el.querySelectorAll("h2")).map((h) => h.textContent.trim());
+            const movedIdx = headings.indexOf("最後の段落2");
+            const origIdx = headings.indexOf("最後の段落");
+            return movedIdx >= 0 && origIdx >= 0 && movedIdx < origIdx;
+          }),
+        )
+        .toBe(true);
       await dock.getByRole("button", { name: "ブロック操作・その他の装飾", exact: true }).click();
       await page
         .getByRole("menu")
@@ -75,7 +90,8 @@ for (const layout of [
         .click();
       await dock.getByRole("button", { name: "ブロック操作・その他の装飾", exact: true }).click();
       await page.getByRole("menu").getByRole("menuitem", { name: "削除", exact: true }).click();
-      await expect(editor.getByRole("heading", { name: "最後の段落", exact: true })).toHaveCount(1);
+      await expect(movedHeading).toHaveCount(0);
+      await expect(originalHeading).toHaveCount(1);
     });
   });
 }

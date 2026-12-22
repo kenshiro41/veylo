@@ -224,7 +224,7 @@ it("keeps sync details accessible while only allowing available actions", async 
   }
 });
 
-it.each([
+it.for([
   {
     active: { syncStatus: "この端末に保存", unsaved: 1, pending: 0 },
     activeLabel: "この端末に保存しています…",
@@ -689,17 +689,29 @@ it("announces recovery from sync failures but not ordinary background sync", asy
   }
 });
 
-it("marks compact workspace with data-virtual-keyboard only on short viewports", async () => {
+it("marks compact workspace with data-virtual-keyboard only when height shrinks relative to orientation baseline", async () => {
   const prevW = window.innerWidth;
   const prevH = window.innerHeight;
   try {
-    await page.viewport(390, 844);
+    // A viewport that starts short (e.g., split-screen) is not treated as an open keyboard.
+    await page.viewport(390, 560);
     mountWorkspace();
     const workspace = page.getByTestId("workspace");
     await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
 
+    // Full portrait height establishes a baseline; shrinking at the same width flags the keyboard.
+    await page.viewport(390, 844);
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
     await page.viewport(390, 420);
     await expect.element(workspace).toHaveAttribute("data-virtual-keyboard", "true");
+
+    // Closing the keyboard clears the attribute.
+    await page.viewport(390, 844);
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Rotating to landscape resets the baseline instead of flagging the shorter height.
+    await page.viewport(844, 390);
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
   } finally {
     await page.viewport(prevW, prevH);
   }

@@ -15,7 +15,13 @@ import {
   usePortalElement,
   useUIMode,
 } from "@blocknote/react";
-import { useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  useRef,
+  useState,
+} from "react";
 import {
   deleteEditorBlock,
   duplicateEditorBlock,
@@ -43,43 +49,66 @@ import {
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
-const preventAutoFocus = () => false;
+const MENU_TRIGGER_KEYS = new Set(["Enter", " ", "ArrowDown", "ArrowUp"]);
 
-function useMoveAction(editor: VeyloEditor, direction: "up" | "down", blockId: string) {
-  return () => {
-    moveEditorBlock(editor, direction, blockId);
+function useBlockActions(editor: VeyloEditor, blockId: string) {
+  return {
+    moveUp: () => moveEditorBlock(editor, "up", blockId),
+    moveDown: () => moveEditorBlock(editor, "down", blockId),
+    nest: () => nestEditorBlock(editor),
+    unnest: () => unnestEditorBlock(editor),
+    duplicate: () => duplicateEditorBlock(editor, blockId),
+    remove: () => deleteEditorBlock(editor, blockId),
   };
 }
 
-function useBlockCommandAction(action: () => void) {
-  return () => {
-    action();
+function useMenuTriggerHandlers(
+  setOpenedByKeyboard: (next: boolean) => void,
+  openedByKeyboardRef: RefObject<boolean>,
+) {
+  return {
+    handleTriggerPointerDown: () => {
+      openedByKeyboardRef.current = false;
+      setOpenedByKeyboard(false);
+    },
+    handleTriggerMouseDown: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      openedByKeyboardRef.current = false;
+      setOpenedByKeyboard(false);
+      preventFocusOnTap(event);
+    },
+    handleTriggerKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (MENU_TRIGGER_KEYS.has(event.key)) {
+        openedByKeyboardRef.current = true;
+        setOpenedByKeyboard(true);
+      }
+    },
+    handleTriggerClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (event.detail === 0) {
+        openedByKeyboardRef.current = true;
+        setOpenedByKeyboard(true);
+      }
+    },
   };
 }
 
-function useNestAction(editor: VeyloEditor) {
-  return useBlockCommandAction(() => nestEditorBlock(editor));
+function useMenuAutoFocus(uiMode: string, openedByKeyboardRef: RefObject<boolean>) {
+  return (element: HTMLElement | null) =>
+    uiMode !== "mobile" ||
+    openedByKeyboardRef.current ||
+    element?.getAttribute("role") === "menuitem";
 }
 
-function useUnnestAction(editor: VeyloEditor) {
-  return useBlockCommandAction(() => unnestEditorBlock(editor));
-}
-
-function useDuplicateAction(editor: VeyloEditor, blockId: string) {
-  return () => {
-    duplicateEditorBlock(editor, blockId);
-  };
-}
-
-function useDeleteAction(editor: VeyloEditor, blockId: string) {
-  return () => {
-    deleteEditorBlock(editor, blockId);
-  };
-}
-
-function useMenuOpenChange(setExpanded: (next: ExpandedSection) => void) {
+function useMenuOpenChange(
+  setExpanded: (next: ExpandedSection) => void,
+  setOpenedByKeyboard: (next: boolean) => void,
+  openedByKeyboardRef: RefObject<boolean>,
+) {
   return (open: boolean) => {
-    if (!open) setExpanded("none");
+    if (!open) {
+      openedByKeyboardRef.current = false;
+      setExpanded("none");
+      setOpenedByKeyboard(false);
+    }
   };
 }
 
@@ -193,10 +222,7 @@ function ReorderIndentItems({
   capabilities: ReturnType<typeof getBlockActionCapabilities>;
   preventFocusOnOpen: boolean;
 }) {
-  const moveUp = useMoveAction(editor, "up", blockId);
-  const moveDown = useMoveAction(editor, "down", blockId);
-  const nest = useNestAction(editor);
-  const unnest = useUnnestAction(editor);
+  const { moveUp, moveDown, nest, unnest } = useBlockActions(editor, blockId);
   return (
     <>
       <ActionItem
@@ -246,8 +272,7 @@ function BlockOperationsGroup({
   setExpanded: (next: ExpandedSection) => void;
   preventFocusOnOpen: boolean;
 }) {
-  const duplicate = useDuplicateAction(editor, block.id);
-  const remove = useDeleteAction(editor, block.id);
+  const { duplicate, remove } = useBlockActions(editor, block.id);
   const toggleTurnInto = useToggleMenuSection("turnInto", expanded, setExpanded);
   const toggleBlockColor = useToggleMenuSection("blockColor", expanded, setExpanded);
   const toggleMediaWidth = useToggleMenuSection("mediaWidth", expanded, setExpanded);
@@ -314,9 +339,18 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
   const editor: VeyloEditor = useBlockNoteEditor();
   const portalElement = usePortalElement();
   const uiMode = useUIMode();
-  const preventFocusOnOpen = uiMode === "mobile";
+  const [openedByKeyboard, setOpenedByKeyboard] = useState(false);
+  const openedByKeyboardRef = useRef(false);
+  const preventFocusOnOpen = uiMode === "mobile" && !openedByKeyboard;
   const [expanded, setExpanded] = useState<ExpandedSection>("none");
-  const handleOpenChange = useMenuOpenChange(setExpanded);
+  const handleOpenChange = useMenuOpenChange(setExpanded, setOpenedByKeyboard, openedByKeyboardRef);
+  const autoFocusOnShow = useMenuAutoFocus(uiMode, openedByKeyboardRef);
+  const {
+    handleTriggerPointerDown,
+    handleTriggerMouseDown,
+    handleTriggerKeyDown,
+    handleTriggerClick,
+  } = useMenuTriggerHandlers(setOpenedByKeyboard, openedByKeyboardRef);
 
   const snapshot = useEditorState({
     editor,
@@ -336,7 +370,10 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
       <MenuButton
         aria-label="ブロック操作・その他の装飾"
         className="bn-ak-button bn-ak-secondary"
-        onMouseDown={preventFocusOnTap}
+        onPointerDown={handleTriggerPointerDown}
+        onMouseDown={handleTriggerMouseDown}
+        onKeyDownCapture={handleTriggerKeyDown}
+        onClick={handleTriggerClick}
         render={<ToolbarItem />}
       >
         <Icon name="moreHorizontal" size={16} />
@@ -346,7 +383,7 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
         gutter={6}
         overflowPadding={8}
         className={`bn-ak-menu ${styles.mobileBlockMenu}`}
-        autoFocusOnShow={preventFocusOnOpen ? preventAutoFocus : true}
+        autoFocusOnShow={autoFocusOnShow}
         portal={portalElement !== null}
         portalElement={portalElement}
       >
