@@ -6,6 +6,11 @@ import { renderServiceWorkerBody } from "./pwa-sw";
 
 const PRECACHE_EXTENSION = /\.(js|css|woff2)$/;
 const STATIC_SHELL_ASSETS = ["/icon.svg", "/manifest.webmanifest"] as const;
+const REQUIRED_EMOJI_LOCALES = new Set(["ja", "en"]);
+const MAX_OPTIONAL_CACHE_ENTRIES = 8;
+const EMOJI_DATA_CHUNK_PATTERN = /^\/assets\/emoji-data(?:-[^/]+)?\.js$/u;
+const EMOJI_LOCALE_ENTRY_PATTERN =
+  /["']?([a-z]{2}(?:-[a-z0-9]+)?)["']?\s*:\s*\(\)\s*=>[^{};]{0,40}?import\(\s*["'`]\.\/([^"'`]+\.js)["'`]\s*\)/giu;
 const GENERATION_META_PATTERN =
   /<meta\s+name="veylo-generation"\s+content="([0-9a-f]{16})"\s*\/?>/giu;
 const INLINE_SCRIPT_PATTERN = /<script\b[^>]*>([\s\S]*?)<\/script>/giu;
@@ -88,8 +93,61 @@ function updateContentHash(
   hash.update(bytes);
 }
 
+function readEmojiOptionalCandidates(clientDir: string, assetFiles: readonly string[]) {
+  const emojiChunks = new Set<string>();
+  const candidates = new Set<string>();
+  for (const file of assetFiles) {
+    if (!EMOJI_DATA_CHUNK_PATTERN.test(file)) continue;
+    emojiChunks.add(file);
+    const source = readFileSync(join(clientDir, file.slice(1)), "utf8");
+    for (const match of source.matchAll(EMOJI_LOCALE_ENTRY_PATTERN)) {
+      const locale = match[1].toLowerCase();
+      const target = match[2];
+      if (!locale || !target || REQUIRED_EMOJI_LOCALES.has(locale)) continue;
+      const assetPath = `/assets/${target}`;
+      if (assetFiles.includes(assetPath)) candidates.add(assetPath);
+    }
+  }
+  return { emojiChunks, candidates };
+}
+
+function isReferencedOutside(
+  clientDir: string,
+  assetFiles: readonly string[],
+  excluded: ReadonlySet<string>,
+  basename: string,
+): boolean {
+  for (const file of assetFiles) {
+    if (!file.endsWith(".js") || excluded.has(file)) continue;
+    const source = readFileSync(join(clientDir, file.slice(1)), "utf8");
+    if (source.includes(basename)) return true;
+  }
+  return false;
+}
+
+/** Split emoji locale chunks (except ja/en) imported exclusively by emoji-data into optional assets. */
+export function partitionPrecacheAssets(
+  clientDir: string,
+  assetFiles: readonly string[],
+): { required: string[]; optional: string[] } {
+  const { emojiChunks, candidates } = readEmojiOptionalCandidates(clientDir, assetFiles);
+  if (candidates.size === 0) {
+    return { required: [...assetFiles].toSorted(), optional: [] };
+  }
+  const optional = new Set<string>();
+  for (const candidate of candidates) {
+    const basename = candidate.slice("/assets/".length);
+    if (!isReferencedOutside(clientDir, assetFiles, emojiChunks, basename)) {
+      optional.add(candidate);
+    }
+  }
+  const required = assetFiles.filter((file) => !optional.has(file)).toSorted();
+  return { required, optional: [...optional].toSorted() };
+}
+
 interface BuildSnapshot {
   files: string[];
+  optionalFiles: string[];
   version: string;
   assetHashes: Record<string, string>;
   htmlHash: string;
@@ -99,20 +157,22 @@ interface BuildSnapshot {
 }
 
 function collectBuildSnapshot(clientDir: string, html: string): BuildSnapshot {
-  const files = [
+  const allFiles = [
     ...new Set([...collectPrecacheFiles(clientDir), ...STATIC_SHELL_ASSETS]),
   ].toSorted();
+  const { required, optional } = partitionPrecacheAssets(clientDir, allFiles);
   const hash = createHash("sha256");
   updateContentHash(hash, "/", stripGenerationMeta(html));
   const assetHashes: Record<string, string> = {};
-  for (const file of files) {
+  for (const file of allFiles) {
     const bytes = readFileSync(join(clientDir, file.slice(1)));
     updateContentHash(hash, file, bytes);
     assetHashes[file] = createHash("sha256").update(bytes).digest("base64");
   }
   const version = hash.digest("hex").slice(0, 16);
   return {
-    files,
+    files: required,
+    optionalFiles: optional,
     version,
     assetHashes,
     htmlHash: createHash("sha256").update(html).digest("base64"),
@@ -153,6 +213,9 @@ const CACHE_PREFIX = 'veylo-shell-';
 const STAGING_PREFIX = 'veylo-shell-staging-';
 const ASSETS = ${JSON.stringify(snapshot.files)};
 const ASSET_SET = new Set(ASSETS);
+const OPTIONAL_ASSETS = ${JSON.stringify(snapshot.optionalFiles)};
+const OPTIONAL_ASSET_SET = new Set(OPTIONAL_ASSETS);
+const MAX_OPTIONAL_CACHE_ENTRIES = ${MAX_OPTIONAL_CACHE_ENTRIES};
 const ASSET_HASHES = ${JSON.stringify(snapshot.assetHashes)};
 const SHELL_ASSETS = ${JSON.stringify(snapshot.shellAssets)};
 const INLINE_SCRIPT_HASHES = ${JSON.stringify(snapshot.inlineScriptHashes)};

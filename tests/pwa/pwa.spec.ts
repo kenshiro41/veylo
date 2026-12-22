@@ -210,6 +210,9 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
     return urls;
   });
   expect(cacheURLs.some((url) => url.includes("/api/"))).toBe(false);
+  expect(cacheURLs.some((url) => /\/assets\/ja-[^/]+\.js$/u.test(url))).toBe(true);
+  expect(cacheURLs.some((url) => /\/assets\/en-[^/]+\.js$/u.test(url))).toBe(true);
+  expect(cacheURLs.some((url) => /\/assets\/(?:ar|fa|he)-[^/]+\.js$/u.test(url))).toBe(false);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
   await page.reload();
@@ -224,6 +227,10 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
     "border-radius",
     "4px",
   );
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type(":sm");
+  await expect(page.locator(".bn-suggestion-menu, .bn-frimousse-picker").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
   await page
     .getByRole("button", { name: /内容を確認/ })
