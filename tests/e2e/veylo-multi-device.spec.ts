@@ -351,11 +351,24 @@ test("rejects approver-side key substitution and tampered DeviceKeyGrant claim e
 });
 
 async function syncAndUnlockWithPasskey(page: Page, expectedTitle: string) {
-  if (await page.locator('[data-testid="sync-status-button"]').isVisible()) {
-    await runSyncStatusAction(page);
-  }
-  await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+  const unlockButton = page.getByRole("button", { name: "パスキーで開く", exact: true });
+  const syncStatusButton = page.getByTestId("sync-status-button");
+  const syncActionButton = page
+    .getByRole("dialog", { name: "同期ステータス" })
+    .getByRole("button", { name: /^(今すぐ同期|保存を再試行)$/ });
+
+  // The peer may auto-lock from the WebSocket notification while we attempt to open the sync dialog.
+  await expect(async () => {
+    if (await unlockButton.isVisible()) return;
+    if (await syncActionButton.isVisible()) {
+      await syncActionButton.click({ timeout: 2_000 }).catch(() => undefined);
+    } else if (await syncStatusButton.isVisible()) {
+      await syncStatusButton.click({ timeout: 2_000 }).catch(() => undefined);
+    }
+    await expect(unlockButton).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+
+  await unlockButton.click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue(expectedTitle);
 }
 
