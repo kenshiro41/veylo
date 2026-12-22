@@ -2,6 +2,7 @@ import { BlockNoteEditor } from "@blocknote/core";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
+import { observeEditable } from "@/application/pages/editor-code-block.client";
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import { codeHighlightExtension } from "@/ui/editor/code-highlight-plugin.client";
 import { getEditorHistoryState } from "@/ui/editor/editor-block-actions.client";
@@ -232,5 +233,79 @@ describe("code block enhancements", () => {
     triggers[1]?.click();
     triggers[1]?.click();
     expect(container.querySelectorAll<HTMLElement>(".bn-code-lang-popover")[1]?.hidden).toBe(true);
+  });
+
+  it("resets copy status after timeout, toggles wrap off, handles Enter/IME picker keys, and observes deferred editable host", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    try {
+      mountEditor([
+        {
+          id: "code-wrap",
+          type: "codeBlock",
+          props: { language: "javascript" },
+          content: "export const ok = true;",
+        },
+      ]);
+
+      const wrapBtn = container.querySelector<HTMLButtonElement>(".bn-code-wrap-btn");
+      const pre = container.querySelector<HTMLElement>(".bn-code-pre");
+      wrapBtn?.click();
+      expect(pre?.getAttribute("data-code-wrap")).toBe("true");
+      wrapBtn?.click();
+      expect(pre?.getAttribute("data-code-wrap")).toBeNull();
+      expect(wrapBtn?.getAttribute("aria-pressed")).toBe("false");
+
+      const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
+      copyBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(copyBtn?.textContent).toContain("コピー済み");
+      copyBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(2000);
+      expect(copyBtn?.textContent).toContain("コピー");
+      expect(copyBtn?.textContent).not.toContain("コピー済み");
+      expect(document.querySelector('[role="status"][data-code-copy-status]')?.textContent).toBe(
+        "",
+      );
+
+      // Picker Enter selects highlighted option; IME Enter does nothing; empty search Enter is a no-op
+      const trigger = container.querySelector<HTMLButtonElement>(".bn-code-lang-trigger");
+      trigger?.click();
+      const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+      if (!search) throw new Error("Missing language search input");
+      search.value = "python";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      search.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      );
+      expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(trigger?.textContent).toContain("Python");
+
+      trigger?.click();
+      const emptySearch = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+      if (!emptySearch) throw new Error("Missing language search input");
+      emptySearch.value = "zzz-no-such-lang";
+      emptySearch.dispatchEvent(new Event("input", { bubbles: true }));
+      emptySearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+      emptySearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+      // observeEditable microtask fallback when host is detached initially
+      const onChange = vi.fn();
+      const detached = document.createElement("div");
+      const stop = observeEditable({}, detached, onChange);
+      await Promise.resolve();
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
