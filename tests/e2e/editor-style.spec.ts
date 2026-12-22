@@ -486,6 +486,7 @@ test("Slash Menu は分類・日英別名検索・空結果・IME・キャンセ
   await expect(menu.getByText("高度なブロック", { exact: true })).toHaveCount(1);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   const highlighted = menu.locator('[role="option"][aria-selected="true"]');
   await expect(highlighted).toHaveCount(1);
   await expect(highlighted).toContainText("見出し 1");

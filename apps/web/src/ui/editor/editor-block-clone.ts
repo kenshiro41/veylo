@@ -59,6 +59,14 @@ function cloneListOrQuoteBlock(block: VeyloBlock): VeyloPartialBlock | null {
       ...children,
     };
   }
+  if (block.type === "callout") {
+    return {
+      type: "callout",
+      props: structuredClone(block.props),
+      content: structuredClone(block.content),
+      ...children,
+    };
+  }
   return null;
 }
 

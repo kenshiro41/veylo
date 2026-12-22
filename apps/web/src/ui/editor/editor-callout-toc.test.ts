@@ -1,0 +1,195 @@
+import { BlockNoteEditor } from "@blocknote/core";
+import { withCollaboration } from "@blocknote/core/yjs";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import * as Y from "yjs";
+import { editorSchema } from "@/application/pages/editor-schema.client";
+import {
+  duplicateEditorBlock,
+  getBlockActionCapabilities,
+  getEditorHistoryState,
+  setCalloutVariant,
+} from "@/ui/editor/editor-block-actions.client";
+import { PagePreview } from "@/ui/page-preview.client";
+import { createItem } from "@veylo/core";
+
+let container: HTMLDivElement;
+let root: Root | undefined;
+let activeEditor: typeof editorSchema.BlockNoteEditor | undefined;
+let activeDoc: Y.Doc | undefined;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+});
+
+afterEach(() => {
+  if (root) {
+    flushSync(() => root?.unmount());
+    root = undefined;
+  }
+  activeEditor?.unmount();
+  activeEditor = undefined;
+  activeDoc?.destroy();
+  activeDoc = undefined;
+  container.remove();
+});
+
+function mountEditor(blocks: Array<Record<string, unknown>>, editable = true) {
+  const doc = new Y.Doc();
+  const editor = BlockNoteEditor.create(
+    withCollaboration({
+      schema: editorSchema,
+      collaboration: {
+        fragment: doc.getXmlFragment("body"),
+        user: { name: "tester", color: "#2563eb" },
+      },
+    }),
+  );
+  editor.mount(container);
+  editor.isEditable = editable;
+  editor.replaceBlocks(editor.document, blocks);
+  activeEditor = editor;
+  activeDoc = doc;
+  return { editor, doc };
+}
+
+describe("callout and tableOfContents blocks", () => {
+  it("cycles callout variants with non-color labels, supports duplication, and locks in readOnly", async () => {
+    const { editor } = mountEditor([
+      {
+        id: "callout-1",
+        type: "callout",
+        props: { variant: "info" },
+        content: "補足メモ",
+      },
+    ]);
+
+    const aside = container.querySelector('aside[data-callout-variant="info"]');
+    expect(aside?.getAttribute("role")).toBe("note");
+    expect(aside?.textContent).toContain("情報");
+
+    const toggle = container.querySelector<HTMLButtonElement>(".bn-callout-variant-button");
+    expect(toggle).not.toBeNull();
+    toggle?.click();
+
+    expect(container.querySelector('aside[data-callout-variant="tip"]')?.textContent).toContain(
+      "ヒント",
+    );
+    expect(getBlockActionCapabilities(editor, "callout-1").isCallout).toBe(true);
+
+    setCalloutVariant(editor, "callout-1", "danger");
+    expect(container.querySelector('aside[data-callout-variant="danger"]')?.textContent).toContain(
+      "警告",
+    );
+
+    duplicateEditorBlock(editor, "callout-1");
+    expect(editor.document.filter((block) => block.type === "callout")).toHaveLength(2);
+
+    const blocks = editor.document;
+    const external = editor.blocksToHTMLLossy([blocks[0]]);
+    expect(external).toContain('data-callout-variant="danger"');
+    const markdown = editor.blocksToMarkdownLossy([blocks[0]]);
+    expect(markdown).toContain("[警告]");
+
+    editor.isEditable = false;
+    await Promise.resolve();
+    const lockedBtn = container.querySelector<HTMLButtonElement>(".bn-callout-variant-button");
+    expect(lockedBtn?.disabled).toBe(true);
+    expect(lockedBtn?.getAttribute("tabindex")).toBe("-1");
+    lockedBtn?.click();
+    expect(editor.getBlock(blocks[0].id)?.props).toMatchObject({ variant: "danger" });
+  });
+
+  it("falls back safely to info when rendering a callout with an unknown legacy variant", () => {
+    mountEditor([
+      {
+        id: "callout-legacy",
+        type: "callout",
+        props: { variant: "legacy" },
+        content: "互換フォールバック",
+      },
+    ]);
+
+    const aside = container.querySelector('aside[data-callout-variant="info"]');
+    expect(aside?.textContent).toContain("情報");
+    expect(aside?.textContent).toContain("互換フォールバック");
+  });
+
+  it("tracks heading edits, duplicates, nesting, and deletions in TOC without mutating CRDT or history", async () => {
+    const { editor, doc } = mountEditor([
+      { id: "toc-1", type: "tableOfContents" },
+      { id: "h-1", type: "heading", props: { level: 2 }, content: "概要" },
+      {
+        id: "toggle-1",
+        type: "toggleListItem",
+        content: "詳細",
+        children: [{ id: "h-2", type: "heading", props: { level: 3 }, content: "手順" }],
+      },
+      { id: "h-3", type: "heading", props: { level: 2 }, content: "概要" },
+    ]);
+
+    const readToc = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".bn-toc-link")).map((btn) => ({
+        text: btn.textContent,
+        label: btn.getAttribute("aria-label"),
+        depth: btn.parentElement?.getAttribute("data-toc-depth"),
+      }));
+
+    expect(readToc()).toEqual([
+      { text: "概要", label: "概要（見出し2）", depth: "0" },
+      { text: "手順", label: "手順（見出し3）", depth: "1" },
+      { text: "概要", label: "概要（見出し2・2）", depth: "0" },
+    ]);
+
+    editor.updateBlock("h-1", { content: "はじめに" });
+    await Promise.resolve();
+    expect(readToc()[0]?.text).toBe("はじめに");
+
+    const updatesBeforeJump = 0;
+    let yUpdates = updatesBeforeJump;
+    const onUpdate = () => {
+      yUpdates++;
+    };
+    doc.on("update", onUpdate);
+    const historyBefore = getEditorHistoryState(editor);
+
+    container.querySelectorAll<HTMLButtonElement>(".bn-toc-link")[1]?.click();
+    await Promise.resolve();
+    doc.off("update", onUpdate);
+
+    expect(yUpdates).toBe(0);
+    expect(getEditorHistoryState(editor)).toEqual(historyBefore);
+    expect(editor.getTextCursorPosition().block.id).toBe("h-2");
+
+    editor.removeBlocks(["h-3"]);
+    await Promise.resolve();
+    expect(readToc().map((item) => item.text)).toEqual(["はじめに", "手順"]);
+
+    const markdown = editor.blocksToMarkdownLossy(editor.document);
+    expect(markdown).toContain("はじめに");
+
+    expect(getBlockActionCapabilities(editor, "toc-1").canTurnInto).toBe(false);
+  });
+
+  it("renders callout and derived TOC in read-only PagePreview", () => {
+    const item = {
+      ...createItem(),
+      blocks: [
+        { id: "toc-p", type: "tableOfContents", props: {} },
+        { id: "c-p", type: "callout", props: { variant: "tip" }, content: "便利なコツ" },
+        { id: "h-p", type: "heading", props: { level: 2 }, content: "プレビュー見出し" },
+      ],
+    };
+    root = createRoot(container);
+    flushSync(() => root?.render(createElement(PagePreview, { item })));
+
+    expect(container.querySelector('aside[data-callout-variant="tip"]')?.textContent).toContain(
+      "ヒント",
+    );
+    expect(container.querySelector(".bn-callout-body")?.textContent).toBe("便利なコツ");
+    expect(container.querySelector(".bn-toc-list")?.textContent).toContain("プレビュー見出し");
+  });
+});

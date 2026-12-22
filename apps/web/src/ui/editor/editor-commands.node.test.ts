@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
+import { BLOCK_TYPE_DEFINITIONS } from "@/ui/editor/editor-command-catalog";
 import {
-  BLOCK_TYPE_DEFINITIONS,
   filterEditorBlockCommands,
   normalizeCommandQuery,
-} from "@/ui/editor/editor-command-catalog";
+} from "@/ui/editor/editor-command-filter";
 
 describe("normalizeCommandQuery", () => {
   it("normalizes full-width characters, uppercase, katakana, and extra whitespace", () => {
@@ -17,9 +17,13 @@ describe("filterEditorBlockCommands", () => {
   it("returns commands grouped in canonical order when query is empty", () => {
     const all = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "");
     expect(all.length).toBe(BLOCK_TYPE_DEFINITIONS.length);
-    expect(all.slice(0, 10).every((item) => item.group === "基本")).toBe(true);
-    expect(all.slice(10, 14).every((item) => item.group === "メディア")).toBe(true);
-    expect(all.slice(14).every((item) => item.group === "高度なブロック")).toBe(true);
+    const seenGroups: string[] = [];
+    for (const item of all) {
+      if (seenGroups.at(-1) !== item.group) seenGroups.push(item.group);
+    }
+    expect(seenGroups).toEqual(["基本", "メディア", "高度なブロック"]);
+    expect(all.find((item) => item.key === "callout")?.group).toBe("基本");
+    expect(all.find((item) => item.key === "table_of_contents")?.group).toBe("高度なブロック");
   });
 
   it("matches Japanese, kana, full-width, English, and Markdown aliases", () => {
@@ -35,6 +39,12 @@ describe("filterEditorBlockCommands", () => {
       "check_list",
     );
     expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "```")[0]?.key).toBe("code_block");
+    expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "コールアウト")[0]?.key).toBe(
+      "callout",
+    );
+    expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "もくじ")[0]?.key).toBe(
+      "table_of_contents",
+    );
   });
 
   it("ranks exact alias matches before prefix and substring matches within each group", () => {

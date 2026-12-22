@@ -29,6 +29,7 @@ import {
   getEditorBlockTypeSelectItems,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
+import { CalloutVariantSection } from "@/ui/editor/mobile-block-callout.client";
 import { ColorPickerSubList } from "@/ui/editor/mobile-block-colors.client";
 import {
   ActionItem,
@@ -231,6 +232,49 @@ function ReorderIndentItems({
   );
 }
 
+function BlockTransformSections({
+  editor,
+  block,
+  capabilities,
+  expanded,
+  setExpanded,
+  preventFocusOnOpen,
+}: {
+  editor: VeyloEditor;
+  block: VeyloBlock;
+  capabilities: ReturnType<typeof getBlockActionCapabilities>;
+  expanded: ExpandedSection;
+  setExpanded: (next: ExpandedSection) => void;
+  preventFocusOnOpen: boolean;
+}) {
+  const toggleTurnInto = useToggleMenuSection("turnInto", expanded, setExpanded);
+  const toggleCalloutVariant = useToggleMenuSection("calloutVariant", expanded, setExpanded);
+  const turnIntoItems = capabilities.canTurnInto ? getEditorBlockTypeSelectItems(editor) : [];
+  return (
+    <>
+      {capabilities.canTurnInto ? (
+        <TurnIntoSection
+          editor={editor}
+          block={block}
+          items={turnIntoItems}
+          expanded={expanded === "turnInto"}
+          preventFocusOnOpen={preventFocusOnOpen}
+          onToggle={toggleTurnInto}
+        />
+      ) : null}
+      {capabilities.isCallout ? (
+        <CalloutVariantSection
+          editor={editor}
+          block={block}
+          expanded={expanded === "calloutVariant"}
+          preventFocusOnOpen={preventFocusOnOpen}
+          onToggle={toggleCalloutVariant}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function BlockOperationsGroup({
   editor,
   block,
@@ -248,25 +292,21 @@ function BlockOperationsGroup({
 }) {
   const duplicate = useDuplicateAction(editor, block.id);
   const remove = useDeleteAction(editor, block.id);
-  const toggleTurnInto = useToggleMenuSection("turnInto", expanded, setExpanded);
   const toggleBlockColor = useToggleMenuSection("blockColor", expanded, setExpanded);
   const toggleMediaWidth = useToggleMenuSection("mediaWidth", expanded, setExpanded);
-  const turnIntoItems = capabilities.canTurnInto ? getEditorBlockTypeSelectItems(editor) : [];
   const canResizeMedia = block.type === "image" || block.type === "video";
 
   return (
     <MenuGroup>
       <MenuGroupLabel className="bn-ak-group-label">ブロック操作</MenuGroupLabel>
-      {capabilities.canTurnInto ? (
-        <TurnIntoSection
-          editor={editor}
-          block={block}
-          items={turnIntoItems}
-          expanded={expanded === "turnInto"}
-          preventFocusOnOpen={preventFocusOnOpen}
-          onToggle={toggleTurnInto}
-        />
-      ) : null}
+      <BlockTransformSections
+        editor={editor}
+        block={block}
+        capabilities={capabilities}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        preventFocusOnOpen={preventFocusOnOpen}
+      />
       <ReorderIndentItems
         editor={editor}
         blockId={block.id}
