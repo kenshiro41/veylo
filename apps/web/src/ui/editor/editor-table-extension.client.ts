@@ -80,31 +80,49 @@ function createKeyDownHandler(editor: TableActionEditor) {
   };
 }
 
+function getSelectedTableTsv(editor: TableActionEditor): string | null {
+  const ctx = getTableCursorContext(editor);
+  if (!ctx || !ctx.hasMultiCellSelection) return null;
+  return serializeTableToTsv(extractTableTextGrid(ctx.table, ctx.selectionRect));
+}
+
 function createCopyHandler(editor: TableActionEditor) {
   return (event: ClipboardEvent) => {
     const data = event.clipboardData;
     if (!data) return;
-    const ctx = getTableCursorContext(editor);
-    if (!ctx || !ctx.hasMultiCellSelection) return;
-    const tsv = serializeTableToTsv(extractTableTextGrid(ctx.table, ctx.selectionRect));
+    const tsv = getSelectedTableTsv(editor);
+    if (tsv === null) return;
     data.setData("text/plain", tsv);
   };
 }
 
-/** BlockNote extension for IME-safe table keys, Tab row append, and TSV clipboard copy. */
+/** BlockNote extension for IME-safe table keys, Tab row append, and TSV clipboard copy/cut. */
 export const tableEnhancementsExtension = createExtension(({ editor }) => ({
   key: "tableEnhancements",
   mount({ dom }) {
     const onKeyDown = createKeyDownHandler(editor);
-    const onCopyOrCut = createCopyHandler(editor);
+    const onCopy = createCopyHandler(editor);
     const copyHost = dom.parentElement ?? dom;
+    // BlockNote's cut handler deletes the CellSelection before bubbling; capture TSV first.
+    let pendingCutTsv: string | null = null;
+    const onCutCapture = () => {
+      pendingCutTsv = getSelectedTableTsv(editor);
+    };
+    const onCutBubble = (event: ClipboardEvent) => {
+      const tsv = pendingCutTsv ?? getSelectedTableTsv(editor);
+      pendingCutTsv = null;
+      if (tsv === null || !event.clipboardData) return;
+      event.clipboardData.setData("text/plain", tsv);
+    };
     dom.addEventListener("keydown", onKeyDown, true);
-    copyHost.addEventListener("copy", onCopyOrCut);
-    copyHost.addEventListener("cut", onCopyOrCut);
+    copyHost.addEventListener("copy", onCopy);
+    copyHost.addEventListener("cut", onCutCapture, true);
+    copyHost.addEventListener("cut", onCutBubble);
     return () => {
       dom.removeEventListener("keydown", onKeyDown, true);
-      copyHost.removeEventListener("copy", onCopyOrCut);
-      copyHost.removeEventListener("cut", onCopyOrCut);
+      copyHost.removeEventListener("copy", onCopy);
+      copyHost.removeEventListener("cut", onCutCapture, true);
+      copyHost.removeEventListener("cut", onCutBubble);
     };
   },
 }))();

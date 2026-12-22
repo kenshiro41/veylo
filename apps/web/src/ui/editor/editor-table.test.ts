@@ -1,5 +1,4 @@
 import { BlockNoteEditor } from "@blocknote/core";
-import { TableHandlesExtension } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteViewRaw, ComponentsContext, TableHandlesController } from "@blocknote/react";
@@ -503,29 +502,51 @@ describe("table editing integration", () => {
       }),
     ).toBe(false);
 
-    // Multi-cell mergeTableSelection and TSV copy handler via spied TableHandlesExtension selection.
-    focusCellDom(editor, container.querySelectorAll("td")[0]);
-    const handles = editor.getExtension(TableHandlesExtension);
-    if (!handles) throw new Error("Missing TableHandlesExtension");
-    const spy = vi.spyOn(handles, "getCellSelection").mockReturnValue({
-      from: { row: 0, col: 0 },
-      to: { row: 0, col: 1 },
-      cells: [
-        { row: 0, col: 0 },
-        { row: 0, col: 1 },
-      ],
-    });
-    try {
-      const multiCopyTransfer = new DataTransfer();
-      container.dispatchEvent(
-        new ClipboardEvent("copy", { clipboardData: multiCopyTransfer, bubbles: true }),
-      );
-      expect(multiCopyTransfer.getData("text/plain")).toContain("\t");
-      expect(mergeTableSelection(editor)).toBe(true);
-      expect(getTableBlockContext(editor, "t4", { row: 0, col: 0 })?.cell.props.colspan).toBe(2);
-    } finally {
-      spy.mockRestore();
+    // Real spy-free multi-cell CellSelection via Shift+Click driving TSV copy, mergeTableSelection, and TSV cut.
+    const t4Cells = Array.from(container.querySelectorAll("td"));
+    const firstT4 = t4Cells.at(0);
+    const secondT4 = t4Cells.at(1);
+    const thirdT4 = t4Cells.at(2);
+    const fourthT4 = t4Cells.at(3);
+    if (!firstT4 || !secondT4 || !thirdT4 || !fourthT4) {
+      throw new Error("Missing adjacent table cells");
     }
+    focusCellDom(editor, firstT4);
+    await userEvent.click(page.elementLocator(secondT4), { modifiers: ["Shift"] });
+    await expect.poll(() => getTableCursorContext(editor)?.hasMultiCellSelection).toBe(true);
+    const multiCopyTransfer = new DataTransfer();
+    container.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: multiCopyTransfer, bubbles: true }),
+    );
+    expect(multiCopyTransfer.getData("text/plain")).toContain("\t");
+    expect(mergeTableSelection(editor)).toBe(true);
+    expect(getTableBlockContext(editor, "t4", { row: 0, col: 0 })?.cell.props.colspan).toBe(2);
+
+    focusCellDom(editor, thirdT4);
+    await userEvent.click(page.elementLocator(fourthT4), { modifiers: ["Shift"] });
+    await expect.poll(() => getTableCursorContext(editor)?.hasMultiCellSelection).toBe(true);
+    const multiCutTransfer = new DataTransfer();
+    container.dispatchEvent(
+      new ClipboardEvent("cut", { clipboardData: multiCutTransfer, bubbles: true }),
+    );
+    expect(multiCutTransfer.getData("text/plain")).toContain("\t");
+
+    // Extra Tab guards: read-only editor and IME composing Tab must not append rows.
+    editor.isEditable = false;
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+    );
+    editor.isEditable = true;
+    const composingTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    const composingStop = vi.spyOn(composingTab, "stopPropagation");
+    container.dispatchEvent(composingTab);
+    expect(composingStop).toHaveBeenCalledOnce();
+    composingStop.mockRestore();
   });
 
   it("drives desktop table row, column, and cell handle menus", async () => {
@@ -649,8 +670,8 @@ describe("table editing integration", () => {
       );
       await expect.poll(() => tableGrid(editor, "t-desk").length).toBe(3);
 
-      // Column handle menu (second handle) — also verify row 0 hover exposes the column handle
-      const openColMenu = async (colIndex = 0, rowIndex = 1) => {
+      // Column handle menu (second handle) — default rowIndex = 0 verifies row 0 hover exposes the column handle
+      const openColMenu = async (colIndex = 0, rowIndex = 0) => {
         const rows = Array.from(container.querySelectorAll("tr"));
         const targetRow = rows.at(rowIndex) ?? rows.at(0);
         const cell = targetRow
@@ -662,7 +683,7 @@ describe("table editing integration", () => {
           page.elementLocator(container.querySelectorAll(".bn-table-handle")[1]),
         );
       };
-      await openColMenu(0, 0);
+      await openColMenu(0);
       await userEvent.click(page.getByRole("menuitem", { name: "列幅を均等化" }));
       await expect
         .poll(() => {
@@ -673,6 +694,22 @@ describe("table editing integration", () => {
           );
         })
         .toBe(true);
+
+      await openColMenu(0);
+      await expect
+        .element(page.getByRole("menuitem", { name: "列幅を均等化" }))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole("menuitem", { name: "列を左へ移動" }))
+        .toHaveAttribute("aria-disabled", "true");
+      await userEvent.click(page.getByRole("menuitem", { name: ja.drag_handle.colors_menuitem }));
+      await userEvent.click(
+        page
+          .getByRole("menuitem", {
+            name: `${ja.color_picker.background_title}: ${ja.color_picker.colors.blue}`,
+          })
+          .first(),
+      );
 
       await openColMenu(0);
       await userEvent.click(

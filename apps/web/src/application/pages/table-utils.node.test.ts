@@ -220,4 +220,69 @@ describe("table utilities", () => {
       ["3", "4"],
     ]);
   });
+
+  it("covers TSV bounds, malformed lines, non-zero offset paste, and nested inline text", () => {
+    expect(extractInlineText(null)).toBe("");
+    expect(extractInlineText(["a", { text: "b" }, { content: [{ text: "c" }] }])).toBe("abc");
+
+    expect(parseTsvGrid('a\t"unterminated')).toEqual([["a", "unterminated"]]);
+    expect(parseTsvGrid("a\tb\rc\r")).toEqual([
+      ["a", "b"],
+      ["c", ""],
+    ]);
+    expect(parseTsvGrid("a\tb\r\nc\td\r")).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+    expect(parseTsvGrid(Array.from({ length: 201 }, () => "a\tb").join("\n"))).toBeNull();
+    expect(parseTsvGrid(Array.from({ length: 51 }, () => "a").join("\t"))).toBeNull();
+    expect(
+      parseTsvGrid(
+        Array.from({ length: 120 }, () => Array.from({ length: 45 }, () => "x").join("\t")).join(
+          "\n",
+        ),
+      ),
+    ).toBeNull();
+
+    const base = normalizeTableContent({
+      headerRows: 2,
+      rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }, { cells: ["A3", "B3"] }],
+    });
+    const insertedAboveHeader = addTableRowData(base, 0, "above");
+    expect(insertedAboveHeader.headerRows).toBe(3);
+
+    const merged = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 2 });
+    expect(merged).not.toBeNull();
+    if (!merged) return;
+    expect(extractTableTextGrid(merged)).toEqual([
+      ["A1\nB1\nA2\nB2", ""],
+      ["", ""],
+      ["A3", "B3"],
+    ]);
+    expect(extractTableTextGrid(merged, { top: 2, left: 0, bottom: 3, right: 2 })).toEqual([
+      ["A3", "B3"],
+    ]);
+    const widened = addTableColumnData(merged, 0, "right");
+    expect(widened.rows[0].cells[0].props.colspan).toBe(3);
+
+    expect(deleteTableRowData(base, -1)).toBeNull();
+    expect(deleteTableRowData(base, 99)).toBeNull();
+    expect(deleteTableColumnData(base, -1)).toBeNull();
+    expect(deleteTableColumnData(base, 99)).toBeNull();
+    expect(moveTableRowData(base, -1, "up")).toBeNull();
+    expect(moveTableColumnData(base, 99, "right")).toBeNull();
+    expect(canMergeRect(base, { top: 0, left: 0, bottom: 1, right: 1 })).toBe(false);
+    expect(getNeighborMergeRect(base, { row: 2, col: 0 }, "down")).toBeNull();
+
+    const offsetApplied = applyTsvGridToTable(
+      normalizeTableContent({ rows: [{ cells: ["x"] }] }),
+      { row: 1, col: 1 },
+      [["p", "q"]],
+    );
+    expect(getTableDimensions(offsetApplied)).toEqual({ rows: 2, cols: 3 });
+    expect(gridText(offsetApplied)[1]).toEqual(["", "p", "q"]);
+
+    const normalizedBad = normalizeTableContent("not-an-object");
+    expect(getTableDimensions(normalizedBad)).toEqual({ rows: 0, cols: 0 });
+  });
 });

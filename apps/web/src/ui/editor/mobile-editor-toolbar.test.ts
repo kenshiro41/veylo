@@ -480,6 +480,26 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       await expect
         .poll(() => getTableBlock(editor).content.columnWidths.every((w) => w === undefined))
         .toBe(true);
+      await openOverflowMenu();
+      await expect
+        .element(page.getByRole("menuitem", { name: "列幅を均等化" }))
+        .not.toBeInTheDocument();
+      await userEvent.click(page.getByRole("menuitem", { name: "セルの色" }));
+      await userEvent.click(
+        page
+          .getByRole("menuitem", {
+            name: `${ja.color_picker.background_title}: ${ja.color_picker.colors.yellow}`,
+          })
+          .first(),
+      );
+      await expect
+        .poll(() => {
+          const cell = getTableBlock(editor).content.rows[0]?.cells[0];
+          return typeof cell === "object" && "props" in cell
+            ? cell.props.backgroundColor
+            : undefined;
+        })
+        .toBe("yellow");
 
       await openOverflowMenu();
       await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
@@ -500,6 +520,11 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       await expect
         .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
         .toBe("表をコピーできませんでした");
+      await expect
+        .poll(() => container.querySelector("[data-table-copy-status]")?.textContent, {
+          timeout: 3000,
+        })
+        .toBe("");
     });
   } finally {
     if (originalDescriptor) {
