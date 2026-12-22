@@ -162,6 +162,30 @@
       }
     },
     {
+      "files": ["**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}"],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/no-focused-tests": "error",
+        "vitest/no-disabled-tests": "error",
+        "vitest/no-identical-title": "error",
+        "vitest/no-standalone-expect": "error",
+        "vitest/no-duplicate-hooks": "error",
+        "vitest/no-test-return-statement": "error",
+        "vitest/no-commented-out-tests": "error",
+        "vitest/no-conditional-tests": "error",
+        "vitest/valid-describe-callback": "error",
+        "vitest/valid-title": "error",
+        "vitest/valid-expect-in-promise": "error",
+        "vitest/require-awaited-expect-poll": "error",
+        "vitest/hoisted-apis-on-top": "error",
+        "vitest/expect-expect": "error",
+        "vitest/valid-expect": "off",
+        "vitest/no-conditional-expect": "off",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off"
+      }
+    },
+    {
       "files": ["packages/*/src/**/*.{ts,tsx}", "apps/api/src/**/*.{ts,tsx}"],
       "excludeFiles": [
         "**/*.test.*",
