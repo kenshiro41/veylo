@@ -12,6 +12,6 @@
     "@veylo/db": "workspace:*",
     "@veylo/shared": "workspace:*",
     "hono": "catalog:",
-    "valibot": "1.6.0"
+    "valibot": "catalog:"
   }
 }
