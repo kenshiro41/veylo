@@ -14,7 +14,6 @@ import {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { useVault } from "@/application/vault.client";
 import Document from "@/ui/editor/document.client";
@@ -43,33 +42,44 @@ type WorkspaceProps = {
 };
 
 const compactQuery = "(max-width: 960px)";
-const SHORT_VIEWPORT_HEIGHT_PX = 600;
 const VIRTUAL_KEYBOARD_INSET_PX = 120;
+const ORIENTATION_WIDTH_DELTA_PX = 20;
 
-function isShortOrKeyboardViewport(): boolean {
-  const vv = window.visualViewport;
-  const height = vv ? vv.height : window.innerHeight;
-  return (
-    height <= SHORT_VIEWPORT_HEIGHT_PX || window.innerHeight - height >= VIRTUAL_KEYBOARD_INSET_PX
-  );
-}
-
-function subscribeViewportResize(onStoreChange: () => void): () => void {
-  window.addEventListener("resize", onStoreChange);
-  window.visualViewport?.addEventListener("resize", onStoreChange);
-  return () => {
-    window.removeEventListener("resize", onStoreChange);
-    window.visualViewport?.removeEventListener("resize", onStoreChange);
-  };
+function readViewportKeyboardOpen(baseline: { width: number; height: number }): boolean {
+  const width = window.innerWidth;
+  const vvHeight = window.visualViewport?.height ?? window.innerHeight;
+  const fullHeight = Math.max(window.innerHeight, vvHeight);
+  if (baseline.width === 0 || Math.abs(width - baseline.width) > ORIENTATION_WIDTH_DELTA_PX) {
+    baseline.width = width;
+    baseline.height = fullHeight;
+  } else if (fullHeight > baseline.height) {
+    baseline.height = fullHeight;
+  }
+  const inset = Math.max(window.innerHeight - vvHeight, baseline.height - vvHeight);
+  return inset >= VIRTUAL_KEYBOARD_INSET_PX;
 }
 
 function useVirtualKeyboardViewport(enabled: boolean): boolean {
-  const shortViewport = useSyncExternalStore(
-    subscribeViewportResize,
-    isShortOrKeyboardViewport,
-    () => false,
-  );
-  return enabled && shortViewport;
+  const [open, setOpen] = useState(false);
+  const baselineRef = useRef({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!enabled) {
+      baselineRef.current.width = 0;
+      baselineRef.current.height = 0;
+      return;
+    }
+    const update = () => {
+      setOpen(readViewportKeyboardOpen(baselineRef.current));
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("resize", update);
+    };
+  }, [enabled]);
+  return enabled && open;
 }
 
 function useSidebarMenu() {
