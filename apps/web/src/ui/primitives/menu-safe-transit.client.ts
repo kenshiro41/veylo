@@ -26,6 +26,7 @@ export type MenuTriggerPointerValue = {
   lastPointRef: RefObject<Point | null>;
   lastPointerTypeRef: RefObject<string>;
   recordPointer: (event: { clientX: number; clientY: number; pointerType?: string }) => void;
+  resetForKeyboard: () => void;
 };
 
 export type TransitControllerDeps = {
@@ -67,9 +68,9 @@ function isEventInsideElement(element: Element | null, target: EventTarget | nul
   return isPointInRect(point, element.getBoundingClientRect());
 }
 
-function dispatchSyntheticMouseMove(x: number, y: number) {
+function dispatchSyntheticMouseMove(x: number, y: number, parentEl: HTMLElement | null) {
   const target = document.elementFromPoint(x, y);
-  if (!(target instanceof Element)) return;
+  if (!(target instanceof Element) || !parentEl?.contains(target)) return;
   target.dispatchEvent(
     new MouseEvent("mousemove", {
       bubbles: true,
@@ -176,7 +177,7 @@ function scheduleRestHide(deps: TransitControllerDeps, runtime: TransitRuntime) 
     if (isInsideTreeOrDisclosure(deps, point, null) !== "outside") return;
     if (isFocusInsideMenuTree(resolveMenuElement(deps), deps.childrenRef.current)) return;
     deps.store.hide();
-    dispatchSyntheticMouseMove(point[0], point[1]);
+    dispatchSyntheticMouseMove(point[0], point[1], deps.parentTree?.menuElementRef.current ?? null);
   }, SAFE_TRANSIT_REST_MS);
 }
 
@@ -243,8 +244,7 @@ export function createSafeTransitController(deps: TransitControllerDeps): Transi
     evaluateHoverEvent: (event) => evaluateHover(deps, runtime, event),
     isEventInCorridor,
     shouldStopHoverEvent: (event) =>
-      (runtime.inTransit || isEventInCorridor(event)) &&
-      (isParentMenuOrTriggerEvent(deps, event) || isEventInCorridor(event)),
+      (runtime.inTransit || isEventInCorridor(event)) && isParentMenuOrTriggerEvent(deps, event),
     isHoldingPointer: (point) => {
       const menuEl = resolveMenuElement(deps);
       if (menuEl && isPointInRect(point, menuEl.getBoundingClientRect())) return true;
