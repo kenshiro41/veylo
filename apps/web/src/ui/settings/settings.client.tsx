@@ -29,6 +29,7 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { CompromiseSettings } from "@/ui/settings/compromise-settings.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
+import { SettingsInstallAction } from "@/ui/settings/settings-install.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { SidebarWidthSetting } from "@/ui/workspaces/sidebar-resize.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
@@ -207,6 +208,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
         </div>
       )}
       {message && <Notice variant="success">{message}</Notice>}
+      <SettingsInstallAction />
       <SettingsUpdateAction />
       <div className={styles.version}>Veylo {appVersion}</div>
     </>
