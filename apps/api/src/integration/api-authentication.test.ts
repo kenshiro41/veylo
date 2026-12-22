@@ -616,10 +616,13 @@ it("creates pending devices when no cookie is present and fails if persistence c
     }) as unknown,
   );
   expect(accounts.removeSession).not.toHaveBeenCalled();
-  expect(
-    (await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
-  ).toBe(500);
+  const blocked = await call(
+    "/auth/login/verify",
+    { response: authResponse, deviceProof },
+    "POST",
+    authHeaders,
+  );
+  expect(await result(blocked)).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.addDevice).toHaveBeenLastCalledWith(
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }) as unknown,
   );

@@ -166,4 +166,71 @@ describe("code block enhancements", () => {
     activeEditor = undefined;
     expect(document.querySelector('[role="status"][data-code-copy-status]')).toBeNull();
   });
+
+  it("normalizes alias and unknown persisted languages without throwing and handles clipboard failure", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    mountEditor([
+      {
+        id: "code-alias",
+        type: "codeBlock",
+        props: { language: "ts" },
+        content: "const answer = 42;",
+      },
+      {
+        id: "code-unknown",
+        type: "codeBlock",
+        props: { language: "elixir" },
+        content: "IO.puts(:ok)",
+      },
+    ]);
+
+    const triggers = container.querySelectorAll<HTMLButtonElement>(".bn-code-lang-trigger");
+    expect(triggers[0]?.textContent).toContain("TypeScript");
+    expect(triggers[1]?.textContent).toContain("プレーンテキスト");
+
+    triggers[0]?.click();
+    const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    expect(search).not.toBeNull();
+    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(true);
+
+    triggers[0]?.click();
+    const reopen = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    if (!reopen) throw new Error("Missing language search input");
+    reopen.value = "nonexistent-language-xyz";
+    reopen.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(container.textContent).toContain("一致する言語がありません");
+    reopen.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
+    copyBtn?.click();
+    await expect
+      .poll(() => document.querySelector('[role="status"][data-code-copy-status]')?.textContent)
+      .toBe("コピーできませんでした");
+
+    // Mouse option selection via Japanese alias, toggle close, and outside click dismissal
+    triggers[1]?.click();
+    const aliasSearch = container.querySelectorAll<HTMLInputElement>(".bn-code-lang-search")[1];
+    aliasSearch.value = "タイプスクリプト";
+    aliasSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    const option = container.querySelectorAll<HTMLElement>(".bn-code-lang-option")[0];
+    option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    option.click();
+    expect(triggers[1]?.textContent).toContain("TypeScript");
+
+    triggers[1]?.click();
+    expect(container.querySelectorAll<HTMLElement>(".bn-code-lang-popover")[1]?.hidden).toBe(false);
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(container.querySelectorAll<HTMLElement>(".bn-code-lang-popover")[1]?.hidden).toBe(true);
+    triggers[1]?.click();
+    triggers[1]?.click();
+    expect(container.querySelectorAll<HTMLElement>(".bn-code-lang-popover")[1]?.hidden).toBe(true);
+  });
 });

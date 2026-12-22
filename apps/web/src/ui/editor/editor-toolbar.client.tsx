@@ -9,7 +9,6 @@ import {
   FileCaptionButton,
   FileDeleteButton,
   FileDownloadButton,
-  FilePreviewButton,
   FileRenameButton,
   FileReplaceButton,
   FormattingToolbar,
@@ -219,7 +218,6 @@ function FileSelectionItems({ editor }: { editor: VeyloEditor }) {
       <FileReplaceButton />
       <FileRenameButton />
       <FileDownloadButton />
-      <FilePreviewButton />
       <FileDeleteButton />
       <MobileBlockActionsMenu showFormatting={false} />
     </>

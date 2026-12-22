@@ -207,7 +207,12 @@ const renderCodeBlock: NonNullable<typeof baseRender> = function (block, editor)
   if (!baseRender) {
     throw new Error("codeBlock renderer is unavailable");
   }
-  const view = baseRender.call(this, block, editor);
+  const normalizedLanguage = normalizeCodeLanguage(block.props.language);
+  const normalizedBlock =
+    normalizedLanguage === block.props.language
+      ? block
+      : { ...block, props: { ...block.props, language: normalizedLanguage } };
+  const view = baseRender.call(this, normalizedBlock, editor);
   const root = view.dom instanceof HTMLElement ? view.dom : null;
   const pre = root?.querySelector("pre") ?? null;
   const code = view.contentDOM ?? pre?.querySelector("code") ?? null;
