@@ -21,6 +21,10 @@ export const Route = createRootRoute({
       { title: "Veylo — 暗号化メモ" },
       { name: "description", content: "プライベートなメモのための暗号化ワークスペース。" },
       { name: "theme-color", content: LIGHT_THEME_COLOR },
+      { name: "mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
+      { name: "apple-mobile-web-app-title", content: "Veylo" },
     ],
     links: [
       { rel: "stylesheet", href: css },

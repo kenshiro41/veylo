@@ -39,6 +39,14 @@ describe("pwa-install-model", () => {
         5,
       ),
     ).toBe(false);
+    for (const token of ["Line/14.0", "FBAN/FBIOS", "FBAV/450.0", "Instagram 300.0", "Twitter"]) {
+      expect(
+        isIosSafariUserAgent(
+          `Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 ${token}`,
+          5,
+        ),
+      ).toBe(false);
+    }
   });
 
   it("resolves install state priority cleanly without nagging when installed", () => {

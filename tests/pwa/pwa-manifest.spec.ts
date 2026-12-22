@@ -66,6 +66,22 @@ test("manifest, install icons, apple-touch-icon, and SW PNG exclusion meet compa
 
   const appleIconHref = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
   expect(appleIconHref).toBe("/apple-touch-icon.png");
+  await expect(page.locator('meta[name="mobile-web-app-capable"]')).toHaveAttribute(
+    "content",
+    "yes",
+  );
+  await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute(
+    "content",
+    "yes",
+  );
+  await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute(
+    "content",
+    "default",
+  );
+  await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute(
+    "content",
+    "Veylo",
+  );
   const appleRes = await context.request.get("/apple-touch-icon.png");
   expect(appleRes.status()).toBe(200);
   expect(appleRes.headers()["content-type"]).toContain("image/png");

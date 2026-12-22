@@ -11,7 +11,9 @@ export function isStandaloneDisplayMode(input: {
 export function isIosSafariUserAgent(ua: string, maxTouchPoints: number): boolean {
   const isIosDevice = /iPad|iPhone|iPod/u.test(ua) || (/Macintosh/u.test(ua) && maxTouchPoints > 1);
   if (!isIosDevice) return false;
-  if (/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/u.test(ua)) return false;
+  if (/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|Line\/|FBAN|FBAV|Instagram|Twitter/u.test(ua)) {
+    return false;
+  }
   return /Safari/u.test(ua);
 }
 
