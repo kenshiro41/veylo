@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import { getCodeLanguageLabel } from "@/application/pages/code-languages";
 import {
   extractDocumentHeadings,
   type TocHeadingEntry,
@@ -213,7 +214,7 @@ function TextBlock({
     case "codeBlock":
       return (
         <div>
-          <small>{text(record(block.props).language)}</small>
+          <small>{getCodeLanguageLabel(record(block.props).language)}</small>
           <pre>
             <code>{body}</code>
           </pre>

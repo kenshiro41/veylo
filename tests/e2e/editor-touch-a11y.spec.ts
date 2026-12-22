@@ -75,16 +75,24 @@ for (const viewport of [
           await expectTouchTarget(toggleAddBtn, "toggle add button");
         }
 
-        // 3. Code block touch-action (and language select once enabled by #308)
+        // 3. Code block header controls (44px, non-overlapping) & touch-action
         const codeBlock = editor.locator('[data-content-type="codeBlock"]').first();
         await codeBlock.scrollIntoViewIfNeeded();
-        const langSelect = codeBlock.locator("select");
-        if ((await langSelect.count()) > 0) {
-          await expect(langSelect).toHaveCSS("opacity", "1");
-          const langBox = await expectTouchTarget(langSelect, "code language select");
-          const preCodeBox = await codeBlock.locator("pre > code").boundingBox();
-          if (preCodeBox) {
-            expect(overlaps(langBox, preCodeBox), "言語選択とコード本文が重ならない").toBe(false);
+        const langTrigger = codeBlock.locator(".bn-code-lang-trigger");
+        const wrapBtn = codeBlock.locator(".bn-code-wrap-btn");
+        const copyBtn = codeBlock.locator(".bn-code-copy-btn");
+        const langBox = await expectTouchTarget(langTrigger, "code language trigger");
+        const wrapBox = await expectTouchTarget(wrapBtn, "code wrap button");
+        const copyBox = await expectTouchTarget(copyBtn, "code copy button");
+        await expectNoPairwiseOverlap([langBox, wrapBox, copyBox], "code block header controls");
+        const preCodeBox = await codeBlock.locator("pre > code").boundingBox();
+        if (preCodeBox) {
+          for (const [box, label] of [
+            [langBox, "言語選択"],
+            [wrapBox, "折り返しボタン"],
+            [copyBox, "コピーボタン"],
+          ] as const) {
+            expect(overlaps(box, preCodeBox), `${label}とコード本文が重ならない`).toBe(false);
           }
         }
         const preTouchAction = await codeBlock
