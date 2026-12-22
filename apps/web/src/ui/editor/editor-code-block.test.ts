@@ -227,7 +227,7 @@ describe("code block enhancements", () => {
 
     triggers[1]?.click();
     expect(container.querySelectorAll<HTMLElement>(".bn-code-lang-popover")[1]?.hidden).toBe(false);
-    document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     expect(container.querySelectorAll<HTMLElement>(".bn-code-lang-popover")[1]?.hidden).toBe(true);
     triggers[1]?.click();
     triggers[1]?.click();
