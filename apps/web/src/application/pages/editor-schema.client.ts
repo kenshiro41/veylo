@@ -347,7 +347,7 @@ const tableOfContentsBlockSpec = createBlockSpec(
 
       nav.append(header, list, empty);
 
-      let lastSignature = "";
+      let lastSignature: string | null = null;
       const handleJump = (headingId: string) => {
         jumpToHeading(editor, headingId);
       };

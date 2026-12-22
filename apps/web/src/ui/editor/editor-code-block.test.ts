@@ -357,4 +357,50 @@ describe("code block enhancements", () => {
       }
     }
   });
+
+  it("covers Process IME guard, closing popover on readOnly switch, header mousedown, and highlight clearing", async () => {
+    const { editor } = mountEditor([
+      {
+        id: "code-a",
+        type: "codeBlock",
+        props: { language: "typescript" },
+        content: "const a = 1;",
+      },
+      {
+        id: "code-b",
+        type: "codeBlock",
+        props: { language: "typescript" },
+        content: "const b = 2;",
+      },
+    ]);
+    expect(await waitForHighlight("veylo-code-keyword")).toBeGreaterThanOrEqual(2);
+
+    const wrapBtn = container.querySelector<HTMLButtonElement>(".bn-code-wrap-btn");
+    const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
+    const wrapDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    const copyDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    wrapBtn?.dispatchEvent(wrapDown);
+    copyBtn?.dispatchEvent(copyDown);
+    expect(wrapDown.defaultPrevented).toBe(true);
+    expect(copyDown.defaultPrevented).toBe(true);
+
+    // Process IME event leaves popover open; setting readOnly closes open popover and disables trigger.
+    const trigger = container.querySelector<HTMLButtonElement>(".bn-code-lang-trigger");
+    trigger?.click();
+    const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", bubbles: true }));
+    expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+
+    editor.isEditable = false;
+    await Promise.resolve();
+    expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(true);
+    expect(trigger?.disabled).toBe(true);
+
+    // Re-enable edit mode and downgrade both blocks to plain text -> highlights clear cleanly.
+    editor.isEditable = true;
+    await Promise.resolve();
+    editor.updateBlock("code-a", { props: { language: "text" } });
+    editor.updateBlock("code-b", { props: { language: "text" } });
+    await expect.poll(() => CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(0);
+  });
 });

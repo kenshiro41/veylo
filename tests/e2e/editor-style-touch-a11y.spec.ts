@@ -231,6 +231,37 @@ test.describe("forced-colors と reduced-motion の適合", () => {
   });
 });
 
+test.describe("モバイルのトップバー sticky 切替条件", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("テキスト入力以外のフォーカスでは sticky を維持し、タイトル・本文フォーカス時のみ static に切り替える", async ({
+    page,
+  }) => {
+    await openSample(page);
+    const topbar = page.locator('[data-testid="topbar"]');
+    const editor = page.getByLabel("ページ本文");
+
+    const toggleBtn = editor.locator(".bn-toggle-button").first();
+    await toggleBtn.focus();
+    await expect(toggleBtn).toBeFocused();
+    await expect(topbar).toHaveCSS("position", "sticky");
+
+    const checkbox = editor.locator('input[type="checkbox"]').first();
+    await checkbox.focus();
+    await expect(checkbox).toBeFocused();
+    await expect(topbar).toHaveCSS("position", "sticky");
+
+    const titleInput = page.locator("[data-editor-title]");
+    await titleInput.focus();
+    await expect(titleInput).toBeFocused();
+    await expect(topbar).toHaveCSS("position", "static");
+
+    await editor.focus();
+    await expect(editor).toBeFocused();
+    await expect(topbar).toHaveCSS("position", "static");
+  });
+});
+
 test("デスクトップ (pointer: fine) では既存の24pxチェックボックス密度を維持する", async ({
   page,
 }) => {

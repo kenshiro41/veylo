@@ -3,7 +3,7 @@ import { withCollaboration } from "@blocknote/core/yjs";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import {
@@ -205,5 +205,64 @@ describe("callout and tableOfContents blocks", () => {
     link?.click();
     await Promise.resolve();
     expect(editor.getTextCursorPosition().block.id).toBe(specialId);
+  });
+
+  it("handles read-only TOC scroll with reduced motion, empty TOC state, and HTML callout parsing", async () => {
+    const scrollCalls: ScrollIntoViewOptions[] = [];
+    const scrollSpy = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation((arg?: boolean | ScrollIntoViewOptions) => {
+        if (arg && typeof arg === "object") scrollCalls.push(arg);
+      });
+    const originalMatchMedia = window.matchMedia.bind(window);
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+      const result = originalMatchMedia(query);
+      if (query === "(prefers-reduced-motion: reduce)") {
+        Object.defineProperty(result, "matches", { value: true, configurable: true });
+      }
+      return result;
+    });
+    try {
+      const { editor } = mountEditor([{ id: "toc-empty", type: "tableOfContents" }], true);
+      expect(container.querySelector<HTMLOListElement>(".bn-toc-list")?.hidden).toBe(true);
+      expect(container.querySelector<HTMLParagraphElement>(".bn-toc-empty")?.hidden).toBe(false);
+
+      editor.replaceBlocks(editor.document, [
+        { id: "toc-ro", type: "tableOfContents" },
+        { id: "c-ro", type: "callout", props: { variant: "info" }, content: "メモ" },
+        { id: "h-ro", type: "heading", props: { level: 2 }, content: "閲覧見出し" },
+      ]);
+      const calloutBtn = container.querySelector<HTMLButtonElement>(".bn-callout-variant-button");
+      const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      calloutBtn?.dispatchEvent(mouseDown);
+      expect(mouseDown.defaultPrevented).toBe(true);
+
+      editor.isEditable = false;
+      await Promise.resolve();
+      const focusSpy = vi.spyOn(editor, "focus");
+      const tocLink = container.querySelector<HTMLButtonElement>(".bn-toc-link");
+      tocLink?.click();
+      await Promise.resolve();
+      expect(scrollCalls).toContainEqual({ behavior: "instant", block: "start" });
+      expect(focusSpy).not.toHaveBeenCalled();
+
+      // Re-enabling edit mode removes tabindex=-1 and allows cycling again.
+      editor.isEditable = true;
+      await Promise.resolve();
+      expect(calloutBtn?.getAttribute("tabindex")).toBeNull();
+
+      // Parse HTML callouts from explicit data-callout-variant and alert blockquote prefix.
+      const parsedExplicit = editor.tryParseHTMLToBlocks(
+        '<aside data-callout-variant="warning"><p>注意点</p></aside>',
+      );
+      expect(parsedExplicit[0]).toMatchObject({ type: "callout", props: { variant: "warning" } });
+      const parsedQuoteAlert = editor.tryParseHTMLToBlocks("<aside>[!TIP] コツ</aside>");
+      expect(parsedQuoteAlert[0]).toMatchObject({ type: "callout", props: { variant: "tip" } });
+      const parsedPlainQuote = editor.tryParseHTMLToBlocks("<blockquote>通常の引用</blockquote>");
+      expect(parsedPlainQuote[0]?.type).toBe("quote");
+    } finally {
+      matchMediaSpy.mockRestore();
+      scrollSpy.mockRestore();
+    }
   });
 });

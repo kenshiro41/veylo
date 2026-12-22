@@ -21,6 +21,7 @@ import {
   runEditorUndo,
   setBlockColor,
   setBlockTextAlignment,
+  setCalloutVariant,
   setMediaPreviewWidth,
   toggleEditorChecklist,
   turnBlockInto,
@@ -352,6 +353,71 @@ describe("editor block actions", () => {
     expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: halfWidth });
     undoManager?.undo();
     expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 400 });
+    doc.destroy();
+  });
+
+  it("covers turnBlockInto variants, color/alignment/callout guards, video width, and delete fallbacks", () => {
+    const doc = new Y.Doc();
+    const editor = createCollaborativeEditor(doc);
+    mountEditor(editor);
+    const first = editor.document[0];
+    editor.updateBlock(first, { content: "対象" });
+
+    // Exercise every supported turnBlockInto target type plus missing/unsupported guards
+    turnBlockInto(editor, "missing-id", { type: "paragraph" });
+    turnBlockInto(editor, first.id, { type: "bulletListItem" });
+    expect(editor.getBlock(first.id)?.type).toBe("bulletListItem");
+    turnBlockInto(editor, first.id, { type: "numberedListItem" });
+    expect(editor.getBlock(first.id)?.type).toBe("numberedListItem");
+    turnBlockInto(editor, first.id, { type: "checkListItem" });
+    expect(editor.getBlock(first.id)?.type).toBe("checkListItem");
+    turnBlockInto(editor, first.id, { type: "toggleListItem" });
+    expect(editor.getBlock(first.id)?.type).toBe("toggleListItem");
+    turnBlockInto(editor, first.id, { type: "quote" });
+    expect(editor.getBlock(first.id)?.type).toBe("quote");
+    turnBlockInto(editor, first.id, { type: "callout", props: { variant: "tip" } });
+    expect(editor.getBlock(first.id)?.type).toBe("callout");
+    turnBlockInto(editor, first.id, { type: "paragraph" });
+    expect(editor.getBlock(first.id)?.type).toBe("paragraph");
+    turnBlockInto(editor, first.id, { type: "divider" });
+    expect(editor.getBlock(first.id)?.type).toBe("paragraph");
+
+    setCalloutVariant(editor, first.id, "warning");
+    expect(editor.getBlock(first.id)?.type).toBe("paragraph");
+
+    editor.setTextCursorPosition(first.id);
+    setBlockTextAlignment(editor, "right");
+    expect(editor.getBlock(first.id)?.props).toMatchObject({ textAlignment: "right" });
+    setBlockColor(editor, first.id, "text", "red");
+    expect(editor.getBlock(first.id)?.props).toMatchObject({ textColor: "red" });
+    setBlockColor(editor, "missing-id", "text", "red");
+
+    // Nest/unnest guards when not permitted
+    nestEditorBlock(editor);
+    unnestEditorBlock(editor);
+
+    // Non-alignable/non-media divider and video width preset
+    const [divider, video] = editor.insertBlocks(
+      [
+        { type: "divider" },
+        { type: "video", props: { url: "https://example.com/v.mp4", previewWidth: 320 } },
+      ],
+      first,
+      "after",
+    );
+    setBlockTextAlignment(editor, "center", divider.id);
+    setMediaPreviewWidth(editor, divider.id, 0.5);
+    setMediaPreviewWidth(editor, video.id, 0.75);
+    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    expect(editor.getBlock(video.id)?.props).toMatchObject({
+      previewWidth: Math.max(64, Math.round(containerWidth * 0.75)),
+    });
+
+    // deleteEditorBlock with implicit target and next-block fallback
+    editor.setTextCursorPosition(first.id);
+    deleteEditorBlock(editor);
+    expect(editor.getBlock(first.id)).toBeUndefined();
+    deleteEditorBlock(editor, "missing-id");
     doc.destroy();
   });
 });
