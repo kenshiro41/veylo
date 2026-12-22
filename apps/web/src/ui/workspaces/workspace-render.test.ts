@@ -688,3 +688,19 @@ it("announces recovery from sync failures but not ordinary background sync", asy
     await expect.element(completion).toHaveTextContent("");
   }
 });
+
+it("marks compact workspace with data-virtual-keyboard only on short viewports", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  try {
+    await page.viewport(390, 844);
+    mountWorkspace();
+    const workspace = page.getByTestId("workspace");
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    await page.viewport(390, 420);
+    await expect.element(workspace).toHaveAttribute("data-virtual-keyboard", "true");
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
