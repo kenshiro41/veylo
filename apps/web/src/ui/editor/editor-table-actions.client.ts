@@ -242,13 +242,15 @@ export function resetActiveTableColumnWidths(editor: TableActionEditor, blockId?
 export async function copyTableAsTsv(editor: TableActionEditor): Promise<boolean> {
   const ctx = getTableCursorContext(editor);
   if (!ctx) return false;
-  if (typeof navigator === "undefined" || typeof navigator.clipboard.writeText !== "function") {
+  const clipboard: Partial<Pick<Clipboard, "writeText">> | undefined =
+    typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  if (!clipboard || typeof clipboard.writeText !== "function") {
     return false;
   }
   const rect = ctx.hasMultiCellSelection ? ctx.selectionRect : undefined;
   const tsv = serializeTableToTsv(extractTableTextGrid(ctx.table, rect));
   try {
-    await navigator.clipboard.writeText(tsv);
+    await clipboard.writeText(tsv);
     return true;
   } catch {
     return false;

@@ -1,6 +1,7 @@
 import { MenuGroup, MenuGroupLabel } from "@ariakit/react";
 import { ja } from "@blocknote/core/locales";
 import { useEditorState } from "@blocknote/react";
+import { useEffect, useRef, useState } from "react";
 import type { BlockColor } from "@/ui/editor/editor-block-actions.client";
 import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import {
@@ -28,6 +29,7 @@ import {
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
 import { Icon } from "@/ui/primitives/icon";
+import styles from "@/ui/editor/editor.module.css";
 
 function useAction(run: () => void) {
   return () => {
@@ -213,23 +215,77 @@ function usePickCellColor(editor: VeyloEditor) {
   };
 }
 
+/** Manages transient screen-reader status text for table TSV copy actions. */
+export function useTableCopyStatus() {
+  const [copyStatus, setCopyStatus] = useState("");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    };
+  }, []);
+
+  const announceCopyStatus = (message: string) => {
+    if (!mountedRef.current) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setCopyStatus(message);
+    timerRef.current = setTimeout(() => {
+      if (!mountedRef.current) return;
+      setCopyStatus("");
+      timerRef.current = undefined;
+    }, 2000);
+  };
+
+  return { copyStatus, announceCopyStatus };
+}
+
+/** Visually hidden live region announcing table TSV copy outcomes. */
+export function TableCopyStatusOutput({ copyStatus }: { copyStatus: string }) {
+  return (
+    <output
+      aria-live="polite"
+      aria-atomic="true"
+      data-table-copy-status="true"
+      className={styles.srOnly}
+    >
+      {copyStatus}
+    </output>
+  );
+}
+
 /** Tap-accessible table row, column, header, merge/split, color, and TSV menu group. */
 export function TableOperationsGroup({
   editor,
   expanded,
   setExpanded,
   preventFocusOnOpen,
+  onCopyStatus,
 }: {
   editor: VeyloEditor;
   expanded: ExpandedSection;
   setExpanded: (next: ExpandedSection) => void;
   preventFocusOnOpen: boolean;
+  onCopyStatus: (message: string) => void;
 }) {
   const toggleColor = useToggleMenuSection("tableCellColor", expanded, setExpanded);
   const onPickColor = usePickCellColor(editor);
   const onResetWidths = useAction(() => resetActiveTableColumnWidths(editor));
   const onCopyTsv = useAction(() => {
-    copyTableAsTsv(editor).catch(() => {});
+    copyTableAsTsv(editor).then(
+      (copied) => {
+        onCopyStatus(copied ? "表をTSV形式でコピーしました" : "表をコピーできませんでした");
+        return;
+      },
+      () => {
+        onCopyStatus("表をコピーできませんでした");
+        return;
+      },
+    );
   });
   const ctx = useEditorState({
     editor,

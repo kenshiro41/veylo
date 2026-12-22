@@ -41,17 +41,18 @@ import {
   TurnIntoSection,
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
-import { TableOperationsGroup } from "@/ui/editor/mobile-block-table.client";
+import {
+  TableCopyStatusOutput,
+  TableOperationsGroup,
+  useTableCopyStatus,
+} from "@/ui/editor/mobile-block-table.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
 const preventAutoFocus = () => false;
 
-function useMoveAction(editor: VeyloEditor, direction: "up" | "down", blockId: string) {
-  return () => {
-    moveEditorBlock(editor, direction, blockId);
-  };
-}
+const useMoveAction = (editor: VeyloEditor, direction: "up" | "down", blockId: string) => () =>
+  moveEditorBlock(editor, direction, blockId);
 const useNestAction = (editor: VeyloEditor) => () => nestEditorBlock(editor);
 const useUnnestAction = (editor: VeyloEditor) => () => unnestEditorBlock(editor);
 const useDuplicateAction = (editor: VeyloEditor, blockId: string) => () =>
@@ -334,6 +335,7 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
   const uiMode = useUIMode();
   const preventFocusOnOpen = uiMode === "mobile";
   const [expanded, setExpanded] = useState<ExpandedSection>("none");
+  const { copyStatus, announceCopyStatus } = useTableCopyStatus();
   const handleOpenChange = useMenuOpenChange(setExpanded);
 
   const snapshot = useEditorState({
@@ -350,59 +352,63 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
   const currentAlign = typeof props.textAlignment === "string" ? props.textAlignment : "left";
 
   return (
-    <MenuProvider placement="top-end" setOpen={handleOpenChange}>
-      <MenuButton
-        aria-label="ブロック操作・その他の装飾"
-        className="bn-ak-button bn-ak-secondary"
-        onMouseDown={preventFocusOnTap}
-        render={<ToolbarItem />}
-      >
-        <Icon name="moreHorizontal" size={16} />
-      </MenuButton>
-      <Menu
-        unmountOnHide
-        gutter={6}
-        overflowPadding={8}
-        className={`bn-ak-menu ${styles.mobileBlockMenu}`}
-        autoFocusOnShow={preventFocusOnOpen ? preventAutoFocus : true}
-        portal={portalElement !== null}
-        portalElement={portalElement}
-      >
-        {snapshot.capabilities.isTable ? (
-          <>
-            <TableOperationsGroup
-              editor={editor}
-              expanded={expanded}
-              setExpanded={setExpanded}
-              preventFocusOnOpen={preventFocusOnOpen}
-            />
-            <MenuSeparator className="bn-ak-separator" />
-          </>
-        ) : null}
-        {showFormatting && snapshot.capabilities.supportsInlineStyles ? (
-          <>
-            <InlineStyleGroup
-              editor={editor}
-              blockId={block.id}
-              activeStyles={snapshot.activeStyles}
-              expanded={expanded}
-              setExpanded={setExpanded}
-              preventFocusOnOpen={preventFocusOnOpen}
-              supportsTextAlign={snapshot.capabilities.supportsTextAlign}
-              currentAlign={currentAlign}
-            />
-            <MenuSeparator className="bn-ak-separator" />
-          </>
-        ) : null}
-        <BlockOperationsGroup
-          editor={editor}
-          block={block}
-          capabilities={snapshot.capabilities}
-          expanded={expanded}
-          setExpanded={setExpanded}
-          preventFocusOnOpen={preventFocusOnOpen}
-        />
-      </Menu>
-    </MenuProvider>
+    <>
+      <TableCopyStatusOutput copyStatus={copyStatus} />
+      <MenuProvider placement="top-end" setOpen={handleOpenChange}>
+        <MenuButton
+          aria-label="ブロック操作・その他の装飾"
+          className="bn-ak-button bn-ak-secondary"
+          onMouseDown={preventFocusOnTap}
+          render={<ToolbarItem />}
+        >
+          <Icon name="moreHorizontal" size={16} />
+        </MenuButton>
+        <Menu
+          unmountOnHide
+          gutter={6}
+          overflowPadding={8}
+          className={`bn-ak-menu ${styles.mobileBlockMenu}`}
+          autoFocusOnShow={preventFocusOnOpen ? preventAutoFocus : true}
+          portal={portalElement !== null}
+          portalElement={portalElement}
+        >
+          {snapshot.capabilities.isTable ? (
+            <>
+              <TableOperationsGroup
+                editor={editor}
+                expanded={expanded}
+                setExpanded={setExpanded}
+                preventFocusOnOpen={preventFocusOnOpen}
+                onCopyStatus={announceCopyStatus}
+              />
+              <MenuSeparator className="bn-ak-separator" />
+            </>
+          ) : null}
+          {showFormatting && snapshot.capabilities.supportsInlineStyles ? (
+            <>
+              <InlineStyleGroup
+                editor={editor}
+                blockId={block.id}
+                activeStyles={snapshot.activeStyles}
+                expanded={expanded}
+                setExpanded={setExpanded}
+                preventFocusOnOpen={preventFocusOnOpen}
+                supportsTextAlign={snapshot.capabilities.supportsTextAlign}
+                currentAlign={currentAlign}
+              />
+              <MenuSeparator className="bn-ak-separator" />
+            </>
+          ) : null}
+          <BlockOperationsGroup
+            editor={editor}
+            block={block}
+            capabilities={snapshot.capabilities}
+            expanded={expanded}
+            setExpanded={setExpanded}
+            preventFocusOnOpen={preventFocusOnOpen}
+          />
+        </Menu>
+      </MenuProvider>
+    </>
   );
 }

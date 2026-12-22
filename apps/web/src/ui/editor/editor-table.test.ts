@@ -392,6 +392,7 @@ describe("table editing integration", () => {
     expect(splitActiveTableCell(editor, { blockId: "t4", rowIndex: 0, colIndex: 0 })).toBe(true);
 
     // TSV clipboard success & failure branches.
+    const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const originalDescriptor = Object.getOwnPropertyDescriptor(navigator.clipboard, "writeText");
     const written: string[] = [];
     Object.defineProperty(navigator.clipboard, "writeText", {
@@ -410,7 +411,17 @@ describe("table editing integration", () => {
         },
       });
       expect(await copyTableAsTsv(editor)).toBe(false);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: undefined,
+      });
+      expect(await copyTableAsTsv(editor)).toBe(false);
     } finally {
+      if (originalClipboardDescriptor) {
+        Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
       if (originalDescriptor) {
         Object.defineProperty(navigator.clipboard, "writeText", originalDescriptor);
       }
@@ -451,7 +462,16 @@ describe("table editing integration", () => {
     ).toBe(false);
     expect(delegated).toBe(3);
 
-    // Non-editable editor and Shift+Tab / non-last-cell Tab / copy guards.
+    // Non-editable editor and Shift+Tab / non-last-cell Tab / IME Process / copy guards.
+    const processEvent = new KeyboardEvent("keydown", {
+      key: "Process",
+      bubbles: true,
+      cancelable: true,
+    });
+    const stopSpy = vi.spyOn(processEvent, "stopPropagation");
+    container.dispatchEvent(processEvent);
+    expect(stopSpy).toHaveBeenCalledOnce();
+    stopSpy.mockRestore();
     container.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
     );
@@ -629,10 +649,10 @@ describe("table editing integration", () => {
       );
       await expect.poll(() => tableGrid(editor, "t-desk").length).toBe(3);
 
-      // Column handle menu (second handle)
-      const openColMenu = async (colIndex = 0) => {
+      // Column handle menu (second handle) — also verify row 0 hover exposes the column handle
+      const openColMenu = async (colIndex = 0, rowIndex = 1) => {
         const rows = Array.from(container.querySelectorAll("tr"));
-        const targetRow = rows.at(1) ?? rows.at(0);
+        const targetRow = rows.at(rowIndex) ?? rows.at(0);
         const cell = targetRow
           ? Array.from(targetRow.querySelectorAll("td, th")).at(colIndex)
           : null;
@@ -642,7 +662,7 @@ describe("table editing integration", () => {
           page.elementLocator(container.querySelectorAll(".bn-table-handle")[1]),
         );
       };
-      await openColMenu(0);
+      await openColMenu(0, 0);
       await userEvent.click(page.getByRole("menuitem", { name: "列幅を均等化" }));
       await expect
         .poll(() => {
@@ -704,6 +724,19 @@ describe("table editing integration", () => {
         page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
       );
       await expect.poll(() => container.querySelector('[rowspan="2"]')).toBeNull();
+
+      // Real spy-free multi-cell CellSelection via Shift+Click across two adjacent cells
+      const dragCells = Array.from(container.querySelectorAll("td, th"));
+      const firstDragCell = dragCells.at(0);
+      const secondDragCell = dragCells.at(1);
+      if (!firstDragCell || !secondDragCell) {
+        throw new Error("Missing adjacent cells for Shift+Click selection");
+      }
+      focusCellDom(editor, firstDragCell);
+      await userEvent.click(page.elementLocator(secondDragCell), { modifiers: ["Shift"] });
+      await expect.poll(() => getTableCursorContext(editor)?.hasMultiCellSelection).toBe(true);
+      expect(mergeTableSelection(editor)).toBe(true);
+      await expect.poll(() => container.querySelector('[colspan="2"]')).not.toBeNull();
     } finally {
       flushSync(() => root.unmount());
       doc.destroy();

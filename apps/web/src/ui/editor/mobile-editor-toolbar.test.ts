@@ -485,6 +485,21 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
       await expect.poll(() => copied.length).toBe(1);
       expect(copied[0]).toBe('"A1\nB1\nA2"\t\n\tB2');
+      await expect
+        .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
+        .toBe("表をTSV形式でコピーしました");
+
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async () => {
+          throw new Error("clipboard denied");
+        },
+      });
+      await openOverflowMenu();
+      await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
+      await expect
+        .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
+        .toBe("表をコピーできませんでした");
     });
   } finally {
     if (originalDescriptor) {

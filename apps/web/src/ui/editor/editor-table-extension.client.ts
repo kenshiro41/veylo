@@ -60,7 +60,10 @@ function shouldAppendRowOnTab(event: KeyboardEvent, editor: TableActionEditor): 
 
 function createKeyDownHandler(editor: TableActionEditor) {
   return (event: KeyboardEvent) => {
-    if (event.isComposing && (event.key === "Enter" || event.key === "Tab")) {
+    if (
+      event.key === "Process" ||
+      (event.isComposing && (event.key === "Enter" || event.key === "Tab"))
+    ) {
       if (getTableCursorContext(editor)) event.stopPropagation();
       return;
     }
