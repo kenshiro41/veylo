@@ -614,6 +614,7 @@ it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open
     for (const role of ["menu", "listbox", "alertdialog"] as const) {
       const overlay = document.createElement("div");
       overlay.setAttribute("role", role);
+      overlay.style.cssText = "width: 100px; height: 40px;";
       document.body.appendChild(overlay);
       try {
         dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
@@ -625,6 +626,80 @@ it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open
       }
     }
 
+    // Hidden / aria-hidden / inert / display:none overlays must NOT block edge swipe
+    for (const setup of [
+      (el: HTMLDivElement) => {
+        el.hidden = true;
+      },
+      (el: HTMLDivElement) => {
+        el.setAttribute("aria-hidden", "true");
+      },
+      (el: HTMLDivElement) => {
+        el.setAttribute("inert", "");
+      },
+      (el: HTMLDivElement) => {
+        el.style.display = "none";
+      },
+    ]) {
+      const inactive = document.createElement("div");
+      inactive.setAttribute("role", "dialog");
+      inactive.style.cssText = "width: 100px; height: 40px;";
+      setup(inactive);
+      document.body.appendChild(inactive);
+      try {
+        dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+        dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+        dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+        await expect.element(sidebar).toBeVisible();
+        // Close back with a swipe on the sidebar dialog itself (must NOT block close)
+        const sidebarEl = sidebar.element();
+        dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+        dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+        dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+        await expect.element(sidebar).not.toBeVisible();
+      } finally {
+        inactive.remove();
+      }
+    }
+
+    // Visible non-sidebar overlay blocks close swipe while sidebar is open
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+    const blockingMenu = document.createElement("div");
+    blockingMenu.setAttribute("role", "menu");
+    blockingMenu.style.cssText = "width: 100px; height: 40px;";
+    document.body.appendChild(blockingMenu);
+    try {
+      const sidebarEl = sidebar.element();
+      dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      blockingMenu.remove();
+    }
+    const sidebarEl = sidebar.element();
+    dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    // Editor compact dock blocks open swipe, while a non-scrollable generic toolbar does not
+    const editorDock = document.createElement("div");
+    editorDock.setAttribute("data-testid", "compact-editor-dock");
+    editorDock.style.cssText = "width: 120px; height: 44px;";
+    main.appendChild(editorDock);
+    try {
+      dispatchTouchPointer(editorDock, "pointerdown", { clientX: 16, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+    } finally {
+      editorDock.remove();
+    }
+
     const toolbar = document.createElement("div");
     toolbar.setAttribute("role", "toolbar");
     toolbar.style.cssText = "width: 120px; height: 44px;";
@@ -633,7 +708,7 @@ it("blocks left-edge open swipe while menus, listboxes, or alertdialogs are open
       dispatchTouchPointer(toolbar, "pointerdown", { clientX: 16, clientY: 300 });
       dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
       dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
-      await expect.element(sidebar).not.toBeVisible();
+      await expect.element(sidebar).toBeVisible();
     } finally {
       toolbar.remove();
     }

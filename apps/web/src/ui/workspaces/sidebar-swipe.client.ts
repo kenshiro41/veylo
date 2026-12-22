@@ -14,7 +14,7 @@ const PINCH_ZOOM_SCALE_THRESHOLD = 1.05;
 const FALLBACK_DRAWER_MAX_WIDTH = 320;
 const FALLBACK_DRAWER_GUTTER = 48;
 const BLOCKED_TARGET_SELECTOR =
-  'input[type="range"], [role="slider"], [role="toolbar"], [data-dragging="true"], .bn-side-menu';
+  'input[type="range"], [role="slider"], .bn-formatting-toolbar, [data-testid="compact-editor-dock"], [data-dragging="true"], .bn-side-menu';
 const CLOSE_BLOCKED_INPUT_SELECTOR = "input, textarea, select";
 
 type SidebarSwipeOptions = {
@@ -27,14 +27,27 @@ type SidebarSwipeOptions = {
   sidebarRef: RefObject<HTMLDivElement | null>;
 };
 
+function isVisibleOverlay(el: Element): boolean {
+  if (el.closest('[hidden], [aria-hidden="true"], [inert]') !== null) return false;
+  if (el.getClientRects().length === 0) return false;
+  const style = window.getComputedStyle(el);
+  return style.display !== "none" && style.visibility !== "hidden";
+}
+
 function hasNonSidebarOverlay() {
-  const dialogs = document.querySelectorAll(
-    '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden])',
+  const overlays = document.querySelectorAll(
+    '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"]:not([hidden]), [role="menu"]:not([hidden])',
   );
-  if (Array.from(dialogs).some((el) => el.getAttribute("data-testid") !== "sidebar")) return true;
-  return (
-    document.querySelector('[role="listbox"]:not([hidden]), [role="menu"]:not([hidden])') !== null
-  );
+  return Array.from(overlays).some((el) => {
+    const role = el.getAttribute("role");
+    if (
+      (role === "dialog" || role === "alertdialog") &&
+      el.getAttribute("data-testid") === "sidebar"
+    ) {
+      return false;
+    }
+    return isVisibleOverlay(el);
+  });
 }
 
 function hasActiveTextSelection() {
