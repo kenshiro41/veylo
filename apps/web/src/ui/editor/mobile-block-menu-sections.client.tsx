@@ -13,7 +13,7 @@ import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
-export const BLOCK_COLORS: readonly BlockColor[] = [
+const BLOCK_COLORS: readonly BlockColor[] = [
   "default",
   "gray",
   "brown",
