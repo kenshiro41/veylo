@@ -308,4 +308,53 @@ describe("code block enhancements", () => {
       vi.useRealTimers();
     }
   });
+
+  it("handles missing navigator.clipboard and suppresses live-region updates after unmount", async () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    try {
+      Object.defineProperty(navigator, "clipboard", {
+        value: undefined,
+        configurable: true,
+      });
+      const { editor: noClipEditor } = mountEditor([
+        {
+          id: "code-noclip",
+          type: "codeBlock",
+          props: { language: "text" },
+          content: "no clipboard",
+        },
+      ]);
+      container.querySelector<HTMLButtonElement>(".bn-code-copy-btn")?.click();
+      await expect
+        .poll(() => document.querySelector('[role="status"][data-code-copy-status]')?.textContent)
+        .toBe("コピーできませんでした");
+      noClipEditor.unmount();
+      activeEditor = undefined;
+
+      const deferred = Promise.withResolvers<void>();
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: () => deferred.promise },
+        configurable: true,
+      });
+      const { editor } = mountEditor([
+        {
+          id: "code-unmount",
+          type: "codeBlock",
+          props: { language: "text" },
+          content: "pending copy",
+        },
+      ]);
+      container.querySelector<HTMLButtonElement>(".bn-code-copy-btn")?.click();
+      editor.unmount();
+      activeEditor = undefined;
+      deferred.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(document.querySelector('[role="status"][data-code-copy-status]')).toBeNull();
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, "clipboard", originalClipboard);
+      }
+    }
+  });
 });

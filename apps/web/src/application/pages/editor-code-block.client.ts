@@ -64,11 +64,13 @@ export function observeEditable(
 }
 
 async function copyCodeText(value: string): Promise<boolean> {
-  if (typeof navigator === "undefined" || typeof navigator.clipboard.writeText !== "function") {
+  const clipboard: Partial<Pick<Clipboard, "writeText">> | undefined =
+    typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  if (!clipboard || typeof clipboard.writeText !== "function") {
     return false;
   }
   try {
-    await navigator.clipboard.writeText(value);
+    await clipboard.writeText(value);
     return true;
   } catch {
     return false;
@@ -145,6 +147,7 @@ function createActionButtons(
 
   const announcer = createStatusAnnouncer(getLiveHost);
 
+  let active = true;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let wrapped = false;
 
@@ -157,6 +160,7 @@ function createActionButtons(
   };
 
   const resetCopy = () => {
+    if (!active) return;
     copyLabel.textContent = "コピー";
     setSvgPath(copyIcon, "copy");
     announcer.announce("");
@@ -168,6 +172,7 @@ function createActionButtons(
     const raw = code.textContent;
     copyCodeText(raw)
       .then((copied) => {
+        if (!active) return;
         if (copyTimer) clearTimeout(copyTimer);
         if (copied) {
           copyLabel.textContent = "コピー済み";
@@ -191,7 +196,9 @@ function createActionButtons(
   return {
     dom: actions,
     destroy() {
+      active = false;
       if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = undefined;
       announcer.destroy();
       wrapBtn.removeEventListener("mousedown", preventMouseDown);
       wrapBtn.removeEventListener("click", handleWrapClick);
@@ -228,14 +235,10 @@ const renderCodeBlock: NonNullable<typeof baseRender> = function (block, editor)
   header.className = "bn-code-header";
   header.setAttribute("contenteditable", "false");
 
-  const picker = createLanguagePicker(
-    normalizeCodeLanguage(block.props.language),
-    editor.isEditable,
-    (nextLanguage) => {
-      if (!editor.isEditable) return;
-      editor.updateBlock(block.id, { props: { language: nextLanguage } });
-    },
-  );
+  const picker = createLanguagePicker(normalizedLanguage, editor.isEditable, (nextLanguage) => {
+    if (!editor.isEditable) return;
+    editor.updateBlock(block.id, { props: { language: nextLanguage } });
+  });
   const actions = createActionButtons(
     pre,
     code,
