@@ -1,9 +1,16 @@
 import { createExtension } from "@blocknote/core";
+import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { normalizeCodeLanguage } from "@/application/pages/code-languages";
 import type { CodeTokenRange, CodeTokenType } from "@/ui/editor/code-highlight-engine";
 
 type TokenizerFn = (code: string, language: string) => CodeTokenRange[];
 type EditorRangeMap = Record<CodeTokenType, Range[]>;
+
+type CodeHighlightOptions = {
+  loadTokenizer?: () => Promise<{ tokenizeCode: TokenizerFn }>;
+  reportError?: typeof reportFrontendException;
+  retryCooldownMs?: number;
+};
 
 const TOKEN_TYPES: readonly CodeTokenType[] = [
   "comment",
@@ -26,11 +33,12 @@ const HIGHLIGHT_NAMES: Record<CodeTokenType, string> = {
 };
 
 const MAX_CACHE_ENTRIES = 200;
+const DEFAULT_RETRY_COOLDOWN_MS = 10_000;
 
-let cachedTokenizer: TokenizerFn | null = null;
-let loadingPromise: Promise<void> | null = null;
 const tokenCache = new Map<string, CodeTokenRange[]>();
 const registries = new Set<EditorRangeMap>();
+
+const defaultLoadTokenizer = () => import("@/ui/editor/code-highlight-engine");
 
 function supportsCssHighlights(): boolean {
   return typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
@@ -138,88 +146,120 @@ function collectEditorRanges(
   return next;
 }
 
-function ensureTokenizerLoaded(onReady: () => void): void {
-  if (cachedTokenizer) {
-    onReady();
-    return;
-  }
-  if (loadingPromise) {
-    loadingPromise
-      .then(() => {
-        onReady();
-        return;
-      })
-      .catch(() => {});
-    return;
-  }
-  loadingPromise = import("@/ui/editor/code-highlight-engine")
-    .then((mod) => {
-      cachedTokenizer = mod.tokenizeCode;
+function createTokenizerLoader(options: CodeHighlightOptions) {
+  const loadTokenizer = options.loadTokenizer ?? defaultLoadTokenizer;
+  const reportError = options.reportError ?? reportFrontendException;
+  const retryCooldownMs = options.retryCooldownMs ?? DEFAULT_RETRY_COOLDOWN_MS;
+  let cachedTokenizer: TokenizerFn | null = null;
+  let loadingPromise: Promise<void> | null = null;
+  let nextRetryAt = 0;
+  const pendingReadyCallbacks = new Set<() => void>();
+
+  const ensureLoaded = (onReady: () => void): void => {
+    if (cachedTokenizer) {
       onReady();
       return;
-    })
-    .catch(() => {
+    }
+    if (Date.now() < nextRetryAt) return;
+    pendingReadyCallbacks.add(onReady);
+    if (loadingPromise) return;
+    const onLoadSuccess = (mod: { tokenizeCode: TokenizerFn }) => {
+      cachedTokenizer = mod.tokenizeCode;
       loadingPromise = null;
-    });
+      nextRetryAt = 0;
+      const callbacks = Array.from(pendingReadyCallbacks);
+      pendingReadyCallbacks.clear();
+      for (const callback of callbacks) callback();
+    };
+    const onLoadFailure = (error: unknown) => {
+      loadingPromise = null;
+      pendingReadyCallbacks.clear();
+      nextRetryAt = Date.now() + retryCooldownMs;
+      reportError(error, {
+        category: "runtime",
+        operation: "app_action",
+        screen: "workspace",
+        handled: true,
+      });
+    };
+    loadingPromise = loadTokenizer().then(onLoadSuccess, onLoadFailure);
+  };
+
+  return {
+    getTokenizer: () => cachedTokenizer,
+    ensureLoaded,
+    cancelCallback: (callback: () => void) => {
+      pendingReadyCallbacks.delete(callback);
+    },
+  };
 }
 
 /**
- * Zero-dependency CSS Custom Highlight API syntax highlighter for code blocks.
- * Lazy-loads the pure-TS tokenizer only when a non-plain code block exists and
- * performs zero DOM, Yjs/CRDT, or Undo mutations inside the editor.
+ * Create a zero-dependency CSS Custom Highlight API syntax highlighter extension.
+ * Lazy-loads the pure-TS tokenizer only when a non-plain code block exists, shares in-flight
+ * loads across mounted editors, reports failures via `reportFrontendException`, and applies a
+ * cooldown before retrying failed chunk loads.
  */
-export const codeHighlightExtension = createExtension(({ editor }) => ({
-  key: "veylo-code-highlight",
-  mount() {
-    if (!supportsCssHighlights()) return;
-    let active = true;
-    let scheduled = false;
-    let registry = emptyRangeMap();
-    registries.add(registry);
+export function createCodeHighlightExtension(options: CodeHighlightOptions = {}) {
+  const loader = createTokenizerLoader(options);
 
-    const applyRanges = () => {
-      if (!active || !cachedTokenizer) return;
-      const view = editor.prosemirrorView;
-      const next = collectEditorRanges(
-        editor.prosemirrorState.doc,
-        (pos) => view.domAtPos(pos),
-        cachedTokenizer,
-      );
-      registries.delete(registry);
-      registry = next;
+  return createExtension(({ editor }) => ({
+    key: "veylo-code-highlight",
+    mount() {
+      if (!supportsCssHighlights()) return;
+      let active = true;
+      let scheduled = false;
+      let registry = emptyRangeMap();
       registries.add(registry);
-      flushHighlights();
-    };
 
-    const sync = () => {
-      if (!active) return;
-      if (!hasHighlightableCodeBlock(editor.prosemirrorState.doc)) {
+      const applyRanges = () => {
+        const tokenizer = loader.getTokenizer();
+        if (!active || !tokenizer) return;
+        const view = editor.prosemirrorView;
+        const next = collectEditorRanges(
+          editor.prosemirrorState.doc,
+          (pos) => view.domAtPos(pos),
+          tokenizer,
+        );
         registries.delete(registry);
-        registry = emptyRangeMap();
+        registry = next;
         registries.add(registry);
         flushHighlights();
-        return;
-      }
-      if (cachedTokenizer) applyRanges();
-      else ensureTokenizerLoaded(applyRanges);
-    };
+      };
 
-    const scheduleSync = () => {
-      if (!active || scheduled) return;
-      scheduled = true;
-      queueMicrotask(() => {
-        scheduled = false;
-        sync();
-      });
-    };
+      const sync = () => {
+        if (!active) return;
+        if (!hasHighlightableCodeBlock(editor.prosemirrorState.doc)) {
+          registries.delete(registry);
+          registry = emptyRangeMap();
+          registries.add(registry);
+          flushHighlights();
+          return;
+        }
+        if (loader.getTokenizer()) applyRanges();
+        else loader.ensureLoaded(applyRanges);
+      };
 
-    sync();
-    const unsubscribe = editor.onChange(scheduleSync, true);
-    return () => {
-      active = false;
-      unsubscribe();
-      registries.delete(registry);
-      flushHighlights();
-    };
-  },
-}))();
+      const scheduleSync = () => {
+        if (!active || scheduled) return;
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          sync();
+        });
+      };
+
+      sync();
+      const unsubscribe = editor.onChange(scheduleSync, true);
+      return () => {
+        active = false;
+        loader.cancelCallback(applyRanges);
+        unsubscribe();
+        registries.delete(registry);
+        flushHighlights();
+      };
+    },
+  }))();
+}
+
+export const codeHighlightExtension = createCodeHighlightExtension();

@@ -206,18 +206,40 @@ function bindPickerControls(
     onSearchInput: () => void;
     onSearchKeyDown: (event: KeyboardEvent) => void;
     onDocPointerDown: (event: PointerEvent) => void;
+    onWrapperFocusOut: (event: FocusEvent) => void;
   },
 ) {
   elements.trigger.addEventListener("mousedown", preventMouseDown);
   elements.trigger.addEventListener("click", handlers.onTriggerClick);
   elements.search.addEventListener("input", handlers.onSearchInput);
   elements.search.addEventListener("keydown", handlers.onSearchKeyDown);
+  elements.wrapper.addEventListener("focusout", handlers.onWrapperFocusOut);
   return () => {
     document.removeEventListener("pointerdown", handlers.onDocPointerDown, true);
     elements.trigger.removeEventListener("mousedown", preventMouseDown);
     elements.trigger.removeEventListener("click", handlers.onTriggerClick);
     elements.search.removeEventListener("input", handlers.onSearchInput);
     elements.search.removeEventListener("keydown", handlers.onSearchKeyDown);
+    elements.wrapper.removeEventListener("focusout", handlers.onWrapperFocusOut);
+  };
+}
+
+function createOutsideDismissHandlers(
+  state: PickerState,
+  wrapper: HTMLElement,
+  closePopover: (restoreFocus: boolean) => void,
+) {
+  return {
+    onDocPointerDown: (event: PointerEvent) => {
+      if (state.open && !event.composedPath().includes(wrapper)) {
+        closePopover(false);
+      }
+    },
+    onWrapperFocusOut: (event: FocusEvent) => {
+      if (!state.open) return;
+      if (event.relatedTarget instanceof Node && wrapper.contains(event.relatedTarget)) return;
+      closePopover(false);
+    },
   };
 }
 
@@ -238,12 +260,6 @@ export function createLanguagePicker(
   };
   const elements = createPickerElements(idPrefix);
   const { wrapper, trigger, labelSpan, popover, search, list } = elements;
-
-  const onDocPointerDown = (event: PointerEvent) => {
-    if (state.open && event.target instanceof Node && !wrapper.contains(event.target)) {
-      closePopover(false);
-    }
-  };
   const closePopover = (restoreFocus: boolean) => {
     if (!state.open) return;
     state.open = false;
@@ -252,6 +268,11 @@ export function createLanguagePicker(
     updateTrigger(trigger, labelSpan, search, state);
     if (restoreFocus && !trigger.disabled) trigger.focus();
   };
+  const { onDocPointerDown, onWrapperFocusOut } = createOutsideDismissHandlers(
+    state,
+    wrapper,
+    closePopover,
+  );
   const pickLanguage = (id: string) => {
     state.selectedId = normalizeCodeLanguage(id);
     closePopover(true);
@@ -287,6 +308,7 @@ export function createLanguagePicker(
       closePopover(true),
     ),
     onDocPointerDown,
+    onWrapperFocusOut,
   });
 
   return {
