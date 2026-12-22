@@ -1,17 +1,13 @@
 import { blockHasType } from "@blocknote/core";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { yUndoPluginKey } from "y-prosemirror";
-import {
-  stripBlockIds,
-  type VeyloBlock,
-  type VeyloPartialBlock,
-} from "@/ui/editor/editor-block-clone";
+import { stripBlockIds, type VeyloBlock } from "@/ui/editor/editor-block-clone";
 import {
   getEditorBlockTypeSelectItems,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 
-export type { VeyloBlock, VeyloPartialBlock };
+export type { VeyloBlock };
 
 export type EditorHistoryState = {
   canUndo: boolean;
