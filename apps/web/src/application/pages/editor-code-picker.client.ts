@@ -7,6 +7,15 @@ import {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const IME_KEYS = new Set(["Enter", "ArrowUp", "ArrowDown", "Escape"]);
+let nextPickerId = 0;
+
+function isImeKeyEvent(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Process" ||
+    Reflect.get(event, "keyCode") === 229 ||
+    (event.isComposing && IME_KEYS.has(event.key))
+  );
+}
 
 function createChevronSvg(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -38,6 +47,7 @@ export type LanguagePickerHandle = {
 };
 
 type PickerState = {
+  idPrefix: string;
   selectedId: string;
   editable: boolean;
   open: boolean;
@@ -45,7 +55,7 @@ type PickerState = {
   items: CodeLanguageDefinition[];
 };
 
-function createPickerElements() {
+function createPickerElements(idPrefix: string) {
   const wrapper = document.createElement("div");
   wrapper.className = "bn-code-lang-wrapper";
 
@@ -53,6 +63,8 @@ function createPickerElements() {
   trigger.type = "button";
   trigger.className = "bn-code-lang-trigger";
   trigger.setAttribute("aria-haspopup", "listbox");
+  const listId = `${idPrefix}-list`;
+  trigger.setAttribute("aria-controls", listId);
   const labelSpan = document.createElement("span");
   labelSpan.className = "bn-code-lang-label";
   trigger.append(labelSpan, createChevronSvg());
@@ -65,10 +77,15 @@ function createPickerElements() {
   const search = document.createElement("input");
   search.type = "search";
   search.className = "bn-code-lang-search";
+  search.setAttribute("role", "combobox");
+  search.setAttribute("aria-autocomplete", "list");
+  search.setAttribute("aria-controls", listId);
+  search.setAttribute("aria-expanded", "false");
   search.setAttribute("aria-label", "言語を検索");
   search.placeholder = "言語を検索…";
 
   const list = document.createElement("ul");
+  list.id = listId;
   list.className = "bn-code-lang-list";
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "コード言語一覧");
@@ -78,8 +95,18 @@ function createPickerElements() {
   return { wrapper, trigger, labelSpan, popover, search, list };
 }
 
+function syncActiveDescendant(search: HTMLInputElement, state: PickerState): void {
+  const target = state.open ? state.items.at(state.activeIndex) : undefined;
+  if (target) {
+    search.setAttribute("aria-activedescendant", `${state.idPrefix}-opt-${target.id}`);
+  } else {
+    search.removeAttribute("aria-activedescendant");
+  }
+}
+
 function renderOptions(
   list: HTMLUListElement,
+  search: HTMLInputElement,
   state: PickerState,
   onPick: (id: string) => void,
 ): void {
@@ -89,11 +116,13 @@ function renderOptions(
     empty.className = "bn-code-lang-empty";
     empty.textContent = "一致する言語がありません";
     list.appendChild(empty);
+    syncActiveDescendant(search, state);
     return;
   }
   state.items.forEach((item, index) => {
     const li = document.createElement("li");
     const button = document.createElement("button");
+    button.id = `${state.idPrefix}-opt-${item.id}`;
     button.type = "button";
     button.className = "bn-code-lang-option";
     button.setAttribute("role", "option");
@@ -108,17 +137,21 @@ function renderOptions(
     li.appendChild(button);
     list.appendChild(li);
   });
+  syncActiveDescendant(search, state);
 }
 
 function updateTrigger(
   trigger: HTMLButtonElement,
   labelSpan: HTMLSpanElement,
+  search: HTMLInputElement,
   state: PickerState,
 ): void {
   const label = getCodeLanguageLabel(state.selectedId);
   labelSpan.textContent = label;
   trigger.disabled = !state.editable;
   trigger.setAttribute("aria-expanded", String(state.open));
+  search.setAttribute("aria-expanded", String(state.open));
+  syncActiveDescendant(search, state);
   trigger.setAttribute(
     "aria-label",
     state.editable ? `コード言語を選択: ${label}` : `コード言語: ${label}`,
@@ -127,12 +160,13 @@ function updateTrigger(
 
 function createSearchKeyHandler(
   state: PickerState,
-  list: HTMLUListElement,
+  elements: Pick<ReturnType<typeof createPickerElements>, "list" | "search">,
   onPick: (id: string) => void,
   onClose: () => void,
 ) {
+  const { list, search } = elements;
   return (event: KeyboardEvent) => {
-    if ((event.isComposing || event.key === "Process") && IME_KEYS.has(event.key)) {
+    if (isImeKeyEvent(event)) {
       event.stopPropagation();
       return;
     }
@@ -146,14 +180,14 @@ function createSearchKeyHandler(
       event.preventDefault();
       event.stopPropagation();
       state.activeIndex = (state.activeIndex + 1) % state.items.length;
-      renderOptions(list, state, onPick);
+      renderOptions(list, search, state, onPick);
       return;
     }
     if (event.key === "ArrowUp" && state.items.length > 0) {
       event.preventDefault();
       event.stopPropagation();
       state.activeIndex = (state.activeIndex - 1 + state.items.length) % state.items.length;
-      renderOptions(list, state, onPick);
+      renderOptions(list, search, state, onPick);
       return;
     }
     if (event.key === "Enter") {
@@ -193,14 +227,16 @@ export function createLanguagePicker(
   initialEditable: boolean,
   onSelect: (languageId: string) => void,
 ): LanguagePickerHandle {
+  const idPrefix = `bn-code-lang-${++nextPickerId}`;
   const state: PickerState = {
+    idPrefix,
     selectedId: normalizeCodeLanguage(initialLanguage),
     editable: initialEditable,
     open: false,
     activeIndex: 0,
     items: filterCodeLanguages(""),
   };
-  const elements = createPickerElements();
+  const elements = createPickerElements(idPrefix);
   const { wrapper, trigger, labelSpan, popover, search, list } = elements;
 
   const onDocPointerDown = (event: PointerEvent) => {
@@ -213,7 +249,7 @@ export function createLanguagePicker(
     state.open = false;
     popover.hidden = true;
     document.removeEventListener("pointerdown", onDocPointerDown, true);
-    updateTrigger(trigger, labelSpan, state);
+    updateTrigger(trigger, labelSpan, search, state);
     if (restoreFocus && !trigger.disabled) trigger.focus();
   };
   const pickLanguage = (id: string) => {
@@ -228,14 +264,14 @@ export function createLanguagePicker(
     state.items = filterCodeLanguages("");
     const currentIndex = state.items.findIndex((item) => item.id === state.selectedId);
     state.activeIndex = currentIndex >= 0 ? currentIndex : 0;
-    renderOptions(list, state, pickLanguage);
+    renderOptions(list, search, state, pickLanguage);
     popover.hidden = false;
     document.addEventListener("pointerdown", onDocPointerDown, true);
-    updateTrigger(trigger, labelSpan, state);
+    updateTrigger(trigger, labelSpan, search, state);
     search.focus();
   };
 
-  updateTrigger(trigger, labelSpan, state);
+  updateTrigger(trigger, labelSpan, search, state);
   const unbind = bindPickerControls(elements, {
     onTriggerClick: (event) => {
       event.stopPropagation();
@@ -245,9 +281,11 @@ export function createLanguagePicker(
     onSearchInput: () => {
       state.items = filterCodeLanguages(search.value);
       state.activeIndex = 0;
-      renderOptions(list, state, pickLanguage);
+      renderOptions(list, search, state, pickLanguage);
     },
-    onSearchKeyDown: createSearchKeyHandler(state, list, pickLanguage, () => closePopover(true)),
+    onSearchKeyDown: createSearchKeyHandler(state, elements, pickLanguage, () =>
+      closePopover(true),
+    ),
     onDocPointerDown,
   });
 
@@ -256,12 +294,12 @@ export function createLanguagePicker(
     trigger,
     setLanguage(language) {
       state.selectedId = normalizeCodeLanguage(language);
-      updateTrigger(trigger, labelSpan, state);
+      updateTrigger(trigger, labelSpan, search, state);
     },
     setEditable(editable) {
       state.editable = editable;
       if (!editable) closePopover(false);
-      updateTrigger(trigger, labelSpan, state);
+      updateTrigger(trigger, labelSpan, search, state);
     },
     destroy: unbind,
   };

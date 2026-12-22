@@ -63,18 +63,13 @@ export function observeEditable(
   };
 }
 
-async function copyCodeText(value: string): Promise<boolean> {
+function copyCodeText(value: string): Promise<void> {
   const clipboard: Partial<Pick<Clipboard, "writeText">> | undefined =
     typeof navigator === "undefined" ? undefined : navigator.clipboard;
   if (!clipboard || typeof clipboard.writeText !== "function") {
-    return false;
+    return Promise.reject(new Error("Clipboard unavailable"));
   }
-  try {
-    await clipboard.writeText(value);
-    return true;
-  } catch {
-    return false;
-  }
+  return clipboard.writeText(value);
 }
 
 const baseCodeBlock = createCodeBlockSpec({
@@ -167,24 +162,26 @@ function createActionButtons(
     copyTimer = undefined;
   };
 
+  const showCopyStatus = (copied: boolean) => {
+    if (!active) return;
+    if (copyTimer) clearTimeout(copyTimer);
+    if (copied) {
+      copyLabel.textContent = "コピー済み";
+      setSvgPath(copyIcon, "check");
+      announcer.announce("コードをコピーしました");
+    } else {
+      announcer.announce("コピーできませんでした");
+    }
+    copyTimer = setTimeout(resetCopy, COPY_RESET_MS);
+  };
+
   const handleCopyClick = (event: MouseEvent) => {
     event.stopPropagation();
     const raw = code.textContent;
-    copyCodeText(raw)
-      .then((copied) => {
-        if (!active) return;
-        if (copyTimer) clearTimeout(copyTimer);
-        if (copied) {
-          copyLabel.textContent = "コピー済み";
-          setSvgPath(copyIcon, "check");
-          announcer.announce("コードをコピーしました");
-        } else {
-          announcer.announce("コピーできませんでした");
-        }
-        copyTimer = setTimeout(resetCopy, COPY_RESET_MS);
-        return;
-      })
-      .catch(() => {});
+    copyCodeText(raw).then(
+      () => showCopyStatus(true),
+      () => showCopyStatus(false),
+    );
   };
 
   wrapBtn.addEventListener("mousedown", preventMouseDown);

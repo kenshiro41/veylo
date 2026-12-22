@@ -384,16 +384,52 @@ describe("code block enhancements", () => {
     expect(wrapDown.defaultPrevented).toBe(true);
     expect(copyDown.defaultPrevented).toBe(true);
 
-    // Process IME event leaves popover open; setting readOnly closes open popover and disables trigger.
+    // Process and keyCode=229 IME events leave popover open; setting readOnly closes open popover and disables trigger.
     const trigger = container.querySelector<HTMLButtonElement>(".bn-code-lang-trigger");
+    const list = container.querySelector<HTMLUListElement>(".bn-code-lang-list");
+    expect(trigger?.getAttribute("aria-controls")).toBe(list?.id);
     trigger?.click();
     const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    expect(search?.getAttribute("role")).toBe("combobox");
+    expect(search?.getAttribute("aria-autocomplete")).toBe("list");
+    expect(search?.getAttribute("aria-controls")).toBe(list?.id);
+    expect(search?.getAttribute("aria-expanded")).toBe("true");
+    const initialActive = search?.getAttribute("aria-activedescendant");
+    expect(initialActive).toBeTruthy();
+    expect(list?.querySelector(`#${CSS.escape(initialActive ?? "")}`)).not.toBeNull();
+
+    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const nextActive = search?.getAttribute("aria-activedescendant");
+    expect(nextActive).toBeTruthy();
+    expect(nextActive).not.toBe(initialActive);
+    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(search?.getAttribute("aria-activedescendant")).toBe(initialActive);
+
     search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", bubbles: true }));
     expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+    const ime229Event = new KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: false,
+      bubbles: true,
+    });
+    Object.defineProperty(ime229Event, "keyCode", { value: 229 });
+    search?.dispatchEvent(ime229Event);
+    expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+
+    if (search) {
+      search.value = "zzz-empty-query";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(search.getAttribute("aria-activedescendant")).toBeNull();
+      search.value = "sql";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(search.getAttribute("aria-activedescendant")).toMatch(/-opt-sql$/);
+    }
 
     editor.isEditable = false;
     await Promise.resolve();
     expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(true);
+    expect(search?.getAttribute("aria-expanded")).toBe("false");
+    expect(search?.getAttribute("aria-activedescendant")).toBeNull();
     expect(trigger?.disabled).toBe(true);
 
     // Re-enable edit mode and downgrade both blocks to plain text -> highlights clear cleanly.
