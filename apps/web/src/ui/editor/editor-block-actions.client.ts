@@ -200,8 +200,17 @@ export function moveEditorBlock(
   direction: "up" | "down",
   targetBlockId?: string,
 ): void {
-  if (direction === "up") editor.moveBlocksUp(targetBlockId);
-  else editor.moveBlocksDown(targetBlockId);
+  const blockId = targetBlockId ?? editor.getTextCursorPosition().block.id;
+  if (direction === "up") editor.moveBlocksUp(blockId);
+  else editor.moveBlocksDown(blockId);
+  const moved = editor.getBlock(blockId);
+  if (moved) {
+    if (editor.schema.blockSchema[moved.type].content === "inline") {
+      editor.setTextCursorPosition(moved, "end");
+    } else {
+      editor.setTextCursorPosition(moved);
+    }
+  }
   editor.focus();
 }
 
