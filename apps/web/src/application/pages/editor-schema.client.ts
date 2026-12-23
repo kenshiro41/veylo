@@ -1,20 +1,14 @@
-import {
-  BlockNoteSchema,
-  createBlockSpec,
-  defaultBlockSpecs,
-  defaultProps,
-  parseDefaultProps,
-} from "@blocknote/core";
+import { BlockNoteSchema, createBlockSpec, defaultBlockSpecs, defaultProps } from "@blocknote/core";
 import {
   CALLOUT_VARIANT_META,
   CALLOUT_VARIANTS,
   type CalloutVariant,
   extractDocumentHeadings,
-  inferCalloutVariantFromText,
   nextCalloutVariant,
   normalizeCalloutVariant,
   type TocHeadingEntry,
 } from "@/application/pages/editor-block-models";
+import { parseCalloutElement } from "@/application/pages/editor-callout-parse.client";
 import { editorCodeBlockSpec, observeEditable } from "@/application/pages/editor-code-block.client";
 import { requireValue } from "@veylo/shared";
 
@@ -211,21 +205,7 @@ const calloutBlockSpec = createBlockSpec(
       };
     },
     parse(el) {
-      const tag = el.tagName;
-      if (tag !== "ASIDE" && !el.hasAttribute("data-callout-variant")) {
-        return;
-      }
-      for (const node of el.querySelectorAll(
-        ":scope > [data-callout-label], :scope > p > [data-callout-label]",
-      )) {
-        node.remove();
-      }
-      const attr = el.getAttribute("data-callout-variant");
-      const inferred = attr ? null : inferCalloutVariantFromText(el.textContent);
-      return {
-        ...parseDefaultProps(el),
-        variant: normalizeCalloutVariant(attr ?? inferred?.variant),
-      };
+      return parseCalloutElement(el);
     },
     runsBefore: ["quote"],
     /**
@@ -258,6 +238,7 @@ function jumpToHeading(
   editor: {
     domElement?: HTMLElement | null;
     isEditable: boolean;
+    getBlock: (id: string) => unknown;
     setTextCursorPosition: (id: string, placement: "start") => void;
     focus: () => void;
   },
@@ -277,6 +258,7 @@ function jumpToHeading(
     target.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "start" });
   }
   if (editor.isEditable) {
+    if (!editor.getBlock(headingId)) return;
     editor.setTextCursorPosition(headingId, "start");
     editor.focus();
   } else if (target) {

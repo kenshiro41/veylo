@@ -218,7 +218,7 @@ function scanCssAtom(
 function scanCss(text: string): CodeTokenRange[] {
   const tokens: CodeTokenRange[] = [];
   let i = 0;
-  let inBlock = false;
+  let blockDepth = 0;
   while (i < text.length) {
     const ch = text[i];
     if (text.startsWith("/*", i)) {
@@ -233,12 +233,17 @@ function scanCss(text: string): CodeTokenRange[] {
       i = end;
       continue;
     }
-    if (ch === "{" || ch === "}") {
-      inBlock = ch === "{";
+    if (ch === "{") {
+      blockDepth += 1;
       i++;
       continue;
     }
-    const next = scanCssAtom(text, i, inBlock, tokens);
+    if (ch === "}") {
+      blockDepth = Math.max(0, blockDepth - 1);
+      i++;
+      continue;
+    }
+    const next = scanCssAtom(text, i, blockDepth > 0, tokens);
     i = next > i ? next : i + 1;
   }
   return tokens;

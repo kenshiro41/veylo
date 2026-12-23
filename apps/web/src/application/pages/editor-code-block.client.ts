@@ -154,10 +154,14 @@ function createActionButtons(
     wrapBtn.setAttribute("aria-pressed", String(wrapped));
   };
 
+  const setCopyAppearance = (copied: boolean) => {
+    copyLabel.textContent = copied ? "コピー済み" : "コピー";
+    setSvgPath(copyIcon, copied ? "check" : "copy");
+  };
+
   const resetCopy = () => {
     if (!active) return;
-    copyLabel.textContent = "コピー";
-    setSvgPath(copyIcon, "copy");
+    setCopyAppearance(false);
     announcer.announce("");
     copyTimer = undefined;
   };
@@ -165,13 +169,8 @@ function createActionButtons(
   const showCopyStatus = (copied: boolean) => {
     if (!active) return;
     if (copyTimer) clearTimeout(copyTimer);
-    if (copied) {
-      copyLabel.textContent = "コピー済み";
-      setSvgPath(copyIcon, "check");
-      announcer.announce("コードをコピーしました");
-    } else {
-      announcer.announce("コピーできませんでした");
-    }
+    setCopyAppearance(copied);
+    announcer.announce(copied ? "コードをコピーしました" : "コピーできませんでした");
     copyTimer = setTimeout(resetCopy, COPY_RESET_MS);
   };
 

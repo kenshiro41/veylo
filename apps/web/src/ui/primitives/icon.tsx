@@ -20,7 +20,6 @@ const paths: Record<string, string> = {
   alert: "M12 8v4m0 4h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
   danger: "M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86L7.86 2Z M12 8v4 M12 16h.01",
   toc: "M8 6h13 M11 12h10 M11 18h10 M3.5 6h.01 M6.5 12h.01 M6.5 18h.01",
-  wrapText: "M3 6h18 M3 12h15a3 3 0 1 1 0 6h-4 m2-2-2 2 2 2 M3 18h7",
   shield: "m12 2 9 4v6c0 6-9 10-9 10S3 18 3 12V6z m-4 10 3 3 5-6",
   history: "M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l3 2",
   trash: "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
