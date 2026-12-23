@@ -19,6 +19,7 @@ export type ChildRegistration = {
 
 export type SafeMenuTreeValue = {
   menuElementRef: RefObject<HTMLDivElement | null>;
+  parentTree: SafeMenuTreeValue | null;
   registerChild: (child: ChildRegistration) => () => void;
 };
 
@@ -68,9 +69,18 @@ function isEventInsideElement(element: Element | null, target: EventTarget | nul
   return isPointInRect(point, element.getBoundingClientRect());
 }
 
-function dispatchSyntheticMouseMove(x: number, y: number, parentEl: HTMLElement | null) {
+function isInsideAncestorMenu(parentTree: SafeMenuTreeValue | null, node: Node): boolean {
+  let current = parentTree;
+  while (current) {
+    if (current.menuElementRef.current?.contains(node)) return true;
+    current = current.parentTree;
+  }
+  return false;
+}
+
+function dispatchSyntheticMouseMove(x: number, y: number, parentTree: SafeMenuTreeValue | null) {
   const target = document.elementFromPoint(x, y);
-  if (!(target instanceof Element) || !parentEl?.contains(target)) return;
+  if (!(target instanceof Element) || !isInsideAncestorMenu(parentTree, target)) return;
   target.dispatchEvent(
     new MouseEvent("mousemove", {
       bubbles: true,
@@ -142,7 +152,6 @@ function isPointInCorridor(deps: TransitControllerDeps, runtime: TransitRuntime,
 
 function isParentMenuOrTriggerEvent(deps: TransitControllerDeps, event: MouseEvent): boolean {
   const { disclosureElement, anchorElement } = deps.store.getState();
-  const parentEl = deps.parentTree?.menuElementRef.current;
   const menuEl = resolveMenuElement(deps);
   const candidates =
     event.type === "mouseout" || event.type === "mouseleave"
@@ -157,7 +166,7 @@ function isParentMenuOrTriggerEvent(deps: TransitControllerDeps, event: MouseEve
     if (
       disclosureElement?.contains(candidate) ||
       anchorElement?.contains(candidate) ||
-      parentEl?.contains(candidate)
+      isInsideAncestorMenu(deps.parentTree, candidate)
     ) {
       return true;
     }
@@ -177,7 +186,7 @@ function scheduleRestHide(deps: TransitControllerDeps, runtime: TransitRuntime) 
     if (isInsideTreeOrDisclosure(deps, point, null) !== "outside") return;
     if (isFocusInsideMenuTree(resolveMenuElement(deps), deps.childrenRef.current)) return;
     deps.store.hide();
-    dispatchSyntheticMouseMove(point[0], point[1], deps.parentTree?.menuElementRef.current ?? null);
+    dispatchSyntheticMouseMove(point[0], point[1], deps.parentTree);
   }, SAFE_TRANSIT_REST_MS);
 }
 
