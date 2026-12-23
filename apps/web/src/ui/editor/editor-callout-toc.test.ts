@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as Y from "yjs";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import { inferCalloutVariantFromText } from "@/application/pages/editor-block-models";
+import { parseCalloutElement } from "@/application/pages/editor-callout-parse.client";
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import {
   duplicateEditorBlock,
@@ -319,6 +320,17 @@ describe("callout and tableOfContents blocks", () => {
       });
       const parsedPlainAside = editor.tryParseHTMLToBlocks("<aside>通常の補足</aside>");
       expect(parsedPlainAside[0]?.type).not.toBe("callout");
+      const plainAside = document.createElement("aside");
+      plainAside.innerHTML = '<span data-callout-label="true">残るラベル</span>通常の補足';
+      expect(parseCalloutElement(plainAside)).toBeUndefined();
+      expect(plainAside.querySelector("[data-callout-label]")?.textContent).toBe("残るラベル");
+      const parsedPlainAsideWithLabel = editor.tryParseHTMLToBlocks(
+        '<aside><span data-callout-label="true">残るラベル</span>通常の補足</aside>',
+      );
+      expect(parsedPlainAsideWithLabel[0]?.type).not.toBe("callout");
+      expect(parsedPlainAsideWithLabel[0]).toMatchObject({
+        content: [{ type: "text", text: "残るラベル通常の補足" }],
+      });
       const parsedPlainQuote = editor.tryParseHTMLToBlocks("<blockquote>通常の引用</blockquote>");
       expect(parsedPlainQuote[0]?.type).toBe("quote");
 
