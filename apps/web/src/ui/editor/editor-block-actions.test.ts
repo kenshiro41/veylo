@@ -388,7 +388,8 @@ describe("editor block actions", () => {
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
     undoManager?.stopCapturing();
 
-    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    const measuredWidth = editor.domElement?.firstElementChild?.clientWidth ?? 0;
+    const containerWidth = measuredWidth > 0 ? measuredWidth : 640;
     const halfWidth = Math.max(64, Math.round(containerWidth * 0.5));
     const fullWidth = Math.max(64, Math.round(containerWidth));
     setMediaPreviewWidth(editor, image.id, 0.5);
@@ -397,6 +398,22 @@ describe("editor block actions", () => {
 
     setMediaPreviewWidth(editor, image.id, 1);
     expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: fullWidth });
+
+    // When clientWidth === 0 (e.g., before layout or hidden), fall back to 640 instead of 64.
+    const hostChild = editor.domElement?.firstElementChild;
+    if (hostChild) {
+      const zeroWidthSpy = vi.spyOn(hostChild, "clientWidth", "get").mockReturnValue(0);
+      try {
+        setMediaPreviewWidth(editor, image.id, 0.5);
+        expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 320 });
+        setMediaPreviewWidth(editor, image.id, 1);
+        expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 640 });
+      } finally {
+        zeroWidthSpy.mockRestore();
+      }
+      setMediaPreviewWidth(editor, image.id, 1);
+      expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: fullWidth });
+    }
 
     undoManager?.undo();
     expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: halfWidth });

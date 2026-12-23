@@ -383,7 +383,8 @@ export function setMediaPreviewWidth(
 ): void {
   const block = editor.getBlock(blockId);
   if (!block || (block.type !== "image" && block.type !== "video")) return;
-  const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+  const measuredWidth = editor.domElement?.firstElementChild?.clientWidth ?? 0;
+  const containerWidth = measuredWidth > 0 ? measuredWidth : 640;
   const previewWidth = Math.max(64, Math.round(containerWidth * ratio));
   if (block.type === "image") {
     editor.updateBlock(block, { type: "image", props: { previewWidth } });
