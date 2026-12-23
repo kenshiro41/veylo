@@ -20,6 +20,7 @@ const CLOSE_BLOCKED_INPUT_SELECTOR = "input, textarea, select";
 const BASE_OVERLAY_SELECTOR =
   '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"]:not([hidden]), [role="menu"]:not([hidden])';
 const POPOVER_OVERLAY_SELECTOR = `${BASE_OVERLAY_SELECTOR}, :popover-open`;
+const NON_BLOCKING_OVERLAY_ROLES = new Set(["alert", "status", "log", "tooltip"]);
 
 type SidebarSwipeOptions = {
   enabled: boolean;
@@ -92,6 +93,7 @@ function hasNonSidebarOverlay(workspace: HTMLElement, supportsPopoverOpen: boole
   );
   return Array.from(overlays).some((el) => {
     const role = el.getAttribute("role");
+    if (role && NON_BLOCKING_OVERLAY_ROLES.has(role)) return false;
     if (
       (role === "dialog" || role === "alertdialog") &&
       el.getAttribute("data-testid") === "sidebar"

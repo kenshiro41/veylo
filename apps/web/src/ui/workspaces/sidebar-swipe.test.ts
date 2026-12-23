@@ -857,3 +857,70 @@ it("avoids :popover-open selector errors when unsupported and stops listbox popu
     await page.viewport(prevW, prevH);
   }
 });
+
+it("allows sidebar swipe while non-blocking popover notifications are open and still blocks plain popovers", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  const alertToast = document.createElement("div");
+  alertToast.setAttribute("popover", "manual");
+  alertToast.setAttribute("role", "alert");
+  alertToast.textContent = "同期エラー";
+  alertToast.style.cssText =
+    "position: fixed; bottom: 16px; left: 16px; width: 200px; height: 48px;";
+  const statusToast = document.createElement("div");
+  statusToast.setAttribute("popover", "manual");
+  statusToast.setAttribute("role", "status");
+  statusToast.textContent = "保存中";
+  statusToast.style.cssText =
+    "position: fixed; bottom: 72px; left: 16px; width: 200px; height: 40px;";
+  const interactivePopover = document.createElement("div");
+  interactivePopover.setAttribute("popover", "manual");
+  interactivePopover.textContent = "ポップオーバー";
+  interactivePopover.style.cssText =
+    "position: fixed; top: 80px; left: 80px; width: 160px; height: 80px;";
+  document.body.append(alertToast, statusToast, interactivePopover);
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    alertToast.showPopover();
+    expect(alertToast.matches(":popover-open")).toBe(true);
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    dispatchTouchPointer(sidebar.element(), "pointerdown", { clientX: 240, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    alertToast.hidePopover();
+    statusToast.showPopover();
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    dispatchTouchPointer(sidebar.element(), "pointerdown", { clientX: 240, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    statusToast.hidePopover();
+    interactivePopover.showPopover();
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+  } finally {
+    for (const el of [alertToast, statusToast, interactivePopover]) {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.remove();
+    }
+    await page.viewport(prevW, prevH);
+  }
+});
