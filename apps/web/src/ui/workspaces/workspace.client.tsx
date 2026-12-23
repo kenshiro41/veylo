@@ -44,17 +44,19 @@ type WorkspaceProps = {
 const compactQuery = "(max-width: 960px)";
 const VIRTUAL_KEYBOARD_INSET_PX = 120;
 const ORIENTATION_WIDTH_DELTA_PX = 20;
+const PINCH_ZOOM_SCALE_THRESHOLD = 1.05;
 
 function readViewportKeyboardOpen(baseline: { width: number; height: number }): boolean {
   const width = window.innerWidth;
   const vv = window.visualViewport;
   const scale = vv?.scale ?? 1;
+  const zoomed = scale > PINCH_ZOOM_SCALE_THRESHOLD;
   const vvHeight = (vv?.height ?? window.innerHeight) * scale;
-  const fullHeight = Math.max(window.innerHeight, vvHeight);
+  const fullHeight = zoomed ? window.innerHeight : Math.max(window.innerHeight, vvHeight);
   if (baseline.width === 0 || Math.abs(width - baseline.width) > ORIENTATION_WIDTH_DELTA_PX) {
     baseline.width = width;
     baseline.height = fullHeight;
-  } else if (fullHeight > baseline.height) {
+  } else if (!zoomed && fullHeight > baseline.height) {
     baseline.height = fullHeight;
   }
   const inset = Math.max(window.innerHeight - vvHeight, baseline.height - vvHeight);
