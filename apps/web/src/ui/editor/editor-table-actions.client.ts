@@ -3,6 +3,7 @@ import {
   deleteTableRowData,
   getNeighborMergeRect,
   mergeTableRectData,
+  moveTableColumnData,
   resetTableColumnWidths,
   setTableCellsColor,
   splitTableCellData,
@@ -12,13 +13,15 @@ import {
 import { extractTableTextGrid, serializeTableToTsv } from "@/application/pages/table-tsv";
 import {
   type CellCoord,
+  type NormalizedTableContent,
   type OccupancyGrid,
   type OccupancySlot,
   addTableColumnData,
   addTableRowData,
   buildOccupancyGrid,
-  moveTableColumnData,
+  findCellSlot,
   moveTableRowData,
+  normalizeTableContent,
 } from "@/application/pages/table-utils";
 import type { BlockColor } from "@/ui/editor/editor-block-actions.client";
 import {
@@ -43,24 +46,51 @@ function resolveContext(
     : getTableCursorContext(editor);
 }
 
+function resolveFocusCoord(
+  table: NormalizedTableContent,
+  absRow: number,
+  absCol: number,
+): CellCoord {
+  const grid = buildOccupancyGrid(table);
+  const clampedRow = Math.max(0, Math.min(absRow, Math.max(0, grid.length - 1)));
+  const row = grid.at(clampedRow) ?? [];
+  const clampedCol = Math.max(0, Math.min(absCol, Math.max(0, row.length - 1)));
+  const slot = row.at(clampedCol);
+  if (slot) return { row: slot.row, col: slot.col };
+  return { row: Math.min(clampedRow, Math.max(0, table.rows.length - 1)), col: 0 };
+}
+
+function resolveTableForRowAction(
+  editor: TableActionEditor,
+  target?: { blockId: string; rowIndex: number; colIndex?: number },
+): { blockId: string; table: NormalizedTableContent; absRow: number; absCol: number } | null {
+  if (!target) {
+    const ctx = getTableCursorContext(editor);
+    return ctx
+      ? { blockId: ctx.blockId, table: ctx.table, absRow: ctx.absRow, absCol: ctx.absCol }
+      : null;
+  }
+  const block = editor.getBlock(target.blockId);
+  if (!block || block.type !== "table") return null;
+  const table = normalizeTableContent(block.content);
+  if (target.rowIndex < 0 || target.rowIndex >= table.rows.length) return null;
+  const slot =
+    target.colIndex !== undefined
+      ? findCellSlot(buildOccupancyGrid(table), { row: target.rowIndex, col: target.colIndex })
+      : null;
+  return { blockId: target.blockId, table, absRow: target.rowIndex, absCol: slot?.absCol ?? 0 };
+}
+
 export function addTableRow(
   editor: TableActionEditor,
   side: "above" | "below",
   target?: { blockId: string; rowIndex: number; colIndex?: number },
 ): boolean {
-  const ctx = resolveContext(
-    editor,
-    target
-      ? { blockId: target.blockId, rowIndex: target.rowIndex, colIndex: target.colIndex ?? 0 }
-      : undefined,
-  );
+  const ctx = resolveTableForRowAction(editor, target);
   if (!ctx) return false;
   const next = addTableRowData(ctx.table, ctx.absRow, side);
   const nextRow = side === "above" ? ctx.absRow : ctx.absRow + 1;
-  return commitTableUpdate(editor, ctx.blockId, next, {
-    row: nextRow,
-    col: target?.colIndex ?? ctx.colIndex,
-  });
+  return commitTableUpdate(editor, ctx.blockId, next, resolveFocusCoord(next, nextRow, ctx.absCol));
 }
 
 export function addTableColumn(
@@ -76,42 +106,50 @@ export function addTableColumn(
   );
   if (!ctx) return false;
   const next = addTableColumnData(ctx.table, ctx.absCol, side);
-  const nextCol = side === "left" ? ctx.colIndex : ctx.colIndex + 1;
-  return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: nextCol });
+  const nextAbsCol = side === "left" ? ctx.absCol : ctx.absCol + 1;
+  return commitTableUpdate(
+    editor,
+    ctx.blockId,
+    next,
+    resolveFocusCoord(next, ctx.absRow, nextAbsCol),
+  );
 }
 
 export function deleteTableRow(
   editor: TableActionEditor,
   target?: { blockId: string; rowIndex: number },
 ): boolean {
-  const ctx = resolveContext(
-    editor,
-    target ? { blockId: target.blockId, rowIndex: target.rowIndex, colIndex: 0 } : undefined,
-  );
+  const ctx = resolveTableForRowAction(editor, target);
   if (!ctx) return false;
   const next = deleteTableRowData(ctx.table, ctx.absRow);
   if (!next) return false;
-  return commitTableUpdate(editor, ctx.blockId, next, {
-    row: Math.min(ctx.absRow, next.rows.length - 1),
-    col: 0,
-  });
+  return commitTableUpdate(
+    editor,
+    ctx.blockId,
+    next,
+    resolveFocusCoord(next, Math.min(ctx.absRow, next.rows.length - 1), 0),
+  );
 }
 
 export function deleteTableColumn(
   editor: TableActionEditor,
-  target?: { blockId: string; colIndex: number },
+  target?: { blockId: string; rowIndex?: number; colIndex: number },
 ): boolean {
   const ctx = resolveContext(
     editor,
-    target ? { blockId: target.blockId, rowIndex: 0, colIndex: target.colIndex } : undefined,
+    target
+      ? { blockId: target.blockId, rowIndex: target.rowIndex ?? 0, colIndex: target.colIndex }
+      : undefined,
   );
   if (!ctx) return false;
   const next = deleteTableColumnData(ctx.table, ctx.absCol);
   if (!next) return false;
-  return commitTableUpdate(editor, ctx.blockId, next, {
-    row: ctx.rowIndex,
-    col: Math.max(0, ctx.colIndex - 1),
-  });
+  return commitTableUpdate(
+    editor,
+    ctx.blockId,
+    next,
+    resolveFocusCoord(next, ctx.absRow, Math.max(0, ctx.absCol - 1)),
+  );
 }
 
 export function moveTableRow(
@@ -119,31 +157,35 @@ export function moveTableRow(
   direction: "up" | "down",
   target?: { blockId: string; rowIndex: number },
 ): boolean {
-  const ctx = resolveContext(
-    editor,
-    target ? { blockId: target.blockId, rowIndex: target.rowIndex, colIndex: 0 } : undefined,
-  );
+  const ctx = resolveTableForRowAction(editor, target);
   if (!ctx) return false;
   const next = moveTableRowData(ctx.table, ctx.absRow, direction);
   if (!next) return false;
   const nextRow = direction === "up" ? ctx.absRow - 1 : ctx.absRow + 1;
-  return commitTableUpdate(editor, ctx.blockId, next, { row: nextRow, col: ctx.colIndex });
+  return commitTableUpdate(editor, ctx.blockId, next, resolveFocusCoord(next, nextRow, ctx.absCol));
 }
 
 export function moveTableColumn(
   editor: TableActionEditor,
   direction: "left" | "right",
-  target?: { blockId: string; colIndex: number },
+  target?: { blockId: string; rowIndex?: number; colIndex: number },
 ): boolean {
   const ctx = resolveContext(
     editor,
-    target ? { blockId: target.blockId, rowIndex: 0, colIndex: target.colIndex } : undefined,
+    target
+      ? { blockId: target.blockId, rowIndex: target.rowIndex ?? 0, colIndex: target.colIndex }
+      : undefined,
   );
   if (!ctx) return false;
   const next = moveTableColumnData(ctx.table, ctx.absCol, direction);
   if (!next) return false;
-  const nextCol = direction === "left" ? ctx.colIndex - 1 : ctx.colIndex + 1;
-  return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: nextCol });
+  const nextAbsCol = direction === "left" ? ctx.absCol - 1 : ctx.absCol + 1;
+  return commitTableUpdate(
+    editor,
+    ctx.blockId,
+    next,
+    resolveFocusCoord(next, ctx.absRow, nextAbsCol),
+  );
 }
 
 export function toggleTableHeader(
@@ -162,10 +204,12 @@ export function mergeTableSelection(editor: TableActionEditor): boolean {
   if (!ctx || !ctx.canMergeSelection) return false;
   const next = mergeTableRectData(ctx.table, ctx.selectionRect);
   if (!next) return false;
-  return commitTableUpdate(editor, ctx.blockId, next, {
-    row: ctx.selectionRect.top,
-    col: ctx.colIndex,
-  });
+  return commitTableUpdate(
+    editor,
+    ctx.blockId,
+    next,
+    resolveFocusCoord(next, ctx.selectionRect.top, ctx.selectionRect.left),
+  );
 }
 
 export function mergeTableNeighbor(

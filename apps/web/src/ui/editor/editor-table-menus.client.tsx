@@ -154,9 +154,7 @@ function RowMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableCursorCo
   const onMoveUp = useAction(() => moveTableRow(editor, "up", target));
   const onMoveDown = useAction(() => moveTableRow(editor, "down", target));
   const onToggleHeader = useAction(() => toggleTableHeader(editor, "row", ctx.blockId));
-  const onDelete = useAction(() =>
-    deleteTableRow(editor, { blockId: ctx.blockId, rowIndex: ctx.rowIndex }),
-  );
+  const onDelete = useAction(() => deleteTableRow(editor, target));
   if (!ui) return null;
   return (
     <>
@@ -192,9 +190,7 @@ function ColumnMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableCurso
   const onMoveRight = useAction(() => moveTableColumn(editor, "right", target));
   const onToggleHeader = useAction(() => toggleTableHeader(editor, "column", ctx.blockId));
   const onResetWidths = useAction(() => resetActiveTableColumnWidths(editor, ctx.blockId));
-  const onDelete = useAction(() =>
-    deleteTableColumn(editor, { blockId: ctx.blockId, colIndex: ctx.colIndex }),
-  );
+  const onDelete = useAction(() => deleteTableColumn(editor, target));
   if (!ui) return null;
   return (
     <>

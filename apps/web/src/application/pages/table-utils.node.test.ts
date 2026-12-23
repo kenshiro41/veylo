@@ -7,6 +7,7 @@ import {
   deleteTableRowData,
   getNeighborMergeRect,
   mergeTableRectData,
+  moveTableColumnData,
   resetTableColumnWidths,
   setTableCellsColor,
   splitTableCellData,
@@ -29,7 +30,6 @@ import {
   canMoveColumn,
   canMoveRow,
   getTableDimensions,
-  moveTableColumnData,
   moveTableRowData,
   normalizeTableContent,
 } from "@/application/pages/table-utils";
@@ -284,5 +284,62 @@ describe("table utilities", () => {
 
     const normalizedBad = normalizeTableContent("not-an-object");
     expect(getTableDimensions(normalizedBad)).toEqual({ rows: 0, cols: 0 });
+  });
+
+  it("moves columns containing rowspan cells cleanly without introducing undefined slots", () => {
+    const base = normalizeTableContent({
+      headerRows: 1,
+      headerCols: 1,
+      columnWidths: [100, 120, 140],
+      rows: [{ cells: ["A1", "B1", "C1"] }, { cells: ["A2", "B2", "C2"] }],
+    });
+    const spanned = mergeTableRectData(base, { top: 0, left: 2, bottom: 2, right: 3 });
+    expect(spanned).not.toBeNull();
+    if (!spanned) return;
+
+    const movedLeft = moveTableColumnData(spanned, 2, "left");
+    expect(movedLeft).not.toBeNull();
+    if (!movedLeft) return;
+    expect(movedLeft.rows[0]?.cells).toHaveLength(3);
+    expect(movedLeft.rows[1]?.cells).toHaveLength(2);
+    for (const row of movedLeft.rows) {
+      expect(row.cells).not.toContain(undefined);
+    }
+    expect(movedLeft.columnWidths).toEqual([100, 140, 120]);
+    expect(movedLeft.headerRows).toBe(1);
+    expect(movedLeft.headerCols).toBe(1);
+    expect(gridText(movedLeft)).toEqual([
+      ["A1", "C1\nC2", "B1"],
+      ["A2", "", "B2"],
+    ]);
+    expect(buildOccupancyGrid(movedLeft)[1]?.[1]).toMatchObject({
+      row: 0,
+      col: 1,
+      rowspan: 2,
+    });
+
+    const movedBack = moveTableColumnData(movedLeft, 1, "right");
+    expect(movedBack).not.toBeNull();
+    if (!movedBack) return;
+    expect(gridText(movedBack)).toEqual([
+      ["A1", "B1", "C1\nC2"],
+      ["A2", "B2", ""],
+    ]);
+    expect(movedBack.columnWidths).toEqual([100, 120, 140]);
+  });
+
+  it("does not mutate the input table when applyTsvGridToTable needs no expansion", () => {
+    const original = normalizeTableContent({
+      rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+    });
+    const updated = applyTsvGridToTable(original, { row: 0, col: 0 }, [["X1", "Y1"]]);
+    expect(gridText(updated)).toEqual([
+      ["X1", "Y1"],
+      ["A2", "B2"],
+    ]);
+    expect(gridText(original)).toEqual([
+      ["A1", "B1"],
+      ["A2", "B2"],
+    ]);
   });
 });

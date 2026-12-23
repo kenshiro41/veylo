@@ -306,30 +306,6 @@ export function moveTableRowData(
   return next;
 }
 
-export function moveTableColumnData(
-  table: NormalizedTableContent,
-  absColIndex: number,
-  direction: "left" | "right",
-): NormalizedTableContent | null {
-  if (!canMoveColumn(table, absColIndex, direction)) return null;
-  const grid = buildOccupancyGrid(table);
-  const next = cloneTableContent(table);
-  const target = direction === "left" ? absColIndex - 1 : absColIndex + 1;
-  for (let r = 0; r < next.rows.length; r++) {
-    const slotA = grid[r].at(absColIndex);
-    const slotB = grid[r].at(target);
-    if (!slotA || !slotB) continue;
-    const cells = next.rows[r].cells;
-    const temp = cells[slotA.col];
-    cells[slotA.col] = cells[slotB.col];
-    cells[slotB.col] = temp;
-  }
-  const widthTemp = next.columnWidths[absColIndex];
-  next.columnWidths[absColIndex] = next.columnWidths[target];
-  next.columnWidths[target] = widthTemp;
-  return next;
-}
-
 function expandRowSpansAtBoundary(
   next: NormalizedTableContent,
   grid: OccupancyGrid,

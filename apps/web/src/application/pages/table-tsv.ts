@@ -4,6 +4,7 @@ import {
   addTableColumnData,
   addTableRowData,
   buildOccupancyGrid,
+  cloneTableContent,
   getTableDimensions,
 } from "@/application/pages/table-utils";
 import { isRecord } from "@veylo/shared";
@@ -156,7 +157,7 @@ export function applyTsvGridToTable(
   startAbs: { row: number; col: number },
   gridData: readonly (readonly string[])[],
 ): NormalizedTableContent {
-  let next = table;
+  let next = cloneTableContent(table);
   const requiredRows = startAbs.row + gridData.length;
   while (getTableDimensions(next).rows < requiredRows) {
     next = addTableRowData(next, getTableDimensions(next).rows - 1, "below");

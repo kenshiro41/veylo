@@ -859,4 +859,104 @@ describe("table editing integration", () => {
       await page.viewport(prevW, prevH);
     }
   });
+
+  it("uses caller rowIndex for column ops under colspan, deletes fully rowspanned rows, and focuses top-left on reverse merge", async () => {
+    const { editor } = mountEditor([
+      {
+        id: "t-colspan",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [{ cells: ["A1", "B1", "C1", "D1"] }, { cells: ["A2", "B2", "C2", "D2"] }],
+        },
+      },
+      {
+        id: "t-rowspan",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [{ cells: ["R1A", "R1B"] }, { cells: ["R2A", "R2B"] }, { cells: ["R3A", "R3B"] }],
+        },
+      },
+      {
+        id: "t-rev",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [{ cells: ["L1", "M1", "R1"] }, { cells: ["L2", "M2", "R2"] }],
+        },
+      },
+    ]);
+
+    // 4-column table with row 0 cols 0-1 merged (colspan=2): row 0 has 3 cells, row 1 has 4 cells.
+    expect(
+      mergeTableNeighbor(editor, "right", { blockId: "t-colspan", rowIndex: 0, colIndex: 0 }),
+    ).toBe(true);
+    // Col 2 on row 1 is C (cannot move left into colspan=2, moves right swapping C and D).
+    expect(
+      moveTableColumn(editor, "left", { blockId: "t-colspan", rowIndex: 1, colIndex: 2 }),
+    ).toBe(false);
+    expect(
+      moveTableColumn(editor, "right", { blockId: "t-colspan", rowIndex: 1, colIndex: 2 }),
+    ).toBe(true);
+    expect(tableGrid(editor, "t-colspan")).toEqual([
+      ["A1\nB1", "", "D1", "C1"],
+      ["A2", "B2", "D2", "C2"],
+    ]);
+    // Deleting row 1 colIndex 3 removes C (out of bounds on row 0).
+    expect(deleteTableColumn(editor, { blockId: "t-colspan", rowIndex: 1, colIndex: 3 })).toBe(
+      true,
+    );
+    expect(tableGrid(editor, "t-colspan")).toEqual([
+      ["A1\nB1", "", "D1"],
+      ["A2", "B2", "D2"],
+    ]);
+    // Deleting row 1 colIndex 1 removes B and shrinks row 0 colspan from 2 to 1 (must not remove D).
+    expect(deleteTableColumn(editor, { blockId: "t-colspan", rowIndex: 1, colIndex: 1 })).toBe(
+      true,
+    );
+    expect(tableGrid(editor, "t-colspan")).toEqual([
+      ["A1\nB1", "D1"],
+      ["A2", "D2"],
+    ]);
+
+    // Row 1 completely covered by rowspan=2 from row 0 (rows[1].cells.length === 0).
+    expect(
+      mergeTableNeighbor(editor, "down", { blockId: "t-rowspan", rowIndex: 0, colIndex: 0 }),
+    ).toBe(true);
+    expect(
+      mergeTableNeighbor(editor, "down", { blockId: "t-rowspan", rowIndex: 0, colIndex: 1 }),
+    ).toBe(true);
+    const spannedBlock = editor.getBlock("t-rowspan");
+    expect(spannedBlock?.type).toBe("table");
+    if (spannedBlock?.type === "table") {
+      expect(normalizeTableContent(spannedBlock.content).rows[1]?.cells).toHaveLength(0);
+    }
+    expect(deleteTableRow(editor, { blockId: "t-rowspan", rowIndex: 99 })).toBe(false);
+    expect(deleteTableRow(editor, { blockId: "missing-block", rowIndex: 0 })).toBe(false);
+    expect(moveTableRow(editor, "down", { blockId: "t-rowspan", rowIndex: 1 })).toBe(false);
+    expect(deleteTableRow(editor, { blockId: "t-rowspan", rowIndex: 1 })).toBe(true);
+    expect(tableGrid(editor, "t-rowspan")).toEqual([
+      ["R1A\nR2A", "R1B\nR2B"],
+      ["R3A", "R3B"],
+    ]);
+
+    // Reverse-direction Shift+Click selection (col 1 -> col 0) focuses the merged top-left cell (0, 0).
+    const tables = container.querySelectorAll("table");
+    const revTable = tables.item(2);
+    const revCells = Array.from(revTable.querySelectorAll("td, th"));
+    const revLeft = revCells.at(0);
+    const revMid = revCells.at(1);
+    if (!revLeft || !revMid) throw new Error("Missing cells in t-rev");
+    focusCellDom(editor, revMid);
+    await userEvent.click(page.elementLocator(revLeft), { modifiers: ["Shift"] });
+    await expect.poll(() => getTableCursorContext(editor)?.hasMultiCellSelection).toBe(true);
+    expect(mergeTableSelection(editor)).toBe(true);
+    await expect
+      .poll(() => {
+        const ctx = getTableCursorContext(editor);
+        return ctx ? { blockId: ctx.blockId, row: ctx.rowIndex, col: ctx.colIndex } : null;
+      })
+      .toEqual({ blockId: "t-rev", row: 0, col: 0 });
+  });
 });

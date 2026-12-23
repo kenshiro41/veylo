@@ -8,6 +8,7 @@ import {
   type TableCellColor,
   type TableRect,
   buildOccupancyGrid,
+  canMoveColumn,
   cloneTableCell,
   cloneTableContent,
   createEmptyTableCell,
@@ -113,6 +114,33 @@ export function deleteTableColumnData(
     ...(table.headerRows !== undefined ? { headerRows: table.headerRows } : {}),
     ...(headerCols !== undefined ? { headerCols } : {}),
     rows: rebuildRowsFromEntries(table.rows.length, kept),
+  };
+}
+
+export function moveTableColumnData(
+  table: NormalizedTableContent,
+  absColIndex: number,
+  direction: "left" | "right",
+): NormalizedTableContent | null {
+  if (!canMoveColumn(table, absColIndex, direction)) return null;
+  const grid = buildOccupancyGrid(table);
+  const target = direction === "left" ? absColIndex - 1 : absColIndex + 1;
+  const moved = collectAllAnchors(table, grid).map(({ slot, cell }) => {
+    let nextAbsCol = slot.absCol;
+    if (slot.absCol === absColIndex) nextAbsCol = target;
+    else if (slot.absCol === target) nextAbsCol = absColIndex;
+    return { absRow: slot.absRow, absCol: nextAbsCol, cell };
+  });
+  const columnWidths = [...table.columnWidths];
+  const widthTemp = columnWidths[absColIndex];
+  columnWidths[absColIndex] = columnWidths[target];
+  columnWidths[target] = widthTemp;
+  return {
+    type: "tableContent",
+    columnWidths,
+    ...(table.headerRows !== undefined ? { headerRows: table.headerRows } : {}),
+    ...(table.headerCols !== undefined ? { headerCols: table.headerCols } : {}),
+    rows: rebuildRowsFromEntries(table.rows.length, moved),
   };
 }
 
