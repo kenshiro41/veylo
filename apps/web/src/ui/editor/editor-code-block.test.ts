@@ -631,4 +631,57 @@ describe("code block enhancements", () => {
       hostB.remove();
     }
   });
+
+  it("resets copy button label and icon immediately when a retry fails after success", async () => {
+    mountEditor([
+      {
+        id: "code-copy-retry",
+        type: "codeBlock",
+        props: { language: "typescript" },
+        content: "const copyMe = true;",
+      },
+    ]);
+    const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
+    if (!copyBtn) throw new Error("Missing copy button");
+
+    const clipboard = navigator.clipboard;
+    const writeSpy = vi
+      .spyOn(clipboard, "writeText")
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("clipboard denied"));
+    try {
+      copyBtn.click();
+      await expect.poll(() => copyBtn.textContent).toBe("コピー済み");
+      copyBtn.click();
+      await expect.poll(() => copyBtn.textContent).toBe("コピー");
+      await expect
+        .poll(() =>
+          Array.from(document.querySelectorAll('[role="status"]'))
+            .map((el) => el.textContent)
+            .join(" "),
+        )
+        .toContain("コピーできませんでした");
+      expect(writeSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      writeSpy.mockRestore();
+    }
+  });
+
+  it("tracks CSS block nesting depth so outer and sibling properties remain tokenized", () => {
+    const mediaCss = "@media (min-width: 600px) { .a { color: red; } .b { margin: 0; } }";
+    const mediaTokens = tokenizeCode(mediaCss, "css");
+    const mediaProps = mediaTokens
+      .filter((t) => t.type === "property")
+      .map((t) => mediaCss.slice(t.from, t.to));
+    expect(mediaProps).toContain("color");
+    expect(mediaProps).toContain("margin");
+
+    const nestedCss = ".parent { .child { color: red; } margin: 0; }";
+    const nestedTokens = tokenizeCode(nestedCss, "css");
+    const nestedProps = nestedTokens
+      .filter((t) => t.type === "property")
+      .map((t) => nestedCss.slice(t.from, t.to));
+    expect(nestedProps).toContain("color");
+    expect(nestedProps).toContain("margin");
+  });
 });
