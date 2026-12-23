@@ -167,6 +167,9 @@ self.addEventListener('fetch', event => {
   if (url.pathname === '/device-approval' || url.pathname.startsWith('/device-approval/')) return;
   if (url.pathname === '/sw.js') return;
   if (event.request.mode === 'navigate') {
+    if (event.preloadResponse && typeof event.preloadResponse.catch === 'function') {
+      event.waitUntil(event.preloadResponse.catch(() => {}));
+    }
     event.respondWith(handleNavigateFetch(event.request, event.preloadResponse));
   } else if (ASSET_SET.has(url.pathname)) {
     event.respondWith(handleKnownAssetFetch(url.pathname));
