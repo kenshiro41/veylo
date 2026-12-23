@@ -12,6 +12,8 @@ import {
 import { extractTableTextGrid, serializeTableToTsv } from "@/application/pages/table-tsv";
 import {
   type CellCoord,
+  type OccupancyGrid,
+  type OccupancySlot,
   addTableColumnData,
   addTableRowData,
   buildOccupancyGrid,
@@ -191,14 +193,10 @@ export function splitActiveTableCell(
   return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: ctx.colIndex });
 }
 
-function collectColumnCoords(
-  grid: ReturnType<typeof buildOccupancyGrid>,
-  absCol: number,
-): CellCoord[] {
+function collectUniqueCoords(slots: Iterable<OccupancySlot | null | undefined>): CellCoord[] {
   const seen = new Set<string>();
   const coords: CellCoord[] = [];
-  for (const row of grid) {
-    const slot = row.at(absCol);
+  for (const slot of slots) {
     if (!slot) continue;
     const key = `${slot.row}:${slot.col}`;
     if (seen.has(key)) continue;
@@ -206,6 +204,14 @@ function collectColumnCoords(
     coords.push({ row: slot.row, col: slot.col });
   }
   return coords;
+}
+
+function collectRowCoords(grid: OccupancyGrid, absRow: number): CellCoord[] {
+  return collectUniqueCoords(grid.at(absRow) ?? []);
+}
+
+function collectColumnCoords(grid: OccupancyGrid, absCol: number): CellCoord[] {
+  return collectUniqueCoords(grid.map((row) => row.at(absCol)));
 }
 
 export function setTableCellColor(
@@ -224,7 +230,7 @@ export function setTableCellColor(
     options.scope === "cell"
       ? ctx.selectedCoords
       : options.scope === "row"
-        ? ctx.table.rows[ctx.rowIndex].cells.map((_, col) => ({ row: ctx.rowIndex, col }))
+        ? collectRowCoords(grid, ctx.absRow)
         : collectColumnCoords(grid, ctx.absCol);
   const next = setTableCellsColor(ctx.table, coords, options.kind, options.color);
   return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: ctx.colIndex });

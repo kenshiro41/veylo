@@ -546,6 +546,34 @@ describe("table editing integration", () => {
     );
     expect(multiCutTransfer.getData("text/plain")).toContain("\t");
 
+    // stopPropagation() on a multi-cell cut must not leak stale TSV to a subsequent single-cell cut.
+    let cutBlocked = false;
+    const blocker = (event: Event) => {
+      cutBlocked = true;
+      event.stopPropagation();
+    };
+    const editorHost = container.querySelector<HTMLElement>(".bn-editor") ?? container;
+    focusCellDom(editor, thirdT4);
+    await userEvent.click(page.elementLocator(fourthT4), { modifiers: ["Shift"] });
+    await expect.poll(() => getTableCursorContext(editor)?.hasMultiCellSelection).toBe(true);
+    editorHost.addEventListener("cut", blocker, true);
+    try {
+      const blockedCutTransfer = new DataTransfer();
+      editorHost.dispatchEvent(
+        new ClipboardEvent("cut", { clipboardData: blockedCutTransfer, bubbles: true }),
+      );
+    } finally {
+      editorHost.removeEventListener("cut", blocker, true);
+    }
+    expect(cutBlocked).toBe(true);
+    focusCellDom(editor, thirdT4);
+    await expect.poll(() => getTableCursorContext(editor)?.hasMultiCellSelection).toBe(false);
+    const singleCutTransfer = new DataTransfer();
+    container.dispatchEvent(
+      new ClipboardEvent("cut", { clipboardData: singleCutTransfer, bubbles: true }),
+    );
+    expect(singleCutTransfer.getData("text/plain")).not.toContain("\t");
+
     // Extra Tab guards: read-only editor and IME composing Tab must not append rows.
     editor.isEditable = false;
     container.dispatchEvent(
@@ -562,6 +590,40 @@ describe("table editing integration", () => {
     container.dispatchEvent(composingTab);
     expect(composingStop).toHaveBeenCalledOnce();
     composingStop.mockRestore();
+  });
+
+  it("applies row-scope cell colors to rowspan cells spanning into the target row", () => {
+    const { editor } = mountEditor([
+      {
+        id: "t-span",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+        },
+      },
+    ]);
+
+    expect(
+      mergeTableNeighbor(editor, "down", { blockId: "t-span", rowIndex: 0, colIndex: 0 }),
+    ).toBe(true);
+    expect(
+      setTableCellColor(editor, {
+        kind: "background",
+        color: "green",
+        scope: "row",
+        target: { blockId: "t-span", rowIndex: 1, colIndex: 0 },
+      }),
+    ).toBe(true);
+
+    const block = editor.getBlock("t-span");
+    expect(block?.type).toBe("table");
+    if (!block || block.type !== "table") return;
+    const normalized = normalizeTableContent(block.content);
+    expect(normalized.rows[0]?.cells[0]?.props.rowspan).toBe(2);
+    expect(normalized.rows[0]?.cells[0]?.props.backgroundColor).toBe("green");
+    expect(normalized.rows[1]?.cells[0]?.props.backgroundColor).toBe("green");
+    expect(normalized.rows[0]?.cells[1]?.props.backgroundColor).toBe("default");
   });
 
   it("drives desktop table row, column, and cell handle menus", async () => {

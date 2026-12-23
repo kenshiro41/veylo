@@ -103,14 +103,15 @@ export const tableEnhancementsExtension = createExtension(({ editor }) => ({
     const onKeyDown = createKeyDownHandler(editor);
     const onCopy = createCopyHandler(editor);
     const copyHost = dom.parentElement ?? dom;
-    // BlockNote's cut handler deletes the CellSelection before bubbling; capture TSV first.
-    let pendingCutTsv: string | null = null;
-    const onCutCapture = () => {
-      pendingCutTsv = getSelectedTableTsv(editor);
+    // BlockNote's cut handler deletes the CellSelection before bubbling; capture TSV per event.
+    const cutTsvByEvent = new WeakMap<ClipboardEvent, string>();
+    const onCutCapture = (event: ClipboardEvent) => {
+      const tsv = getSelectedTableTsv(editor);
+      if (tsv !== null) cutTsvByEvent.set(event, tsv);
     };
     const onCutBubble = (event: ClipboardEvent) => {
-      const tsv = pendingCutTsv ?? getSelectedTableTsv(editor);
-      pendingCutTsv = null;
+      const tsv = cutTsvByEvent.get(event) ?? getSelectedTableTsv(editor);
+      cutTsvByEvent.delete(event);
       if (tsv === null || !event.clipboardData) return;
       event.clipboardData.setData("text/plain", tsv);
     };
