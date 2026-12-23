@@ -1121,13 +1121,18 @@
   flex-direction: column;
   gap: var(--space-1);
   width: min(220px, calc(100vw - 32px));
-  max-height: 260px;
+  max-height: var(--bn-code-lang-popover-max-height, 260px);
   padding: var(--space-1);
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow-popover);
+}
+
+.root :global(.bn-editor .bn-code-lang-popover[data-placement="top"]) {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
 }
 
 .root :global(.bn-editor .bn-code-lang-popover[hidden]) {

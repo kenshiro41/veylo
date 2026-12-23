@@ -252,7 +252,12 @@ const renderCodeBlock: NonNullable<typeof baseRender> = function (block, editor)
     ...view,
     update(node) {
       if (node.type.name !== "codeBlock") return false;
-      picker.setLanguage(normalizeCodeLanguage(node.attrs.language));
+      const baseUpdated = view.update?.(node);
+      if (baseUpdated === false) return false;
+      const nextLanguage = normalizeCodeLanguage(node.attrs.language);
+      if (nextLanguage === "text") root.removeAttribute("data-language");
+      else root.setAttribute("data-language", nextLanguage);
+      picker.setLanguage(nextLanguage);
       picker.setEditable(editor.isEditable);
       return true;
     },
@@ -260,8 +265,8 @@ const renderCodeBlock: NonNullable<typeof baseRender> = function (block, editor)
       if (header.contains(mutation.target)) return true;
       if (
         mutation.type === "attributes" &&
-        mutation.target === pre &&
-        mutation.attributeName === "data-code-wrap"
+        ((mutation.target === pre && mutation.attributeName === "data-code-wrap") ||
+          (mutation.target === root && mutation.attributeName === "data-language"))
       ) {
         return true;
       }

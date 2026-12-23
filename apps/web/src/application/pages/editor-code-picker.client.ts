@@ -7,6 +7,9 @@ import {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const IME_KEYS = new Set(["Enter", "ArrowUp", "ArrowDown", "Escape"]);
+const POPOVER_MAX_HEIGHT_PX = 260;
+const POPOVER_MIN_HEIGHT_PX = 120;
+const POPOVER_EDGE_MARGIN_PX = 8;
 let nextPickerId = 0;
 
 function isImeKeyEvent(event: KeyboardEvent): boolean {
@@ -224,23 +227,102 @@ function bindPickerControls(
   };
 }
 
-function createOutsideDismissHandlers(
-  state: PickerState,
-  wrapper: HTMLElement,
-  closePopover: (restoreFocus: boolean) => void,
-) {
-  return {
-    onDocPointerDown: (event: PointerEvent) => {
-      if (state.open && !event.composedPath().includes(wrapper)) {
-        closePopover(false);
-      }
-    },
-    onWrapperFocusOut: (event: FocusEvent) => {
-      if (!state.open) return;
-      if (event.relatedTarget instanceof Node && wrapper.contains(event.relatedTarget)) return;
-      closePopover(false);
-    },
+function positionPopover(trigger: HTMLButtonElement, popover: HTMLElement): void {
+  const rect = trigger.getBoundingClientRect();
+  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+  const spaceBelow = viewportHeight - rect.bottom - POPOVER_EDGE_MARGIN_PX;
+  const spaceAbove = rect.top - POPOVER_EDGE_MARGIN_PX;
+  const placeTop = spaceBelow < POPOVER_MAX_HEIGHT_PX && spaceAbove > spaceBelow;
+  const available = placeTop ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(
+    POPOVER_MIN_HEIGHT_PX,
+    Math.min(POPOVER_MAX_HEIGHT_PX, Math.floor(available)),
+  );
+  popover.setAttribute("data-placement", placeTop ? "top" : "bottom");
+  popover.style.setProperty("--bn-code-lang-popover-max-height", `${maxHeight}px`);
+}
+
+function attachOpenPopoverListeners(
+  onDocPointerDown: (event: PointerEvent) => void,
+  reposition: () => void,
+): () => void {
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  window.addEventListener("resize", reposition);
+  window.addEventListener("scroll", reposition, { capture: true, passive: true });
+  window.visualViewport?.addEventListener("resize", reposition);
+  return () => {
+    document.removeEventListener("pointerdown", onDocPointerDown, true);
+    window.removeEventListener("resize", reposition);
+    window.removeEventListener("scroll", reposition, true);
+    window.visualViewport?.removeEventListener("resize", reposition);
   };
+}
+
+function createPopoverController(
+  state: PickerState,
+  elements: ReturnType<typeof createPickerElements>,
+  pickLanguage: (id: string) => void,
+) {
+  const { wrapper, trigger, labelSpan, popover, search, list } = elements;
+  let detachOpenListeners: (() => void) | null = null;
+  let focusOutFrame: number | null = null;
+  const cancelFocusOut = () => {
+    if (focusOutFrame !== null) {
+      window.cancelAnimationFrame(focusOutFrame);
+      focusOutFrame = null;
+    }
+  };
+  const reposition = () => {
+    if (state.open) positionPopover(trigger, popover);
+  };
+  const closePopover = (restoreFocus: boolean) => {
+    cancelFocusOut();
+    if (!state.open) return;
+    state.open = false;
+    popover.hidden = true;
+    detachOpenListeners?.();
+    detachOpenListeners = null;
+    updateTrigger(trigger, labelSpan, search, state);
+    if (restoreFocus && !trigger.disabled) trigger.focus();
+  };
+  const onDocPointerDown = (event: PointerEvent) => {
+    if (state.open && !event.composedPath().includes(wrapper)) {
+      closePopover(false);
+    }
+  };
+  const onWrapperFocusOut = (event: FocusEvent) => {
+    if (!state.open) return;
+    if (event.relatedTarget instanceof Node && wrapper.contains(event.relatedTarget)) return;
+    // Defer close so iOS Safari tap/clear transitions (relatedTarget: null) can deliver click first.
+    cancelFocusOut();
+    focusOutFrame = window.requestAnimationFrame(() => {
+      focusOutFrame = null;
+      if (!state.open) return;
+      const active = document.activeElement;
+      if (active instanceof Node && wrapper.contains(active)) return;
+      closePopover(false);
+    });
+  };
+  const openPopover = () => {
+    if (!state.editable || state.open) return;
+    state.open = true;
+    search.value = "";
+    state.items = filterCodeLanguages("");
+    const currentIndex = state.items.findIndex((item) => item.id === state.selectedId);
+    state.activeIndex = currentIndex >= 0 ? currentIndex : 0;
+    renderOptions(list, search, state, pickLanguage);
+    popover.hidden = false;
+    positionPopover(trigger, popover);
+    detachOpenListeners = attachOpenPopoverListeners(onDocPointerDown, reposition);
+    updateTrigger(trigger, labelSpan, search, state);
+    search.focus();
+  };
+  const cleanup = () => {
+    cancelFocusOut();
+    detachOpenListeners?.();
+    detachOpenListeners = null;
+  };
+  return { openPopover, closePopover, onDocPointerDown, onWrapperFocusOut, cleanup };
 }
 
 /** Create a searchable, IME-safe language picker controller for a code block header. */
@@ -259,45 +341,24 @@ export function createLanguagePicker(
     items: filterCodeLanguages(""),
   };
   const elements = createPickerElements(idPrefix);
-  const { wrapper, trigger, labelSpan, popover, search, list } = elements;
-  const closePopover = (restoreFocus: boolean) => {
-    if (!state.open) return;
+  const { wrapper, trigger, labelSpan, search, list } = elements;
+  let closeRef: (restoreFocus: boolean) => void = () => {
     state.open = false;
-    popover.hidden = true;
-    document.removeEventListener("pointerdown", onDocPointerDown, true);
-    updateTrigger(trigger, labelSpan, search, state);
-    if (restoreFocus && !trigger.disabled) trigger.focus();
   };
-  const { onDocPointerDown, onWrapperFocusOut } = createOutsideDismissHandlers(
-    state,
-    wrapper,
-    closePopover,
-  );
   const pickLanguage = (id: string) => {
     state.selectedId = normalizeCodeLanguage(id);
-    closePopover(true);
+    closeRef(true);
     onSelect(state.selectedId);
   };
-  const openPopover = () => {
-    if (!state.editable || state.open) return;
-    state.open = true;
-    search.value = "";
-    state.items = filterCodeLanguages("");
-    const currentIndex = state.items.findIndex((item) => item.id === state.selectedId);
-    state.activeIndex = currentIndex >= 0 ? currentIndex : 0;
-    renderOptions(list, search, state, pickLanguage);
-    popover.hidden = false;
-    document.addEventListener("pointerdown", onDocPointerDown, true);
-    updateTrigger(trigger, labelSpan, search, state);
-    search.focus();
-  };
+  const ctl = createPopoverController(state, elements, pickLanguage);
+  closeRef = ctl.closePopover;
 
   updateTrigger(trigger, labelSpan, search, state);
   const unbind = bindPickerControls(elements, {
     onTriggerClick: (event) => {
       event.stopPropagation();
-      if (state.open) closePopover(true);
-      else openPopover();
+      if (state.open) ctl.closePopover(true);
+      else ctl.openPopover();
     },
     onSearchInput: () => {
       state.items = filterCodeLanguages(search.value);
@@ -305,10 +366,10 @@ export function createLanguagePicker(
       renderOptions(list, search, state, pickLanguage);
     },
     onSearchKeyDown: createSearchKeyHandler(state, elements, pickLanguage, () =>
-      closePopover(true),
+      ctl.closePopover(true),
     ),
-    onDocPointerDown,
-    onWrapperFocusOut,
+    onDocPointerDown: ctl.onDocPointerDown,
+    onWrapperFocusOut: ctl.onWrapperFocusOut,
   });
 
   return {
@@ -320,9 +381,12 @@ export function createLanguagePicker(
     },
     setEditable(editable) {
       state.editable = editable;
-      if (!editable) closePopover(false);
+      if (!editable) ctl.closePopover(false);
       updateTrigger(trigger, labelSpan, search, state);
     },
-    destroy: unbind,
+    destroy() {
+      ctl.cleanup();
+      unbind();
+    },
   };
 }
