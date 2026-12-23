@@ -13,9 +13,11 @@ import type { BlockColor } from "@/ui/editor/editor-block-actions.client";
 import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import {
   type TableCursorContext,
+  type TableRowHandleContext,
   addTableColumn,
   addTableRow,
   buildTableBlockContext,
+  buildTableRowHandleContext,
   deleteTableColumn,
   deleteTableRow,
   mergeTableNeighbor,
@@ -29,7 +31,7 @@ import {
 import { BLOCK_COLORS } from "@/ui/editor/mobile-block-colors.client";
 import { Icon } from "@/ui/primitives/icon";
 
-function useHandleTarget() {
+function useHandleState() {
   const editor: VeyloEditor = useBlockNoteEditor();
   const state = useExtensionState(TableHandlesExtension, {
     editor,
@@ -39,12 +41,28 @@ function useHandleTarget() {
       colIndex: current?.colIndex,
     }),
   });
+  return { editor, state };
+}
+
+function useHandleTarget() {
+  const { editor, state } = useHandleState();
   const block = state.block;
   const rowIndex = state.rowIndex ?? 0;
   const colIndex = state.colIndex ?? 0;
   const ctx = block
     ? buildTableBlockContext(block.id, block.content, { row: rowIndex, col: colIndex })
     : null;
+  return { editor, ctx };
+}
+
+function useRowHandleTarget() {
+  const { editor, state } = useHandleState();
+  const block = state.block;
+  const rowIndex = state.rowIndex;
+  const ctx =
+    block && rowIndex !== undefined
+      ? buildTableRowHandleContext(block.id, block.content, rowIndex)
+      : null;
   return { editor, ctx };
 }
 
@@ -93,11 +111,19 @@ function AxisColorItem({
 
 function TableAxisColorSubmenu({
   editor,
-  ctx,
+  blockId,
+  rowIndex,
+  colIndex,
+  textColor,
+  backgroundColor,
   scope,
 }: {
   editor: VeyloEditor;
-  ctx: TableCursorContext;
+  blockId: string;
+  rowIndex: number;
+  colIndex: number;
+  textColor: string;
+  backgroundColor: string;
   scope: "row" | "column";
 }) {
   const ui = useComponentsContext();
@@ -119,26 +145,26 @@ function TableAxisColorSubmenu({
           <AxisColorItem
             key={`text-${color}`}
             editor={editor}
-            blockId={ctx.blockId}
-            rowIndex={ctx.rowIndex}
-            colIndex={ctx.colIndex}
+            blockId={blockId}
+            rowIndex={rowIndex}
+            colIndex={colIndex}
             scope={scope}
             kind="text"
             color={color}
-            selected={ctx.cell.props.textColor === color}
+            selected={textColor === color}
           />
         ))}
         {BLOCK_COLORS.map((color) => (
           <AxisColorItem
             key={`bg-${color}`}
             editor={editor}
-            blockId={ctx.blockId}
-            rowIndex={ctx.rowIndex}
-            colIndex={ctx.colIndex}
+            blockId={blockId}
+            rowIndex={rowIndex}
+            colIndex={colIndex}
             scope={scope}
             kind="background"
             color={color}
-            selected={ctx.cell.props.backgroundColor === color}
+            selected={backgroundColor === color}
           />
         ))}
       </ui.Generic.Menu.Dropdown>
@@ -146,9 +172,9 @@ function TableAxisColorSubmenu({
   );
 }
 
-function RowMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableCursorContext }) {
+function RowMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableRowHandleContext }) {
   const ui = useComponentsContext();
-  const target = { blockId: ctx.blockId, rowIndex: ctx.rowIndex, colIndex: ctx.colIndex };
+  const target = { blockId: ctx.blockId, rowIndex: ctx.rowIndex };
   const onAddAbove = useAction(() => addTableRow(editor, "above", target));
   const onAddBelow = useAction(() => addTableRow(editor, "below", target));
   const onMoveUp = useAction(() => moveTableRow(editor, "up", target));
@@ -173,7 +199,15 @@ function RowMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableCursorCo
       <ui.Generic.Menu.Item checked={ctx.hasHeaderRow} onClick={onToggleHeader}>
         {ja.drag_handle.header_row_menuitem}
       </ui.Generic.Menu.Item>
-      <TableAxisColorSubmenu editor={editor} ctx={ctx} scope="row" />
+      <TableAxisColorSubmenu
+        editor={editor}
+        blockId={ctx.blockId}
+        rowIndex={ctx.rowIndex}
+        colIndex={0}
+        textColor={ctx.textColor}
+        backgroundColor={ctx.backgroundColor}
+        scope="row"
+      />
       <ui.Generic.Menu.Item disabled={!ctx.canDeleteRow} onClick={onDelete}>
         {ja.table_handle.delete_row_menuitem}
       </ui.Generic.Menu.Item>
@@ -212,7 +246,15 @@ function ColumnMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableCurso
       {ctx.hasCustomWidths ? (
         <ui.Generic.Menu.Item onClick={onResetWidths}>列幅を均等化</ui.Generic.Menu.Item>
       ) : null}
-      <TableAxisColorSubmenu editor={editor} ctx={ctx} scope="column" />
+      <TableAxisColorSubmenu
+        editor={editor}
+        blockId={ctx.blockId}
+        rowIndex={ctx.rowIndex}
+        colIndex={ctx.colIndex}
+        textColor={ctx.cell.props.textColor}
+        backgroundColor={ctx.cell.props.backgroundColor}
+        scope="column"
+      />
       <ui.Generic.Menu.Item disabled={!ctx.canDeleteCol} onClick={onDelete}>
         {ja.table_handle.delete_column_menuitem}
       </ui.Generic.Menu.Item>
@@ -245,7 +287,7 @@ function CellMenuItems({ editor, ctx }: { editor: VeyloEditor; ctx: TableCursorC
 
 /** Desktop table row handle menu with non-drag reorder and safe-delete guards. */
 export function EditorRowTableHandleMenu() {
-  const { editor, ctx } = useHandleTarget();
+  const { editor, ctx } = useRowHandleTarget();
   return (
     <TableHandleMenu orientation="row">
       {ctx ? <RowMenuItems editor={editor} ctx={ctx} /> : null}

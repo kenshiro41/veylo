@@ -49,6 +49,17 @@ export type TableCursorContext = {
   hasCustomWidths: boolean;
 };
 
+export type TableRowHandleContext = {
+  blockId: string;
+  rowIndex: number;
+  canDeleteRow: boolean;
+  canMoveRowUp: boolean;
+  canMoveRowDown: boolean;
+  hasHeaderRow: boolean;
+  textColor: string;
+  backgroundColor: string;
+};
+
 export type TableActionTarget = {
   blockId: string;
   rowIndex: number;
@@ -147,6 +158,28 @@ export function getTableCursorContext(editor: TableActionEditor): TableCursorCon
     found.coord,
     found.selected,
   );
+}
+
+export function buildTableRowHandleContext(
+  blockId: string,
+  content: unknown,
+  rowIndex: number,
+): TableRowHandleContext | null {
+  const table = normalizeTableContent(content);
+  if (rowIndex < 0 || rowIndex >= table.rows.length) return null;
+  const grid = buildOccupancyGrid(table);
+  const firstSlot = grid.at(rowIndex)?.find((slot) => slot !== null);
+  const firstCell = firstSlot ? table.rows.at(firstSlot.row)?.cells.at(firstSlot.col) : undefined;
+  return {
+    blockId,
+    rowIndex,
+    canDeleteRow: canDeleteRow(table),
+    canMoveRowUp: canMoveRow(table, rowIndex, "up"),
+    canMoveRowDown: canMoveRow(table, rowIndex, "down"),
+    hasHeaderRow: Boolean(table.headerRows),
+    textColor: firstCell?.props.textColor ?? "default",
+    backgroundColor: firstCell?.props.backgroundColor ?? "default",
+  };
 }
 
 export function buildTableBlockContext(

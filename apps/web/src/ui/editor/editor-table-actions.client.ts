@@ -28,14 +28,22 @@ import {
   type TableActionEditor,
   type TableActionTarget,
   type TableCursorContext,
+  type TableRowHandleContext,
   buildTableBlockContext,
+  buildTableRowHandleContext,
   commitTableUpdate,
   getTableBlockContext,
   getTableCursorContext,
 } from "@/ui/editor/editor-table-context.client";
 
-export type { TableActionEditor, TableActionTarget, TableCursorContext };
-export { buildTableBlockContext, commitTableUpdate, getTableBlockContext, getTableCursorContext };
+export type { TableActionEditor, TableActionTarget, TableCursorContext, TableRowHandleContext };
+export {
+  buildTableBlockContext,
+  buildTableRowHandleContext,
+  commitTableUpdate,
+  getTableBlockContext,
+  getTableCursorContext,
+};
 
 function resolveContext(
   editor: TableActionEditor,
@@ -264,18 +272,35 @@ export function setTableCellColor(
     kind: "text" | "background";
     color: BlockColor;
     scope: "cell" | "row" | "column";
-    target?: TableActionTarget;
+    target?: { blockId: string; rowIndex: number; colIndex?: number };
   },
 ): boolean {
-  const ctx = resolveContext(editor, options.target);
+  if (options.scope === "row") {
+    const rowCtx = resolveTableForRowAction(editor, options.target);
+    if (!rowCtx) return false;
+    const coords = collectRowCoords(buildOccupancyGrid(rowCtx.table), rowCtx.absRow);
+    const next = setTableCellsColor(rowCtx.table, coords, options.kind, options.color);
+    return commitTableUpdate(
+      editor,
+      rowCtx.blockId,
+      next,
+      resolveFocusCoord(next, rowCtx.absRow, rowCtx.absCol),
+    );
+  }
+  const ctx = resolveContext(
+    editor,
+    options.target
+      ? {
+          blockId: options.target.blockId,
+          rowIndex: options.target.rowIndex,
+          colIndex: options.target.colIndex ?? 0,
+        }
+      : undefined,
+  );
   if (!ctx) return false;
   const grid = buildOccupancyGrid(ctx.table);
   const coords: CellCoord[] =
-    options.scope === "cell"
-      ? ctx.selectedCoords
-      : options.scope === "row"
-        ? collectRowCoords(grid, ctx.absRow)
-        : collectColumnCoords(grid, ctx.absCol);
+    options.scope === "cell" ? ctx.selectedCoords : collectColumnCoords(grid, ctx.absCol);
   const next = setTableCellsColor(ctx.table, coords, options.kind, options.color);
   return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: ctx.colIndex });
 }

@@ -340,7 +340,8 @@ export function addTableRowData(
     Math.min(next.rows.length, side === "above" ? rowIndex : rowIndex + 1),
   );
   const coveredCols = expandRowSpansAtBoundary(next, grid, insertAt, cols);
-  const newCells = Array.from({ length: Math.max(1, cols - coveredCols) }, createEmptyTableCell);
+  const cellCount = cols === 0 ? 1 : Math.max(0, cols - coveredCols);
+  const newCells = Array.from({ length: cellCount }, createEmptyTableCell);
   next.rows.splice(insertAt, 0, { cells: newCells });
   if (next.headerRows !== undefined && insertAt < next.headerRows) next.headerRows += 1;
   return next;

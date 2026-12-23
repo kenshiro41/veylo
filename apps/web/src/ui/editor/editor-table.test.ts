@@ -1,4 +1,5 @@
 import { BlockNoteEditor } from "@blocknote/core";
+import { TableHandlesExtension } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteViewRaw, ComponentsContext, TableHandlesController } from "@blocknote/react";
@@ -24,6 +25,7 @@ import { EditorTableCellHandle, EditorTableHandle } from "@/ui/editor/editor-con
 import {
   addTableColumn,
   addTableRow,
+  buildTableRowHandleContext,
   copyTableAsTsv,
   deleteTableColumn,
   deleteTableRow,
@@ -854,6 +856,7 @@ describe("table editing integration", () => {
       expect(mergeTableSelection(editor)).toBe(true);
       await expect.poll(() => container.querySelector('[colspan="2"]')).not.toBeNull();
     } finally {
+      editor.getExtension(TableHandlesExtension)?.unfreezeHandles();
       flushSync(() => root.unmount());
       doc.destroy();
       await page.viewport(prevW, prevH);
@@ -958,5 +961,242 @@ describe("table editing integration", () => {
         return ctx ? { blockId: ctx.blockId, row: ctx.rowIndex, col: ctx.colIndex } : null;
       })
       .toEqual({ blockId: "t-rev", row: 0, col: 0 });
+  });
+
+  it("renders and operates the desktop row handle menu on a fully rowspanned row", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    await page.viewport(1280, 900);
+    const doc = new Y.Doc();
+    const editor = BlockNoteEditor.create(
+      withCollaboration({
+        schema: editorSchema,
+        tables: EDITOR_TABLE_OPTIONS,
+        dictionary: ja,
+        collaboration: {
+          fragment: doc.getXmlFragment("body"),
+          user: { name: "tester", color: "#2563eb" },
+        },
+      }),
+    );
+    const root = createRoot(container);
+    container.style.padding = "48px";
+    try {
+      flushSync(() => {
+        root.render(
+          createElement(
+            ComponentsContext.Provider,
+            { value: editorComponents },
+            createElement(
+              BlockNoteViewRaw<
+                typeof editorSchema.blockSchema,
+                typeof editorSchema.inlineContentSchema,
+                typeof editorSchema.styleSchema
+              >,
+              {
+                className: `veylo-editor ${styles.root}`,
+                editor,
+                theme: "light",
+                sideMenu: false,
+                formattingToolbar: false,
+                slashMenu: false,
+                linkToolbar: false,
+                filePanel: false,
+                tableHandles: false,
+                emojiPicker: false,
+              },
+              createElement(TableHandlesController, {
+                tableHandle: EditorTableHandle,
+                tableCellHandle: EditorTableCellHandle,
+              }),
+            ),
+          ),
+        );
+      });
+      editor.replaceBlocks(editor.document, [
+        {
+          id: "t-row-menu",
+          type: "table",
+          content: {
+            type: "tableContent",
+            rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+          },
+        },
+      ]);
+      expect(
+        mergeTableNeighbor(editor, "down", { blockId: "t-row-menu", rowIndex: 0, colIndex: 0 }),
+      ).toBe(true);
+      expect(
+        mergeTableNeighbor(editor, "down", { blockId: "t-row-menu", rowIndex: 0, colIndex: 1 }),
+      ).toBe(true);
+
+      const initialBlock = editor.getBlock("t-row-menu");
+      if (!initialBlock || initialBlock.type !== "table") throw new Error("Missing table block");
+      expect(buildTableRowHandleContext("t-row-menu", initialBlock.content, -1)).toBeNull();
+      expect(buildTableRowHandleContext("t-row-menu", initialBlock.content, 99)).toBeNull();
+      expect(buildTableRowHandleContext("t-row-menu", initialBlock.content, 1)).toMatchObject({
+        blockId: "t-row-menu",
+        rowIndex: 1,
+        canDeleteRow: true,
+        textColor: "default",
+        backgroundColor: "default",
+      });
+
+      const handles = editor.getExtension(TableHandlesExtension);
+      if (!handles) throw new Error("Missing TableHandlesExtension");
+      const rowHandle = page.getByRole("button", { name: "行を操作", exact: true });
+
+      const openRow1Menu = async () => {
+        await waitMenusClosed();
+        const block = editor.getBlock("t-row-menu");
+        if (!block || block.type !== "table") throw new Error("Missing table block");
+        const tbody = container.querySelector("tbody");
+        if (!tbody) throw new Error("Missing table tbody");
+        const rect = tbody.getBoundingClientRect();
+        const widgetContainer =
+          container.querySelector<HTMLElement>(".table-widgets-container") ?? undefined;
+        handles.freezeHandles();
+        handles.store.setState({
+          show: true,
+          showAddOrRemoveRowsButton: false,
+          showAddOrRemoveColumnsButton: false,
+          referencePosCell: rect,
+          referencePosTable: rect,
+          block,
+          rowIndex: 1,
+          colIndex: undefined,
+          draggingState: undefined,
+          widgetContainer,
+        });
+        await expect.poll(() => handles.store.state?.rowIndex).toBe(1);
+        await expect.element(rowHandle).toBeVisible();
+        await userEvent.click(rowHandle);
+      };
+
+      await openRow1Menu();
+      await expect
+        .element(page.getByRole("menuitem", { name: ja.table_handle.add_above_menuitem }))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("menuitem", { name: ja.table_handle.delete_row_menuitem }))
+        .toBeVisible();
+      await userEvent.click(page.getByRole("menuitem", { name: ja.drag_handle.colors_menuitem }));
+      await userEvent.click(
+        page
+          .getByRole("menuitem", {
+            name: `${ja.color_picker.background_title}: ${ja.color_picker.colors.blue}`,
+          })
+          .first(),
+      );
+      await expect
+        .poll(() => {
+          const blk = editor.getBlock("t-row-menu");
+          if (blk?.type !== "table") return [];
+          return normalizeTableContent(blk.content).rows[0].cells.map(
+            (c) => c.props.backgroundColor,
+          );
+        })
+        .toEqual(["blue", "blue"]);
+
+      await openRow1Menu();
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.add_above_menuitem }),
+      );
+      await expect
+        .poll(() => {
+          const blk = editor.getBlock("t-row-menu");
+          if (blk?.type !== "table") return null;
+          const norm = normalizeTableContent(blk.content);
+          return {
+            rows: norm.rows.length,
+            insertedCells: norm.rows[1]?.cells.length,
+            spans: norm.rows[0]?.cells.map((c) => c.props.rowspan),
+          };
+        })
+        .toEqual({ rows: 3, insertedCells: 0, spans: [3, 3] });
+
+      await openRow1Menu();
+      await userEvent.click(
+        page.getByRole("menuitem", { name: ja.table_handle.delete_row_menuitem }),
+      );
+      await expect
+        .poll(() => {
+          const blk = editor.getBlock("t-row-menu");
+          if (blk?.type !== "table") return null;
+          const norm = normalizeTableContent(blk.content);
+          return {
+            rows: norm.rows.length,
+            spans: norm.rows[0]?.cells.map((c) => c.props.rowspan),
+          };
+        })
+        .toEqual({ rows: 2, spans: [2, 2] });
+    } finally {
+      editor.getExtension(TableHandlesExtension)?.unfreezeHandles();
+      flushSync(() => root.unmount());
+      doc.destroy();
+      await page.viewport(prevW, prevH);
+    }
+  });
+
+  it("appends a row at the bottom on Tab from a bottom-right rowspan cell and ignores non-bottom spans", async () => {
+    const { editor } = mountEditor([
+      {
+        id: "t-tab-end",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }, { cells: ["A3", "B3"] }],
+        },
+      },
+      {
+        id: "t-tab-mid",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [
+            { cells: ["M1", "N1"] },
+            { cells: ["M2", "N2"] },
+            { cells: ["M3", "N3"] },
+            { cells: ["M4", "N4"] },
+          ],
+        },
+      },
+    ]);
+
+    expect(
+      mergeTableNeighbor(editor, "down", { blockId: "t-tab-end", rowIndex: 1, colIndex: 1 }),
+    ).toBe(true);
+    expect(
+      mergeTableNeighbor(editor, "down", { blockId: "t-tab-mid", rowIndex: 0, colIndex: 1 }),
+    ).toBe(true);
+
+    const tables = container.querySelectorAll("table");
+    const midSpan = tables.item(1).querySelector('td[rowspan="2"]');
+    if (!midSpan) throw new Error("Missing mid rowspan cell");
+    focusCellDom(editor, midSpan);
+    await expect.poll(() => getTableCursorContext(editor)?.cell.props.rowspan).toBe(2);
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+    );
+    expect(tableGrid(editor, "t-tab-mid")).toHaveLength(4);
+
+    const endSpan = tables.item(0).querySelector('td[rowspan="2"]');
+    if (!endSpan) throw new Error("Missing bottom-right rowspan cell");
+    focusCellDom(editor, endSpan);
+    await expect
+      .poll(() => {
+        const ctx = getTableCursorContext(editor);
+        return ctx ? { id: ctx.blockId, span: ctx.cell.props.rowspan } : null;
+      })
+      .toEqual({ id: "t-tab-end", span: 2 });
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+    );
+    await expect.poll(() => tableGrid(editor, "t-tab-end").length).toBe(4);
+    const updatedBlock = editor.getBlock("t-tab-end");
+    if (!updatedBlock || updatedBlock.type !== "table") throw new Error("Missing updated block");
+    const updated = normalizeTableContent(updatedBlock.content);
+    expect(updated.rows[1]?.cells[1]?.props.rowspan).toBe(2);
+    expect(updated.rows[3]?.cells).toHaveLength(2);
   });
 });

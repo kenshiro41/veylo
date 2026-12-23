@@ -342,4 +342,33 @@ describe("table utilities", () => {
       ["A2", "B2"],
     ]);
   });
+
+  it("inserts an empty cells array at boundaries completely covered by rowspan without widening columns", () => {
+    const base = normalizeTableContent({
+      rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+    });
+    const spanCol0 = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 1 });
+    if (!spanCol0) throw new Error("Failed to merge col 0");
+    const fullySpanned = mergeTableRectData(spanCol0, { top: 0, left: 1, bottom: 2, right: 2 });
+    if (!fullySpanned) throw new Error("Failed to merge col 1");
+    expect(fullySpanned.rows[1]?.cells).toHaveLength(0);
+
+    const inserted = addTableRowData(fullySpanned, 1, "above");
+    expect(inserted.rows).toHaveLength(3);
+    expect(inserted.rows[1]?.cells).toHaveLength(0);
+    expect(getTableDimensions(inserted)).toEqual({ rows: 3, cols: 2 });
+    expect(inserted.rows[0]?.cells[0]?.props.rowspan).toBe(3);
+    expect(inserted.rows[0]?.cells[1]?.props.rowspan).toBe(3);
+    const grid = buildOccupancyGrid(inserted);
+    expect(grid).toHaveLength(3);
+    for (const row of grid) {
+      expect(row).toHaveLength(2);
+      expect(row.every((slot) => slot !== null)).toBe(true);
+    }
+
+    const emptyTable = normalizeTableContent({ rows: [] });
+    const firstRow = addTableRowData(emptyTable, 0, "below");
+    expect(firstRow.rows).toHaveLength(1);
+    expect(firstRow.rows[0]?.cells).toHaveLength(1);
+  });
 });

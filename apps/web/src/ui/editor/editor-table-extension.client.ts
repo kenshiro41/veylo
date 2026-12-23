@@ -54,7 +54,10 @@ function shouldAppendRowOnTab(event: KeyboardEvent, editor: TableActionEditor): 
   }
   const ctx = getTableCursorContext(editor);
   if (!ctx || ctx.hasMultiCellSelection) return false;
-  return ctx.absRow === ctx.rowCount - 1 && ctx.absCol + ctx.cell.props.colspan >= ctx.colCount;
+  return (
+    ctx.absRow + ctx.cell.props.rowspan >= ctx.rowCount &&
+    ctx.absCol + ctx.cell.props.colspan >= ctx.colCount
+  );
 }
 
 function createKeyDownHandler(editor: TableActionEditor) {
@@ -74,7 +77,7 @@ function createKeyDownHandler(editor: TableActionEditor) {
     event.stopPropagation();
     addTableRow(editor, "below", {
       blockId: ctx.blockId,
-      rowIndex: ctx.absRow,
+      rowIndex: ctx.rowCount - 1,
       colIndex: 0,
     });
   };
