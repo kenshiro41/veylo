@@ -556,3 +556,81 @@ it("dispatches synthetic mousemove to grandparent menu item when resting in a 3-
   expect(gpMouseMoves).toBeGreaterThanOrEqual(1);
   await userEvent.keyboard("{Escape}");
 });
+
+it("does not seed a safe triangle from stale mouse coordinates after keyboard reopen under virtualFocus", async () => {
+  await page.viewport(1024, 720);
+  const fixture = createElement(
+    "div",
+    { className: "app", style: { padding: "24px" } },
+    createElement(
+      MenuRoot,
+      { placement: "bottom-start", virtualFocus: true },
+      createElement(MenuTrigger, { style: { height: "36px", padding: "0 12px" } }, "Root Trigger"),
+      createElement(
+        MenuDropdown,
+        { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+        createElement(
+          MenuRoot,
+          { placement: "right-start", virtualFocus: true },
+          createElement(MenuItem, { subTrigger: true, style: ITEM_STYLE }, "Alpha Sub"),
+          createElement(
+            MenuDropdown,
+            { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+            createElement(MenuItem, { style: ITEM_STYLE }, "Alpha 1"),
+            createElement(MenuItem, { style: ITEM_STYLE }, "Alpha 2"),
+            createElement(MenuItem, { style: ITEM_STYLE }, "Alpha 3"),
+            createElement(MenuItem, { style: ITEM_STYLE }, "Alpha 4"),
+          ),
+        ),
+        createElement(MenuItem, { style: ITEM_STYLE }, "Beta"),
+        createElement(MenuItem, { style: ITEM_STYLE }, "Gamma"),
+      ),
+    ),
+  );
+  flushSync(() => {
+    root.render(fixture);
+  });
+
+  await clickMouse(centerOf(page.getByRole("button", { name: "Root Trigger" }).element()));
+  const alphaSub = page.getByRole("menuitem", { name: "Alpha Sub" });
+  const betaItem = page.getByRole("menuitem", { name: "Beta" }).element();
+  const gammaItem = page.getByRole("menuitem", { name: "Gamma" }).element();
+  const alphaRect = rectOf(alphaSub.element());
+  const betaRect = rectOf(betaItem);
+  const gammaRect = rectOf(gammaItem);
+
+  // Hover Alpha Sub with mouse to record mouse coordinates on the submenu trigger.
+  const alphaHoverPoint = {
+    x: Math.round(alphaRect.left + 20),
+    y: Math.round(alphaRect.top + alphaRect.height / 2),
+  };
+  await moveMouse({ x: 0, y: 0 }, alphaHoverPoint, 2);
+  const alpha1 = page.getByRole("menuitem", { name: "Alpha 1" });
+  await expect.element(alpha1).toBeVisible();
+
+  // Move left and down outside the safe corridor onto Gamma to close Alpha Sub.
+  const gammaPoint = {
+    x: Math.round(alphaRect.left + 8),
+    y: Math.round(gammaRect.top + gammaRect.height / 2),
+  };
+  await moveMouse(alphaHoverPoint, gammaPoint, 2);
+  await expect.element(alpha1).not.toBeInTheDocument();
+
+  // Reopen Alpha Sub with keyboard while DOM focus stays on the root menu (virtualFocus).
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowRight}");
+  await expect.element(alpha1).toBeVisible();
+
+  // Move directly to the right side of Beta (inside the stale triangle from alphaHoverPoint).
+  let betaMouseMoves = 0;
+  betaItem.addEventListener("mousemove", () => {
+    betaMouseMoves += 1;
+  });
+  const betaRightPoint = {
+    x: Math.round(betaRect.right - 12),
+    y: Math.round(betaRect.top + betaRect.height / 2),
+  };
+  await moveMouse(gammaPoint, betaRightPoint, 2);
+  expect(betaMouseMoves).toBeGreaterThanOrEqual(1);
+  await expect.element(alpha1).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+});
