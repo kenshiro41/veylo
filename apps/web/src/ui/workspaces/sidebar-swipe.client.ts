@@ -17,6 +17,9 @@ const FALLBACK_DRAWER_GUTTER = 48;
 const BLOCKED_TARGET_SELECTOR =
   'input[type="range"], [role="slider"], .bn-formatting-toolbar, [data-testid="compact-editor-dock"], [data-dragging="true"], .bn-side-menu';
 const CLOSE_BLOCKED_INPUT_SELECTOR = "input, textarea, select";
+const BASE_OVERLAY_SELECTOR =
+  '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"]:not([hidden]), [role="menu"]:not([hidden])';
+const POPOVER_OVERLAY_SELECTOR = `${BASE_OVERLAY_SELECTOR}, :popover-open`;
 
 type SidebarSwipeOptions = {
   enabled: boolean;
@@ -43,20 +46,38 @@ function isVisibleOverlay(el: Element): boolean {
   return Number.parseFloat(style.opacity || "1") > 0;
 }
 
-function isElementPopoverOpen(el: Element): boolean {
-  return el.matches(":popover-open");
+function detectPopoverOpenSupport(): boolean {
+  if (typeof CSS === "undefined" || typeof CSS.supports !== "function") return false;
+  try {
+    return CSS.supports("selector(:popover-open)");
+  } catch {
+    return false;
+  }
 }
 
-function isPopupContainer(el: Element): boolean {
+function isElementPopoverOpen(el: Element, supportsPopoverOpen: boolean): boolean {
+  return supportsPopoverOpen && el.matches(":popover-open");
+}
+
+function isPopupContainer(
+  el: Element,
+  workspace: HTMLElement,
+  supportsPopoverOpen: boolean,
+): boolean {
   let current: Element | null = el;
-  while (current && current !== document.body) {
+  while (
+    current &&
+    current !== document.body &&
+    current !== workspace &&
+    current.getAttribute("data-testid") !== "sidebar"
+  ) {
     const style = window.getComputedStyle(current);
     if (
       style.position === "fixed" ||
       style.position === "absolute" ||
       current.hasAttribute("data-dialog") ||
       current.getAttribute("aria-modal") === "true" ||
-      isElementPopoverOpen(current)
+      isElementPopoverOpen(current, supportsPopoverOpen)
     ) {
       return true;
     }
@@ -65,9 +86,9 @@ function isPopupContainer(el: Element): boolean {
   return false;
 }
 
-function hasNonSidebarOverlay() {
+function hasNonSidebarOverlay(workspace: HTMLElement, supportsPopoverOpen: boolean) {
   const overlays = document.querySelectorAll(
-    '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), [role="listbox"]:not([hidden]), [role="menu"]:not([hidden]), :popover-open',
+    supportsPopoverOpen ? POPOVER_OVERLAY_SELECTOR : BASE_OVERLAY_SELECTOR,
   );
   return Array.from(overlays).some((el) => {
     const role = el.getAttribute("role");
@@ -77,7 +98,7 @@ function hasNonSidebarOverlay() {
     ) {
       return false;
     }
-    if (role === "listbox" && !isPopupContainer(el)) return false;
+    if (role === "listbox" && !isPopupContainer(el, workspace, supportsPopoverOpen)) return false;
     return isVisibleOverlay(el);
   });
 }
@@ -193,20 +214,25 @@ type SwipeControllerContext = {
 type SwipeRuntime = {
   state: SidebarSwipeState;
   composing: boolean;
+  supportsPopoverOpen: boolean;
   activeTouchPointers: Set<number>;
   clickSuppressor: ReturnType<typeof createClickSuppressor>;
   cancel: () => void;
   resetAll: () => void;
 };
 
-function canStartSwipe(event: PointerEvent, ctx: SwipeControllerContext, composing: boolean) {
-  if (!event.isPrimary || ctx.overlayBusy || composing) return false;
+function canStartSwipe(
+  event: PointerEvent,
+  ctx: SwipeControllerContext,
+  rt: Pick<SwipeRuntime, "composing" | "supportsPopoverOpen">,
+) {
+  if (!event.isPrimary || ctx.overlayBusy || rt.composing) return false;
   if (!ctx.menuOpen && (event.clientX < 0 || event.clientX > SIDEBAR_SWIPE_EDGE_PX)) return false;
   if (!(event.target instanceof Node) || !ctx.workspace.contains(event.target)) return false;
   if (!ctx.menuOpen && isZoomedViewport()) return false;
   if (hasActiveTextSelection()) return false;
   if (isBlockedTarget(event.target, ctx.menuOpen, ctx.workspace)) return false;
-  return !hasNonSidebarOverlay();
+  return !hasNonSidebarOverlay(ctx.workspace, rt.supportsPopoverOpen);
 }
 
 function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {
@@ -217,7 +243,7 @@ function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {
       rt.cancel();
       return;
     }
-    if (!canStartSwipe(event, ctx, rt.composing)) return;
+    if (!canStartSwipe(event, ctx, rt)) return;
     rt.state = startSidebarSwipe({
       menuOpen: ctx.menuOpen,
       pointerId: event.pointerId,
@@ -287,6 +313,7 @@ function attachSidebarSwipeListeners(ctx: SwipeControllerContext) {
   const rt: SwipeRuntime = {
     state: createIdleSwipeState(),
     composing: false,
+    supportsPopoverOpen: detectPopoverOpenSupport(),
     activeTouchPointers: new Set<number>(),
     clickSuppressor: createClickSuppressor(),
     cancel: () => {

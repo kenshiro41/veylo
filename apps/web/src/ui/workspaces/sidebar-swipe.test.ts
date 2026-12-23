@@ -776,3 +776,84 @@ it("skips overlay DOM queries on non-edge pointerdown and honors native :popover
     await page.viewport(prevW, prevH);
   }
 });
+
+it("avoids :popover-open selector errors when unsupported and stops listbox popup checks at sidebar boundary", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  const supportsSpy = vi.spyOn(CSS, "supports").mockReturnValue(false);
+  const querySpy = vi
+    .spyOn(document, "querySelectorAll")
+    .mockImplementation((selectors: string) => {
+      if (selectors.includes(":popover-open")) {
+        throw new DOMException("unsupported selector", "SyntaxError");
+      }
+      return document.body.querySelectorAll(selectors);
+    });
+  const origMatchesValue: unknown = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "matches",
+  )?.value;
+  const matchesSpy = vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selectors: string,
+  ) {
+    if (selectors.includes(":popover-open")) {
+      throw new DOMException("unsupported selector", "SyntaxError");
+    }
+    return typeof origMatchesValue === "function"
+      ? Boolean(Reflect.apply(origMatchesValue, this, [selectors]))
+      : false;
+  });
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    // Left-edge swipe still opens the sidebar without throwing when :popover-open is unsupported.
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    const sidebarEl = sidebar.element();
+    // Inline listbox inside the fixed sidebar must not be misclassified as a popup overlay.
+    const inlineList = document.createElement("div");
+    inlineList.setAttribute("role", "listbox");
+    inlineList.style.cssText = "width: 100px; height: 40px;";
+    sidebarEl.appendChild(inlineList);
+    try {
+      dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+    } finally {
+      inlineList.remove();
+    }
+
+    // Re-open, then verify an absolute-positioned popup listbox inside sidebar still blocks close.
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    const popupList = document.createElement("div");
+    popupList.setAttribute("role", "listbox");
+    popupList.style.cssText = "position: absolute; width: 100px; height: 40px;";
+    sidebar.element().appendChild(popupList);
+    try {
+      dispatchTouchPointer(sidebar.element(), "pointerdown", { clientX: 240, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      popupList.remove();
+    }
+  } finally {
+    matchesSpy.mockRestore();
+    querySpy.mockRestore();
+    supportsSpy.mockRestore();
+    await page.viewport(prevW, prevH);
+  }
+});
