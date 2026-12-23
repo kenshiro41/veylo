@@ -292,13 +292,33 @@ describe("callout and tableOfContents blocks", () => {
       await Promise.resolve();
       expect(calloutBtn?.getAttribute("tabindex")).toBeNull();
 
-      // Parse HTML callouts from explicit data-callout-variant and alert blockquote prefix.
+      // Clicking a stale TOC button after the target heading is removed does not throw.
+      const staleLink = container.querySelector<HTMLButtonElement>(".bn-toc-link");
+      if (!staleLink) throw new Error("Missing TOC link button");
+      editor.removeBlocks(["h-ro"]);
+      expect(() => staleLink.click()).not.toThrow();
+
+      // Parse HTML callouts from explicit data-callout-variant and alert aside prefix (stripped).
       const parsedExplicit = editor.tryParseHTMLToBlocks(
         '<aside data-callout-variant="warning"><p>注意点</p></aside>',
       );
       expect(parsedExplicit[0]).toMatchObject({ type: "callout", props: { variant: "warning" } });
       const parsedQuoteAlert = editor.tryParseHTMLToBlocks("<aside>[!TIP] コツ</aside>");
-      expect(parsedQuoteAlert[0]).toMatchObject({ type: "callout", props: { variant: "tip" } });
+      expect(parsedQuoteAlert[0]).toMatchObject({
+        type: "callout",
+        props: { variant: "tip" },
+        content: [{ type: "text", text: "コツ" }],
+      });
+      const parsedWrappedAlert = editor.tryParseHTMLToBlocks(
+        "<aside><p><strong>[!WARNING]</strong> 気をつけて</p></aside>",
+      );
+      expect(parsedWrappedAlert[0]).toMatchObject({
+        type: "callout",
+        props: { variant: "warning" },
+        content: [{ type: "text", text: "気をつけて" }],
+      });
+      const parsedPlainAside = editor.tryParseHTMLToBlocks("<aside>通常の補足</aside>");
+      expect(parsedPlainAside[0]?.type).not.toBe("callout");
       const parsedPlainQuote = editor.tryParseHTMLToBlocks("<blockquote>通常の引用</blockquote>");
       expect(parsedPlainQuote[0]?.type).toBe("quote");
 
