@@ -417,13 +417,30 @@ async function readPersistedItemRevisions(page: Page): Promise<Record<string, st
           return;
         }
         const open = indexedDB.open(`veylo-account-${activeId}`);
-        open.addEventListener("error", () => reject(open.error));
+        open.addEventListener("error", () =>
+          reject(open.error ?? new Error("Failed to open IndexedDB")),
+        );
         open.onsuccess = () => {
-          const tx = open.result.transaction(["items"], "readonly");
+          const db = open.result;
+          let revisions: Record<string, string> = {};
+          let settled = false;
+          const fail = (cause: unknown) => {
+            if (settled) return;
+            settled = true;
+            db.close();
+            reject(cause instanceof Error ? cause : new Error(String(cause)));
+          };
+          let tx: IDBTransaction;
+          try {
+            tx = db.transaction(["items"], "readonly");
+          } catch (error) {
+            fail(error);
+            return;
+          }
           const req = tx.objectStore("items").getAll();
-          req.addEventListener("error", () => reject(req.error));
+          req.addEventListener("error", () => fail(req.error));
           req.onsuccess = () => {
-            const revisions: Record<string, string> = {};
+            const next: Record<string, string> = {};
             const rows: unknown[] = Array.isArray(req.result) ? req.result : [];
             for (const row of rows) {
               if (
@@ -437,12 +454,21 @@ async function readPersistedItemRevisions(page: Page): Promise<Record<string, st
                 "revisionId" in row.item &&
                 typeof row.item.revisionId === "string"
               ) {
-                revisions[row.id] = row.item.revisionId;
+                next[row.id] = row.item.revisionId;
               }
             }
-            resolve(revisions);
+            revisions = next;
           };
-          tx.oncomplete = () => open.result.close();
+          tx.addEventListener("error", () => fail(tx.error ?? req.error));
+          tx.addEventListener("abort", () =>
+            fail(tx.error ?? new Error("IndexedDB transaction aborted")),
+          );
+          tx.addEventListener("complete", () => {
+            if (settled) return;
+            settled = true;
+            db.close();
+            resolve(revisions);
+          });
         };
       }),
   );
