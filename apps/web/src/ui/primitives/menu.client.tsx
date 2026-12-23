@@ -134,10 +134,14 @@ function useSubmenuSafeTriangle(
 }
 
 export function MenuRoot({ children, ...props }: MenuProviderProps) {
-  const pointerContext = useMenuTriggerPointerValue();
+  const parentPointer = useContext(MenuTriggerPointerContext);
+  const localPointer = useMenuTriggerPointerValue();
+  if (parentPointer) {
+    return <MenuProvider {...props}>{children}</MenuProvider>;
+  }
   return (
     <MenuProvider {...props}>
-      <MenuTriggerPointerContext.Provider value={pointerContext}>
+      <MenuTriggerPointerContext.Provider value={localPointer}>
         {children}
       </MenuTriggerPointerContext.Provider>
     </MenuProvider>
