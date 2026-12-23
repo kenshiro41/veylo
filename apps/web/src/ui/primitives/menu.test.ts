@@ -477,3 +477,82 @@ it("resets stale pointer coordinates on keyboard navigation and scopes hover sup
     overlay.remove();
   }
 });
+
+it("dispatches synthetic mousemove to grandparent menu item when resting in a 3-level submenu corridor", async () => {
+  await page.viewport(1024, 720);
+  const fixture = createElement(
+    "div",
+    { className: "app", style: { padding: "24px 0 0 360px" } },
+    createElement(
+      MenuRoot,
+      { placement: "bottom-start" },
+      createElement(MenuTrigger, { style: { height: "36px", padding: "0 12px" } }, "Root Trigger"),
+      createElement(
+        MenuDropdown,
+        { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+        createElement(
+          MenuRoot,
+          { placement: "right-start" },
+          createElement(MenuItem, { subTrigger: true, style: ITEM_STYLE }, "Level 1 Sub"),
+          createElement(
+            MenuDropdown,
+            { style: MENU_STYLE, gutter: 4, unmountOnHide: true },
+            createElement(
+              MenuRoot,
+              { placement: "left-start" },
+              createElement(MenuItem, { subTrigger: true, style: ITEM_STYLE }, "Level 2 Sub"),
+              createElement(
+                MenuDropdown,
+                { style: MENU_STYLE, gutter: 220, unmountOnHide: true },
+                createElement(MenuItem, { style: ITEM_STYLE }, "Leaf 1"),
+                createElement(MenuItem, { style: ITEM_STYLE }, "Leaf 2"),
+                createElement(MenuItem, { style: ITEM_STYLE }, "Leaf 3"),
+                createElement(MenuItem, { style: ITEM_STYLE }, "Leaf 4"),
+              ),
+            ),
+          ),
+        ),
+        createElement(MenuItem, { style: ITEM_STYLE }, "Grandparent Item"),
+      ),
+    ),
+  );
+  flushSync(() => {
+    root.render(fixture);
+  });
+
+  await clickMouse(centerOf(page.getByRole("button", { name: "Root Trigger" }).element()));
+  const level1 = page.getByRole("menuitem", { name: "Level 1 Sub" });
+  const level1Point = centerOf(level1.element());
+  await moveMouse({ x: 0, y: 0 }, level1Point, 2);
+
+  const level2 = page.getByRole("menuitem", { name: "Level 2 Sub" });
+  await expect.element(level2).toBeVisible();
+  const level2Rect = rectOf(level2.element());
+  const level2Point = {
+    x: Math.round(level2Rect.left + 24),
+    y: Math.round(level2Rect.top + 18),
+  };
+  await moveMouse(level1Point, level2Point, 3);
+
+  const leaf1 = page.getByRole("menuitem", { name: "Leaf 1" });
+  await expect.element(leaf1).toBeVisible();
+
+  const grandparentItem = page.getByRole("menuitem", { name: "Grandparent Item" }).element();
+  const gpRect = rectOf(grandparentItem);
+  const restPoint = {
+    x: Math.round(gpRect.left + gpRect.width / 2),
+    y: Math.round(gpRect.top + 10),
+  };
+  let gpMouseMoves = 0;
+  grandparentItem.addEventListener("mousemove", () => {
+    gpMouseMoves += 1;
+  });
+
+  await moveMouse(level2Point, restPoint, 4);
+  expect(gpMouseMoves).toBe(0);
+  await expect.element(leaf1).toBeVisible();
+  await sleep(220);
+  await expect.element(leaf1).not.toBeInTheDocument();
+  expect(gpMouseMoves).toBeGreaterThanOrEqual(1);
+  await userEvent.keyboard("{Escape}");
+});

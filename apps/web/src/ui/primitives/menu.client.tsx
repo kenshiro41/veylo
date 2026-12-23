@@ -38,10 +38,20 @@ import type { Point } from "@/ui/primitives/menu-safe-triangle";
 const SafeMenuTreeContext = createContext<SafeMenuTreeValue | null>(null);
 const MenuTriggerPointerContext = createContext<MenuTriggerPointerValue | null>(null);
 
-function useMenuTreeRegistry(menuRef: RefObject<HTMLDivElement | null>) {
+function useMenuTreeRegistry(
+  menuRef: RefObject<HTMLDivElement | null>,
+  parentTree: SafeMenuTreeValue | null,
+) {
   const childrenRef = useRef<ChildRegistration[]>([]);
+  const parentTreeRef = useRef<SafeMenuTreeValue | null>(parentTree);
+  useEffect(() => {
+    parentTreeRef.current = parentTree;
+  }, [parentTree]);
   const [value] = useState<SafeMenuTreeValue>(() => ({
     menuElementRef: menuRef,
+    get parentTree() {
+      return parentTreeRef.current;
+    },
     registerChild: (child) => {
       childrenRef.current = [...childrenRef.current, child];
       return () => {
@@ -162,8 +172,9 @@ export const MenuDropdown = forwardRef<HTMLDivElement, MenuProps>(function MenuD
   ref,
 ) {
   const store = useMenuContext();
+  const parentTree = useContext(SafeMenuTreeContext);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const { childrenRef, value } = useMenuTreeRegistry(menuRef);
+  const { childrenRef, value } = useMenuTreeRegistry(menuRef, parentTree);
   const { hideOnHoverOutside } = useSubmenuSafeTriangle(store, menuRef, childrenRef);
   const isSubmenu = Boolean(store?.parent);
   useImperativeHandle<HTMLDivElement | null, HTMLDivElement | null>(ref, () => menuRef.current);
