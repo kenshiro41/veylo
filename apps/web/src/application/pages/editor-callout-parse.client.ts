@@ -28,20 +28,29 @@ function stripLeadingTextLength(root: HTMLElement, length: number): void {
 export function parseCalloutElement(el: HTMLElement) {
   const hasAttr = el.hasAttribute("data-callout-variant");
   if (el.tagName !== "ASIDE" && !hasAttr) return;
-  for (const node of el.querySelectorAll(
-    ":scope > [data-callout-label], :scope > p > [data-callout-label]",
-  )) {
-    node.remove();
-  }
   const attr = el.getAttribute("data-callout-variant");
-  const rawText = el.textContent;
-  const inferred = attr ? null : inferCalloutVariantFromText(rawText);
-  if (!hasAttr && !inferred) return;
-  if (inferred) {
-    stripLeadingTextLength(el, rawText.length - inferred.stripped.length);
+  if (hasAttr) {
+    for (const node of el.querySelectorAll(
+      ":scope > [data-callout-label], :scope > p > [data-callout-label]",
+    )) {
+      node.remove();
+    }
+    const rawText = el.textContent;
+    const inferred = attr ? null : inferCalloutVariantFromText(rawText);
+    if (inferred) {
+      stripLeadingTextLength(el, rawText.length - inferred.stripped.length);
+    }
+    return {
+      ...parseDefaultProps(el),
+      variant: normalizeCalloutVariant(attr && attr.length > 0 ? attr : inferred?.variant),
+    };
   }
+  const rawText = el.textContent;
+  const inferred = inferCalloutVariantFromText(rawText);
+  if (!inferred) return;
+  stripLeadingTextLength(el, rawText.length - inferred.stripped.length);
   return {
     ...parseDefaultProps(el),
-    variant: normalizeCalloutVariant(attr ?? inferred?.variant),
+    variant: normalizeCalloutVariant(inferred.variant),
   };
 }
