@@ -744,7 +744,24 @@ it("normalizes visualViewport height by pinch-zoom scale before flagging data-vi
     });
     await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
 
+    // Pinch-zoom where scaled height exceeds innerHeight (scale 2, height 500 -> 1000 > 844)
+    // must not inflate baseline.height and stick data-virtual-keyboard="true" after unzooming.
+    vvScale = 2;
+    vvHeight = 500;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    vvScale = 1;
+    vvHeight = 844;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
     // Keyboard opening while zoomed (scale 2, height 270 -> normalized 540) flags keyboard.
+    vvScale = 2;
     vvHeight = 270;
     flushSync(() => {
       vvTarget.dispatchEvent(new Event("resize"));

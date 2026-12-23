@@ -26,14 +26,24 @@ const CODE_LANGUAGE_DEFINITIONS: readonly CodeLanguageDefinition[] = [
   { id: "markdown", name: "Markdown", aliases: ["md", "マークダウン"] },
 ];
 
+function normalizeQuery(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll(/[\u30a1-\u30f6]/gu, (char) => String.fromCharCode(char.charCodeAt(0) - 0x60))
+    .replaceAll(/\s+/gu, " ")
+    .trim();
+}
+
 const aliasToId = new Map<string, string>();
 const labelById = new Map<string, string>();
 
 for (const lang of CODE_LANGUAGE_DEFINITIONS) {
-  aliasToId.set(lang.id, lang.id);
+  aliasToId.set(normalizeQuery(lang.id), lang.id);
+  aliasToId.set(normalizeQuery(lang.name), lang.id);
   labelById.set(lang.id, lang.name);
   for (const alias of lang.aliases) {
-    aliasToId.set(alias.toLowerCase(), lang.id);
+    aliasToId.set(normalizeQuery(alias), lang.id);
   }
 }
 
@@ -44,15 +54,6 @@ export const SUPPORTED_CODE_LANGUAGES: Record<string, { name: string; aliases?: 
       { name: lang.name, aliases: [...lang.aliases] },
     ]),
   );
-
-function normalizeQuery(value: string): string {
-  return value
-    .normalize("NFKC")
-    .toLowerCase()
-    .replaceAll(/[\u30a1-\u30f6]/gu, (char) => String.fromCharCode(char.charCodeAt(0) - 0x60))
-    .replaceAll(/\s+/gu, " ")
-    .trim();
-}
 
 /** Normalize persisted or typed language identifiers/aliases to canonical IDs. */
 export function normalizeCodeLanguage(value: unknown): string {

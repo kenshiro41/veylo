@@ -2,6 +2,7 @@ import { BlockNoteEditor } from "@blocknote/core";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Y from "yjs";
+import { normalizeCodeLanguage } from "@/application/pages/code-languages";
 import { observeEditable } from "@/application/pages/editor-code-block.client";
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import { tokenizeCode } from "@/ui/editor/code-highlight-engine";
@@ -444,8 +445,8 @@ describe("code block enhancements", () => {
     await expect.poll(() => CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(0);
   });
 
-  it("replaces BlockNote native select with Veylo header and closes picker on outside focusout/composedPath", () => {
-    mountEditor([
+  it("replaces BlockNote native select with Veylo header and closes picker on outside focusout/composedPath", async () => {
+    const { editor } = mountEditor([
       {
         id: "code-dom",
         type: "codeBlock",
@@ -480,24 +481,81 @@ describe("code block enhancements", () => {
     search.dispatchEvent(insideFocusOut);
     expect(popover.hidden).toBe(false);
 
-    // focusout moving outside closes the popover without pulling focus back to trigger.
+    // focusout moving outside closes the popover on the next animation frame without pulling focus back to trigger.
     const external = document.createElement("button");
     document.body.appendChild(external);
     try {
       external.focus();
       search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: external }));
-      expect(popover.hidden).toBe(true);
+      await expect.poll(() => popover.hidden).toBe(true);
       expect(document.activeElement).toBe(external);
     } finally {
       external.remove();
     }
 
-    // Outside pointerdown detected via composedPath() closes the popover.
+    // focusout with relatedTarget: null allows an option click in the same turn to select the language.
     trigger.click();
+    expect(popover.hidden).toBe(false);
+    const pythonOption = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".bn-code-lang-option"),
+    ).find((el) => el.textContent === "Python");
+    if (!pythonOption) throw new Error("Missing Python option");
+    search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+    expect(popover.hidden).toBe(false);
+    pythonOption.click();
+    expect(popover.hidden).toBe(true);
+    expect(blockEl?.getAttribute("data-language")).toBe("python");
+
+    // Resetting language to "text" removes data-language attribute via update().
+    editor.updateBlock("code-dom", { props: { language: "text" } });
+    await expect.poll(() => blockEl?.getAttribute("data-language")).toBeNull();
+
+    // focusout with relatedTarget: null keeps the popover open if activeElement remains inside wrapper.
+    trigger.click();
+    expect(popover.hidden).toBe(false);
+    search.focus();
+    search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    expect(popover.hidden).toBe(false);
+    trigger.click();
+    expect(popover.hidden).toBe(true);
+
+    // Popover flips upward and clamps max-height when near the bottom of the viewport.
+    const rectSpy = vi
+      .spyOn(trigger, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(16, window.innerHeight - 40, 120, 32));
+    try {
+      trigger.click();
+      expect(popover.hidden).toBe(false);
+      expect(popover.getAttribute("data-placement")).toBe("top");
+      const maxHeight = Number.parseInt(
+        popover.style.getPropertyValue("--bn-code-lang-popover-max-height"),
+        10,
+      );
+      expect(maxHeight).toBeGreaterThanOrEqual(120);
+      expect(maxHeight).toBeLessThanOrEqual(260);
+    } finally {
+      rectSpy.mockRestore();
+    }
+
+    // Outside pointerdown detected via composedPath() closes the popover.
     expect(popover.hidden).toBe(false);
     const outsideDown = new PointerEvent("pointerdown", { bubbles: true });
     document.body.dispatchEvent(outsideDown);
     expect(popover.hidden).toBe(true);
+  });
+
+  it("normalizes katakana, hiragana, and NFKC code language aliases", () => {
+    expect(normalizeCodeLanguage("パイソン")).toBe("python");
+    expect(normalizeCodeLanguage("ぱいそん")).toBe("python");
+    expect(normalizeCodeLanguage("タイプスクリプト")).toBe("typescript");
+    expect(normalizeCodeLanguage("たいぷすくりぷと")).toBe("typescript");
+    expect(normalizeCodeLanguage("マークダウン")).toBe("markdown");
+    expect(normalizeCodeLanguage("まーくだうん")).toBe("markdown");
+    expect(normalizeCodeLanguage("テキスト")).toBe("text");
+    expect(normalizeCodeLanguage("ＴｙｐｅＳｃｒｉｐｔ")).toBe("typescript");
+    expect(normalizeCodeLanguage("unknown-lang")).toBe("text");
+    expect(normalizeCodeLanguage(null)).toBe("text");
   });
 
   it("reports tokenizer load failures, enforces retry cooldown, and shares in-flight loads across editors", async () => {
