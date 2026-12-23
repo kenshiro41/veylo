@@ -294,8 +294,8 @@ function createSwHarness(
     const waits: Promise<unknown>[] = [];
     const listener = requireValue(listeners.get(type));
     listener({
-      ...event,
       waitUntil: (promise: Promise<unknown>) => waits.push(promise),
+      ...event,
     });
     await Promise.all(waits);
   };
@@ -674,6 +674,7 @@ test("service worker disables navigationPreload on activate and reuses preloadRe
     await harness.dispatch("activate", {});
     expect(disabledCalls).toBe(1);
 
+    const waitUntilPromises: Promise<unknown>[] = [];
     const requestNav = async (preloadResponse?: Promise<Response>) => {
       let pending: Promise<Response> | undefined;
       await harness.dispatch("fetch", {
@@ -681,6 +682,9 @@ test("service worker disables navigationPreload on activate and reuses preloadRe
         preloadResponse,
         respondWith: (res: Promise<Response>) => {
           pending = res;
+        },
+        waitUntil: (promise: Promise<unknown>) => {
+          waitUntilPromises.push(promise);
         },
       });
       return requireValue(pending);
@@ -707,6 +711,29 @@ test("service worker disables navigationPreload on activate and reuses preloadRe
     );
     expect(await afterWrongType.text()).toContain("from-fetch");
     expect(fetchCalls).toBe(2);
+
+    // Committed cache hit returns immediately while waitUntil drains a pending/rejecting preloadResponse.
+    const cache = await harness.caches.open(`veylo-shell-${stamped.generation}`);
+    await cache.put(
+      "/",
+      new Response("<!doctype html><html><body>from-cache</body></html>", {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "x-veylo-sw-committed": "1",
+        },
+      }),
+    );
+    const waitUntilBeforeHit = waitUntilPromises.length;
+    let rejectPreload!: (reason?: unknown) => void;
+    const pendingPreload = new Promise<Response>((_, reject) => {
+      rejectPreload = reject;
+    });
+    const hit = await requestNav(pendingPreload);
+    expect(await hit.text()).toContain("from-cache");
+    expect(fetchCalls).toBe(2);
+    expect(waitUntilPromises).toHaveLength(waitUntilBeforeHit + 1);
+    rejectPreload(new TypeError("preload cancelled"));
+    await Promise.all(waitUntilPromises);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
