@@ -100,6 +100,17 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 - 生成テストでは実行回数と `seed` を明示し、暗号学的乱数自体の検証を除いて再現可能な入力を使用します。
 - E2E は実ブラウザでしか確認できない操作・端末間の動作に集中し、下位層で同じ条件を検証できる場合は下位層を優先します。失敗の隠蔽ではなく原因の解消を優先し、重い検証は変更範囲とリリース条件で選択します。
 
+### 全テスト共通の品質規約
+
+UT・Integration・Browser Mode・E2E・PWA・Storybook・a11y・visual・property-based・mutation・検証スクリプトに共通する判断基準です。静的検証ルールと適用範囲・例外の正本は [.oxlintrc.json](../.oxlintrc.json) とし、構文だけでは判定できない意味上の妥当性はレビューで確認します。
+
+- **振る舞い単位の構造**: 入力・操作・期待結果を明示し、1 ケース 1 振る舞いを基本とします。契約が異なる検証は分離し、同一契約の複数入力はデータ駆動で独立したケースとして表現します。
+- **期待値の独立性と確実な実行**: 期待値は仕様から独立して定義し、事前条件も検証して意図したケースが無条件に実行される構造にします。型絞り込み、失敗を明示するガード、障害注入、生成テストなど契約上必要な制御フローは許容します。
+- **決定的な非同期待機**: 完了通知・観測可能な状態・制御された時計を使用します。時間経過そのものが契約の場合（debounce 後の非発生確認など）は制御された経過時間と観測区間を用い、負の検証を即時成功する `poll` に置き換えません。
+- **独立性と失敗の伝播**: 実行順・共有状態・時計・乱数・環境への暗黙依存を避け、非同期処理・モック・fixture の予期しない失敗を伝播させ、成功・失敗のどちらでも後始末を保証します。`skip` / `retry` を用いる場合は対象と理由を明示します。
+- **契約に対する十分性と利用者視点**: アサーションはエラー種別・副作用・異常時の不変条件を含め契約に対して具体的かつ必要十分にします。可読性を保てる共通化と独立した fixture を用い、UI は利用者が認識・操作する要素を優先します（幾何・visual・内部状態など契約上必要な検証は維持します）。
+- **検出力と静的検証の役割分担**: 暗号・認可・データ保全・同期・競合・復旧の検出力と既存のカバレッジ・変異方針を維持します。`only` / 無効化・重複タイトル・未待機 `poll`・アサーション欠落など高精度に検出できる項目を Oxlint の `vitest` プラグインで強制し、`valid-expect`・`no-conditional-expect` など誤検出の多いルールや意味上の妥当性はレビューに委ねます。`scripts/**` 配下は既存の lint 除外範囲のまま別途管理し、正当な実行時環境条件の `skip` や事前登録した Promise の拒否検証（`UnhandledPromiseRejection` 回避）を維持します。
+
 ## UI 回帰とアクセシビリティ
 
 - Playwright は責務別ディレクトリと project で選択します。開発サーバーは `playwright.config.ts` の `e2e`（`tests/e2e/`）と `accessibility`（`tests/accessibility/`）、CI の機能 E2E・アクセシビリティは `playwright.functional-preview.config.ts`（editor-style の spec は dev で別途実行）、本番 Preview 専用の検査は `playwright.preview.config.ts` の `pwa`（`tests/pwa/`）、`visual`（`tests/visual/`）、`production`（`tests/production/`）を使います。専用 fixture・snapshot は同じディレクトリに置き、複数 suite で使用する browser fixture は `tests/fixtures/browser/` に置きます。`bun run test:e2e` / `bun run test:ui:a11y` / `bun run test:pwa` / `bun run test:visual` / `bun run test:production` を個別に実行できます。Preview のビルド済み成果物を再利用する場合は `bun run test:preview --project=<name>`、全 Preview suite は `bun run test:release:preview` で実行します。suite の選択は config/project で行い、環境変数による spec の skip は不要です。Visual の既存基準画像と環境 manifest は維持します。PR CI の対象変更時は全 project の `--list` でテスト探索を確認します。
