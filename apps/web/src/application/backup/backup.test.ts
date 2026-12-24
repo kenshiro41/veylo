@@ -462,32 +462,35 @@ it("exports backups with cross-workspace refs, skips revoked/deleted uncached re
     [sharedAsset.id, revokedCached.id].toSorted(),
   );
 });
-it.each([
+it.for([
   ["R2 storage missing (502)", new ApiError(502, { error: "ATTACHMENT_STORAGE_MISSING" })],
   ["untyped 404", new ApiError(404, { error: "" })],
   ["device approval required (403)", new ApiError(403, { error: "DEVICE_APPROVAL_REQUIRED" })],
   ["turnstile or generic 403", new ApiError(403, { error: "TURNSTILE_REQUIRED" })],
   ["server error (500)", new ApiError(500, { error: "REQUEST_FAILED" })],
-])("aborts backup when an uncached referenced attachment fails with %s", async (_label, error) => {
-  const vault = initial.bundle.vaults[0];
-  const key = requireValue(initial.keys.get(vault.id));
-  const missingId = crypto.randomUUID();
-  const page = {
-    ...createItem(),
-    blocks: [{ type: "paragraph", content: `veylo-file:${missingId}` }],
-  };
-  await db.items.put({
-    id: page.id,
-    item: await encryptItem(key, vault.id, 1, page.id, page),
-    version: 1,
-    localOrder: 0,
-  });
-  await expect(
-    writeBackup(db, initial.bundle, initial.keys, async () => {
-      throw error;
-    }),
-  ).rejects.toBe(error);
-});
+])(
+  "aborts backup when an uncached referenced attachment fails with %s",
+  async ([_label, error]) => {
+    const vault = initial.bundle.vaults[0];
+    const key = requireValue(initial.keys.get(vault.id));
+    const missingId = crypto.randomUUID();
+    const page = {
+      ...createItem(),
+      blocks: [{ type: "paragraph", content: `veylo-file:${missingId}` }],
+    };
+    await db.items.put({
+      id: page.id,
+      item: await encryptItem(key, vault.id, 1, page.id, page),
+      version: 1,
+      localOrder: 0,
+    });
+    await expect(
+      writeBackup(db, initial.bundle, initial.keys, async () => {
+        throw error;
+      }),
+    ).rejects.toBe(error);
+  },
+);
 it("quarantines schema-corrupt and non-OperationError attachments during backup recovery", async () => {
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));

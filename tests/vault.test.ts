@@ -86,7 +86,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   expect(useVault.getState().items).toEqual([item]);
   await expect(renameWorkspace(" ")).rejects.toThrow("名前を入力");
 });
-it.each(["personal", "shared"])(
+it.for(["personal", "shared"])(
   "keeps pending %s edits visible and syncs them after switching workspaces",
   async (source) => {
     const personal = requireValue(useVault.getState().workspaceId);
@@ -162,7 +162,7 @@ it("retains pending shared edits after a background upload fails and retries wit
   expect(await currentDb().queue.count()).toBe(0);
   expect(useVault.getState()).toMatchObject({ pending: 0, workspaceId: personal, items: [] });
 });
-it.each(["removed", "conflicted"])(
+it.for(["removed", "conflicted"])(
   "keeps pending edits visible when their inactive workspace is %s",
   async (condition) => {
     const personal = requireValue(useVault.getState().workspaceId);
@@ -251,7 +251,7 @@ it("keeps the current workspace after a missing switch target and permits retry"
   await renameWorkspace("Still usable");
   expect(useVault.getState().workspaces[0].name).toBe("Still usable");
 });
-it.each(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
+it.for(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
   const personalId = requireValue(useVault.getState().workspaceId);
   await lockVault();
   await currentDb().meta.put({
@@ -329,7 +329,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
   await expect(joinWorkspace(code)).rejects.toThrow("既に参加");
 });
-it.each([
+it.for([
   `invalid.${"A".repeat(43)}.${"A".repeat(43)}`,
   `${crypto.randomUUID()}.invalid.${"A".repeat(43)}`,
   `${crypto.randomUUID()}.${"A".repeat(43)}.invalid`,

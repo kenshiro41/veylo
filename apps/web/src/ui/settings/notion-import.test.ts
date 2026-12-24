@@ -28,7 +28,7 @@ afterEach(() => {
   container.remove();
 });
 
-it.each(["success", "failure"])(
+it.for(["success", "failure"])(
   "does not close another dialog after a closed import's %s",
   async (outcome) => {
     let finish!: () => void;

@@ -224,7 +224,7 @@ it("keeps sync details accessible while only allowing available actions", async 
   }
 });
 
-it.each([
+it.for([
   {
     active: { syncStatus: "この端末に保存", unsaved: 1, pending: 0 },
     activeLabel: "この端末に保存しています…",

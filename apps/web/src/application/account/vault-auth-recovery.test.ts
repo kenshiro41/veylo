@@ -45,7 +45,7 @@ async function seedCloudDevice(deviceId: string) {
     keyFingerprint: pair.fingerprint,
   };
 }
-it.each(["rotation", "sync"] as const)(
+it.for(["rotation", "sync"] as const)(
   "rolls back both local key records after a failed %s save and recovers through sync",
   async (operation) => {
     const session = testSession();

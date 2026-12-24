@@ -738,7 +738,7 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
   }
 });
 
-it.each([
+it.for([
   [
     "html",
     "<html><body>401 Unauthorized</body></html>",
@@ -748,7 +748,7 @@ it.each([
   ["empty", "", "", ""],
 ] as const)(
   "converts %s 401/502/503 responses to ApiError, clears session on 401, and classifies 5xx for PostHog",
-  async (_kind, body401, body502, body503) => {
+  async ([_kind, body401, body502, body503]) => {
     const { actions, bundle, cleanup } = await seedSyncedIsolatedVault();
     const sentPayloads: string[] = [];
     const posthogCleanup = initPostHogErrorTracking({
@@ -825,7 +825,7 @@ it.each([
   },
 );
 
-it.each([
+it.for([
   "workspace-load-queued",
   "workspace-load-mid-encrypt",
   "account-change",

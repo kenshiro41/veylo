@@ -18,7 +18,7 @@ import {
   open,
 } from "./index";
 registerFixtureHooks();
-it.each(["success", "setup", "unlock", "item", "wrapping", "rotation"] as const)(
+it.for(["success", "setup", "unlock", "item", "wrapping", "rotation"] as const)(
   "clears temporary key buffers after %s, including Web Crypto inputs",
   async (operation) => {
     const buffers: Uint8Array[] = [];
@@ -112,7 +112,7 @@ it("rejects alternate encodings of authenticated envelopes", async () => {
     await expect(open(key, changed, "canonical encoding")).rejects.toThrow();
   }
 });
-it.each(["unlock", "rotateVault"] as const)(
+it.for(["unlock", "rotateVault"] as const)(
   "rejects an unsupported bundle version before cryptographic work in %s",
   async (operation) => {
     const bundle = { ...initial.bundle, v: 2 };

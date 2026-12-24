@@ -117,7 +117,7 @@ function workspaceSyncResponse(
   return syncPullResponse(path, path.includes(workspace.id) ? events : []);
 }
 
-it.each(["rotation pending", "rejoined"] as const)(
+it.for(["rotation pending", "rejoined"] as const)(
   "keeps queued pages and attachments local while %s",
   async (phase) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
@@ -279,7 +279,7 @@ it("keeps pending attachments when the registered contents differ or the local r
   expect(await currentDb().attachments.get(row.id)).toEqual(pending);
 });
 
-it.each([
+it.for([
   "lost acknowledgement",
   "restored backup",
   "another device re-encrypted the file",
@@ -375,7 +375,7 @@ it.each([
   },
 );
 
-it.each(["automatic", "manual"] as const)(
+it.for(["automatic", "manual"] as const)(
   "recovers intermediate-generation attachments from a restored backup via %s recovery",
   async (mode) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
@@ -512,7 +512,7 @@ it("preserves rejoined draft provenance across an authenticated backup and clean
   ]);
 });
 
-it.each(["committed", "uncommitted", "disconnected"] as const)(
+it.for(["committed", "uncommitted", "disconnected"] as const)(
   "only opens a workspace confirmed after a lost creation response: %s",
   async (outcome) => {
     const personal = useVault.getState().workspaceId;

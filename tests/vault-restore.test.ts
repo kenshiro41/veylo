@@ -109,7 +109,7 @@ it("rejects a different vault or incompatible key bundle without losing current 
   );
   expect(await currentDb().items.count()).toBe(1);
 });
-it.each(["local", "remote", "both"] as const)(
+it.for(["local", "remote", "both"] as const)(
   "resolves conflicts choosing %s and keeps the expected content",
   async (choice) => {
     const item = { ...createItem(), title: "local title" };
@@ -138,7 +138,7 @@ it.each(["local", "remote", "both"] as const)(
     await expect(resolve("missing", choice)).resolves.toBeUndefined();
   },
 );
-it.each(["local", "both"] as const)(
+it.for(["local", "both"] as const)(
   "keeps the entire conflict and outbox when saving the %s resolution fails",
   async (choice) => {
     const item = { ...createItem(), title: "local title" };
@@ -228,7 +228,7 @@ it("opens renamed personal workspaces after rotating their vault key", async () 
   expect(useVault.getState().workspaces[0].name).toBe("個人メモ");
   expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
 });
-it.each([
+it.for([
   [new Uint8Array([137, 80, 78, 71]), "image/png"],
   [new Uint8Array([255, 216, 255]), "image/jpeg"],
   [new TextEncoder().encode("GIF89a"), "image/gif"],
@@ -238,7 +238,7 @@ it.each([
   [new Uint8Array(), "application/octet-stream"],
 ])(
   "serves decrypted attachment bytes with the detected safe type %s -> %s",
-  async (bytes, type) => {
+  async ([bytes, type]) => {
     const url = await uploadAttachment(new File([bytes], "untrusted.html"), createItem());
     const objectUrl = await attachmentUrl(url);
     try {
@@ -269,7 +269,7 @@ it("refuses external attachment URLs and mismatched IDs from the server", async 
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(createUrl).toHaveBeenCalledTimes(2);
 });
-it.each(["gcm", "foreign-vault"])(
+it.for(["gcm", "foreign-vault"])(
   "SA-05: rejects unauthenticated %s attachments without caching and recovers on valid retry",
   async (kind) => {
     const vault = initial.bundle.vaults[0];
@@ -524,7 +524,7 @@ it("preserves unsent attachments through viewer downgrade, backup, restore, and 
   }
 });
 
-it.each([
+it.for([
   { downgrade: "viewer", concurrent: false, expectedBase: 3 },
   { downgrade: "viewer", concurrent: true, expectedBase: 4 },
   { downgrade: "revoked", concurrent: true, expectedBase: 4 },
@@ -652,7 +652,7 @@ it.each([
   },
 );
 
-it.each([
+it.for([
   { operation: "edit", keyVersion: 1, title: "Edited after restore" },
   { operation: "rotation", keyVersion: 2, title: "Offline edit" },
 ])(
@@ -737,7 +737,7 @@ it.each([
   },
 );
 
-it.each([
+it.for([
   { choice: "local", version: 2, received: 0, error: "巻き戻し" },
   { choice: "remote", version: 2, received: 0, error: "巻き戻し" },
   { choice: "both", version: 2, received: 0, error: "巻き戻し" },
@@ -852,7 +852,7 @@ it("restores a viewer's confirmed snapshot offline without displaying new unsent
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each(["current", "legacy"] as const)(
+it.for(["current", "legacy"] as const)(
   "syncs a confirmed version-three page restored from a %s backup",
   async (format) => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);

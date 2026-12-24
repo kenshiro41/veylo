@@ -26,7 +26,7 @@ import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
-it.each([false, true])(
+it.for([false, true])(
   "upgrades offline edits and attachments after rotation, including lost uploads: %s",
   async (alreadyUploaded) => {
     const item = createItem();
@@ -160,14 +160,14 @@ it("disconnects the cloud session while keeping local data", async () => {
   });
   expect(await currentDb().items.count()).toBe(1);
 });
-it.each([
+it.for([
   [new ApiError(401, {}), "ログイン"],
   [new ApiError(403, {}), "端末承認"],
   [new ApiError(500, {}), "500"],
   [new Error("specific failure"), "specific failure"],
   [undefined, "処理に失敗"],
   [null, "処理に失敗"],
-])("reports a useful user-visible failure for %s", (error, expected) => {
+])("reports a useful user-visible failure for %s", ([error, expected]) => {
   report(error);
   expect(useVault.getState().error).toContain(expected);
 });

@@ -45,7 +45,7 @@ it("waits for scheduled auth cleanup and reports database failures", async () =>
     scheduled({ scheduledTime: Date.now(), cron: "0 * * * *", noRetry() {} }, env),
   ).rejects.toThrow("D1 unavailable");
 });
-it.each([
+it.for([
   ["/auth/register/options", "POST"],
   ["/auth/register/verify", "POST"],
   ["/auth/login/options", "POST"],
@@ -53,7 +53,7 @@ it.each([
   ["/turnstile/status", "GET"],
 ])(
   "rejects unverified requests to %s even when a valid session cookie is present",
-  async (path, method) => {
+  async ([path, method]) => {
     const response = await call(path, method === "POST" ? {} : undefined, method, {}, false);
     expect(await result(response)).toEqual({
       status: 403,
@@ -64,7 +64,7 @@ it.each([
     expect(accounts.register).not.toHaveBeenCalled();
   },
 );
-it.each([
+it.for([
   ["/auth/reauth/options", "POST"],
   ["/auth/reauth/verify", "POST"],
   ["/sync", "POST"],
@@ -74,7 +74,7 @@ it.each([
   [`/pages/${crypto.randomUUID()}/socket`, "GET"],
 ])(
   "rejects anonymous unverified requests to %s before storage or authentication",
-  async (path, method) => {
+  async ([path, method]) => {
     const response = await call(
       path,
       method === "POST" ? {} : undefined,
@@ -175,7 +175,7 @@ it("validates Turnstile on the server and grants a signed Secure cookie without 
   );
   expect((await call("/keys", undefined, "GET", { Cookie: human }, false)).status).toBe(401);
 });
-it.each([
+it.for([
   { success: false, "error-codes": ["timeout-or-duplicate"] },
   { success: true, hostname: "evil.example", action: "api" },
   { success: true, hostname: "localhost", action: "login" },
@@ -238,8 +238,8 @@ it("accepts official dummy verification only on local development origins", asyn
     (await call("/turnstile/verify", { token: "XXXX.DUMMY.TOKEN.XXXX" }, "POST", {}, false)).status,
   ).toBe(200);
 });
-it.each([undefined, "", "x".repeat(2049), 123])(
-  "rejects an invalid Turnstile token before validation",
+it.for([undefined, "", "x".repeat(2049), 123])(
+  "rejects an invalid Turnstile token %j before validation",
   async (token) => {
     const fetch = vi.spyOn(globalThis, "fetch");
     expect((await call("/turnstile/verify", { token }, "POST", {}, false)).status).toBe(400);

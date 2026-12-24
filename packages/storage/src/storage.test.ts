@@ -62,14 +62,14 @@ it("loads absent and persisted bundles", async () => {
   await db.meta.put({ key: "bundle", value });
   expect(await db.bundle()).toEqual(value);
 });
-it.each([
+it.for([
   ["apply", false],
   ["apply", true],
   ["quarantine", false],
   ["quarantine", true],
 ] as const)(
   "rejects a cross-vault page ID collision during %s (pending: %s)",
-  async (operation, pending) => {
+  async ([operation, pending]) => {
     const item = encryptedItem();
     await db.apply(syncEvent(item));
     if (pending) await db.save({ ...item, revisionId: crypto.randomUUID() });
@@ -119,7 +119,7 @@ it("retains a newer valid conflict when an older rejected event arrives", async 
   expect((await db.items.get(item.id))?.version).toBe(1);
   expect(await db.meta.get(`quarantine:${item.vaultId}:${item.id}`)).toBeUndefined();
 });
-it.each([
+it.for([
   { rejectedVersion: 2, expectedBase: 3 },
   { rejectedVersion: 3, expectedBase: 3 },
   { rejectedVersion: 4, expectedBase: 4 },

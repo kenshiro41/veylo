@@ -139,7 +139,7 @@ it("skips polling a locked vault that already has keys and resumes polling after
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.poll).toHaveBeenCalledOnce();
 });
-it.each(["pointerdown", "keydown"])(
+it.for(["pointerdown", "keydown"])(
   "resets the idle deadline on %s and locks only an open vault",
   async (activity) => {
     mount();
@@ -201,7 +201,7 @@ it("reports initialization and automatic lock failures", async () => {
     expect.objectContaining({ message: "Lock failed" }) as unknown,
   );
 });
-it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
+it.for(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
   "checks the idle deadline before accepting %s after suspension",
   async (event) => {
     mount();
@@ -212,7 +212,7 @@ it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
     expect(vault.lock).toHaveBeenCalledOnce();
   },
 );
-it.each(["pagehide", "pageshow"])(
+it.for(["pagehide", "pageshow"])(
   "locks only the current tab on %s around a cached page restoration without broadcasting",
   async (type) => {
     const listeners = vi.spyOn(window, "addEventListener");

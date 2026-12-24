@@ -5,7 +5,7 @@ import { decryptAttachment, encryptAttachment, encryptItem, decryptItem } from "
 import { openKeyHistory, sealKeyHistorySegment } from "./key-history";
 import { aes, random } from "./primitives";
 
-it.each(["personal", "workspace"] as const)(
+it.for(["personal", "workspace"] as const)(
   "migrates a full %s legacy history and retains old data without exposing future keys",
   async (kind) => {
     const scope = { kind, vaultId: crypto.randomUUID() };

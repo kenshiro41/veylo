@@ -147,7 +147,7 @@ it("binds challenges and limits reauth allowCredentials to the current user with
     expect.objectContaining({ purpose: "login", userId, sessionId: null }) as unknown,
   );
 });
-it.each(["login", "reauth"] as const)(
+it.for(["login", "reauth"] as const)(
   "rejects invalid user handles during %s without side effects",
   async (purpose) => {
     authentication();
@@ -231,7 +231,7 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
     ),
   ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
 });
-it.each(["login", "reauth"] as const)(
+it.for(["login", "reauth"] as const)(
   "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified %s assertions",
   async (purpose) => {
     authentication();
@@ -627,7 +627,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }) as unknown,
   );
 });
-it.each(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
+it.for(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
   "reports %s when authorization expires before attachment storage",
   async (error) => {
     const item = encryptedItem({ vaultId: bundle.vaults[0].id });

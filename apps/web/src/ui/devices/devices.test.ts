@@ -119,7 +119,7 @@ it("requests no device data before login and device approval", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each(["gate", "settings"])(
+it.for(["gate", "settings"])(
   "shows and copies the pending browser's full approval request in %s",
   async (screen) => {
     const session = testSession(false);
@@ -157,7 +157,7 @@ it.each(["gate", "settings"])(
   },
 );
 
-it.each(["revoked", "unmatched"] as const)(
+it.for(["revoked", "unmatched"] as const)(
   "offers no approval for a link to an %s device",
   async (status) => {
     const row = device(status === "unmatched" ? "pending" : status);
@@ -254,7 +254,7 @@ it("uses an approval link only to select the exact pending device before confirm
   }
 });
 
-it.each(["/#approve-device=invalid", "/?device=invalid#approve-device=invalid"])(
+it.for(["/#approve-device=invalid", "/?device=invalid#approve-device=invalid"])(
   "discards a malformed approval link without contacting the API: %s",
   (path) => {
     const originalUrl = location.href;
@@ -446,7 +446,7 @@ it("ends the current browser's revoked session without refetching protected data
   ]);
 });
 
-it.each(["unmount", "unapproved"])(
+it.for(["unmount", "unapproved"])(
   "cancels pending requests after %s without showing an error",
   async (reason) => {
     let signal: AbortSignal | null | undefined;

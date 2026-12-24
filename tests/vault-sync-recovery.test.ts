@@ -280,7 +280,7 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   expect(useVault.getState().items[0].title).toBe("newer edit");
   expect(await currentDb().items.count()).toBe(1);
 });
-it.each(["backup", "delete"])("flushes pending editor changes before %s", async (operation) => {
+it.for(["backup", "delete"])("flushes pending editor changes before %s", async (operation) => {
   const item = createItem();
   await save(item);
   const flush = () => {

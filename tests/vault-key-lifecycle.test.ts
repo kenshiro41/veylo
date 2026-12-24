@@ -72,7 +72,7 @@ async function prepareInterruptTarget(
   return () => rotate(vaultId, recovery);
 }
 
-it.each(["unlock", "restore", "create", "rotate"] as const)(
+it.for(["unlock", "restore", "create", "rotate"] as const)(
   "does not reopen when locking interrupts %s",
   async (operation) => {
     const item = createItem();
@@ -120,7 +120,7 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
     }
   },
 );
-it.each(["history", "conflicts"] as const)(
+it.for(["history", "conflicts"] as const)(
   "does not return decrypted %s after locking during decryption",
   async (operation) => {
     const item = createItem();

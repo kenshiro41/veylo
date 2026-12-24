@@ -304,13 +304,13 @@ it("removes preview when the vault locks", async () => {
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
-it.each([
+it.for([
   ["この端末を残す", "local"],
   ["別の端末を残す", "remote"],
   ["両方を残す", "both"],
 ] as const)(
   "compares both branches and resolves the displayed conflict using %s",
-  async (label, choice) => {
+  async ([label, choice]) => {
     const item = createItem();
     const conflict = {
       id: item.id,
@@ -489,7 +489,7 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
   expect(region?.querySelectorAll("ol > li")).toHaveLength(2);
 });
 
-it.each(["success", "missing", "late"] as const)(
+it.for(["success", "missing", "late"] as const)(
   "handles %s attachment resolution and releases owned URLs",
   async (outcome) => {
     const pending = Promise.withResolvers<string>();
@@ -537,7 +537,7 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
   expect(mocks.restoreRevision).toHaveBeenCalledTimes(2);
 });
 
-it.each(["page", "account"] as const)("discards selected history on %s change", async (scope) => {
+it.for(["page", "account"] as const)("discards selected history on %s change", async (scope) => {
   await previewRevision([{ type: "paragraph", content: "Previous private content" }]);
   mocks.history.mockResolvedValue({ items: [], nextCursor: null, hasMore: false, reset: false });
   if (scope === "page") useVault.setState({ selected: crypto.randomUUID() });

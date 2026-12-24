@@ -47,7 +47,7 @@ const authOpts = () => ({
   deviceId: optionDeviceId,
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "recovers sharing-key publication after a lost response: %s",
   async (lostResponse) => {
     const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared notes");
@@ -154,7 +154,7 @@ it("keeps local edits through cancelled reauthentication and a committed leave w
     expect.objectContaining({ id: workspace.id, revoked: true }),
   );
 });
-it.each(["register", "login"] as const)(
+it.for(["register", "login"] as const)(
   "connects an approved %s session and validates the local account before syncing",
   async (mode) => {
     let remoteBundle: KeyBundle = initial.bundle;

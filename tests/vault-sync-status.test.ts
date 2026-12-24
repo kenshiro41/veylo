@@ -206,7 +206,7 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
   }
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "flushes before revocation without sending the draft (quota failure=%s)",
   async (failed) => {
     const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
@@ -275,7 +275,7 @@ it("checks history when a saved ACK is newer than the server head and the pull c
   }
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "triggers sync on WS status when db.queue is empty but an unuploaded attachment exists (selective=%s)",
   async (selective) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -313,7 +313,7 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
+it.for([false, true])(
   "does not trigger WS status sync for non-writable uploaded=0 attachments, and uploads them once write role is restored (selective=%s)",
   async (selective) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -387,7 +387,7 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
+it.for([false, true])(
   "does not retry held drafts on unchanged WS status and syncs new edits (selective=%s)",
   async (selective) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");

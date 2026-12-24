@@ -186,6 +186,25 @@
       }
     },
     {
+      "files": [
+        "apps/**/*.test.{ts,tsx}",
+        "packages/**/*.test.{ts,tsx}",
+        "tests/**/*.test.{ts,tsx}"
+      ],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/consistent-each-for": [
+          "error",
+          {
+            "test": "for",
+            "it": "for",
+            "describe": "for",
+            "suite": "for"
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/*/src/**/*.{ts,tsx}", "apps/api/src/**/*.{ts,tsx}"],
       "excludeFiles": [
         "**/*.test.*",

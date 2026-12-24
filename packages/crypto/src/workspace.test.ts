@@ -293,7 +293,7 @@ it("rejects mis-scoped segmented wraps and keeps the last representable generati
     retired.fill(0);
   }
 });
-it.each([0, 31, 33, 32 * 102])(
+it.for([0, 31, 33, 32 * 102])(
   "rejects an authenticated workspace key with %i bytes",
   async (size) => {
     const id = crypto.randomUUID();

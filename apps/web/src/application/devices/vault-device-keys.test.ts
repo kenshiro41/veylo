@@ -1791,7 +1791,7 @@ it("keeps server-approved vault locked without user-provided confirmation", asyn
   expect(await currentDb().bundle()).toBeUndefined();
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "requires and consumes the out-of-band approval before PRF (%s) or Grant unlock",
   async (prf) => {
     const target = await generateDeviceKeyPair(crypto.randomUUID());
@@ -1925,7 +1925,7 @@ it("rotates after direct pairing resolves an uncertain approval while retaining 
   expect(state.grants.get(dev2)?.accessKeyVersion).toBe(2);
 });
 
-it.each(["closed", "expired"] as const)(
+it.for(["closed", "expired"] as const)(
   "does not publish a grant or pin when an OOB request is %s during reauthentication",
   async (outcome) => {
     const state = emptyCloudState(crypto.randomUUID());
@@ -1988,7 +1988,7 @@ it.each(["closed", "expired"] as const)(
   },
 );
 
-it.each([false, true])(
+it.for([false, true])(
   "automatically issues only one QR request when the response is lost: %s",
   async (loseResponse) => {
     const target = await generateDeviceKeyPair(crypto.randomUUID());

@@ -60,7 +60,7 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   expect(await db.queue.toArray()).toEqual(queued);
   expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toEqual({ item: bad });
 });
-it.each(["pull", "conflict"])(
+it.for(["pull", "conflict"])(
   "keeps the cursor, trusted state and outbox if an unauthenticated %s cannot be persisted",
   async (channel) => {
     const db = store();

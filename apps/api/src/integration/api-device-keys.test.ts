@@ -1357,7 +1357,7 @@ it("offers legacy key enrollment only when the login cookie matches the requeste
   });
 });
 
-it.each([
+it.for([
   { status: "revoked", responseStatus: 401, error: "DEVICE_REVOKED" },
   { status: "rejected", responseStatus: 401, error: "SESSION_EXPIRED" },
   { status: null, responseStatus: 401, error: "SESSION_EXPIRED" },

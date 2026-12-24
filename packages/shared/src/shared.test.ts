@@ -56,7 +56,7 @@ it("projects independently encrypted navigation and preserves the legacy wire sh
     },
   });
 });
-it.each([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000000g"])(
+it.for([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000000g"])(
   "rejects invalid UUID %j",
   (value) => expect(v.safeParse(idSchema, value).success).toBe(false),
 );
@@ -105,7 +105,7 @@ it("requires exactly one notes vault and distinct vault IDs and kinds", () => {
   }
   expect(v.safeParse(keyBundleSchema, { ...legacy.bundle, vaults: [notes] }).success).toBe(true);
 });
-it.each([
+it.for([
   { v: 2 },
   { iv: "A".repeat(15) },
   { iv: "A".repeat(17) },
@@ -119,7 +119,7 @@ it.each([
     false,
   );
 });
-it.each([
+it.for([
   { keyVersion: 0 },
   { keyVersion: -1 },
   { keyVersion: 1.5 },
@@ -173,12 +173,12 @@ it("binds mutations and sync events to the exact revision and validates version 
   expect(v.parse(conflictSchema, { item, version: 1 })).toEqual({ item, version: 1 });
   expect(v.safeParse(conflictSchema, { item, version: 0 }).success).toBe(false);
 });
-it.each([
+it.for([
   [0, true],
   [1, true],
   [-1, false],
   [1.5, false],
-] as const)("validates selected page version %s in a sync status", (version, accepted) => {
+] as const)("validates selected page version %s in a sync status", ([version, accepted]) => {
   expect(
     v.safeParse(syncStatusSchema, {
       type: "status",

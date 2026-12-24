@@ -175,7 +175,7 @@ it("accepts compatible key updates and a single-version rotation, rejecting stal
   accounts.account.mockImplementationOnce(async () => {});
   expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
 });
-it.each(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
+it.for(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
   "rejects a key update that changes %s",
   async (kind) => {
     const changed = structuredClone(bundle);
@@ -225,12 +225,12 @@ it("rejects skipping a vault key version even when its old key and the other vau
   });
   expect(accounts.updateKeys).not.toHaveBeenCalled();
 });
-it.each(["0", "1", "9007199254740991"])("accepts safe sync cursor %s", async (cursor) => {
+it.for(["0", "1", "9007199254740991"])("accepts safe sync cursor %s", async (cursor) => {
   items.pull.mockResolvedValueOnce({ events: [], cursor: Number(cursor), more: false });
   expect((await call(`/sync?cursor=${cursor}`)).status).toBe(200);
   expect(items.pull).toHaveBeenCalledWith(userId, Number(cursor));
 });
-it.each(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
+it.for(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
   "rejects unsafe sync cursor %s",
   async (cursor) => {
     expect((await call(`/sync?cursor=${cursor}`)).status).toBe(400);

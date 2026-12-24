@@ -7,7 +7,7 @@ import { requireValue } from "../../../tests/fixtures/required";
 import { synchronize, withSyncLock } from "./index";
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
-it.each(["mismatch", "duplicate", "beyond", "unknown-vault"])(
+it.for(["mismatch", "duplicate", "beyond", "unknown-vault"])(
   "rejects a %s pull page without advancing the persisted cursor",
   async (kind) => {
     const db = store();
