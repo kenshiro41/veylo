@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { unlockPasskey } from "../fixtures/browser/veylo.fixture";
 import { openSample, selectSampleText } from "./editor-style.fixture";
 
@@ -7,9 +7,19 @@ test("PC のブロックメニューは本文の上下中央に揃い、狭い�
   await openSample(page);
   const menu = page.locator(".bn-side-menu");
   const blocks = page.locator(".bn-editor .bn-block-content");
+  const verifiedTypes = new Set<string>();
+  let checkedBlocks = 0;
+  let hiddenToggleChildren = 0;
   for (const block of await blocks.all()) {
-    if (!(await block.isVisible())) continue;
     const type = await block.getAttribute("data-content-type");
+    if (!(await block.isVisible())) {
+      // Collapsed toggle headings hide their child paragraphs until expanded.
+      expect(type).toBe("paragraph");
+      expect((await block.textContent())?.trim()).toBe("見出しの子ブロック");
+      hiddenToggleChildren += 1;
+      continue;
+    }
+    if (!type) throw new Error("Missing data-content-type on visible block");
     // Center the block below the sticky header before entering it. A scroll
     // caused by hover itself can hide the side menu after the pointer arrives.
     await page.mouse.move(0, 0);
@@ -37,7 +47,25 @@ test("PC のブロックメニューは本文の上下中央に揃い、狭い�
         { message: `${type}: メニューと本文の中心が揃う` },
       )
       .toBeLessThan(1);
+    verifiedTypes.add(type);
+    checkedBlocks += 1;
   }
+  expect(hiddenToggleChildren).toBe(3);
+  expect(checkedBlocks).toBeGreaterThanOrEqual(24);
+  expect([...verifiedTypes].toSorted()).toEqual([
+    "bulletListItem",
+    "checkListItem",
+    "codeBlock",
+    "divider",
+    "file",
+    "heading",
+    "image",
+    "numberedListItem",
+    "paragraph",
+    "quote",
+    "table",
+    "toggleListItem",
+  ]);
   const last = page.getByText("最後の段落", { exact: true });
   await page.setViewportSize({ width: 390, height: 1000 });
   await last.hover();
@@ -371,6 +399,81 @@ test("reduced-motion指定時はネストブロックのインデント線transi
   expect(indentTransition).toBe("none");
 });
 
+async function readPersistedItemRevisions(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(
+    async () =>
+      new Promise<Record<string, string>>((resolve, reject) => {
+        const rawRegistry = localStorage.getItem("veylo-accounts-v1");
+        const parsed: unknown = rawRegistry ? JSON.parse(rawRegistry) : null;
+        const activeId =
+          parsed &&
+          typeof parsed === "object" &&
+          "activeAccountId" in parsed &&
+          typeof parsed.activeAccountId === "string"
+            ? parsed.activeAccountId
+            : null;
+        if (!activeId) {
+          reject(new Error("Missing active account ID"));
+          return;
+        }
+        const open = indexedDB.open(`veylo-account-${activeId}`);
+        open.addEventListener("error", () =>
+          reject(open.error ?? new Error("Failed to open IndexedDB")),
+        );
+        open.onsuccess = () => {
+          const db = open.result;
+          let revisions: Record<string, string> = {};
+          let settled = false;
+          const fail = (cause: unknown) => {
+            if (settled) return;
+            settled = true;
+            db.close();
+            reject(cause instanceof Error ? cause : new Error(String(cause)));
+          };
+          let tx: IDBTransaction;
+          try {
+            tx = db.transaction(["items"], "readonly");
+          } catch (error) {
+            fail(error);
+            return;
+          }
+          const req = tx.objectStore("items").getAll();
+          req.addEventListener("error", () => fail(req.error));
+          req.onsuccess = () => {
+            const next: Record<string, string> = {};
+            const rows: unknown[] = Array.isArray(req.result) ? req.result : [];
+            for (const row of rows) {
+              if (
+                row &&
+                typeof row === "object" &&
+                "id" in row &&
+                typeof row.id === "string" &&
+                "item" in row &&
+                row.item &&
+                typeof row.item === "object" &&
+                "revisionId" in row.item &&
+                typeof row.item.revisionId === "string"
+              ) {
+                next[row.id] = row.item.revisionId;
+              }
+            }
+            revisions = next;
+          };
+          tx.addEventListener("error", () => fail(tx.error ?? req.error));
+          tx.addEventListener("abort", () =>
+            fail(tx.error ?? new Error("IndexedDB transaction aborted")),
+          );
+          tx.addEventListener("complete", () => {
+            if (settled) return;
+            settled = true;
+            db.close();
+            resolve(revisions);
+          });
+        };
+      }),
+  );
+}
+
 test("キーボードショートカットで本文を Undo/Redo でき、ロックと再読込後も維持される", async ({
   page,
 }) => {
@@ -379,12 +482,19 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
 
   await page.locator(".bn-trailing-block").click();
   await expect(page.getByLabel("ページ本文")).toBeFocused();
-  await page.keyboard.type("undo-probe");
+  const syncStatus = page.getByTestId("sync-status-button");
+  await expect(syncStatus).toHaveAccessibleName("この端末に保存");
   const probe = page.getByText("undo-probe", { exact: true });
+  const beforeRevisions = await readPersistedItemRevisions(page);
+  await page.keyboard.type("undo-probe");
   await expect(probe).toBeVisible();
-
-  // Wait past the 450ms autosave debounce before undoing so Undo persistence is also verified.
-  await page.waitForTimeout(600);
+  await expect
+    .poll(async () => {
+      const current = await readPersistedItemRevisions(page);
+      return Object.entries(current).some(([id, rev]) => beforeRevisions[id] !== rev);
+    })
+    .toBe(true);
+  await expect(syncStatus).toHaveAccessibleName("この端末に保存");
 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(probe).toHaveCount(0);

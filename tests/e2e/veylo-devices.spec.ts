@@ -234,7 +234,6 @@ async function approveSecondDevice(
   expect((await api(newPage, "/sync?cursor=0")).status).toBe(403);
   const list = v.parse(v.array(deviceSchema), (await api(page, "/devices")).body);
   const pending = requireValue(list.find((d) => d.status === "pending"));
-  expect(pending).toBeTruthy();
   const pageSockets: string[] = [];
   newPage.on("websocket", (socket) => pageSockets.push(new URL(socket.url()).pathname));
   await copyPasskey(otherAuth, auth);

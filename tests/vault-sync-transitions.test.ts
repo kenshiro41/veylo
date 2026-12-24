@@ -39,6 +39,7 @@ function stubSelectiveSocket(
   options: { asyncOpen?: boolean } = {},
 ) {
   FakeSocket.instances = [];
+  const socketErrors: unknown[] = [];
   const handle = (sock: FakeSocket, data: string) => {
     if (data === "ping") {
       const selected = useVault.getState().selected;
@@ -46,7 +47,9 @@ function stubSelectiveSocket(
       const page = selected ? { id: selected, version } : undefined;
       statusFrame(events.length, workspaces, page)
         .then((st) => sock.deliver(st))
-        .catch(() => {});
+        .catch((error: unknown) => {
+          socketErrors.push(error);
+        });
       return;
     }
     const parsed = parseWsFrame(data);
@@ -82,7 +85,10 @@ function stubSelectiveSocket(
       }
     },
   );
-  return () => requireValue(FakeSocket.instances.at(-1));
+  return {
+    latestSocket: () => requireValue(FakeSocket.instances.at(-1)),
+    socketErrors,
+  };
 }
 
 it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 iteration per edit", async () => {
@@ -104,12 +110,13 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
       return syncPullResponse(path, events);
     }),
   );
-  const latestSocket = stubSelectiveSocket([w1], events, { asyncOpen: true });
+  const { latestSocket, socketErrors } = stubSelectiveSocket([w1], events, { asyncOpen: true });
   const item = { ...createItem(), title: "Existing" };
   await save(item);
   const firstMutationId = (await currentDb().queue.toArray())[0].id;
   useVault.setState({ session: testSession(), selected: item.id });
   const stop = subscribeVaultConnection();
+  let onlineSpy: { mockRestore: () => void } | undefined;
   try {
     await expect.poll(() => useVault.getState().pending).toBe(0);
     expect(events[0].mutationId).toBe(firstMutationId);
@@ -118,12 +125,13 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     httpPaths.length = 0;
     await updatePage(item.id, { title: "Edited once" });
     await expect.poll(() => useVault.getState().pending).toBe(0);
+    // Bounded negative observation window: assert no redundant HTTP pull or conflict scan fires after convergence.
     await new Promise((r) => setTimeout(r, 40));
     expect(httpPaths).toEqual([]);
     expect(conflictsSpy.mock.calls.length).toBe(1);
 
     let online = false;
-    const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+    onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
     latestSocket().close(1006, "");
     await updatePage(item.id, { title: "Offline edit" });
     const offlineMutationId = (await currentDb().queue.toArray())[0].id;
@@ -132,12 +140,21 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     online = true;
     window.dispatchEvent(new Event("online"));
     await expect.poll(() => useVault.getState().pending).toBe(0);
+    // Bounded negative observation window: assert reconnect sync triggers zero redundant HTTP calls or extra conflict scans.
     await new Promise((r) => setTimeout(r, 40));
     expect(httpPaths).toEqual([]);
     expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
     expect(conflictsSpy.mock.calls.length).toBe(1);
-    onlineSpy.mockRestore();
+    expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
+    onlineSpy?.mockRestore();
     stop();
   }
 });
@@ -161,7 +178,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
       return Response.json(path === "/api/workspaces" ? workspaces : { events: [], cursor: 0 });
     }),
   );
-  const latestSocket = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
+  const { latestSocket, socketErrors } = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
   const session = testSession();
   useVault.setState({ session, workspaceId: w1.id });
   const stop = subscribeVaultConnection();
@@ -169,11 +186,13 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     await expect.poll(() => latestSocket().readyState).toBe(1);
     httpPaths.length = 0;
     await switchWorkspace(w2.id);
+    // Bounded negative observation window: assert workspace switch triggers zero redundant HTTP requests.
     await new Promise((r) => setTimeout(r, 60));
     expect(httpPaths).toEqual([]);
 
     const sentBefore = latestSocket().sent.length;
     useVault.setState({ selected: "" });
+    // Bounded negative observation window: assert empty selected pageId emits no WS read frame.
     await new Promise((r) => setTimeout(r, 50));
     const reads = latestSocket()
       .sent.slice(sentBefore)
@@ -205,6 +224,14 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     useVault.setState({ session });
     await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
     await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
+    expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
     stop();
   }
@@ -246,7 +273,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
 
   let serverVersion = 2;
   let currentRemote: EncryptedItem = remoteV2;
-  const getSocket = installConflictWs(w1, item.id, navEvents, {
+  const { getSocket, socketErrors } = installConflictWs(w1, item.id, navEvents, {
     getState: () => ({ serverVersion, currentRemote }),
     advance: (next) => {
       currentRemote = next;
@@ -278,6 +305,14 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
       title: "Merged local title",
       favorite: true,
     });
+    expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
     stop();
   }
@@ -293,11 +328,14 @@ function installConflictWs(
   },
 ) {
   FakeSocket.instances = [];
+  const socketErrors: unknown[] = [];
   const handle = (sock: FakeSocket, data: string) => {
     if (data === "ping") {
       statusFrame(1, [w1], { id: itemId, version: 1 })
         .then((st) => sock.deliver(st))
-        .catch(() => {});
+        .catch((error: unknown) => {
+          socketErrors.push(error);
+        });
       return;
     }
     const parsed = parseWsFrame(data);
@@ -333,7 +371,10 @@ function installConflictWs(
       }
     },
   );
-  return () => requireValue(FakeSocket.instances.at(-1));
+  return {
+    getSocket: () => requireValue(FakeSocket.instances.at(-1)),
+    socketErrors,
+  };
 }
 
 it("recovers from 422 during hydratePages on remove and preserves outbox across 401/lock", async () => {
@@ -376,11 +417,14 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     }),
   );
   FakeSocket.instances = [];
+  const socketErrors: unknown[] = [];
   const handle = (sock: FakeSocket, data: string) => {
     if (data === "ping") {
       statusFrame(1, [w1])
         .then((st) => sock.deliver(st))
-        .catch(() => {});
+        .catch((error: unknown) => {
+          socketErrors.push(error);
+        });
       return;
     }
     const parsed = parseWsFrame(data);
@@ -432,6 +476,14 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await lockVault();
     await openVault(initial.recoveryKey);
     expect(await currentDb().queue.toArray()).toEqual(savedQueue);
+    expect(socketErrors).toEqual([]);
+  } catch (error) {
+    if (socketErrors.length > 0) {
+      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+        cause: error,
+      });
+    }
+    throw error;
   } finally {
     stop();
   }
