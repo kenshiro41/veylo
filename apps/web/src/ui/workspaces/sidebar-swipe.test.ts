@@ -600,3 +600,327 @@ it("discards transient swipe state on pointercancel, viewport resize, and works 
     await page.viewport(prevW, prevH);
   }
 });
+
+it("blocks left-edge open swipe while modal/popup overlays are open or starting on the compact editor dock, without blocking generic toolbars or non-interactive overlays", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    for (const role of ["menu", "listbox", "alertdialog"] as const) {
+      const overlay = document.createElement("div");
+      overlay.setAttribute("role", role);
+      overlay.style.cssText =
+        role === "listbox"
+          ? "position: fixed; width: 100px; height: 40px;"
+          : "width: 100px; height: 40px;";
+      document.body.appendChild(overlay);
+      try {
+        dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+        dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+        dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+        await expect.element(sidebar).not.toBeVisible();
+      } finally {
+        overlay.remove();
+      }
+    }
+
+    // Hidden / aria-hidden / inert / display:none / pointer-events:none / opacity:0 overlays and inline listboxes must NOT block edge swipe
+    for (const setup of [
+      (el: HTMLDivElement) => {
+        el.hidden = true;
+      },
+      (el: HTMLDivElement) => {
+        el.setAttribute("aria-hidden", "true");
+      },
+      (el: HTMLDivElement) => {
+        el.setAttribute("inert", "");
+      },
+      (el: HTMLDivElement) => {
+        el.style.display = "none";
+      },
+      (el: HTMLDivElement) => {
+        el.style.visibility = "collapse";
+      },
+      (el: HTMLDivElement) => {
+        el.style.pointerEvents = "none";
+      },
+      (el: HTMLDivElement) => {
+        el.style.opacity = "0";
+      },
+      (el: HTMLDivElement) => {
+        el.setAttribute("role", "listbox");
+      },
+    ]) {
+      const inactive = document.createElement("div");
+      inactive.setAttribute("role", "dialog");
+      inactive.style.cssText = "width: 100px; height: 40px;";
+      setup(inactive);
+      document.body.appendChild(inactive);
+      try {
+        dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+        dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+        dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+        await expect.element(sidebar).toBeVisible();
+        // Close back with a swipe on the sidebar dialog itself (must NOT block close)
+        const sidebarEl = sidebar.element();
+        dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+        dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+        dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+        await expect.element(sidebar).not.toBeVisible();
+      } finally {
+        inactive.remove();
+      }
+    }
+
+    // Visible non-sidebar overlay blocks close swipe while sidebar is open
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+    const blockingMenu = document.createElement("div");
+    blockingMenu.setAttribute("role", "menu");
+    blockingMenu.style.cssText = "width: 100px; height: 40px;";
+    document.body.appendChild(blockingMenu);
+    try {
+      const sidebarEl = sidebar.element();
+      dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      blockingMenu.remove();
+    }
+    const sidebarEl = sidebar.element();
+    dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    // Editor compact dock blocks open swipe, while a non-scrollable generic toolbar does not
+    const editorDock = document.createElement("div");
+    editorDock.setAttribute("data-testid", "compact-editor-dock");
+    editorDock.style.cssText = "width: 120px; height: 44px;";
+    main.appendChild(editorDock);
+    try {
+      dispatchTouchPointer(editorDock, "pointerdown", { clientX: 16, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+    } finally {
+      editorDock.remove();
+    }
+
+    const toolbar = document.createElement("div");
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.style.cssText = "width: 120px; height: 44px;";
+    main.appendChild(toolbar);
+    try {
+      dispatchTouchPointer(toolbar, "pointerdown", { clientX: 16, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      toolbar.remove();
+    }
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
+
+it("skips overlay DOM queries on non-edge pointerdown and honors native :popover-open state", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    const querySpy = vi.spyOn(document, "querySelectorAll");
+    try {
+      dispatchTouchPointer(main, "pointerdown", { clientX: 160, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 280, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 280, clientY: 300 });
+      expect(querySpy).not.toHaveBeenCalled();
+    } finally {
+      querySpy.mockRestore();
+    }
+
+    const nativePopover = document.createElement("div");
+    nativePopover.setAttribute("popover", "manual");
+    nativePopover.style.cssText = "width: 100px; height: 40px;";
+    document.body.appendChild(nativePopover);
+    try {
+      nativePopover.showPopover();
+      dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+
+      nativePopover.hidePopover();
+      dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      if (nativePopover.matches(":popover-open")) nativePopover.hidePopover();
+      nativePopover.remove();
+    }
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
+
+it("avoids :popover-open selector errors when unsupported and stops listbox popup checks at sidebar boundary", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  const supportsSpy = vi.spyOn(CSS, "supports").mockReturnValue(false);
+  const querySpy = vi
+    .spyOn(document, "querySelectorAll")
+    .mockImplementation((selectors: string) => {
+      if (selectors.includes(":popover-open")) {
+        throw new DOMException("unsupported selector", "SyntaxError");
+      }
+      return document.body.querySelectorAll(selectors);
+    });
+  const origMatchesValue: unknown = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "matches",
+  )?.value;
+  const matchesSpy = vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selectors: string,
+  ) {
+    if (selectors.includes(":popover-open")) {
+      throw new DOMException("unsupported selector", "SyntaxError");
+    }
+    return typeof origMatchesValue === "function"
+      ? Boolean(Reflect.apply(origMatchesValue, this, [selectors]))
+      : false;
+  });
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    // Left-edge swipe still opens the sidebar without throwing when :popover-open is unsupported.
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    const sidebarEl = sidebar.element();
+    // Inline listbox inside the fixed sidebar must not be misclassified as a popup overlay.
+    const inlineList = document.createElement("div");
+    inlineList.setAttribute("role", "listbox");
+    inlineList.style.cssText = "width: 100px; height: 40px;";
+    sidebarEl.appendChild(inlineList);
+    try {
+      dispatchTouchPointer(sidebarEl, "pointerdown", { clientX: 240, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+      await expect.element(sidebar).not.toBeVisible();
+    } finally {
+      inlineList.remove();
+    }
+
+    // Re-open, then verify an absolute-positioned popup listbox inside sidebar still blocks close.
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    const popupList = document.createElement("div");
+    popupList.setAttribute("role", "listbox");
+    popupList.style.cssText = "position: absolute; width: 100px; height: 40px;";
+    sidebar.element().appendChild(popupList);
+    try {
+      dispatchTouchPointer(sidebar.element(), "pointerdown", { clientX: 240, clientY: 300 });
+      dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+      dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+      await expect.element(sidebar).toBeVisible();
+    } finally {
+      popupList.remove();
+    }
+  } finally {
+    matchesSpy.mockRestore();
+    querySpy.mockRestore();
+    supportsSpy.mockRestore();
+    await page.viewport(prevW, prevH);
+  }
+});
+
+it("allows sidebar swipe while non-blocking popover notifications are open and still blocks plain popovers", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  await page.viewport(390, 844);
+  const alertToast = document.createElement("div");
+  alertToast.setAttribute("popover", "manual");
+  alertToast.setAttribute("role", "alert");
+  alertToast.textContent = "同期エラー";
+  alertToast.style.cssText =
+    "position: fixed; bottom: 16px; left: 16px; width: 200px; height: 48px;";
+  const statusToast = document.createElement("div");
+  statusToast.setAttribute("popover", "manual");
+  statusToast.setAttribute("role", "status");
+  statusToast.textContent = "保存中";
+  statusToast.style.cssText =
+    "position: fixed; bottom: 72px; left: 16px; width: 200px; height: 40px;";
+  const interactivePopover = document.createElement("div");
+  interactivePopover.setAttribute("popover", "manual");
+  interactivePopover.textContent = "ポップオーバー";
+  interactivePopover.style.cssText =
+    "position: fixed; top: 80px; left: 80px; width: 160px; height: 80px;";
+  document.body.append(alertToast, statusToast, interactivePopover);
+  try {
+    mountWorkspace();
+    const main = container.querySelector<HTMLElement>("main");
+    if (!main) throw new Error("Missing main element");
+    const sidebar = page.getByTestId("sidebar");
+
+    alertToast.showPopover();
+    expect(alertToast.matches(":popover-open")).toBe(true);
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    dispatchTouchPointer(sidebar.element(), "pointerdown", { clientX: 240, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    alertToast.hidePopover();
+    statusToast.showPopover();
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).toBeVisible();
+
+    dispatchTouchPointer(sidebar.element(), "pointerdown", { clientX: 240, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 60, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 60, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+
+    statusToast.hidePopover();
+    interactivePopover.showPopover();
+    dispatchTouchPointer(main, "pointerdown", { clientX: 20, clientY: 300 });
+    dispatchTouchPointer(window, "pointermove", { clientX: 180, clientY: 300 });
+    dispatchTouchPointer(window, "pointerup", { clientX: 180, clientY: 300 });
+    await expect.element(sidebar).not.toBeVisible();
+  } finally {
+    for (const el of [alertToast, statusToast, interactivePopover]) {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.remove();
+    }
+    await page.viewport(prevW, prevH);
+  }
+});
