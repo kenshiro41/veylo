@@ -75,7 +75,6 @@ const TOOLBAR_ICON_BY_LABEL: Record<string, IconName> = {
   [ja.formatting_toolbar.file_download.tooltip.video]: "download",
   [ja.formatting_toolbar.file_download.tooltip.audio]: "download",
   [ja.formatting_toolbar.file_download.tooltip.file]: "download",
-  "Toggle preview": "eye",
   [ja.formatting_toolbar.table_cell_merge.tooltip]: "mergeCells",
   [ja.link_toolbar.open.tooltip]: "externalLink",
   [ja.link_toolbar.delete.tooltip]: "unlink",
