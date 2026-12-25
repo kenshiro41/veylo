@@ -16,6 +16,7 @@
         "scripts/performance/local-revisions-harness.ts",
         "scripts/performance/local-revisions.ts",
         "scripts/performance/page-tree.ts",
+        "scripts/performance/pwa-launch.ts",
         "scripts/performance/revision-layout.ts",
         "scripts/performance/selective-sync.ts",
         "scripts/performance/sync-pull.ts",

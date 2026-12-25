@@ -1,3 +1,5 @@
+import { renderSwFetch } from "./pwa-sw-fetch";
+
 function renderSwValidation(): string {
   return `
 function cleanHeaders(headers, byteLength) {
@@ -50,7 +52,7 @@ async function validateHtml(text, bytes) {
   }
   const refs = text.matchAll(/\\b(?:src|href)=["'](\\/assets\\/[^"'?#]+)["']/gi);
   for (const match of refs) {
-    if (match[1] && !ASSET_SET.has(match[1])) return false;
+    if (match[1] && !ASSET_SET.has(match[1]) && !OPTIONAL_ASSET_SET.has(match[1])) return false;
   }
   const inlineBodies = [];
   for (const match of text.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)) {
@@ -290,65 +292,6 @@ self.addEventListener('message', event => {
   }
   if (data.type === 'VEYLO_SW_PRUNE') {
     event.waitUntil(pruneUnusedCaches());
-  }
-});`;
-}
-
-function renderSwFetch(): string {
-  return `
-async function handleNavigateFetch(request) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match('/', {ignoreVary: true});
-  if (cached && cached.headers.get('x-veylo-sw-committed') === '1') return cached;
-  try {
-    const res = await fetch(request);
-    if (isValidBasicResponse(res) && isValidContentType('/', res.headers.get('content-type'))) return res;
-    return cached ?? Response.error();
-  } catch {
-    return cached ?? Response.error();
-  }
-}
-async function handleKnownAssetFetch(pathname) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(pathname, {ignoreVary: true});
-  if (cached) return cached;
-  try {
-    const entry = await fetchValidatedAsset(pathname);
-    await cache.put(pathname, createResponse(entry.bytes, entry.headers));
-    return createResponse(entry.bytes, entry.headers);
-  } catch {
-    return Response.error();
-  }
-}
-async function handleOtherAssetFetch(pathname, request) {
-  const names = (await caches.keys()).filter(name => isShellCacheName(name) && name !== CACHE);
-  for (const name of names) {
-    const cache = await caches.open(name);
-    const root = await cache.match('/', { ignoreVary: true });
-    if (!root) continue;
-    const hit = await cache.match(pathname, { ignoreVary: true });
-    if (hit) return hit;
-  }
-  try {
-    const res = await fetch(request);
-    if (isValidBasicResponse(res) && isValidContentType(pathname, res.headers.get('content-type'))) return res;
-    return Response.error();
-  } catch {
-    return Response.error();
-  }
-}
-self.addEventListener('fetch', event => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
-  // An approval URL must never boot the generic cached application shell.
-  if (url.pathname === '/device-approval' || url.pathname.startsWith('/device-approval/')) return;
-  if (url.pathname === '/sw.js') return;
-  if (event.request.mode === 'navigate') {
-    event.respondWith(handleNavigateFetch(event.request));
-  } else if (ASSET_SET.has(url.pathname)) {
-    event.respondWith(handleKnownAssetFetch(url.pathname));
-  } else if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(handleOtherAssetFetch(url.pathname, event.request));
   }
 });`;
 }

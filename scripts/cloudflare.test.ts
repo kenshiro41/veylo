@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "bun:test";
 import {
+  partitionPrecacheAssets,
   posthogConnectOrigin,
   prerenderHeaders,
   renderServiceWorker,
@@ -193,6 +194,14 @@ class MockCache {
 
   async match(req: RequestInfo | URL) {
     return this.entries.get(this.keyOf(req))?.response.clone();
+  }
+
+  async keys() {
+    return [...this.entries.keys()].map((path) => new Request(`https://vault.example.org${path}`));
+  }
+
+  async delete(req: RequestInfo | URL) {
+    return this.entries.delete(this.keyOf(req));
   }
 }
 
@@ -498,6 +507,237 @@ test("service worker retains active client, waiting, and bounded unknown caches 
         curCache,
       ].sort(),
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("partitionPrecacheAssets keeps ja/en and shared chunks required while splitting exclusive emoji locales", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-partition-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    await writeFile(
+      join(dir, "assets/emoji-data-test.js"),
+      'var m={ar:()=>e(()=>import(`./ar-aaa.js`),[]),de:()=>e(()=>import(`./de-bbb.js`),[]),en:()=>e(()=>import(`./en-ccc.js`),[]),ja:()=>e(()=>import(`./ja-ddd.js`),[]),"zh-hant":()=>e(()=>import(`./zh-hant-eee.js`),[])};',
+    );
+    await writeFile(join(dir, "assets/app.js"), 'import "./de-bbb.js";');
+    await writeFile(join(dir, "assets/ar-aaa.js"), "export default 1;");
+    await writeFile(join(dir, "assets/de-bbb.js"), "export default 2;");
+    await writeFile(join(dir, "assets/en-ccc.js"), "export default 3;");
+    await writeFile(join(dir, "assets/ja-ddd.js"), "export default 4;");
+    await writeFile(join(dir, "assets/zh-hant-eee.js"), "export default 5;");
+    const allFiles = [
+      "/assets/app.js",
+      "/assets/ar-aaa.js",
+      "/assets/de-bbb.js",
+      "/assets/emoji-data-test.js",
+      "/assets/en-ccc.js",
+      "/assets/ja-ddd.js",
+      "/assets/zh-hant-eee.js",
+      "/icon.svg",
+      "/manifest.webmanifest",
+    ];
+    const partitioned = partitionPrecacheAssets(dir, allFiles);
+    expect(partitioned.required).toEqual([
+      "/assets/app.js",
+      "/assets/de-bbb.js",
+      "/assets/emoji-data-test.js",
+      "/assets/en-ccc.js",
+      "/assets/ja-ddd.js",
+      "/icon.svg",
+      "/manifest.webmanifest",
+    ]);
+    expect(partitioned.optional).toEqual(["/assets/ar-aaa.js", "/assets/zh-hant-eee.js"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("service worker fetches optional emoji locales on demand with integrity checks and bounded eviction", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-optional-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    const emojiCode = [
+      "ar",
+      "de",
+      "es",
+      "fa",
+      "fr",
+      "he",
+      "hr",
+      "is",
+      "it",
+      "ja",
+    ]
+      .map((loc) => `${loc}:()=>e(()=>import(\`./${loc}-1.js\`),[])`)
+      .join(",");
+    await writeFile(join(dir, "assets/emoji-data-opt.js"), `var m={${emojiCode}};`);
+    const bodies: Record<string, string> = {
+      "/assets/emoji-data-opt.js": `var m={${emojiCode}};`,
+      "/icon.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>",
+      "/manifest.webmanifest": '{"name":"Veylo"}',
+    };
+    await writeFile(join(dir, "icon.svg"), bodies["/icon.svg"]);
+    await writeFile(join(dir, "manifest.webmanifest"), bodies["/manifest.webmanifest"]);
+    for (const loc of ["ar", "de", "es", "fa", "fr", "he", "hr", "is", "it", "ja"]) {
+      const content = `export default "${loc}";`;
+      bodies[`/assets/${loc}-1.js`] = content;
+      await writeFile(join(dir, `assets/${loc}-1.js`), content);
+    }
+    const stamped = stampShellHtml(dir, "<!doctype html><html><head></head><body>ok</body></html>");
+    bodies["/"] = stamped.html;
+    const swSource = renderServiceWorker(dir, stamped.html);
+    const cacheName = `veylo-shell-${stamped.generation}`;
+    const fetchedPaths: string[] = [];
+    let corruptAr = false;
+    let offline = false;
+    const pathOf = (input: RequestInfo | URL) =>
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.pathname
+          : new URL(input.url, "https://vault.example.org").pathname;
+    const harness = createSwHarness(swSource, {
+      fetchImpl: async (input) => {
+        if (offline) throw new TypeError("offline");
+        const pathname = pathOf(input);
+        fetchedPaths.push(pathname);
+        if (corruptAr && pathname === "/assets/ar-1.js") {
+          return makeAssetResponse("corrupted", "application/javascript");
+        }
+        const type = pathname === "/" ? "text/html" : pathname.endsWith(".svg") ? "image/svg+xml" : pathname.endsWith(".webmanifest") ? "application/manifest+json" : "application/javascript";
+        return makeAssetResponse(bodies[pathname], type);
+      },
+    });
+    await harness.dispatch("install", {});
+    expect(fetchedPaths).toContain("/assets/ja-1.js");
+    expect(fetchedPaths).not.toContain("/assets/ar-1.js");
+
+    const requestAsset = async (pathname: string) => {
+      let pending: Promise<Response> | undefined;
+      await harness.dispatch("fetch", {
+        request: { url: `https://vault.example.org${pathname}`, method: "GET", mode: "cors" },
+        respondWith: (res: Promise<Response>) => {
+          pending = res;
+        },
+      });
+      return requireValue(pending);
+    };
+
+    corruptAr = true;
+    expect((await requestAsset("/assets/ar-1.js")).type).toBe("error");
+    corruptAr = false;
+    for (const loc of ["ar", "de", "es", "fa", "fr", "he", "hr", "is", "it"]) {
+      const res = await requestAsset(`/assets/${loc}-1.js`);
+      expect(await res.text()).toBe(bodies[`/assets/${loc}-1.js`]);
+    }
+    const cache = await harness.caches.open(cacheName);
+    const cachedKeys = (await cache.keys()).map((req) => new URL(req.url).pathname);
+    expect(cachedKeys).toContain("/assets/ja-1.js");
+    expect(cachedKeys).toContain("/");
+    expect(cachedKeys.filter((k) => k !== "/assets/ja-1.js" && /^\/assets\/[a-z]{2}-1\.js$/.test(k))).toHaveLength(8);
+    expect(cachedKeys).not.toContain("/assets/ar-1.js");
+    offline = true;
+    expect((await requestAsset("/assets/ar-1.js")).type).toBe("error");
+    expect(await (await requestAsset("/assets/it-1.js")).text()).toBe(bodies["/assets/it-1.js"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("service worker falls back to network when Cache Storage open, match, or put fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-cache-fail-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    const bodies: Record<string, string> = {
+      "/assets/app.js": "export const app = 1;",
+      "/assets/ar-1.js": 'export default "ar";',
+      "/assets/ja-1.js": 'export default "ja";',
+      "/assets/other.js": "export const other = 2;",
+      "/icon.svg": "<svg/>",
+      "/manifest.webmanifest": "{}",
+    };
+    for (const [path, body] of Object.entries(bodies)) {
+      await writeFile(join(dir, path.slice(1)), body);
+    }
+    const stamped = stampShellHtml(dir, "<!doctype html><html><head></head><body>ok</body></html>");
+    bodies["/"] = stamped.html;
+    const swSource = renderServiceWorker(dir, stamped.html);
+    const cacheName = `veylo-shell-${stamped.generation}`;
+    const harness = createSwHarness(swSource, {
+      fetchImpl: async (input) => {
+        const pathname =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.pathname
+              : new URL(input.url, "https://vault.example.org").pathname;
+        const type =
+          pathname === "/"
+            ? "text/html"
+            : pathname.endsWith(".svg")
+              ? "image/svg+xml"
+              : pathname.endsWith(".webmanifest")
+                ? "application/manifest+json"
+                : "application/javascript";
+        return makeAssetResponse(bodies[pathname], type);
+      },
+    });
+    const dispatchFetch = async (pathname: string, mode = "cors") => {
+      let pending: Promise<Response> | undefined;
+      await harness.dispatch("fetch", {
+        request: { url: `https://vault.example.org${pathname}`, method: "GET", mode },
+        respondWith: (res: Promise<Response>) => {
+          pending = res;
+        },
+      });
+      return requireValue(pending);
+    };
+
+    const originalOpen = harness.caches.open.bind(harness.caches);
+    const originalKeys = harness.caches.keys.bind(harness.caches);
+    let openCalls = 0;
+    let failOpen = true;
+    harness.caches.open = async (name: string) => {
+      openCalls += 1;
+      if (failOpen) throw new Error("CacheStorage unavailable");
+      return originalOpen(name);
+    };
+    harness.caches.keys = async () => {
+      throw new Error("CacheStorage keys unavailable");
+    };
+
+    // 1. Navigate & known asset fall back to network when caches.open fails.
+    expect(await (await dispatchFetch("/", "navigate")).text()).toBe(bodies["/"]);
+    expect(await (await dispatchFetch("/assets/app.js")).text()).toBe(bodies["/assets/app.js"]);
+    // 2. Unknown /assets/* falls back to network when caches.keys fails.
+    expect(await (await dispatchFetch("/assets/other.js")).text()).toBe(bodies["/assets/other.js"]);
+
+    // 3. Known & optional assets still return fetched responses when cache.put throws, and resetActiveCache() reopens on next fetch.
+    failOpen = false;
+    harness.caches.keys = originalKeys;
+    const cache = await originalOpen(cacheName);
+    const originalPut = cache.put.bind(cache);
+    let failPut = true;
+    cache.put = async (req, res) => {
+      if (failPut) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      return originalPut(req, res);
+    };
+
+    const openCallsBeforeKnown = openCalls;
+    expect(await (await dispatchFetch("/assets/app.js")).text()).toBe(bodies["/assets/app.js"]);
+    expect(openCalls).toBe(openCallsBeforeKnown + 1);
+
+    const openCallsBeforeOpt = openCalls;
+    expect(await (await dispatchFetch("/assets/ar-1.js")).text()).toBe(bodies["/assets/ar-1.js"]);
+    expect(openCalls).toBe(openCallsBeforeOpt + 1);
+
+    // Subsequent fetch reopens active cache (proving resetActiveCache ran) and caches normally once put recovers.
+    failPut = false;
+    const openCallsBeforeRecover = openCalls;
+    expect(await (await dispatchFetch("/assets/app.js")).text()).toBe(bodies["/assets/app.js"]);
+    expect(openCalls).toBe(openCallsBeforeRecover + 1);
+    expect(await (await cache.match("/assets/app.js"))?.text()).toBe(bodies["/assets/app.js"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
