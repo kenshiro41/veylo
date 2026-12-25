@@ -53,7 +53,9 @@ const keepInsertMenuInViewport: FloatingMiddleware = {
   name: "keepInsertMenuInViewport",
   fn: ({ elements, rects }) => {
     const floating = elements.floating;
-    const mobileToolbar = floating.ownerDocument.querySelector(".bn-mobile-formatting-toolbar");
+    const mobileToolbar = floating.ownerDocument.querySelector(
+      '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]',
+    );
     const toolbarTop = mobileToolbar?.getBoundingClientRect().top;
     const viewportHeight = window.visualViewport?.height ?? document.documentElement.clientHeight;
     const maxBottom = Math.min(viewportHeight, toolbarTop ?? viewportHeight) - VIEWPORT_PADDING;

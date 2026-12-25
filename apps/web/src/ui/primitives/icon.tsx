@@ -70,6 +70,11 @@ const paths: Record<string, string> = {
   replace: "M3 12a9 9 0 0 1 15-6.7L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15 6.7L3 16 M3 21v-5h5",
   eye: "M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6 M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6",
   mergeCells: "M3 5h18v14H3z M9 5v14 M15 5v14 M8 12h8",
+  undo: "M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+  redo: "M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
+  moreHorizontal: "M5 12h.01 M12 12h.01 M19 12h.01",
+  palette:
+    "M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1.1-2.6H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z M7.5 10.5h.01 M10.5 7.5h.01 M15.5 8.5h.01",
   loader: "M12 3a9 9 0 1 1-6.4 2.6",
 } as const satisfies Record<string, string>;
 
