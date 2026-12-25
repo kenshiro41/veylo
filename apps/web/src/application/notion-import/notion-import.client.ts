@@ -6,8 +6,10 @@ import {
   importLinkResolver,
   sourceId,
 } from "@/application/notion-import/notion-import-links.client";
+import { inferCalloutVariantFromText } from "@/application/pages/editor-block-models";
+import { editorSchema } from "@/application/pages/editor-schema.client";
 import { type Item, createItem, itemSchema } from "@veylo/core";
-import { requireValue } from "@veylo/shared";
+import { isRecord, requireValue } from "@veylo/shared";
 const MB = 1024 * 1024;
 const MAX_TOTAL = 64 * MB;
 const MAX_FILES = 5000;
@@ -193,15 +195,105 @@ function importedParent(path: string, parents: Map<string, string>) {
   }
   return null;
 }
-function parseMarkdownPage(item: Item, editor: BlockNoteEditor, text: string) {
-  const blocks = editor.tryParseMarkdownToBlocks(text);
+function extractBlockText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((node) => {
+      if (!isRecord(node)) return "";
+      if (typeof node.text === "string") return node.text;
+      return Array.isArray(node.content) ? extractBlockText(node.content) : "";
+    })
+    .join("");
+}
+
+function stripPrefixFromInline(
+  content: unknown,
+  prefixLength: number,
+): { nodes: unknown[]; remaining: number } {
+  if (!Array.isArray(content)) return { nodes: [], remaining: prefixLength };
+  let remaining = prefixLength;
+  const nodes: unknown[] = [];
+  for (const node of content) {
+    if (remaining <= 0 || !isRecord(node)) {
+      nodes.push(node);
+      continue;
+    }
+    if (typeof node.text === "string") {
+      if (node.text.length <= remaining) {
+        remaining -= node.text.length;
+        continue;
+      }
+      nodes.push({ ...node, text: node.text.slice(remaining) });
+      remaining = 0;
+      continue;
+    }
+    if (Array.isArray(node.content)) {
+      const nested = stripPrefixFromInline(node.content, remaining);
+      remaining = nested.remaining;
+      if (nested.nodes.length > 0) {
+        nodes.push({ ...node, content: nested.nodes });
+      }
+      continue;
+    }
+    nodes.push(node);
+  }
+  return { nodes, remaining };
+}
+
+function stripPrefixFromInlineContent(content: unknown, prefixLength: number): unknown[] {
+  return stripPrefixFromInline(content, prefixLength).nodes;
+}
+
+function normalizeQuoteToCallout(
+  raw: Record<string, unknown>,
+  children: unknown[] | undefined,
+): Record<string, unknown> | null {
+  const text = extractBlockText(raw.content);
+  const detected = inferCalloutVariantFromText(text);
+  if (!detected) return null;
+  const prefixLength = text.length - detected.stripped.length;
+  return {
+    ...raw,
+    type: "callout",
+    props: { ...(isRecord(raw.props) ? raw.props : {}), variant: detected.variant },
+    content: stripPrefixFromInlineContent(raw.content, prefixLength),
+    ...(children ? { children } : {}),
+  };
+}
+
+function normalizeImportedBlock(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const children = Array.isArray(raw.children)
+    ? raw.children.map(normalizeImportedBlock)
+    : undefined;
+  if (
+    raw.type === "paragraph" &&
+    /^(?:\[_?TOC_?\]|\[\[_?TOC_?\]\])$/i.test(extractBlockText(raw.content).trim())
+  ) {
+    return {
+      ...(raw.id ? { id: raw.id } : {}),
+      type: "tableOfContents",
+      props: {},
+      ...(children ? { children } : {}),
+    };
+  }
+  if (raw.type === "quote") {
+    const callout = normalizeQuoteToCallout(raw, children);
+    if (callout) return callout;
+  }
+  return children ? { ...raw, children } : raw;
+}
+
+function parseMarkdownPage(item: Item, editor: typeof editorSchema.BlockNoteEditor, text: string) {
+  const blocks: unknown[] = editor.tryParseMarkdownToBlocks(text).map(normalizeImportedBlock);
   const first = blocks.at(0);
-  if (first?.type === "heading" && first.props.level === 1) {
-    item.title =
-      first.content
-        .map((c) => (c.type === "text" ? c.text : c.content.map((node) => node.text).join("")))
-        .join("")
-        .slice(0, 300) || item.title;
+  if (
+    isRecord(first) &&
+    first.type === "heading" &&
+    isRecord(first.props) &&
+    first.props.level === 1
+  ) {
+    item.title = extractBlockText(first.content).slice(0, 300) || item.title;
     blocks.shift();
   }
   item.blocks = blocks;
@@ -214,7 +306,11 @@ function parseImportedPage(
     parents,
     editor,
     decoder,
-  }: { parents: Map<string, string>; editor: BlockNoteEditor; decoder: TextDecoder },
+  }: {
+    parents: Map<string, string>;
+    editor: typeof editorSchema.BlockNoteEditor;
+    decoder: TextDecoder;
+  },
 ) {
   item.parentId = importedParent(path, parents);
   if (bytes.length > 512 * 1024) {
@@ -266,7 +362,7 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
   );
   const attachments = new Map<string, { reference: string; bytes: Uint8Array }>();
   const warnings = new Set<string>();
-  const editor = BlockNoteEditor.create();
+  const editor = BlockNoteEditor.create({ schema: editorSchema });
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const [path, item] of pages) {
     parseImportedPage(item, path, requireValue(files.get(path)), { parents, editor, decoder });

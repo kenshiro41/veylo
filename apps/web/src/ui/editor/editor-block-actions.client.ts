@@ -1,6 +1,10 @@
 import { blockHasType } from "@blocknote/core";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { yUndoPluginKey } from "y-prosemirror";
+import {
+  type CalloutVariant,
+  normalizeCalloutVariant,
+} from "@/application/pages/editor-block-models";
 import { stripBlockIds, type VeyloBlock } from "@/ui/editor/editor-block-clone";
 import {
   getEditorBlockTypeSelectItems,
@@ -36,12 +40,19 @@ export type BlockActionCapabilities = {
   canChangeColor: boolean;
   isFileBlock: boolean;
   isChecklist: boolean;
+  isCallout: boolean;
   supportsInlineStyles: boolean;
   supportsTextAlign: boolean;
 };
 
 const FILE_BLOCK_TYPES = new Set(["image", "video", "audio", "file"]);
-const TURN_INTO_EXCLUDED_TYPES = new Set(["codeBlock", "table", "divider", "pageBreak"]);
+const TURN_INTO_EXCLUDED_TYPES = new Set([
+  "codeBlock",
+  "table",
+  "tableOfContents",
+  "divider",
+  "pageBreak",
+]);
 
 function isHistoryEventGroup(value: unknown): value is { eventCount: number } {
   return (
@@ -163,6 +174,7 @@ export function getBlockActionCapabilities(
       canChangeColor: false,
       isFileBlock: false,
       isChecklist: false,
+      isCallout: false,
       supportsInlineStyles: false,
       supportsTextAlign: false,
     };
@@ -183,6 +195,7 @@ export function getBlockActionCapabilities(
     canChangeColor,
     isFileBlock: FILE_BLOCK_TYPES.has(block.type),
     isChecklist: block.type === "checkListItem",
+    isCallout: block.type === "callout",
     supportsInlineStyles: editor.schema.blockSchema[block.type].content === "inline",
     supportsTextAlign: blockHasType(block, editor, block.type, { textAlignment: "string" }),
   };
@@ -262,9 +275,27 @@ export function turnBlockInto(
     case "quote":
       editor.updateBlock(target, { type: "quote" });
       break;
+    case "callout":
+      editor.updateBlock(target, {
+        type: "callout",
+        props: { variant: normalizeCalloutVariant(item.props?.variant) },
+      });
+      break;
     default:
       return;
   }
+  editor.focus();
+}
+
+/** Update the semantic variant of a callout block in one undo step. */
+export function setCalloutVariant(
+  editor: VeyloEditor,
+  blockId: string,
+  variant: CalloutVariant,
+): void {
+  const block = editor.getBlock(blockId);
+  if (!block || block.type !== "callout") return;
+  editor.updateBlock(block, { type: "callout", props: { variant } });
   editor.focus();
 }
 

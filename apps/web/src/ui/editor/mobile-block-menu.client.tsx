@@ -8,20 +8,8 @@ import {
   ToolbarItem,
 } from "@ariakit/react";
 import { ja } from "@blocknote/core/locales";
-import {
-  preventFocusOnTap,
-  useBlockNoteEditor,
-  useEditorState,
-  usePortalElement,
-  useUIMode,
-} from "@blocknote/react";
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type RefObject,
-  useRef,
-  useState,
-} from "react";
+import { useBlockNoteEditor, useEditorState, usePortalElement, useUIMode } from "@blocknote/react";
+import { useRef, useState } from "react";
 import {
   deleteEditorBlock,
   duplicateEditorBlock,
@@ -35,7 +23,8 @@ import {
   getEditorBlockTypeSelectItems,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
-import { ColorPickerSubList } from "@/ui/editor/mobile-block-colors.client";
+import { CalloutVariantSection } from "@/ui/editor/mobile-block-callout.client";
+import { BlockColorSection, ColorPickerSubList } from "@/ui/editor/mobile-block-colors.client";
 import {
   ActionItem,
   AlignmentItems,
@@ -46,10 +35,13 @@ import {
   TurnIntoSection,
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
+import {
+  useMenuAutoFocus,
+  useMenuOpenChange,
+  useMenuTriggerHandlers,
+} from "@/ui/editor/mobile-block-menu-trigger.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
-
-const MENU_TRIGGER_KEYS = new Set(["Enter", " ", "ArrowDown", "ArrowUp"]);
 
 function useBlockActions(editor: VeyloEditor, blockId: string) {
   return {
@@ -59,56 +51,6 @@ function useBlockActions(editor: VeyloEditor, blockId: string) {
     unnest: () => unnestEditorBlock(editor, blockId),
     duplicate: () => duplicateEditorBlock(editor, blockId),
     remove: () => deleteEditorBlock(editor, blockId),
-  };
-}
-
-function useMenuTriggerHandlers(
-  setOpenedByKeyboard: (next: boolean) => void,
-  openedByKeyboardRef: RefObject<boolean>,
-) {
-  return {
-    handleTriggerPointerDown: () => {
-      openedByKeyboardRef.current = false;
-      setOpenedByKeyboard(false);
-    },
-    handleTriggerMouseDown: (event: ReactMouseEvent<HTMLButtonElement>) => {
-      openedByKeyboardRef.current = false;
-      setOpenedByKeyboard(false);
-      preventFocusOnTap(event);
-    },
-    handleTriggerKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-      if (MENU_TRIGGER_KEYS.has(event.key)) {
-        openedByKeyboardRef.current = true;
-        setOpenedByKeyboard(true);
-      }
-    },
-    handleTriggerClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
-      if (event.detail === 0) {
-        openedByKeyboardRef.current = true;
-        setOpenedByKeyboard(true);
-      }
-    },
-  };
-}
-
-function useMenuAutoFocus(uiMode: string, openedByKeyboardRef: RefObject<boolean>) {
-  return (element: HTMLElement | null) =>
-    uiMode !== "mobile" ||
-    openedByKeyboardRef.current ||
-    element?.getAttribute("role") === "menuitem";
-}
-
-function useMenuOpenChange(
-  setExpanded: (next: ExpandedSection) => void,
-  setOpenedByKeyboard: (next: boolean) => void,
-  openedByKeyboardRef: RefObject<boolean>,
-) {
-  return (open: boolean) => {
-    if (!open) {
-      openedByKeyboardRef.current = false;
-      setExpanded("none");
-      setOpenedByKeyboard(false);
-    }
   };
 }
 
@@ -172,45 +114,6 @@ function InlineStyleGroup({
   );
 }
 
-function BlockColorSection({
-  editor,
-  block,
-  expanded,
-  preventFocusOnOpen,
-  onToggle,
-}: {
-  editor: VeyloEditor;
-  block: VeyloBlock;
-  expanded: boolean;
-  preventFocusOnOpen: boolean;
-  onToggle: () => void;
-}) {
-  const props: Record<string, unknown> = block.props;
-  const activeText = typeof props.textColor === "string" ? props.textColor : undefined;
-  const activeBg = typeof props.backgroundColor === "string" ? props.backgroundColor : undefined;
-
-  return (
-    <>
-      <SectionToggleItem
-        iconName="palette"
-        label={ja.drag_handle.colors_menuitem}
-        expanded={expanded}
-        preventFocusOnOpen={preventFocusOnOpen}
-        onToggle={onToggle}
-      />
-      {expanded ? (
-        <ColorPickerSubList
-          editor={editor}
-          blockId={block.id}
-          activeText={activeText}
-          activeBg={activeBg}
-          preventFocusOnOpen={preventFocusOnOpen}
-        />
-      ) : null}
-    </>
-  );
-}
-
 function ReorderIndentItems({
   editor,
   blockId,
@@ -257,6 +160,49 @@ function ReorderIndentItems({
   );
 }
 
+function BlockTransformSections({
+  editor,
+  block,
+  capabilities,
+  expanded,
+  setExpanded,
+  preventFocusOnOpen,
+}: {
+  editor: VeyloEditor;
+  block: VeyloBlock;
+  capabilities: ReturnType<typeof getBlockActionCapabilities>;
+  expanded: ExpandedSection;
+  setExpanded: (next: ExpandedSection) => void;
+  preventFocusOnOpen: boolean;
+}) {
+  const toggleTurnInto = useToggleMenuSection("turnInto", expanded, setExpanded);
+  const toggleCalloutVariant = useToggleMenuSection("calloutVariant", expanded, setExpanded);
+  const turnIntoItems = capabilities.canTurnInto ? getEditorBlockTypeSelectItems(editor) : [];
+  return (
+    <>
+      {capabilities.canTurnInto ? (
+        <TurnIntoSection
+          editor={editor}
+          block={block}
+          items={turnIntoItems}
+          expanded={expanded === "turnInto"}
+          preventFocusOnOpen={preventFocusOnOpen}
+          onToggle={toggleTurnInto}
+        />
+      ) : null}
+      {capabilities.isCallout ? (
+        <CalloutVariantSection
+          editor={editor}
+          block={block}
+          expanded={expanded === "calloutVariant"}
+          preventFocusOnOpen={preventFocusOnOpen}
+          onToggle={toggleCalloutVariant}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function BlockOperationsGroup({
   editor,
   block,
@@ -273,25 +219,21 @@ function BlockOperationsGroup({
   preventFocusOnOpen: boolean;
 }) {
   const { duplicate, remove } = useBlockActions(editor, block.id);
-  const toggleTurnInto = useToggleMenuSection("turnInto", expanded, setExpanded);
   const toggleBlockColor = useToggleMenuSection("blockColor", expanded, setExpanded);
   const toggleMediaWidth = useToggleMenuSection("mediaWidth", expanded, setExpanded);
-  const turnIntoItems = capabilities.canTurnInto ? getEditorBlockTypeSelectItems(editor) : [];
   const canResizeMedia = block.type === "image" || block.type === "video";
 
   return (
     <MenuGroup>
       <MenuGroupLabel className="bn-ak-group-label">ブロック操作</MenuGroupLabel>
-      {capabilities.canTurnInto ? (
-        <TurnIntoSection
-          editor={editor}
-          block={block}
-          items={turnIntoItems}
-          expanded={expanded === "turnInto"}
-          preventFocusOnOpen={preventFocusOnOpen}
-          onToggle={toggleTurnInto}
-        />
-      ) : null}
+      <BlockTransformSections
+        editor={editor}
+        block={block}
+        capabilities={capabilities}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        preventFocusOnOpen={preventFocusOnOpen}
+      />
       <ReorderIndentItems
         editor={editor}
         blockId={block.id}

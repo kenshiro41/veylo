@@ -7,7 +7,7 @@ import {
 } from "@ariakit/react";
 import type { FrimousseEmoji } from "@blocknote/core/emoji-data";
 import { useEffect, useState } from "react";
-import { normalizeCommandQuery } from "@/ui/editor/editor-command-catalog";
+import { normalizeCommandQuery } from "@/ui/editor/editor-command-filter";
 import {
   closeEditorInsertMenu,
   commitEditorEmojiInsert,

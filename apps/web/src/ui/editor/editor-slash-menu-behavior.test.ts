@@ -306,7 +306,7 @@ describe("partial query group uniqueness and keyboard selection parity", () => {
 
     const domEl = editor.domElement;
     if (!domEl) throw new Error("Missing domElement");
-    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) {
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) {
       flushSync(() => {
         domEl.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
       });

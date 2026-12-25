@@ -2,7 +2,6 @@ import {
   editorHasBlockWithType,
   formatKeyboardShortcut,
   getDefaultBlockTypeItems,
-  type PartialBlock,
 } from "@blocknote/core";
 import {
   FilePanelExtension,
@@ -11,20 +10,20 @@ import {
 } from "@blocknote/core/extensions";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { createElement } from "react";
-import type { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import type { editorSchema } from "@/application/pages/editor-schema.client";
+import type { VeyloPartialBlock } from "@/ui/editor/editor-block-clone";
+import { BLOCK_TYPE_DEFINITIONS, type CommandDefinition } from "@/ui/editor/editor-command-catalog";
 import {
-  BLOCK_TYPE_DEFINITIONS,
-  type CommandDefinition,
   type EditorCommandGroup,
   filterEditorBlockCommands,
-} from "@/ui/editor/editor-command-catalog";
+} from "@/ui/editor/editor-command-filter";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 
 export { filterEditorBlockCommands, type EditorCommandGroup };
 
 export type VeyloEditor = typeof editorSchema.BlockNoteEditor;
 
-export type EditorBlockSpec = PartialBlock;
+export type EditorBlockSpec = VeyloPartialBlock;
 
 export type EditorBlockCommand = {
   key: string;
@@ -145,7 +144,7 @@ export function commitEditorBlockInsert(
       : editor.getTextCursorPosition().block;
   if (!target) return;
   const replaceTarget = isEmptyInlineBlock(target);
-  if (blockSpec.type === "divider") {
+  if (blockSpec.type === "divider" || blockSpec.type === "tableOfContents") {
     editor.transact(() => {
       const next = replaceTarget
         ? [editor.updateBlock(target, blockSpec)]
@@ -295,7 +294,7 @@ function toPropTypeMap(
 
 /** Build unified BlockTypeSelect items for FormattingToolbar using Veylo labels and icons. */
 export function getEditorBlockTypeSelectItems(editor: VeyloEditor): BlockTypeSelectItem[] {
-  return getDefaultBlockTypeItems(editor)
+  const defaults: BlockTypeSelectItem[] = getDefaultBlockTypeItems(editor)
     .filter((item) => editorHasBlockWithType(editor, item.type, toPropTypeMap(item.props)))
     .map((item) => {
       const def = catalogByKey.get(item.key);
@@ -306,4 +305,14 @@ export function getEditorBlockTypeSelectItems(editor: VeyloEditor): BlockTypeSel
         icon: makeBlockTypeIcon(def?.iconName ?? "text"),
       };
     });
+  if (editorHasBlockWithType(editor, "callout")) {
+    const def = catalogByKey.get("callout");
+    defaults.push({
+      name: def?.title ?? "コールアウト",
+      type: "callout",
+      props: { variant: "info" },
+      icon: makeBlockTypeIcon(def?.iconName ?? "info"),
+    });
+  }
+  return defaults;
 }

@@ -308,6 +308,66 @@ it("converges three offline editors across all snapshot orders, duplicates and r
   }
 });
 
+it("persists and merges callout and tableOfContents blocks across encrypted snapshots", async () => {
+  const item = {
+    ...createItem(),
+    blocks: [
+      { id: "toc-1", type: "tableOfContents", props: {} },
+      {
+        id: "callout-1",
+        type: "callout",
+        props: { variant: "warning" },
+        content: [{ type: "text", text: "注意内容", styles: {} }],
+      },
+      { id: "h-1", type: "heading", props: { level: 2 }, content: "見出し" },
+    ],
+  };
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const origin = load(item, crypto.randomUUID());
+  prepareBody(origin);
+  const encrypted = await encryptItem(key, crypto.randomUUID(), 1, origin.id, snapshotPage(origin));
+  const reopened = load(await decryptItem(key, encrypted), encrypted.revisionId);
+
+  const reopenedBlocks = readPage(reopened).blocks;
+  expect(reopenedBlocks).toMatchObject([
+    { id: "toc-1", type: "tableOfContents" },
+    {
+      id: "callout-1",
+      type: "callout",
+      props: { variant: "warning" },
+      content: [{ type: "text", text: "注意内容", styles: {} }],
+    },
+    { id: "h-1", type: "heading", props: { level: 2 } },
+  ]);
+
+  const peer = load(snapshotPage(reopened), reopened.base);
+  editPage(reopened, {
+    ...readPage(reopened),
+    blocks: [
+      reopenedBlocks[0],
+      {
+        id: "callout-1",
+        type: "callout",
+        props: { variant: "danger" },
+        content: [{ type: "text", text: "注意内容", styles: {} }],
+      },
+      reopenedBlocks[2],
+    ],
+  });
+  editPage(peer, { ...readPage(peer), title: "同期テスト" });
+  expect(mergePage(reopened, peer)).toBe(true);
+  expect(mergePage(peer, reopened)).toBe(true);
+  expect(readPage(reopened)).toEqual(readPage(peer));
+  expect(readPage(reopened).title).toBe("同期テスト");
+  expect(readPage(reopened).blocks[1]).toMatchObject({
+    type: "callout",
+    props: { variant: "danger" },
+  });
+});
+
 describe("rich-text snapshots", () => {
   it("should preserve styled text and nested list order after upgrading and reopening", () => {
     const fragment = fc.string({

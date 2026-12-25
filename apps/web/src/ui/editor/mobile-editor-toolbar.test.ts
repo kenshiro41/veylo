@@ -14,6 +14,7 @@ import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
+import { CALLOUT_VARIANT_META } from "@/application/pages/editor-block-models";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { getEditorInsertMenuState, type VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
@@ -298,6 +299,29 @@ it("resizes image blocks via the compact media width submenu", async () => {
         return current?.type === "image" ? current.props.previewWidth : undefined;
       })
       .toBe(expectedFull);
+  });
+});
+
+it("switches callout variants via the compact callout submenu", async () => {
+  await withCompactViewport(async (editor) => {
+    const first = editor.document[0];
+    const [callout] = editor.insertBlocks(
+      [{ type: "callout", props: { variant: "info" }, content: "メモ" }],
+      first,
+      "after",
+    );
+    editor.setTextCursorPosition(callout);
+    editor.focus();
+
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "コールアウトの種類" }));
+    await userEvent.click(page.getByRole("menuitem", { name: CALLOUT_VARIANT_META.warning.label }));
+    await expect
+      .poll(() => {
+        const current = editor.getBlock(callout.id);
+        return current?.type === "callout" ? current.props.variant : undefined;
+      })
+      .toBe("warning");
   });
 });
 

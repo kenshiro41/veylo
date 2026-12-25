@@ -1,5 +1,10 @@
 import { type ReactNode, useEffect, useState } from "react";
+import {
+  extractDocumentHeadings,
+  type TocHeadingEntry,
+} from "@/application/pages/editor-block-models";
 import { attachmentUrl, releaseAttachmentUrl, useVault } from "@/application/vault.client";
+import { CalloutPreview, TablePreview, TocPreview } from "@/ui/page-preview-blocks";
 import { displayPageTitle } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
@@ -65,55 +70,8 @@ function Inline({ content }: { content: unknown }) {
   });
 }
 
-function TablePreview({ content }: { content: unknown }) {
-  const table = record(content);
-  return (
-    <div className={styles.tableScroll}>
-      <table aria-label="表">
-        <tbody>
-          {positions(table.rows).map(([key, row]) => {
-            const rowHeader =
-              typeof table.headerRows === "number" && Number(key) < table.headerRows;
-            return (
-              <tr key={key}>
-                {positions(record(row).cells).map(([column, cell]) => {
-                  const colHeader =
-                    typeof table.headerCols === "number" && Number(column) < table.headerCols;
-                  return (
-                    <TableCell
-                      key={column}
-                      cell={cell}
-                      scope={rowHeader ? "col" : colHeader ? "row" : undefined}
-                    />
-                  );
-                })}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function TableCell({ cell, scope }: { cell: unknown; scope: "col" | "row" | undefined }) {
-  const props = record(record(cell).props);
-  const content = Array.isArray(cell) ? cell : record(cell).content;
-  const colSpan = typeof props.colspan === "number" && props.colspan > 0 ? props.colspan : 1;
-  const rowSpan = typeof props.rowspan === "number" && props.rowspan > 0 ? props.rowspan : 1;
-  const Tag = scope ? "th" : "td";
-  return (
-    <Tag
-      scope={scope}
-      colSpan={colSpan}
-      rowSpan={rowSpan}
-      data-background-color={text(props.backgroundColor)}
-      data-text-color={text(props.textColor)}
-      data-text-alignment={text(props.textAlignment)}
-    >
-      <Inline content={content} />
-    </Tag>
-  );
+function renderInlineContent(content: unknown): ReactNode {
+  return <Inline content={content} />;
 }
 
 type AttachmentState = { status: "idle" | "loading" | "error" } | { status: "ready"; url: string };
@@ -206,10 +164,16 @@ function HeadingBlock({ block }: { block: Record<string, unknown> }) {
   );
 }
 
-function BlockBody({ block }: { block: Record<string, unknown> }) {
+function BlockBody({
+  block,
+  headings,
+}: {
+  block: Record<string, unknown>;
+  headings: readonly TocHeadingEntry[];
+}) {
   const type = text(block.type) || "paragraph";
   if (attachmentTypes.has(type)) return <Attachment block={block} />;
-  return <TextBlock type={type} block={block} />;
+  return <TextBlock type={type} block={block} headings={headings} />;
 }
 
 function CheckListBlock({ block, body }: { block: Record<string, unknown>; body: ReactNode }) {
@@ -220,11 +184,23 @@ function CheckListBlock({ block, body }: { block: Record<string, unknown>; body:
   );
 }
 
-function TextBlock({ type, block }: { type: string; block: Record<string, unknown> }) {
+function TextBlock({
+  type,
+  block,
+  headings,
+}: {
+  type: string;
+  block: Record<string, unknown>;
+  headings: readonly TocHeadingEntry[];
+}) {
   const body = <Inline content={block.content} />;
   switch (type) {
     case "heading":
       return <HeadingBlock block={block} />;
+    case "callout":
+      return <CalloutPreview block={block} body={body} />;
+    case "tableOfContents":
+      return <TocPreview headings={headings} />;
     case "checkListItem":
       return <CheckListBlock block={block} body={body} />;
     case "toggleListItem":
@@ -244,7 +220,7 @@ function TextBlock({ type, block }: { type: string; block: Record<string, unknow
         </div>
       );
     case "table":
-      return <TablePreview content={block.content} />;
+      return <TablePreview content={block.content} renderInline={renderInlineContent} />;
     case "quote":
       return <blockquote>{body}</blockquote>;
     case "divider":
@@ -288,17 +264,29 @@ function groupBlocks(blocks: unknown[]): BlockGroup[] {
   return groups;
 }
 
-function BlockChildren({ block }: { block: Record<string, unknown> }) {
+function BlockChildren({
+  block,
+  headings,
+}: {
+  block: Record<string, unknown>;
+  headings: readonly TocHeadingEntry[];
+}) {
   const children = values(block.children);
   if (!children.length) return null;
   return (
     <div className={styles.nestedBlocks}>
-      <Blocks blocks={children} />
+      <Blocks blocks={children} headings={headings} />
     </div>
   );
 }
 
-function BlockContent({ block }: { block: Record<string, unknown> }) {
+function BlockContent({
+  block,
+  headings,
+}: {
+  block: Record<string, unknown>;
+  headings: readonly TocHeadingEntry[];
+}) {
   const props = record(block.props);
   return (
     <div
@@ -307,13 +295,21 @@ function BlockContent({ block }: { block: Record<string, unknown> }) {
       data-text-color={text(props.textColor)}
       data-text-alignment={text(props.textAlignment)}
     >
-      <BlockBody block={block} />
-      <BlockChildren block={block} />
+      <BlockBody block={block} headings={headings} />
+      <BlockChildren block={block} headings={headings} />
     </div>
   );
 }
 
-function ListEntry({ block, numbered }: { block: Record<string, unknown>; numbered: boolean }) {
+function ListEntry({
+  block,
+  numbered,
+  headings,
+}: {
+  block: Record<string, unknown>;
+  numbered: boolean;
+  headings: readonly TocHeadingEntry[];
+}) {
   const props = record(block.props);
   const start = numbered && typeof props.start === "number" ? props.start : undefined;
   return (
@@ -324,35 +320,44 @@ function ListEntry({ block, numbered }: { block: Record<string, unknown>; number
       data-text-alignment={text(props.textAlignment)}
     >
       <Inline content={block.content} />
-      <BlockChildren block={block} />
+      <BlockChildren block={block} headings={headings} />
     </li>
   );
 }
 
-function ListGroup({ group }: { group: BlockGroup }) {
+function ListGroup({
+  group,
+  headings,
+}: {
+  group: BlockGroup;
+  headings: readonly TocHeadingEntry[];
+}) {
   const numbered = group.kind === "numberedListItem";
   const Tag = numbered ? "ol" : "ul";
   return (
     <Tag className={styles.previewBlock}>
       {group.entries.map(({ key, block }) => (
-        <ListEntry key={key} block={block} numbered={numbered} />
+        <ListEntry key={key} block={block} numbered={numbered} headings={headings} />
       ))}
     </Tag>
   );
 }
 
-function Blocks({ blocks }: { blocks: unknown[] }) {
+function Blocks({ blocks, headings }: { blocks: unknown[]; headings: readonly TocHeadingEntry[] }) {
   return groupBlocks(blocks).map((group) => {
     if (group.kind === "block") {
-      return group.entries.map(({ key, block }) => <BlockContent key={key} block={block} />);
+      return group.entries.map(({ key, block }) => (
+        <BlockContent key={key} block={block} headings={headings} />
+      ));
     }
-    return <ListGroup key={group.entries[0].key} group={group} />;
+    return <ListGroup key={group.entries[0].key} group={group} headings={headings} />;
   });
 }
 
 // Preview text is inert. Encrypted attachments are fetched only by an explicit action.
 export function PagePreview({ item }: { item: Item }) {
   const [selectPath] = useState(createPagePathSelector);
+  const headings = extractDocumentHeadings(item.blocks);
   const parent = useVault((state) => {
     if (!item.parentId) return "なし";
     const path = selectPath({ items: state.items, selected: item.parentId });
@@ -384,7 +389,7 @@ export function PagePreview({ item }: { item: Item }) {
         <dd>{item.order}</dd>
       </dl>
       <section className={`${styles.previewBody} ${editorStyles.preview}`} aria-label="本文">
-        {item.blocks.length ? <Blocks blocks={item.blocks} /> : <p>本文なし</p>}
+        {item.blocks.length ? <Blocks blocks={item.blocks} headings={headings} /> : <p>本文なし</p>}
       </section>
     </div>
   );

@@ -13,7 +13,13 @@ import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
 
-export type ExpandedSection = "none" | "turnInto" | "textColor" | "blockColor" | "mediaWidth";
+export type ExpandedSection =
+  | "none"
+  | "turnInto"
+  | "calloutVariant"
+  | "textColor"
+  | "blockColor"
+  | "mediaWidth";
 
 const chevronStyle = { marginInlineStart: "auto", transform: "rotate(90deg)" } as const;
 const chevronClosedStyle = { marginInlineStart: "auto" } as const;
