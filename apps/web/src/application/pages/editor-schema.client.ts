@@ -9,6 +9,7 @@ import {
   type TocHeadingEntry,
 } from "@/application/pages/editor-block-models";
 import { parseCalloutElement } from "@/application/pages/editor-callout-parse.client";
+import { editorCodeBlockSpec, observeEditable } from "@/application/pages/editor-code-block.client";
 import { requireValue } from "@veylo/shared";
 
 const checklist = defaultBlockSpecs.checkListItem;
@@ -136,29 +137,6 @@ function applyCalloutVariantDom(
 
 function preventMouseDown(event: MouseEvent): void {
   event.preventDefault();
-}
-
-function observeEditable(
-  editor: { domElement?: HTMLElement | null },
-  root: Element,
-  onChange: () => void,
-): () => void {
-  let active = true;
-  let observer: MutationObserver | undefined;
-  const attach = () => {
-    if (!active || observer) return;
-    const host = editor.domElement ?? root.closest(".bn-editor");
-    if (!host) return;
-    observer = new MutationObserver(onChange);
-    observer.observe(host, { attributes: true, attributeFilter: ["contenteditable"] });
-  };
-  attach();
-  if (!observer) queueMicrotask(attach);
-  return () => {
-    active = false;
-    observer?.disconnect();
-    observer = undefined;
-  };
 }
 
 const calloutBlockSpec = createBlockSpec(
@@ -413,6 +391,7 @@ export const editorSchema = BlockNoteSchema.create({
       },
     },
     callout: calloutBlockSpec(),
+    codeBlock: editorCodeBlockSpec,
     tableOfContents: tableOfContentsBlockSpec(),
   },
 });

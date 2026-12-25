@@ -53,6 +53,13 @@
   --search-match-ink: #1e293b;
   --search-active: #fb923c;
   --search-active-ink: #0f172a;
+  --code-tok-comment: #526071;
+  --code-tok-string: #166534;
+  --code-tok-keyword: #6b21a8;
+  --code-tok-number: #9a3412;
+  --code-tok-property: #1d4ed8;
+  --code-tok-tag: #b91c1c;
+  --code-tok-operator: #475569;
 }
 
 :root[data-mode="dark"],
@@ -78,5 +85,12 @@
   --search-match-ink: #fef9c3;
   --search-active: #c2410c;
   --search-active-ink: #ffffff;
+  --code-tok-comment: #a3b1c2;
+  --code-tok-string: #86efac;
+  --code-tok-keyword: #d8b4fe;
+  --code-tok-number: #fdba74;
+  --code-tok-property: #93c5fd;
+  --code-tok-tag: #fca5a5;
+  --code-tok-operator: #cbd5e1;
   color-scheme: dark;
 }

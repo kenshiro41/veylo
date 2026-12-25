@@ -1033,18 +1033,176 @@
 /* Code block */
 .root :global(.bn-editor [data-content-type="codeBlock"]) {
   position: relative;
-  padding-inline: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: visible;
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md);
   background: var(--canvas);
   color: var(--ink);
 }
 
+.root :global(.bn-editor .bn-code-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--border-width) solid var(--line);
+  border-start-start-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-md);
+  background: var(--paper);
+  user-select: none;
+}
+
+.root :global(.bn-editor .bn-code-lang-wrapper) {
+  position: relative;
+  min-width: 0;
+}
+
+.root :global(.bn-editor .bn-code-actions) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.root :global(.bn-editor .bn-code-lang-trigger),
+.root :global(.bn-editor .bn-code-action-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--editor-font-family);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.root :global(.bn-editor .bn-code-lang-trigger:hover:not(:disabled)),
+.root :global(.bn-editor .bn-code-action-btn:hover:not(:disabled)) {
+  border-color: var(--line);
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.root :global(.bn-editor .bn-code-action-btn[aria-pressed="true"]) {
+  border-color: var(--accent);
+  background: var(--wash);
+  color: var(--accent);
+}
+
+.root :global(.bn-editor .bn-code-lang-trigger:disabled) {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.root :global(.bn-editor .bn-code-lang-trigger:focus-visible),
+.root :global(.bn-editor .bn-code-action-btn:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+.root :global(.bn-editor .bn-code-lang-popover) {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: min(220px, calc(100vw - 32px));
+  max-height: var(--bn-code-lang-popover-max-height, 260px);
+  padding: var(--space-1);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-popover);
+}
+
+.root :global(.bn-editor .bn-code-lang-popover[data-placement="top"]) {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+}
+
+.root :global(.bn-editor .bn-code-lang-popover[hidden]) {
+  display: none;
+}
+
+.root :global(.bn-editor .bn-code-lang-search) {
+  width: 100%;
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.root :global(.bn-editor .bn-code-lang-search:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+.root :global(.bn-editor .bn-code-lang-list) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.root :global(.bn-editor .bn-code-lang-option) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--editor-font-family);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.root :global(.bn-editor .bn-code-lang-option:hover) {
+  background: var(--hover);
+}
+
+.root :global(.bn-editor .bn-code-lang-option[aria-selected="true"]),
+.root :global(.bn-editor .bn-code-lang-option[data-active-item="true"]) {
+  background: var(--wash);
+  color: var(--accent);
+}
+
+.root :global(.bn-editor .bn-code-lang-empty) {
+  padding: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .root :global(.bn-editor [data-content-type="codeBlock"] > pre) {
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 18px;
+  padding: 14px 18px;
   overflow-x: auto;
   white-space: pre;
   tab-size: 2;
@@ -1054,43 +1212,48 @@
   overscroll-behavior-x: contain;
 }
 
+.root :global(.bn-editor [data-content-type="codeBlock"] > pre[data-code-wrap="true"]),
+.root :global(.bn-editor [data-content-type="codeBlock"] > pre[data-code-wrap="true"] > code),
+.root
+  :global(
+    .bn-editor [data-content-type="codeBlock"] > pre[data-code-wrap="true"] .bn-inline-content
+  ) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.root :global(.bn-editor [data-content-type="codeBlock"] > pre:not([data-code-wrap="true"]) > code),
 .root :global(.bn-editor [data-content-type="codeBlock"] .bn-inline-content) {
   white-space: pre;
   overflow-wrap: normal;
 }
 
-.root :global(.bn-editor [data-content-type="codeBlock"] > div) {
-  outline: none;
+:global(::highlight(veylo-code-comment)) {
+  color: var(--code-tok-comment);
 }
 
-.root :global(.bn-editor [data-content-type="codeBlock"] > div > select) {
-  position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
-  appearance: none;
-  padding: 2px var(--space-2);
-  border: var(--border-width) solid var(--control-line);
-  border-radius: var(--radius-sm);
-  background: var(--paper);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  opacity: 0;
-  cursor: pointer;
-  user-select: none;
-  transition: opacity 0.2s ease;
+:global(::highlight(veylo-code-string)) {
+  color: var(--code-tok-string);
 }
 
-.root :global(.bn-editor [data-content-type="codeBlock"]:hover > div > select),
-.root :global(.bn-editor [data-content-type="codeBlock"] > div > select:focus-visible) {
-  opacity: 1;
+:global(::highlight(veylo-code-keyword)) {
+  color: var(--code-tok-keyword);
 }
 
-.root :global(.shiki) {
-  color: var(--shiki-light);
+:global(::highlight(veylo-code-number)) {
+  color: var(--code-tok-number);
 }
 
-.root:global([data-color-scheme="dark"]) :global(.shiki) {
-  color: var(--shiki-dark);
+:global(::highlight(veylo-code-property)) {
+  color: var(--code-tok-property);
+}
+
+:global(::highlight(veylo-code-tag)) {
+  color: var(--code-tok-tag);
+}
+
+:global(::highlight(veylo-code-operator)) {
+  color: var(--code-tok-operator);
 }
 
 /* Table */
@@ -2169,18 +2332,24 @@
 }
 
 @media (hover: none), (pointer: coarse) {
-  .root :global(.bn-editor [data-content-type="codeBlock"] > div > select) {
-    opacity: 1;
+  .root :global(.bn-editor .bn-code-lang-trigger),
+  .root :global(.bn-editor .bn-code-action-btn),
+  .root :global(.bn-editor .bn-code-lang-search),
+  .root :global(.bn-editor .bn-code-lang-option) {
     min-height: var(--control-touch);
-    min-width: var(--control-touch);
-    padding: var(--space-2) var(--space-3);
-    font-size: var(--text-sm);
     touch-action: manipulation;
   }
 
+  .root :global(.bn-editor .bn-code-lang-search) {
+    font-size: 1rem;
+  }
+
   .root :global(.bn-editor [data-content-type="codeBlock"] > pre) {
-    padding-top: calc(var(--control-touch) + var(--space-3));
     touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  .root :global(.bn-editor .bn-code-header) {
+    flex-wrap: wrap;
   }
 }
 
@@ -2370,11 +2539,39 @@
         .bn-table-cell-handle,
         .bn-extend-button,
         .bn-callout,
-        .bn-toc
+        .bn-toc,
+        .bn-code-lang-popover,
+        .bn-code-lang-trigger,
+        .bn-code-action-btn
       )
     ) {
     border: var(--border-width) solid ButtonBorder;
     background: Canvas;
+    color: CanvasText;
+  }
+
+  .root :global(.bn-editor .bn-code-action-btn[aria-pressed="true"]),
+  .root :global(.bn-editor .bn-code-lang-option[aria-selected="true"]),
+  .root :global(.bn-editor .bn-code-lang-option[data-active-item="true"]) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .root :global(.bn-editor .bn-code-lang-trigger:focus-visible),
+  .root :global(.bn-editor .bn-code-action-btn:focus-visible),
+  .root :global(.bn-editor .bn-code-lang-search:focus-visible) {
+    outline: var(--focus-ring) solid Highlight;
+    outline-offset: -2px;
+  }
+
+  :global(::highlight(veylo-code-comment)),
+  :global(::highlight(veylo-code-string)),
+  :global(::highlight(veylo-code-keyword)),
+  :global(::highlight(veylo-code-number)),
+  :global(::highlight(veylo-code-property)),
+  :global(::highlight(veylo-code-tag)),
+  :global(::highlight(veylo-code-operator)) {
     color: CanvasText;
   }
 
@@ -2438,7 +2635,6 @@
   .root :global(.prosemirror-dropcursor-vertical),
   .root :global(.bn-editor.bn-loading > .bn-block-group),
   .root :global(.bn-editor .bn-toggle-button > svg),
-  .root :global(.bn-editor [data-content-type="codeBlock"] > div > select),
   .root :global(.bn-editor .bn-collaboration-cursor__base .bn-collaboration-cursor__label),
   .root :global(.bn-mobile-formatting-toolbar) {
     transition: none;

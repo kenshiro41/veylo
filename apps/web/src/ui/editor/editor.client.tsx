@@ -25,6 +25,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import { codeHighlightExtension } from "@/ui/editor/code-highlight-plugin.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
 import {
   EditorSideMenu,
@@ -86,7 +87,7 @@ function usePageEditor(item: Pick<Item, "id">) {
       schema: editorSchema,
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
-      extensions: [keepColorsOnEnter, restoreYUndoOnRemount],
+      extensions: [keepColorsOnEnter, restoreYUndoOnRemount, codeHighlightExtension],
       links: { onClick: handleEditorLinkClick },
       uploadFile: (file) => uploadAttachment(file, page),
       resolveFileUrl: attachments.resolve,
