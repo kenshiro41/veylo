@@ -4,10 +4,6 @@ import {
   ComboboxPopover,
   ComboboxProvider,
   ComboboxSelect,
-  Menu,
-  MenuButton,
-  MenuItem,
-  MenuProvider,
   ToolbarItem,
   Tooltip,
   TooltipAnchor,
@@ -25,6 +21,7 @@ import {
 } from "@blocknote/react";
 import { type ChangeEvent, createContext, forwardRef, useContext } from "react";
 import { Icon, type IconName } from "@/ui/primitives/icon";
+import { MenuDropdown, MenuItem, MenuRoot } from "@/ui/primitives/menu.client";
 import styles from "@/ui/editor/editor.module.css";
 
 type ToolbarButtonProps = ComponentProps["FormattingToolbar"]["Button"] & {
@@ -233,9 +230,9 @@ function EditorMenuRoot({
 }: MenuRootProps) {
   const value = useEditorMenuContextValue(portalElement, preventFocusOnOpen);
   return (
-    <MenuProvider placement={position} setOpen={onOpenChange} virtualFocus>
+    <MenuRoot placement={position} setOpen={onOpenChange} virtualFocus>
       <EditorMenuContext.Provider value={value}>{children}</EditorMenuContext.Provider>
-    </MenuProvider>
+    </MenuRoot>
   );
 }
 
@@ -243,7 +240,7 @@ const EditorMenuDropdown = forwardRef<HTMLDivElement, MenuDropdownProps>(
   function EditorMenuDropdown({ className, children }, ref) {
     const { portalElement, preventFocusOnOpen } = useContext(EditorMenuContext);
     return (
-      <Menu
+      <MenuDropdown
         unmountOnHide
         gutter={4}
         overflowPadding={8}
@@ -254,7 +251,7 @@ const EditorMenuDropdown = forwardRef<HTMLDivElement, MenuDropdownProps>(
         ref={ref}
       >
         {children}
-      </Menu>
+      </MenuDropdown>
     );
   },
 );
@@ -269,23 +266,9 @@ const EditorMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function Editor
   ) : checked ? (
     <Icon name="check" size={14} style={trailingIconStyle} />
   ) : null;
-  if (subTrigger) {
-    return (
-      <MenuButton
-        render={<MenuItem focusOnHover={!preventFocusOnOpen} onMouseDown={preventFocusOnTap} />}
-        className={mergeCSSClasses("bn-ak-menu-item", className || "")}
-        ref={ref}
-        onClick={onClick}
-        disabled={disabled}
-      >
-        {icon}
-        {children}
-        {trailing}
-      </MenuButton>
-    );
-  }
   return (
     <MenuItem
+      subTrigger={subTrigger}
       className={mergeCSSClasses("bn-ak-menu-item", className || "")}
       ref={ref}
       onClick={onClick}
