@@ -3,6 +3,7 @@ import {
   subscribeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
 import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
+import { startPwaInstallTracking } from "@/application/lifecycle/pwa-install.client";
 import { startServiceWorkerUpdates } from "@/application/lifecycle/sw-update.client";
 import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { run } from "@/application/run-action.client";
@@ -177,6 +178,7 @@ export function startBrowserRuntime() {
     cleanup.push(subscribeBrowserLifecycle());
     cleanup.push(subscribeVaultConnection());
     cleanup.push(subscribeDeviceConnection());
+    cleanup.push(startPwaInstallTracking());
     if (import.meta.env.PROD) cleanup.push(registerServiceWorker(report));
     initializeBrowserApp();
     return stop;
