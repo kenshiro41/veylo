@@ -11,12 +11,7 @@ import { ja } from "@blocknote/core/locales";
 import { useBlockNoteEditor, useEditorState, usePortalElement, useUIMode } from "@blocknote/react";
 import { useRef, useState } from "react";
 import {
-  deleteEditorBlock,
-  duplicateEditorBlock,
   getBlockActionCapabilities,
-  moveEditorBlock,
-  nestEditorBlock,
-  unnestEditorBlock,
   type VeyloBlock,
 } from "@/ui/editor/editor-block-actions.client";
 import {
@@ -36,23 +31,18 @@ import {
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
 import {
+  useBlockActions,
   useMenuAutoFocus,
   useMenuOpenChange,
   useMenuTriggerHandlers,
 } from "@/ui/editor/mobile-block-menu-trigger.client";
+import {
+  TableCopyStatusOutput,
+  TableOperationsGroup,
+  useTableCopyStatus,
+} from "@/ui/editor/mobile-block-table.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor.module.css";
-
-function useBlockActions(editor: VeyloEditor, blockId: string) {
-  return {
-    moveUp: () => moveEditorBlock(editor, "up", blockId),
-    moveDown: () => moveEditorBlock(editor, "down", blockId),
-    nest: () => nestEditorBlock(editor, blockId),
-    unnest: () => unnestEditorBlock(editor, blockId),
-    duplicate: () => duplicateEditorBlock(editor, blockId),
-    remove: () => deleteEditorBlock(editor, blockId),
-  };
-}
 
 function InlineStyleGroup({
   editor,
@@ -276,6 +266,71 @@ function BlockOperationsGroup({
   );
 }
 
+function MobileBlockMenuContent({
+  editor,
+  block,
+  capabilities,
+  activeStyles,
+  showFormatting,
+  expanded,
+  setExpanded,
+  preventFocusOnOpen,
+  onCopyStatus,
+}: {
+  editor: VeyloEditor;
+  block: VeyloBlock;
+  capabilities: ReturnType<typeof getBlockActionCapabilities>;
+  activeStyles: Record<string, unknown>;
+  showFormatting: boolean;
+  expanded: ExpandedSection;
+  setExpanded: (next: ExpandedSection) => void;
+  preventFocusOnOpen: boolean;
+  onCopyStatus: (message: string) => void;
+}) {
+  const props: Record<string, unknown> = block.props;
+  const currentAlign = typeof props.textAlignment === "string" ? props.textAlignment : "left";
+
+  return (
+    <>
+      {capabilities.isTable ? (
+        <>
+          <TableOperationsGroup
+            editor={editor}
+            expanded={expanded}
+            setExpanded={setExpanded}
+            preventFocusOnOpen={preventFocusOnOpen}
+            onCopyStatus={onCopyStatus}
+          />
+          <MenuSeparator className="bn-ak-separator" />
+        </>
+      ) : null}
+      {showFormatting && capabilities.supportsInlineStyles ? (
+        <>
+          <InlineStyleGroup
+            editor={editor}
+            blockId={block.id}
+            activeStyles={activeStyles}
+            expanded={expanded}
+            setExpanded={setExpanded}
+            preventFocusOnOpen={preventFocusOnOpen}
+            supportsTextAlign={capabilities.supportsTextAlign}
+            currentAlign={currentAlign}
+          />
+          <MenuSeparator className="bn-ak-separator" />
+        </>
+      ) : null}
+      <BlockOperationsGroup
+        editor={editor}
+        block={block}
+        capabilities={capabilities}
+        expanded={expanded}
+        setExpanded={setExpanded}
+        preventFocusOnOpen={preventFocusOnOpen}
+      />
+    </>
+  );
+}
+
 /** Tap-accessible block operations and formatting overflow menu for compact viewports. */
 export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boolean }) {
   const editor: VeyloEditor = useBlockNoteEditor();
@@ -285,6 +340,7 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
   const openedByKeyboardRef = useRef(false);
   const preventFocusOnOpen = uiMode === "mobile" && !openedByKeyboard;
   const [expanded, setExpanded] = useState<ExpandedSection>("none");
+  const { copyStatus, announceCopyStatus } = useTableCopyStatus();
   const handleOpenChange = useMenuOpenChange(setExpanded, setOpenedByKeyboard, openedByKeyboardRef);
   const autoFocusOnShow = useMenuAutoFocus(uiMode, openedByKeyboardRef);
   const {
@@ -304,55 +360,44 @@ export function MobileBlockActionsMenu({ showFormatting }: { showFormatting: boo
 
   const block = snapshot.capabilities.block;
   if (!block) return null;
-  const props: Record<string, unknown> = block.props;
-  const currentAlign = typeof props.textAlignment === "string" ? props.textAlignment : "left";
 
   return (
-    <MenuProvider placement="top-end" setOpen={handleOpenChange}>
-      <MenuButton
-        aria-label="ブロック操作・その他の装飾"
-        className="bn-ak-button bn-ak-secondary"
-        onPointerDown={handleTriggerPointerDown}
-        onMouseDown={handleTriggerMouseDown}
-        onKeyDownCapture={handleTriggerKeyDown}
-        onClick={handleTriggerClick}
-        render={<ToolbarItem />}
-      >
-        <Icon name="moreHorizontal" size={16} />
-      </MenuButton>
-      <Menu
-        unmountOnHide
-        gutter={6}
-        overflowPadding={8}
-        className={`bn-ak-menu ${styles.mobileBlockMenu}`}
-        autoFocusOnShow={autoFocusOnShow}
-        portal={portalElement !== null}
-        portalElement={portalElement}
-      >
-        {showFormatting && snapshot.capabilities.supportsInlineStyles ? (
-          <>
-            <InlineStyleGroup
-              editor={editor}
-              blockId={block.id}
-              activeStyles={snapshot.activeStyles}
-              expanded={expanded}
-              setExpanded={setExpanded}
-              preventFocusOnOpen={preventFocusOnOpen}
-              supportsTextAlign={snapshot.capabilities.supportsTextAlign}
-              currentAlign={currentAlign}
-            />
-            <MenuSeparator className="bn-ak-separator" />
-          </>
-        ) : null}
-        <BlockOperationsGroup
-          editor={editor}
-          block={block}
-          capabilities={snapshot.capabilities}
-          expanded={expanded}
-          setExpanded={setExpanded}
-          preventFocusOnOpen={preventFocusOnOpen}
-        />
-      </Menu>
-    </MenuProvider>
+    <>
+      <TableCopyStatusOutput copyStatus={copyStatus} />
+      <MenuProvider placement="top-end" setOpen={handleOpenChange}>
+        <MenuButton
+          aria-label="ブロック操作・その他の装飾"
+          className="bn-ak-button bn-ak-secondary"
+          onPointerDown={handleTriggerPointerDown}
+          onMouseDown={handleTriggerMouseDown}
+          onKeyDownCapture={handleTriggerKeyDown}
+          onClick={handleTriggerClick}
+          render={<ToolbarItem />}
+        >
+          <Icon name="moreHorizontal" size={16} />
+        </MenuButton>
+        <Menu
+          unmountOnHide
+          gutter={6}
+          overflowPadding={8}
+          className={`bn-ak-menu ${styles.mobileBlockMenu}`}
+          autoFocusOnShow={autoFocusOnShow}
+          portal={portalElement !== null}
+          portalElement={portalElement}
+        >
+          <MobileBlockMenuContent
+            editor={editor}
+            block={block}
+            capabilities={snapshot.capabilities}
+            activeStyles={snapshot.activeStyles}
+            showFormatting={showFormatting}
+            expanded={expanded}
+            setExpanded={setExpanded}
+            preventFocusOnOpen={preventFocusOnOpen}
+            onCopyStatus={announceCopyStatus}
+          />
+        </Menu>
+      </MenuProvider>
+    </>
   );
 }

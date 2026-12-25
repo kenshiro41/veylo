@@ -8,7 +8,7 @@ import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { ActionItem, SectionToggleItem } from "@/ui/editor/mobile-block-menu-sections.client";
 import styles from "@/ui/editor/editor.module.css";
 
-const BLOCK_COLORS: readonly BlockColor[] = [
+export const BLOCK_COLORS: readonly BlockColor[] = [
   "default",
   "gray",
   "brown",
@@ -87,6 +87,7 @@ function ColorChoiceItem({
   kind,
   activeColor,
   preventFocusOnOpen,
+  onPickColor,
 }: {
   editor: VeyloEditor;
   blockId?: string;
@@ -94,9 +95,13 @@ function ColorChoiceItem({
   kind: "text" | "background";
   activeColor: string;
   preventFocusOnOpen: boolean;
+  onPickColor?: (kind: "text" | "background", color: BlockColor) => void;
 }) {
   const onStyle = useTextColorAction(editor, color, kind);
   const onBlock = useBlockColorAction(editor, blockId ?? "", color, kind);
+  const onCustom = () => {
+    onPickColor?.(kind, color);
+  };
   const title = kind === "text" ? ja.color_picker.text_title : ja.color_picker.background_title;
   return (
     <ColorOptionItem
@@ -105,7 +110,7 @@ function ColorChoiceItem({
       backgroundColor={kind === "background" ? color : undefined}
       selected={activeColor === color}
       preventFocusOnOpen={preventFocusOnOpen}
-      onClick={blockId ? onBlock : onStyle}
+      onClick={onPickColor ? onCustom : blockId ? onBlock : onStyle}
     />
   );
 }
@@ -117,12 +122,14 @@ export function ColorPickerSubList({
   activeText,
   activeBg,
   preventFocusOnOpen,
+  onPickColor,
 }: {
   editor: VeyloEditor;
   blockId?: string;
   activeText?: string;
   activeBg?: string;
   preventFocusOnOpen: boolean;
+  onPickColor?: (kind: "text" | "background", color: BlockColor) => void;
 }) {
   return (
     <div className={styles.mobileMenuSubList}>
@@ -136,6 +143,7 @@ export function ColorPickerSubList({
               kind="text"
               activeColor={activeText}
               preventFocusOnOpen={preventFocusOnOpen}
+              onPickColor={onPickColor}
             />
           ))
         : null}
@@ -149,6 +157,7 @@ export function ColorPickerSubList({
               kind="background"
               activeColor={activeBg}
               preventFocusOnOpen={preventFocusOnOpen}
+              onPickColor={onPickColor}
             />
           ))
         : null}

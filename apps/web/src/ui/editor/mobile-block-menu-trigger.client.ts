@@ -4,7 +4,26 @@ import type {
   MouseEvent as ReactMouseEvent,
   RefObject,
 } from "react";
+import {
+  deleteEditorBlock,
+  duplicateEditorBlock,
+  moveEditorBlock,
+  nestEditorBlock,
+  unnestEditorBlock,
+} from "@/ui/editor/editor-block-actions.client";
+import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import type { ExpandedSection } from "@/ui/editor/mobile-block-menu-sections.client";
+
+export function useBlockActions(editor: VeyloEditor, blockId: string) {
+  return {
+    moveUp: () => moveEditorBlock(editor, "up", blockId),
+    moveDown: () => moveEditorBlock(editor, "down", blockId),
+    nest: () => nestEditorBlock(editor, blockId),
+    unnest: () => unnestEditorBlock(editor, blockId),
+    duplicate: () => duplicateEditorBlock(editor, blockId),
+    remove: () => deleteEditorBlock(editor, blockId),
+  };
+}
 
 const MENU_TRIGGER_KEYS = new Set(["Enter", " ", "ArrowDown", "ArrowUp"]);
 

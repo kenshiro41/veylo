@@ -118,6 +118,8 @@
 
 .tableScroll {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 .previewBody table {
@@ -130,6 +132,12 @@
   padding: var(--space-2);
   border: var(--border-width) solid var(--line);
   text-align: start;
+}
+
+.previewBody th:not([data-background-color]),
+.previewBody th[data-background-color="default"] {
+  background: var(--canvas);
+  font-weight: 600;
 }
 
 .attachmentPreview {

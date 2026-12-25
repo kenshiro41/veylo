@@ -41,6 +41,7 @@ export type BlockActionCapabilities = {
   isFileBlock: boolean;
   isChecklist: boolean;
   isCallout: boolean;
+  isTable: boolean;
   supportsInlineStyles: boolean;
   supportsTextAlign: boolean;
 };
@@ -175,6 +176,7 @@ export function getBlockActionCapabilities(
       isFileBlock: false,
       isChecklist: false,
       isCallout: false,
+      isTable: false,
       supportsInlineStyles: false,
       supportsTextAlign: false,
     };
@@ -196,7 +198,9 @@ export function getBlockActionCapabilities(
     isFileBlock: FILE_BLOCK_TYPES.has(block.type),
     isChecklist: block.type === "checkListItem",
     isCallout: block.type === "callout",
-    supportsInlineStyles: editor.schema.blockSchema[block.type].content === "inline",
+    isTable: block.type === "table",
+    supportsInlineStyles:
+      editor.schema.blockSchema[block.type].content === "inline" || block.type === "table",
     supportsTextAlign: blockHasType(block, editor, block.type, { textAlignment: "string" }),
   };
 }

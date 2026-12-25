@@ -108,6 +108,21 @@ for (const viewport of [
         );
         expectPanAndPinchAllowed(tableTouchAction, "table wrapper");
         await tableWrapper.locator("td").first().tap();
+        const tableDock = page.getByRole("region", { name: "モバイル編集ツールバー", exact: true });
+        await expect(tableDock).toBeVisible();
+        const addRowBox = await expectTouchTarget(
+          tableDock.getByRole("button", { name: "下に行を追加", exact: true }),
+          "table dock add row button",
+        );
+        const addColBox = await expectTouchTarget(
+          tableDock.getByRole("button", { name: "右に列を追加", exact: true }),
+          "table dock add col button",
+        );
+        const tableMoreBox = await expectTouchTarget(
+          tableDock.getByRole("button", { name: "ブロック操作・その他の装飾", exact: true }),
+          "table dock more button",
+        );
+        await expectNoPairwiseOverlap([addRowBox, addColBox, tableMoreBox], "table dock buttons");
         const visibleTableHandles = page.locator(
           ".bn-table-handle:visible, .bn-table-cell-handle:visible",
         );

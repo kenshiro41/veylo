@@ -4,6 +4,7 @@ import {
   normalizeCalloutVariant,
   type TocHeadingEntry,
 } from "@/application/pages/editor-block-models";
+import { buildOccupancyGrid, normalizeTableContent } from "@/application/pages/table-utils";
 import { Icon } from "@/ui/primitives/icon";
 import { isRecord } from "@veylo/shared";
 import styles from "@/ui/panels.module.css";
@@ -27,22 +28,27 @@ export function TablePreview({
   content: unknown;
   renderInline: (value: unknown) => ReactNode;
 }) {
-  const table = record(content);
+  const table = normalizeTableContent(content);
+  const grid = buildOccupancyGrid(table);
   return (
     <div className={styles.tableScroll}>
       <table aria-label="表">
         <tbody>
-          {positions(table.rows).map(([key, row]) => {
-            const rowHeader =
-              typeof table.headerRows === "number" && Number(key) < table.headerRows;
+          {positions(table.rows).map(([rowKey, row]) => {
+            const rowIndex = Number(rowKey);
+            const rowHeader = table.headerRows !== undefined && rowIndex < table.headerRows;
             return (
-              <tr key={key}>
-                {positions(record(row).cells).map(([column, cell]) => {
-                  const colHeader =
-                    typeof table.headerCols === "number" && Number(column) < table.headerCols;
+              <tr key={rowKey}>
+                {positions(record(row).cells).map(([colKey, cell]) => {
+                  const colIndex = Number(colKey);
+                  const slot = grid
+                    .at(rowIndex)
+                    ?.find((entry) => entry?.row === rowIndex && entry.col === colIndex);
+                  const absCol = slot?.absCol ?? colIndex;
+                  const colHeader = table.headerCols !== undefined && absCol < table.headerCols;
                   return (
                     <TableCell
-                      key={column}
+                      key={colKey}
                       cell={cell}
                       scope={rowHeader ? "col" : colHeader ? "row" : undefined}
                       renderInline={renderInline}
@@ -71,15 +77,18 @@ function TableCell({
   const content = Array.isArray(cell) ? cell : record(cell).content;
   const colSpan = typeof props.colspan === "number" && props.colspan > 0 ? props.colspan : 1;
   const rowSpan = typeof props.rowspan === "number" && props.rowspan > 0 ? props.rowspan : 1;
+  const bg = text(props.backgroundColor);
+  const fg = text(props.textColor);
+  const align = text(props.textAlignment);
   const Tag = scope ? "th" : "td";
   return (
     <Tag
       scope={scope}
       colSpan={colSpan}
       rowSpan={rowSpan}
-      data-background-color={text(props.backgroundColor)}
-      data-text-color={text(props.textColor)}
-      data-text-alignment={text(props.textAlignment)}
+      data-background-color={bg && bg !== "default" ? bg : undefined}
+      data-text-color={fg && fg !== "default" ? fg : undefined}
+      data-text-alignment={align && align !== "left" ? align : undefined}
     >
       {renderInline(content)}
     </Tag>
