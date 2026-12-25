@@ -233,6 +233,7 @@ function createSwHarness(
     clients?: { id: string; reply?: unknown }[];
     waiting?: { cacheName: string } | null;
     installing?: boolean;
+    navigationPreload?: { disable: () => Promise<void> } | null;
   },
 ) {
   const caches = new MockCacheStorage();
@@ -242,6 +243,7 @@ function createSwHarness(
   const self = {
     location: { origin: "https://vault.example.org" },
     registration: {
+      navigationPreload: options.navigationPreload,
       installing: options.installing ? {} : null,
       waiting: options.waiting
         ? {
@@ -292,8 +294,8 @@ function createSwHarness(
     const waits: Promise<unknown>[] = [];
     const listener = requireValue(listeners.get(type));
     listener({
-      ...event,
       waitUntil: (promise: Promise<unknown>) => waits.push(promise),
+      ...event,
     });
     await Promise.all(waits);
   };
@@ -640,6 +642,98 @@ test("service worker fetches optional emoji locales on demand with integrity che
     offline = true;
     expect((await requestAsset("/assets/ar-1.js")).type).toBe("error");
     expect(await (await requestAsset("/assets/it-1.js")).text()).toBe(bodies["/assets/it-1.js"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("service worker disables navigationPreload on activate and reuses preloadResponse safely on cache miss", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veylo-pwa-preload-"));
+  try {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    await writeFile(join(dir, "assets/app.js"), "console.log('p');");
+    await writeFile(join(dir, "icon.svg"), "<svg/>");
+    await writeFile(join(dir, "manifest.webmanifest"), "{}");
+    const stamped = stampShellHtml(dir, "<!doctype html><html><head></head><body>p</body></html>");
+    const swSource = renderServiceWorker(dir, stamped.html);
+    let disabledCalls = 0;
+    let fetchCalls = 0;
+    const harness = createSwHarness(swSource, {
+      fetchImpl: async () => {
+        fetchCalls++;
+        return new Response("<!doctype html><html><body>from-fetch</body></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      },
+      navigationPreload: {
+        disable: async () => {
+          disabledCalls++;
+        },
+      },
+    });
+    await harness.dispatch("activate", {});
+    expect(disabledCalls).toBe(1);
+
+    const waitUntilPromises: Promise<unknown>[] = [];
+    const requestNav = async (preloadResponse?: Promise<Response>) => {
+      let pending: Promise<Response> | undefined;
+      await harness.dispatch("fetch", {
+        request: { url: "https://vault.example.org/", method: "GET", mode: "navigate" },
+        preloadResponse,
+        respondWith: (res: Promise<Response>) => {
+          pending = res;
+        },
+        waitUntil: (promise: Promise<unknown>) => {
+          waitUntilPromises.push(promise);
+        },
+      });
+      return requireValue(pending);
+    };
+
+    // Valid preloadResponse satisfies cache miss without issuing a duplicate fetch.
+    const reused = await requestNav(
+      Promise.resolve(
+        new Response("<!doctype html><html><body>from-preload</body></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      ),
+    );
+    expect(await reused.text()).toContain("from-preload");
+    expect(fetchCalls).toBe(0);
+
+    // Rejected or non-HTML preloadResponse falls back to fetch().
+    const afterReject = await requestNav(Promise.reject(new TypeError("preload failed")));
+    expect(await afterReject.text()).toContain("from-fetch");
+    expect(fetchCalls).toBe(1);
+
+    const afterWrongType = await requestNav(
+      Promise.resolve(new Response("nope", { headers: { "content-type": "text/plain" } })),
+    );
+    expect(await afterWrongType.text()).toContain("from-fetch");
+    expect(fetchCalls).toBe(2);
+
+    // Committed cache hit returns immediately while waitUntil drains a pending/rejecting preloadResponse.
+    const cache = await harness.caches.open(`veylo-shell-${stamped.generation}`);
+    await cache.put(
+      "/",
+      new Response("<!doctype html><html><body>from-cache</body></html>", {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "x-veylo-sw-committed": "1",
+        },
+      }),
+    );
+    const waitUntilBeforeHit = waitUntilPromises.length;
+    let rejectPreload!: (reason?: unknown) => void;
+    const pendingPreload = new Promise<Response>((_, reject) => {
+      rejectPreload = reject;
+    });
+    const hit = await requestNav(pendingPreload);
+    expect(await hit.text()).toContain("from-cache");
+    expect(fetchCalls).toBe(2);
+    expect(waitUntilPromises).toHaveLength(waitUntilBeforeHit + 1);
+    rejectPreload(new TypeError("preload cancelled"));
+    await Promise.all(waitUntilPromises);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

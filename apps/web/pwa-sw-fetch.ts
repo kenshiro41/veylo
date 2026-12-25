@@ -41,14 +41,29 @@ function enqueueOptionalEviction(cache) {
 
 function renderSwNavigateHandler(): string {
   return `
-async function handleNavigateFetch(request) {
+async function handleNavigateFetch(request, preloadResponse) {
   let cached = null;
   try {
     const cache = await openActiveCache();
     cached = (await cache.match('/', {ignoreVary: true})) ?? null;
-    if (cached && cached.headers.get('x-veylo-sw-committed') === '1') return cached;
+    if (cached && cached.headers.get('x-veylo-sw-committed') === '1') {
+      if (preloadResponse && typeof preloadResponse.catch === 'function') {
+        preloadResponse.catch(() => {});
+      }
+      return cached;
+    }
   } catch {
     resetActiveCache();
+  }
+  if (preloadResponse) {
+    try {
+      const preloaded = await preloadResponse;
+      if (isValidBasicResponse(preloaded) && isValidContentType('/', preloaded.headers.get('content-type'))) {
+        return preloaded;
+      }
+    } catch {
+      // Fall through to normal network fetch if preload fails.
+    }
   }
   try {
     const res = await fetch(request);
@@ -152,7 +167,10 @@ self.addEventListener('fetch', event => {
   if (url.pathname === '/device-approval' || url.pathname.startsWith('/device-approval/')) return;
   if (url.pathname === '/sw.js') return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(handleNavigateFetch(event.request));
+    if (event.preloadResponse && typeof event.preloadResponse.catch === 'function') {
+      event.waitUntil(event.preloadResponse.catch(() => {}));
+    }
+    event.respondWith(handleNavigateFetch(event.request, event.preloadResponse));
   } else if (ASSET_SET.has(url.pathname)) {
     event.respondWith(handleKnownAssetFetch(url.pathname));
   } else if (OPTIONAL_ASSET_SET.has(url.pathname)) {

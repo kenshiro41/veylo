@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { runLaunchBenchmark } from "./pwa-launch-scenarios";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -92,6 +93,7 @@ async function handleKnownAssetFetch(pathname, request) {
 }
 
 async function startBenchServer(clientDir: string) {
+  let activeDir = clientDir;
   let swOverride: string | null = null;
   let requestCount = 0;
   let transferBytes = 0;
@@ -105,14 +107,14 @@ async function startBenchServer(clientDir: string) {
       res.end(body);
       return;
     }
-    const candidate = join(clientDir, pathname === "/" ? "index.html" : pathname.slice(1));
+    const candidate = join(activeDir, pathname === "/" ? "index.html" : pathname.slice(1));
     const isImmutable = pathname.startsWith("/assets/");
     if (isImmutable && !existsSync(candidate)) {
       res.writeHead(404, { "cache-control": "no-store", "content-type": "text/plain" });
       res.end("Not Found");
       return;
     }
-    const filePath = existsSync(candidate) ? candidate : join(clientDir, "index.html");
+    const filePath = existsSync(candidate) ? candidate : join(activeDir, "index.html");
     const body = readFileSync(filePath);
     requestCount++;
     transferBytes += body.byteLength;
@@ -127,6 +129,9 @@ async function startBenchServer(clientDir: string) {
   if (!address || typeof address === "string") throw new Error("Expected TCP address");
   return {
     origin: `http://localhost:${address.port}`,
+    setActiveDir(next: string) {
+      activeDir = next;
+    },
     setSwOverride(next: string | null) {
       swOverride = next;
     },
@@ -275,6 +280,8 @@ async function benchStrategy(
 }
 
 async function main() {
+  const modeArg = process.argv.find((arg) => arg.startsWith("--mode="));
+  const mode = modeArg ? modeArg.split("=")[1] : "cache";
   const trialsArg = process.argv.find((arg) => arg.startsWith("--trials="));
   const trials = trialsArg ? Number(trialsArg.split("=")[1]) : 7;
   const clientDir = resolve("apps/web/dist/client");
@@ -282,6 +289,12 @@ async function main() {
   const server = await startBenchServer(clientDir);
   const browser = await chromium.launch();
   try {
+    if (mode === "launch") {
+      console.log(
+        JSON.stringify(await runLaunchBenchmark(browser, server, clientDir, baseSw, trials), null, 2),
+      );
+      return;
+    }
     const results: CacheStrategyMetrics[] = [];
     server.setSwOverride(null);
     results.push(await benchStrategy(browser, server, "no-sw", trials));
