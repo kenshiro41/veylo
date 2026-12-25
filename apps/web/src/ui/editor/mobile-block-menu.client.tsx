@@ -35,12 +35,13 @@ import {
   getEditorBlockTypeSelectItems,
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
+import { ColorPickerSubList } from "@/ui/editor/mobile-block-colors.client";
 import {
   ActionItem,
   AlignmentItems,
   BasicStyleItems,
-  ColorPickerSubList,
   type ExpandedSection,
+  MediaWidthSection,
   SectionToggleItem,
   TurnIntoSection,
   useToggleMenuSection,
@@ -274,7 +275,9 @@ function BlockOperationsGroup({
   const { duplicate, remove } = useBlockActions(editor, block.id);
   const toggleTurnInto = useToggleMenuSection("turnInto", expanded, setExpanded);
   const toggleBlockColor = useToggleMenuSection("blockColor", expanded, setExpanded);
+  const toggleMediaWidth = useToggleMenuSection("mediaWidth", expanded, setExpanded);
   const turnIntoItems = capabilities.canTurnInto ? getEditorBlockTypeSelectItems(editor) : [];
+  const canResizeMedia = block.type === "image" || block.type === "video";
 
   return (
     <MenuGroup>
@@ -301,6 +304,15 @@ function BlockOperationsGroup({
         preventFocusOnOpen={preventFocusOnOpen}
         onClick={duplicate}
       />
+      {canResizeMedia ? (
+        <MediaWidthSection
+          editor={editor}
+          blockId={block.id}
+          expanded={expanded === "mediaWidth"}
+          preventFocusOnOpen={preventFocusOnOpen}
+          onToggle={toggleMediaWidth}
+        />
+      ) : null}
       {capabilities.canChangeColor ? (
         <BlockColorSection
           editor={editor}

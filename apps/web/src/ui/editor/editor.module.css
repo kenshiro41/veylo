@@ -2001,19 +2001,169 @@
   white-space: nowrap;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .root :global(.bn-editor [data-content-type="codeBlock"] > div > select) {
+    opacity: 1;
+    min-height: var(--control-touch);
+    min-width: var(--control-touch);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-sm);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-editor [data-content-type="codeBlock"] > pre) {
+    padding-top: calc(var(--control-touch) + var(--space-3));
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+}
+
 @media (pointer: coarse) {
   .linkToolbarAnchor,
   .root :global(.bn-toolbar .bn-ak-button) {
     min-width: var(--control-touch);
+    min-height: var(--control-touch);
     height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-toolbar) {
+    gap: var(--space-1);
   }
 
   .root :global(.bn-panel .bn-ak-tab),
   .root :global(.bn-panel .bn-text-input),
   .root :global(.bn-ak-input),
   .root :global(.bn-ak-menu-item),
-  .root :global(.bn-ak-select-item) {
+  .root :global(.bn-ak-select-item),
+  .root :global(.bn-editor .bn-add-file-button),
+  .root :global(.bn-editor .bn-file-name-with-icon),
+  .root :global(.bn-trailing-block) {
     min-height: var(--control-touch);
+  }
+
+  .root :global(.bn-editor [data-content-type="checkListItem"]) {
+    min-height: var(--control-touch);
+    align-items: flex-start;
+  }
+
+  .root :global(.bn-editor [data-content-type="checkListItem"] > div:has(> input)) {
+    height: var(--control-touch);
+    margin-inline-end: var(--space-1);
+  }
+
+  .root :global(.bn-editor input[type="checkbox"]) {
+    width: var(--control-touch);
+    height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-editor [data-content-type="checkListItem"] > .bn-inline-content) {
+    padding-block: 7px;
+  }
+
+  .root :global(.bn-editor .bn-toggle-button) {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+    justify-content: center;
+    margin-block-start: 0;
+    touch-action: manipulation;
+  }
+
+  .root
+    :global(
+      .bn-editor .bn-toggle-frame:has(> .bn-toggle-button) > .bn-toggle-slot > .bn-block-content
+    ) {
+    min-height: var(--control-touch);
+    padding-block: 7.5px;
+  }
+
+  .root
+    :global(
+      .bn-editor
+        .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"])
+        > .bn-toggle-slot
+        > .bn-block-content
+    ) {
+    padding-block: max(5px, calc((var(--control-touch) - var(--level, 1em) * 1.45) / 2));
+  }
+
+  .root
+    :global(
+      .bn-editor
+        .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"])
+        > .bn-toggle-button
+    ) {
+    height: max(var(--control-touch), calc(var(--level, 1em) * 1.45 + 10px));
+  }
+
+  .root :global(.bn-editor .bn-toggle-add-block-button) {
+    min-height: var(--control-touch);
+    align-items: center;
+    margin-left: var(--control-touch);
+    padding-inline: var(--space-3);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-editor [data-content-type="table"] .tableWrapper) {
+    --bn-table-widget-size: calc(var(--control-touch) + var(--space-1));
+    --bn-table-handle-size: calc(var(--control-touch) / 2);
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  .root :global(.bn-table-handle),
+  .root :global(.bn-table-cell-handle) {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-extend-button-add-remove-columns) {
+    min-width: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-extend-button-add-remove-rows) {
+    min-height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-editor [data-content-type="table"] :is(th, td)) {
+    min-height: var(--control-touch);
+  }
+
+  .root :global(.bn-editor [data-file-block] .bn-resize-handle) {
+    display: grid;
+    place-items: center;
+    width: var(--control-touch);
+    height: var(--control-touch);
+    border: 0;
+    background: transparent;
+    touch-action: none;
+  }
+
+  .root :global(.bn-editor [data-file-block] .bn-resize-handle::before) {
+    content: "";
+    width: 8px;
+    height: 30px;
+    border: var(--border-width) solid var(--paper);
+    border-radius: var(--radius-sm);
+    background-color: var(--ink);
+  }
+
+  .root :global(.bn-editor .ProseMirror-selectednode[data-file-block] .bn-resize-handle),
+  .root :global(.bn-editor .ProseMirror-selectednode [data-file-block] .bn-resize-handle) {
+    display: grid !important;
+  }
+
+  .root :global(.bn-insert-emoji-grid) {
+    grid-template-columns: repeat(auto-fill, minmax(var(--control-touch), 1fr));
+    gap: var(--space-1);
+  }
+
+  .root :global(.bn-insert-emoji-item) {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+    touch-action: manipulation;
   }
 
   .root :global(.bn-panel .bn-text-input),
@@ -2030,6 +2180,51 @@
 
   .root :global(.bn-suggestion-menu-shortcut) {
     display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .linkToolbarTooltip,
+  .root
+    :global(
+      :is(
+        .bn-ak-menu,
+        .bn-ak-popover:not(.bn-ak-panel-popover),
+        .bn-ak-toolbar,
+        .bn-ak-tooltip,
+        .bn-table-handle,
+        .bn-table-cell-handle,
+        .bn-extend-button
+      )
+    ) {
+    border: var(--border-width) solid ButtonBorder;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .root :global(.bn-ak-button[data-selected]),
+  .root
+    :global(
+      .bn-ak-menu-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
+    ),
+  .root
+    :global(
+      .bn-ak-select-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
+    ) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .root :global(.bn-editor [data-file-block] .bn-resize-handle::before) {
+    border-color: ButtonBorder;
+    background: Highlight;
+  }
+
+  .linkToolbarAnchor:focus-visible,
+  .root :global(:is(.bn-ak-button, .bn-table-handle, .bn-extend-button):focus-visible) {
+    outline: var(--focus-ring) solid Highlight;
+    outline-offset: -2px;
   }
 }
 

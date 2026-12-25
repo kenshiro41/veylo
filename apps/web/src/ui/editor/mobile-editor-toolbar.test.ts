@@ -259,6 +259,48 @@ it("drives block turn-into, colors, indent, reorder, duplicate, delete, and sele
   });
 });
 
+it("resizes image blocks via the compact media width submenu", async () => {
+  await withCompactViewport(async (editor) => {
+    const first = editor.document[0];
+    const [image] = editor.insertBlocks(
+      [
+        {
+          type: "image",
+          props: { url: "https://example.com/sample.png", name: "sample.png", previewWidth: 400 },
+        },
+      ],
+      first,
+      "after",
+    );
+    editor.setTextCursorPosition(image);
+    editor.focus();
+
+    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    const expectedHalf = Math.max(64, Math.round(containerWidth * 0.5));
+    const expectedFull = Math.max(64, Math.round(containerWidth * 1));
+
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "小 (50%)" }));
+    await expect
+      .poll(() => {
+        const current = editor.getBlock(image.id);
+        return current?.type === "image" ? current.props.previewWidth : undefined;
+      })
+      .toBe(expectedHalf);
+
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "全幅 (100%)" }));
+    await expect
+      .poll(() => {
+        const current = editor.getBlock(image.id);
+        return current?.type === "image" ? current.props.previewWidth : undefined;
+      })
+      .toBe(expectedFull);
+  });
+});
+
 it("moves focus into MobileBlockActionsMenu on keyboard activation and preserves editor focus on mobile pointer tap", async () => {
   await withCompactViewport(async (editor) => {
     const first = editor.document[0];

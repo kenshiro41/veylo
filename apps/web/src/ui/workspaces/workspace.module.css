@@ -141,8 +141,10 @@
     min-width: 0;
     flex: 1 1 0;
   }
+}
 
-  .workspace:has([data-editor-title]:focus, :global(.bn-editor):focus) .topbar {
+@media (max-width: 960px) and (pointer: coarse) {
+  .workspace[data-virtual-keyboard="true"] .topbar {
     position: static;
   }
 }
