@@ -365,3 +365,38 @@ it("reports unexpected initialization errors while preserving local access", asy
   await initialize();
   expect(useVault.getState()).toMatchObject({ phase: "open", error: "Initialization failed" });
 });
+
+it("rolls back a late ACK abort and retries the same mutation", async () => {
+  const item = createItem();
+  await save(item);
+  const db = currentDb();
+  const previous = await db.items.get(item.id);
+  const queue = await db.queue.toArray();
+  const cursor = await db.meta.get("cursor");
+  const head = `sync-head:${queue[0].item.vaultId}`;
+  const before = await db.meta.get(head);
+  const sent: string[] = [];
+  useVault.setState({ session: testSession() });
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) {
+      const mutation = v.parse(mutationSchema, body);
+      sent.push(mutation.id);
+      return { item: mutation.item, mutationId: mutation.id, version: 1, cursor: 1 };
+    }
+    return { events: [], cursor: 1, more: false };
+  });
+  vi.spyOn(db, "acknowledgeRevision").mockRejectedValueOnce(
+    new DOMException("abort", "AbortError"),
+  );
+  await expect(syncNow()).rejects.toMatchObject({ name: "AbortError" });
+  expect(useVault.getState().syncStatus).toBe("同期を再試行します");
+  expect(await db.queue.toArray()).toEqual(queue);
+  expect(await db.items.get(item.id)).toEqual(previous);
+  expect(await db.meta.get("cursor")).toEqual(cursor);
+  expect(await db.meta.get(head)).toEqual(before);
+  await syncNow();
+  expect(sent).toEqual([queue[0].id, queue[0].id]);
+  expect(await db.queue.count()).toBe(0);
+  expect(useVault.getState().syncStatus).toBe("同期済み");
+});

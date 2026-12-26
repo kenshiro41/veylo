@@ -3,7 +3,7 @@ import {
   prepareNotionImport,
   type NotionImport,
 } from "@/application/notion-import/notion-import.client";
-import { importNotion, report } from "@/application/vault.client";
+import { errorMessage, importNotion, report } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -52,7 +52,7 @@ function useNotionImportFormModel({ close }: { close: () => void }) {
         .then(() => active.current && close())
         .catch((failure: unknown) => {
           if (active.current) {
-            setError(failure instanceof Error ? failure.message : "インポートに失敗しました");
+            setError(errorMessage(failure));
           } else {
             report(failure);
           }
