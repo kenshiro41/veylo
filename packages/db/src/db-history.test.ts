@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
 import { d1 } from "../../../tests/fixtures/d1";
-import { requireValue } from "../../../tests/fixtures/required";
 import { registerFixtureHooks, accounts, register, mutation } from "./db.fixture";
 import { D1ItemRepository } from "./index";
 registerFixtureHooks();
@@ -105,18 +104,21 @@ it("updates a page without reading through its previous revisions", async () => 
   const queries = vi.spyOn(d1, "prepare");
   try {
     await repository.push(owner.bundle.id, mutation(vaultId, page.item.id, 21));
-    expect(queries).toHaveBeenCalledTimes(1);
-    const statement = requireValue(queries.mock.results[0]);
-    if (statement.type !== "return") throw new Error("Query preparation failed");
-    const { sql, params } = statement.value;
-    const plan = await d1
-      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-      .bind(...params)
-      .all<{ detail: string }>();
-    const details = plan.results.map((row) => row.detail).join("\n");
+    const statements = queries.mock.results.slice();
+    const plans: string[] = [];
+    for (const statement of statements) {
+      if (statement.type !== "return") throw new Error("Query preparation failed");
+      const { sql, params } = statement.value;
+      const plan = await d1
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      plans.push(...plan.results.map((row) => row.detail));
+    }
+    const details = plans.join("\n");
     expect(details).toContain("INDEX events_item_version (item_id=?)");
     expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
-    expect(details).not.toMatch(/\bSCAN (previous|sync_events|prev)\b/);
+    expect(details).not.toMatch(/\bSCAN (previous|sync_events|prev|write_budgets)\b/);
   } finally {
     queries.mockRestore();
   }

@@ -20,6 +20,7 @@ import {
   stopWorkspaceSharing,
   workspaceHistoryScope,
 } from "./workspace-key-history";
+import { chargeWrite, handleBudgetError, checkUpload, writeCost } from "./write-budget";
 
 export class D1VaultRepository {
   protected db;
@@ -119,15 +120,26 @@ export class D1VaultRepository {
       .where(and(eq(users.id, userId), this.roomSessionCondition(sessionId, userId, workspaceId)))
       .get();
   }
-  addAttachment(input: typeof attachments.$inferInsert, keyVersion = 1, actorId = input.userId) {
-    return this.db
+  checkAttachmentBudget(actorId: string, vaultId: string, bytes: number) {
+    return checkUpload(this.db, writeCost("file", actorId, vaultId, bytes));
+  }
+  async addAttachment(
+    input: typeof attachments.$inferInsert,
+    keyVersion = 1,
+    actorId = input.userId,
+    bytes = 0,
+  ) {
+    const insert = this.db
       .insert(attachments)
       .select(sql`select ${input.id}, ${input.userId}, ${input.vaultId},
       ${input.objectKey}, ${input.createdAt} from vaults v where v.id = ${input.vaultId}
       and v.user_id = ${input.userId} and v.deleted = 0 and v.key_version = ${keyVersion}
       and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)} and ${this.authorized(actorId)}`)
-      .onConflictDoNothing()
-      .run();
+      .onConflictDoNothing();
+    const [stored] = await this.db
+      .batch([insert, chargeWrite(this.db, writeCost("file", actorId, input.vaultId, bytes))])
+      .catch(handleBudgetError);
+    return stored;
   }
   attachment(id: string) {
     return this.db.select().from(attachments).where(eq(attachments.id, id)).get();

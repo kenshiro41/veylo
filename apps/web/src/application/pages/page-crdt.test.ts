@@ -6,6 +6,7 @@ import {
   clonePage,
   editPage,
   loadPage,
+  matchesSnapshot,
   mergePage,
   pageDeleted,
   prepareBody,
@@ -54,6 +55,15 @@ function forks() {
   const snapshot = snapshotPage(original);
   return [load(snapshot, original.base), load(snapshot, original.base)];
 }
+it("distinguishes a deletion from the captured editor state even with unchanged clocks", () => {
+  const [page, peer] = forks();
+  const captured = snapshotPage(page);
+  expect(matchesSnapshot(page, captured)).toBe(true);
+  expect(matchesSnapshot({ ...page, base: crypto.randomUUID() }, captured)).toBe(false);
+  text(peer).delete(0, 1);
+  mergePage(page, peer);
+  expect(matchesSnapshot(page, captured)).toBe(false);
+});
 it("converges concurrent character edits and independent page fields in either delivery order", () => {
   const [a, b] = forks();
   text(a).insert(0, "A");

@@ -30,6 +30,10 @@ const apiErrorMessages = new Map<string, string>([
   ["DEVICE_REVOKED", DEVICE_REVOKED_NOTICE],
   ["INVITATION_EXPIRED", unavailableInvitation],
   ["INVITATION_UNAVAILABLE", unavailableInvitation],
+  [
+    "WRITE_BUDGET_EXCEEDED",
+    "同期の保存上限に達しました。未送信の編集は端末に残ります。端末のデータを消さず、次の正時以降に同期を再試行してください。",
+  ],
   ["WORKSPACE_READ_ONLY", "このワークスペースは閲覧のみです"],
   ["DEVICE_APPROVAL_REQUIRED", "別の承認済み端末でこの端末を承認してください"],
   ["REAUTH_REQUIRED", "パスキーで認証し直してから操作を再試行してください"],

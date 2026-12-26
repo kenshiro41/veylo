@@ -93,6 +93,37 @@ it("keeps typing that overtakes a queued editor save through lock and reopen", a
   }
 });
 
+it("preserves a deletion made while the first editor snapshot is being committed", async () => {
+  const { a } = await workspace();
+  const body = page.getByLabelText("ページ本文");
+  await expect.element(body).toBeVisible();
+  const store = currentDb();
+  const persist = store.save.bind(store);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(store, "save").mockImplementationOnce(async (item, revision) => {
+    started.resolve();
+    await release.promise;
+    await persist(item, revision);
+  });
+  try {
+    await body.click();
+    await userEvent.keyboard("x");
+    await started.promise;
+    await userEvent.keyboard("{Backspace}");
+    window.dispatchEvent(new Event("veylo:flush"));
+    release.resolve();
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    await expect.element(body).not.toHaveTextContent("x");
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    const saved = requireValue(useVault.getState().items.find((item) => item.id === a.id));
+    expect(JSON.stringify(saved.blocks)).not.toContain('"text":"x"');
+  } finally {
+    release.resolve();
+  }
+});
+
 it("recovers a failed editor write after switching to another page", async () => {
   const { a, b } = await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();

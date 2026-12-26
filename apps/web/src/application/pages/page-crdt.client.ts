@@ -132,13 +132,25 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
 export function pageDeleted(page: PageDocument) {
   return page.doc.getMap("page").get("deleted") === true;
 }
+function snapshotState(page: PageDocument) {
+  return encode(compressBytes(Y.encodeStateAsUpdateV2(page.doc)));
+}
+
+// A state vector alone misses deletion-only transactions.
+export function matchesSnapshot(page: PageDocument, value: ReturnType<typeof snapshotPage>) {
+  return (
+    page.id === value.id &&
+    page.base === value.crdt.base &&
+    snapshotState(page) === value.crdt.state
+  );
+}
 export function snapshotPage(page: PageDocument) {
   return {
     ...readPage(page),
     crdt: {
       v: 2 as const,
       base: page.base,
-      state: encode(compressBytes(Y.encodeStateAsUpdateV2(page.doc))),
+      state: snapshotState(page),
     },
   };
 }

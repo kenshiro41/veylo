@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import {
   applyAppUpdate,
+  checkForAppUpdate,
   startServiceWorkerUpdates,
   useAppUpdate,
 } from "@/application/lifecycle/sw-update.client";
@@ -449,6 +450,31 @@ it("safely ignores an undefined navigator.serviceWorker property (e.g., blocked 
   }
 });
 
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function withDocumentHidden(hidden: boolean, run: () => void) {
+  const original = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+  const ownOriginal = Object.getOwnPropertyDescriptor(document, "hidden");
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+  try {
+    run();
+  } finally {
+    if (ownOriginal) {
+      Object.defineProperty(document, "hidden", ownOriginal);
+    } else if (original) {
+      Reflect.deleteProperty(document, "hidden");
+    }
+  }
+}
+
 it("safely ignores register() resolving to undefined without reporting an error", async () => {
   const reportError = vi.fn();
   const onRegisterError = vi.fn();
@@ -460,6 +486,323 @@ it("safely ignores register() resolving to undefined without reporting an error"
     onRegisterError,
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(reportError).not.toHaveBeenCalled();
+  expect(onRegisterError).not.toHaveBeenCalled();
+  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+});
+
+it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
+  "retries initial registration failure on %s and resumes normal update monitoring without reloading or locking",
+  async (trigger) => {
+    const current = new MockWorker(gen1, "activated");
+    const reg = new MockRegistration();
+    reg.active = current;
+    const sw = new MockSwContainer(reg, current);
+    sw.register
+      .mockRejectedValueOnce(new TypeError("Transient network error"))
+      .mockResolvedValue(reg);
+    let currentTime = 1_000;
+    const reload = vi.fn();
+    const lockForReload = vi.fn(async () => {});
+    const onRegisterError = vi.fn();
+    const reportError = vi.fn();
+    const vault = createVaultMock({ phase: "open", unsaved: 1, saveFailed: false });
+
+    stop = startServiceWorkerUpdates({
+      serviceWorker: sw,
+      getDocumentGeneration: () => gen1,
+      isOnline: () => true,
+      now: () => currentTime,
+      updateThrottleMs: 60_000,
+      reload,
+      lockForReload,
+      onRegisterError,
+      reportError,
+      vault,
+      storage: createStorageMock(),
+    });
+
+    await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+    expect(reportError).toHaveBeenCalledWith(
+      expect.any(TypeError),
+      expect.objectContaining({
+        category: "service_worker",
+        operation: "sw_register",
+        errorCode: "SW_REGISTER_FAILED",
+      }),
+    );
+    expect(sw.register).toHaveBeenCalledTimes(1);
+    expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+
+    if (trigger === "visibilitychange") {
+      withDocumentHidden(false, () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } else {
+      window.dispatchEvent(new Event(trigger));
+    }
+
+    await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(2));
+    expect(onRegisterError).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+    expect(lockForReload).not.toHaveBeenCalled();
+    expect(vault.getState()).toEqual({ phase: "open", unsaved: 1, saveFailed: false });
+
+    // Once registered, recovery events trigger update() instead of re-registering.
+    currentTime += 60_000;
+    withDocumentHidden(false, () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await vi.waitFor(() => expect(reg.update).toHaveBeenCalledOnce());
+    expect(sw.register).toHaveBeenCalledTimes(2);
+
+    // Updatefound tracking is attached to the recovered registration.
+    const nextWorker = new MockWorker(gen2, "installing");
+    reg.installing = nextWorker;
+    reg.dispatch("updatefound", new Event("updatefound"));
+    reg.installing = null;
+    reg.waiting = nextWorker;
+    nextWorker.setState("installed");
+    await vi.waitFor(() =>
+      expect(useAppUpdate.getState()).toEqual({
+        status: "available",
+        targetGeneration: gen2,
+        controllerSwitched: false,
+        dismissed: false,
+      }),
+    );
+    expect(reload).not.toHaveBeenCalled();
+    expect(lockForReload).not.toHaveBeenCalled();
+  },
+);
+
+it("does not duplicate registration while initial registration or retry is in-flight", async () => {
+  const current = new MockWorker(gen1, "activated");
+  const reg = new MockRegistration();
+  reg.active = current;
+  const sw = new MockSwContainer(reg, current);
+  const first = createDeferred<MockRegistration>();
+  const second = createDeferred<MockRegistration>();
+  sw.register.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const onRegisterError = vi.fn();
+  const reportError = vi.fn();
+
+  stop = startServiceWorkerUpdates({
+    serviceWorker: sw,
+    getDocumentGeneration: () => gen1,
+    isOnline: () => true,
+    onRegisterError,
+    reportError,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+
+  expect(sw.register).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event("online"));
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  window.dispatchEvent(new Event("vite:preloadError"));
+  const duringInitialCheck = checkForAppUpdate();
+  expect(sw.register).toHaveBeenCalledTimes(1);
+
+  first.reject(new TypeError("Transient network error"));
+  await duringInitialCheck;
+  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+  expect(sw.register).toHaveBeenCalledTimes(1);
+
+  // Consecutive recovery events trigger only one retry while it is in-flight.
+  window.dispatchEvent(new Event("online"));
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  window.dispatchEvent(new Event("vite:preloadError"));
+  const duringRetryCheck = checkForAppUpdate();
+  expect(sw.register).toHaveBeenCalledTimes(2);
+
+  second.resolve(reg);
+  await duringRetryCheck;
+  expect(sw.register).toHaveBeenCalledTimes(2);
+
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(reg.update).toHaveBeenCalledOnce());
+  expect(sw.register).toHaveBeenCalledTimes(2);
+});
+
+it("does not retry registration while offline, hidden, or within visibility throttle window", async () => {
+  const current = new MockWorker(gen1, "activated");
+  const reg = new MockRegistration();
+  reg.active = current;
+  const sw = new MockSwContainer(reg, current);
+  sw.register
+    .mockRejectedValueOnce(new TypeError("Offline failure"))
+    .mockRejectedValueOnce(new TypeError("Server unavailable"))
+    .mockResolvedValue(reg);
+  let online = false;
+  let currentTime = 1_000;
+  const onRegisterError = vi.fn();
+  const reportError = vi.fn();
+
+  stop = startServiceWorkerUpdates({
+    serviceWorker: sw,
+    getDocumentGeneration: () => gen1,
+    isOnline: () => online,
+    now: () => currentTime,
+    updateThrottleMs: 60_000,
+    onRegisterError,
+    reportError,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+
+  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+  expect(sw.register).toHaveBeenCalledTimes(1);
+
+  // Offline events and manual checks must not retry registration.
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  window.dispatchEvent(new Event("vite:preloadError"));
+  window.dispatchEvent(new Event("online"));
+  await checkForAppUpdate();
+  expect(sw.register).toHaveBeenCalledTimes(1);
+
+  // Hidden visibility changes online must not retry registration.
+  online = true;
+  withDocumentHidden(true, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(sw.register).toHaveBeenCalledTimes(1);
+
+  // First visible event retries immediately; if it fails, rapid visibility changes are throttled.
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(2));
+  expect(sw.register).toHaveBeenCalledTimes(2);
+
+  currentTime += 10_000;
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(sw.register).toHaveBeenCalledTimes(2);
+
+  // Once the throttle window elapses, visibilitychange retries and recovers.
+  currentTime += 60_000;
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(3));
+
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(reg.update).toHaveBeenCalledOnce());
+  expect(sw.register).toHaveBeenCalledTimes(3);
+});
+
+it("does not retry or attach listeners after monitoring is stopped", async () => {
+  const current = new MockWorker(gen1, "activated");
+  const reg = new MockRegistration();
+  reg.active = current;
+  const sw = new MockSwContainer(reg, current);
+  sw.register.mockRejectedValueOnce(new TypeError("Transient failure")).mockResolvedValue(reg);
+  const onRegisterError = vi.fn();
+  const reportError = vi.fn();
+
+  stop = startServiceWorkerUpdates({
+    serviceWorker: sw,
+    getDocumentGeneration: () => gen1,
+    isOnline: () => true,
+    onRegisterError,
+    reportError,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+
+  stop();
+  stop = undefined;
+
+  window.dispatchEvent(new Event("online"));
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  window.dispatchEvent(new Event("vite:preloadError"));
+  await checkForAppUpdate();
+  expect(sw.register).toHaveBeenCalledTimes(1);
+
+  // Stopping while register() is in-flight prevents late registration or error side effects.
+  const lateReg = new MockRegistration();
+  lateReg.active = current;
+  const lateSw = new MockSwContainer(lateReg, current);
+  const pendingResolve = createDeferred<MockRegistration>();
+  lateSw.register.mockReturnValueOnce(pendingResolve.promise);
+  const stopResolving = startServiceWorkerUpdates({
+    serviceWorker: lateSw,
+    getDocumentGeneration: () => gen1,
+    isOnline: () => true,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+  stopResolving();
+  pendingResolve.resolve(lateReg);
+  await Promise.resolve();
+
+  const nextWorker = new MockWorker(gen2, "installing");
+  lateReg.installing = nextWorker;
+  lateReg.dispatch("updatefound", new Event("updatefound"));
+  lateReg.installing = null;
+  lateReg.waiting = nextWorker;
+  nextWorker.setState("installed");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+
+  const failingSw = new MockSwContainer(new MockRegistration(), current);
+  const pendingReject = createDeferred<MockRegistration>();
+  failingSw.register.mockReturnValueOnce(pendingReject.promise);
+  const lateReportError = vi.fn();
+  const lateRegisterError = vi.fn();
+  const stopRejecting = startServiceWorkerUpdates({
+    serviceWorker: failingSw,
+    getDocumentGeneration: () => gen1,
+    isOnline: () => true,
+    reportError: lateReportError,
+    onRegisterError: lateRegisterError,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+  stopRejecting();
+  pendingReject.reject(new TypeError("Late error"));
+  await pendingReject.promise.catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(lateReportError).not.toHaveBeenCalled();
+  expect(lateRegisterError).not.toHaveBeenCalled();
+});
+
+it("does not repeat register() after register() resolves to undefined", async () => {
+  const first = createDeferred<undefined>();
+  const register = vi.fn(() => first.promise);
+  const reportError = vi.fn();
+  const onRegisterError = vi.fn();
+  stop = startServiceWorkerUpdates({
+    serviceWorker: { register },
+    isOnline: () => true,
+    reportError,
+    onRegisterError,
+  });
+
+  expect(register).toHaveBeenCalledOnce();
+  const settled = checkForAppUpdate();
+  first.resolve(undefined);
+  await settled;
+
+  window.dispatchEvent(new Event("online"));
+  withDocumentHidden(false, () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  window.dispatchEvent(new Event("vite:preloadError"));
+  await checkForAppUpdate();
+
+  expect(register).toHaveBeenCalledOnce();
   expect(reportError).not.toHaveBeenCalled();
   expect(onRegisterError).not.toHaveBeenCalled();
   expect(useAppUpdate.getState()).toEqual({ status: "idle" });

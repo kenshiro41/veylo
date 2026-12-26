@@ -407,3 +407,21 @@ it("rechecks the same device after a rotation in another tab, including offline 
   );
   expect(Socket.instances).toHaveLength(2);
 });
+it("keeps the socket usable and retries the same mutation after a budget rejection", async () => {
+  const event = syncEvent();
+  const socket = await start();
+  socket.open();
+  const mutation = { id: event.mutationId, item: event.item, baseVersion: 0 };
+  const sent = requireValue(connection).push(mutation);
+  socket.message({
+    type: "error",
+    mutationId: mutation.id,
+    status: 429,
+    data: { error: "WRITE_BUDGET_EXCEEDED" },
+  });
+  await expect(sent).rejects.toMatchObject({ status: 429, code: "WRITE_BUDGET_EXCEEDED" });
+  const retry = requireValue(connection).push(mutation);
+  socket.message({ type: "ack", mutationId: mutation.id, event });
+  await expect(retry).resolves.toEqual(event);
+  expect(failed).not.toHaveBeenCalled();
+});

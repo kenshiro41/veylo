@@ -1,13 +1,16 @@
 import {
+  announceClientReady,
   hasUnsavedChanges,
   queryWorkerGen,
-  readDocumentGeneration,
+  type RegistrationState,
+  replyClientQuery,
+  type ResolvedServiceWorkerOptions,
+  resolveServiceWorkerOptions,
   type ServiceWorkerContainerLike,
   type ServiceWorkerLike,
   type ServiceWorkerRegistrationLike,
   type ServiceWorkerUpdateOptions,
   useAppUpdate,
-  wrapBrowserServiceWorker,
 } from "@/application/lifecycle/sw-update-helpers.client";
 import {
   nextStateOnControllerSwitch,
@@ -15,10 +18,6 @@ import {
   nextStateOnWaiting,
   shouldAutoAlignController,
 } from "@/application/lifecycle/sw-update-model";
-import { reportFrontendException } from "@/application/observability/error-tracking.client";
-import { runtime } from "@/application/vault-runtime.client";
-import { useVault } from "@/application/vault-state.client";
-import { lockVault } from "@/application/vault.client";
 
 export type { ServiceWorkerUpdateOptions } from "@/application/lifecycle/sw-update-helpers.client";
 export { useAppUpdate };
@@ -31,41 +30,25 @@ interface ActiveController {
 }
 let activeController: ActiveController | null = null;
 
-function resolveOptions(options: ServiceWorkerUpdateOptions) {
-  const browser: Partial<Pick<Navigator, "serviceWorker">> = navigator;
-  const defaultSw = browser.serviceWorker ? wrapBrowserServiceWorker(browser.serviceWorker) : null;
-  return {
-    sw: options.serviceWorker !== undefined ? options.serviceWorker : defaultSw,
-    onRegisterError: options.onRegisterError,
-    reload: options.reload ?? (() => window.location.reload()),
-    getDocumentGeneration: options.getDocumentGeneration ?? readDocumentGeneration,
-    isOnline: options.isOnline ?? (() => navigator.onLine),
-    now: options.now ?? (() => Date.now()),
-    activationTimeoutMs: options.activationTimeoutMs ?? 5000,
-    updateThrottleMs: options.updateThrottleMs ?? 60_000,
-    messageTimeoutMs: options.messageTimeoutMs ?? 300,
-    vault: options.vault ?? useVault,
-    storage: options.storage ?? runtime,
-    lockForReload: options.lockForReload ?? (() => lockVault(false, false)),
-    reportError: options.reportError ?? reportFrontendException,
-  };
-}
-type ResolvedOptions = ReturnType<typeof resolveOptions>;
-
 class ServiceWorkerUpdateManager implements ActiveController {
-  private registration: ServiceWorkerRegistrationLike | null = null;
+  private registrationState: RegistrationState = { kind: "retryable" };
   private disposed = false;
   private pendingReload = false;
   private baselineEditSequence = 0;
   private activationTimer: ReturnType<typeof setTimeout> | undefined;
-  private lastCheckAt = 0;
+  private lastCheckAt: number | null = null;
   private trackedWorkers = new WeakSet<ServiceWorkerLike>();
   private cleanupFns: (() => void)[] = [];
 
-  constructor(private deps: ResolvedOptions) {
+  constructor(private deps: ResolvedServiceWorkerOptions) {
     this.start();
   }
   private isDisposed = () => this.disposed;
+  private get registration(): ServiceWorkerRegistrationLike | null {
+    return this.registrationState.kind === "registered"
+      ? this.registrationState.registration
+      : null;
+  }
   private currentWaiting = () => this.registration?.waiting ?? null;
   private get docGen() {
     return this.deps.getDocumentGeneration();
@@ -81,15 +64,7 @@ class ServiceWorkerUpdateManager implements ActiveController {
     clearTimeout(this.activationTimer);
     this.activationTimer = undefined;
   }
-  private announceReady() {
-    const controller = this.deps.sw?.controller;
-    if (!controller) return;
-    try {
-      controller.postMessage({ type: "VEYLO_SW_CLIENT_READY", generation: this.docGen }, []);
-    } catch {
-      // Ignore transient detachment during navigation.
-    }
-  }
+  private announceReady = () => announceClientReady(this.deps.sw?.controller, this.docGen);
   private async handleWaitingWorker(waiting: ServiceWorkerLike) {
     if (this.isDisposed()) return;
     const waitingGen = await queryWorkerGen(waiting, this.deps.messageTimeoutMs);
@@ -206,16 +181,9 @@ class ServiceWorkerUpdateManager implements ActiveController {
     const target = state.status === "applying" ? state.targetGeneration : null;
     this.safeFinalizeReload(target).catch(this.reportFailure);
   };
-  private onMessage = (event: Event) => {
-    if (!(event instanceof MessageEvent)) return;
-    const data: unknown = event.data;
-    if (typeof data !== "object" || data === null || !("type" in data)) return;
-    if (data.type !== "VEYLO_SW_QUERY_CLIENT") return;
-    event.ports.at(0)?.postMessage({ type: "VEYLO_SW_CLIENT_INFO", generation: this.docGen });
-  };
+  private onMessage = (event: Event) => replyClientQuery(event, this.docGen);
   private onRegistrationReady(reg: ServiceWorkerRegistrationLike) {
     if (this.isDisposed()) return;
-    this.registration = reg;
     this.announceReady();
     const onUpdateFound = () => {
       if (reg.installing) this.trackInstalling(reg.installing);
@@ -227,14 +195,24 @@ class ServiceWorkerUpdateManager implements ActiveController {
       this.handleWaitingWorker(reg.waiting).catch(this.reportFailure);
     }
   }
-  private async registerSw(sw: ServiceWorkerContainerLike, notifyRegisterError: boolean) {
+  private async executeRegister(sw: ServiceWorkerContainerLike, notifyRegisterError: boolean) {
     try {
       const reg = await sw.register("/sw.js", { updateViaCache: "none" });
-      if (!reg) return;
+      if (this.isDisposed()) return;
+      if (!reg) {
+        this.registrationState = { kind: "unsupported" };
+        return;
+      }
+      this.registrationState = { kind: "registered", registration: reg };
       this.lastCheckAt = this.deps.now();
       this.onRegistrationReady(reg);
     } catch (cause) {
-      if (!notifyRegisterError) return this.reportFailure(cause);
+      if (this.isDisposed()) return;
+      this.registrationState = { kind: "retryable" };
+      if (!notifyRegisterError) {
+        if (this.deps.isOnline()) this.reportFailure(cause);
+        return;
+      }
       this.deps.reportError(cause, {
         category: "service_worker",
         operation: "sw_register",
@@ -243,18 +221,54 @@ class ServiceWorkerUpdateManager implements ActiveController {
       this.deps.onRegisterError?.(cause);
     }
   }
+  private registerSw(sw: ServiceWorkerContainerLike, notifyRegisterError: boolean): Promise<void> {
+    if (this.isDisposed()) return Promise.resolve();
+    const state = this.registrationState;
+    if (state.kind === "registered" || state.kind === "unsupported") return Promise.resolve();
+    if (state.kind === "registering") return state.promise;
+    let resolveDone: (() => void) | undefined;
+    const promise = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    this.registrationState = { kind: "registering", promise };
+    this.executeRegister(sw, notifyRegisterError)
+      .catch(this.reportFailure)
+      .finally(() => resolveDone?.());
+    return promise;
+  }
   private scheduleCheck(force: boolean) {
-    if (this.isDisposed() || !this.deps.isOnline() || !this.registration) return;
+    if (this.isDisposed() || !this.deps.isOnline()) return;
+    if (
+      this.registrationState.kind === "unsupported" ||
+      this.registrationState.kind === "registering"
+    ) {
+      return;
+    }
     const now = this.deps.now();
-    if (!force && now - this.lastCheckAt < this.deps.updateThrottleMs) return;
+    if (
+      !force &&
+      this.lastCheckAt !== null &&
+      now - this.lastCheckAt < this.deps.updateThrottleMs
+    ) {
+      return;
+    }
     this.lastCheckAt = now;
-    this.registration.update().catch((error: unknown) => {
+    if (this.registrationState.kind === "retryable") {
+      const sw = this.deps.sw;
+      if (!sw) return;
+      this.registerSw(sw, false).catch(this.reportFailure);
+      return;
+    }
+    this.registrationState.registration.update().catch((error: unknown) => {
       if (this.deps.isOnline() && !this.isDisposed()) this.reportFailure(error);
     });
   }
   private start() {
     const sw = this.deps.sw;
-    if (!sw) return;
+    if (!sw) {
+      this.registrationState = { kind: "unsupported" };
+      return;
+    }
     if (typeof sw.addEventListener === "function") {
       sw.addEventListener("message", this.onMessage);
       sw.addEventListener("controllerchange", this.onControllerChange);
@@ -332,10 +346,21 @@ class ServiceWorkerUpdateManager implements ActiveController {
   };
   check = async (): Promise<void> => {
     if (this.isDisposed() || !this.deps.isOnline()) return;
-    if (!this.registration) return this.deps.sw ? this.registerSw(this.deps.sw, false) : undefined;
+    if (this.registrationState.kind === "unsupported") return;
+    if (this.registrationState.kind === "registering") {
+      await this.registrationState.promise;
+      return;
+    }
+    if (this.registrationState.kind === "retryable") {
+      const sw = this.deps.sw;
+      if (!sw) return;
+      this.lastCheckAt = this.deps.now();
+      await this.registerSw(sw, false);
+      return;
+    }
     try {
       this.lastCheckAt = this.deps.now();
-      await this.registration.update();
+      await this.registrationState.registration.update();
       const waiting = this.currentWaiting();
       if (waiting && this.deps.sw?.controller) await this.handleWaitingWorker(waiting);
     } catch (error) {
@@ -351,7 +376,7 @@ class ServiceWorkerUpdateManager implements ActiveController {
 }
 
 export function startServiceWorkerUpdates(options: ServiceWorkerUpdateOptions = {}): () => void {
-  const manager = new ServiceWorkerUpdateManager(resolveOptions(options));
+  const manager = new ServiceWorkerUpdateManager(resolveServiceWorkerOptions(options));
   activeController = manager;
   return () => {
     manager.dispose();

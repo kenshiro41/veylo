@@ -103,6 +103,28 @@ it("assigns the invitation role at join and gates storage writes on the current 
   expect(await accounts.changeWorkspaceRole(owner.id, id, row.id, "editor")).toBe(true);
   expect(await items.push(owner.id, page, member.id)).toMatchObject({ ok: true });
   expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(1);
+  const fileScope = "file:vault:" + id;
+  await d1
+    .prepare("update write_budgets set used = capacity where scope = ?")
+    .bind(fileScope)
+    .run();
+  await expect(accounts.checkAttachmentBudget(owner.id, id, 9000)).rejects.toThrow(
+    "WRITE_BUDGET_EXCEEDED",
+  );
+  const another = { ...asset, id: crypto.randomUUID(), objectKey: "another" };
+  await expect(accounts.addAttachment(another, 1, owner.id, 9000)).rejects.toThrow(
+    "WRITE_BUDGET_EXCEEDED",
+  );
+  expect(await accounts.attachment(another.id)).toBeUndefined();
+  expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(0);
+  expect(
+    (
+      await d1
+        .prepare("select scope, used from write_budgets where scope in (?,?)")
+        .bind("file:actor:" + owner.id, "file:actor:" + member.id)
+        .all()
+    ).results,
+  ).toEqual([{ scope: "file:actor:" + member.id, used: 8192 }]);
   expect(await accounts.leaveWorkspace(owner.id, id, row.id)).toBe(false);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(true);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(false);
@@ -622,3 +644,57 @@ async function assertRotatedWorkspaceWrites({
   expect(await accounts.stopSharing(owner.bundle.id, current, 1)).toBe(false);
   expect(await accounts.invitation(renewed.id, renewed.tokenHash)).toBeDefined();
 }
+it("admits one last concurrent save, preserves replay and isolates other actors until reset", async () => {
+  const { bundle } = await register();
+  const vault = bundle.vaults[0].id;
+  const scope = "event:actor:" + bundle.id;
+  await d1
+    .prepare("insert into write_budgets values (?, unixepoch()/3600, 67108864 - 8192, 67108864)")
+    .bind(scope)
+    .run();
+  const pages = [mutation(vault), mutation(vault)];
+  const outcomes = await Promise.allSettled(pages.map((page) => items.push(bundle.id, page)));
+  const winner = outcomes.findIndex((result) => result.status === "fulfilled");
+  expect(winner).toBeGreaterThanOrEqual(0);
+  expect(outcomes[1 - winner]).toMatchObject({
+    status: "rejected",
+    reason: new Error("WRITE_BUDGET_EXCEEDED"),
+  });
+  expect(await items.push(bundle.id, pages[winner])).toMatchObject({ ok: true });
+  expect((await items.pullStream(bundle.id, 0)).events).toHaveLength(1);
+  expect(
+    (
+      await d1
+        .prepare("select used from write_budgets where scope = ?")
+        .bind("event:vault:" + vault)
+        .all()
+    ).results,
+  ).toEqual([{ used: 8192 }]);
+  const other = await register();
+  expect(await items.push(other.bundle.id, mutation(other.bundle.vaults[0].id))).toMatchObject({
+    ok: true,
+  });
+  await d1.prepare("update write_budgets set window = 0 where scope = ?").bind(scope).run();
+  expect(await items.push(bundle.id, pages[1 - winner])).toMatchObject({ ok: true });
+});
+it("charges the full encrypted payload and propagates unrelated batch failures without saving", async () => {
+  const { bundle } = await register();
+  const page = mutation(bundle.vaults[0].id);
+  page.item.content.data = "A".repeat(10000);
+  const scope = "event:actor:" + bundle.id;
+  await d1
+    .prepare(
+      "CREATE TRIGGER budget_fault BEFORE INSERT ON write_budgets BEGIN SELECT RAISE(ABORT, 'budget storage unavailable'); END",
+    )
+    .run();
+  try {
+    await expect(items.push(bundle.id, page)).rejects.toThrow("budget storage unavailable");
+    expect((await items.pullStream(bundle.id, 0)).events).toHaveLength(0);
+  } finally {
+    await d1.prepare("DROP TRIGGER budget_fault").run();
+  }
+  await items.push(bundle.id, page);
+  expect(
+    (await d1.prepare("select used from write_budgets where scope = ?").bind(scope).all()).results,
+  ).toEqual([{ used: JSON.stringify(page.item).length }]);
+});

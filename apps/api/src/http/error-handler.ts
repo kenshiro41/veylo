@@ -12,7 +12,8 @@ const DEFAULT_HTTP_ERROR: Partial<Record<number, string>> = {
   429: "RATE_LIMITED",
 };
 
-const ERROR_STATUS: Partial<Record<string, 400 | 401 | 403 | 404 | 409 | 422>> = {
+const ERROR_STATUS: Partial<Record<string, 400 | 401 | 403 | 404 | 409 | 422 | 429>> = {
+  WRITE_BUDGET_EXCEEDED: 429,
   SESSION_EXPIRED: 401,
   DEVICE_REVOKED: 401,
   REAUTH_REQUIRED: 403,

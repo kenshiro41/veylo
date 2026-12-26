@@ -169,6 +169,13 @@
       "when": 1797712190387,
       "tag": "0023_device_suite_floor",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798263291014,
+      "tag": "0024_write_budgets",
+      "breakpoints": true
     }
   ]
 }
