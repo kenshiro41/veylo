@@ -32,6 +32,7 @@ export { encode, decode, seal, open, itemKey, type Unlocked } from "./primitives
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";
 export * from "./workspace-grants";
+export * from "./workspace-recovery";
 export * from "./workspace-transitions";
 export * from "./workspace-admission";
 export * from "./device-keys";
