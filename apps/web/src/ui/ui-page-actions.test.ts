@@ -36,10 +36,11 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
   await page.getByRole("button", { name: "削除", exact: true }).click();
   const confirmation = page.getByRole("dialog", { name: "このページを削除しますか？" });
   await confirmation.getByRole("button", { name: "削除する", exact: true }).click();
-  // The child is selected optimistically. The dialog closes after the deletion commits.
   await expect.element(confirmation).not.toBeInTheDocument();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
   expect(useVault.getState().items).toEqual([{ ...b, parentId: null }]);
+  // Selecting the child closes the dialog before the hierarchy transaction commits.
+  await expect.poll(() => useVault.getState().unsaved).toBe(0);
   expect((await currentDb().items.get(a.id))?.item.deleted).toBe(true);
 });
 it("recovers an import preview after invalid input and encrypts the confirmed import", async () => {
