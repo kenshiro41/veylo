@@ -35,7 +35,7 @@ async function frames(page: Page) {
 }
 async function scroll(page: Page) {
   return page.locator(".bn-editor").evaluate(async (el) => {
-    let box: HTMLElement | null = el;
+    let box: Element | null = el;
     while (
       box &&
       !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
@@ -156,6 +156,9 @@ async function run(count: number) {
     const syncHttpMs = syncHttp.reduce((a, b) => a + b, 0);
     const after = await metrics();
     const samples = await page.evaluate(() => window.veyloPerformance?.() ?? []);
+    // Collect only after timing ends, so GC does not affect the input samples.
+    await cdp.send("HeapProfiler.collectGarbage");
+    const retained = await metrics();
     const sum = (name: string) =>
       samples.filter((s) => s.metric === name).reduce((n, s) => n + s.ms, 0);
     const bytes = await fixture.updateBytes();
@@ -174,6 +177,7 @@ async function run(count: number) {
         loaded,
         before,
         after,
+        retained,
         times,
         syncHttpMs,
         revisions,
@@ -196,7 +200,10 @@ const browser = await chromium.launch({
 });
 try {
   console.error(browser.version());
-  for (const count of [100, 1000, 10000]) await run(count);
+  const sizes = [100, 1000, 10000];
+  const selected = process.env.PERF_BLOCKS;
+  if (selected && !sizes.includes(Number(selected))) throw new Error("Invalid PERF_BLOCKS");
+  for (const count of selected ? [Number(selected)] : sizes) await run(count);
 } finally {
   await browser.close();
 }
