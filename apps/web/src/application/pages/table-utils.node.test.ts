@@ -214,6 +214,7 @@ describe("table utilities", () => {
         ["3", "4"],
       ],
     );
+    if (!expanded) throw new Error("Expected TSV paste to succeed");
     expect(getTableDimensions(expanded)).toEqual({ rows: 2, cols: 2 });
     expect(gridText(expanded)).toEqual([
       ["1", "2"],
@@ -243,6 +244,11 @@ describe("table utilities", () => {
         ),
       ),
     ).toBeNull();
+    const wide = "x\t".repeat(49) + "x";
+    const ragged = (rows: number) => wide + "\na\tb".repeat(rows - 1);
+    expect(parseTsvGrid(ragged(100))?.[99]).toHaveLength(50);
+    expect(parseTsvGrid(ragged(101))).toBeNull();
+    expect(parseTsvGrid(ragged(200))).toBeNull();
 
     const base = normalizeTableContent({
       headerRows: 2,
@@ -262,6 +268,8 @@ describe("table utilities", () => {
     expect(extractTableTextGrid(merged, { top: 2, left: 0, bottom: 3, right: 2 })).toEqual([
       ["A3", "B3"],
     ]);
+    expect(applyTsvGridToTable(merged, { row: 0, col: 0 }, [["new", "value"]])).toBeNull();
+    expect(applyTsvGridToTable(merged, { row: 2, col: 0 }, [["new", "value"]])).not.toBeNull();
     const widened = addTableColumnData(merged, 0, "right");
     expect(widened.rows[0].cells[0].props.colspan).toBe(3);
 
@@ -279,6 +287,7 @@ describe("table utilities", () => {
       { row: 1, col: 1 },
       [["p", "q"]],
     );
+    if (!offsetApplied) throw new Error("Expected TSV paste to succeed");
     expect(getTableDimensions(offsetApplied)).toEqual({ rows: 2, cols: 3 });
     expect(gridText(offsetApplied)[1]).toEqual(["", "p", "q"]);
 
@@ -333,6 +342,7 @@ describe("table utilities", () => {
       rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
     });
     const updated = applyTsvGridToTable(original, { row: 0, col: 0 }, [["X1", "Y1"]]);
+    if (!updated) throw new Error("Expected TSV paste to succeed");
     expect(gridText(updated)).toEqual([
       ["X1", "Y1"],
       ["A2", "B2"],
