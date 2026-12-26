@@ -1580,7 +1580,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
   expect(postedRotations).toHaveLength(authorizedCount);
   memberBActive = false;
-  const offer = await workspaceAdmissionActions.invite(created.id, "viewer");
+  const { offer } = await workspaceAdmissionActions.invite(created.id, "viewer");
   const reply = await acceptWorkspaceOffer(offer, member.bundle.id, memberDevice);
   const secondReply = await acceptWorkspaceOffer(offer, member.bundle.id, secondMemberDevice);
   const responses = [reply, secondReply].map((r) => JSON.stringify(r)).join("\n");
@@ -1598,8 +1598,17 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     ),
   ).rejects.toThrow("参加要求");
   expect(postedRotations).toHaveLength(authorizedCount);
+  failOnce = true;
+  await expect(workspaceAdmissionActions.approve(issued, responses)).rejects.toMatchObject({
+    status: 500,
+  });
+  const uncertain = requireValue(postedRotations.at(-1));
+  // Reopening settings must not require a second signature or change the approved role.
+  const retry = await workspaceAdmissionActions.invite(created.id, "editor");
+  expect(retry).toEqual({ offer, responses });
   loseAck = true;
-  await workspaceAdmissionActions.approve(issued, responses);
+  await workspaceAdmissionActions.approve(JSON.stringify(retry.offer), retry.responses);
+  expect(postedRotations.at(-1)).toEqual(uncertain);
   const joined = requireValue(postedRotations.at(-1));
   expect(joined.checkpoint.admission).toEqual({ ...reply, additional: [secondReply] });
   expect(joined.grants.map((g) => g.membershipId).toSorted()).toEqual(

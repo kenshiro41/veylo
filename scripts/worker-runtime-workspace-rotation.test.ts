@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import * as v from "valibot";
 import { tokenHash } from "../packages/auth/src/index";
 import {
+  acceptWorkspaceOffer,
+  createWorkspaceOffer,
+  retiredWorkspaceDevices,
+  workspaceCheckpointDigest,
   createWorkspaceKeyGrants,
   decryptItem,
   decryptWorkspaceName,
@@ -23,7 +27,7 @@ import {
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
 import { D1AccountRepository, database, eq, schema } from "../packages/db/src/index";
-import { WORKSPACE_GRANT_SUITE, requireValue, workspaceSchema } from "../packages/shared/src/index";
+import { type WorkspaceAdmission, WORKSPACE_GRANT_SUITE, requireValue, workspaceSchema } from "../packages/shared/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import { db, registerFixtureHooks, request } from "./worker-runtime.fixture";
 
@@ -305,20 +309,7 @@ test("rotates shared workspace with 3 accounts, delivers E2E grants to multi-dev
   );
   expect(cGrantOpt.status).toBe(404);
 
-  // Retained member B claims grant on both B1 and B2, opens key, and fails closed on wrong pin.
-  for (const [label, devHeaders, devPair] of [
-    ["b1", memberB.headers, memberB.device],
-    ["b2", memberB2.headers, memberB2.device],
-  ] as const) {
-    const bList = v.parse(
-      v.array(workspaceSchema),
-      await (await callJson("/workspaces", "GET", undefined, devHeaders)).json(),
-    );
-    const bEntry = requireValue(bList.find((w) => w.id === workspace.id));
-    expect(bEntry.grantRequired).toBe(true);
-    expect(bEntry.access).toBeUndefined();
-    expect(bEntry.keyVersion).toBe(2);
-
+  const claim = async (devHeaders: typeof memberB.headers, devPair: typeof memberB.device) => {
     const optRes = await callJson(`/workspaces/${workspace.id}/grant/options`, "POST", {}, devHeaders);
     const { challenge } = (await optRes.json()) as { challenge: string };
     const challengeCookie = optRes.headers.get("set-cookie")?.split(";")[0] ?? "";
@@ -343,6 +334,24 @@ test("rotates shared workspace with 3 accounts, delivers E2E grants to multi-dev
     expect(claimRes.status).toBe(200);
     const { grant } = (await claimRes.json()) as { grant: (typeof grants)[number] };
 
+    return grant;
+  };
+
+  // Retained member B claims grant on both B1 and B2, opens key, and fails closed on wrong pin.
+  for (const [label, devHeaders, devPair] of [
+    ["b1", memberB.headers, memberB.device],
+    ["b2", memberB2.headers, memberB2.device],
+  ] as const) {
+    const bList = v.parse(
+      v.array(workspaceSchema),
+      await (await callJson("/workspaces", "GET", undefined, devHeaders)).json(),
+    );
+    const bEntry = requireValue(bList.find((w) => w.id === workspace.id));
+    expect(bEntry.grantRequired).toBe(true);
+    expect(bEntry.access).toBeUndefined();
+    expect(bEntry.keyVersion).toBe(2);
+
+    const grant = await claim(devHeaders, devPair);
     await expect(
       openWorkspaceKeyGrant({
         grant,
@@ -412,6 +421,167 @@ test("rotates shared workspace with 3 accounts, delivers E2E grants to multi-dev
       memberB.headers,
     );
     expect(write.status).toBe(label === "b1" ? 200 : 403);
+  }
+
+  const history = new Map([[2, nextWorkspace.history]]);
+  const loadHistory = async (_id: string, head: { keyVersion: number }) =>
+    requireValue(history.get(head.keyVersion));
+  let current = nextWorkspace;
+  let previous = checkpoint;
+  const ownerRecipient = requireValue(
+    retainedRecipients.find((r) => r.userId === owner.setup.bundle.id),
+  );
+  const b1 = requireValue(retainedRecipients.find((r) => r.deviceId === memberB.device.deviceId));
+  const advance = async (
+    recipients: typeof retainedRecipients,
+    removedMembershipIds: string[],
+    admission?: WorkspaceAdmission,
+  ) => {
+    await unlockWorkspaces(owner.setup.keys, owner.setup.bundle, [current], loadHistory);
+    const rotation = await rotateWorkspaceForMembers(owner.setup.bundle, owner.setup.keys, current);
+    const next = rotation.nextWorkspace;
+    const signed = await signWorkspaceCheckpoint(owner.device.signPrivateKey, {
+      ...previous,
+      previousCheckpointDigest: await workspaceCheckpointDigest(previous),
+      retiredDeviceIds: retiredWorkspaceDevices(previous, recipients, admission),
+      admission,
+      rotationId: crypto.randomUUID(),
+      metadata: requireValue(next.metadata),
+      removedMembershipIds,
+      keyVersion: next.keyVersion,
+      historyDigest: next.history.head.digest,
+      members: recipients,
+      recipients,
+      rotatedAt: Date.now(),
+    });
+    const batch = await createWorkspaceKeyGrants({
+      workspaceKeyBytes: rotation.currentKeyBytes,
+      checkpoint: signed,
+      approverDevice: owner.device,
+      recipients,
+    });
+    rotation.currentKeyBytes.fill(0);
+    const response = await callJson(
+      `/workspaces/${workspace.id}/rotate`,
+      "POST",
+      {
+        rotationId: signed.rotationId,
+        baseVersion: current.keyVersion,
+        baseMetadata: current.metadata,
+        metadata: next.metadata,
+        history: next.history,
+        removedMembershipIds,
+        checkpoint: signed,
+        grants: batch.map(({ checkpoint: _checkpoint, ...grant }) => grant),
+      },
+      owner.headers,
+    );
+    expect(await response.json()).toEqual({ ok: true, replayed: false });
+    current = next;
+    previous = signed;
+    history.set(current.keyVersion, current.history);
+    await unlockWorkspaces(owner.setup.keys, owner.setup.bundle, [current], loadHistory);
+  };
+  const rejoin = async () => {
+    const offer = createWorkspaceOffer({
+      workspaceId: workspace.id,
+      ownerId: owner.setup.bundle.id,
+      ownerDeviceId: owner.device.deviceId,
+      ownerKeyFingerprint: owner.device.fingerprint,
+      role: "editor",
+      previousCheckpointDigest: await workspaceCheckpointDigest(previous),
+    });
+    const admission = await acceptWorkspaceOffer(offer, memberC.setup.bundle.id, memberC.device);
+    await advance([ownerRecipient, b1, admission.recipient], [], admission);
+    const list = v.parse(
+      v.array(workspaceSchema),
+      await (await callJson("/workspaces", "GET", undefined, memberC.headers)).json(),
+    );
+    expect(list.find((w) => w.id === workspace.id)?.membershipId).toBe(offer.requestId);
+    return offer.requestId;
+  };
+  // B1 can resume after excluding B2. C leaves and rejoins on the same device.
+  await advance([ownerRecipient, b1], []);
+  const restored = await openWorkspaceKeyGrant({
+    grant: await claim(memberB.headers, memberB.device),
+    targetUserId: memberB.setup.bundle.id,
+    targetDevice: memberB.device,
+    pinnedOwnerKeyFingerprint: owner.device.fingerprint,
+  });
+  const access = await wrapWorkspaceKey(
+    memberB.setup.bundle,
+    memberB.setup.keys,
+    workspace.id,
+    restored.rawKey,
+    current.history,
+    membershipB,
+  );
+  restored.rawKey.fill(0);
+  await unlockWorkspaces(
+    memberB.setup.keys,
+    memberB.setup.bundle,
+    [{ ...current, membershipId: membershipB, access }],
+    loadHistory,
+  );
+  const resumed = await encryptItem(
+    requireValue(memberB.setup.keys.get(workspace.id)),
+    workspace.id,
+    current.keyVersion,
+    crypto.randomUUID(),
+    { title: "Resumed" },
+  );
+  expect(
+    (
+      await callJson(
+        "/sync",
+        "POST",
+        { id: resumed.revisionId, baseVersion: 0, item: resumed },
+        memberB.headers,
+      )
+    ).status,
+  ).toBe(200);
+  expect(
+    await decryptItem(requireValue(owner.setup.keys.get(workspace.id)), resumed),
+  ).toMatchObject({ title: "Resumed" });
+  const rejoined = await rejoin();
+  expect(rejoined).not.toBe(membershipC);
+  await advance(previous.recipients, []);
+  const leave = (id: string) =>
+    callJson(`/workspaces/${workspace.id}/members/${id}`, "DELETE", {}, memberC.headers);
+  expect((await leave(rejoined)).status).toBe(200);
+  await advance([ownerRecipient, b1], [rejoined]);
+  const latest = await rejoin();
+  expect(latest).not.toBe(rejoined);
+  expect((await leave(rejoined)).status).toBe(404);
+  const oldKey = requireValue(owner.setup.keys.get(workspace.id));
+  await advance([ownerRecipient], [membershipB, latest]);
+  const fresh = await encryptItem(
+    requireValue(owner.setup.keys.get(workspace.id)),
+    workspace.id,
+    current.keyVersion,
+    crypto.randomUUID(),
+    { title: "Owner only" },
+  );
+  await expect(decryptItem(oldKey, fresh)).rejects.toThrow();
+  expect(
+    (
+      await callJson(
+        "/sync",
+        "POST",
+        { id: fresh.revisionId, baseVersion: 0, item: fresh },
+        owner.headers,
+      )
+    ).status,
+  ).toBe(200);
+  for (const former of [memberB, memberC]) {
+    expect(
+      (await callJson(`/sync?workspace=${workspace.id}&cursor=0`, "GET", undefined, former.headers))
+        .status,
+    ).toBe(404);
+    expect(
+      (await callJson(`/workspaces/${workspace.id}/grant/options`, "POST", {}, former.headers))
+        .status,
+    ).toBe(404);
   }
 
   // Verify database state: C has no membership or grant rows left.

@@ -207,18 +207,16 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
           perform={perform}
         />
       )}
-      {reviewKeys &&
-        owner &&
-        connected &&
-        workspace.grantRequired &&
-        !workspace.rotationPending && (
-          <WorkspaceAdmissionPanel
-            workspaceId={workspace.id}
-            refresh={model.refresh}
-            busy={props.busy}
-            perform={props.perform}
-          />
-        )}
+      {reviewKeys && owner && connected && workspace.grantRequired && (
+        <WorkspaceAdmissionPanel
+          key={JSON.stringify([workspace.id, workspace.keyVersion])}
+          rotationPending={workspace.rotationPending}
+          workspaceId={workspace.id}
+          refresh={model.refresh}
+          busy={props.busy}
+          perform={props.perform}
+        />
+      )}
       {owner && <OwnerWorkspaceSharing {...props} model={model} reviewKeys={reviewKeys} />}
     </>
   );

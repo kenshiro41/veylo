@@ -279,3 +279,79 @@ async function revokeAndRenewWorkspaceInvitation({
   await member.getByRole("button", { name: "閉じる", exact: true }).click();
   await expect(member.getByLabel("ページタイトル")).toHaveValue("共有停止後のメモ");
 }
+
+const click = (client: Page, name: string) =>
+  client.getByRole("button", { name, exact: true }).click();
+
+test("端末別配布に移行後、別アカウントの署名済み参加要求を承認して過去のメモを開ける", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120000);
+  const guestContext = await newClientContext(browser);
+  try {
+    const guest = await guestContext.newPage();
+    for (const client of [page, guest]) {
+      const recovery = await createVault(client);
+      await passkey(client);
+      await register(client, recovery);
+      await openWorkspaceSettings(client);
+    }
+    await page.getByLabel("新しいワークスペース名").fill("端末別共有");
+    await click(page, "ワークスペースを作成");
+    await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+      "端末別共有",
+    );
+    await click(page, "閉じる");
+    await click(page, "ページを追加");
+    await page.getByLabel("ページタイトル").fill("参加前のメモ");
+    await runSyncStatusAction(page);
+    await openWorkspaceSettings(page);
+    if (test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts")) {
+      await expect(page.getByText("メンバーを維持して鍵を更新", { exact: true })).toHaveCount(0);
+      await expect(guest.getByText("端末別の招待に応答", { exact: true })).toHaveCount(0);
+      return;
+    }
+    await click(page, "メンバーを維持して鍵を更新");
+    await click(page, "配布先を確認");
+    await click(page, "パスキーで確認して鍵を更新");
+    await page.getByText("端末を指定して招待", { exact: true }).click();
+    await click(page, "招待コードを発行（10分間有効）");
+    const offer = await page.getByLabel("参加者に渡す招待コード").inputValue();
+    await guest.getByText("端末別の招待に応答", { exact: true }).click();
+    await guest.getByLabel("所有者から受け取った招待コード").fill(offer);
+    await click(guest, "所有者を照合して参加要求に署名");
+    const response = await guest.getByLabel("所有者に返す署名済みコード").inputValue();
+    await page.getByLabel("参加者の全承認済み端末の署名済みコード").fill(response);
+    // The first submit never reaches D1. Reopen settings without exchanging new codes.
+    const rotation = "**/api/workspaces/*/rotate";
+    await page.route(
+      rotation,
+      (route) => route.fulfill({ status: 500, json: { error: "TIMEOUT" } }),
+      { times: 1 },
+    );
+    const failed = page.waitForResponse(rotation);
+    await click(page, "本人を照合して参加と履歴共有を承認");
+    expect((await failed).status()).toBe(500);
+    await expect(
+      page.getByRole("button", { name: "本人を照合して参加と履歴共有を承認" }),
+    ).toBeEnabled();
+    await click(page, "閉じる");
+    await openWorkspaceSettings(page);
+    await page.getByText("端末を指定して招待", { exact: true }).click();
+    await click(page, "招待コードを発行（10分間有効）");
+    await expect(page.getByLabel("参加者の全承認済み端末の署名済みコード")).toHaveValue(response);
+    await click(page, "前回の参加承認を再試行");
+    await expect(
+      page.getByText("参加を承認して共有鍵を更新しました", { exact: true }),
+    ).toBeVisible();
+    await click(guest, "閉じる");
+    await runSyncStatusAction(guest);
+    await guest.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+    await guest.getByRole("option", { name: "端末別共有", exact: true }).click();
+    await expect(guest.getByLabel("ページタイトル")).toHaveValue("参加前のメモ");
+    await expect(guest.getByLabel("ページタイトル")).not.toBeEditable();
+  } finally {
+    await guestContext.close();
+  }
+});

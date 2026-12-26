@@ -111,7 +111,8 @@ it("imports authenticated successors on independent owner devices and rejects a 
 });
 
 it("requires a matching local admission to establish the guest's checkpoint", async () => {
-  const { a, b, root, ownerId } = await ownerFixture();
+  const { a, b, root: initial, ownerId, successor } = await ownerFixture();
+  const root = await successor(initial, a);
   const device = await generateDeviceKeyPair(crypto.randomUUID());
   const userId = crypto.randomUUID();
   const store = new LocalStore(crypto.randomUUID(), userId);
@@ -128,7 +129,7 @@ it("requires a matching local admission to establish the guest's checkpoint", as
   const next = await signWorkspaceCheckpoint(b.signPrivateKey, {
     ...root,
     previousCheckpointDigest,
-    keyVersion: 3,
+    keyVersion: root.keyVersion + 1,
     rotationId: crypto.randomUUID(),
     rotatedAt: Date.now(),
     admission,
@@ -145,7 +146,12 @@ it("requires a matching local admission to establish the guest's checkpoint", as
       deviceId: device.deviceId,
       fingerprint: device.fingerprint,
     });
-  vi.stubGlobal("fetch", async () => Response.json(root));
+  // Earlier history may be unavailable to a new participant.
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.endsWith(`/checkpoints/${root.keyVersion}`)
+      ? Response.json(root)
+      : new Response(null, { status: 404 }),
+  );
   try {
     await expect(verify()).rejects.toThrow("参加要求");
     const key = receiptKey(root.workspaceId, offer.requestId);
@@ -156,6 +162,19 @@ it("requires a matching local admission to establish the guest's checkpoint", as
     await expect(verify()).rejects.toThrow("参加要求");
     await store.meta.put({ key, value: admission });
     expect((await verify()).next).toEqual(next);
+    // A receipt must never replace an existing local anchor on a divergent branch.
+    const fork = await signWorkspaceCheckpoint(a.signPrivateKey, {
+      ...initial,
+      rotationId: crypto.randomUUID(),
+    });
+    await store.transaction("rw", store.meta, async () => {
+      await commitVerifiedWorkspaceCheckpoint(store, {
+        previous: undefined,
+        next: fork,
+        chain: [fork],
+      });
+    });
+    await expect(verify()).rejects.toThrow("履歴が一致しません");
   } finally {
     vi.unstubAllGlobals();
     await store.delete();

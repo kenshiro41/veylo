@@ -66,6 +66,7 @@ async function assertCheckpointPredecessor(
 async function checkpointPath(
   previous: WorkspaceCheckpoint | undefined,
   next: WorkspaceCheckpoint,
+  membershipId: string | undefined,
 ) {
   const chain = [next];
   let current = next;
@@ -78,6 +79,15 @@ async function checkpointPath(
         : await api.v1.workspaces.checkpoint(next.workspaceId, current.keyVersion - 1);
     await assertCheckpointPredecessor(current, prior);
     chain.push(prior);
+    // A first admission authenticates its exact predecessor via the local receipt.
+    // Returning devices must still connect all the way to their confirmed checkpoint.
+    if (
+      !previous &&
+      current.admission &&
+      current.admission.recipient.membershipId === membershipId
+    ) {
+      break;
+    }
     current = prior;
   }
   return chain.toReversed();
@@ -92,9 +102,18 @@ export async function verifyReceivedWorkspaceCheckpoint(
   if (previous && next.keyVersion < previous.keyVersion) {
     throw new Error("共有鍵の巻き戻しを検出しました");
   }
-  const chain = await checkpointPath(previous, next);
+  const membershipId = next.recipients.find(
+    (r) =>
+      r.userId === identity.userId &&
+      r.deviceId === identity.deviceId &&
+      r.keyFingerprint === identity.fingerprint,
+  )?.membershipId;
+  const chain = await checkpointPath(previous, next, membershipId);
   const root = chain[0];
-  const anchored = await verifyAdmissionAnchor(store, chain, previous, identity);
+  const anchored = await verifyAdmissionAnchor(store, chain, previous, {
+    ...identity,
+    membershipId,
+  });
   if (previous) {
     if ((await workspaceCheckpointDigest(root)) !== (await workspaceCheckpointDigest(previous))) {
       throw new Error("共有鍵の分岐を検出しました");
@@ -114,26 +133,21 @@ async function verifyAdmissionAnchor(
   store: LocalStore,
   chain: WorkspaceCheckpoint[],
   previous: WorkspaceCheckpoint | undefined,
-  identity: AnchorIdentity,
+  identity: AnchorIdentity & { membershipId: string | undefined },
 ) {
+  const { membershipId } = identity;
   const next = chain[chain.length - 1];
-  const member = next.recipients.find(
-    (r) =>
-      r.userId === identity.userId &&
-      r.deviceId === identity.deviceId &&
-      r.keyFingerprint === identity.fingerprint,
-  );
   const receipt = v.parse(
     v.optional(workspaceAdmissionSchema),
-    member
-      ? (await store.meta.get(receiptKey(next.workspaceId, member.membershipId)))?.value
+    membershipId
+      ? (await store.meta.get(receiptKey(next.workspaceId, membershipId)))?.value
       : undefined,
   );
   const admitted = chain.findIndex(
-    (c) => c.admission && c.admission.recipient.membershipId === member?.membershipId,
+    (c) => c.admission && c.admission.recipient.membershipId === membershipId,
   );
   const continuing = previous?.recipients.some(
-    (r) => r.deviceId === identity.deviceId && r.membershipId === member?.membershipId,
+    (r) => r.deviceId === identity.deviceId && r.membershipId === membershipId,
   );
   if (!continuing && (admitted >= 0 || receipt)) {
     if (
@@ -148,8 +162,6 @@ async function verifyAdmissionAnchor(
     ) {
       throw new Error("この端末で承認した参加要求と一致しません");
     }
-    // The independently received offer pins the exact predecessor, including its signer set.
-    if (!previous) chain.splice(0, admitted - 1);
   }
   return Boolean(receipt);
 }

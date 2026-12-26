@@ -54,8 +54,21 @@ export function createAdmissionActions(runtime: VaultRuntime, actions: VaultWork
     const staged = await loadStagedWorkspaceRotation(store, workspaceId);
     const previousCheckpointDigest = await workspaceCheckpointDigest(previous);
     assertScope();
-    if (staged) return requireValue(staged.checkpoint.admission).offer;
-    return createWorkspaceOffer({
+    if (staged) {
+      const admission = staged.checkpoint.admission;
+      if (!admission) throw new Error("未確定の共有鍵更新を先に完了してください");
+      return {
+        offer: admission.offer,
+        responses: admissionResponses(admission)
+          .map((response) => JSON.stringify(response))
+          .join("\n"),
+      };
+    }
+    const workspace = useVault.getState().workspaces.find((entry) => entry.id === workspaceId);
+    if (!workspace || workspace.rotationPending || workspace.keyPending) {
+      throw new Error("共有鍵を更新してから参加者を招待してください");
+    }
+    const offer = createWorkspaceOffer({
       workspaceId,
       ownerId: userId,
       ownerDeviceId: device.deviceId,
@@ -63,6 +76,7 @@ export function createAdmissionActions(runtime: VaultRuntime, actions: VaultWork
       role,
       previousCheckpointDigest,
     });
+    return { offer, responses: "" };
   }
 
   const respond = (input: string) => respondToOffer(runtime, actions, input);
