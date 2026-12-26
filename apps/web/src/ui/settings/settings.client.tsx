@@ -30,6 +30,7 @@ import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { CompromiseSettings } from "@/ui/settings/compromise-settings.client";
 import { RevocationRotationNotice, RotationSettings } from "@/ui/settings/rotation-settings.client";
 import { SettingsInstallAction } from "@/ui/settings/settings-install.client";
+import { StorageSettings } from "@/ui/settings/storage-settings.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { SidebarWidthSetting } from "@/ui/workspaces/sidebar-resize.client";
 import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
@@ -126,8 +127,8 @@ function useGeneralSettingsModel({
       () => backup(recoveryKey),
       ({ skippedAttachments }) =>
         skippedAttachments > 0
-          ? `一部の添付ファイル（${skippedAttachments}件）を除き暗号化バックアップを保存しました`
-          : "暗号化バックアップを保存しました",
+          ? `一部の添付ファイル（${skippedAttachments}件）を除き暗号化バックアップのダウンロードを開始しました`
+          : "暗号化バックアップのダウンロードを開始しました",
       ({ text }) => {
         const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
         const a = document.createElement("a");
@@ -192,6 +193,7 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
           busy={busy}
         />
       </form>
+      <StorageSettings />
       <SidebarWidthSetting />
       <SectionHeading>この端末のデータ</SectionHeading>
       {!confirmDelete ? (
@@ -233,7 +235,8 @@ function BackupSizeEstimate() {
     <div className={styles.estimate}>
       <output>
         {backupMiB === null && "容量を見積もれませんでした · "}
-        {typeof backupMiB === "number" && `端末内の暗号文 約 ${backupMiB.toFixed(1)} MiB · `}
+        {typeof backupMiB === "number" &&
+          `このアカウントの端末内の暗号文 約 ${backupMiB.toFixed(1)} MiB · `}
         書き出し上限 {BACKUP_LIMIT_MIB} MiB
         {typeof backupMiB === "number" && backupMiB > BACKUP_LIMIT_MIB && "（概算で上限超過）"}
       </output>

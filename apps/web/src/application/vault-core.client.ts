@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { reportVaultError } from "@/application/account/session-failure.client";
+import { browserErrorMessage } from "@/application/browser-error.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import {
   type EditorLockLease,
@@ -77,19 +78,6 @@ const apiErrorMessages = new Map<string, string>([
     "別アカウントへの切り替えを検出しました。もう一度パスキーを選択してください",
   ],
 ]);
-const browserErrorMessages = new Map([
-  ["NotAllowedError", "パスキーの確認が完了しませんでした。パスキーを選び直して再試行してください"],
-  [
-    "OperationError",
-    "暗号化データを開けませんでした。パスキー、復旧キー、またはバックアップファイルを確認してください",
-  ],
-]);
-function browserErrorMessage(error: unknown) {
-  if (error instanceof DOMException) return browserErrorMessages.get(error.name) ?? error.message;
-  if (error instanceof Error && error.cause instanceof DOMException) {
-    return browserErrorMessages.get(error.cause.name) ?? error.message;
-  }
-}
 const validationMessages = new Set([
   "タグ名は40文字以内で入力してください。",
   "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",

@@ -398,7 +398,19 @@ test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元�
   const recovery = dialog.getByLabel("復旧キーで確認", { exact: true });
   const backup = dialog.getByRole("button", { name: "バックアップを書き出す", exact: true });
   const sidebarWidth = dialog.getByRole("slider", { name: "サイドバーの幅" });
-  const tabOrder = [close, general, importButton, restore, recovery, backup, sidebarWidth, last];
+  const persist = dialog.getByRole("button", { name: "永続化を申請", exact: true });
+  await expect(persist).toBeVisible();
+  const tabOrder = [
+    close,
+    general,
+    importButton,
+    restore,
+    recovery,
+    backup,
+    persist,
+    sidebarWidth,
+    last,
+  ];
   const focused = page.locator(":focus");
   const inside = dialog.or(dialog.locator(":focus")).and(focused);
   const initial = dialog

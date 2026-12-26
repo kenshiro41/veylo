@@ -23,18 +23,48 @@ import { decryptItem, encryptAttachment, encryptItem } from "@veylo/crypto";
 import { syncEvent } from "../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../tests/fixtures/required";
 registerFixtureHooks();
-it("shows a local write failure and retries it from the save status button", async () => {
-  const { a } = await workspace();
-  vi.spyOn(currentDb(), "save").mockRejectedValueOnce(new Error("disk full"));
-  await page.getByLabelText("ページタイトル").fill("Retry title");
-  await expect.element(page.getByRole("button", { name: "この端末への保存に失敗" })).toBeVisible();
-  await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
-  await page.getByRole("button", { name: "保存を再試行", exact: true }).click();
-  await expect.poll(() => useVault.getState().unsaved).toBe(0);
-  await lockVault();
-  await openVault(initial.recoveryKey);
-  expect(useVault.getState().items.find((item) => item.id === a.id)?.title).toBe("Retry title");
-});
+it.for(["quota", "abort"])(
+  "retains the last encrypted save and retries after a late %s failure",
+  async (failure) => {
+    const { a } = await workspace();
+    const db = currentDb();
+    const previous = await db.items.get(a.id);
+    const queue = await db.queue.toArray();
+    function interrupt(
+      this: { onsuccess?: (key: string) => void },
+      _key: unknown,
+      _row: unknown,
+      tx: { abort(): void },
+    ) {
+      if (failure === "quota") throw new DOMException("disk full", "QuotaExceededError");
+      this.onsuccess = () => tx.abort();
+    }
+    db.queue.hook("creating", interrupt);
+    try {
+      await page.getByLabelText("ページタイトル").fill("Retry title");
+      await expect
+        .element(page.getByRole("button", { name: "この端末への保存に失敗" }))
+        .toBeVisible();
+      await expect
+        .element(
+          page
+            .getByRole("alert")
+            .filter({ hasText: failure === "quota" ? "保存領域が不足" : "保存処理が中断" }),
+        )
+        .toBeVisible();
+      expect(await db.items.get(a.id)).toEqual(previous);
+      expect(await db.queue.toArray()).toEqual(queue);
+    } finally {
+      db.queue.hook("creating").unsubscribe(interrupt);
+    }
+    await page.getByRole("button", { name: "この端末への保存に失敗" }).click();
+    await page.getByRole("button", { name: "保存を再試行", exact: true }).click();
+    await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    expect(useVault.getState().items.find((item) => item.id === a.id)?.title).toBe("Retry title");
+  },
+);
 it("tracks and retries unsaved editor text when IndexedDB rejects its snapshot", async () => {
   const { a } = await workspace();
   await expect.poll(() => document.querySelector(".bn-editor")).not.toBeNull();
