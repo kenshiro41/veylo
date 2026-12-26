@@ -44,25 +44,36 @@ export class VaultSyncTransport {
 
   syncForBackup = async () => {
     if (!navigator.onLine || !this.runtime.socket) return;
-    await this.runtime.syncDone?.catch(() => {});
-    const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
-    this.actions().assertOpenGeneration(epoch);
-    const cached = await this.actions().cachedWorkspaces(store);
-    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
-    for (const { id, access, revoked, keyPending } of workspaces) {
-      if (revoked || keyPending) continue;
+    const assertCurrent = () => {
       this.actions().assertOpenGeneration(epoch);
       if (accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
       }
-      await synchronize(
+    };
+    await this.runtime.syncDone?.catch(() => {});
+    assertCurrent();
+    const store = this.runtime.requireStore();
+    const currentVaultId = requireValue(this.actions().notesVault()).id;
+    const cached = await this.actions().cachedWorkspaces(store);
+    assertCurrent();
+    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
+    for (const { id, access, revoked, keyPending } of workspaces) {
+      if (revoked || keyPending) continue;
+      const { changedIds } = await synchronize(
         store,
         { pull: this.pullVault(access ? id : undefined) },
         id,
         this.validateSyncItem,
       );
+      assertCurrent();
+      if (id === currentVaultId && changedIds.length) {
+        await this.runtime.writes.catch(() => {});
+        assertCurrent();
+        await this.actions().refresh({ ids: changedIds });
+        assertCurrent();
+      }
     }
   };
 
