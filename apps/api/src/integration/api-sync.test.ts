@@ -17,6 +17,7 @@ import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only ext
 import { app } from "../index";
 import {
   registerFixtureHooks,
+  rateLimit,
   accounts,
   items,
   bundle,
@@ -231,6 +232,7 @@ it("uploads immutable attachments under the account namespace and accepts exact 
     }) as unknown,
     1,
     userId,
+    JSON.stringify(asset).length,
   );
   files.get.mockResolvedValueOnce({ text: async () => "different encrypted content" });
   expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
@@ -299,4 +301,38 @@ it.for([403, 503])("acknowledges a durable save when the room returns %s", async
     body: event,
   });
   expect(log).toHaveBeenCalledTimes(status === 403 ? 0 : 1);
+});
+it("avoids over-budget uploads and cleans up only the losing object on a registration race", async () => {
+  const { id, vaultId, wrappedKey, content } = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = { id, vaultId, keyVersion: 1, wrappedKey, content };
+  const upload = async () => result(await call(`/files/${id}`, asset, "PUT"));
+  const rejection = { status: 429, body: { error: "WRITE_BUDGET_EXCEEDED" } };
+  accounts.checkAttachmentBudget.mockRejectedValueOnce(new Error(rejection.body.error));
+  expect(await upload()).toEqual(rejection);
+  expect(files.put).not.toHaveBeenCalled();
+  accounts.addAttachment.mockRejectedValueOnce(new Error(rejection.body.error));
+  expect(await upload()).toEqual(rejection);
+  expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
+});
+it("limits authenticated writes independently of reads before accessing vault data", async () => {
+  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+  rateLimit.mockImplementation(async ({ key }) => ({ success: key !== `sync:POST:${userId}` }));
+  expect((await call("/sync", { id: item.revisionId, baseVersion: 0, item })).status).toBe(429);
+  expect(accounts.vault).not.toHaveBeenCalled();
+  items.pull.mockResolvedValueOnce({ events: [], cursor: 0, more: false });
+  expect((await call("/sync?cursor=0")).status).toBe(200);
+});
+it("allows restoration of an already registered missing object without new storage allowance", async () => {
+  const { id, vaultId, wrappedKey, content } = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = { id, vaultId, keyVersion: 1, wrappedKey, content };
+  const objectKey = userId + "/" + id;
+  accounts.attachment.mockResolvedValue({ id, vaultId, objectKey });
+  accounts.checkAttachmentBudget.mockRejectedValue(new Error("WRITE_BUDGET_EXCEEDED"));
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  files.get
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  expect((await call(`/files/${id}`, asset, "PUT")).status).toBe(200);
+  expect(files.put.mock.calls[0][0]).toBe(objectKey);
+  expect(files.delete).not.toHaveBeenCalled();
 });

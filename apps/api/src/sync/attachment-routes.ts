@@ -13,18 +13,20 @@ async function storeImmutableAttachment(c: Ctx, id: string, objectKey: string, a
   }
   currentObjectKey = registered?.objectKey ?? `${currentObjectKey}/${crypto.randomUUID()}`;
   const serialized = JSON.stringify(asset);
+  const bytes = new TextEncoder().encode(serialized).byteLength;
   const existing = await c.env.FILES.get(currentObjectKey);
   if (existing && (await existing.text()) !== serialized) {
     throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
   }
   if (!existing) {
+    if (!registered) await db.checkAttachmentBudget(currentSession(c).userId, asset.vaultId, bytes);
     const stored = await c.env.FILES.put(currentObjectKey, serialized, {
       httpMetadata: { contentType: "application/octet-stream" },
       onlyIf: { etagDoesNotMatch: "*" },
     });
     if (!stored) throw new HTTPException(409);
   }
-  return { objectKey: currentObjectKey, created: !existing };
+  return { objectKey: currentObjectKey, created: !existing, bytes };
 }
 async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, objectKey: string) {
   const { id } = asset;
@@ -42,6 +44,7 @@ async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, obje
       },
       asset.keyVersion,
       userId,
+      upload.bytes,
     );
     if (stored.meta.changes === 0) {
       await db.assertAuthorized(userId);

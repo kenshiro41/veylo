@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   sqliteTable,
+  check,
   text,
   integer,
   index,
@@ -354,4 +355,15 @@ export const compromiseTargets = sqliteTable(
     requiredVersion: integer().notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.scopeId] })],
+);
+
+export const writeBudgets = sqliteTable(
+  "write_budgets",
+  {
+    scope: text().primaryKey(),
+    window: integer().notNull(),
+    used: integer().notNull(),
+    capacity: integer().notNull(),
+  },
+  (table) => [check("write_budget_exceeded", sql`${table.used} <= ${table.capacity}`)],
 );

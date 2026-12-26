@@ -166,7 +166,7 @@ export class PageRoom {
       return null;
     }
     if (
-      !(await requireValue(this.env.RATE_LIMITER).limit({ key: `ws:${connection.sessionId}` }))
+      !(await requireValue(this.env.RATE_LIMITER).limit({ key: `ws-actor:${connection.userId}` }))
         .success
     ) {
       socket.close(1008, "RATE_LIMITED");

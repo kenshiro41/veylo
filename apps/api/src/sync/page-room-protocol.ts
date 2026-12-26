@@ -81,6 +81,7 @@ export function connectionFromRequest(request: RoomRequest): Connection {
   };
 }
 const repositoryErrorStatus = new Map([
+  ["WRITE_BUDGET_EXCEEDED", 429],
   ["SESSION_EXPIRED", 401],
   ["ITEM_NOT_FOUND", 404],
   ["WORKSPACE_READ_ONLY", 403],
@@ -94,7 +95,8 @@ export function syncErrorStatus(error: unknown) {
   return (error instanceof Error && repositoryErrorStatus.get(error.message)) || 500;
 }
 export function syncErrorCode(error: unknown) {
-  return error instanceof Error && error.message === "WORKSPACE_READ_ONLY"
+  return error instanceof Error &&
+    (error.message === "WORKSPACE_READ_ONLY" || error.message === "WRITE_BUDGET_EXCEEDED")
     ? error.message
     : "SYNC_FAILED";
 }

@@ -348,3 +348,32 @@ async function rotateTeam(sharedKeys: typeof initial.keys) {
   await currentDb().meta.put({ key: "workspaces", value: [rotated] });
   return { workspace, rotated };
 }
+it("retains the encrypted outbox and retries its original ID after the hourly budget resets", async () => {
+  await save(createItem());
+  const queued = await currentDb().queue.toArray();
+  expect(queued).toHaveLength(1);
+  const history: ReturnType<typeof syncEvent>[] = [];
+  let limited = true;
+  const ids: string[] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (init?.method === "POST") {
+      const change = v.parse(mutationSchema, jsonBody(init));
+      ids.push(change.id);
+      if (limited) return Response.json({ error: "WRITE_BUDGET_EXCEEDED" }, { status: 429 });
+      const event = { ...syncEvent(change.item), mutationId: change.id };
+      history.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, history);
+  });
+  useVault.setState({ session: testSession() });
+  await syncNow().catch(report);
+  expect(useVault.getState().error).toContain("未送信");
+  expect(await currentDb().queue.toArray()).toEqual(queued);
+  limited = false;
+  await syncNow();
+  expect(ids).toEqual([queued[0].id, queued[0].id]);
+  expect(await currentDb().queue.count()).toBe(0);
+});

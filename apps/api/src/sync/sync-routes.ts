@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import { D1ItemRepository } from "@veylo/db";
-import { idSchema, mutationSchema } from "@veylo/shared";
+import { idSchema, mutationSchema, requireValue } from "@veylo/shared";
 import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
-import { currentSession, type AppEnv, accounts } from "../context";
+import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
+import { checkEdgeLimit } from "../http/request-middleware";
 import { logOperation } from "../observability/log-failure";
 import { getAttachment, putAttachment } from "./attachment-routes";
 import { pushPage } from "./page-room-mutation";
@@ -12,7 +13,15 @@ import { notifySaved } from "./sync-notification";
 import { upgradeSocket } from "./sync-socket";
 
 export const syncRoutes = new Hono<AppEnv>();
+function limitTransfer(c: Ctx) {
+  const resource = c.req.path === "/api/sync" ? "sync" : "file";
+  return checkEdgeLimit(
+    requireValue(c.env.RATE_LIMITER),
+    `${resource}:${c.req.method}:${currentSession(c).userId}`,
+  );
+}
 syncRoutes.get("/api/sync", async (c) => {
+  await limitTransfer(c);
   const workspaceId = v.parse(syncWorkspaceSchema, c.req.query("workspace"));
   const { userId, id: sessionId } = currentSession(c);
   const cursor = v.parse(syncCursorSchema, c.req.query("cursor") ?? "0");
@@ -41,6 +50,7 @@ syncRoutes.get("/api/sync", async (c) => {
   return c.json(page);
 });
 syncRoutes.post("/api/sync", async (c) => {
+  await limitTransfer(c);
   const mutation = v.parse(mutationSchema, await c.req.json());
   const { userId, id: sessionId, expiresAt: sessionExpiresAt } = currentSession(c);
   const { result, vault } = await pushPage(
@@ -79,5 +89,11 @@ syncRoutes.get("/api/pages/:id/socket", (c) =>
 );
 syncRoutes.get("/api/sync/socket", (c) => upgradeSocket(c, scopeRoom));
 
-syncRoutes.put("/api/files/:id", putAttachment);
-syncRoutes.get("/api/files/:id", getAttachment);
+syncRoutes.put("/api/files/:id", async (c) => {
+  await limitTransfer(c);
+  return putAttachment(c);
+});
+syncRoutes.get("/api/files/:id", async (c) => {
+  await limitTransfer(c);
+  return getAttachment(c);
+});

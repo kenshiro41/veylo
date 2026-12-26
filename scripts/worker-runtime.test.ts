@@ -364,9 +364,9 @@ function closedAccess(socket: Awaited<ReturnType<typeof connect>>) {
 async function seedSyncedRotationAccount(recoveryKey: string) {
   const synced = await setupSyncedVault(recoveryKey);
   const devices = [
-    { id: crypto.randomUUID(), token: "rot-dev1" },
-    { id: crypto.randomUUID(), token: "rot-dev2" },
-    { id: crypto.randomUUID(), token: "rot-dev3" },
+    { id: crypto.randomUUID(), token: crypto.randomUUID() },
+    { id: crypto.randomUUID(), token: crypto.randomUUID() },
+    { id: crypto.randomUUID(), token: crypto.randomUUID() },
   ];
   const dev1 = await generateDeviceKeyPair(devices[0].id);
   const dev2 = await generateDeviceKeyPair(devices[1].id);
@@ -640,3 +640,35 @@ test("workerd enforces VAK+VMK rotation across D1, R2, WebSocket, grants, and re
     dev2Ws.close(1000);
   }
 }, 20000);
+
+test("concurrent encrypted uploads share the final vault allowance across devices", async () => {
+  const { synced, tokens } = await seedSyncedRotationAccount(generateRecoveryKey());
+  const vaultId = synced.bundle.vaults[0].id;
+  const key = requireValue(synced.keys.get(vaultId));
+  const assets = await Promise.all(
+    [1, 2].map((value) => encryptAttachment(key, vaultId, 1, new Uint8Array([value]))),
+  );
+  const scope = `file:vault:${vaultId}`;
+  await db
+    .prepare("INSERT INTO write_budgets VALUES (?, unixepoch()/3600, 268435456 - 8192, 268435456)")
+    .bind(scope)
+    .run();
+  const upload = (index: number) =>
+    request(`/files/${assets[index].id}`, {
+      method: "PUT",
+      headers: { Cookie: `__Host-veylo_session=${tokens[index]}` },
+      body: JSON.stringify(assets[index]),
+    });
+  const results = await Promise.all([upload(0), upload(1)]);
+  const winner = results.findIndex((response) => response.status === 200);
+  expect(winner).toBeGreaterThanOrEqual(0);
+  const loser = 1 - winner;
+  expect(results[loser].status).toBe(429);
+  expect(await results[loser].json()).toEqual({ error: "WRITE_BUDGET_EXCEEDED" });
+  const bucket = await requireValue(runtime).getR2Bucket("FILES");
+  expect((await bucket.list({ prefix: synced.bundle.id + "/" })).objects).toHaveLength(1);
+  expect((await upload(winner)).status).toBe(200);
+  await db.prepare("UPDATE write_budgets SET window = 0 WHERE scope = ?").bind(scope).run();
+  expect((await upload(loser)).status).toBe(200);
+  expect((await bucket.list({ prefix: synced.bundle.id + "/" })).objects).toHaveLength(2);
+});

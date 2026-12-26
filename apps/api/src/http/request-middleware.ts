@@ -14,7 +14,7 @@ function isAuthRateLimitedPath(path: string) {
   );
 }
 
-async function checkEdgeLimit(
+export async function checkEdgeLimit(
   limiter: { limit(options: { key: string }): Promise<{ success: boolean }> },
   key: string,
 ) {

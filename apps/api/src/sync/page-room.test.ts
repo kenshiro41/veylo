@@ -562,3 +562,14 @@ test("closes hibernated per-page workspace sockets and revokes unauthorized non-
   expect(response.status).toBe(204);
   expect(nonSelective.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
 });
+test("returns a retryable budget rejection only to the sender", async () => {
+  const change = mutation();
+  push.mockRejectedValueOnce(new Error("WRITE_BUDGET_EXCEEDED"));
+  await room.webSocketMessage(sender, writeFrame(change));
+  expect(parseError(sender.send.mock.calls[0][0])).toMatchObject({
+    mutationId: change.id,
+    status: 429,
+    data: { error: "WRITE_BUDGET_EXCEEDED" },
+  });
+  expect(peer.send).not.toHaveBeenCalled();
+});

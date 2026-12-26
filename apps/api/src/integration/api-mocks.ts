@@ -56,6 +56,7 @@ export const { accounts, items, webauthn } = {
     changeDevice: vi.fn(),
     listSessions: vi.fn(),
     vault: vi.fn(),
+    checkAttachmentBudget: vi.fn(),
     addAttachment: vi.fn(),
     attachment: vi.fn(),
     listWorkspaces: vi.fn(),

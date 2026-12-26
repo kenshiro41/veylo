@@ -13,6 +13,7 @@ import {
 import { D1AccountRepository } from "./accounts";
 import { sessionCondition, vaultAccessCondition } from "./authorization";
 import * as schema from "./schema";
+import { chargeWrite, handleBudgetError, writeCost } from "./write-budget";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
 export type { AuthFailureScope } from "./auth-rate-limits";
 function assertReplay(event: SyncEvent, mutation: Mutation) {
@@ -90,10 +91,11 @@ export class D1ItemRepository implements ItemRepository {
       and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)}
       and ${sessionCondition(this.sessionId, actorId)}`;
     // Resolve the page ID globally before checking scope, including for base version zero.
-    const inserted = await this.db
+    const ciphertext = JSON.stringify(e);
+    const insert = this.db
       .insert(schema.syncEvents)
       .select(sql`select null, v.user_id, v.id, ${mutation.id}, ${e.id},
-        ${mutation.baseVersion + 1}, ${JSON.stringify(e)},
+        ${mutation.baseVersion + 1}, ${ciphertext},
         case when v.kind = 'workspace' then v.id end,
         (previous.cursor is null or ${e.navigation === undefined ? 1 : 0}
           or json_extract(previous.ciphertext, '$.deleted', '$.keyVersion', '$.navigation') is not ${navigation})
@@ -105,8 +107,16 @@ export class D1ItemRepository implements ItemRepository {
         cursor: schema.syncEvents.cursor,
         version: schema.syncEvents.version,
         navigationPrevious,
-      })
-      .all();
+      });
+    const [inserted] = await this.db
+      .batch([
+        insert,
+        chargeWrite(
+          this.db,
+          writeCost("event", actorId, e.vaultId, new TextEncoder().encode(ciphertext).length),
+        ),
+      ])
+      .catch(handleBudgetError);
     const saved = inserted.at(0);
     if (saved) {
       const { cursor, version } = saved;
