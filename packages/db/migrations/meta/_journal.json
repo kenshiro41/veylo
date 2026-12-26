@@ -176,6 +176,13 @@
       "when": 1798263291014,
       "tag": "0024_write_budgets",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1798283178259,
+      "tag": "0025_session_security",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, useState } from "react";
+import { reauthenticate } from "@/application/account/passkeys.client";
 import { loadDeviceTrust, parseApprovalRequest } from "@/application/devices/device-trust.client";
 import { runtime } from "@/application/vault-runtime.client";
 import {
@@ -16,6 +17,7 @@ import { AccountDisplayNameForm } from "@/ui/devices/account-display-name-form.c
 import { ApprovalCamera } from "@/ui/devices/approval-camera.client";
 import { DeviceApprovalConfirmation, DevicePairing } from "@/ui/devices/device-approval.client";
 import { PasskeySettings } from "@/ui/devices/passkeys-section.client";
+import { SecurityEvents, SessionRows } from "@/ui/devices/session-security.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -34,7 +36,7 @@ async function loadDeviceSettings(userId?: string, signal?: AbortSignal) {
   const pendingPins = userId
     ? ((await loadDeviceTrust(runtime.requireStore(userId), userId)).pendingPins ?? [])
     : [];
-  return { devices, sessionCount: sessions.length, pendingPins };
+  return { devices, sessions, pendingPins };
 }
 
 function deviceStatusLabel(status: Device["status"]) {
@@ -63,6 +65,13 @@ function useDeviceSettingsQueries(userId?: string, currentDeviceId?: string) {
     queryKey: queryKeys.deviceSettings(userId, currentDeviceId),
     queryFn: ({ signal }) => loadDeviceSettings(userId, signal),
   });
+  const eventsQuery = useQuery({
+    queryKey: [...queryKeys.deviceSettings(userId, currentDeviceId), "events"],
+    queryFn: ({ signal }) => api.v1.sessions.events(signal),
+    enabled: settingsQuery.isSuccess,
+    refetchOnReconnect: true,
+    refetchOnWindowFocus: true,
+  });
   const approveMutation = useMutation({
     mutationFn: ({ device, code }: { device: Device; code: string }) => approveDevice(device, code),
   });
@@ -71,7 +80,22 @@ function useDeviceSettingsQueries(userId?: string, currentDeviceId?: string) {
     mutationFn: ({ id, compromise }: { id: string; compromise: boolean }) =>
       revokeDevice(id, compromise),
   });
-  return { settingsQuery, approveMutation, rejectMutation, revokeMutation };
+  const queryClient = useQueryClient();
+  const data = settingsQuery.data ?? {
+    devices: [],
+    sessions: [],
+    pendingPins: [],
+  };
+  const refreshDevices = async () => {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
+    await settingsQuery.refetch({ throwOnError: true });
+  };
+  const notifications = {
+    events: eventsQuery.data,
+    error: eventsQuery.isError,
+    retry: () => eventsQuery.refetch(),
+  };
+  return { data, refreshDevices, notifications, approveMutation, rejectMutation, revokeMutation };
 }
 
 function pendingResolutionActions(
@@ -109,6 +133,26 @@ function matchesApproval(
   );
 }
 
+function sessionRowsFor(
+  data: Awaited<ReturnType<typeof loadDeviceSettings>>,
+  userId: string | undefined,
+  perform: ReturnType<typeof useAsyncAction>["perform"],
+  refreshDevices: () => Promise<void>,
+) {
+  const revokeSession = (managementId: string) =>
+    perform(async () => {
+      const store = userId ? runtime.requireStore(userId) : undefined;
+      await reauthenticate(store);
+      await api.v1.sessions.revokeOne(managementId);
+      await refreshDevices();
+    }, "セッションを終了しました");
+  return data.sessions.map((session) => ({
+    ...session,
+    deviceName: data.devices.find((device) => device.id === session.deviceId)?.name,
+    end: () => revokeSession(session.managementId),
+  }));
+}
+
 function useApprovedDevicesModel({
   close,
   perform,
@@ -118,19 +162,13 @@ function useApprovedDevicesModel({
 }) {
   const userId = useVault((state) => state.session?.userId);
   const currentDeviceId = useVault((state) => state.session?.deviceId);
-  const queryClient = useQueryClient();
   const [approvalInput, setApprovalInput] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const { settingsQuery, approveMutation, rejectMutation, revokeMutation } =
+  const { data, refreshDevices, notifications, approveMutation, rejectMutation, revokeMutation } =
     useDeviceSettingsQueries(userId, currentDeviceId);
-  const data = settingsQuery.data ?? { devices: [], sessionCount: 0, pendingPins: [] };
   const changeApprovalInput = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setApprovalInput(event.target.value);
   const clearApprovalInput = () => setApprovalInput("");
-  const refreshDevices = async () => {
-    await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot, refetchType: "none" });
-    await settingsQuery.refetch({ throwOnError: true });
-  };
   const approved = data.devices.filter((device) => device.status === "approved");
   const lastApprovedId = approved.length === 1 ? approved[0].id : undefined;
   const request = parseApprovalRequest(approvalInput);
@@ -186,6 +224,8 @@ function useApprovedDevicesModel({
     changeApprovalInput,
     ...createSessionActions({ perform, close }),
     rows,
+    notifications,
+    sessionRows: sessionRowsFor(data, userId, perform, refreshDevices),
   };
 }
 
@@ -295,6 +335,8 @@ export function ApprovedDevices({
     revokeAllSessions,
     signOut,
     rows,
+    sessionRows,
+    notifications,
   } = useApprovedDevicesModel({ close, perform });
   return (
     <>
@@ -311,7 +353,9 @@ export function ApprovedDevices({
       <p>
         クラウド同期を停止しても、この端末で編集を続けられます（端末の承認も維持されます）。端末を失効すると、次回ログイン時に再承認が必要です。
       </p>
-      <SectionHeading meta={`有効なセッション ${data.sessionCount}件`}>利用中の端末</SectionHeading>
+      <SectionHeading meta={`有効なセッション ${data.sessions.length}件`}>
+        利用中の端末
+      </SectionHeading>
       <ApprovalCamera />
       <UncertainApprovals hasPending={data.pendingPins.length > 0} actions={localReject} />
       {confirmation && <DeviceApprovalConfirmation confirmation={confirmation} />}
@@ -331,6 +375,8 @@ export function ApprovedDevices({
         <DeviceRow key={row.device.id} currentDeviceId={currentDeviceId} {...row} />
       ))}
       <DevicePairing />
+      <SectionHeading>セキュリティ通知</SectionHeading>
+      <SecurityEvents {...notifications} />
       <PasskeySettings busy={busy} />
       <SectionHeading>アカウント</SectionHeading>
       <AccountDisplayNameForm disabled={busy} />
@@ -339,6 +385,7 @@ export function ApprovedDevices({
       </p>
       <Button label="ログアウト（別アカウントへ切り替え）" busy={busy} onClick={signOut} />
       <Disclosure summary="全端末のセッション">
+        <SessionRows sessions={sessionRows} busy={busy} />
         <p>すべての端末で同期を停止します。端末の承認は維持され、再接続にはパスキーが必要です。</p>
         <Button label="全端末の同期を停止" busy={busy} onClick={revokeAllSessions} />
       </Disclosure>
