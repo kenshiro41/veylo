@@ -1,7 +1,13 @@
-import * as v from "valibot";
 import { persistNotionImport } from "@/application/notion-import/notion-import-storage.client";
 import { type NotionImport } from "@/application/notion-import/notion-import.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import {
+  assertCompleteRemovals,
+  nextItemsList,
+  prepareSaveItem,
+  removalChanges,
+  stageHierarchy,
+} from "@/application/pages/page-hierarchy.client";
 import {
   awaitSettledWrites,
   finishReadOnlyRetry,
@@ -17,22 +23,17 @@ import {
   assertWorkspaceWritable,
   isWorkspaceReadOnly,
 } from "@/application/vault-state.client";
-import { createItem, itemSchema, assertParent, reorderPages, type Item } from "@veylo/core";
+import { createItem, reorderPages, type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
 const set = useVault.setState;
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
-type StagedWrite = Pick<ReturnType<PageEditStaging["stage"]>, "ready" | "release"> & {
+type StagedWrite = Pick<ReturnType<PageEditStaging["stage"]>, "ready" | "release" | "removal"> & {
   sequence: number;
 };
 type WriteScope = Parameters<typeof persistEditedPages>[0] & {
   epoch: number;
   accountEpoch: number;
 };
-function nextItemsList(items: Item[], item: Item, deleted: boolean) {
-  if (deleted) return items.filter((entry) => entry.id !== item.id);
-  const exists = items.some((entry) => entry.id === item.id);
-  return exists ? items.map((entry) => (entry.id === item.id ? item : entry)) : [...items, item];
-}
 export class VaultPages {
   private staging: PageEditStaging;
 
@@ -67,15 +68,6 @@ export class VaultPages {
     }
     return Promise.reject(error);
   }
-  private prepareSaveItem(item: Item, deleted: boolean, items: Item[]) {
-    const parsed = v.safeParse(itemSchema, structuredClone(item));
-    if (!parsed.success) {
-      throw new Error(this.actions().errorMessage(new v.ValiError(parsed.issues)));
-    }
-    if (!deleted) assertParent(parsed.output, items);
-    return parsed.output;
-  }
-
   private async refreshPendingCount() {
     try {
       set({ pending: await this.actions().pendingCount() });
@@ -110,6 +102,7 @@ export class VaultPages {
         assertScope();
         const sources = await Promise.all(entries.map(({ ready }) => ready));
         assertScope();
+        assertCompleteRemovals(entries, sources);
         options.beforePersist?.();
         const persisted = await persistEditedPages(scope, sources);
         persisted.forEach(({ item, encrypted, deleted }, index) => {
@@ -149,7 +142,7 @@ export class VaultPages {
     }
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
-    const currentItem = this.prepareSaveItem(item, deleted, state.items);
+    const currentItem = prepareSaveItem(this.actions(), item, deleted, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions().markPageDirty(currentItem.id);
     // add() owns a fresh UUID; publish its document before the selection changes.
@@ -310,30 +303,17 @@ export class VaultPages {
         .hydratePages(changes.map((page) => page.id))
         .then(() => this.movePage(id, targetId, placement));
     }
-    const sequences = changes.map((page) => this.actions().markPageDirty(page.id));
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
-    const staged = changes.map((item) =>
-      this.staging.stage(
-        {
-          item,
-          previous: state.items.find((page) => page.id === item.id),
-          deleted: false,
-          mode: "edit",
-        },
-        vault,
-        () => this.actions().ensurePageDocument(item.id),
-        assertScope,
-      ),
-    );
-    set({
-      items: state.items.map((page) => changes.find((change) => change.id === page.id) ?? page),
-    });
-    return this.enqueueStagedWrites(
+    return this.saveHierarchy(
       { runtime: this.runtime, store, key, vault, assertScope, epoch, accountEpoch },
-      staged.map((entry, index) => ({ ...entry, sequence: sequences[index] })),
-      { pageSave: false },
+      changes,
     );
   };
+
+  private saveHierarchy(scope: WriteScope, changes: Item[], deletedId?: string) {
+    const entries = stageHierarchy(this.actions(), this.staging, scope, { changes, deletedId });
+    return this.enqueueStagedWrites(scope, entries, { pageSave: !!deletedId });
+  }
   importNotion = (data: NotionImport) => {
     assertWorkspaceWritable();
     window.dispatchEvent(new Event("veylo:flush"));
@@ -389,22 +369,40 @@ export class VaultPages {
     this.runtime.writes = write.catch(() => {});
     return write;
   };
-  remove = async (item: Item) => {
-    let currentItem2 = item;
-    window.dispatchEvent(new Event("veylo:flush"));
-    await this.actions().hydratePages([
-      item.id,
-      ...useVault
-        .getState()
-        .items.filter((entry) => entry.parentId === item.id)
-        .map((entry) => entry.id),
-    ]);
-    currentItem2 =
-      useVault.getState().items.find((current) => current.id === currentItem2.id) ?? currentItem2;
-    for (const child of useVault.getState().items.filter((i) => i.parentId === currentItem2.id)) {
-      await this.save({ ...child, parentId: currentItem2.parentId });
-    }
-    await this.save(currentItem2, true);
-    set({ selected: useVault.getState().items.at(0)?.id ?? null });
+  remove = async ({ id }: Item) => {
+    assertWorkspaceWritable();
+    const { generation: epoch, accountGeneration: accountEpoch, lockGeneration } = this.runtime;
+    const vault = this.actions().notesVault();
+    const state = useVault.getState();
+    if (!vault || state.phase !== "open") throw new Error("保管庫はロックされています");
+    await this.runtime.flushWrites();
+    const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
+    const assertTarget = () => {
+      assertScope();
+      this.actions().assertNotLocked(lockGeneration);
+      assertWorkspaceWritable();
+      if (
+        this.runtime.changingWorkspace ||
+        useVault.getState().workspaceId !== state.workspaceId ||
+        this.actions().notesVault()?.id !== vault.id
+      ) {
+        throw new Error("保管庫が変更されました");
+      }
+    };
+    assertTarget();
+    const targets = useVault
+      .getState()
+      .items.filter((page) => page.id === id || page.parentId === id);
+    await this.actions().hydratePages(targets.map((page) => page.id));
+    assertTarget();
+    this.actions().assertSaved();
+    const changes = removalChanges(this.actions(), id);
+    const store = this.runtime.requireStore();
+    const key = requireValue(this.runtime.keys.get(vault.id));
+    return this.saveHierarchy(
+      { runtime: this.runtime, store, key, vault, assertScope, epoch, accountEpoch },
+      changes,
+      id,
+    );
   };
 }

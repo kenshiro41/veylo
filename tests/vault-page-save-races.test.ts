@@ -12,6 +12,7 @@ import {
   ensurePageDocument,
   movePage,
   pageDocument,
+  remove,
   retryLocalSaves,
   save,
   switchWorkspace,
@@ -395,3 +396,53 @@ it("keeps cached shared pages readable when an editor workspace enters keyPendin
   expect(useVault.getState().items.map(({ title }) => title)).toContain("Cached confirmed note");
   expect(useVault.getState().selected).toBe(item.id);
 });
+
+it.for(["second child", "parent"])(
+  "retries the entire deletion after a failure saving the %s",
+  async (target) => {
+    const store = currentDb();
+    const parent = createItem();
+    const first = { ...createItem(parent.id), blocks: [paragraph("p1", "keep this body")] };
+    const second = createItem(parent.id);
+    for (const item of [parent, first, second]) await save(item);
+    await store.queue.clear();
+    const snapshot = async () => ({
+      items: await store.items.toArray(),
+      queue: await store.queue.toArray(),
+      revisions: await store.revisions.toArray(),
+      conflicts: await store.conflicts.toArray(),
+    });
+    const before = await snapshot();
+    const failId = target === "parent" ? parent.id : second.id;
+    const fail = (_key: unknown, row: { item: { id: string } }) => {
+      if (row.item.id === failId) throw new Error("disk full");
+    };
+    store.queue.hook("creating", fail);
+    try {
+      await expect(remove(parent)).rejects.toThrow("disk full");
+    } finally {
+      store.queue.hook("creating").unsubscribe(fail);
+    }
+    expect(await snapshot()).toEqual(before);
+    expect(useVault.getState()).toMatchObject({ unsaved: 3, saveFailed: true });
+    await expect(updatePage(first.id, { title: "edited after failure" })).rejects.toThrow("再試行");
+    expect(await snapshot()).toEqual(before);
+    await retryLocalSaves();
+    expect(useVault.getState()).toMatchObject({
+      unsaved: 0,
+      saveFailed: false,
+      selected: first.id,
+    });
+    expect((await store.items.get(parent.id))?.item.deleted).toBe(true);
+    expect(await store.queue.count()).toBe(3);
+    for (const child of [first, second]) {
+      const row = requireValue(await store.items.get(child.id));
+      const value = v.parse(itemSchema, await decryptItem(vaultKey(), row.item));
+      expect(value.parentId).toBeNull();
+      if (child === first) {
+        expect(value.title).toBe("edited after failure");
+        expect(blockText(value)).toBe("keep this body");
+      }
+    }
+  },
+);
