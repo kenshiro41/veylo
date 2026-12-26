@@ -8,6 +8,7 @@ import {
   removalChanges,
   stageHierarchy,
 } from "@/application/pages/page-hierarchy.client";
+import { refreshPendingCount } from "@/application/pages/page-pending-counts.client";
 import {
   awaitSettledWrites,
   finishReadOnlyRetry,
@@ -68,15 +69,6 @@ export class VaultPages {
     }
     return Promise.reject(error);
   }
-  private async refreshPendingCount() {
-    try {
-      set({ pending: await this.actions().pendingCount() });
-    } catch (error) {
-      // A failed count must not retry a transaction that has already committed.
-      set((state) => ({ pending: Math.max(1, state.pending) }));
-      this.actions().report(error);
-    }
-  }
 
   private async afterLocalWrite(vaultId: string, epoch: number, accountEpoch: number) {
     await this.actions().evictIdlePageDocuments(vaultId, { epoch, accountEpoch });
@@ -113,7 +105,7 @@ export class VaultPages {
           }
         });
         entries.forEach((entry) => entry.release());
-        await this.refreshPendingCount();
+        await refreshPendingCount(this.runtime, this.actions(), epoch, accountEpoch);
         persisted.forEach(({ item }, index) =>
           this.actions().savedPage(item.id, entries[index].sequence),
         );
@@ -322,16 +314,15 @@ export class VaultPages {
     const epoch = this.runtime.generation;
     const vault = this.actions().notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
+    const current = () =>
+      this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration;
     const assertOpen = () => {
       assertWorkspaceWritable();
-      if (
-        !key ||
-        !this.actions().isOpenGeneration(epoch) ||
-        accountEpoch !== this.runtime.accountGeneration
-      ) {
+      if (!key || !current()) {
         throw new Error("保管庫はロックされています。解除してから取り込んでください");
       }
     };
+    let committed = false;
     const write = this.runtime.writes
       .catch(() => {})
       .then(async () => {
@@ -342,11 +333,9 @@ export class VaultPages {
           getItems: () => useVault.getState().items,
           assertOpen,
         });
-        const pending = await this.actions().pendingCount();
-        if (
-          this.actions().isOpenGeneration(epoch) &&
-          accountEpoch === this.runtime.accountGeneration
-        ) {
+        committed = true;
+        if (current()) {
+          set((state) => ({ pending: Math.max(1, state.pending) }));
           this.actions().recordImportedPages(requireValue(vault).id, pages, encrypted);
           const first = pages.at(0);
           if (first && !this.runtime.pageDocuments.has(first.id)) {
@@ -357,8 +346,9 @@ export class VaultPages {
           set({
             items: [...useVault.getState().items, ...pages],
             selected: first?.id ?? null,
-            pending,
           });
+          await refreshPendingCount(this.runtime, this.actions(), epoch, accountEpoch);
+          if (!current()) return;
           await this.actions().evictIdlePageDocuments(requireValue(vault).id, {
             epoch,
             accountEpoch,
@@ -367,7 +357,17 @@ export class VaultPages {
         return;
       });
     this.runtime.writes = write.catch(() => {});
-    return write;
+    return write.catch(async (error: unknown) => {
+      if (!committed) throw error;
+      if (!current()) return;
+      this.actions().report(error);
+      // refresh waits for runtime.writes. Recover outside the write queue.
+      try {
+        await this.actions().refresh();
+      } catch (failure) {
+        if (current()) this.actions().report(failure);
+      }
+    });
   };
   remove = async ({ id }: Item) => {
     assertWorkspaceWritable();
