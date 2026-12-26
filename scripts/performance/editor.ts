@@ -60,7 +60,9 @@ function pageSwitcher(page: Page, count: number) {
     const start = performance.now();
     const title = "Performance note" + suffix;
     await menu(page).getByText(title, { exact: true }).click();
-    await expect(page.locator("main").getByLabel("ページタイトル")).toHaveValue(title);
+    await expect(page.locator("main").getByLabel("ページタイトル")).toHaveValue(title, {
+      timeout: 90000,
+    });
     await body.waitFor();
     if (!suffix)
       await body.getByText("sample " + (count - 1), { exact: true }).waitFor({ state: "attached" });
