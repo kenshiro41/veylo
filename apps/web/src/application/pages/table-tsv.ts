@@ -121,7 +121,9 @@ export function parseTsvGrid(raw: string): string[][] | null {
     if (row.length > maxCols) maxCols = row.length;
     totalCells += row.length;
   }
-  if (maxCols > MAX_TSV_COLS || totalCells < 2) return null;
+  if (maxCols > MAX_TSV_COLS || rows.length * maxCols > MAX_TSV_CELLS || totalCells < 2) {
+    return null;
+  }
   return rows.map((row) =>
     row.length < maxCols
       ? [...row, ...Array.from({ length: maxCols - row.length }, () => "")]
@@ -156,7 +158,7 @@ export function applyTsvGridToTable(
   table: NormalizedTableContent,
   startAbs: { row: number; col: number },
   gridData: readonly (readonly string[])[],
-): NormalizedTableContent {
+): NormalizedTableContent | null {
   let next = cloneTableContent(table);
   const requiredRows = startAbs.row + gridData.length;
   while (getTableDimensions(next).rows < requiredRows) {
@@ -173,7 +175,7 @@ export function applyTsvGridToTable(
       const absRow = startAbs.row + dr;
       const absCol = startAbs.col + dc;
       const slot = occ.at(absRow)?.at(absCol);
-      if (!slot || slot.absRow !== absRow || slot.absCol !== absCol) continue;
+      if (!slot || slot.absRow !== absRow || slot.absCol !== absCol) return null;
       const value = gridData[dr][dc];
       next.rows[slot.row].cells[slot.col].content =
         value.length > 0 ? [{ type: "text", text: value, styles: {} }] : [];

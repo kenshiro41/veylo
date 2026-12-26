@@ -19,6 +19,7 @@ import {
 } from "@/application/pages/page-crdt.client";
 import { extractTableTextGrid } from "@/application/pages/table-tsv";
 import { EDITOR_TABLE_OPTIONS, normalizeTableContent } from "@/application/pages/table-utils";
+import { useVault } from "@/application/vault.client";
 import { getEditorHistoryState } from "@/ui/editor/editor-block-actions.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
 import { EditorTableCellHandle, EditorTableHandle } from "@/ui/editor/editor-controllers.client";
@@ -324,6 +325,48 @@ describe("table editing integration", () => {
     editor.undo();
     expect(tableGrid(editor, "t3")[0][0]).toBe("L1");
   });
+
+  it.for(["colspan", "rowspan"])(
+    "rejects a TSV paste across a %s at an offset without changing the document",
+    (span) => {
+      const merged = { type: "tableCell", content: "Merged", props: { [span]: 2 } };
+      const { editor } = mountEditor([
+        {
+          id: "merged",
+          type: "table",
+          content: {
+            type: "tableContent",
+            columnWidths: [100, 100, 100],
+            rows: [
+              { cells: ["A", "B", "C"] },
+              { cells: span === "colspan" ? ["D", merged] : ["D", merged, "F"] },
+              { cells: span === "colspan" ? ["G", "H", "I"] : ["G", "I"] },
+            ],
+          },
+        },
+      ]);
+      focusCellDom(editor, container.querySelectorAll("td")[4]);
+      expect(getTableCursorContext(editor)).toMatchObject({ absRow: 1, absCol: 1 });
+      const before = editor.document;
+      const transfer = new DataTransfer();
+      transfer.setData("text/plain", "X\tY\nZ");
+      const delegate = vi.fn(() => false);
+      try {
+        expect(
+          handleEditorPaste({
+            event: new ClipboardEvent("paste", { clipboardData: transfer }),
+            editor,
+            defaultPasteHandler: delegate,
+          }),
+        ).toBe(true);
+        expect(delegate).not.toHaveBeenCalled();
+        expect(editor.document).toEqual(before);
+        expect(useVault.getState().error).toContain("結合セル");
+      } finally {
+        useVault.setState({ error: "" });
+      }
+    },
+  );
 
   it("handles row/column colors, width resets, TSV clipboard results, paste delegation, and guards", async () => {
     const { editor } = mountEditor([
