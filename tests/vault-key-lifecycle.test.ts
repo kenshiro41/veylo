@@ -11,6 +11,7 @@ import {
   history,
   lockVault,
   openVault,
+  pageDocument,
   restore,
   rotate,
   save,
@@ -71,7 +72,7 @@ async function prepareInterruptTarget(
   return () => rotate(vaultId, recovery);
 }
 
-it.each(["unlock", "restore", "create", "rotate"] as const)(
+it.for(["unlock", "restore", "create", "rotate"] as const)(
   "does not reopen when locking interrupts %s",
   async (operation) => {
     const item = createItem();
@@ -119,7 +120,7 @@ it.each(["unlock", "restore", "create", "rotate"] as const)(
     }
   },
 );
-it.each(["history", "conflicts"] as const)(
+it.for(["history", "conflicts"] as const)(
   "does not return decrypted %s after locking during decryption",
   async (operation) => {
     const item = createItem();
@@ -198,6 +199,31 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   expect(await result).toBeInstanceOf(Error);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
   expect((await history(item.id)).items[0].item).toEqual(item);
+});
+it("cancels a delayed attachment before storage when its page is no longer active", async () => {
+  const item = createItem();
+  await save(item);
+  useVault.setState({ selected: item.id });
+  const upload = uploadAttachment(new File(["synthetic"], "test.txt"), pageDocument(item.id));
+  useVault.setState({ selected: null });
+  await expect(upload).rejects.toThrow("ページが変更");
+  expect(await currentDb().attachments.count()).toBe(0);
+});
+it("does not return an attachment reference when locking during storage", async () => {
+  const table = currentDb().attachments;
+  let locking: Promise<void> | undefined;
+  const interrupt = () => {
+    locking = lockVault();
+  };
+  table.hook("creating", interrupt);
+  try {
+    await expect(uploadAttachment(new File(["synthetic"], "test.txt"))).rejects.toThrow("ロック");
+    await locking;
+    expect(await table.count()).toBe(1);
+    expect(useVault.getState().phase).toBe("locked");
+  } finally {
+    table.hook("creating").unsubscribe(interrupt);
+  }
 });
 it("revokes decrypted attachment URLs when locking", async () => {
   const item = createItem();

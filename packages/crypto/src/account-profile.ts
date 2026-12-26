@@ -5,7 +5,7 @@ import {
   type KeyBundle,
   requireValue,
 } from "@veylo/shared";
-import { encoder, itemKey, open, seal, type Unlocked } from "./primitives";
+import { encoder, itemKey, open, retiredKeyVersions, seal, type Unlocked } from "./primitives";
 
 const accountDisplayNameAAD = (userId: string) => `veylo:account:1:${userId}:display-name`;
 
@@ -34,10 +34,7 @@ export async function decryptAccountDisplayName(
 ): Promise<string | undefined> {
   if (!encrypted) return undefined;
   const vault = personalNotesVault(bundle);
-  const versions = [
-    vault.keyVersion,
-    ...vault.previous.map((entry) => entry.keyVersion).toReversed(),
-  ];
+  const versions = [vault.keyVersion, ...retiredKeyVersions(keys, vault.id, vault.keyVersion)];
   const aad = accountDisplayNameAAD(bundle.id);
   for (let index = 0; index < versions.length; index++) {
     const key =

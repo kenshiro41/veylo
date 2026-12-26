@@ -19,8 +19,6 @@ bun run db:migrate
 
 Bun / Miniflare の開発・検証用互換処理は [scripts/bun-compat.ts](../scripts/bun-compat.ts) に限定し、本番コードには含めません。Knip のルート設定では Bun 組み込みの `undici` シムと、ビジュアル環境の照合に使う OS の Fontconfig コマンド `fc-match` のみを依存・バイナリ検出の例外とします。Bun の互換処理を削除する際は `undici` の例外も削除します。
 
-Knip 6.48.0 の [Bun プラグイン](https://github.com/webpro-nl/knip/blob/knip%406.48.0/packages/knip/src/plugins/bun/index.ts) は root の `bun test` スクリプトも各 workspace で解析し、`--preload` の相対パスを workspace に帰属させます。実行時は root の `scripts/bun-compat.ts` が正しいため、root 以外の workspace でこの specifier だけを `ignoreUnresolved` とし、root の解決・他の未解決 import・export 検出は維持します。Knip 更新時は例外を外して再監査し、誤検出が解消されたら削除します。
-
 ## 変更範囲別の検証
 
 まず `git diff --name-only`、`git diff --cached --name-only`（PR では `git diff --name-only origin/main...HEAD`）および `git status --short` で変更範囲を確認します。直接の呼び出し元・共有契約・影響を受けるテストまで含め、複数行に該当する場合は検証を合算します。
@@ -40,8 +38,11 @@ Knip 6.48.0 の [Bun プラグイン](https://github.com/webpro-nl/knip/blob/kni
 - 暗号・認可・鍵管理・永続化・同期の変更では、正常系に加え、失敗時のデータ保持・権限境界・回復動作を必ず確認します。
 
 ```sh
-bun run test --project node
-bun run test --project browser
+bun run test --project 'node*'
+bun run test --project 'browser*'
+bun run test:projects
+bun run test:doctor --project node
+bun run test:doctor --project browser-packages
 bun run test apps/web/src/application/pages/page-crdt.test.ts
 bun run test packages/sync
 bun run test:e2e tests/e2e/veylo-security.spec.ts
@@ -53,24 +54,24 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 リリース前や広範囲の変更では `bun run check:release` を実行します。実行できなかった項目がある場合は項目と理由を明記します。E2E / PWA 実行前には起動中の dev / preview サーバーを終了してください。
 
-通常の E2E は dev サーバーで実行し、本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
+ローカルの E2E・アクセシビリティは dev サーバーで実行します。PR CI では機能 E2E・アクセシビリティをローカル D1 の移行とビルド後の Preview で実行し、開発モジュールを直接読み込む editor-style E2E は独立した dev ジョブで実行します。本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
 
-リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は [mutator.config.ts](../mutator.config.ts) に対する重要変異 104 件と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査・不正対象の拒否検査・合否判定契約の単体検査であり、いずれも変異の検出能力そのものを検証するものではありません。`bun run test:mutation:targets` は `Killed` または根拠を登録した等価判定（`mutator.accepted.json`）のみを合格とし、`Timeout`・`RuntimeError`・`CompileError`・`NoCoverage`・未実行・欠落・古いレポートによる偽の成功を拒否します。
+リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は [mutator.config.ts](../mutator.config.ts) に対する重要変異 105 件と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査・不正対象の拒否検査・合否判定契約の単体検査であり、いずれも変異の検出能力そのものを検証するものではありません。`bun run test:mutation:targets` は `Killed` または根拠を登録した等価判定（`mutator.accepted.json`）のみを合格とし、`Timeout`・`RuntimeError`・`CompileError`・`NoCoverage`・未実行・欠落・古いレポートによる偽の成功を拒否します。
 
 ## テストの役割とツール選定
 
 | 種別 / コマンド                 | 対象と役割                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run test` (`node`)         | 純粋関数、スキーマ、API / Server ルート、直接 Miniflare D1 を使う DB テスト（[vite.config.ts](../vite.config.ts) の Vitest Projects 構成）                                                                                                                                                                                                                                                                                                                                                                                      |
-| `bun run test` (`browser`)      | 実 Chromium（Vitest Browser Mode）による Web Crypto、IndexedDB、Web Locks、Yjs / BlockNote、UI、実ブラウザ `fetch` の検証                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `bun run test` (`node*`)        | 純粋関数、スキーマ、API / Server ルート、直接 Miniflare D1 を使う DB テスト（[vite.config.ts](../vite.config.ts) の Vitest Projects 構成）                                                                                                                                                                                                                                                                                                                                                                                      |
+| `bun run test` (`browser*`)     | 実 Chromium（Vitest Browser Mode）による Web Crypto、IndexedDB、Web Locks、Yjs / BlockNote、UI、実ブラウザ `fetch` の検証                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `bun run test:coverage`         | 未読み込みの実装も含めてカバレッジを計測し、`coverage/index.html` と JSON を生成                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `bun run test:cloudflare`       | 実 workerd / D1 / SQLite Durable Objects / R2 / WebSocket における永続化・冪等再送・Hibernation 復帰・端末失効の検証                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `bun run test:deploy`           | デプロイスクリプトと設定生成の検証                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `bun run test:e2e`              | 仮想 WebAuthn 認証器・D1・R2・実 UI を用いた操作・端末間フローの検証                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `bun run test:pwa`              | 本番プレビューにおける CSP・API ルーティング・オフライン再読み込みの検証                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `bun run test:mutation:targets` | `@mizchi/mutator`（設定: [mutator.config.ts](../mutator.config.ts)、カスタム変異: [scripts/mutator/plugin.ts](../scripts/mutator/plugin.ts)、Bun 互換ラッパー: [scripts/mutator/cli.ts](../scripts/mutator/cli.ts)、Browser Mode 用 setup: [scripts/mutator/browser-setup-plugin.ts](../scripts/mutator/browser-setup-plugin.ts)、等価判定: [mutator.accepted.json](../mutator.accepted.json)、厳格ゲート: [scripts/mutator/gate.ts](../scripts/mutator/gate.ts)）で重要変異 104 件を `--only` 検証し、`.mutator/report` へ出力 |
+| `bun run test:mutation:targets` | `@mizchi/mutator`（設定: [mutator.config.ts](../mutator.config.ts)、カスタム変異: [scripts/mutator/plugin.ts](../scripts/mutator/plugin.ts)、Bun 互換ラッパー: [scripts/mutator/cli.ts](../scripts/mutator/cli.ts)、Browser Mode 用 setup: [scripts/mutator/browser-setup-plugin.ts](../scripts/mutator/browser-setup-plugin.ts)、等価判定: [mutator.accepted.json](../mutator.accepted.json)、厳格ゲート: [scripts/mutator/gate.ts](../scripts/mutator/gate.ts)）で重要変異 105 件を `--only` 検証し、`.mutator/report` へ出力 |
 
-- Bun 1.4.5 の `node:module` に `findPackageJSON` が未実装のため、`scripts/mutator/cli.ts` で `@mizchi/mutator-vitest` の `runtime` を最小限に補完しています。Browser Mode との互換性を保つため、`scripts/mutator/browser-setup-plugin.ts` で `@mizchi/mutator-vitest` の Node 依存 setup を置き換えています。等価変異の登録は公式 CLI（`bun run test:mutation accept <key> --reason ...`）を使用します。
+- Bun 1.5.0 の `node:module` に `findPackageJSON` が未実装のため、`scripts/mutator/cli.ts` で `@mizchi/mutator-vitest` の `runtime` を最小限に補完しています。Browser Mode との互換性を保つため、`scripts/mutator/browser-setup-plugin.ts` で `@mizchi/mutator-vitest` の Node 依存 setup を置き換えています。等価変異の登録は公式 CLI（`bun run test:mutation accept <key> --reason ...`）を使用します。
 - `fast-check` の失敗は出力される `seed` と `path` で再現できます。CRDT の破損・切断・サイズ超過・欠落履歴・配信順序・同期回復は決定的テストでも確認します。暗号文・復号後のサイズ上限は現行の仕様・実装を参照し、生成テストは小さな有効ブロックに限定します。専用ファジング環境の評価は [#19](https://github.com/kenshiro41/veylo/issues/19) を参照してください。
 - ツール選定の詳細、固定 seed の反例・互換性調査、当時の監査結果は [過去の検証記録（固定コミット）](https://github.com/kenshiro41/veylo/blob/347cfababcde149d7c6727810a5cdfbd4bf28ef9/docs/VERIFICATION.md) に保存されています。
 
@@ -88,6 +89,7 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 ## テスト設計と障害注入
 
 - Web、crypto、storage、sync、tests 配下の実ブラウザ固有 API に依存しないテストは `*.node.test.ts` とし、Node project で実行します。Web の application / ui、crypto、storage、sync、tests のその他の `*.test.ts` は Browser Mode で実行します。API client の fetch stub と通信制御・wire schema のテストは Node project で実行し、実ブラウザでの通信は統合テストと E2E で検証します。Node 対象は Browser Mode から除外し、実ブラウザ固有の保証をモックによって置換しません。
+- 非分離は [明示的なファイル一覧](../scripts/vitest-projects.ts) に登録したテストだけに限定します。新規テストは `node-isolated` / `browser` で分離して実行し、モジュールモック・グローバル変更・タイマー・DB 等の共有状態、依存モジュールの副作用と後始末を確認し、通常実行と順序を変えた反復実行の両方で安全性を確認してから opt-in します。既存 opt-in ファイルの変更でこの条件が崩れた場合も一覧から除外します。`bun run test:projects` は CI で Vitest の実際の探索結果と対象集合・分類を比較し、欠落・重複・無効な opt-in を拒否します。Mutation 実行ではファイル単位の計測を保持するため全プロジェクトを分離します。
 
 `bun run ci` は API の実署名・認可の永続化境界を検証する `test:security-audit` と、性能レポートの集計・失敗時出力を検証する `test:performance:report` も実行します。
 
@@ -96,9 +98,20 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 - 生成テストでは実行回数と `seed` を明示し、暗号学的乱数自体の検証を除いて再現可能な入力を使用します。
 - E2E は実ブラウザでしか確認できない操作・端末間の動作に集中し、下位層で同じ条件を検証できる場合は下位層を優先します。失敗の隠蔽ではなく原因の解消を優先し、重い検証は変更範囲とリリース条件で選択します。
 
+### 全テスト共通の品質規約
+
+UT・Integration・Browser Mode・E2E・PWA・Storybook・a11y・visual・property-based・mutation・検証スクリプトに共通する判断基準です。静的検証ルールと適用範囲・例外の正本は [.oxlintrc.json](../.oxlintrc.json) とし、構文だけでは判定できない意味上の妥当性はレビューで確認します。
+
+- **振る舞い単位の構造**: 入力・操作・期待結果を明示し、1 ケース 1 振る舞いを基本とします。契約が異なる検証は分離し、同一契約の複数入力はデータ駆動で独立したケースとして表現します。Vitest のパラメータ化テスト（`apps/`・`packages/`・`tests/`）は `test.for` / `it.for`（および `describe.for` / `suite.for`）に統一し、タイトルに入力やケース識別子を含めます（状態遷移・一連のシナリオ検証ループは維持します）。`scripts/**/*.test.ts` の `bun:test` テストは Vitest 対象外であり、`@types/bun@1.4.5` の型定義に `test.for` が未収録のため `test.each` を維持します。
+- **期待値の独立性と確実な実行**: 期待値は仕様から独立して定義し、事前条件も検証して意図したケースが無条件に実行される構造にします。型絞り込み、失敗を明示するガード、障害注入、生成テストなど契約上必要な制御フローは許容します。
+- **決定的な非同期待機**: 完了通知・観測可能な状態・制御された時計を使用します。時間経過そのものが契約の場合（debounce 後の非発生確認など）は制御された経過時間と観測区間を用い、負の検証を即時成功する `poll` に置き換えません。
+- **独立性と失敗の伝播**: 実行順・共有状態・時計・乱数・環境への暗黙依存を避け、非同期処理・モック・fixture の予期しない失敗を伝播させ、成功・失敗のどちらでも後始末を保証します。`skip` / `retry` を用いる場合は対象と理由を明示します。
+- **契約に対する十分性と利用者視点**: アサーションはエラー種別・副作用・異常時の不変条件を含め契約に対して具体的かつ必要十分にします。可読性を保てる共通化と独立した fixture を用い、UI は利用者が認識・操作する要素を優先します（幾何・visual・内部状態など契約上必要な検証は維持します）。
+- **検出力と静的検証の役割分担**: 暗号・認可・データ保全・同期・競合・復旧の検出力と既存のカバレッジ・変異方針を維持します。`only` / 無効化・重複タイトル・未待機 `poll`・アサーション欠落など高精度に検出できる項目を Oxlint の `vitest` プラグインで強制し、`valid-expect`・`no-conditional-expect` など誤検出の多いルールや意味上の妥当性はレビューに委ねます。`scripts/**` 配下は既存の lint 除外範囲のまま別途管理し（`bun:test` の `test.each` 残存も `@types/bun@1.4.5` が `test.for` 未宣言のため許容）、正当な実行時環境条件の `skip` や事前登録した Promise の拒否検証（`UnhandledPromiseRejection` 回避）を維持します。
+
 ## UI 回帰とアクセシビリティ
 
-- Playwright は責務別ディレクトリと project で選択します。開発サーバーは `playwright.config.ts` の `e2e`（`tests/e2e/`）と `accessibility`（`tests/accessibility/`）、本番 Preview は `playwright.preview.config.ts` の `pwa`（`tests/pwa/`）、`visual`（`tests/visual/`）、`production`（`tests/production/`）を使います。専用 fixture・snapshot は同じディレクトリに置き、複数 suite で使用する browser fixture は `tests/fixtures/browser/` に置きます。`bun run test:e2e` / `bun run test:ui:a11y` / `bun run test:pwa` / `bun run test:visual` / `bun run test:production` を個別に実行できます。Preview のビルド済み成果物を再利用する場合は `bun run test:preview --project=<name>`、全 Preview suite は `bun run test:release:preview` で実行します。suite の選択は config/project で行い、環境変数による spec の skip は不要です。Visual の既存基準画像と環境 manifest は維持します。PR CI の対象変更時は全 project の `--list` でテスト探索を確認します。
+- Playwright は責務別ディレクトリと project で選択します。開発サーバーは `playwright.config.ts` の `e2e`（`tests/e2e/`）と `accessibility`（`tests/accessibility/`）、CI の機能 E2E・アクセシビリティは `playwright.functional-preview.config.ts`（editor-style の spec は dev で別途実行）、本番 Preview 専用の検査は `playwright.preview.config.ts` の `pwa`（`tests/pwa/`）、`visual`（`tests/visual/`）、`production`（`tests/production/`）を使います。専用 fixture・snapshot は同じディレクトリに置き、複数 suite で使用する browser fixture は `tests/fixtures/browser/` に置きます。`bun run test:e2e` / `bun run test:ui:a11y` / `bun run test:pwa` / `bun run test:visual` / `bun run test:production` を個別に実行できます。Preview のビルド済み成果物を再利用する場合は `bun run test:preview --project=<name>`、全 Preview suite は `bun run test:release:preview` で実行します。suite の選択は config/project で行い、環境変数による spec の skip は不要です。Visual の既存基準画像と環境 manifest は維持します。PR CI の対象変更時は全 project の `--list` でテスト探索を確認します。
 
 - Browser Mode の `ui.fixture.ts` と Playwright の `tests/fixtures/browser/veylo.fixture.ts` を各ランナーの保管庫作成・後始末の正本とします。設定のタブ操作、入力エラー、削除・復元等は既存 Browser Mode、レスポンシブ・オフライン・エディタの操作は既存 E2E と `editor-style` を利用します。設定ダイアログのフォーカス循環と axe の画面監査は実ブラウザテストで検証します。エディタのサンプルデータは `editor-style.fixture.ts` を維持し、本番プレビューで内部モジュールをロードしません。
 - `bun run test:ui:a11y` はライト・ダークの初期画面、復旧キーの入力エラー、編集、設定、オフラインを axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査します。違反は失敗とし、一律のルール無効化は行いません。添付 JSON の incomplete は手動で確認します。
@@ -122,8 +135,8 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 PR tests は自動整形、候補 merge SHA の準備と差分判定、独立した検証 Job、集約ゲートで構成します。全 Job は同一候補を checkout します。自動整形による push が発生した旧候補は検証対象外とし、新候補で再実行します。フォークには書き込み権限や secrets を渡しません。
 
-差分判定で選択された Vitest と Coverage は1回の実行へ統合し、既存閾値を維持します。E2E、A11y、Storybook、Preview（Visual/PWA/production/dry-run はビルド共有）、Mutation、Performance、Code analysis は独立して実行します。Visual は Ubuntu 24.04 x64 と既存のフォントを使用し、snapshot の自動更新は行いません。
+差分判定で選択された Vitest と Coverage は1回の実行へ統合し、既存閾値を維持します。E2E、A11y、Storybook、Preview（Visual/PWA/production/dry-run はビルド共有）、Mutation、Performance、Code analysis は独立して実行します。機能 E2E は既定で 4 シャード・各 2 workers とし、`NATIVE_CI_E2E_SHARDS`（1/2/4）と `NATIVE_CI_E2E_WORKERS`（2/4）で調整できます。editor-style は E2E の追加 matrix ジョブとして集約ゲートに含めます。Mutation は既定で 4 シャードとし、`NATIVE_CI_MUTATION_SHARDS`（1/2/4）で調整できます。 CI では計装済み事前検証と変異実行のワーカー総数を 2 に制限し、workerd の初期化とブラウザ実行に必要な計算資源を確保します。テストのタイムアウトと合否基準は変更しません。通常 PR は各シャードの重要変異が存在するファイルに `--include` で計測対象を限定し、同じ PR・シャード・実行環境と品質設定の `.mutator/scopes` を再利用します。依存関係・ソース・テストの変更による無効化は Mutator の snapshot 検証に委ね、全重要変異の厳格ゲートは維持します。成功したゲートの snapshot のみを保存し、過去のレポートはキャッシュしません。リリース候補では対象限定と CI キャッシュを使わず `--full-dry-run` で全テストの事前検証を行います。ローカル・定期検証は既存の対象範囲を維持します。通常 PR の Performance は独立したランナーで 1 サンプルずつ 3 回実行し、全 matrix ジョブの成功を要求します。各ログの計測値はランナーごとの独立した結果として扱い、統合したパーセンタイルは算出しません。リリース候補・ローカル・定期検証では従来どおり同じランナーで 3 サンプルを実行します。PR CI の Performance は headless shell と OS 依存のみを導入します。Visual は Ubuntu 24.04 x64 と既存のフォントを使用し、snapshot の自動更新は行いません。
 
 release-candidate ラベルがある場合は同じ DAG で全検証を選択します。明示的なリリース候補の証跡は live label・対象 SHA・最新 attempt の全検証成功を要求します。通常 PR の成功はこの証跡に代用できません。通常の main 更新からの Workers Builds 自動公開は従来どおりです。週次は dependency-audit.yml で依存監査、静的検証、コード分析、重要変異、性能を検査します。
 
-PR tests の native-required は公開リポジトリと全選択 Job の実成功を要求します。失敗・取消・欠落・不正な skip は失敗とし、正当な差分 skip のみ許可します。管理者はこの実チェックを ruleset に登録して強制する必要があります。移行とロールバック手順は [CI_MIGRATION.md](CI_MIGRATION.md) を参照してください。公開 CI の logs / artifacts に機密・raw traces・storage state を含めないようにします。
+PR tests の native-required は公開リポジトリと全選択 Job の実成功を要求します。通常 PR の部分再実行では同じ workflow run の同一候補 SHA に対する成功済み Job を再利用できます。release-candidate は全 Job を同一 attempt で実行する必要があります。失敗・取消・欠落・不正な skip は失敗とし、正当な差分 skip のみ許可します。管理者はこの実チェックを ruleset に登録して強制する必要があります。移行とロールバック手順は [CI_MIGRATION.md](CI_MIGRATION.md) を参照してください。公開 CI の logs / artifacts に機密・raw traces・storage state を含めないようにします。

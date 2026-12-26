@@ -50,8 +50,9 @@ function installServer(initialClearance = false, verification?: Promise<void>) {
       cleared = true;
       return Response.json({ ok: true });
     }
-    if (path === "/api/turnstile/status")
+    if (path === "/api/turnstile/status") {
       return cleared ? Response.json({ ok: true }) : challengeResponse();
+    }
     return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
   });
   vi.stubGlobal("fetch", fetch);

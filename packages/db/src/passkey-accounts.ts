@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import * as v from "valibot";
 import { type Envelope, type KeyBundle, keyBundleSchema } from "@veylo/shared";
+import { ownedVaultsCondition } from "./account-keys";
 import { D1DeviceRepository } from "./device-accounts";
 import { users, sessions, passkeys } from "./schema";
 
@@ -84,13 +85,7 @@ export class D1PasskeyRepository extends D1DeviceRepository {
                 and not exists (select 1 from passkeys
                   where user_id = ${userId} and id = json_extract(entry.value, '$.id'))
             )`,
-            sql`not exists (
-              select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
-              where not exists (select 1 from vaults
-                where id = json_extract(entry.value, '$.id')
-                  and user_id = ${userId}
-                  and kind <> 'workspace')
-            )`,
+            ownedVaultsCondition(userId, bundle),
           ),
         ),
       this.db.insert(passkeys)

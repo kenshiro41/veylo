@@ -12,6 +12,7 @@ type IconButtonProps = Omit<ComponentProps<"button">, "children" | "type"> & {
 export function IconButton({
   name,
   label,
+  title,
   active = false,
   size,
   className,
@@ -26,7 +27,7 @@ export function IconButton({
         .filter(Boolean)
         .join(" ")}
       aria-label={label}
-      title={label}
+      title={title ?? label}
     >
       <Icon name={name} size={size === "sm" ? 14 : undefined} />
     </button>

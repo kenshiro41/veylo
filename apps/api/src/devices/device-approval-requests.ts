@@ -46,8 +46,9 @@ async function verifyRequestProof(
     challenge.userId !== session.userId ||
     challenge.sessionId !== session.id ||
     challenge.deviceId !== session.deviceId
-  )
+  ) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   const expectedKeys = expectedDeviceKeys(c.get("device"));
   if (!expectedKeys) throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
   return assertDeviceProof(proof, {
@@ -67,10 +68,12 @@ export async function registerApproval(c: Ctx) {
     proof.keyFingerprint !== body.request.targetFingerprint ||
     proof.signPublicKey !== body.request.targetSignPublicKey ||
     proof.encryptPublicKey !== body.request.targetEncryptPublicKey
-  )
+  ) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
-  if (!(await accounts(c).registerApprovalRequest(currentSession(c), body)))
+  }
+  if (!(await accounts(c).registerApprovalRequest(currentSession(c), body))) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   return c.json({ ok: true });
 }
 
@@ -79,8 +82,9 @@ export async function cancelApproval(c: Ctx) {
   await verifyRequestProof(c, body.deviceProof, (challenge) =>
     approvalCancellationChallenge(challenge, body.requestId),
   );
-  if (!(await accounts(c).cancelApprovalRequest(currentSession(c), body.requestId)))
+  if (!(await accounts(c).cancelApprovalRequest(currentSession(c), body.requestId))) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   return c.json({ ok: true });
 }
 

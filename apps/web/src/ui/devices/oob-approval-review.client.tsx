@@ -28,16 +28,18 @@ function useApprovalTarget(requestId: string, userId: string | undefined) {
         active?.payload.requestId !== requestId ||
         request.requestId !== requestId ||
         !(await verifyApprovalRequestMac(active.payload.secret, request, requestMac))
-      )
+      ) {
         throw new Error("承認情報を照合できません");
+      }
       owner.signal.throwIfAborted();
       if (incomingApproval.current() !== active) return;
       incomingApproval.limit(
         requestId,
         performance.now() + Math.max(0, request.expiresAt - Date.now()),
       );
-      if (request.issuedAt > Date.now() || request.userId !== userId)
+      if (request.issuedAt > Date.now() || request.userId !== userId) {
         throw new Error("別のアカウントの承認リクエストです");
+      }
       const devices = await listDevicesAndRememberRevocations(userId, owner.signal);
       const device = devices.find(
         (row) =>
@@ -69,8 +71,9 @@ function useApprovalReview(requestId: string) {
   const approve = () =>
     perform(async () => {
       const current = incomingApproval.current();
-      if (!target || current?.payload.requestId !== requestId)
+      if (!target || current?.payload.requestId !== requestId) {
         throw new Error("承認リクエストの有効期限が切れました");
+      }
       await approveDevice(target, current.payload);
       incomingApproval.clear(requestId);
       await queryClient.invalidateQueries({ queryKey: queryKeys.devicesRoot });

@@ -29,7 +29,7 @@ export class VaultAccountBackup {
     const store = this.runtime.requireStore();
     window.dispatchEvent(new Event("veylo:flush"));
     await this.related().keys.verifyMaster(recoveryKey);
-    await this.runtime.writes;
+    await this.runtime.flushWrites();
     this.actions().assertSaved();
     await this.actions().syncForBackup();
     const bundle = await store.bundle();
@@ -155,7 +155,7 @@ export class VaultAccountBackup {
         const target = await this.openRestoreStore(existingStore, data.bundle.id);
         openedNewStore = target.openedNewStore;
         createdNewDbId = target.createdNewDbId;
-        await restoreMissing(target.store, data);
+        await restoreMissing(target.store, data, restoredKeys);
         this.actions().assertNotLocked(epoch);
         if (openedNew) {
           const hadRegistry = readAccountRegistry().accounts.some((e) => e.id === data.bundle.id);

@@ -1,6 +1,7 @@
 import { type ComponentProps, useState } from "react";
 import { type RotationRecipients } from "@/application/devices/device-rotation.client";
 import {
+  generateRecoveryKey,
   isCloudAccount,
   rotate,
   rotationRecipients,
@@ -27,8 +28,9 @@ function useRevocationRotation() {
       !approvalRequest &&
       revocationRotation?.userId === session.userId &&
       revocationRotation.deviceId === session.deviceId
-    )
+    ) {
       return revocationRotation;
+    }
   });
   const workspaces = useVault((state) => state.workspaces);
   const notesKeyVersion = followUp?.notesKeyVersion;
@@ -108,6 +110,57 @@ export function RevocationRotationPanel({
   );
 }
 
+function useRecoveryReplacement(busy: boolean) {
+  const [nextRecoveryKey, setNextRecoveryKey] = useState("");
+  const [saved, setSaved] = useState("");
+  const cancel = () => {
+    setNextRecoveryKey("");
+    setSaved("");
+  };
+  const start = () => setNextRecoveryKey(generateRecoveryKey());
+  const confirm: NonNullable<ComponentProps<"input">["onChange"]> = (event) =>
+    setSaved(event.target.value);
+  const confirmed = saved.trim() === nextRecoveryKey;
+  return { nextRecoveryKey, saved, cancel, start, confirm, confirmed, busy };
+}
+
+function RecoveryReplacement({
+  nextRecoveryKey,
+  saved,
+  cancel,
+  start,
+  confirm,
+  confirmed,
+  busy,
+}: ReturnType<typeof useRecoveryReplacement>) {
+  const needsRegistration = useVault((state) => state.session?.hasRecoveryKey === false);
+  if (needsRegistration) return <p>再発行の前に全端末喪失時の復旧を有効化してください。</p>;
+  if (!nextRecoveryKey) {
+    return <Button label="復旧キーも再発行する" disabled={busy} onClick={start} />;
+  }
+  return (
+    <>
+      <p>新しい復旧キーを安全な場所に保管し、保管先から再入力してください。</p>
+      <code className={styles.recoveryKey} data-testid="new-recovery-key">
+        {nextRecoveryKey}
+      </code>
+      <RecoveryKeyField
+        label="保管した新しい復旧キー"
+        value={saved}
+        onChange={confirm}
+        disabled={busy}
+        required
+      />
+      {saved && !confirmed && <output>新しい復旧キーが一致しません。</output>}
+      <p>
+        更新後は古い復旧キーで保管庫を開けません。過去のバックアップには当時のキーが必要です。
+        更新結果が分からない場合は再接続して確認するまで両方を保管してください。
+      </p>
+      <Button label="再発行を取り消す" disabled={busy} onClick={cancel} />
+    </>
+  );
+}
+
 function useRotationSettingsModel({
   busy,
   perform,
@@ -117,20 +170,25 @@ function useRotationSettingsModel({
   const [recoveryKey, setRecoveryKey] = useState("");
   const [confirmation, setConfirmation] = useState<RotationRecipients>();
   const reviewRecipients = () => perform(rotationRecipients, "", setConfirmation);
-  const handleChange6: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
+  const changeRecoveryKey: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setRecoveryKey(e.target.value);
+  const replacement = useRecoveryReplacement(busy);
+  const { nextRecoveryKey, confirmed, cancel } = replacement;
   const clearInputs = () => {
     setRecoveryKey("");
+    cancel();
   };
   const rotations = bundle?.vaults
     .filter((vault) => vault.kind === "notes")
     .map((vault) => ({
       id: vault.id,
       submit: () => {
+        if (!confirmed) return;
         setConfirmation(undefined);
+        const recovery = nextRecoveryKey ? { recoveryKey, nextRecoveryKey } : recoveryKey;
         return perform(
-          () => rotate(vault.id, recoveryKey, confirmation),
-          "鍵を更新しました",
+          () => rotate(vault.id, recovery, confirmation),
+          nextRecoveryKey ? "復旧キーを再発行し、鍵を更新しました" : "鍵を更新しました",
           clearInputs,
         );
       },
@@ -138,29 +196,52 @@ function useRotationSettingsModel({
   return {
     rotations,
     recoveryKey,
-    handleChange6,
-    bundle,
+    changeRecoveryKey,
     cloudAccount,
     confirmation,
     reviewRecipients,
-    perform,
-    setRecoveryKey,
-    busy,
+    replacement,
+    disabled:
+      (cloudAccount && !confirmation) ||
+      (!!confirmation?.migration && !nextRecoveryKey) ||
+      !confirmed,
+    recoveryVersion: bundle?.passkeyAccess?.recoveryVersion ?? 1,
   };
 }
 export function RotationSettings({
   busy,
   perform,
 }: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
-  const { recoveryKey, handleChange6, rotations, cloudAccount, confirmation, reviewRecipients } =
-    useRotationSettingsModel({ busy, perform });
+  const {
+    recoveryKey,
+    changeRecoveryKey,
+    rotations,
+    cloudAccount,
+    confirmation,
+    reviewRecipients,
+    replacement,
+    disabled,
+    recoveryVersion,
+  } = useRotationSettingsModel({ busy, perform });
   return (
     <>
       <SectionHeading first>個人保管庫の鍵を更新</SectionHeading>
       <p>新しい鍵で再暗号化します。変更履歴のために過去の鍵は保持します。</p>
-      <RecoveryKeyField value={recoveryKey} onChange={handleChange6} />
+      {import.meta.env.DEV && (
+        <p>
+          現在の復旧キーは第{recoveryVersion}
+          世代です。予備のパスキーは更新後に登録し直してください。
+        </p>
+      )}
+      <RecoveryKeyField value={recoveryKey} onChange={changeRecoveryKey} disabled={busy} />
+      {import.meta.env.DEV && <RecoveryReplacement {...replacement} />}
       {cloudAccount && !confirmation && (
         <Button label="配布先を確認" busy={busy} onClick={reviewRecipients} />
+      )}
+      {confirmation?.migration && (
+        <p>
+          新しい端末鍵へ移行します。個人利用の単一端末が対象です。バックアップを保存し、復旧キーを再発行してください。完了を確認するまで旧復旧キーも保管してください。
+        </p>
       )}
       {confirmation && (
         <>
@@ -179,8 +260,8 @@ export function RotationSettings({
         {rotations?.map(({ id, submit }) => (
           <Button
             key={id}
-            label="メモの鍵を更新"
-            disabled={cloudAccount && !confirmation}
+            label={replacement.nextRecoveryKey ? "復旧キーを再発行して鍵を更新" : "メモの鍵を更新"}
+            disabled={disabled}
             busy={busy}
             onClick={submit}
           />

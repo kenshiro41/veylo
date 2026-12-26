@@ -17,7 +17,7 @@ export let runtime: Miniflare | undefined;
 export let db: D1Database;
 export let peerDevice: string;
 export const runtimeLogs: string[] = [];
-const beforeAllFixture1 = async () => {
+const beforeAllFixture1 = async (entrypoint: URL) => {
   const config = v.parse(
     workerRuntimeConfigSchema,
     Bun.JSONC.parse(
@@ -25,7 +25,7 @@ const beforeAllFixture1 = async () => {
     ),
   );
   const build = await Bun.build({
-    entrypoints: [new URL("../apps/api/src/index.ts", import.meta.url).pathname],
+    entrypoints: [entrypoint.pathname],
     target: "browser",
     format: "esm",
   });
@@ -46,6 +46,9 @@ const beforeAllFixture1 = async () => {
           exports: { PageRoom: { type: "durable-object", storage: "sqlite" } },
           env: {
             APP_ORIGIN: { type: "json", value: origin },
+            WORKSPACE_DEPARTURE_REVIEW: { type: "json", value: "1" },
+            WORKSPACE_KEY_DISTRIBUTION: { type: "json", value: "review" },
+            RECOVERY_MANAGEMENT: { type: "json", value: "review" },
             RP_ID: { type: "json", value: new URL(origin).hostname },
             TURNSTILE_SITE_KEY: { type: "json", value: "0x4runtime-test" },
             TURNSTILE_SECRET_KEY: { type: "json", value: "runtime-test-secret" },
@@ -124,8 +127,10 @@ export function receive(socket: Awaited<ReturnType<typeof connect>>, type: strin
     socket.addEventListener("message", listener);
   });
 }
-export function registerFixtureHooks() {
-  beforeAll(beforeAllFixture1, 30000);
+export function registerFixtureHooks(
+  entrypoint = new URL("../apps/api/src/index.ts", import.meta.url),
+) {
+  beforeAll(() => beforeAllFixture1(entrypoint), 30000);
   afterAll(afterAllFixture2);
 }
 
@@ -177,3 +182,15 @@ async function seedOwnerAndPeer() {
   }
 }
 import { applyMigrations } from "../tests/fixtures/d1-migrations";
+
+export function nextClose(socket: Awaited<ReturnType<typeof connect>>) {
+  return new Promise<{ code: number; reason: string }>((resolve) => {
+    socket.addEventListener(
+      "close",
+      (event: { code?: number; reason?: string }) => {
+        resolve({ code: event.code ?? 1000, reason: event.reason ?? "" });
+      },
+      { once: true },
+    );
+  });
+}

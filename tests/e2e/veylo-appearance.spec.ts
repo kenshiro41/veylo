@@ -92,17 +92,27 @@ for (const blockColor of [true, false]) {
     await page.keyboard.press("Shift+Enter");
     await page.keyboard.type("soft break");
     await expect(paragraphs).toHaveCount(4);
+    await expect(paragraphs.nth(3)).toContainText("soft break");
     for (const index of [0, 1, 3]) {
       await expect(text(index)).toHaveCSS("color", "rgb(185, 28, 28)");
       await expect(background(index)).toHaveCSS("background-color", "rgb(254, 252, 232)");
     }
     await page.getByRole("button", { name: "ロック", exact: true }).click();
+    // Locking drains pending local writes before the locked screen is rendered.
+    await expect(
+      page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+    ).toBeVisible();
     await page.reload();
     await unlockPasskey(page);
     await page
       .getByRole("navigation", { name: "ページ一覧" })
       .getByRole("button", { name: /色の保持/ })
       .click();
+    await expect(paragraphs).toHaveCount(4);
+    await expect(paragraphs.first()).toHaveText("first line");
+    await expect(paragraphs.nth(1)).toHaveText("second line");
+    await expect(paragraphs.nth(2)).toHaveText("");
+    await expect(paragraphs.nth(3)).toContainText("after blank line");
     await expect(paragraphs.nth(3)).toContainText("soft break");
     for (const index of [0, 1, 3]) {
       await expect(text(index)).toHaveCSS("color", "rgb(185, 28, 28)");

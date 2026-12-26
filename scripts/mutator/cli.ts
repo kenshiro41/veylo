@@ -7,7 +7,7 @@ const requireHere = createRequire(import.meta.url);
 const nodeModule = requireHere("node:module") as { findPackageJSON?: unknown };
 
 // shortcut: @mizchi/mutator-vitest@0.5.5/dist/runtime.js imports `findPackageJSON` from `node:module`,
-// which Bun 1.4.5 does not export (`SyntaxError` on `--only` / Vitest session startup).
+// which Bun 1.5.0 does not export (`SyntaxError` on `--only` / Vitest session startup).
 // Remove this wrapper once upstream removes the `findPackageJSON` dependency or Bun implements it.
 if (typeof nodeModule.findPackageJSON !== "function") {
   plugin({
@@ -36,5 +36,7 @@ if (typeof nodeModule.findPackageJSON !== "function") {
 
 const mutatorPackageDir = dirname(requireHere.resolve("@mizchi/mutator/package.json"));
 const cliPath = resolve(mutatorPackageDir, "dist/cli.js");
+// Preserve per-file mutation coverage even for suites that normally share modules.
+process.env.VEYLO_MUTATION_ISOLATE = "1";
 process.argv = [process.execPath, cliPath, ...process.argv.slice(2)];
 await import(cliPath);

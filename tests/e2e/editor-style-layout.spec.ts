@@ -47,8 +47,9 @@ async function expectTextInsideBlocks(page: Page) {
     expect(block.radius, `${block.type}: ブロックの角丸`).toBeGreaterThan(0);
     expect(block.parentRadius, `${block.type}: 背景全体の角丸`).toBeGreaterThan(0);
     expect(block.clipping, `${block.type}: 文字を切り取らない`).toBe(false);
-    if (block.toggleDifference !== undefined)
+    if (block.toggleDifference !== undefined) {
       expect(block.toggleDifference, "開閉ボタンが最初の行に揃う").toBeLessThan(3);
+    }
   }
 }
 for (const dark of [false, true]) {
@@ -193,7 +194,7 @@ for (const width of [320, 390, 768]) {
       );
       expect(requireValue(menuBounds).y).toBeGreaterThanOrEqual(0);
       expect(requireValue(menuBounds).y + requireValue(menuBounds).height).toBeLessThanOrEqual(844);
-      await expect(page.getByRole("option", { name: /^見出し１/ })).toBeVisible();
+      await expect(page.getByRole("option", { name: /^見出し 1/ })).toBeVisible();
       await page.keyboard.press("Escape");
     });
   });

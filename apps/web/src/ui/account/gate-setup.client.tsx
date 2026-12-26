@@ -20,8 +20,9 @@ type SetupPhase =
   | { kind: "incomplete"; outcome: RegistrationIncompleteError["outcome"] };
 
 function registrationFailure(error: unknown): SetupPhase {
-  if (error instanceof RegistrationIncompleteError)
+  if (error instanceof RegistrationIncompleteError) {
     return { kind: "incomplete", outcome: error.outcome };
+  }
   if (isTurnstileFailure(error)) return { kind: "clearance-failed" };
   return { kind: "ready", message: errorMessage(error) };
 }
@@ -137,8 +138,9 @@ function SetupControls({
   leaveIncomplete: () => void;
 }) {
   const { phase, retry, cancelPreparation, finishSetup } = form;
-  if (phase.kind === "incomplete")
+  if (phase.kind === "incomplete") {
     return <IncompleteRegistration outcome={phase.outcome} close={leaveIncomplete} />;
+  }
   return (
     <>
       {phase.kind === "checking" && <output>安全確認中…</output>}

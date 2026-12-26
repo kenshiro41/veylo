@@ -208,10 +208,11 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
   const body = { ...baseBody, name: "browser" };
   expect((await call("/auth/register/verify", body, "POST", headers)).status).toBe(400);
   accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
-  for (const response of [null, [], "", false])
+  for (const response of [null, [], "", false]) {
     expect(
       (await call("/auth/register/verify", { ...body, response }, "POST", headers)).status,
     ).toBe(400);
+  }
   webauthn.verifyRegistrationResponse.mockRejectedValueOnce(new Error("signature"));
   expect(await result(await call("/auth/register/verify", body, "POST", headers))).toEqual({
     status: 400,
@@ -223,7 +224,7 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
   }
   expect(accounts.register).not.toHaveBeenCalled();
 });
-it.each([
+it.for([
   { transports: undefined, userAgent: "" },
   { transports: ["internal"], userAgent: chromeUserAgent },
 ])(

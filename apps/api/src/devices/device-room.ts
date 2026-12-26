@@ -1,5 +1,4 @@
 import {
-  type Request as WorkerRequest,
   type Response as WorkerResponse,
   type WebSocketPair as WorkerWebSocketPair,
 } from "@cloudflare/workers-types";
@@ -9,9 +8,9 @@ import { type DeviceSocketMessage, idSchema, requireValue } from "@veylo/shared"
 import { checkedObject } from "@veylo/shared/validation";
 import { type Env } from "../index";
 import { logFailure, type ObservabilityLogContext } from "../observability/log-failure";
+import { postRoomNotification } from "../room-bridge";
 import { type RoomContext, type RoomRequest, type RoomSocket } from "../sync/page-room-protocol";
 
-declare const Request: typeof WorkerRequest;
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
 
@@ -114,8 +113,9 @@ function pendingOutcomeForNotification(
     (notification.event === "approved" ||
       notification.event === "rejected" ||
       notification.event === "revoked")
-  )
+  ) {
     return notification.event;
+  }
   return null;
 }
 
@@ -147,20 +147,20 @@ async function notifyApprovedSockets(
   if (!sockets.length) return;
   const repo = new D1AccountRepository(env.DB);
   const ids = [...new Set(sockets.map(({ connection }) => connection.sessionId))];
-  const [authorizedRows, hasPending] = await Promise.all([
-    repo.approvedSessions(userId, ids),
-    repo.hasPendingDevices(userId),
-  ]);
+  const hasPending = await repo.hasPendingDevices(userId);
+  // Keep the recipient check adjacent to dispatch, before any revocation lookup.
+  const authorizedRows = await repo.approvedSessions(userId, ids);
   const authorized = new Set(authorizedRows.map((row) => row.id));
+  for (const { socket, connection } of sockets) {
+    if (authorized.has(connection.sessionId)) {
+      sendDeviceMessage(socket, { type: "devices", hasPending }, env.APP_ORIGIN);
+    }
+  }
   const unauthorized = sockets.filter(({ connection }) => !authorized.has(connection.sessionId));
   await closeUnauthorizedApprovedSockets(repo, userId, unauthorized, env.APP_ORIGIN);
-  for (const { socket, connection } of sockets) {
-    if (authorized.has(connection.sessionId))
-      sendDeviceMessage(socket, { type: "devices", hasPending }, env.APP_ORIGIN);
-  }
 }
 
-function notifyPendingSockets(
+async function notifyPendingSockets(
   env: Env,
   notification: DeviceRoomNotification,
   sockets: { socket: RoomSocket; connection: DeviceConnection }[],
@@ -168,6 +168,17 @@ function notifyPendingSockets(
   for (const { socket, connection } of sockets) {
     const outcome = pendingOutcomeForNotification(notification, connection.deviceId);
     if (!outcome) continue;
+    if (outcome === "approved") {
+      const row = await new D1AccountRepository(env.DB).deviceRoomSession(
+        connection.sessionId,
+        connection.userId,
+        connection.deviceId,
+      );
+      if (row?.status !== "approved") {
+        closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
+        continue;
+      }
+    }
     sendDeviceMessage(socket, { type: "approval", status: outcome }, env.APP_ORIGIN);
     if (outcome === "approved") closeDeviceSocket(socket, 1000, "APPROVED");
     else closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
@@ -178,11 +189,12 @@ async function handleDeviceRoomNotify(ctx: RoomContext, env: Env, request: RoomR
   const parsed = v.safeParse(deviceRoomNotificationSchema, await request.json());
   if (!parsed.success) return new Response(null, { status: 400 });
   const notification = parsed.output;
-  if (!ctx.id.equals(env.PAGES.idFromName(deviceRoomName(notification.userId))))
+  if (!ctx.id.equals(env.PAGES.idFromName(deviceRoomName(notification.userId)))) {
     return new Response(null, { status: 403 });
+  }
   const { approved, pending } = activeDeviceSockets(ctx);
-  notifyPendingSockets(env, notification, pending);
   try {
+    await notifyPendingSockets(env, notification, pending);
     await notifyApprovedSockets(env, notification.userId, approved);
   } catch {
     logFailure("DEVICE_NOTIFICATION_FAILED", { appOrigin: env.APP_ORIGIN });
@@ -238,16 +250,18 @@ function canUpgradeWithRole(
 export async function handleDeviceRoomFetch(ctx: RoomContext, env: Env, request: RoomRequest) {
   if (request.method === "POST") return handleDeviceRoomNotify(ctx, env, request);
   const connection = parseConnectionHeader(request);
-  if (!connection || !validUpgradeConnection(ctx, env, connection))
+  if (!connection || !validUpgradeConnection(ctx, env, connection)) {
     return new Response(null, { status: 403 });
+  }
   const row = await new D1AccountRepository(env.DB).deviceRoomSession(
     connection.sessionId,
     connection.userId,
     connection.deviceId,
   );
   if (!row || !canUpgradeWithRole(connection, row)) return new Response(null, { status: 403 });
-  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
     return new Response(null, { status: 426 });
+  }
   return acceptDeviceSocket(ctx, env, connection, row);
 }
 
@@ -258,8 +272,9 @@ async function handlePendingMissingSession(
   appOrigin: string,
 ) {
   const device = await repo.deviceById(connection.userId, connection.deviceId);
-  if (device && (device.status === "rejected" || device.status === "revoked"))
+  if (device && (device.status === "rejected" || device.status === "revoked")) {
     sendDeviceMessage(socket, { type: "approval", status: device.status }, appOrigin);
+  }
   closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
 }
 
@@ -282,19 +297,23 @@ async function handlePingStatus(env: Env, socket: RoomSocket, connection: Device
     connection.deviceId,
   );
   if (!row) {
-    if (connection.role === "pending")
+    if (connection.role === "pending") {
       return handlePendingMissingSession(repo, socket, connection, env.APP_ORIGIN);
+    }
     return handleApprovedMissingSession(repo, socket, connection, env.APP_ORIGIN);
   }
   if (connection.role === "approved") {
-    if (row.status === "revoked") closeRevokedApprovedSocket(socket, env.APP_ORIGIN);
-    else if (row.status !== "approved") closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
-    else
+    if (row.status === "revoked") {
+      closeRevokedApprovedSocket(socket, env.APP_ORIGIN);
+    } else if (row.status !== "approved") {
+      closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
+    } else {
       sendDeviceMessage(
         socket,
         { type: "status", role: "approved", hasPending: Boolean(row.hasPending) },
         env.APP_ORIGIN,
       );
+    }
     return;
   }
   if (row.status === "approved") {
@@ -357,14 +376,11 @@ async function sendDeviceRoomNotifyAttempt(
   notification: DeviceRoomNotification,
 ): Promise<NotifyAttemptOutcome> {
   try {
-    const response = await env.PAGES.get(
-      env.PAGES.idFromName(deviceRoomName(notification.userId)),
-    ).fetch(
-      new Request(`https://page.internal${deviceRoomPath}`, {
-        method: "POST",
-        body: JSON.stringify(notification),
-      }),
-    );
+    const response = await postRoomNotification(env.PAGES, {
+      room: deviceRoomName(notification.userId),
+      path: deviceRoomPath,
+      body: notification,
+    });
     if (response.ok) return "ok";
     if (response.status === 403) return "abort";
     if (response.status >= 500 || response.status === 429) return "retry";

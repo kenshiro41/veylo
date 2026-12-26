@@ -1,5 +1,6 @@
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import type { VaultSocket } from "@/application/sync/page-socket.client";
+import { pqNotesKey } from "@/application/sync/pq-notes.client";
 import {
   hasPendingSyncWork,
   mergeSyncWork,
@@ -11,8 +12,9 @@ import { VaultSyncStatus, selectedPageId } from "@/application/sync/vault-sync-s
 import { VaultSyncTransport } from "@/application/sync/vault-sync-transport.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
-import { ApiError } from "@veylo/api-client";
-import { type Session, type Workspace, requireValue, isRecord } from "@veylo/shared";
+import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
+import { ApiError, isApiErrorCode } from "@veylo/api-client";
+import { type Session, type Workspace, PQ_REVIEW, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { withSyncLock } from "@veylo/sync";
 
@@ -20,10 +22,9 @@ const set = useVault.setState;
 
 const fullSync = { keys: true, workspaces: true, pull: true };
 function shouldRefreshWorkspaceMetadata(error: unknown) {
-  if (!(error instanceof ApiError)) return false;
   return (
-    [404, 422].includes(error.status) ||
-    (error.status === 403 && isRecord(error.data) && error.data.error === "WORKSPACE_READ_ONLY")
+    (error instanceof ApiError && [404, 422].includes(error.status)) ||
+    isApiErrorCode(error, "WORKSPACE_READ_ONLY", 403)
   );
 }
 
@@ -89,7 +90,9 @@ export class VaultSync {
   pollSync = () => {
     if (this.retryInitialization()) return;
     if (useVault.getState().session?.approved === false) return;
-    if (!this.runtime.socket?.ready) this.syncInBackground({ ifIdle: true });
+    if (this.requested.verifySession || !this.runtime.socket?.ready) {
+      this.syncInBackground({ ifIdle: true });
+    }
   };
 
   private resumePendingDevice() {
@@ -130,8 +133,9 @@ export class VaultSync {
     if (!uncached.length) return;
     if (!this.runtime.socket) throw new Error("ページ本文を読み込んでから操作してください");
     await this.sync({ hydrate: uncached });
-    if (uncached.some((id) => useVault.getState().uncachedPages.has(id)))
+    if (uncached.some((id) => useVault.getState().uncachedPages.has(id))) {
       throw new Error("ページ本文を読み込んでから操作してください");
+    }
   };
 
   hasPendingSync = () => hasPendingSyncWork(this.requested);
@@ -156,10 +160,11 @@ export class VaultSync {
       this.runtime.syncAgain = true;
       return this.runtime.syncDone;
     }
-    if (!navigator.onLine)
+    if (!navigator.onLine) {
       return Promise.reject(
         new TypeError("オフラインです。オンラインに戻ってから同期してください"),
       );
+    }
     this.runtime.syncDone = this.runSync().then(
       () => {
         this.runtime.syncDone = undefined;
@@ -198,11 +203,16 @@ export class VaultSync {
     this.runtime.syncAgain = false;
     await this.runtime.writes.catch(() => {});
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    if (work.verifySession) {
+      await this.status.verifySession(work, session);
+      if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
+    }
     if (work.keys) await this.actions().connectKeys();
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
     if (!this.status.isVaultOpenForSync()) {
-      if (lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys)
+      if (lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys) {
         throw new Error("保管庫はロックされています");
+      }
       set({ syncStatus: "保管庫を解除して同期してください" });
       return false;
     }
@@ -228,6 +238,8 @@ export class VaultSync {
     const pendingAttachmentVaultIds = (
       await store.attachments.where("uploaded").equals(0).toArray()
     ).map((r) => r.asset.vaultId);
+    const personal = PQ_REVIEW && this.actions().personalVault()?.id;
+    if (personal && (await store.meta.get(pqNotesKey(personal)))) pendingVaultIds.push(personal);
     return new Set([currentVaultId, ...pendingVaultIds, ...pendingAttachmentVaultIds]);
   }
 
@@ -264,14 +276,17 @@ export class VaultSync {
     const store = this.runtime.requireStore(session?.userId);
     const scope = { lockEpoch, epoch: this.runtime.generation, accountEpoch, session };
     const currentVaultId = requireValue(this.actions().notesVault()).id;
-    const workspaces = await this.actions().cachedWorkspaces(store);
+    const cached = await this.actions().cachedWorkspaces(store);
+    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
     const socket = this.runtime.socket?.selective ? this.runtime.socket : undefined;
     const pull = await this.shouldPullWorkspace(work, workspaces, currentVaultId, Boolean(socket));
     const changedIds = await this.syncVaults({ store, currentVaultId, workspaces, pull }, scope);
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return;
     this.status.assertOpenSyncScope(lockEpoch, scope.epoch);
-    if (!socket)
+    if (workspaces.some(({ id, keyPending }) => id === currentVaultId && keyPending)) return;
+    if (!socket) {
       return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()), changedIds);
+    }
     if (socket === this.runtime.socket) {
       await this.syncStreams(
         socket,
@@ -295,12 +310,12 @@ export class VaultSync {
     for (const vaultId of await this.pendingSyncVaultIds(target.store, target.currentVaultId)) {
       if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) return changedIds;
       this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
-      const ids = await this.syncVault(
-        vaultId,
-        target.currentVaultId,
-        target.workspaces,
-        target.pull,
-      );
+      const ids = await this.syncVault(vaultId, target, () => {
+        this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
+        if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) {
+          throw new Error("アカウントが変更されました");
+        }
+      });
       if (vaultId === target.currentVaultId) {
         for (const id of ids) changedIds.add(id);
       }
@@ -322,10 +337,12 @@ export class VaultSync {
     const pull = work.pull || live.navigation;
     if (pull) await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId));
     const nextSelected = selectedPageId(useVault.getState().selected);
-    if ((pull && nextSelected !== null) || work.page || live.page)
+    if ((pull && nextSelected !== null) || work.page || live.page) {
       await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId, nextSelected, true));
-    for (const id of work.hydrate ?? [])
+    }
+    for (const id of work.hydrate ?? []) {
       await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId, id));
+    }
     return changedIds;
   }
 
@@ -347,11 +364,12 @@ export class VaultSync {
       streamIds = await this.catchUpStreams(socket, work, vaultId);
     });
     for (const id of streamIds) scope.changedIds.add(id);
-    if (this.isActiveOpenScope(scope.epoch, scope.accountEpoch))
+    if (this.isActiveOpenScope(scope.epoch, scope.accountEpoch)) {
       await this.refreshSyncedWorkspace(
         !isWorkspaceReadOnly(useVault.getState()),
         scope.changedIds,
       );
+    }
   }
 
   private async refreshSyncedWorkspace(writable: boolean, changedIds: Set<string>) {
@@ -362,27 +380,14 @@ export class VaultSync {
     if (useVault.getState().phase === "open") await this.actions().refresh({ ids: changedIds });
   }
 
-  private shouldRequeueOnError(
-    error: unknown,
-    lockEpoch: number,
-    session: Session | null,
-    accountEpoch: number,
-  ) {
-    if (error instanceof ApiError && error.status === 401) return false;
-    return (
-      this.status.isSameApprovedSession(session, accountEpoch) &&
-      lockEpoch === this.runtime.lockGeneration &&
-      useVault.getState().phase === "open"
-    );
-  }
-
   private throwIfLockedMidSync(error: unknown, lockEpoch: number, accountEpoch: number) {
     if (
       !(error instanceof ApiError && error.status === 401) &&
       ((lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys) ||
         accountEpoch !== this.runtime.accountGeneration)
-    )
+    ) {
       throw new Error("保管庫はロックされています", { cause: error });
+    }
   }
 
   private async runIteration(lockEpoch: number, session: Session | null, accountEpoch: number) {
@@ -398,8 +403,11 @@ export class VaultSync {
       }
     } catch (error) {
       this.throwIfLockedMidSync(error, lockEpoch, accountEpoch);
-      if (this.shouldRequeueOnError(error, lockEpoch, session, accountEpoch)) this.request(work);
-      throw error;
+      const failure = await this.status.checkSessionFailure(error, session, accountEpoch, work);
+      if (this.status.shouldRequeueOnError(failure, lockEpoch, session, accountEpoch)) {
+        this.request(work);
+      }
+      throw failure;
     }
   }
 
@@ -412,7 +420,7 @@ export class VaultSync {
       do {
         if (!(await this.runIteration(lockEpoch, session, accountEpoch))) return;
       } while (this.shouldSyncAgain());
-      await this.status.publishSyncResult(lockEpoch, session, accountEpoch);
+      await this.status.publishSyncResult(lockEpoch, session, accountEpoch, this.hasPendingSync);
     } catch (e) {
       await this.status.handleRunSyncError(e, session, lockEpoch, accountEpoch);
       throw e;

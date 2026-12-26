@@ -2,7 +2,14 @@ import { expect, it } from "vite-plus/test";
 import { type Workspace } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  register,
+  mutation,
+  workspaceJoin,
+} from "./db.fixture";
 registerFixtureHooks();
 it("indexes body versions separately from workspace navigation and preserves legacy snapshots", async () => {
   const { bundle } = await register();
@@ -34,6 +41,32 @@ it("indexes body versions separately from workspace navigation and preserves leg
   );
   await expect(items.pullStream(bundle.id, list.cursor - 1)).rejects.toThrow("SYNC_ROLLBACK");
 });
+it("lists and idempotently cancels pending invitations in an owned workspace", async () => {
+  const { bundle: owner } = await register();
+  const { bundle: outsider } = await register();
+  const id = crypto.randomUUID();
+  const metadata = owner.vaults[0].master;
+  const access = { vaultId: owner.vaults[0].id, keyVersion: 1, wrappedKey: metadata };
+  await accounts.createWorkspace(owner.id, { id, ownerId: owner.id, metadata, access });
+  const inviteId = crypto.randomUUID();
+  const expiresAt = Date.now() + 60000;
+  await accounts.addInvitation({
+    id: inviteId,
+    workspaceId: id,
+    tokenHash: "invite",
+    encryptedKey: metadata,
+    expiresAt,
+    role: "editor",
+  });
+  expect(await accounts.listWorkspaceInvitations(outsider.id, id)).toEqual([]);
+  await accounts.cancelWorkspaceInvitation(outsider.id, id, inviteId);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([
+    { id: inviteId, role: "editor", expiresAt },
+  ]);
+  await accounts.cancelWorkspaceInvitation(owner.id, id, inviteId);
+  await accounts.cancelWorkspaceInvitation(owner.id, id, inviteId);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([]);
+});
 it("assigns the invitation role at join and gates storage writes on the current role", async () => {
   const owner = (await register()).bundle;
   const member = (await register()).bundle;
@@ -51,14 +84,11 @@ it("assigns the invitation role at join and gates storage writes on the current 
   };
   await accounts.addInvitation(invite);
   expect(
-    await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, {
-      ...access,
-      vaultId: member.vaults[0].id,
-    }),
+    await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, workspaceJoin(member)),
   ).toBe(true);
-  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([]);
   const row = requireValue((await accounts.listWorkspaceMembers(owner.id, id))[0]);
   expect(row).toMatchObject({ userId: member.id, role: "viewer" });
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([row]);
   expect(await accounts.changeWorkspaceRole(member.id, id, row.id, "editor")).toBe(false);
   const page = mutation(id);
   await expect(items.push(owner.id, page, member.id)).rejects.toThrow("WORKSPACE_READ_ONLY");
@@ -73,6 +103,13 @@ it("assigns the invitation role at join and gates storage writes on the current 
   expect(await accounts.changeWorkspaceRole(owner.id, id, row.id, "editor")).toBe(true);
   expect(await items.push(owner.id, page, member.id)).toMatchObject({ ok: true });
   expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(1);
+  expect(await accounts.leaveWorkspace(owner.id, id, row.id)).toBe(false);
+  expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(true);
+  expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(false);
+  const remaining = (await accounts.listWorkspaces(owner.id)).find((entry) => entry.id === id);
+  expect(remaining).toMatchObject({ rotationPending: true, keyVersion: 1 });
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([]);
+  await expect(items.push(owner.id, mutation(id))).rejects.toThrow("WORKSPACE_READ_ONLY");
 });
 it("isolates workspaces, grants membership once, and keeps account key rotation independent", async () => {
   const owner = await register();
@@ -106,18 +143,21 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect(await accounts.invitation(invite.id, invite.tokenHash)).toMatchObject({
     id: workspace.id,
   });
-  const memberAccess = { ...access, vaultId: member.bundle.vaults[0].id };
+  const join = workspaceJoin(member.bundle);
+  const outsiderJoin = workspaceJoin(outsider.bundle);
+  expect(await accounts.joinWorkspace(member.bundle.id, invite.id, invite.tokenHash, join)).toBe(
+    true,
+  );
   expect(
-    await accounts.joinWorkspace(member.bundle.id, invite.id, invite.tokenHash, memberAccess),
-  ).toBe(true);
-  expect(
-    await accounts.joinWorkspace(outsider.bundle.id, invite.id, invite.tokenHash, access),
+    await accounts.joinWorkspace(outsider.bundle.id, invite.id, invite.tokenHash, outsiderJoin),
   ).toBe(false);
   expect(await accounts.invitation(invite.id, invite.tokenHash)).toBeUndefined();
-  expect(await accounts.listWorkspaces(member.bundle.id)).toContainEqual({
+  const joined = (await accounts.listWorkspaces(member.bundle.id)).find(
+    ({ id }) => id === workspace.id,
+  );
+  expect(joined).toMatchObject({
     ...workspace,
-    keyVersion: 1,
-    access: memberAccess,
+    ...join,
     role: "editor",
   });
   expect(await accounts.vault(member.bundle.id, workspace.id)).toMatchObject({
@@ -151,7 +191,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   await accounts.addInvitation({ ...invite, id: expiredId, expiresAt: Date.now() - 1 });
   expect(await accounts.invitation(expiredId, invite.tokenHash)).toBeUndefined();
   expect(
-    await accounts.joinWorkspace(outsider.bundle.id, expiredId, invite.tokenHash, access),
+    await accounts.joinWorkspace(outsider.bundle.id, expiredId, invite.tokenHash, outsiderJoin),
   ).toBe(false);
 });
 it("checks session ownership and live access when authorizing a page room", async () => {
@@ -269,10 +309,12 @@ it("atomically stops sharing, rejects stale rotations and invitations, and fence
     expiresAt: Date.now() + 60000,
   };
   await accounts.addInvitation(invitation);
-  await accounts.joinWorkspace(member.bundle.id, invitation.id, invitation.tokenHash, {
-    ...requireValue(workspace.access),
-    vaultId: member.bundle.vaults[0].id,
-  });
+  await accounts.joinWorkspace(
+    member.bundle.id,
+    invitation.id,
+    invitation.tokenHash,
+    workspaceJoin(member.bundle),
+  );
   const pending = { ...invitation, id: crypto.randomUUID() };
   await accounts.addInvitation(pending);
   const change = mutation(workspace.id);
@@ -293,6 +335,15 @@ it("atomically stops sharing, rejects stale rotations and invitations, and fence
     (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id),
   );
   expect(current.keyVersion).toBe(2);
+  expect(
+    await accounts.renameWorkspace(owner.bundle.id, workspace.id, {
+      metadata: vault.master,
+      keyVersion: 1,
+    }),
+  ).toBe(false);
+  expect(
+    (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata,
+  ).toEqual(current.metadata);
   expect(await accounts.vault(member.bundle.id, workspace.id)).toBeUndefined();
   expect(await accounts.approvedWorkspaceSessions(workspace.id)).toEqual([
     { id: owner.sessionHash },
@@ -303,7 +354,7 @@ it("atomically stops sharing, rejects stale rotations and invitations, and fence
       other.bundle.id,
       pending.id,
       pending.tokenHash,
-      requireValue(workspace.access),
+      workspaceJoin(other.bundle),
     ),
   ).toBe(false);
   expect(
@@ -331,13 +382,22 @@ it("renames personal and shared workspaces only for their owner", async () => {
     access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
   };
   await accounts.createWorkspace(owner.bundle.id, workspace);
-  await accounts.renameWorkspace(owner.bundle.id, vault.id, vault.master);
-  await accounts.renameWorkspace(owner.bundle.id, workspace.id, vault.master);
+  await accounts.renameWorkspace(owner.bundle.id, vault.id, {
+    metadata: vault.master,
+    keyVersion: 1,
+  });
+  await accounts.renameWorkspace(owner.bundle.id, workspace.id, {
+    metadata: vault.master,
+    keyVersion: 1,
+  });
   expect((await accounts.listWorkspaces(owner.bundle.id)).map((w) => w.metadata)).toEqual([
     vault.master,
     vault.master,
   ]);
-  await accounts.renameWorkspace(member.bundle.id, workspace.id, vault.recovery);
+  await accounts.renameWorkspace(member.bundle.id, workspace.id, {
+    metadata: vault.recovery,
+    keyVersion: 1,
+  });
   expect(
     (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata,
   ).toEqual(vault.master);
@@ -359,10 +419,124 @@ it("consumes a workspace invitation atomically when two accounts join concurrent
     expiresAt: Date.now() + 60000,
   });
   const result = await Promise.all([
-    accounts.joinWorkspace(a.bundle.id, id, "hash", access),
-    accounts.joinWorkspace(b.bundle.id, id, "hash", access),
+    accounts.joinWorkspace(a.bundle.id, id, "hash", workspaceJoin(a.bundle)),
+    accounts.joinWorkspace(b.bundle.id, id, "hash", workspaceJoin(b.bundle)),
   ]);
   expect(result.filter(Boolean)).toHaveLength(1);
+  expect(await accounts.invitation(id, "hash")).toBeUndefined();
+  expect(await accounts.listWorkspaceMembers(owner.bundle.id, workspace.id)).toHaveLength(1);
+});
+it("keeps an invitation available when a join inserts no member row", async () => {
+  const { bundle: owner } = await register();
+  const { bundle: member } = await register();
+  const { bundle: recipient } = await register();
+  const workspaceId = crypto.randomUUID();
+  const vault = owner.vaults[0];
+  const access = { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master };
+  await accounts.createWorkspace(owner.id, {
+    id: workspaceId,
+    ownerId: owner.id,
+    metadata: null,
+    access,
+  });
+  const invitation = {
+    id: crypto.randomUUID(),
+    workspaceId,
+    tokenHash: "hash",
+    encryptedKey: vault.master,
+    expiresAt: Date.now() + 60_000,
+  };
+  const pending = { ...invitation, id: crypto.randomUUID() };
+  await accounts.addInvitation(invitation);
+  await accounts.addInvitation(pending);
+  const memberId = crypto.randomUUID();
+  const join = (account: typeof owner, id: string, token: string, membershipId: string) =>
+    accounts.joinWorkspace(account.id, id, token, workspaceJoin(account, 1, membershipId));
+  expect(await join(member, invitation.id, invitation.tokenHash, memberId)).toBe(true);
+
+  expect(await join(recipient, pending.id, "wrong-hash", memberId)).toBe(false);
+  expect(await join(recipient, pending.id, pending.tokenHash, memberId)).toBe(false);
+  expect(await join(member, pending.id, pending.tokenHash, crypto.randomUUID())).toBe(false);
+
+  const recipientId = crypto.randomUUID();
+  expect(await join(recipient, pending.id, pending.tokenHash, recipientId)).toBe(true);
+  expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeUndefined();
+  expect(await accounts.listWorkspaceMembers(owner.id, workspaceId)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ userId: member.id, id: memberId }),
+      expect.objectContaining({ userId: recipient.id, id: recipientId }),
+    ]),
+  );
+});
+it("preserves saved wraps and invitations when a personal generation advances before publication", async () => {
+  const { bundle } = await register();
+  const { bundle: member } = await register();
+  const vault = bundle.vaults[0];
+  const access = { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master };
+  const workspace = { id: crypto.randomUUID(), ownerId: bundle.id, metadata: vault.master, access };
+  expect(await accounts.createWorkspace(bundle.id, workspace)).toBe(true);
+  expect(await accounts.createWorkspace(bundle.id, workspace)).toBe(false);
+  const invite = {
+    id: crypto.randomUUID(),
+    workspaceId: workspace.id,
+    tokenHash: "hash",
+    encryptedKey: vault.master,
+    expiresAt: Date.now() + 60_000,
+  };
+  await accounts.addInvitation(invite);
+  const pending = { ...invite, id: crypto.randomUUID() };
+  await accounts.addInvitation(pending);
+  for (const account of [bundle, member]) {
+    const [current, ...otherVaults] = account.vaults;
+    const next = { ...current, keyVersion: 2, previous: [current] };
+    expect(
+      await accounts.updateKeys(account.id, { ...account, vaults: [next, ...otherVaults] }, 1),
+    ).toBeDefined();
+  }
+  const newWorkspace = { ...workspace, id: crypto.randomUUID() };
+  const stale = workspaceJoin(member);
+  const join = { ...stale, access: { ...stale.access, keyVersion: 2 } };
+  expect(
+    await accounts.renameWorkspace(bundle.id, vault.id, { metadata: vault.master, keyVersion: 1 }),
+  ).toBe(false);
+  expect(
+    await accounts.renameWorkspace(bundle.id, vault.id, {
+      metadata: vault.recovery,
+      keyVersion: 2,
+    }),
+  ).toBe(true);
+  expect(await accounts.createWorkspace(bundle.id, newWorkspace)).toBe(false);
+  expect(await accounts.vault(bundle.id, newWorkspace.id)).toBeUndefined();
+  expect(await accounts.stopSharing(bundle.id, workspace, 1)).toBe(false);
+  expect(await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, stale)).toBe(false);
+  expect(
+    await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, {
+      ...join,
+      keyVersion: 2,
+    }),
+  ).toBe(false);
+  expect(await accounts.invitation(invite.id, invite.tokenHash)).toBeDefined();
+  expect(await accounts.listWorkspaces(bundle.id)).toContainEqual({
+    ...workspace,
+    keyVersion: 1,
+    role: "editor",
+  });
+  expect(await accounts.joinWorkspace(member.id, invite.id, invite.tokenHash, join)).toBe(true);
+  expect(await accounts.listWorkspaces(member.id)).toContainEqual({
+    ...workspace,
+    ...join,
+    role: "editor",
+    joinedKeyVersion: 1,
+  });
+  expect(
+    await accounts.stopSharing(
+      bundle.id,
+      { ...workspace, access: { ...access, keyVersion: 2 } },
+      1,
+    ),
+  ).toBe(true);
+  expect(await accounts.vault(member.id, workspace.id)).toBeUndefined();
+  expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeUndefined();
 });
 async function assertSharingRollback({
   member,

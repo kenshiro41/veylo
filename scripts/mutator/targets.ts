@@ -86,21 +86,21 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "b64"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "memory: v.literal(65536)",
     "mutator": "ValibotContracts",
     "original": "v.literal(65536)",
     "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "iterations: v.literal(3)",
     "mutator": "ValibotContracts",
     "original": "v.literal(3)",
     "replacement": "v.pipe(v.number(), v.finite())"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "parallelism: v.literal(1)",
     "mutator": "ValibotContracts",
     "original": "v.literal(1)",
@@ -125,6 +125,13 @@ export const criticalTargets: CriticalTarget[] = [
     "snippet": "prf.length !== 32",
     "mutator": "ConditionalExpression",
     "original": "prf.length !== 32",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/key-history.ts",
+    "snippet": "if (!(await keyHistoryDigestMatches(segment)))",
+    "mutator": "ConditionalExpression",
+    "original": "!(await keyHistoryDigestMatches(segment))",
     "replacement": "false"
   },
   {
@@ -192,7 +199,7 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "true"
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "b.vaults.some((vault) => vault.kind === \"notes\")",
     "mutator": "ConditionalExpression",
     "original": "(b.kdf === null) === Boolean(b.passkeyAccess) &&\n      b.vaults.some((vault) => vault.kind === \"notes\")",
@@ -200,7 +207,7 @@ export const criticalTargets: CriticalTarget[] = [
     "enclosing": true
   },
   {
-    "file": "packages/shared/src/index.ts",
+    "file": "packages/shared/src/key-bundle.ts",
     "snippet": "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
     "mutator": "ConditionalExpression",
     "original": "new Set(b.vaults.map((vault) => vault.id)).size === b.vaults.length",
@@ -272,9 +279,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "packages/sync/src/index.ts",
-    "snippet": "event.item.id !== queued.item.id",
+    "snippet": "JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==\n      JSON.stringify(v.parse(encryptedItemSchema, queued.item))",
     "mutator": "ConditionalExpression",
-    "original": "event.item.id !== queued.item.id",
+    "original": "JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==\n      JSON.stringify(v.parse(encryptedItemSchema, queued.item))",
     "replacement": "false"
   },
   {
@@ -392,10 +399,10 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/context.ts",
-    "snippet": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
+    "snippet": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME",
     "mutator": "EqualityOperator",
-    "original": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME",
-    "replacement": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME"
+    "original": "Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME",
+    "replacement": "Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME"
   },
   {
     "file": "apps/api/src/auth/session-middleware.ts",
@@ -427,9 +434,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/account/key-update-validation.ts",
-    "snippet": "n.keyVersion <= vault.keyVersion + 1",
+    "snippet": "n.keyVersion <= vault.keyVersion + allowedVaultAdvance",
     "mutator": "ConditionalExpression",
-    "original": "n.keyVersion <= vault.keyVersion + 1",
+    "original": "n.keyVersion <= vault.keyVersion + allowedVaultAdvance",
     "replacement": "true"
   },
   {
@@ -455,9 +462,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/auth/auth-session.ts",
-    "snippet": "if (!updated) throw new HTTPException(409, { message: \"AUTH_RETRY\" });\n  if (!device.signPublicKey)",
+    "snippet": "if (!rotated) throw new HTTPException(409, { message: \"AUTH_RETRY\" });",
     "mutator": "ConditionalExpression",
-    "original": "!updated",
+    "original": "!rotated",
     "replacement": "false"
   },
   {
@@ -497,7 +504,7 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/devices/device-recovery.ts",
-    "snippet": "if (!ok) throw new HTTPException(400, { message: \"RECOVERY_KEY_INVALID\" });\n  return {\n    device,",
+    "snippet": "if (!ok) throw new HTTPException(400, { message: \"RECOVERY_KEY_INVALID\" });\n  return {\n    enrollment:",
     "mutator": "ConditionalExpression",
     "original": "!ok",
     "replacement": "false"
@@ -531,11 +538,11 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "undefined"
   },
   {
-    "file": "packages/db/src/accounts.ts",
-    "snippet": "eq(sessions.id, hash), gt(sessions.expiresAt, Date.now())",
+    "file": "packages/db/src/sessions.ts",
+    "snippet": "eq(sessions.id, hash), liveSession",
     "mutator": "DrizzlePredicates",
-    "original": "Date.now()",
-    "replacement": "Date.now() - 1"
+    "original": "liveSession",
+    "replacement": "undefined"
   },
   {
     "file": "packages/db/src/accounts.ts",
@@ -630,7 +637,7 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "false"
   },
   {
-    "file": "apps/web/src/application/pages/vault-reading.client.ts",
+    "file": "apps/web/src/application/pages/page-pending-counts.client.ts",
     "snippet": "await currentWrites.catch(() => {});",
     "mutator": "AwaitAndPromiseControl",
     "original": "currentWrites.catch(() => {})",

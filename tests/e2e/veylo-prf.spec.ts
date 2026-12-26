@@ -108,7 +108,9 @@ for (const phase of ["options", "verify"] as const) {
       if (response.status() === 403) {
         denied++;
         expect(await response.json()).toMatchObject({ error: "TURNSTILE_REQUIRED" });
-      } else if (response.ok()) committed++;
+      } else if (response.ok()) {
+        committed++;
+      }
       await route.fulfill({ response });
     });
     await page.getByRole("button", { name: "新しく始める", exact: true }).click();
@@ -181,7 +183,19 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   expect(response.bundle.passkeyAccess?.credentials).toHaveLength(1);
   expect(await unlock(response.bundle, recovery)).toBeInstanceOf(Map);
 
+  let activityCount = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/session/activity")) activityCount++;
+  });
+  const activity = page.waitForResponse("**/api/session/activity");
+  await page.getByLabel("ページタイトル").click();
+  expect((await activity).status()).toBe(200);
+  await page.keyboard.press("ArrowLeft");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
+  const sessionCookie = async () =>
+    (await page.context().cookies()).find((cookie) => cookie.name === "veylo_session");
+  const original = await sessionCookie();
+  expect(original).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
   let assertions = 0;
   let loginCalls = 0;
   await page.route("**/api/auth/login/**", async (route) => {
@@ -211,7 +225,15 @@ test("a single verified assertion opens a synced vault and never sends PRF outpu
   });
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+  expect(activityCount).toBe(1);
   expect(assertions).toBe(1);
+  const rotated = await sessionCookie();
+  expect(Boolean(rotated && original && rotated.value !== original.value)).toBe(true);
+  const stale = await page.request.get("/api/me", {
+    headers: { Cookie: `veylo_session=${original?.value}` },
+  });
+  expect(stale.status()).toBe(401);
+  expect((await api(page, "/me")).status).toBe(200);
   expect(loginCalls).toBe(0);
 
   await page.getByRole("button", { name: "ロック", exact: true }).click();
@@ -257,8 +279,9 @@ test("ending sessions keeps this browser approved for reopening a synced vault",
 
   for (const action of ["クラウド同期を停止", "全端末の同期を停止"]) {
     await settings(page);
-    if (action === "全端末の同期を停止")
+    if (action === "全端末の同期を停止") {
       await page.getByText("全端末のセッション", { exact: true }).click();
+    }
     await page.getByRole("button", { name: action, exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect((await api(page, "/me")).status).toBe(401);
@@ -430,11 +453,12 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   await secondPage.goto("/");
   await human(secondPage);
   const secondAuth = await passkey(secondPage, true);
-  for (const credential of credentials)
+  for (const credential of credentials) {
     await secondAuth.cdp.send("WebAuthn.addCredential", {
       authenticatorId: secondAuth.authenticatorId,
       credential,
     });
+  }
 
   const assertion = secondPage.waitForResponse((response) =>
     response.url().endsWith("/api/auth/login/verify"),
@@ -452,11 +476,12 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   await firstAuth.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: firstAuth.authenticatorId,
   });
-  for (const credential of updated.credentials)
+  for (const credential of updated.credentials) {
     await firstAuth.cdp.send("WebAuthn.addCredential", {
       authenticatorId: firstAuth.authenticatorId,
       credential,
     });
+  }
   const confirmation = await approveDeviceFromLink(page, approvalLink);
   await expect(secondPage.getByLabel("ページタイトル")).toHaveCount(0);
   const approved = await firstAuth.cdp.send("WebAuthn.getCredentials", {
@@ -465,11 +490,12 @@ test("a new browser identity waits for mutual approval and unlocks with its pass
   await secondAuth.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: secondAuth.authenticatorId,
   });
-  for (const credential of approved.credentials)
+  for (const credential of approved.credentials) {
     await secondAuth.cdp.send("WebAuthn.addCredential", {
       authenticatorId: secondAuth.authenticatorId,
       credential,
     });
+  }
   await confirmDeviceApproval(secondPage, confirmation);
   await expect(secondPage.getByLabel("ページタイトル")).toHaveValue("使い方");
   await second.close();
@@ -535,8 +561,9 @@ test("a spare PRF passkey opens the same vault after the original is revoked", a
   await page.getByRole("button", { name: "登録済みパスキーを表示" }).click();
   const row = page.getByRole("listitem").filter({ hasText: removedId?.slice(-8) });
   await row.getByRole("button", { name: "パスキーを失効" }).click();
+  // Revocation reauthenticated with the spare, so the replacement is bound to that passkey.
   await expect(page.getByRole("button", { name: "パスキーで開く", exact: true })).toBeVisible();
-  expect((await api(page, "/me")).status).toBe(401);
+  expect((await api(page, "/me")).status).toBe(200);
   await page.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
   const after = v.parse(keyResponseSchema, (await api(page, "/keys")).body);

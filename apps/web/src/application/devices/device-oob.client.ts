@@ -39,8 +39,9 @@ export type ActiveOobApproval = {
 
 export function assertApprovalFresh(request: OobApprovalRequest, deadline = Infinity) {
   const now = Date.now();
-  if (now < request.issuedAt || now >= request.expiresAt || performance.now() >= deadline)
+  if (now < request.issuedAt || now >= request.expiresAt || performance.now() >= deadline) {
     throw new Error("承認リクエストの有効期限が切れました");
+  }
 }
 
 function targetScope(runtime: VaultRuntime) {
@@ -54,8 +55,9 @@ function targetScope(runtime: VaultRuntime) {
       runtime.accountGeneration !== accountEpoch ||
       runtime.store !== store ||
       useVault.getState().session !== session
-    )
+    ) {
       throw new Error("端末またはセッションが変更されました");
+    }
   };
   return { session, store, assertCurrent };
 }
@@ -66,8 +68,9 @@ export async function startOobApproval(runtime: VaultRuntime, automatic = false)
   if (
     automatic &&
     (session.approved || !existing || existing.method === "oob" || existing.manualSelected)
-  )
+  ) {
     return;
+  }
   await withSessionChange(async () => {
     assertCurrent();
     const identity = requireValue(await loadDeviceIdentity(store));
@@ -108,8 +111,9 @@ export async function startOobApproval(runtime: VaultRuntime, automatic = false)
     const assertMarkerIsCurrent = async () => {
       const stored = await loadApprovalRequest(store, session);
       assertCurrent();
-      if (stored?.nonce !== marker.nonce || stored.method !== "oob")
+      if (stored?.nonce !== marker.nonce || stored.method !== "oob") {
         throw new Error("端末の承認リクエストが変更されました");
+      }
     };
     const opts = await api.v1.devices.approval.options();
     if (opts.deviceId !== identity.deviceId) throw new Error("端末が変更されました");
@@ -181,14 +185,17 @@ export async function verifyOobTarget(input: {
     request.targetFingerprint !== pin.keyFingerprint ||
     request.targetSignPublicKey !== pin.signPublicKey ||
     request.targetEncryptPublicKey !== pin.encryptPublicKey
-  )
+  ) {
     throw new Error("承認対象端末の公開鍵が一致しません");
-  if (!(await verifyApprovalRequestMac(payload.secret, request, record.requestMac)))
+  }
+  if (!(await verifyApprovalRequestMac(payload.secret, request, record.requestMac))) {
     throw new Error("承認リクエストを照合できません");
+  }
   await checkDevicePin(store, userId, pin);
   const assertOwned = () => {
-    if (incomingApproval.current()?.payload !== payload)
+    if (incomingApproval.current()?.payload !== payload) {
       throw new Error("承認リクエストが変更されました");
+    }
     assertApprovalFresh(request, deadline);
   };
   assertOwned();
@@ -204,8 +211,9 @@ function assertConfirmationMarker(marker: ApprovalRequest, active: ActiveOobAppr
     marker.userId !== request.userId ||
     marker.deviceId !== request.targetDeviceId ||
     marker.fingerprint !== request.targetFingerprint
-  )
+  ) {
     throw new Error("端末の承認リクエストが変更されました");
+  }
 }
 
 function assertConfirmationReceipt(input: {
@@ -221,8 +229,9 @@ function assertConfirmationReceipt(input: {
     receipt.bundleVersion !== keys.version ||
     claimed.targetSignPublicKey !== request.targetSignPublicKey ||
     claimed.targetEncryptPublicKey !== request.targetEncryptPublicKey
-  )
+  ) {
     throw new Error("承認確認情報が一致しません");
+  }
 }
 
 export async function verifyOobConfirmation(input: {
@@ -252,8 +261,9 @@ export async function verifyOobConfirmation(input: {
       { request, approver: pin, grant: claimed.grant, keys },
       receipt.confirmationMac,
     ))
-  )
+  ) {
     throw new Error("承認確認情報が一致しません");
+  }
   const { revoked } = await checkDevicePin(store, marker.userId, pin);
   if (revoked.includes(marker.deviceId)) throw new Error("この端末は失効済みです");
   assertApprovalFresh(request, deadline);

@@ -52,8 +52,9 @@ export function usePageDrag(pageById: Map<string, Item>) {
   const finish: ButtonEvents["onDrop"] = (event) => {
     event.preventDefault();
     const id = event.dataTransfer.getData(dragType);
-    if (id === dragged && drop?.id === event.currentTarget.value)
+    if (id === dragged && drop?.id === event.currentTarget.value) {
       run(() => movePage(id, drop.id, drop.placement));
+    }
     clear();
   };
   return { dragged, drop, start, over, leave, finish, clear };

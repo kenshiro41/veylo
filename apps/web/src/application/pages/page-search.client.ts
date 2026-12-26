@@ -9,8 +9,9 @@ function attachmentText(node: Record<string, unknown>): string[] {
   if (isAttachmentType(node.type) && isRecord(node.props)) {
     const props = node.props;
     if (typeof props.url === "string" && props.url) {
-      if ((node.type === "file" || props.showPreview === false) && typeof props.name === "string")
+      if ((node.type === "file" || props.showPreview === false) && typeof props.name === "string") {
         text.push(props.name);
+      }
       if (typeof props.caption === "string") text.push(props.caption);
     }
   }

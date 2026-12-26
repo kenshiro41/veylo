@@ -25,8 +25,9 @@ type NavigationProps = {
 
 // Each parent width includes its trailing separator. Keep the current page even when it must truncate.
 function fitPath(widths: number[], overflowWidth: number, available: number): Layout {
-  if (widths.reduce((total, width) => total + width, 0) <= available)
+  if (widths.reduce((total, width) => total + width, 0) <= available) {
     return { start: 0, root: false };
+  }
   let start = widths.length - 1;
   let used = widths[start] + overflowWidth;
   const root = start > 1 && used + widths[0] <= available;
@@ -95,8 +96,9 @@ function PathMeasurement({ path, measure }: { path: Crumb[]; measure: Ref<HTMLOL
 class BreadcrumbNavigation extends Component<NavigationProps, object, HTMLElement | null> {
   override getSnapshotBeforeUpdate(): HTMLElement | null {
     const focused = document.activeElement;
-    if (!(focused instanceof HTMLElement) || !this.props.nav.current?.contains(focused))
+    if (!(focused instanceof HTMLElement) || !this.props.nav.current?.contains(focused)) {
       return null;
+    }
     return focused.matches(":focus-visible") ? focused : null;
   }
 
@@ -189,8 +191,9 @@ export function PageBreadcrumbs({ choose }: { choose: (item: Item) => void }) {
     <BreadcrumbNavigation nav={nav} currentPage={currentPage}>
       <ol className={styles.list}>
         {path.slice(0, -1).map((page, i) => {
-          if (start > 0 && i === (root ? 1 : 0))
+          if (start > 0 && i === (root ? 1 : 0)) {
             return <OverflowCrumb key="overflow" path={path} navigate={navigate} />;
+          }
           if (i < start && !(root && i === 0)) return null;
           return <ParentCrumb key={page.id} page={page} navigate={navigate} />;
         })}

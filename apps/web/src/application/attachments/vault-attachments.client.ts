@@ -2,6 +2,7 @@ import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
+import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import {
   type VaultRuntime,
@@ -19,11 +20,12 @@ export class VaultAttachments {
     private runtime: VaultRuntime,
     private actions: () => VaultActions,
   ) {}
-  uploadAttachment = async (file: File, _item?: Pick<Item, "id">) => {
+  uploadAttachment = async (file: File, target?: Pick<Item, "id"> | PageDocument) => {
     assertWorkspaceWritable();
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
+    const lockEpoch = this.runtime.lockGeneration;
     const vault = requireValue(this.actions().notesVault());
     const key = requireValue(this.runtime.keys.get(vault.id));
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -33,11 +35,32 @@ export class VaultAttachments {
     } finally {
       bytes.fill(0);
     }
-    this.actions().assertOpenGeneration(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
-      throw new Error("保管庫はロックされています");
-    assertWorkspaceWritable();
+    const assertCurrent = () => {
+      this.actions().assertNotLocked(lockEpoch);
+      this.actions().assertOpenGeneration(epoch);
+      const current = this.actions().notesVault();
+      if (
+        accountEpoch !== this.runtime.accountGeneration ||
+        current?.id !== vault.id ||
+        current.keyVersion !== vault.keyVersion
+      ) {
+        throw new Error("保管庫が変更されました。添付をやり直してください");
+      }
+      assertWorkspaceWritable();
+      if (
+        target &&
+        "doc" in target &&
+        (target.doc.isDestroyed || useVault.getState().selected !== target.id)
+      ) {
+        throw new Error("対象のページが変更されました");
+      }
+    };
+    assertCurrent();
     await store.attachments.put({ id: asset.id, asset, uploaded: 0 });
+    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration) {
+      useVault.setState({ pending: await this.actions().pendingCount() });
+    }
+    assertCurrent();
     return `veylo-file:${asset.id}`;
   };
   attachmentMimeType = (bytes: Uint8Array) => {
@@ -136,8 +159,9 @@ export class VaultAttachments {
   attachmentUrl = async (value: string) => {
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);
-    if (!/^veylo-file:[0-9a-f-]{36}$/.test(value))
+    if (!/^veylo-file:[0-9a-f-]{36}$/.test(value)) {
       throw new Error("外部ファイルの自動読み込みは無効です");
+    }
     const expectedVaultId = this.actions().notesVault()?.id;
     const { bytes } = await this.loadVerifiedAttachment(
       value.slice("veylo-file:".length),

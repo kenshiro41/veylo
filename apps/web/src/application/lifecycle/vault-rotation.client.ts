@@ -1,19 +1,15 @@
 import * as v from "valibot";
 import { lockedStateFromSnapshot, readKeyState } from "@/application/account/key-state.client";
-import {
-  assertLocalPasskey,
-  loadLocalPasskeys,
-  saveLocalPasskeys,
-} from "@/application/account/local-passkeys.client";
-import { assertPasskey } from "@/application/account/passkeys.client";
-import {
-  createGrantsForDevices,
-  sealRuntimeVak,
-} from "@/application/devices/device-identity.client";
+import { assertLocalPasskey, loadLocalPasskeys } from "@/application/account/local-passkeys.client";
+import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
+import { readPersonalHistory } from "@/application/account/personal-history.client";
+import { sealRuntimeVak } from "@/application/devices/device-identity.client";
+import { reconcilePqIdentity } from "@/application/devices/device-migration.client";
 import {
   type RotationRecipients,
   completeRevocationRotation,
   requireCurrentRotationTargets,
+  prepareRotationGrants,
   verifyRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
@@ -29,6 +25,7 @@ import { itemSchema } from "@veylo/core";
 import {
   decryptItem,
   itemKey,
+  type RotationRecovery,
   rotateVaultWithNewAccessKey,
   type Unlocked,
   unlockWithAccessKey,
@@ -59,6 +56,7 @@ export class VaultRotation {
     store: LocalStore;
     vaultId: string;
     rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>;
+    recoveryKey: RotationRecovery;
     confirmation: RotationRecipients;
     recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>;
     epoch: number;
@@ -68,24 +66,22 @@ export class VaultRotation {
     const { store, vaultId, rotated, confirmation, recipients, epoch, accountEpoch, signal } =
       params;
     const baseVersion = await store.transaction("r", store.meta, async () => {
-      if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle))
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(useVault.getState().bundle)) {
         throw new Error("別の端末で鍵が更新されました。同期してからもう一度お試しください");
+      }
       return Number((await store.meta.get("keyVersion"))?.value);
     });
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     this.assertSameScope(epoch, accountEpoch);
-    const grants = await createGrantsForDevices({
-      vakBytes: rotated.vakBytes,
-      userId: rotated.bundle.id,
-      approver: recipients.identity,
-      targets: recipients.targets,
-      accessKeyVersion: rotated.accessKeyVersion,
+    const { grants, recoveryChange } = await prepareRotationGrants(store, recipients, rotated, {
+      baseVersion,
+      recoveryKey: params.recoveryKey,
     });
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     const nextVault = requireValue(rotated.bundle.vaults.find((entry) => entry.id === vaultId));
-    return dispatchTrackedKeyUpdate({
+    const version = await dispatchTrackedKeyUpdate({
       store,
       pending: {
         baseVersion,
@@ -98,25 +94,35 @@ export class VaultRotation {
         baseVersion,
         nextAccessKeyVersion: rotated.accessKeyVersion,
         grants,
+        recoveryChange,
       },
       signal,
       canDispatch: () => this.canDispatchRotation(epoch, accountEpoch, signal),
       trackStorageWork: (work) => this.runtime.trackStorageWork(work),
       onPersisted: () => {
-        if (store.accountId)
+        if (store.accountId) {
           this.runtime.lockChannel?.postMessage({
             type: "keys-updated",
             accountId: store.accountId,
           });
+        }
       },
     });
+    if (recipients.previous) {
+      await reconcilePqIdentity(
+        store,
+        recipients.identity.deviceId,
+        recipients.identity.fingerprint,
+      );
+    }
+    return version;
   }
 
   private async publishSyncedRotation(params: {
     store: LocalStore;
     bundle: KeyBundle;
     vaultId: string;
-    recoveryKey: string;
+    recoveryKey: RotationRecovery;
     confirmation: RotationRecipients;
     epoch: number;
     accountEpoch: number;
@@ -124,19 +130,24 @@ export class VaultRotation {
   }) {
     const { store, bundle, vaultId, recoveryKey, confirmation, epoch, accountEpoch, signal } =
       params;
-    const prfKey = await assertPasskey(true, store);
+    const prfKey = await withSessionChange(() => assertPasskey(true, store), signal);
     const recipients = await verifyRotationRecipients(store, bundle.id, confirmation);
     this.assertSameScope(epoch, accountEpoch);
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, prfKey);
     let opened: Unlocked | undefined;
     try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(
+        rotated.bundle,
+        rotated.vakBytes,
+        readPersonalHistory(store),
+      );
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       this.assertSameScope(epoch, accountEpoch);
       const version = await this.uploadSyncedRotation({
         store,
         vaultId,
         rotated,
+        recoveryKey,
         confirmation,
         recipients,
         epoch,
@@ -163,7 +174,7 @@ export class VaultRotation {
     store: LocalStore;
     bundle: KeyBundle;
     vaultId: string;
-    recoveryKey: string;
+    recoveryKey: RotationRecovery;
     epoch: number;
     accountEpoch: number;
   }) {
@@ -178,7 +189,11 @@ export class VaultRotation {
     const rotated = await rotateVaultWithNewAccessKey(bundle, vaultId, recoveryKey, verified.key);
     let opened: Unlocked | undefined;
     try {
-      opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      opened = await unlockWithAccessKey(
+        rotated.bundle,
+        rotated.vakBytes,
+        readPersonalHistory(store),
+      );
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       const now = Date.now();
       const rotatedRecords = records
@@ -202,8 +217,9 @@ export class VaultRotation {
 
   private assertSameScope(epoch: number, accountEpoch: number) {
     this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
   }
 
   private async reencryptVaultItems(params: {
@@ -226,24 +242,9 @@ export class VaultRotation {
           { vaultId, keyVersion, id: row.id, deleted: row.item.deleted },
           value,
         ),
+        row.item.revisionId,
       );
     }
-  }
-
-  private executeRotationStep(params: {
-    store: LocalStore;
-    bundle: KeyBundle;
-    vaultId: string;
-    recoveryKey: string;
-    confirmation?: RotationRecipients;
-    cloud: boolean;
-    epoch: number;
-    accountEpoch: number;
-    signal: AbortSignal;
-  }) {
-    return params.cloud
-      ? this.publishSyncedRotation({ ...params, confirmation: requireValue(params.confirmation) })
-      : this.publishLocalRotation(params);
   }
 
   private async prepareRotation(confirmation?: RotationRecipients) {
@@ -258,21 +259,20 @@ export class VaultRotation {
     if (!bundle.passkeyAccess) throw new Error("先にパスキー形式へ移行してください");
     const cloud = await this.actions().requireKeyChangeCloud();
     if (cloud && !confirmation) throw new Error("配布先を確認してください");
-    window.dispatchEvent(new Event("veylo:flush"));
-    await this.runtime.writes;
+    await this.runtime.flushWrites();
     this.actions().assertSaved();
     this.assertSameScope(epoch, accountEpoch);
-    return {
-      store,
-      accountEpoch,
-      epoch,
-      bundle,
-      followUp: state.revocationRotation,
-      cloud,
-    };
+    return { store, accountEpoch, epoch, bundle, followUp: state.revocationRotation, cloud };
   }
 
-  rotate = async (vaultId: string, recoveryKey: string, confirmation?: RotationRecipients) => {
+  rotate = async (
+    vaultId: string,
+    recoveryKey: RotationRecovery,
+    confirmation?: RotationRecipients,
+  ) => {
+    if (typeof recoveryKey !== "string" && !import.meta.env.DEV) {
+      throw new Error("復旧キーの再発行は利用できません");
+    }
     const prep = await this.prepareRotation(confirmation);
     const { store, accountEpoch, bundle, followUp, cloud } = prep;
     const epoch = prep.epoch + 1;
@@ -298,29 +298,24 @@ export class VaultRotation {
             );
           }
           set({ phase: "loading" });
-          const res = await this.executeRotationStep({
-            store,
-            bundle,
-            vaultId,
-            recoveryKey,
-            confirmation,
-            cloud,
-            epoch,
-            accountEpoch,
-            signal,
-          });
+          const rotation = { store, bundle, vaultId, recoveryKey, epoch, accountEpoch };
+          const res = cloud
+            ? await this.publishSyncedRotation({
+                ...rotation,
+                confirmation: requireValue(confirmation),
+                signal,
+              })
+            : await this.publishLocalRotation(rotation);
           opened = res.opened;
           this.assertSameScope(epoch, accountEpoch);
           const vault = requireValue(res.next.vaults.find((entry) => entry.id === vaultId));
           await this.persistRotation({
             store,
             expectedBundle: bundle,
-            next: res.next,
-            version: res.version,
-            rotatedRecords: res.rotatedRecords,
+            migrating: cloud && confirmation?.migration === true,
+            ...res,
             vaultId,
             keyVersion: vault.keyVersion,
-            opened,
             epoch,
             accountEpoch,
           });
@@ -353,6 +348,7 @@ export class VaultRotation {
   private async persistRotation(params: {
     store: LocalStore;
     expectedBundle: KeyBundle;
+    migrating: boolean;
     next: KeyBundle;
     version: number | undefined;
     rotatedRecords: LocalPasskeyRecord[] | undefined;
@@ -367,11 +363,12 @@ export class VaultRotation {
       await this.actions().saveKeyBundle(store, next, {
         version,
         expectedBundle,
+        rotatedRecords,
         epoch: params.epoch,
         accountEpoch: params.accountEpoch,
       });
-      if (rotatedRecords) await saveLocalPasskeys(store, rotatedRecords);
-      await this.reencryptVaultItems(params);
+      // PQ migration also needs uncached heads and must resume after a lost response.
+      if (!params.migrating) await this.reencryptVaultItems(params);
     });
   }
 

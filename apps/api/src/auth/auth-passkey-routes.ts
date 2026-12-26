@@ -36,8 +36,9 @@ authPasskeyRoutes.post("/api/auth/passkeys/options", async (c) => {
   if (expectedUserId !== userId) throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   const db = accounts(c);
   const account = await db.account(userId);
-  if (!sameEnvelope(account?.encryptedDisplayName ?? null, expectedEncryptedDisplayName))
+  if (!sameEnvelope(account?.encryptedDisplayName ?? null, expectedEncryptedDisplayName)) {
     throw new HTTPException(409, { message: "DISPLAY_NAME_CONFLICT" });
+  }
   const options = await registrationOptions(
     c.env,
     userId,
@@ -67,8 +68,9 @@ authPasskeyRoutes.post("/api/auth/passkeys/verify", async (c) => {
   const credential = await verifiedCredential(c.env, parsed.response, ch.challenge);
   if (
     !(await accounts(c, true).addPasskey(userId, { ...credential, name: parsed.passkeyName ?? "" }))
-  )
+  ) {
     throw new HTTPException(409, { message: "PASSKEY_EXISTS" });
+  }
   return c.json({ ok: true }, 201);
 });
 
@@ -92,8 +94,9 @@ authPasskeyRoutes.post("/api/auth/passkeys/:id/revoke", async (c) => {
   const session = currentSession(c);
   const db = accounts(c, true);
   const current = requireValue(await db.account(session.userId));
-  if (!(await db.revokePasskey(session.userId, id, current)))
+  if (!(await db.revokePasskey(session.userId, id, current))) {
     throw new HTTPException(409, { message: "PASSKEY_REVOKE_CONFLICT" });
+  }
   const endedCurrent = !session.credentialId || session.credentialId === id;
   if (endedCurrent) cookie(c, "session", "", 0);
   return c.json({ ok: true, sessionEnded: endedCurrent });

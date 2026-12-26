@@ -145,8 +145,9 @@ it("handles unbundled Account A -> Account B -> Account A session transitions cl
           approved: false,
         });
       }
-      if (path.endsWith("/options"))
+      if (path.endsWith("/options")) {
         return Response.json({ challenge: "c", deviceId: crypto.randomUUID() });
+      }
       return Response.json({ ok: true });
     }),
   );

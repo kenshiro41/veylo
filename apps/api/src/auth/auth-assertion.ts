@@ -3,7 +3,9 @@ import {
   type AuthenticationResponseJSON,
 } from "@simplewebauthn/server";
 import { HTTPException } from "hono/http-exception";
-import { type Ctx, accounts, bytes, base64 } from "../context";
+import { type AuthFailureScope } from "@veylo/db";
+import { type Ctx, accounts, bytes, base64, currentSession } from "../context";
+import { authFailureKey, reserveAuthAttempts } from "./auth-rate-limit";
 
 function assertUserHandle(
   purpose: "login" | "reauth",
@@ -24,12 +26,33 @@ function checkAssertionOwnership(
   credentialUserId: string,
 ) {
   if (purpose === "reauth") {
-    if (credentialUserId !== ch.userId)
+    if (credentialUserId !== ch.userId) {
       throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+    }
     return;
   }
-  if (ch.userId !== null && ch.userId !== credentialUserId)
+  if (ch.userId !== null && ch.userId !== credentialUserId) {
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  }
+}
+
+async function reserveReauthAttempt(
+  c: Ctx,
+  credential: { id: string; userId: string } | undefined,
+): Promise<string[]> {
+  const { userId } = currentSession(c);
+  const accountKey = await authFailureKey("reauth_account", userId);
+  const attempts: { keyHash: string; userId: string; scope: AuthFailureScope }[] = [];
+  if (credential && credential.userId === userId) {
+    attempts.push({
+      keyHash: await authFailureKey("reauth_passkey", userId, credential.id),
+      userId,
+      scope: "reauth_passkey",
+    });
+  }
+  attempts.push({ keyHash: accountKey, userId, scope: "reauth_account" });
+  await reserveAuthAttempts(c, attempts);
+  return attempts.map((attempt) => attempt.keyHash);
 }
 
 export async function verifyAssertion(
@@ -43,6 +66,7 @@ export async function verifyAssertion(
     if (ch.sessionId !== sessionId) throw new HTTPException(400, { message: "SESSION_CHANGED" });
   }
   const credential = await accounts(c).passkey(response.id);
+  const rateLimitKeys = purpose === "reauth" ? await reserveReauthAttempt(c, credential) : [];
   if (!credential) throw new HTTPException(400, { message: "PASSKEY_INVALID" });
   let result;
   try {
@@ -65,5 +89,5 @@ export async function verifyAssertion(
   }
   if (!result.verified) throw new HTTPException(400, { message: "PASSKEY_INVALID" });
   checkAssertionOwnership(purpose, ch, credential.userId);
-  return { credential, newCounter: result.authenticationInfo.newCounter };
+  return { credential, newCounter: result.authenticationInfo.newCounter, rateLimitKeys };
 }

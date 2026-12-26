@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve as resolvePath } from "node:path";
 import { test, expect } from "@playwright/test";
-import { renderServiceWorker } from "../../apps/web/pwa";
+import { renderServiceWorker, stampShellHtml } from "../../apps/web/pwa";
 import { chooseLocalVault, passkey, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 import { notionZip } from "../fixtures/notion-export";
 import { requireValue } from "../fixtures/required";
@@ -21,6 +21,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".png": "image/png",
   ".svg": "image/svg+xml",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
@@ -41,10 +42,11 @@ function createSyntheticPreviousGeneration(currentClientDir: string) {
     legacyStylesPath,
     `${readFileSync(legacyStylesPath, "utf8")}\nhtml{--veylo-pwa-css-generation:legacy;}\n`,
   );
-  const legacyHtml = originalHtml.replaceAll(
+  const replacedHtml = originalHtml.replaceAll(
     `/assets/${currentStylesName}`,
     `/assets/${legacyStylesName}`,
   );
+  const { html: legacyHtml } = stampShellHtml(previousDir, replacedHtml);
   writeFileSync(indexPath, legacyHtml);
   writeFileSync(join(previousDir, "sw.js"), renderServiceWorker(previousDir, legacyHtml));
   return {
@@ -193,20 +195,25 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await page.getByLabel("ページタイトル").fill("PWA private note");
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller)
+    if (!navigator.serviceWorker.controller) {
       await new Promise<void>((resolve) =>
         navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), {
           once: true,
         }),
       );
+    }
   });
   const cacheURLs = await page.evaluate(async () => {
     const urls: string[] = [];
-    for (const name of await caches.keys())
+    for (const name of await caches.keys()) {
       for (const request of await (await caches.open(name)).keys()) urls.push(request.url);
+    }
     return urls;
   });
   expect(cacheURLs.some((url) => url.includes("/api/"))).toBe(false);
+  expect(cacheURLs.some((url) => /\/assets\/ja-[^/]+\.js$/u.test(url))).toBe(true);
+  expect(cacheURLs.some((url) => /\/assets\/en-[^/]+\.js$/u.test(url))).toBe(true);
+  expect(cacheURLs.some((url) => /\/assets\/(?:ar|fa|he)-[^/]+\.js$/u.test(url))).toBe(false);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
   await page.reload();
@@ -221,6 +228,10 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
     "border-radius",
     "4px",
   );
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type(":sm");
+  await expect(page.locator(".bn-suggestion-menu, .bn-frimousse-picker").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
   await page
     .getByRole("button", { name: /内容を確認/ })
@@ -270,12 +281,13 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
     await page.getByLabel("ページタイトル").fill("PWA update profile note");
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
-      if (!navigator.serviceWorker.controller)
+      if (!navigator.serviceWorker.controller) {
         await new Promise<void>((resolveReady) =>
           navigator.serviceWorker.addEventListener("controllerchange", () => resolveReady(), {
             once: true,
           }),
         );
+      }
     });
     const oldCaches = await page.evaluate(() => caches.keys());
     expect(oldCaches).toHaveLength(1);
@@ -321,8 +333,9 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
       });
       await registration.update();
       const nextWorker = await updateFound;
-      if (nextWorker.state === "redundant")
+      if (nextWorker.state === "redundant") {
         throw new Error("Updated service worker became redundant during install");
+      }
       if (nextWorker.state !== "installed" && nextWorker.state !== "activated") {
         await new Promise<void>((resolveInstalled, rejectInstalled) => {
           const onStateChange = () => {
@@ -370,11 +383,13 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
         navigator.serviceWorker.addEventListener("controllerchange", onChange);
         onChange();
       });
-      if (registration.active !== worker || registration.waiting)
+      if (registration.active !== worker || registration.waiting) {
         throw new Error("Updated service worker is not the active generation");
+      }
       const names = await caches.keys();
-      if (names.includes(evictedCache))
+      if (names.includes(evictedCache)) {
         throw new Error(`Expected old cache ${evictedCache} to be deleted after activation`);
+      }
     }, oldCacheName);
 
     const newCaches = await page.evaluate(() => caches.keys());
@@ -421,14 +436,41 @@ test("PWA cache generation update evicts old synthetic cache, switches controlle
   }
 });
 
+function renderLegacyNetworkFirstWorker(swSource: string) {
+  const cacheMatch = swSource.match(/const CACHE = '(veylo-shell-[0-9a-f]{16})';/u);
+  const assetsMatch = swSource.match(/const ASSETS = (\[[^\]]*\]);/u);
+  const cacheName = requireValue(cacheMatch?.[1]);
+  const assetsJson = requireValue(assetsMatch?.[1]);
+  return `
+const CACHE = '${cacheName}';
+const ASSETS = ${assetsJson};
+self.addEventListener('install', event => event.waitUntil((async () => {
+  const cache = await caches.open(CACHE);
+  await cache.addAll([...ASSETS, new Request('/', {cache: 'reload'})]);
+})()));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  for (const name of await caches.keys()) if (name.startsWith('veylo-shell-') && name !== CACHE) await caches.delete(name);
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
+  if (event.request.mode === 'navigate') {
+    event.respondWith(fetch(event.request).catch(async () => (await (await caches.open(CACHE)).match('/', {ignoreVary: true})) ?? Response.error()));
+  } else if (ASSETS.includes(url.pathname)) {
+    event.respondWith(caches.open(CACHE).then(async cache => await cache.match(url.pathname, {ignoreVary: true}) || fetch(event.request)));
+  }
+});
+`;
+}
+
 test("network-first legacy worker serves the updated approval receipt document online", async ({
   browser,
 }) => {
   const clientDir = resolvePath("apps/web/dist/client");
   const { previousDir } = createSyntheticPreviousGeneration(clientDir);
   const swPath = join(previousDir, "sw.js");
-  const approvalExclusion = "  if (url.pathname === '/device-approval') return;\n";
-  writeFileSync(swPath, readFileSync(swPath, "utf8").replace(approvalExclusion, ""));
+  writeFileSync(swPath, renderLegacyNetworkFirstWorker(readFileSync(swPath, "utf8")));
   const server = await startSwitchableStaticServer(previousDir);
   const context = await browser.newContext();
   try {

@@ -26,8 +26,9 @@ function assertPreviewMatches(
     expected.version !== conflict.version ||
     expected.local.revisionId !== row.item.revisionId ||
     expected.remote.revisionId !== conflict.remote.revisionId
-  )
+  ) {
     throw new Error("競合が更新されました。内容を確認して再試行してください");
+  }
 }
 
 interface HistoryEntry {
@@ -165,8 +166,9 @@ export class VaultHistory {
           current.remote.revisionId !== conflict.remote.revisionId ||
           local?.item.revisionId !== row.item.revisionId ||
           this.runtime.dirtyPages.has(id)
-        )
+        ) {
           throw new Error("競合が更新されました。内容を確認して再試行してください");
+        }
         await store.queue.where("item.id").equals(id).delete();
         await store.items.put({
           id,
@@ -254,11 +256,13 @@ export class VaultHistory {
     const write = this.runtime.writes.then(async () => {
       const conflict = await store.conflicts.get(id);
       if (!conflict) return false;
-      if (!vault || !key || !this.actions().isOpenGeneration(epoch))
+      if (!vault || !key || !this.actions().isOpenGeneration(epoch)) {
         throw new Error("保管庫はロックされています");
+      }
       this.actions().assertSaved();
-      if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id)
+      if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id) {
         throw new Error("競合の保管庫が一致しません");
+      }
       const row = await store.items.get(id);
       if (!row) throw new Error("ページが見つかりません");
       assertPreviewMatches(expected, conflict, row);

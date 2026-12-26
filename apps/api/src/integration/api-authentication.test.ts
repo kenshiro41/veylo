@@ -147,7 +147,7 @@ it("binds challenges and limits reauth allowCredentials to the current user with
     expect.objectContaining({ purpose: "login", userId, sessionId: null }) as unknown,
   );
 });
-it.each(["login", "reauth"] as const)(
+it.for(["login", "reauth"] as const)(
   "rejects invalid user handles during %s without side effects",
   async (purpose) => {
     authentication();
@@ -178,7 +178,7 @@ it.each(["login", "reauth"] as const)(
     }
     expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
-    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+    expect(accounts.rotateSession).not.toHaveBeenCalled();
     expect(accounts.startPasskeySession).not.toHaveBeenCalled();
     expect(accounts.removeSession).not.toHaveBeenCalled();
     expect(accounts.addDevice).not.toHaveBeenCalled();
@@ -201,7 +201,17 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
     ),
   ).toEqual({ status: 200, body: { ok: true } });
   expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.rotateSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
+  );
 
   // Omitted userHandle with another user's validly signed credential still fails ownership check after verification.
   accounts.consumeChallenge.mockResolvedValueOnce({
@@ -221,7 +231,7 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
     ),
   ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
 });
-it.each(["login", "reauth"] as const)(
+it.for(["login", "reauth"] as const)(
   "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified %s assertions",
   async (purpose) => {
     authentication();
@@ -297,7 +307,7 @@ it.each(["login", "reauth"] as const)(
       ),
     ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
-    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+    expect(accounts.rotateSession).not.toHaveBeenCalled();
     expect(accounts.startPasskeySession).not.toHaveBeenCalled();
   },
 );
@@ -385,6 +395,10 @@ it("refuses reauthentication with another account or session and updates only th
       ),
     ),
   ).toEqual({ status: 400, body: { error: "SESSION_CHANGED" } });
+  accounts.session.mockResolvedValueOnce({
+    session: { ...session, familyId: "original-hash" },
+    device: { id: deviceId, status: "approved" },
+  });
   expect(
     await result(
       await call(
@@ -395,41 +409,50 @@ it("refuses reauthentication with another account or session and updates only th
       ),
     ),
   ).toEqual({ status: 200, body: { ok: true } });
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(cookies()).toMatch(/veylo_session=[\w-]{43}\.original-hash;/u);
+  expect(accounts.rotateSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
+  );
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
 
-it.each(["login", "reauth"] as const)(
-  "returns a conflict during %s when device key enrollment loses the race",
-  async (purpose) => {
-    authentication();
-    const { deviceProof } = await makeDeviceProof(purpose, "challenge");
-    accounts.deviceByTokenHash.mockResolvedValue({
-      id: deviceId,
-      userId,
-      status: "approved",
-      signPublicKey: null,
-      encryptPublicKey: null,
-      keyFingerprint: null,
-    });
-    accounts.enrollDeviceKey.mockResolvedValueOnce(false);
-    expect(
-      await result(
-        await call(
-          `/auth/${purpose}/verify`,
-          { response: authResponse, deviceProof },
-          "POST",
-          authHeaders,
-        ),
+it("returns a conflict during login when device key enrollment loses the race", async () => {
+  const purpose = "login";
+  authentication();
+  const { deviceProof } = await makeDeviceProof(purpose, "challenge");
+  accounts.deviceByTokenHash.mockResolvedValue({
+    id: deviceId,
+    userId,
+    status: "approved",
+    signPublicKey: null,
+    encryptPublicKey: null,
+    keyFingerprint: null,
+  });
+  accounts.enrollDeviceKey.mockResolvedValueOnce(false);
+  expect(
+    await result(
+      await call(
+        `/auth/${purpose}/verify`,
+        { response: authResponse, deviceProof },
+        "POST",
+        authHeaders,
       ),
-    ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
-    expect(accounts.enrollDeviceKey).toHaveBeenCalledOnce();
-    expect(accounts.startPasskeySession).not.toHaveBeenCalled();
-    expect(accounts.reauthenticate).not.toHaveBeenCalled();
-    expect(cookies()).not.toContain("veylo_session=");
-    expect(cookies()).not.toContain("veylo_device=");
-  },
-);
+    ),
+  ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
+  expect(accounts.enrollDeviceKey).toHaveBeenCalledOnce();
+  expect(accounts.startPasskeySession).not.toHaveBeenCalled();
+  expect(accounts.rotateSession).not.toHaveBeenCalled();
+  expect(cookies()).not.toContain("veylo_session=");
+  expect(cookies()).not.toContain("veylo_device=");
+});
 
 it("replaces the previous session for known approved devices and enrolls legacy device keys", async () => {
   authentication();
@@ -593,15 +616,18 @@ it("creates pending devices when no cookie is present and fails if persistence c
     }) as unknown,
   );
   expect(accounts.removeSession).not.toHaveBeenCalled();
-  expect(
-    (await call("/auth/login/verify", { response: authResponse, deviceProof }, "POST", authHeaders))
-      .status,
-  ).toBe(500);
+  const blocked = await call(
+    "/auth/login/verify",
+    { response: authResponse, deviceProof },
+    "POST",
+    authHeaders,
+  );
+  expect(await result(blocked)).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.addDevice).toHaveBeenLastCalledWith(
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }) as unknown,
   );
 });
-it.each(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
+it.for(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
   "reports %s when authorization expires before attachment storage",
   async (error) => {
     const item = encryptedItem({ vaultId: bundle.vaults[0].id });

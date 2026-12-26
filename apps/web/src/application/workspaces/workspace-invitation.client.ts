@@ -15,8 +15,9 @@ export function parseWorkspaceInvitation(input: string) {
     !v.safeParse(idSchema, id).success ||
     !keyPart.test(token) ||
     !keyPart.test(secret)
-  )
+  ) {
     return;
+  }
   return { id, token, secret, code };
 }
 

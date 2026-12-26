@@ -302,23 +302,28 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("編集・設定ダイアログ・オフライン状態を検査する", async ({ page, context }, info) => {
       await createVault(page);
       await checkAccessibility(page, info, "editor", colorScheme);
+      const title = page.getByRole("textbox", { name: "ページタイトル", exact: true });
+      await title.focus();
+      await page.keyboard.press("End");
+      await expect(title).toBeFocused();
+      await expect(title).toHaveCSS("outline-style", "none");
+      await expect(title).toHaveCSS(
+        "caret-color",
+        await title.evaluate((element) => getComputedStyle(element).color),
+      );
       const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
       const parent = page.getByRole("button", { name: /^親ページ / });
       await parent.focus();
-      const unfocusedColor = await editor.evaluate(
-        (element) => getComputedStyle(element).borderInlineStartColor,
-      );
       await page.keyboard.press("Tab");
       await expect(editor).toBeFocused();
-      await expect(editor).not.toHaveCSS("border-inline-start-color", unfocusedColor);
+      await expect(editor).toHaveCSS("outline-style", "none");
+      await expect(editor).toHaveCSS("border-inline-start-width", "0px");
       await expect
         .poll(() =>
           editor.evaluate((element) => {
             const style = getComputedStyle(element);
             const selection = document.getSelection();
             return (
-              parseFloat(style.borderInlineStartWidth) > 0 &&
-              style.borderInlineStartStyle === "solid" &&
               style.caretColor === style.color &&
               selection?.isCollapsed === true &&
               element.contains(selection.anchorNode)
@@ -339,6 +344,40 @@ for (const colorScheme of ["light", "dark"] as const) {
         await context.setOffline(false);
       }
     });
+
+    for (const viewport of [
+      { width: 1280, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      test(`クイックページ移動のキーボード操作とフォーカス復帰を検査する ${viewport.width}px`, async ({
+        page,
+      }, info) => {
+        await page.setViewportSize(viewport);
+        await createVault(page);
+        const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });
+        if (await closeMenu.isVisible()) await closeMenu.click();
+
+        const trigger = page.getByRole("button", { name: "ページへ移動", exact: true });
+        await trigger.click();
+        const dialog = page.getByRole("dialog", { name: "ページへ移動", exact: true });
+        const search = dialog.getByRole("combobox", { name: "移動先のページを検索", exact: true });
+        await expect(dialog).toBeVisible();
+        await expect(search).toBeFocused();
+        await checkAccessibility(page, info, `quick-open-${viewport.width}`, colorScheme);
+
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(trigger).toBeFocused();
+
+        await page.keyboard.press("Control+k");
+        await expect(dialog).toBeVisible();
+        await expect(search).toBeFocused();
+        await search.fill("使い方");
+        await page.keyboard.press("Enter");
+        await expect(dialog).toBeHidden();
+        await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+      });
+    }
   });
 }
 

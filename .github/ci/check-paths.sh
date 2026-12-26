@@ -78,6 +78,7 @@ independent_tools=(
   ':(exclude,glob)apps/web/storybook/**'
   ':(exclude)playwright.config.ts'
   ':(exclude)playwright.preview.config.ts'
+  ':(exclude)playwright.functional-preview.config.ts'
   ':(exclude)scripts/visual-rebaseline.ts'
   ':(exclude)scripts/measure-web-assets.ts'
   ':(exclude,glob)packages/db/migrations/meta/**'
@@ -98,7 +99,7 @@ dependencies=$(changed bun.lock bunfig.toml ':(glob)**/package.json' \
 workflows=$(changed .github/workflows .github/actions .github/actionlint.yaml .github/ci)
 
 browser=$(changed tests/e2e tests/accessibility tests/visual tests/pwa tests/production \
-  tests/fixtures/browser playwright.config.ts playwright.preview.config.ts package.json bun.lock bunfig.toml \
+  tests/fixtures/browser playwright.config.ts playwright.preview.config.ts playwright.functional-preview.config.ts package.json bun.lock bunfig.toml \
   .github/workflows/pr-tests.yml .github/ci)
 printf '%s\n' "browser=$browser"
 
@@ -133,8 +134,8 @@ fi
 # and base configuration select all five Playwright projects.
 browser_common=(playwright.config.ts tests/fixtures/browser ':(glob)apps/web/src/**/*.css')
 preview_common=("${browser_common[@]}" playwright.preview.config.ts)
-e2e=$(changed tests/e2e "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
-a11y=$(changed tests/accessibility "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
+e2e=$(changed tests/e2e playwright.functional-preview.config.ts "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
+a11y=$(changed tests/accessibility playwright.functional-preview.config.ts "${browser_common[@]}" ':(exclude,glob)**/*.test.ts')
 visual=$(changed tests/visual "${preview_common[@]}" scripts/visual-rebaseline.ts ':(exclude,glob)**/*.test.ts')
 storybook=$(changed apps/web/storybook ':(glob)apps/web/src/**/*.css')
 pwa=$(changed tests/pwa "${preview_common[@]}" ':(exclude,glob)**/*.test.ts')

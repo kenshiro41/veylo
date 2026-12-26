@@ -5,6 +5,7 @@ vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
 });
+import { withSessionChange } from "@/application/account/passkeys.client";
 import {
   currentDb,
   registerFixtureHooks,
@@ -18,7 +19,9 @@ import {
   checkApproval,
   disconnect,
   initialize,
+  inviteToWorkspace,
   lockVault,
+  logout,
   openAccountStore,
   pollSync,
   report,
@@ -36,6 +39,7 @@ import {
   derivePasskeyKey,
   generateDeviceKeyPair,
   generateRecoveryKey,
+  newWorkspace,
   setupSyncedVault,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
@@ -43,7 +47,7 @@ import { type SyncEvent, mutationSchema } from "@veylo/shared";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 registerFixtureHooks();
-it.each([true, false])(
+it.for([true, false])(
   "only queues another pull for an explicit trigger (ifIdle=%s)",
   async (ifIdle) => {
     useVault.setState({ session: testSession() });
@@ -68,7 +72,7 @@ it.each([true, false])(
     expect(pull).toHaveBeenCalledTimes(ifIdle ? 1 : 2);
   },
 );
-it.each(["retry", "logout"])(
+it.for(["retry", "logout"])(
   "allows %s after synchronization times out without losing local data",
   async (action) => {
     await save(createItem());
@@ -100,7 +104,7 @@ it.each(["retry", "logout"])(
     const syncing = syncNow();
     const failure = expect(syncing).rejects.toMatchObject({ name: "TimeoutError" });
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    const logout = action === "logout" ? disconnect() : undefined;
+    const disconnecting = action === "logout" ? disconnect() : undefined;
     deadline.abort(new DOMException("request timed out", "TimeoutError"));
     await failure;
     if (action === "retry") {
@@ -113,7 +117,7 @@ it.each(["retry", "logout"])(
       expect(useVault.getState().syncStatus).toBe("同期済み");
       expect(await currentDb().queue.count()).toBe(0);
     } else {
-      await logout;
+      await disconnecting;
       expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
       expect(useVault.getState().session).toBeNull();
       expect(await currentDb().queue.count()).toBe(1);
@@ -151,10 +155,14 @@ it("keeps the current session when ending all sessions is cancelled", async () =
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(useVault.getState()).toMatchObject({ session: { approved: true } });
 });
-it("clears stale login state when checking approval reports an expired session", () => {
+it("clears stale login state only after confirming the current cookie expired", async () => {
   useVault.setState({ session: testSession(false) });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => expired()),
+  );
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-  expect(useVault.getState()).toMatchObject({ session: null });
+  await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
 });
 it("checks the entire session, handles approval changes and keeps cached data on expiry", async () => {
   const pending = testSession(false);
@@ -181,26 +189,28 @@ it("discards a key response that arrives after the session ended", async () => {
   const session = testSession();
   useVault.setState({ session });
   const response = Promise.withResolvers<Response>();
-  const fetch = vi.fn().mockReturnValue(response.promise);
+  const fetch = vi.fn().mockReturnValueOnce(response.promise).mockResolvedValueOnce(expired());
   vi.stubGlobal("fetch", fetch);
   const keys = connectKeys();
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+  await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
   response.resolve(Response.json({ bundle: initial.bundle, version: 5 }));
   await keys;
   expect(await currentDb().meta.get("keyVersion")).toBeUndefined();
   expect(useVault.getState().session).toBeNull();
 });
-it.each([new TypeError("network unavailable"), new DOMException("timeout", "TimeoutError")])(
+it.for([new TypeError("network unavailable"), new DOMException("timeout", "TimeoutError")])(
   "retries cloud initialization after %s without an online or visibility event",
   async (error) => {
     const fetch = vi.fn(async (path: string) => {
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({
           approved: true,
           userId: initial.bundle.id,
           deviceId: crypto.randomUUID(),
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return syncPullResponse(path, []);
@@ -217,17 +227,19 @@ it.each([new TypeError("network unavailable"), new DOMException("timeout", "Time
 it("waits for stale initialization to finish before starting a new login", async () => {
   let expire!: (response: Response) => void;
   const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/me")
+    if (path === "/api/me") {
       return new Promise<Response>((resolve) => {
         expire = resolve;
       });
+    }
     if (path.endsWith("/options")) return Response.json(authOpts);
-    if (path.endsWith("/verify"))
+    if (path.endsWith("/verify")) {
       return Response.json({
         userId: initial.bundle.id,
         approved: false,
         deviceId: crypto.randomUUID(),
       });
+    }
     throw new Error(`Unexpected request: ${path}`);
   });
   vi.stubGlobal("fetch", fetch);
@@ -240,7 +252,7 @@ it("waits for stale initialization to finish before starting a new login", async
   await Promise.all([starting, login]);
   expect(useVault.getState()).toMatchObject({ session: { approved: false }, error: "" });
 });
-it.each(["bundle", "bound-user"])(
+it.for(["bundle", "bound-user"])(
   "logs out a mismatched %s account without binding or replacing local keys",
   async (kind) => {
     useVault.setState({ session: testSession() });
@@ -328,7 +340,7 @@ async function seedPasskeyVault(mode: "prf" | "grant") {
   return { bundle, deviceId, pair, prfRaw, grant };
 }
 
-it.each(["prf", "grant"] as const)(
+it.for(["prf", "grant"] as const)(
   "unlocks a locked passkey vault via reauth (%s) without starting a new login session",
   async (mode) => {
     const { bundle, deviceId, pair, prfRaw, grant } = await seedPasskeyVault(mode);
@@ -340,9 +352,10 @@ it.each(["prf", "grant"] as const)(
       if (path === "/api/auth/reauth/options") return Response.json({ ...authOpts, deviceId });
       if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
       if (path === "/api/keys") return Response.json({ bundle, version: 1 });
-      if (path === "/api/devices/grant/options")
+      if (path === "/api/devices/grant/options") {
         return Response.json({ challenge: "grant-challenge", deviceId });
-      if (path === "/api/devices/grant/claim")
+      }
+      if (path === "/api/devices/grant/claim") {
         return Response.json({
           grant,
           approverSignPublicKey: pair.signPublicKey,
@@ -350,6 +363,7 @@ it.each(["prf", "grant"] as const)(
           targetEncryptPublicKey: pair.encryptPublicKey,
           recoveryPublicKey: null,
         });
+      }
       if (path === "/api/workspaces") return Response.json([]);
       return syncPullResponse(path, []);
     });
@@ -379,12 +393,13 @@ it("clears stale session state when unlockWithPasskey discovers an expired serve
 it("retries cloud initialization after a transient non-401 error on pollSync", async () => {
   const fetch = vi
     .fn(async (path: string) => {
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({
           approved: true,
           userId: initial.bundle.id,
           deviceId: crypto.randomUUID(),
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       return syncPullResponse(path, []);
@@ -563,13 +578,13 @@ it("locks the open vault on device revocation without any mounted screen", async
   }
 });
 
-it.each([
+it.for([
   ["ACCOUNT_MISMATCH", /別のアカウントのパスキーが選択されました/],
   ["SESSION_CHANGED", /セッションの状態が変わりました/],
   ["PASSKEY_INVALID", /パスキーを確認できませんでした/],
 ] as const)(
   "maps reauth 400 %s to a clear Japanese error message and retries with a fresh challenge",
-  async (code, expectedMessage) => {
+  async ([code, expectedMessage]) => {
     const { bundle, deviceId, prfRaw } = await seedPasskeyVault("prf");
     let attempt = 0;
     const challenges: string[] = [];
@@ -615,5 +630,182 @@ it.each([
     expect(useVault.getState().phase).toBe("open");
     expect(challenges).toEqual(["reauth-ch-1", "reauth-ch-2"]);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/devices/grant/options");
+  },
+);
+
+const expired = () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+
+it.for(["rotated", "expired", "offline", "503", "changed"] as const)(
+  "retains encrypted edits across a %s session and retries only in the same account",
+  async (reason) => {
+    await save(createItem());
+    const session = testSession();
+    useVault.setState({ session });
+    const queued = await currentDb().queue.toArray();
+    expect(queued).toHaveLength(1);
+    const events: SyncEvent[] = [];
+    let verified = false;
+    let first = true;
+    const probe = () => {
+      if (reason === "expired") return expired();
+      if (first) {
+        first = false;
+        if (reason === "offline") throw new TypeError("offline");
+        if (reason === "503" || reason === "changed") return new Response(null, { status: 503 });
+      }
+      if (reason === "changed") return Response.json(testSession());
+      verified = true;
+      return Response.json(session);
+    };
+    const fetch = vi
+      .fn(async (path: string, init?: RequestInit) => {
+        if (path === "/api/me") return probe();
+        if (!verified) throw new Error("sync resumed before session verification");
+        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+        if (path === "/api/workspaces") return Response.json([]);
+        if (path === "/api/sync" && init?.method === "POST") {
+          const mutation = v.parse(mutationSchema, jsonBody(init));
+          const event = { mutationId: mutation.id, item: mutation.item, version: 1, cursor: 1 };
+          events.push(event);
+          return Response.json(event);
+        }
+        return syncPullResponse(path, events);
+      })
+      .mockResolvedValueOnce(expired());
+    vi.stubGlobal("fetch", fetch);
+    await expect(syncNow()).rejects.toThrow();
+    expect(useVault.getState()).toMatchObject({
+      phase: "open",
+      session: reason === "expired" ? null : session,
+    });
+    expect(await currentDb().queue.toArray()).toEqual(queued);
+    if (reason === "changed") {
+      await expect(syncNow()).rejects.toMatchObject({ status: 401 });
+      expect(useVault.getState().session).toBeNull();
+      expect(await currentDb().queue.toArray()).toEqual(queued);
+      expect(events).toHaveLength(0);
+      return;
+    }
+    if (reason === "expired") {
+      verified = true;
+      useVault.setState({ session });
+    }
+    await syncNow();
+    expect(events).toHaveLength(1);
+    expect(await currentDb().queue.count()).toBe(0);
+  },
+);
+
+it("lets the session lock holder drain sync without accepting an old cookie or losing the outbox", async () => {
+  await save(createItem());
+  const queued = await currentDb().queue.toArray();
+  const session = testSession();
+  useVault.setState({ session });
+  const fetch = vi.fn(async (_path: string) => expired());
+  vi.stubGlobal("fetch", fetch);
+  await withSessionChange(async () => {
+    await expect(syncNow()).rejects.toBeInstanceOf(TypeError);
+    await expect(syncNow()).rejects.toBeInstanceOf(TypeError);
+    expect(useVault.getState().session).toBe(session);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys"]);
+  });
+  await expect(syncNow()).rejects.toMatchObject({ status: 401 });
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/me"]);
+  expect(useVault.getState().session).toBeNull();
+  expect(await currentDb().queue.toArray()).toEqual(queued);
+});
+
+it("finishes logout when in-flight sync returns 401 during teardown", async () => {
+  useVault.setState({ session: testSession() });
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn(async (path: string) =>
+    path === "/api/logout" ? Response.json({ ok: true }) : response.promise,
+  );
+  vi.stubGlobal("fetch", fetch);
+  const syncing = expect(syncNow()).rejects.toMatchObject({ status: 401 });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const ending = logout();
+  await expect.poll(() => useVault.getState().phase).toBe("locked");
+  response.resolve(expired());
+  await Promise.all([syncing, ending]);
+  expect(useVault.getState()).toMatchObject({ phase: "setup", session: null });
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/logout"]);
+});
+
+it("waits for cookie rotation after a delayed invitation 401 without replaying the POST", async () => {
+  const session = testSession();
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Team");
+  useVault.setState({
+    session,
+    workspaces: [{ ...workspace, name: "Team" }],
+    workspaceId: workspace.id,
+  });
+  const invitation = Promise.withResolvers<Response>();
+  let rotated = false;
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) => {
+    if (path === "/api/me") return rotated ? Response.json(session) : expired();
+    return invitation.promise;
+  });
+  vi.stubGlobal("fetch", fetch);
+  const pending = inviteToWorkspace().catch(report);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await withSessionChange(async () => {
+    invitation.resolve(expired());
+    await pending;
+    rotated = true;
+  });
+  await expect.poll(() => useVault.getState().error).toContain("操作を再試行");
+  expect(useVault.getState().session).toBe(session);
+  expect(fetch.mock.calls.map(([path, init]) => [path, init?.method ?? "GET"])).toEqual([
+    [`/api/workspaces/${workspace.id}/invitations`, "POST"],
+    ["/api/me", "GET"],
+  ]);
+});
+
+it.for(["account", "device", "approval"] as const)(
+  "ends the old cloud session when a 401 probe detects a change in %s",
+  async (change) => {
+    const session = testSession();
+    useVault.setState({ session });
+    const current = { ...session };
+    if (change === "account") current.userId = crypto.randomUUID();
+    if (change === "device") current.deviceId = crypto.randomUUID();
+    if (change === "approval") current.approved = false;
+    vi.stubGlobal("fetch", async () => Response.json(current));
+    report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+    await expect.poll(() => useVault.getState().session).toBeNull();
+    expect(useVault.getState().phase).toBe("open");
+  },
+);
+
+it.for(["rotated", "changed", "503", "offline", "superseded"] as const)(
+  "verifies ordinary HTTP 401 against the current cookie (%s)",
+  async (reason) => {
+    const session = testSession(false);
+    useVault.setState({ session });
+    const response = Promise.withResolvers<Response>();
+    const fetch = vi.fn((_path: string) => response.promise);
+    vi.stubGlobal("fetch", fetch);
+    report(new ApiError(401, { error: "SESSION_EXPIRED" }));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const replacement = testSession(false);
+    if (reason === "superseded") useVault.setState({ session: replacement });
+    if (reason === "offline") response.reject(new TypeError("offline"));
+    else if (reason === "503") response.resolve(new Response(null, { status: 503 }));
+    else if (reason === "changed") response.resolve(Response.json(replacement));
+    else if (reason === "superseded") response.resolve(expired());
+    else response.resolve(Response.json(session));
+    if (reason === "superseded") {
+      await response.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(useVault.getState().session).toBe(replacement);
+    } else if (reason === "changed") {
+      await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
+    } else {
+      await vi.waitFor(() => expect(useVault.getState().error).not.toBe(""));
+      expect(useVault.getState().session).toBe(session);
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/me");
   },
 );

@@ -139,7 +139,7 @@ it("skips polling a locked vault that already has keys and resumes polling after
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.poll).toHaveBeenCalledOnce();
 });
-it.each(["pointerdown", "keydown"])(
+it.for(["pointerdown", "keydown"])(
   "resets the idle deadline on %s and locks only an open vault",
   async (activity) => {
     mount();
@@ -166,16 +166,28 @@ it("removes timers and external event subscriptions when unmounted", async () =>
   expect(vault.lock).not.toHaveBeenCalled();
   expect(locked).toHaveBeenCalledTimes(1);
 });
-it("warns before leaving only while changes have not reached local storage", () => {
-  mount();
-  expect(leave()).toBe(false);
-  vault.state.unsaved = 1;
-  expect(leave()).toBe(true);
-  vault.state.unsaved = 0;
-  expect(leave()).toBe(false);
-  flushSync(() => root.render(null));
-  vault.state.unsaved = 1;
-  expect(leave()).toBe(false);
+it("warns before leaving only while changes have not reached local storage and flushes first", () => {
+  const flushed = vi.fn();
+  window.addEventListener("veylo:flush", flushed);
+  try {
+    mount();
+    expect(leave()).toBe(false);
+    expect(flushed).toHaveBeenCalledTimes(1);
+    vault.state.unsaved = 1;
+    expect(leave()).toBe(true);
+    expect(flushed).toHaveBeenCalledTimes(2);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    expect(flushed).toHaveBeenCalledTimes(3);
+    vault.state.unsaved = 0;
+    expect(leave()).toBe(false);
+    flushSync(() => root.render(null));
+    vault.state.unsaved = 1;
+    expect(leave()).toBe(false);
+  } finally {
+    window.removeEventListener("veylo:flush", flushed);
+  }
 });
 it("reports initialization and automatic lock failures", async () => {
   vault.initialize.mockRejectedValue(new Error("Initialization failed"));
@@ -189,7 +201,7 @@ it("reports initialization and automatic lock failures", async () => {
     expect.objectContaining({ message: "Lock failed" }) as unknown,
   );
 });
-it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
+it.for(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
   "checks the idle deadline before accepting %s after suspension",
   async (event) => {
     mount();
@@ -200,7 +212,7 @@ it.each(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
     expect(vault.lock).toHaveBeenCalledOnce();
   },
 );
-it.each(["pagehide", "pageshow"])(
+it.for(["pagehide", "pageshow"])(
   "locks only the current tab on %s around a cached page restoration without broadcasting",
   async (type) => {
     const listeners = vi.spyOn(window, "addEventListener");

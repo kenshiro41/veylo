@@ -44,8 +44,9 @@ export async function evictIdleDocuments(
 ) {
   if (runtime.pageDocuments.size <= MAX_IDLE_PAGE_DOCUMENTS) return;
   const conflicts = await store.conflictsByVault(vaultId);
-  if (scope.epoch !== runtime.generation || scope.accountEpoch !== runtime.accountGeneration)
+  if (scope.epoch !== runtime.generation || scope.accountEpoch !== runtime.accountGeneration) {
     return;
+  }
   const selected = useVault.getState().selected;
   const conflicted = new Set(conflicts.map((conflict) => conflict.id));
   const idleIds = [...runtime.pageDocuments.keys()].filter(
@@ -77,13 +78,14 @@ export async function resolveVisibleRow(
   if (!isPending) return row;
   // Keep drafts in the outbox while presenting the latest confirmed snapshot to viewers.
   const confirmed = await latestConfirmedRevision(store.revisions, { id: row.id, vaultId });
-  if (confirmed?.version !== undefined)
+  if (confirmed?.version !== undefined) {
     return {
       id: row.id,
       item: confirmed.item,
       version: confirmed.version,
       localOrder: row.localOrder,
     };
+  }
 }
 
 export function sameItemShape(previous: Item | undefined, next: Item | undefined) {
@@ -157,8 +159,9 @@ export async function projectIncrementalNavigation(params: {
   if (navValue === undefined) return { item: base, uncached: false };
   const event = v.parse(navigationEventSchema, navValue);
   if (event.page.vaultId !== vaultId) throw new Error("不正な保管庫のページ一覧です");
-  if (!isNavigationAhead(runtime, event, pendingIds, readOnly))
+  if (!isNavigationAhead(runtime, event, pendingIds, readOnly)) {
     return { item: base, uncached: false };
+  }
   const metadata = await resolveNavigationEntry(runtime, event, keys);
   if (event.page.deleted) return { item: undefined, uncached: false };
   return {

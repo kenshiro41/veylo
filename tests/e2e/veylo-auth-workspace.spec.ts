@@ -1,6 +1,13 @@
-import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  type Browser,
+  type BrowserContext,
+  type Page,
+  type WebSocketRoute,
+} from "@playwright/test";
 import * as v from "valibot";
-import { recordSchema } from "../../packages/shared/src/index";
+import { mutationSchema, pullSchema, recordSchema } from "../../packages/shared/src/index";
 import {
   api,
   createVault,
@@ -51,11 +58,12 @@ async function copyPasskey(
   await destination.cdp.send("WebAuthn.clearCredentials", {
     authenticatorId: destination.authenticatorId,
   });
-  for (const credential of credentials)
+  for (const credential of credentials) {
     await destination.cdp.send("WebAuthn.addCredential", {
       authenticatorId: destination.authenticatorId,
       credential,
     });
+  }
 }
 
 async function sharePasskey(source: Awaited<ReturnType<typeof passkey>>, targetPage: Page) {
@@ -99,6 +107,81 @@ test("another open tab can create a workspace after passkey login and sees logou
   await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
+});
+
+test("keeps queued edits and reconnects both sockets while another tab rotates the cookie", async ({
+  page,
+  context,
+  request,
+}) => {
+  const sockets = new Map<string, WebSocketRoute>();
+  await page.routeWebSocket(/\/api\/(devices|sync)\/socket/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      sockets.set(new URL(socket.url()).pathname, socket);
+      socket.send(message);
+    });
+  });
+  const recovery = await createVault(page);
+  const auth = await passkey(page);
+  await verifyHumanForLocalTest(page);
+  await register(page, recovery);
+  const status = page.getByTestId("sync-status-button");
+  await expect(status).toHaveAccessibleName("同期済み");
+  await expect.poll(() => sockets.size).toBe(2);
+  const before = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body).cursor;
+  const peer = await context.newPage();
+  await peer.goto("/");
+  await expect(peer.getByRole("heading", { name: "保管庫のロックを解除" })).toBeVisible();
+  await sharePasskey(auth, peer);
+
+  // The isolated request fixture lets D1 commit without applying Set-Cookie in either tab.
+  const committed = Promise.withResolvers<number>();
+  const release = Promise.withResolvers<void>();
+  await peer.route("**/api/auth/reauth/verify", async (route) => {
+    const response = await request.fetch(route.request(), {
+      headers: await route.request().allHeaders(),
+    });
+    committed.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  let mutationId: string;
+  try {
+    await peer.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+    expect(await committed.promise).toBe(200);
+    expect((await api(page, "/me")).status).toBe(401);
+    const old = [...sockets.values()];
+    sockets.clear();
+    await Promise.all(old.map((socket) => socket.close({ code: 1008, reason: "SESSION_EXPIRED" })));
+    const rejected = page.waitForResponse(
+      (response) => response.url().endsWith("/api/sync") && response.request().method() === "POST",
+    );
+    await page.getByLabel("ページタイトル").fill("Queued during rotation");
+    const response = await rejected;
+    expect(response.status()).toBe(401);
+    mutationId = v.parse(mutationSchema, response.request().postDataJSON()).id;
+    await expect(status).toHaveAccessibleName("1件の未同期");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () =>
+            (await navigator.locks.query()).pending?.filter(
+              (lock) => lock.name === "veylo-session" && lock.mode === "shared",
+            ).length,
+        ),
+      )
+      .toBe(2);
+  } finally {
+    release.resolve();
+  }
+  await expect(peer.getByRole("alert")).toContainText("別のタブ");
+  await expect.poll(() => sockets.size).toBe(2);
+  await runSyncStatusAction(page);
+  await expect(status).toHaveAccessibleName("同期済み");
+  const after = v.parse(pullSchema, (await api(page, `/sync?cursor=${before}`)).body);
+  expect(after.events.map((event) => event.mutationId)).toEqual([mutationId]);
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("Queued during rotation");
 });
 
 for (const width of [390, 1024]) {
@@ -228,6 +311,10 @@ async function verifyMultiTabLockHandoff(
   const tab2 = await context.newPage();
   const tab2Auth = await sharePasskey(authA, tab2);
   await tab2.goto("/");
+  // Wait for the existing cloud session to be restored before requesting an unlock.
+  await expect(
+    tab2.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+  ).toBeVisible();
   await tab2.getByRole("button", { name: "パスキーで開く", exact: true }).click();
   await expect(tab2.getByRole("alert")).toContainText("別のタブ");
 

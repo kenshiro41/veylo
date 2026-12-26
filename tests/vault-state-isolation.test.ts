@@ -33,7 +33,7 @@ import {
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import { api, ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
-import { newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
+import { encryptItem, newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
 import { registerAccount } from "../packages/storage/src/index";
 import { requestPath } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
@@ -73,6 +73,9 @@ function buildAccountGroup(
     renameWorkspace: workspaces.renameWorkspace,
     inviteToWorkspace: workspaces.inviteToWorkspace,
     stopSharing: workspaces.stopSharing,
+    rotateWorkspaceKeys: workspaces.rotateWorkspaceKeys,
+    removeWorkspaceMembers: workspaces.removeWorkspaceMembers,
+    leaveWorkspace: workspaces.leaveWorkspace,
     joinWorkspace: workspaces.joinWorkspace,
     connect: account.connect,
     approveDevice: devices.approveDevice,
@@ -140,6 +143,7 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     save: pages.save,
     restoreRevision: pages.restoreRevision,
     updatePage: pages.updatePage,
+    saveEditorBody: pages.saveEditorBody,
     retryLocalSaves: pages.retryLocalSaves,
     add: pages.add,
     movePage: pages.movePage,
@@ -209,8 +213,9 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
 
 function buildIsolatedActions() {
   const runtime = new VaultRuntime();
-  if (runtime.lockChannel)
+  if (runtime.lockChannel) {
     vi.spyOn(runtime.lockChannel, "postMessage").mockImplementation(() => {});
+  }
   let actions!: VaultActions;
   const getActions = () => actions;
   const workspaces = new VaultWorkspaces(runtime, getActions);
@@ -450,8 +455,9 @@ it("keeps Account A local data and outbox intact when a foreign account is rejec
     "fetch",
     vi.fn(async (input: string | URL | Request) => {
       const path = requestPath(input);
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({ userId: activeUser, deviceId: crypto.randomUUID(), approved: true });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/logout") return Response.json({ ok: true });
@@ -553,6 +559,35 @@ async function seedSyncedIsolatedVault() {
   });
   return { ...built, store, bundle: synced.bundle, recovery };
 }
+
+it("keeps a dirty live document when a refresh brings an incompatible CRDT base", async () => {
+  const { runtime, actions, bundle, cleanup } = await seedSyncedIsolatedVault();
+  try {
+    const item = createItem();
+    await actions.save(item);
+    const live = actions.pageDocument(item.id);
+    const vault = bundle.vaults[0];
+    const remote = await encryptItem(
+      requireValue(runtime.keys.get(vault.id)),
+      vault.id,
+      vault.keyVersion,
+      item.id,
+      { ...item, title: "Other base" },
+    );
+    const refresh = actions.refreshPage(
+      { id: item.id, item: remote, version: 2, localOrder: 2 },
+      runtime.generation,
+      runtime.keys,
+    );
+    actions.markPageDirty(item.id);
+    await expect(refresh).rejects.toThrow("未保存の編集");
+    expect(actions.pageDocument(item.id)).toBe(live);
+    expect(live.doc.isDestroyed).toBe(false);
+    expect(useVault.getState().unsaved).toBe(1);
+  } finally {
+    await cleanup();
+  }
+});
 
 it("locks vault, destroys keys/Y.Docs/URLs/pendingPasskey/sockets, and preserves offline data on device revocation", async () => {
   MockRevocationSocket.instances = [];
@@ -659,8 +694,11 @@ it("handles revocation races during in-flight save, sync, unlock, and recovery-k
 it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles BroadcastChannel device-revoked", async () => {
   const { runtime, actions, bundle, cleanup } = await seedSyncedIsolatedVault();
   try {
+    const fetch = vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
     actions.report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-    expect(useVault.getState().session).toBeNull();
+    await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
+    expect(fetch).toHaveBeenCalledOnce();
     expect(useVault.getState().phase).toBe("open");
     expect(runtime.keys.size).toBeGreaterThan(0);
 
@@ -700,7 +738,7 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
   }
 });
 
-it.each([
+it.for([
   [
     "html",
     "<html><body>401 Unauthorized</body></html>",
@@ -710,7 +748,7 @@ it.each([
   ["empty", "", "", ""],
 ] as const)(
   "converts %s 401/502/503 responses to ApiError, clears session on 401, and classifies 5xx for PostHog",
-  async (_kind, body401, body502, body503) => {
+  async ([_kind, body401, body502, body503]) => {
     const { actions, bundle, cleanup } = await seedSyncedIsolatedVault();
     const sentPayloads: string[] = [];
     const posthogCleanup = initPostHogErrorTracking({
@@ -739,8 +777,7 @@ it.each([
       expect(err401).toBeInstanceOf(ApiError);
       expect(err401).toMatchObject({ status: 401, data: null });
       actions.report(err401);
-      await Promise.resolve();
-      expect(useVault.getState().session).toBeNull();
+      await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
       expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
       expect(sentPayloads).toHaveLength(0);
 
@@ -788,7 +825,7 @@ it.each([
   },
 );
 
-it.each([
+it.for([
   "workspace-load-queued",
   "workspace-load-mid-encrypt",
   "account-change",
@@ -800,8 +837,9 @@ it.each([
     const sentPayloads: string[] = [];
     const posthogFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string")
+      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
         sentPayloads.push(init.body);
+      }
       return Response.json({ status: 1 });
     });
     vi.stubGlobal("fetch", posthogFetch);
@@ -854,8 +892,9 @@ it.each([
       expect(error).toMatchObject({ message: "保管庫はロックされています" });
       await Promise.resolve();
       expect(useVault.getState().saveFailed).toBe(false);
-      if (mode === "workspace-load-queued" || mode === "workspace-load-mid-encrypt")
+      if (mode === "workspace-load-queued" || mode === "workspace-load-mid-encrypt") {
         expect(useVault.getState().workspaceId).toBe(bundle.vaults[0].id);
+      }
 
       actions.report(error);
       await Promise.resolve();
@@ -875,8 +914,9 @@ it("sets saveFailed and reports to PostHog when movePage fails within the same o
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string")
+      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
         sentPayloads.push(init.body);
+      }
       return Response.json({ status: 1 });
     }),
   );

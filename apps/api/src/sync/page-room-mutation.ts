@@ -14,10 +14,12 @@ export async function pushPage(
   { userId, sessionId }: Pick<Connection, "userId" | "sessionId">,
   vault: PageVault | undefined,
 ) {
-  if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind))
+  if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind)) {
     throw new HTTPException(404);
-  if (mutation.item.keyVersion !== vault.keyVersion)
+  }
+  if (mutation.item.keyVersion !== vault.keyVersion) {
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
+  }
   const result = await new D1ItemRepository(env.DB, sessionId).push(vault.userId, mutation, userId);
   return { vault, result };
 }

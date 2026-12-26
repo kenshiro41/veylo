@@ -115,12 +115,13 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
-      if (path === "/api/me")
+      if (path === "/api/me") {
         return Response.json({
           userId: initial.bundle.id,
           deviceId: crypto.randomUUID(),
           approved: true,
         });
+      }
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json([]);
       if (path === "/api/turnstile/status") return Response.json({ ok: true });

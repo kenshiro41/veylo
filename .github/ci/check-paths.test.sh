@@ -59,7 +59,8 @@ for path in docs/guide.md README.md AGENTS.md .agents/skills/example/SKILL.md \
 done
 for path in tests/e2e/editor.spec.ts tests/e2e/editor.fixture.ts \
   tests/visual/ui-visual.spec.ts-snapshots/editor.png apps/web/storybook/button.stories.tsx \
-  apps/web/storybook/main.ts playwright.config.ts playwright.preview.config.ts scripts/visual-rebaseline.ts \
+  apps/web/storybook/main.ts playwright.config.ts playwright.preview.config.ts \
+  playwright.functional-preview.config.ts scripts/visual-rebaseline.ts \
   scripts/measure-web-assets.ts packages/db/migrations/meta/_journal.json; do
   check_path "$path" true false false
   expect "$output" dependencies false
@@ -131,7 +132,8 @@ for output in "$(GITHUB_RUN_ATTEMPT=1 bash "$detector" invalid "$head")" \
 done
 for path in tests/accessibility/ui-accessibility.spec.ts tests/visual/ui-visual.spec.ts \
   tests/pwa/pwa.spec.ts tests/production/design-baseline.spec.ts \
-  tests/fixtures/browser/veylo.fixture.ts playwright.config.ts playwright.preview.config.ts; do
+  tests/fixtures/browser/veylo.fixture.ts playwright.config.ts playwright.preview.config.ts \
+  playwright.functional-preview.config.ts; do
   check_path "$path" true false false
   expect "$output" browser true
   expect "$head_output" browser true
@@ -182,6 +184,8 @@ check_path tests/visual/ui-visual.spec.ts-snapshots/editor.png true false false
 expect_suites visual
 check_path playwright.preview.config.ts true false false
 expect_suites visual pwa preview
+check_path playwright.functional-preview.config.ts true false false
+expect_suites e2e a11y
 check_path playwright.config.ts true false false
 expect_suites e2e a11y visual pwa preview
 check_path knip.json false false false

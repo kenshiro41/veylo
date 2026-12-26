@@ -19,6 +19,7 @@ import {
 import DeviceSettings from "@/ui/devices/devices.client";
 import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
+import { CompromiseSettings } from "@/ui/settings/compromise-settings.client";
 import {
   generateDeviceKeyPair,
   generateRecoveryKey,
@@ -140,13 +141,14 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
       approved = true;
       return Response.json({ approved: true, revokedOtherDevices: true });
     }
-    if (url === "/api/me")
+    if (url === "/api/me") {
       return Response.json({
         userId: synced.bundle.id,
         deviceId,
         approved,
         hasRecoveryKey: true,
       });
+    }
     if (url === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
     if (url === "/api/workspaces") return Response.json([]);
     if (url === "/api/devices/grant/self") return Response.json({ ok: true });
@@ -191,7 +193,7 @@ it("reads the full approval request from a link and supports rejection", async (
   await openAccountStore(session.userId);
   useVault.setState({ session });
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices")
+    if (url === "/api/devices") {
       return Response.json([
         {
           id: pendingId,
@@ -204,8 +206,10 @@ it("reads the full approval request from a link and supports rejection", async (
           keyFingerprint: pendingPair.fingerprint,
         },
       ]);
-    if (url === "/api/auth/reauth/options")
+    }
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "ch", deviceId: crypto.randomUUID() });
+    }
     return Response.json({ ok: true });
   });
   window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
@@ -227,10 +231,11 @@ it("renders deviceType badges and lets unlocked synced users revoke any passkey 
   const currentId = crypto.randomUUID();
   useVault.setState({ session: testSession(true, currentId) });
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices")
+    if (url === "/api/devices") {
       return Response.json([
         { id: currentId, name: "Current", status: "approved", createdAt: 1, lastSeenAt: 1 },
       ]);
+    }
     if (url === "/api/sessions") return Response.json([{}]);
     return Response.json([
       {
@@ -386,8 +391,9 @@ it("renders the in-app approval banner and clears the request when the selected 
 
   // Reject second device -> calls /api/devices/:id/reject after Passkey reauth
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/auth/reauth/options")
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "reauth-ch", deviceId: approverId });
+    }
     if (url === `/api/devices/${pending2Id}/reject`) return Response.json({ ok: true });
     if (url === "/api/devices") return Response.json([pending1]);
     return Response.json({ ok: true });
@@ -443,8 +449,9 @@ it("keeps pending device unchanged when Passkey reauthentication is cancelled", 
     session: { ...testSession(true, approverId), userId: synced.bundle.id },
   });
   fetch.mockImplementation(async (url) => {
-    if (url === "/api/auth/reauth/options")
+    if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "reauth-ch", deviceId: approverId });
+    }
     return Response.json({ ok: true });
   });
   vi.mocked(browserAuth.startAuthentication).mockRejectedValueOnce(
@@ -548,4 +555,52 @@ it("keeps pending approval screen without rejection notice on valid manual check
       ),
     )
     .toBeVisible();
+});
+
+it("reloads unfinished recovery after remount and distinguishes owners from participants", async () => {
+  const { bundle } = await setupSyncedVault(generateRecoveryKey());
+  const session = { ...testSession(true), userId: bundle.id };
+  if (!bundle.passkeyAccess) throw new Error("Missing access");
+  useVault.setState({
+    session,
+    bundle: { ...bundle, passkeyAccess: { ...bundle.passkeyAccess, recoveryVersion: 2 } },
+  });
+  const scopes = [true, false].map((owner) => ({
+    id: crypto.randomUUID(),
+    owner,
+    requiredKeyVersion: 3,
+    keyVersion: 2,
+    complete: false,
+  }));
+  const progress = {
+    userId: bundle.id,
+    recoveryVersion: 2,
+    requiredRecoveryVersion: 2,
+    personalComplete: true,
+    workspaces: scopes,
+  };
+  fetch.mockResolvedValueOnce(Response.json(progress)).mockResolvedValueOnce(
+    Response.json({
+      ...progress,
+      workspaces: scopes.map((scope) => ({ ...scope, keyVersion: 3, complete: true })),
+    }),
+  );
+  const panel = createElement(CompromiseSettings, { busy: false, perform: vi.fn() });
+  renderWithQuery(panel);
+  await page.getByText("侵害後の復旧（対応中）").click();
+  await expect.element(page.getByText(/メンバーを維持して鍵を更新/)).toBeVisible();
+  await expect.element(page.getByText(/所有者に共有鍵の更新を依頼/)).toBeVisible();
+  flushSync(() => root.render(null));
+  queryClient.clear();
+  renderWithQuery(panel);
+  await page.getByText("侵害後の復旧", { exact: true }).click();
+  await expect.element(page.getByText(/3 \/ 3.*更新・配布済み/).nth(1)).toBeVisible();
+  fetch.mockRejectedValueOnce(new TypeError("offline"));
+  await queryClient.invalidateQueries({ queryKey: ["devices", "compromise"] });
+  await expect.element(page.getByText(/復旧状況を確認できません/)).toBeVisible();
+  await expect.element(page.getByText(/個人鍵を更新・配布済み/)).not.toBeInTheDocument();
+  fetch.mockResolvedValueOnce(Response.json(progress));
+  useVault.setState({ bundle });
+  await expect.element(page.getByText(/復旧鍵世代が一致しません/)).toBeVisible();
+  await expect.element(page.getByText(/個人鍵を更新・配布済み/)).not.toBeInTheDocument();
 });

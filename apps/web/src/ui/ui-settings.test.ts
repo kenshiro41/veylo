@@ -180,6 +180,31 @@ it("isolates rotation and backup secret inputs and discards secrets when leaving
   await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
   await expect.element(page.getByLabelText("復旧キーで確認", { exact: true })).toHaveValue("");
 });
+it("requires the saved replacement key and discards it on cancel or navigation", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
+  await page.getByText("暗号鍵の更新", { exact: true }).click();
+  const start = page.getByRole("button", { name: "復旧キーも再発行する" });
+  const saved = page.getByLabelText("保管した新しい復旧キー");
+  const replace = page.getByRole("button", { name: "復旧キーを再発行して鍵を更新" });
+  const shown = page.getByTestId("new-recovery-key");
+  await start.click();
+  const next = shown.element().textContent;
+  await expect.element(replace).toBeDisabled();
+  await saved.fill(initial.recoveryKey);
+  await expect.element(replace).toBeDisabled();
+  await saved.fill(next);
+  await expect.element(replace).toBeEnabled();
+  await page.getByRole("button", { name: "再発行を取り消す" }).click();
+  await expect.element(shown).not.toBeInTheDocument();
+  await start.click();
+  expect(shown.element().textContent).not.toBe(next);
+  await expect.element(saved).toHaveValue("");
+  await page.getByRole("tab", { name: "データとバックアップ", exact: true }).click();
+  await expect.element(shown).not.toBeInTheDocument();
+});
+
 it("searches page tags, selects multiple existing tags and saves additions and removals", async () => {
   const { a, b } = await workspace();
   const tags = page.getByRole("button", { name: /^タグ / });
@@ -223,7 +248,7 @@ it("searches page tags, selects multiple existing tags and saves additions and r
   ]);
   expect(useVault.getState().items.find((item) => item.id === b.id)?.tags).toEqual(["personal"]);
 });
-it.each([
+it.for([
   {
     description: "a tag name exceeds 40 characters",
     query: "あ".repeat(41),

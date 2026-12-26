@@ -79,13 +79,23 @@ class Query implements D1PreparedStatement {
   raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
   raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
   raw(options?: { columnNames?: boolean }): Promise<unknown[]> {
-    if (options?.columnNames)
+    if (options?.columnNames) {
       return Promise.reject(new Error("Column headers are not used by the D1 fixture"));
+    }
     return prepareBound(getDatabase(), this.sql, this.params).raw();
   }
 }
 
-export const d1 = {
+interface TestD1PreparedStatement extends D1PreparedStatement {
+  readonly sql: string;
+  readonly params: unknown[];
+}
+
+interface TestD1Database extends D1Database {
+  prepare(query: string): TestD1PreparedStatement;
+}
+
+export const d1: TestD1Database = {
   prepare: (sql: string) => new Query(sql),
   batch<T = unknown>(statements: D1PreparedStatement[]) {
     const database = getDatabase();

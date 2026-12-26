@@ -16,6 +16,7 @@ import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
+import { MAX_PAIRING_LENGTH } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
@@ -57,7 +58,7 @@ function ManualDeviceApproval() {
           <textarea
             required
             rows={3}
-            maxLength={600}
+            maxLength={MAX_PAIRING_LENGTH}
             autoComplete="off"
             spellCheck={false}
             value={confirmation}

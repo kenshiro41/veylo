@@ -9,6 +9,7 @@
     "react-perf",
     "jsx-a11y"
   ],
+  "jsPlugins": ["eslint-plugin-sonarjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -27,13 +28,7 @@
     "**/.cache/**"
   ],
   "rules": {
-    "complexity": [
-      "error",
-      {
-        "max": 10,
-        "variant": "classic"
-      }
-    ],
+    "sonarjs/cognitive-complexity": ["error", 15],
     "max-depth": ["error", { "max": 3 }],
     "max-params": ["error", { "max": 4 }],
     "max-lines-per-function": [
@@ -52,6 +47,7 @@
         "skipComments": true
       }
     ],
+    "eslint/curly": ["error", "multi-line", "consistent"],
     "eqeqeq": ["error", "always"],
     "no-debugger": "error",
     "no-console": "off",
@@ -145,9 +141,10 @@
   },
   "overrides": [
     {
-      "files": ["tests/fixtures/cloudflare.ts"],
+      "files": ["tests/fixtures/cloudflare.ts", "tests/fixtures/d1.ts"],
       "rules": {
-        "typescript/no-deprecated": "off"
+        "typescript/no-deprecated": "off",
+        "typescript/no-unsafe-class-instance-assignment": "off"
       }
     },
     {
@@ -162,6 +159,49 @@
         "max-lines": "off",
         "max-lines-per-function": "off",
         "unicorn/no-useless-undefined": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}"],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/no-focused-tests": "error",
+        "vitest/no-disabled-tests": "error",
+        "vitest/no-identical-title": "error",
+        "vitest/no-standalone-expect": "error",
+        "vitest/no-duplicate-hooks": "error",
+        "vitest/no-test-return-statement": "error",
+        "vitest/no-commented-out-tests": "error",
+        "vitest/no-conditional-tests": "error",
+        "vitest/valid-describe-callback": "error",
+        "vitest/valid-title": "error",
+        "vitest/valid-expect-in-promise": "error",
+        "vitest/require-awaited-expect-poll": "error",
+        "vitest/hoisted-apis-on-top": "error",
+        "vitest/expect-expect": "error",
+        "vitest/valid-expect": "off",
+        "vitest/no-conditional-expect": "off",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off"
+      }
+    },
+    {
+      "files": [
+        "apps/**/*.test.{ts,tsx}",
+        "packages/**/*.test.{ts,tsx}",
+        "tests/**/*.test.{ts,tsx}"
+      ],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/consistent-each-for": [
+          "error",
+          {
+            "test": "for",
+            "it": "for",
+            "describe": "for",
+            "suite": "for"
+          }
+        ]
       }
     },
     {

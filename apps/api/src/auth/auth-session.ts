@@ -5,38 +5,58 @@ import { type DeviceProof } from "@veylo/shared";
 import { currentSession, type Ctx, accounts, cookieName, cookie } from "../context";
 import { assertDeviceProof, expectedDeviceKeys } from "../devices/device-proof";
 import { notifyDeviceRoom } from "../devices/device-room";
+import { resetAuthFailures } from "./auth-rate-limit";
 import { prepareLoginDevice, persistLoginDevice } from "./login-device";
+
+async function ensureReauthDevice(
+  db: ReturnType<typeof accounts>,
+  userId: string,
+  deviceId: string,
+) {
+  const device = await db.deviceById(userId, deviceId);
+  if (!device || device.status === "revoked" || device.status === "rejected") {
+    throw new HTTPException(401, {
+      message: device?.status === "revoked" ? "DEVICE_REVOKED" : "SESSION_EXPIRED",
+    });
+  }
+  if (device.status !== "approved") {
+    throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  }
+  return device;
+}
 
 export async function finishReauth(params: {
   c: Ctx;
   ch: { challenge: string };
   deviceProof: DeviceProof;
-  credential: { id: string; counter: number };
+  credential: { id: string; publicKey: string; counter: number };
   newCounter: number;
+  rateLimitKeys: string[];
 }) {
-  const { c, ch, deviceProof, credential, newCounter } = params;
+  const { c, ch, deviceProof, credential, newCounter, rateLimitKeys } = params;
   const db = accounts(c);
-  const { id: sessionId, userId, deviceId } = currentSession(c);
-  const device = await db.deviceById(userId, deviceId);
-  if (!device || device.status === "revoked" || device.status === "rejected")
-    throw new HTTPException(401, {
-      message: device?.status === "revoked" ? "DEVICE_REVOKED" : "SESSION_EXPIRED",
-    });
-  if (device.status !== "approved")
-    throw new HTTPException(403, { message: "DEVICE_APPROVAL_REQUIRED" });
+  const { userId, deviceId, familyId, id } = currentSession(c);
+  const device = await ensureReauthDevice(db, userId, deviceId);
   const verifiedKeys = await assertDeviceProof(deviceProof, {
     purpose: "reauth",
     challenge: ch.challenge,
     expectedDeviceId: deviceId,
     expectedKeys: expectedDeviceKeys(device),
   });
-  const updated = await db.advanceCounter(credential.id, credential.counter, newCounter);
-  if (!updated) throw new HTTPException(409, { message: "AUTH_RETRY" });
-  if (!device.signPublicKey) {
-    if (!(await db.enrollDeviceKey(userId, deviceId, verifiedKeys)))
-      throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
-  }
-  await db.reauthenticate(sessionId);
+  await resetAuthFailures(c, rateLimitKeys);
+  // Hash the entire cookie for authentication. The suffix is a logout handle only.
+  const raw = `${randomToken()}.${familyId ?? id}`;
+  const rotated = await db.rotateSession({
+    userId,
+    deviceId,
+    nextId: await tokenHash(raw),
+    credential,
+    newCounter,
+    keys: verifiedKeys,
+    enroll: !device.signPublicKey,
+  });
+  if (!rotated) throw new HTTPException(409, { message: "AUTH_RETRY" });
+  cookie(c, "session", raw, SESSION_LIFETIME / 1000);
   return c.json({ ok: true });
 }
 
@@ -90,6 +110,7 @@ export async function loginSession(params: {
   const started = await db.startPasskeySession(
     {
       id: await tokenHash(raw),
+      verifiedKeys,
       userId: credential.userId,
       deviceId: device.id,
       expiresAt: now + SESSION_LIFETIME,

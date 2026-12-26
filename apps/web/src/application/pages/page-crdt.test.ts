@@ -133,40 +133,37 @@ it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state"
   expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
   expect(() => load({ ...before, crdt: { ...before.crdt, v: 3 } }, a.base)).toThrow("形式");
 });
-it.each(["operations", "deletions"])(
-  "rejects hidden pending CRDT %s in a full snapshot",
-  (kind) => {
-    const [page] = forks();
-    const before = snapshotPage(page);
-    const hidden = new Y.Doc();
-    try {
-      hidden.getText("hidden").insert(0, "seed");
-      const vector = Y.encodeStateVector(hidden);
-      if (kind === "operations") hidden.getText("hidden").insert(4, "later");
-      else hidden.getText("hidden").delete(0, 4);
-      const mergedV2 = Y.mergeUpdatesV2([
-        decompressBytes(decode(before.crdt.state)),
-        Y.encodeStateAsUpdateV2(hidden, vector),
-      ]);
-      const state = encode(compressBytes(mergedV2));
-      expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow();
-      const v1Doc = new Y.Doc();
-      Y.applyUpdateV2(v1Doc, decompressBytes(decode(before.crdt.state)));
-      const v1State = encode(
-        Y.mergeUpdates([Y.encodeStateAsUpdate(v1Doc), Y.encodeStateAsUpdate(hidden, vector)]),
-      );
-      v1Doc.destroy();
-      expect(() =>
-        load({ ...before, crdt: { ...before.crdt, v: 1, state: v1State } }, page.base),
-      ).toThrow();
-      expect(snapshotPage(page)).toEqual(before);
-    } finally {
-      hidden.destroy();
-    }
-  },
-);
-it.each([null, "AA", "AAAA", "A".repeat(1_000_001)])(
-  "rejects malformed, truncated and oversized CRDT states without changing the open page",
+it.for(["operations", "deletions"])("rejects hidden pending CRDT %s in a full snapshot", (kind) => {
+  const [page] = forks();
+  const before = snapshotPage(page);
+  const hidden = new Y.Doc();
+  try {
+    hidden.getText("hidden").insert(0, "seed");
+    const vector = Y.encodeStateVector(hidden);
+    if (kind === "operations") hidden.getText("hidden").insert(4, "later");
+    else hidden.getText("hidden").delete(0, 4);
+    const mergedV2 = Y.mergeUpdatesV2([
+      decompressBytes(decode(before.crdt.state)),
+      Y.encodeStateAsUpdateV2(hidden, vector),
+    ]);
+    const state = encode(compressBytes(mergedV2));
+    expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow();
+    const v1Doc = new Y.Doc();
+    Y.applyUpdateV2(v1Doc, decompressBytes(decode(before.crdt.state)));
+    const v1State = encode(
+      Y.mergeUpdates([Y.encodeStateAsUpdate(v1Doc), Y.encodeStateAsUpdate(hidden, vector)]),
+    );
+    v1Doc.destroy();
+    expect(() =>
+      load({ ...before, crdt: { ...before.crdt, v: 1, state: v1State } }, page.base),
+    ).toThrow();
+    expect(snapshotPage(page)).toEqual(before);
+  } finally {
+    hidden.destroy();
+  }
+});
+it.for([null, "AA", "AAAA", "A".repeat(1_000_001)])(
+  "rejects malformed, truncated and oversized CRDT states (%j) without changing the open page",
   (state) => {
     const [page] = forks();
     const before = snapshotPage(page);
@@ -299,14 +296,76 @@ it("converges three offline editors across all snapshot orders, duplicates and r
     [2, 1, 0],
   ]) {
     const target = load(states[order[0]], a.base);
-    for (const index of [...order, ...order.toReversed()])
+    for (const index of [...order, ...order.toReversed()]) {
       expect(mergePage(target, load(states[index], a.base))).toBe(true);
+    }
     const reopened = load(snapshotPage(target), a.base);
     expect(text(reopened).toString()).toBe("AbaCseB");
     results.push(readPage(reopened));
   }
-  for (const result of results)
+  for (const result of results) {
     expect(result).toEqual({ ...results[0], favorite: true, tags: ["offline"] });
+  }
+});
+
+it("persists and merges callout and tableOfContents blocks across encrypted snapshots", async () => {
+  const item = {
+    ...createItem(),
+    blocks: [
+      { id: "toc-1", type: "tableOfContents", props: {} },
+      {
+        id: "callout-1",
+        type: "callout",
+        props: { variant: "warning" },
+        content: [{ type: "text", text: "注意内容", styles: {} }],
+      },
+      { id: "h-1", type: "heading", props: { level: 2 }, content: "見出し" },
+    ],
+  };
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const origin = load(item, crypto.randomUUID());
+  prepareBody(origin);
+  const encrypted = await encryptItem(key, crypto.randomUUID(), 1, origin.id, snapshotPage(origin));
+  const reopened = load(await decryptItem(key, encrypted), encrypted.revisionId);
+
+  const reopenedBlocks = readPage(reopened).blocks;
+  expect(reopenedBlocks).toMatchObject([
+    { id: "toc-1", type: "tableOfContents" },
+    {
+      id: "callout-1",
+      type: "callout",
+      props: { variant: "warning" },
+      content: [{ type: "text", text: "注意内容", styles: {} }],
+    },
+    { id: "h-1", type: "heading", props: { level: 2 } },
+  ]);
+
+  const peer = load(snapshotPage(reopened), reopened.base);
+  editPage(reopened, {
+    ...readPage(reopened),
+    blocks: [
+      reopenedBlocks[0],
+      {
+        id: "callout-1",
+        type: "callout",
+        props: { variant: "danger" },
+        content: [{ type: "text", text: "注意内容", styles: {} }],
+      },
+      reopenedBlocks[2],
+    ],
+  });
+  editPage(peer, { ...readPage(peer), title: "同期テスト" });
+  expect(mergePage(reopened, peer)).toBe(true);
+  expect(mergePage(peer, reopened)).toBe(true);
+  expect(readPage(reopened)).toEqual(readPage(peer));
+  expect(readPage(reopened).title).toBe("同期テスト");
+  expect(readPage(reopened).blocks[1]).toMatchObject({
+    type: "callout",
+    props: { variant: "danger" },
+  });
 });
 
 describe("rich-text snapshots", () => {

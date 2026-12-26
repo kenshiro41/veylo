@@ -12,13 +12,18 @@ export default defineConfig({
     baseURL: "http://localhost:4317",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    locale: "ja-JP",
+    timezoneId: "Asia/Tokyo",
   },
   projects: [
     { name: "e2e", testDir: "./tests/e2e" },
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
   webServer: {
-    command: "bun run db:migrate && bun run dev",
+    command:
+      process.env.MODE === "pq-review" && process.env.DEV === "true"
+        ? "bun run db:migrate && bun run dev --mode pq-review"
+        : "bun run db:migrate && bun run dev",
     url: "http://localhost:4317",
     reuseExistingServer: false,
     timeout: 60000,

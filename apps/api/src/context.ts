@@ -31,6 +31,9 @@ export interface Env {
     };
   };
   APP_ORIGIN: string;
+  WORKSPACE_DEPARTURE_REVIEW?: "1";
+  WORKSPACE_KEY_DISTRIBUTION?: "review";
+  RECOVERY_MANAGEMENT?: "review";
   RP_ID: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY: string;
@@ -83,8 +86,9 @@ export function cookie(c: Ctx, name: string, value: string, maxAge: number) {
   });
 }
 export function recent(c: Ctx) {
-  if (Date.now() - currentSession(c).reauthAt > REAUTH_LIFETIME)
+  if (Date.now() - currentSession(c).reauthAt >= REAUTH_LIFETIME) {
     throw new HTTPException(403, { message: "REAUTH_REQUIRED" });
+  }
 }
 export function assertRequestOrigin(c: Ctx) {
   if (
@@ -92,7 +96,8 @@ export function assertRequestOrigin(c: Ctx) {
     (c.req.header("Origin") !== c.env.APP_ORIGIN ||
       c.req.header("X-Veylo-Request") !== "1" ||
       c.req.header("Content-Type")?.split(";")[0] !== "application/json")
-  )
+  ) {
     throw new HTTPException(403, { message: "ORIGIN_REJECTED" });
+  }
 }
 export const currentSession = (c: Ctx): Session => requireValue(c.get("session"));

@@ -60,27 +60,31 @@ export async function verifyAttachment(
   },
 ): Promise<AttachmentVerification> {
   const parsed = v.safeParse(attachmentSchema, rawAsset);
-  if (!parsed.success)
+  if (!parsed.success) {
     return { ok: false, kind: "corrupt", error: new Error("添付形式が不正です") };
+  }
   const asset = parsed.output;
   if (asset.id !== id) return { ok: false, kind: "corrupt", error: new Error("添付IDが不正です") };
-  if (!context.knownVaults.has(asset.vaultId))
+  if (!context.knownVaults.has(asset.vaultId)) {
     return {
       ok: false,
       kind: "foreign-vault",
       error: new Error("添付ファイルの保管庫が一致しません"),
     };
-  if (context.expectedVaultId && asset.vaultId !== context.expectedVaultId)
+  }
+  if (context.expectedVaultId && asset.vaultId !== context.expectedVaultId) {
     return {
       ok: false,
       kind: "wrong-workspace",
       error: new Error("別のワークスペースの添付ファイルです"),
     };
-  if (!hasAttachmentKey(context.keys, asset))
+  }
+  if (!hasAttachmentKey(context.keys, asset)) {
     return {
       ok: false,
       kind: "key-unavailable",
       error: new Error("鍵の更新が必要です。同期後に保管庫を解除してください。"),
     };
+  }
   return decryptVerifiedAttachment(context.keys, asset);
 }

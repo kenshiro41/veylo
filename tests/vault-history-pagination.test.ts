@@ -419,7 +419,7 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   expect(reset3.items[0].item.title).toBe("draft-B");
 });
 
-it.each(["storage failure", "changed conflict"] as const)(
+it.for(["storage failure", "changed conflict"] as const)(
   "keeps live CRDT and subsequent saves unchanged on automatic merge %s",
   async (failure) => {
     const item = createItem();
@@ -455,12 +455,14 @@ it.each(["storage failure", "changed conflict"] as const)(
     );
     const newerConflict = { ...conflict, version: 2 };
     const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-    if (failure === "storage failure") db.queue.hook("creating", failAutomaticMerge);
-    else
+    if (failure === "storage failure") {
+      db.queue.hook("creating", failAutomaticMerge);
+    } else {
       vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
         await db.conflicts.put(newerConflict);
         return encrypt(...args);
       });
+    }
     try {
       await expect(syncNow()).rejects.toThrow(
         failure === "storage failure" ? "disk full" : "巻き戻し",
@@ -486,7 +488,7 @@ it.each(["storage failure", "changed conflict"] as const)(
   },
 );
 
-it.each(["pending autosave", "diverged document"] as const)(
+it.for(["pending autosave", "diverged document"] as const)(
   "restores the selected revision into the live CRDT and encrypted storage with %s",
   async (scenario) => {
     const parent = createItem();
@@ -622,7 +624,7 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
   }
 });
 
-it.each(["page", "permission", "lock", "dirty"] as const)(
+it.for(["page", "permission", "lock", "dirty"] as const)(
   "rejects a waiting restore when its %s precondition changes",
   async (change) => {
     const item = createItem();
@@ -646,10 +648,11 @@ it.each(["page", "permission", "lock", "dirty"] as const)(
     let locking: Promise<void> | undefined;
     try {
       if (change === "page") useVault.setState({ selected: null });
-      if (change === "permission")
+      if (change === "permission") {
         useVault.setState({
           workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
         });
+      }
       if (change === "lock") locking = lockVault();
       if (change === "dirty") markPageDirty(item.id);
       release.resolve();

@@ -322,6 +322,13 @@ export function selectMutationShard<T>(targets: readonly T[], shard = "1/1"): T[
   return targets.filter((_, position) => position % total === index - 1);
 }
 
+export function mutationTargetArgs(resolved: readonly ResolvedTarget[], scoped: boolean): string[] {
+  const only = resolved.flatMap((entry) => ["--only", entry.mutant.key]);
+  if (!scoped) return only;
+  const files = [...new Set(resolved.map((entry) => entry.spec.file))].sort();
+  return [...files.flatMap((file) => ["--include", file]), ...only];
+}
+
 async function runTargets(root: string, extraArgs: readonly string[]) {
   const { resolved: allTargets, accepted, config } = await resolveCriticalTargets(root);
   const resolved = selectMutationShard(allTargets, process.env.VEYLO_MUTATION_SHARD);
@@ -329,9 +336,9 @@ async function runTargets(root: string, extraArgs: readonly string[]) {
   const reportFile = resolve(reportDir, "mutation.json");
   await rm(reportFile, { force: true });
 
-  const onlyArgs = resolved.flatMap((entry) => ["--only", entry.mutant.key]);
+  const targetArgs = mutationTargetArgs(resolved, process.env.VEYLO_MUTATION_SCOPED === "true");
   const startedAt = performance.now();
-  const child = Bun.spawn([process.execPath, "run", "test:mutation", ...onlyArgs, ...extraArgs], {
+  const child = Bun.spawn([process.execPath, "run", "test:mutation", ...targetArgs, ...extraArgs], {
     cwd: root,
     stdin: "inherit",
     stdout: "inherit",

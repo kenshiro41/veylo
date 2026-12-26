@@ -59,9 +59,11 @@ export class TurnstileCoordinator {
 
   private activate(wait: TurnstileWait) {
     if (this.controller) return;
-    if (wait.kind === "bounded" && wait.manualRetry)
+    if (wait.kind === "bounded" && wait.manualRetry) {
       this.publish({ kind: "retry", message: clearanceNotPreserved });
-    else this.retry();
+    } else {
+      this.retry();
+    }
   }
 
   retry = () => {

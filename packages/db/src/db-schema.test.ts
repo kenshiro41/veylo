@@ -2,8 +2,15 @@ import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { expect, it } from "vite-plus/test";
 import { type Workspace } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { requireValue } from "../../../tests/fixtures/required";
-import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
+import {
+  registerFixtureHooks,
+  accounts,
+  items,
+  register,
+  mutation,
+  workspaceJoin,
+  rotation,
+} from "./db.fixture";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 registerFixtureHooks();
 it("keeps declared columns, indexes and foreign keys consistent with the applied migrations", async () => {
@@ -14,8 +21,9 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
       config.columns.map((column) => snakeCase(column.name)),
     );
     const indexes = await d1.prepare(`PRAGMA index_list(${config.name})`).all<{ name: string }>();
-    for (const index of config.indexes)
+    for (const index of config.indexes) {
       expect(indexes.results.map((row) => row.name)).toContain(index.config.name);
+    }
     const foreignKeys = await d1
       .prepare(`PRAGMA foreign_key_list(${config.name})`)
       .all<{ table: string; from: string; to: string }>();
@@ -119,15 +127,17 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
   await expect(recent.updateKeys(user.bundle.id, user.bundle, 2)).rejects.toThrow(
     "REAUTH_REQUIRED",
   );
-  await recent.reauthenticate(user.sessionHash);
-  await recent.assertAuthorized(user.bundle.id);
+  const next = rotation(user);
+  expect(await regular.rotateSession(next)).toBe(true);
+  await new D1AccountRepository(d1, next.nextId, 300000).assertAuthorized(user.bundle.id);
+  const rotated = new D1AccountRepository(d1, next.nextId);
   await database(d1)
     .update(schema.devices)
     .set({ status: "pending" })
     .where(eq(schema.devices.id, user.deviceId));
-  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+  await expect(rotated.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
   expect(
-    (await regular.updateDeviceName(user.bundle.id, user.deviceId, "pending browser")).meta.changes,
+    (await rotated.updateDeviceName(user.bundle.id, user.deviceId, "pending browser")).meta.changes,
   ).toBe(1);
   expect((await accounts.listDevices(user.bundle.id))[0].name).toBe("pending browser");
   await database(d1)
@@ -137,8 +147,8 @@ it("checks actor ownership, approval and recent authentication with the D1 clock
   await database(d1)
     .update(schema.sessions)
     .set({ expiresAt: Date.now() - 1 })
-    .where(eq(schema.sessions.id, user.sessionHash));
-  await expect(regular.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
+    .where(eq(schema.sessions.id, next.nextId));
+  await expect(rotated.assertAuthorized(user.bundle.id)).rejects.toThrow("SESSION_EXPIRED");
 });
 async function assertSessionWriteRejections({
   scoped,
@@ -175,7 +185,11 @@ async function assertSessionWriteRejections({
     () => scoped.removeSessions(user.bundle.id),
     () => scoped.changeDevice(user.bundle.id, pending, "approve"),
     () => scoped.createWorkspace(user.bundle.id, { ...workspace, id: crypto.randomUUID() }),
-    () => scoped.renameWorkspace(user.bundle.id, workspace.id, vault.recovery),
+    () =>
+      scoped.renameWorkspace(user.bundle.id, workspace.id, {
+        metadata: vault.recovery,
+        keyVersion: 1,
+      }),
     () => scoped.stopSharing(user.bundle.id, { ...workspace, metadata: vault.recovery }, 1),
     () => scoped.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, user.bundle.id),
     () =>
@@ -183,9 +197,9 @@ async function assertSessionWriteRejections({
         user.bundle.id,
         invitation.id,
         invitation.tokenHash,
-        requireValue(workspace.access),
+        workspaceJoin(user.bundle),
       ),
-    () => scoped.reauthenticate(user.sessionHash),
+    () => scoped.recordActivity(user.bundle.id),
     () => scopedItems.push(user.bundle.id, mutation(vault.id)),
     () => scopedItems.push(user.bundle.id, change),
   ];

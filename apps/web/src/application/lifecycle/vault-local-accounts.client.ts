@@ -156,10 +156,11 @@ export class VaultLocalAccounts {
     if (useVault.getState().phase === "open") {
       window.dispatchEvent(new Event("veylo:flush"));
       await this.runtime.drainStorageWork();
-      if (this.runtime.dirtyPages.size > 0 || useVault.getState().saveFailed)
+      if (this.runtime.dirtyPages.size > 0 || useVault.getState().saveFailed) {
         throw new Error(
           "この端末に保存できていない変更があります。保存を再試行してから閉じてください",
         );
+      }
     }
     await this.lockVault(false, true);
     setActiveAccount(null);

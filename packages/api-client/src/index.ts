@@ -4,6 +4,7 @@ import {
   type Mutation,
   type Workspace,
   accountPasskeysSchema,
+  compromiseStatusSchema,
   attachmentSchema,
   deviceChallengeSchema,
   oobApprovalOptionsSchema,
@@ -18,6 +19,7 @@ import {
   keyVersionSchema,
   loginOptionsResponseSchema,
   passkeyRevokeResponseSchema,
+  pendingWorkspaceInvitationSchema,
   pullSchema,
   reauthOptionsResponseSchema,
   registerOptionsResponseSchema,
@@ -26,9 +28,14 @@ import {
   sessionSchema,
   streamPageSchema,
   workspaceInvitationPreviewSchema,
+  workspaceKeyGrantResponseSchema,
+  workspaceCheckpointSchema,
   workspaceMemberSchema,
+  workspaceRecipientDeviceSchema,
+  workspaceRotateResponseSchema,
   workspaceSchema,
 } from "@veylo/shared";
+import { type KeyHistorySegment, keyHistoryPageSchema } from "@veylo/shared/key-history";
 import type {
   AccountDisplayNameUpdateBody,
   ApproveBody,
@@ -50,15 +57,19 @@ import type {
   SyncStreamBody,
   SyncWorkspace,
   TurnstileVerifyBody,
+  WorkspaceGrantClaimBody,
   WorkspaceInvitationCreateBody,
+  WorkspaceInvitationHistoryBody,
   WorkspaceJoinBody,
   WorkspaceMemberUpdateBody,
+  WorkspaceRotateBody,
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
 import {
   ApiError,
   get,
+  isApiErrorCode,
   isTurnstileFailure,
   request,
   type RequestOptions,
@@ -69,6 +80,7 @@ import {
 
 export {
   ApiError,
+  isApiErrorCode,
   isTurnstileFailure,
   type RequestOptions,
   setTurnstileHandler,
@@ -79,6 +91,9 @@ export {
 export const api = {
   v1: {
     me: async (signal?: AbortSignal) => v.parse(sessionSchema, await get("/me", signal)),
+    recordActivity: async (userId: string, deviceId: string) => {
+      await request("/session/activity", { userId, deviceId });
+    },
     logout: async () => {
       await request("/logout", {});
     },
@@ -105,6 +120,9 @@ export const api = {
           ),
         verify: async (body: RegisterVerifyBody, wait?: RequestOptions) =>
           v.parse(sessionSchema, await request("/auth/register/verify", body, "POST", wait)),
+        history: async (bundleId: string, segments: KeyHistorySegment[]) => {
+          await request("/auth/register/history", { bundleId, segments });
+        },
       },
       reauth: {
         options: async () =>
@@ -131,6 +149,16 @@ export const api = {
       },
     },
     account: {
+      compromise: {
+        status: async (userId: string, signal?: AbortSignal) => {
+          const status = v.parse(compromiseStatusSchema, await get("/account/compromise", signal));
+          if (status && status.userId !== userId) throw new Error("復旧対象が異なります");
+          return status;
+        },
+        start: async (expectedUserId: string) => {
+          await request("/account/compromise", { expectedUserId });
+        },
+      },
       displayName: {
         update: async (body: AccountDisplayNameUpdateBody) => {
           await request("/account/display-name", body);
@@ -146,6 +174,11 @@ export const api = {
     },
     keys: {
       get: async (signal?: AbortSignal) => v.parse(keyResponseSchema, await get("/keys", signal)),
+      history: async (vaultId: string, generation: number, signal?: AbortSignal) =>
+        v.parse(
+          keyHistoryPageSchema,
+          await get(`/keys/history/${encodeURIComponent(vaultId)}/${generation}`, signal),
+        ),
       update: async (body: KeysUpdateBody, signal?: AbortSignal) =>
         v.parse(keyVersionSchema, await request("/keys", body, "POST", signal)),
       fence: async (body: KeysFenceBody, signal?: AbortSignal) =>
@@ -160,8 +193,11 @@ export const api = {
       reject: async (id: string) => {
         await request(`/devices/${id}/reject`, {});
       },
-      revoke: async (id: string) => {
-        await request(`/devices/${id}/revoke`, {});
+      revoke: async (id: string, compromise = false) => {
+        await request(
+          `/devices/${encodeURIComponent(id)}/revoke${compromise ? "?compromise=1" : ""}`,
+          {},
+        );
       },
       approval: {
         options: async () =>
@@ -227,6 +263,11 @@ export const api = {
     workspaces: {
       list: async (signal?: AbortSignal) =>
         v.parse(v.array(workspaceSchema), await get("/workspaces", signal)),
+      history: async (id: string, generation: number, signal?: AbortSignal) =>
+        v.parse(
+          keyHistoryPageSchema,
+          await get(`/workspaces/${encodeURIComponent(id)}/history/${generation}`, signal),
+        ),
       create: async (workspace: Workspace) => {
         await request("/workspaces", workspace);
       },
@@ -236,6 +277,31 @@ export const api = {
       stopSharing: async (id: string, body: WorkspaceStopSharingBody) => {
         await request(`/workspaces/${id}/stop-sharing`, body);
       },
+      recipients: async (id: string, signal?: AbortSignal) =>
+        v.parse(
+          v.array(workspaceRecipientDeviceSchema),
+          await get(`/workspaces/${encodeURIComponent(id)}/recipients`, signal),
+        ),
+      checkpoint: async (id: string, generation: number) =>
+        v.parse(
+          workspaceCheckpointSchema,
+          await get(`/workspaces/${encodeURIComponent(id)}/checkpoints/${generation}`),
+        ),
+      rotate: async (id: string, body: WorkspaceRotateBody) =>
+        v.parse(
+          workspaceRotateResponseSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/rotate`, body),
+        ),
+      grantOptions: async (id: string) =>
+        v.parse(
+          deviceChallengeSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/grant/options`, {}),
+        ),
+      claimGrant: async (id: string, body: WorkspaceGrantClaimBody) =>
+        v.parse(
+          workspaceKeyGrantResponseSchema,
+          await request(`/workspaces/${encodeURIComponent(id)}/grant`, body),
+        ),
       join: async (body: WorkspaceJoinBody) => {
         await request("/workspaces/join", body);
       },
@@ -248,16 +314,37 @@ export const api = {
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },
+        leave: async (workspaceId: string, memberId: string) => {
+          await request(
+            `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+            {},
+            "DELETE",
+          );
+        },
       },
       invitations: {
+        list: async (workspaceId: string, signal?: AbortSignal) =>
+          v.parse(
+            v.array(pendingWorkspaceInvitationSchema),
+            await get(`/workspaces/${encodeURIComponent(workspaceId)}/invitations`, signal),
+          ),
         create: async (workspaceId: string, body: WorkspaceInvitationCreateBody) => {
           await request(`/workspaces/${workspaceId}/invitations`, body);
+        },
+        cancel: async (workspaceId: string, invitationId: string) => {
+          await request(
+            `/workspaces/${encodeURIComponent(workspaceId)}/invitations/${encodeURIComponent(invitationId)}`,
+            {},
+            "DELETE",
+          );
         },
         preview: async (body: InvitationTokenBody) =>
           v.parse(
             workspaceInvitationPreviewSchema,
             await request("/workspaces/invitations/preview", body),
           ),
+        history: async (body: WorkspaceInvitationHistoryBody) =>
+          v.parse(keyHistoryPageSchema, await request("/workspaces/invitations/history", body)),
       },
     },
   },

@@ -60,8 +60,9 @@ export function verifyVisualEnvironment(chromium: string, update: boolean) {
     }
     return;
   }
-  if (!update)
+  if (!update) {
     throw new Error("Missing visual environment manifest; initialize with test:visual:rebaseline");
+  }
   if (existsSync(baselineDir) && readdirSync(baselineDir).some((name) => name.endsWith(".png"))) {
     throw new Error("Existing baselines have no manifest; run test:visual:rebaseline");
   }

@@ -1,18 +1,40 @@
-import * as v from "valibot";
+import {
+  recoverRegisteredAttachment,
+  putPendingAttachment,
+} from "@/application/attachments/registered-attachment.client";
+import { resumePqNotes } from "@/application/sync/pq-notes.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import {
+  canPublishWorkspaceItem,
+  holdWorkspaceAttachment,
+  pendingWorkspaceAttachments,
+  workspaceAllowsWrites,
+  workspaceDraftFloor,
+  workspaceDraftScope,
+} from "@/application/workspaces/workspace-drafts.client";
+import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { api, ApiError } from "@veylo/api-client";
 import { decryptItem, itemKey, encryptAttachment, decryptAttachment } from "@veylo/crypto";
 import {
   type EncryptedItem,
   type Workspace,
   type Attachment,
+  PQ_REVIEW,
   requireValue,
-  attachmentSchema,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 import { synchronize } from "@veylo/sync";
+
+type PendingAttachment = { id: string; asset: Attachment; uploaded: number };
+type AttachmentTarget = {
+  vaultId: string;
+  version: number;
+  floor?: number;
+  store: LocalStore;
+  scope?: string;
+};
 
 export class VaultSyncTransport {
   constructor(
@@ -27,12 +49,14 @@ export class VaultSyncTransport {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);
-    const workspaces = await this.actions().cachedWorkspaces(store);
-    for (const { id, access, revoked } of workspaces) {
-      if (revoked) continue;
+    const cached = await this.actions().cachedWorkspaces(store);
+    const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
+    for (const { id, access, revoked, keyPending } of workspaces) {
+      if (revoked || keyPending) continue;
       this.actions().assertOpenGeneration(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
+      if (accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
+      }
       await synchronize(
         store,
         { pull: this.pullVault(access ? id : undefined) },
@@ -46,6 +70,7 @@ export class VaultSyncTransport {
     vaultId: string,
     version: number,
     store: LocalStore = this.runtime.requireStore(),
+    floor = 1,
   ): Promise<Set<string>> => {
     const accountEpoch = this.runtime.accountGeneration;
     const upgradedIds = new Set<string>();
@@ -55,8 +80,12 @@ export class VaultSyncTransport {
         const epoch = this.runtime.generation;
         for (const queued of await store.queueByVault(vaultId)) {
           if (queued.item.keyVersion === version) continue;
-          if (queued.item.keyVersion > version)
+          if (queued.item.keyVersion > version) {
             throw new Error("鍵バージョンの巻き戻しを検出しました");
+          }
+          if (floor > 1 && (await pendingDraftKeyVersion(store.revisions, queued.item)) < floor) {
+            continue;
+          }
           await this.actions().validateIncomingItem(queued.item);
           const value = await decryptItem(itemKey(this.runtime.keys, queued.item), queued.item);
           const item = await encryptPage(
@@ -65,9 +94,10 @@ export class VaultSyncTransport {
             value,
           );
           this.actions().assertOpenGeneration(epoch);
-          if (accountEpoch !== this.runtime.accountGeneration)
+          if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
-          await store.save(item);
+          }
+          await store.save(item, queued.item.revisionId);
           upgradedIds.add(queued.item.id);
         }
         return;
@@ -77,84 +107,167 @@ export class VaultSyncTransport {
     return upgradedIds;
   };
 
-  uploadPendingAttachment = async (
-    row: { id: string; asset: Attachment; uploaded: number },
-    vaultId: string,
-    version: number,
-    store: LocalStore = this.runtime.requireStore(),
-  ) => {
+  private async updatePendingAttachment(
+    store: LocalStore,
+    row: PendingAttachment,
+    update: { asset: Attachment; uploaded: 0 | 1 },
+    accountEpoch: number,
+  ) {
+    this.assertAttachmentAccount(accountEpoch);
+    await store.transaction("rw", store.attachments, async () => {
+      const current = await store.attachments.get(row.id);
+      this.assertAttachmentAccount(accountEpoch);
+      if (
+        current?.uploaded !== row.uploaded ||
+        JSON.stringify(current.asset) !== JSON.stringify(row.asset)
+      ) {
+        throw new Error("添付が更新されました。同期をやり直してください");
+      }
+      await store.attachments.update(row.id, update);
+    });
+  }
+
+  private assertAttachmentAccount(accountEpoch: number) {
+    if (accountEpoch !== this.runtime.accountGeneration) {
+      throw new Error("保管庫はロックされています");
+    }
+  }
+
+  private async reencryptAttachment(
+    row: PendingAttachment,
+    target: AttachmentTarget,
+    accountEpoch: number,
+  ) {
+    const { vaultId, version, store } = target;
+    const epoch = this.runtime.generation;
+    const bytes = await decryptAttachment(this.runtime.keys, row.asset);
+    let asset: Attachment;
+    try {
+      asset = await encryptAttachment(
+        requireValue(this.runtime.keys.get(vaultId)),
+        vaultId,
+        version,
+        bytes,
+        row.id,
+      );
+    } finally {
+      bytes.fill(0);
+    }
+    this.actions().assertOpenGeneration(epoch);
+    await this.updatePendingAttachment(store, row, { asset, uploaded: 0 }, accountEpoch);
+    return asset;
+  }
+
+  uploadPendingAttachment = async (row: PendingAttachment, target: AttachmentTarget) => {
+    const { store, version, floor = version, scope } = target;
     const accountEpoch = this.runtime.accountGeneration;
     let asset = row.asset;
     if (asset.keyVersion !== version) {
-      // A lost upload response may leave an immutable historical file on the server.
-      try {
-        const existing = await api.v1.files.get(row.id);
-        if (JSON.stringify(existing) !== JSON.stringify(v.parse(attachmentSchema, asset)))
-          throw new Error("添付データの差し替えを検出しました");
-        if (accountEpoch !== this.runtime.accountGeneration)
-          throw new Error("保管庫はロックされています");
-        await store.attachments.update(row.id, { uploaded: 1 });
-        return;
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 404) throw error;
-      }
-      const epoch = this.runtime.generation;
-      const bytes = await decryptAttachment(this.runtime.keys, asset);
-      try {
-        asset = await encryptAttachment(
-          requireValue(this.runtime.keys.get(vaultId)),
-          vaultId,
-          version,
-          bytes,
-          row.id,
+      const existing = await recoverRegisteredAttachment(this.runtime.keys, row, version);
+      this.assertAttachmentAccount(accountEpoch);
+      if (existing) {
+        return this.updatePendingAttachment(
+          store,
+          row,
+          { asset: existing, uploaded: 1 },
+          accountEpoch,
         );
-      } finally {
-        bytes.fill(0);
       }
-      this.actions().assertOpenGeneration(epoch);
-      if (accountEpoch !== this.runtime.accountGeneration)
-        throw new Error("保管庫はロックされています");
-      await store.attachments.put({ ...row, asset });
+      if (scope !== undefined && asset.keyVersion < floor) {
+        await holdWorkspaceAttachment(store, row, scope);
+        return;
+      }
+      asset = await this.reencryptAttachment(row, target, accountEpoch);
     }
-    await api.v1.files.put(row.id, asset);
-    if (accountEpoch !== this.runtime.accountGeneration)
-      throw new Error("保管庫はロックされています");
-    await store.attachments.update(row.id, { uploaded: 1 });
+    const registered = await putPendingAttachment(this.runtime.keys, asset);
+    await this.updatePendingAttachment(
+      store,
+      { ...row, asset },
+      { asset: registered, uploaded: 1 },
+      accountEpoch,
+    );
   };
+
+  private resolveSyncTarget(vaultId: string, workspaces: Workspace[]) {
+    const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
+    const personal = requireValue(this.actions().personalVault());
+    if ((vaultId !== personal.id && !shared) || shared?.keyPending) return null;
+    return {
+      shared,
+      version: shared ? (shared.keyVersion ?? 1) : personal.keyVersion,
+    };
+  }
 
   syncVault = async (
     vaultId: string,
-    currentVaultId: string,
-    workspaces: Workspace[],
-    pull: boolean,
-  ): Promise<Set<string>> => {
-    const store = this.runtime.requireStore();
-    const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
-    if (vaultId !== requireValue(this.actions().personalVault()).id && !shared) return new Set();
-    const version = shared
-      ? (shared.keyVersion ?? 1)
-      : requireValue(this.actions().personalVault()).keyVersion;
-    const writable = shared?.role !== "viewer";
-    const changedIds = writable
-      ? await this.prepareWrites(store, vaultId, version)
-      : new Set<string>();
-    const synced = await synchronize(
+    {
       store,
-      this.workspaceTransport(shared?.id, pull, writable, vaultId === currentVaultId),
-      vaultId,
-      this.validateSyncItem,
-    );
-    for (const id of synced.changedIds) changedIds.add(id);
+      currentVaultId,
+      workspaces,
+      pull,
+    }: { store: LocalStore; currentVaultId: string; workspaces: Workspace[]; pull: boolean },
+    assertCurrent: () => void,
+  ): Promise<Set<string>> => {
+    const target = this.resolveSyncTarget(vaultId, workspaces);
+    if (!target) return new Set();
+    const { shared, version } = target;
+    const writable = workspaceAllowsWrites(shared);
+    const accountId = useVault.getState().bundle?.id;
+    const floor = workspaceDraftFloor(shared, accountId);
+    const scope = workspaceDraftScope(shared, accountId);
+    const changedIds = new Set<string>();
+    let prepared = false;
+    const sync = async (includeBodies: boolean) => {
+      if (!prepared && writable) {
+        const preparedIds = await this.prepareWrites({ store, vaultId, version, floor, scope });
+        for (const id of preparedIds) changedIds.add(id);
+        prepared = true;
+      }
+      assertCurrent();
+      const synced = await synchronize(
+        store,
+        {
+          ...this.workspaceTransport(
+            shared?.id,
+            includeBodies,
+            writable,
+            vaultId === currentVaultId,
+          ),
+          canPush:
+            scope !== undefined
+              ? (item) =>
+                  canPublishWorkspaceItem(store, item, this.runtime.keys, { version, floor })
+              : undefined,
+        },
+        vaultId,
+        this.validateSyncItem,
+      );
+      for (const id of synced.changedIds) changedIds.add(id);
+    };
+    if (PQ_REVIEW && !shared) {
+      const migrating = await resumePqNotes(
+        {
+          store,
+          vaultId,
+          version,
+          runtime: this.runtime,
+          validate: (item) => this.actions().validateIncomingItem(item),
+          assertCurrent,
+        },
+        () => sync(true),
+      );
+      if (migrating) return changedIds;
+    }
+    await sync(pull);
     return changedIds;
   };
 
-  private async prepareWrites(store: LocalStore, vaultId: string, version: number) {
-    const changedIds = await this.upgradeQueuedItems(vaultId, version, store);
-    for (const row of await store.attachments
-      .where("[asset.vaultId+uploaded]")
-      .equals([vaultId, 0])
-      .toArray())
-      await this.uploadPendingAttachment(row, vaultId, version, store);
+  private async prepareWrites(target: AttachmentTarget) {
+    const { store, vaultId, version, floor = 1, scope } = target;
+    const changedIds = await this.upgradeQueuedItems(vaultId, version, store, floor);
+    for (const row of await pendingWorkspaceAttachments(store, vaultId, scope)) {
+      await this.uploadPendingAttachment(row, target);
+    }
     return changedIds;
   }
 
@@ -185,8 +298,9 @@ export class VaultSyncTransport {
     const vault = bundle?.vaults.find((entry) => entry.id === item.vaultId);
     const workspace = workspaces.find((entry) => entry.id === item.vaultId);
     const version = vault?.keyVersion ?? (workspace && (workspace.keyVersion ?? 1));
-    if (version !== undefined && item.keyVersion > version)
+    if (version !== undefined && item.keyVersion > version) {
       throw new ApiError(422, { error: "KEY_REFRESH_REQUIRED" });
+    }
     return this.actions().validateIncomingItem(item, true);
   };
 }

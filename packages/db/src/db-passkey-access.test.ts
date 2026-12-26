@@ -8,6 +8,18 @@ import { D1AccountRepository } from "./index";
 
 registerFixtureHooks();
 const envelope = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
+function legacySession(userId: string, deviceId: string, expiresAt: number) {
+  return {
+    verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
+    id: crypto.randomUUID(),
+    userId,
+    deviceId,
+    expiresAt,
+    reauthAt: Date.now(),
+    createdAt: Date.now(),
+  };
+}
+
 function withPasskeys(bundle: KeyBundle, ...ids: string[]) {
   return v.parse(keyBundleSchema, {
     ...bundle,
@@ -29,6 +41,14 @@ it("commits only wraps for registered credentials and adds a new registration wi
   expect(await db.updateKeys(bundle.id, enabled, 1)).toMatchObject({ bundleVersion: 2 });
   const next = withPasskeys(bundle, credential.id, spare.id);
   expect(await db.addUnlockPasskey(bundle.id, spare, next, 1)).toBe(false);
+  const newerVaults = next.vaults.map((vault) => ({
+    ...vault,
+    keyVersion: vault.keyVersion + 1,
+    previous: [...vault.previous, vault],
+  }));
+  expect(await db.addUnlockPasskey(bundle.id, spare, { ...next, vaults: newerVaults }, 2)).toBe(
+    false,
+  );
   expect(await db.passkey(spare.id)).toBeUndefined();
   expect(await db.addUnlockPasskey(bundle.id, spare, next, 2)).toBe(true);
   expect(await db.passkey(spare.id)).toMatchObject({ userId: bundle.id });
@@ -47,21 +67,8 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   const spare = { ...credential, id: crypto.randomUUID() };
   const next = withPasskeys(bundle, credential.id, spare.id);
   expect(await db.addUnlockPasskey(bundle.id, spare, next, 2)).toBe(true);
-  const spareSession = crypto.randomUUID();
-  expect(
-    await accounts.startPasskeySession(
-      {
-        id: spareSession,
-        userId: bundle.id,
-        deviceId,
-        expiresAt,
-        reauthAt: Date.now(),
-        createdAt: Date.now(),
-      },
-      spare.id,
-      "approved",
-    ),
-  ).toBe(true);
+  const spareSession = legacySession(bundle.id, deviceId, expiresAt);
+  expect(await accounts.startPasskeySession(spareSession, spare.id, "approved")).toBe(true);
   expect(await db.revokePasskey(bundle.id, spare.id, { bundle: next, bundleVersion: 2 })).toBe(
     false,
   );
@@ -70,27 +77,20 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   );
   expect(await db.passkey(spare.id)).toBeUndefined();
   expect(await db.account(bundle.id)).toMatchObject({ bundleVersion: 4, bundle: enabled });
-  expect(await db.session(spareSession)).toBeUndefined();
+  expect(await db.session(spareSession.id)).toBeUndefined();
   expect(await db.session(sessionHash)).toBeDefined();
-  const session = {
-    id: crypto.randomUUID(),
-    userId: bundle.id,
-    deviceId,
-    expiresAt,
-    reauthAt: Date.now(),
-    createdAt: Date.now(),
-  };
+  const session = legacySession(bundle.id, deviceId, expiresAt);
   expect(await accounts.startPasskeySession(session, spare.id, "approved")).toBe(false);
   expect(await accounts.startPasskeySession(session, credential.id, "approved")).toBe(true);
 });
 
-it.each([
+it.for([
   ["approved", "revoke", "revoked"],
   ["pending", "reject", "rejected"],
   ["pending", "approve", "approved"],
 ] as const)(
   "does not start a session for a device read as %s after %s wins the race",
-  async (expectedStatus, action, currentStatus) => {
+  async ([expectedStatus, action, currentStatus]) => {
     const { bundle, credential, sessionHash, expiresAt } = await register();
     const deviceId = crypto.randomUUID();
     await accounts.addDevice({
@@ -102,14 +102,7 @@ it.each([
       createdAt: 1,
       lastSeenAt: 1,
     });
-    const session = {
-      id: crypto.randomUUID(),
-      userId: bundle.id,
-      deviceId,
-      expiresAt,
-      reauthAt: Date.now(),
-      createdAt: Date.now(),
-    };
+    const session = legacySession(bundle.id, deviceId, expiresAt);
     const db = new D1AccountRepository(d1, sessionHash, 300_000);
     const changed =
       action === "reject"
@@ -158,23 +151,10 @@ it("can revoke a legacy spare and guards credential writes from expired sessions
   const db = new D1AccountRepository(d1, sessionHash, 300000);
   const spare = { ...credential, id: crypto.randomUUID() };
   expect(await db.addPasskey(bundle.id, spare)).toBe(true);
-  const spareSession = crypto.randomUUID();
-  expect(
-    await accounts.startPasskeySession(
-      {
-        id: spareSession,
-        userId: bundle.id,
-        deviceId,
-        expiresAt,
-        reauthAt: Date.now(),
-        createdAt: Date.now(),
-      },
-      spare.id,
-      "approved",
-    ),
-  ).toBe(true);
+  const spareSession = legacySession(bundle.id, deviceId, expiresAt);
+  expect(await accounts.startPasskeySession(spareSession, spare.id, "approved")).toBe(true);
   expect(await db.revokePasskey(bundle.id, spare.id, { bundle, bundleVersion: 1 })).toBe(true);
-  expect(await db.session(spareSession)).toBeUndefined();
+  expect(await db.session(spareSession.id)).toBeUndefined();
   expect(await db.session(sessionHash)).toBeDefined();
   await accounts.removeSession(sessionHash);
   await expect(

@@ -129,28 +129,25 @@ export class EditorLockManager {
       }
       this.assertNotLocked(epoch);
       const current = this.runtime.editorLock;
-      if (current.status === "held") {
-        if (current.epoch === epoch) return { owner: current.owner, acquired: false };
-        throw new Error("保管庫はロックされています");
-      }
-      if (current.status === "releasing") {
-        await current.released;
-        continue;
-      }
-      if (current.status === "acquiring") {
-        if (current.epoch === epoch) {
-          await current.ready;
+      switch (current.status) {
+        case "held":
+          if (current.epoch !== epoch) throw new Error("保管庫はロックされています");
+          return { owner: current.owner, acquired: false };
+        case "releasing":
+          await current.released;
           continue;
+        case "acquiring":
+          await (current.epoch === epoch ? current.ready : current.released);
+          continue;
+        case "idle": {
+          const owner = Symbol(EDITOR_LOCK_NAME);
+          const abort = new AbortController();
+          const { ready, released } = this.requestLock(locks, epoch, owner, abort);
+          this.runtime.editorLock = { status: "acquiring", epoch, owner, abort, ready, released };
+          await ready;
+          return { owner, acquired: true };
         }
-        await current.released;
-        continue;
       }
-      const owner = Symbol(EDITOR_LOCK_NAME);
-      const abort = new AbortController();
-      const { ready, released } = this.requestLock(locks, epoch, owner, abort);
-      this.runtime.editorLock = { status: "acquiring", epoch, owner, abort, ready, released };
-      await ready;
-      return { owner, acquired: true };
     }
   };
 

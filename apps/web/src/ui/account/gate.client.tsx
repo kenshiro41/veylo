@@ -222,7 +222,7 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
     chooseLocal,
   } = model;
   const { busy } = action;
-  if (view === "choose")
+  if (view === "choose") {
     return (
       <GateChoice
         chooseSync={chooseSync}
@@ -231,7 +231,8 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
         focusOnMount={focusOnMount}
       />
     );
-  if (view === "recover" || step === "migrate")
+  }
+  if (view === "recover" || step === "migrate") {
     return (
       <SecretForm
         mode={view === "recover" ? "recover" : "migrate"}
@@ -240,7 +241,8 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
         focusOnMount={focusOnMount}
       />
     );
-  if (step === "pending-logout")
+  }
+  if (step === "pending-logout") {
     return (
       <>
         <GateHeading focusOnMount={focusOnMount}>ログアウトを完了してください</GateHeading>
@@ -257,14 +259,16 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
         />
       </>
     );
-  if (step === "approval")
+  }
+  if (step === "approval") {
     return (
       <>
         <GateHeading focusOnMount={focusOnMount}>この端末を承認する</GateHeading>
         <PendingDeviceApproval />
       </>
     );
-  if (step === "new")
+  }
+  if (step === "new") {
     return (
       <GateStart
         choose={choose}
@@ -274,6 +278,7 @@ function GateContent({ model }: { model: ReturnType<typeof useGateModel> }) {
         focusOnMount={focusOnMount}
       />
     );
+  }
   return <PasskeyGate model={model} />;
 }
 
@@ -281,13 +286,14 @@ function passkeyAccess(model: ReturnType<typeof useGateModel>) {
   const { online, isCloudAccount, offlinePasskeyReady, deviceRevoked, session } = model;
   const signedIn = session?.approved === true;
   if (!isCloudAccount) return { signedIn, heading: "保管庫のロックを解除" };
-  if (!online)
+  if (!online) {
     return {
       signedIn,
       heading: "保管庫のロックを解除",
       notice: offlineAccessHelp(model),
       disabled: !offlinePasskeyReady,
     };
+  }
   if (signedIn) return { signedIn, heading: "保管庫のロックを解除" };
   return {
     signedIn,
@@ -328,8 +334,9 @@ function offlineAccessHelp({
   hasBundle,
   offlinePasskeyReady,
 }: ReturnType<typeof useGateModel>) {
-  if (offlinePasskeyReady)
+  if (offlinePasskeyReady) {
     return "オフラインで開きます。クラウド同期はオンライン復帰後に利用できます。";
+  }
   if (deviceRevoked) return "この端末は失効済みです。オンラインに戻って再承認してください。";
   if (!hasBundle) return "この端末に保管庫がありません。オンラインに戻って開いてください。";
   if (keyUpdate) return "鍵が更新されています。オンラインに戻るか、復旧キーを使ってください。";

@@ -8,14 +8,9 @@ import {
 } from "@/application/account/key-state.client";
 import { loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
+import { openPersonalHistory } from "@/application/account/personal-history.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
-import {
-  loadDeviceIdentity,
-  openRuntimeVak,
-  sealRuntimeVak,
-  storeSelfDeviceGrant,
-} from "@/application/devices/device-identity.client";
-import { loadApprovalRequest } from "@/application/devices/device-trust.client";
+import { sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import { reconcilePendingRotationUnderLock } from "@/application/lifecycle/pending-rotation.client";
 import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
@@ -24,18 +19,22 @@ import {
   VaultLocalAccounts,
   readStoredAccountSnapshot,
 } from "@/application/lifecycle/vault-local-accounts.client";
+import { finishVaultLock } from "@/application/lifecycle/vault-lock.client";
 import { VaultRotation } from "@/application/lifecycle/vault-rotation.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import {
+  type PersonalHistoryReader,
   type Unlocked,
   unlock,
   unlockWithAccessKey,
   unwrapAccessKeyWithRecovery,
 } from "@veylo/crypto";
 import { type KeyBundle, type KeyResponse, requireValue } from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import { type LocalStore, migrateLegacyStore, readAccountRegistry } from "@veylo/storage";
+import { recoveryApproval, maybeStoreRecoverySelfGrant } from "./vault-recovery.client";
 
 const set = useVault.setState;
 type ActivationOptions = {
@@ -44,6 +43,7 @@ type ActivationOptions = {
   accountEpoch: number;
   sealedVak?: SealedVak;
   approval?: ApprovalCommit;
+  history?: readonly KeyHistorySegment[];
 };
 
 export class VaultLifecycle {
@@ -85,8 +85,9 @@ export class VaultLifecycle {
 
   private assertSameScope(epoch: number, accountEpoch: number) {
     this.actions().assertNotLocked(epoch);
-    if (accountEpoch !== this.runtime.accountGeneration)
+    if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
+    }
   }
 
   private loadInitialAccountState = async (
@@ -143,7 +144,9 @@ export class VaultLifecycle {
       }
       if (error instanceof ApiError) {
         if (useVault.getState().session) this.actions().clearCloudSession();
-      } else this.runtime.retryInitialization = !useVault.getState().session;
+      } else {
+        this.runtime.retryInitialization = !useVault.getState().session;
+      }
     }
   };
 
@@ -159,52 +162,27 @@ export class VaultLifecycle {
 
   openVault = async (recoveryKey: string) => {
     const store = this.runtime.requireStore();
-    const approval = await this.recoveryApproval(store);
+    const approval = await recoveryApproval(store, this.actions());
     await this.openBundle(
-      async (bundle) => {
+      async (bundle, load) => {
         if (bundle.passkeyAccess) {
           const vakBytes = await unwrapAccessKeyWithRecovery(bundle, recoveryKey);
           try {
-            const opened = await unlockWithAccessKey(bundle, vakBytes);
+            const opened = await unlockWithAccessKey(bundle, vakBytes, load);
             const sealedVak = await sealRuntimeVak(vakBytes, bundle.passkeyAccess.keyVersion ?? 1);
             return { opened, sealedVak };
           } finally {
             vakBytes.fill(0);
           }
         }
-        return { opened: await unlock(bundle, recoveryKey) };
+        return { opened: await unlock(bundle, recoveryKey, load) };
       },
       {
         approval,
       },
     );
-    await this.maybeStoreRecoverySelfGrant(store);
+    await maybeStoreRecoverySelfGrant(store, this.runtime, this.actions());
   };
-
-  private async recoveryApproval(store: LocalStore): Promise<ApprovalCommit | undefined> {
-    const { session } = useVault.getState();
-    if (!session?.approved || !(await this.actions().pendingKeys(store))) return;
-    const request = await loadApprovalRequest(store, session);
-    if (request) return { request };
-  }
-
-  private async maybeStoreRecoverySelfGrant(store: LocalStore) {
-    const sealed = this.runtime.sealedVak;
-    const { session, approvalRequest } = useVault.getState();
-    if (!sealed || !navigator.onLine || !session?.approved || approvalRequest) return;
-    const identity = await loadDeviceIdentity(store);
-    if (!identity || identity.deviceId !== session.deviceId) return;
-    const vakBytes = await openRuntimeVak(sealed);
-    try {
-      await storeSelfDeviceGrant(identity, session.userId, vakBytes, sealed.keyVersion);
-      await this.actions().refreshSession();
-      this.runtime.lockChannel?.postMessage("session");
-    } catch {
-      // Keep the unlocked vault usable; subsequent unlock retries self-grant persistence.
-    } finally {
-      vakBytes.fill(0);
-    }
-  }
 
   openWithAccessKey = (
     vakBytes: Uint8Array,
@@ -213,11 +191,12 @@ export class VaultLifecycle {
     approval?: ApprovalCommit,
   ) =>
     this.openBundle(
-      async (bundle, pending) => {
-        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys))
+      async (bundle, load, pending) => {
+        if (JSON.stringify(pending) !== JSON.stringify(expectedKeys)) {
           throw new Error("鍵が更新されました。もう一度解除してください");
+        }
         return {
-          opened: await unlockWithAccessKey(bundle, vakBytes),
+          opened: await unlockWithAccessKey(bundle, vakBytes, load),
           sealedVak: await sealRuntimeVak(vakBytes, bundle.passkeyAccess?.keyVersion ?? 1),
         };
       },
@@ -227,6 +206,7 @@ export class VaultLifecycle {
   private async openBundle(
     open: (
       bundle: KeyBundle,
+      load: PersonalHistoryReader,
       pending?: KeyResponse,
     ) => Promise<{ opened: Unlocked; sealedVak?: SealedVak }>,
     {
@@ -241,16 +221,22 @@ export class VaultLifecycle {
       this.assertSameScope(epoch, accountEpoch),
     );
     const pending = await resolveOpenTarget(store, approval);
-    const bundle = pending?.bundle ?? (await store.bundle());
+    const local = await store.bundle();
+    const bundle = pending?.bundle ?? local;
     this.assertSameScope(epoch, accountEpoch);
     if (!bundle) return;
-    const { opened, sealedVak } = await open(bundle, pending);
+    const { opened, sealedVak, history } = await openPersonalHistory(
+      store,
+      { local, next: bundle, pending: Boolean(pending) },
+      (load) => open(bundle, load, pending),
+    );
     await this.activateVault(store, bundle, opened, {
       pending,
       epoch,
       accountEpoch,
       sealedVak,
       approval,
+      history,
     });
   }
 
@@ -268,8 +254,9 @@ export class VaultLifecycle {
       await this.actions().runLifecycleTransition(
         epoch,
         async () => {
-          if (accountEpoch !== this.runtime.accountGeneration)
+          if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
+          }
           if (useVault.getState().phase === "open") {
             opened.clear();
             return;
@@ -288,7 +275,7 @@ export class VaultLifecycle {
     store: LocalStore,
     bundle: KeyBundle,
     opened: Unlocked,
-    { pending, epoch, accountEpoch, sealedVak, approval }: ActivationOptions,
+    { pending, epoch, accountEpoch, sealedVak, approval, history }: ActivationOptions,
   ) {
     let lockLease: EditorLockLease | null = null;
     try {
@@ -305,6 +292,7 @@ export class VaultLifecycle {
           approval,
           epoch,
           accountEpoch,
+          history,
         });
       } else {
         await assertCommittedKeySnapshot(store, bundle, () =>
@@ -383,39 +371,13 @@ export class VaultLifecycle {
     this.actions().assertNotLocked(epoch);
   }
 
-  private finishLock(keepEditor: boolean) {
-    const unsaved = this.runtime.dirtyPages.size;
-    this.runtime.generation++;
-    this.actions().resetSyncQueue();
-    this.runtime.keys.clear();
-    this.runtime.sealedVak = undefined;
-    this.actions().clearPages();
-    const release = keepEditor
-      ? (this.actions().retainEditor(this.runtime.lockGeneration), undefined)
-      : this.actions().releaseEditor();
-    const locked = Boolean(useVault.getState().bundle || useVault.getState().pendingKeys);
-    set({
-      phase: locked ? "locked" : "setup",
-      accountDisplayName: undefined,
-      items: [],
-      selected: null,
-      conflicts: 0,
-      workspaces: [],
-      workspaceId: null,
-      approvalNotice: undefined,
-      error: unsaved
-        ? "保存できていない変更がありました。ロックにより保存前の内容は破棄されました。保存済みデータを確認してください。"
-        : "",
-    });
-    window.dispatchEvent(new Event("veylo:locked"));
-    return release;
-  }
-
   lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
     this.runtime.advanceLockGeneration();
     this.actions().clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
-    return this.actions().runTeardown(() => this.finishLock(keepEditor));
+    return this.actions().runTeardown(() =>
+      finishVaultLock(this.runtime, this.actions(), keepEditor),
+    );
   };
 }

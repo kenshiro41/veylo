@@ -42,7 +42,7 @@ vi.mock("@simplewebauthn/browser", () => ({
   ),
 }));
 registerFixtureHooks();
-it.each(["coalesced", "in-flight", "legacy in-flight"])(
+it.for(["coalesced", "in-flight", "legacy in-flight"])(
   "keeps coalesced history ordered across sync (%s)",
   async (mode) => {
     const inFlight = mode !== "coalesced";
@@ -124,7 +124,7 @@ it("rejects an incorrect recovery key and clears decrypted state after encounter
   await expect(openVault(initial.recoveryKey)).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
 });
-it.each(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking", async (kind) => {
+it.for(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking", async (kind) => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
   const encrypted = await encryptItem(
@@ -146,7 +146,7 @@ it("keeps an existing vault when creation is requested again", async () => {
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect(useVault.getState().phase).toBe("locked");
 });
-it.each(["meta", "items", "queue", "revisions"] as const)(
+it.for(["meta", "items", "queue", "revisions"] as const)(
   "rolls back vault creation when %s fails and retries with a usable recovery key and editor lock",
   async (table) => {
     await lockVault();
@@ -319,13 +319,14 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   const fetch = mockApi((path, body) => {
     if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
     if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
-    if (body)
+    if (body) {
       return {
         item: body.item,
         mutationId: body.id,
         version: v.parse(mutationSchema, body).baseVersion + 1,
         cursor: 1,
       };
+    }
     return { events: [], cursor: 0, more: false };
   });
   await syncNow();

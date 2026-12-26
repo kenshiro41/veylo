@@ -8,7 +8,7 @@ import {
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "@veylo/crypto";
-import { type DeviceProofPurpose } from "@veylo/shared";
+import { PQ_REVIEW, PQ_SUITE, type DeviceProofPurpose } from "@veylo/shared";
 import { unusedDatabase } from "../../../../tests/fixtures/cloudflare";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
@@ -54,8 +54,9 @@ const beforeEachFixture2 = () => {
     ...Object.values(accounts),
     ...Object.values(items),
     ...Object.values(webauthn),
-  ])
+  ]) {
     mock.mockReset();
+  }
   files = {
     get: vi.fn().mockResolvedValue(null),
     put: vi.fn().mockResolvedValue({ etag: "etag" }),
@@ -75,6 +76,8 @@ const beforeEachFixture2 = () => {
     FILES: files,
     PAGES: pages,
     APP_ORIGIN: "http://localhost",
+    WORKSPACE_KEY_DISTRIBUTION: "review",
+    RECOVERY_MANAGEMENT: "review",
     RP_ID: "localhost",
     TURNSTILE_SITE_KEY: "0x4test-site-key",
     TURNSTILE_SECRET_KEY: "test-secret-key",
@@ -102,11 +105,19 @@ const beforeEachFixture2 = () => {
     keyFingerprint: null,
   });
   accounts.listPasskeys.mockResolvedValue([]);
+  accounts.listDevices.mockResolvedValue([]);
   accounts.passkeyCredentials.mockResolvedValue([
     { id: "credential-id", transports: ["internal"] },
   ]);
   accounts.enrollDeviceKey.mockResolvedValue(true);
+  accounts.register.mockResolvedValue(true);
+  accounts.hasBlockedAuthFailure.mockResolvedValue(false);
+  accounts.reserveAuthFailure.mockResolvedValue(true);
+  accounts.clearAuthFailures.mockImplementation(async () => {});
+  accounts.rotateSession.mockResolvedValue(true);
   accounts.startPasskeySession.mockResolvedValue(true);
+  accounts.createWorkspace.mockResolvedValue(true);
+  accounts.renameWorkspace.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId, writable: true });
@@ -129,6 +140,7 @@ export async function call(
         Origin: env.APP_ORIGIN,
         "X-Veylo-Request": "1",
         "Content-Type": "application/json",
+        ...(PQ_REVIEW && { "X-Veylo-Suite": PQ_SUITE }),
         ...headers,
         Cookie: [cookie, human].filter(Boolean).join("; "),
       },
@@ -150,8 +162,9 @@ export async function call(
 export function serverRequest(path: string, init: RequestInit) {
   const request = new Request(`http://localhost/api${path}`, init); // Browser Request strips server-only Origin/Cookie headers; Hono receives them on the Worker.
   const headers = new Headers(init.headers);
-  if (typeof init.body === "string" && !headers.has("Content-Length"))
+  if (typeof init.body === "string" && !headers.has("Content-Length")) {
     headers.set("Content-Length", String(new TextEncoder().encode(init.body).length));
+  }
   Object.defineProperty(request, "headers", { value: headers });
   return request;
 }

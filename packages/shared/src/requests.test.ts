@@ -8,6 +8,11 @@ import {
   MAX_ACCOUNT_DISPLAY_NAME_CIPHERTEXT_LENGTH,
   type PasskeyResponse,
   sessionSchema,
+  WORKSPACE_GRANT_SUITE,
+  withoutWorkspaceMembership,
+  workspaceCheckpointTranscript,
+  workspaceGrantAAD,
+  workspaceGrantSignTranscript,
 } from "./index";
 import {
   approveBodySchema,
@@ -30,9 +35,11 @@ import {
   syncWorkspaceSchema,
   turnstileVerifySchema,
   workspaceCreateSchema,
+  workspaceGrantClaimSchema,
   workspaceInvitationCreateSchema,
   workspaceJoinSchema,
   workspaceMemberUpdateSchema,
+  workspaceRotateSchema,
   workspaceStopSharingSchema,
   workspaceUpdateSchema,
 } from "./requests";
@@ -181,8 +188,9 @@ it("keeps WebAuthn JSON opaque until ceremony verification", () => {
   const schema = authVerifyBodySchema<PasskeyResponse>();
   expect(v.parse(schema, { response, deviceProof })).toEqual({ response, deviceProof });
   expect(v.safeParse(schema, { response: {}, deviceProof }).success).toBe(true);
-  for (const invalid of [null, [], "response", 0])
+  for (const invalid of [null, [], "response", 0]) {
     expect(v.safeParse(schema, { response: invalid, deviceProof }).success).toBe(false);
+  }
   expect(v.safeParse(schema, { response, deviceProof: {} }).success).toBe(false);
 });
 
@@ -251,6 +259,12 @@ it("keeps grant limits and optional/default device fields", () => {
   expect(
     v.safeParse(keysUpdateSchema, {
       ...keyUpdate,
+      grants: Array.from({ length: 64 }, () => ({ ...grant })),
+    }).success,
+  ).toBe(true);
+  expect(
+    v.safeParse(keysUpdateSchema, {
+      ...keyUpdate,
       grants: Array.from({ length: 65 }, () => ({ ...grant })),
     }).success,
   ).toBe(false);
@@ -287,8 +301,10 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   expect(v.safeParse(workspaceCreateSchema, { ...workspace, access: undefined }).success).toBe(
     false,
   );
-  expect(v.parse(workspaceUpdateSchema, { metadata: manifest })).toEqual({ metadata: manifest });
-  expect(v.safeParse(workspaceUpdateSchema, { metadata: null }).success).toBe(false);
+  const update = { metadata: manifest, keyVersion: 2 };
+  expect(v.parse(workspaceUpdateSchema, update)).toEqual(update);
+  expect(v.safeParse(workspaceUpdateSchema, { ...update, metadata: null }).success).toBe(false);
+  expect(v.safeParse(workspaceUpdateSchema, { metadata: manifest }).success).toBe(false);
   const stop = { access, metadata: manifest, baseVersion: 100 };
   expect(v.parse(workspaceStopSharingSchema, stop)).toEqual(stop);
   expect(v.safeParse(workspaceStopSharingSchema, { ...stop, baseVersion: 101 }).success).toBe(
@@ -298,10 +314,19 @@ it("preserves stricter workspace requests and invitation defaults", () => {
   expect(v.safeParse(workspaceMemberUpdateSchema, { role: "owner" }).success).toBe(false);
   expect(v.parse(invitationTokenSchema, invitation)).toEqual(invitation);
   expect(v.safeParse(invitationTokenSchema, { ...invitation, token: "" }).success).toBe(false);
-  expect(v.parse(workspaceJoinSchema, { ...invitation, access })).toEqual({
+  const join = {
     ...invitation,
-    access,
-  });
+    membershipId: id,
+    access: { ...access, membershipId: id },
+    keyVersion: 2,
+  };
+  expect(v.parse(workspaceJoinSchema, join)).toEqual(join);
+  expect(
+    v.safeParse(workspaceJoinSchema, { ...invitation, membershipId: id, access }).success,
+  ).toBe(false);
+  expect(v.safeParse(workspaceJoinSchema, { ...invitation, access, keyVersion: 2 }).success).toBe(
+    false,
+  );
   const create = { ...invitation, encryptedKey: manifest };
   expect(v.parse(workspaceInvitationCreateSchema, create)).toEqual({
     ...create,
@@ -324,4 +349,148 @@ it("preserves Turnstile limits and sync query scopes", () => {
   expect(v.parse(syncWorkspaceSchema, undefined)).toBeUndefined();
   expect(v.parse(syncWorkspaceSchema, id)).toBe(id);
   expect(v.safeParse(syncWorkspaceSchema, null).success).toBe(false);
+});
+
+it("validates workspace key rotation requests, transcripts, and membership metadata stripping", () => {
+  const memberId = crypto.randomUUID();
+  const memberUserId = crypto.randomUUID();
+  const recipientDeviceA = crypto.randomUUID();
+  const recipientDeviceB = crypto.randomUUID();
+  const checkpointBody = {
+    v: 1 as const,
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId: id,
+    ownerId: id,
+    ownerDeviceId: deviceProof.deviceId,
+    ownerSignPublicKey: deviceProof.signPublicKey,
+    ownerEncryptPublicKey: deviceProof.encryptPublicKey,
+    rotationId: crypto.randomUUID(),
+    metadata: manifest,
+    removedMembershipIds: [],
+    ownerKeyFingerprint: fingerprint,
+    keyVersion: 2,
+    historyDigest: fingerprint,
+    members: [
+      { membershipId: memberId, userId: memberUserId, role: "editor" as const },
+      { membershipId: id, userId: id, role: "viewer" as const },
+    ],
+    recipients: [
+      {
+        membershipId: memberId,
+        userId: memberUserId,
+        role: "editor" as const,
+        deviceId: recipientDeviceB,
+        keyFingerprint: fingerprint,
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      },
+      {
+        membershipId: memberId,
+        userId: memberUserId,
+        role: "editor" as const,
+        deviceId: recipientDeviceA,
+        keyFingerprint: fingerprint,
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      },
+      {
+        membershipId: id,
+        userId: id,
+        role: "viewer" as const,
+        deviceId: deviceProof.deviceId,
+        keyFingerprint: fingerprint,
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      },
+    ],
+    rotatedAt: 10,
+  };
+  const checkpoint = { ...checkpointBody, signature: deviceProof.signature };
+  const workspaceGrant = {
+    id: crypto.randomUUID(),
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId: id,
+    keyVersion: 2,
+    historyDigest: fingerprint,
+    membershipId: memberId,
+    targetUserId: memberUserId,
+    targetDeviceId: recipientDeviceA,
+    targetKeyFingerprint: fingerprint,
+    approverDeviceId: deviceProof.deviceId,
+    approverSignPublicKey: deviceProof.signPublicKey,
+    approverKeyFingerprint: fingerprint,
+    ephemeralPublicKey: deviceProof.encryptPublicKey,
+    wrappedKey: manifest,
+    signature: deviceProof.signature,
+    createdAt: 10,
+  };
+  const rotateBody = {
+    rotationId: checkpoint.rotationId,
+    baseVersion: 1,
+    baseMetadata: null,
+    metadata: manifest,
+    history: {
+      v: 1 as const,
+      kind: "workspace" as const,
+      vaultId: id,
+      head: { keyVersion: 2, digest: fingerprint },
+      previous: null,
+      keyVersions: [1],
+      envelope: { v: 1 as const, iv: "A".repeat(16), data: "C".repeat(64) },
+    },
+    removedMembershipIds: [],
+    checkpoint,
+    grants: [workspaceGrant],
+  };
+  expect(v.parse(workspaceRotateSchema, rotateBody)).toEqual(rotateBody);
+  expect(
+    v.safeParse(workspaceRotateSchema, {
+      ...rotateBody,
+      removedMembershipIds: [memberId, memberId],
+    }).success,
+  ).toBe(false);
+  expect(v.parse(workspaceGrantClaimSchema, { deviceProof })).toEqual({ deviceProof });
+
+  const reversedCheckpoint = {
+    ...checkpointBody,
+    members: [...checkpointBody.members].toReversed(),
+    recipients: [...checkpointBody.recipients].toReversed(),
+  };
+  expect(workspaceCheckpointTranscript(checkpointBody)).toBe(
+    workspaceCheckpointTranscript(reversedCheckpoint),
+  );
+  expect(
+    workspaceGrantAAD({
+      suite: WORKSPACE_GRANT_SUITE,
+      workspaceId: id,
+      keyVersion: 2,
+      historyDigest: fingerprint,
+      membershipId: memberId,
+      targetUserId: memberUserId,
+      targetDeviceId: recipientDeviceA,
+      targetKeyFingerprint: fingerprint,
+      approverDeviceId: deviceProof.deviceId,
+      approverSignPublicKey: deviceProof.signPublicKey,
+      approverKeyFingerprint: fingerprint,
+      ephemeralPublicKey: deviceProof.encryptPublicKey,
+      checkpointDigest: fingerprint,
+    }),
+  ).toContain("veylo-workspace-grant-aad");
+  expect(workspaceGrantSignTranscript(workspaceGrant, fingerprint)).toContain(
+    "veylo-workspace-grant-sign",
+  );
+
+  expect(
+    withoutWorkspaceMembership({
+      id,
+      ownerId: id,
+      metadata: manifest,
+      membershipId: memberId,
+      joinedKeyVersion: 2,
+      rotationPending: true,
+      keyPending: true,
+      grantRequired: true,
+      grantDeviceId: deviceProof.deviceId,
+    }),
+  ).toEqual({ id, ownerId: id, metadata: manifest });
 });

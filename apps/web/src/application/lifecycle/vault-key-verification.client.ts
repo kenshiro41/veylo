@@ -48,8 +48,9 @@ async function verifyAttachmentKeys(
   const samples = new Map<string, Parameters<typeof decryptAttachment>[1]>();
   await store.attachments.each(({ asset }) => {
     const id = `${asset.vaultId}:${asset.keyVersion}`;
-    if (personalVaults.has(asset.vaultId) && !verified.has(id) && !samples.has(id))
+    if (personalVaults.has(asset.vaultId) && !verified.has(id) && !samples.has(id)) {
       samples.set(id, asset);
+    }
   });
   for (const asset of samples.values()) (await decryptAttachment(keys, asset)).fill(0);
 }

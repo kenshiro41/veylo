@@ -6,6 +6,8 @@ import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
+  PQ_REVIEW,
+  PQ_SUITE,
   type StreamRequest,
   idSchema,
   isRecord,
@@ -60,7 +62,9 @@ export class PageRoom {
       (connection.pageId === scopeRoom || v.safeParse(idSchema, connection.pageId).success) &&
       Number.isFinite(connection.sessionExpiresAt) &&
       connection.sessionExpiresAt > Date.now() &&
-      (!connection.workspaceId || v.safeParse(idSchema, connection.workspaceId).success) &&
+      (!connection.workspaceId ||
+        (connection.pageId === scopeRoom &&
+          v.safeParse(idSchema, connection.workspaceId).success)) &&
       this.ctx.id.equals(this.env.PAGES.idFromName(roomName(connection)))
     );
   }
@@ -70,8 +74,9 @@ export class PageRoom {
     const connection = connectionFromRequest(request);
     if (!this.validConnection(connection)) return new Response(null, { status: 403 });
     if (!(await this.authorized(connection))) return new Response(null, { status: 403 });
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response(null, { status: 426 });
+    }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment(connection);
@@ -79,8 +84,9 @@ export class PageRoom {
   }
   private async notify(request: RoomRequest) {
     const payload = await request.json();
-    if (isRecord(payload) && payload.type === "workspace")
+    if (isRecord(payload) && payload.type === "workspace") {
       return this.notifyWorkspace(v.parse(workspaceNotification, payload));
+    }
     const parsed = v.safeParse(notificationSchema, payload);
     if (!parsed.success) return new Response(null, { status: 400 });
     const source = parsed.output;
@@ -88,17 +94,22 @@ export class PageRoom {
     const accepted = await broadcast({ ctx: this.ctx, env: this.env }, source, source);
     return new Response(null, { status: accepted ? 204 : 403 });
   }
-  private async notifyWorkspace(source: Connection) {
+  private async notifyWorkspace(source: v.InferOutput<typeof workspaceNotification>) {
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
-    if (!(await this.authorized(source))) return new Response(null, { status: 403 });
+    const authorization = source.memberLeft ? { ...source, workspaceId: undefined } : source;
+    if (!(await this.authorized(authorization))) return new Response(null, { status: 403 });
     for (const socket of this.ctx.getWebSockets()) {
       const connection = recipientConnection(socket);
-      if (!connection?.selective) continue;
+      if (!connection) continue;
       if (connection.sessionExpiresAt <= Date.now()) {
         socket.close(1008, "SESSION_EXPIRED");
         continue;
       }
-      await this.checkStatus(socket, connection, true);
+      if (connection.selective) {
+        await this.checkStatus(socket, connection, true);
+      } else if (!(await this.authorized(connection))) {
+        closeAccess(socket, connection);
+      }
     }
     return new Response(null, { status: 204 });
   }
@@ -126,7 +137,7 @@ export class PageRoom {
     const workspaceList = v.parse(v.array(workspaceSchema), list);
     const workspaces = await workspaceFingerprint(workspaceList);
     const page = connection.subscribedPage ? { id: connection.subscribedPage, version } : undefined;
-    if (includeWorkspaces && !(await this.authorized(connection))) {
+    if (!(await this.authorized(connection))) {
       closeAccess(socket, connection);
       return;
     }
@@ -189,6 +200,7 @@ export class PageRoom {
     const code = syncErrorCode(error);
     if (status === 500) logFailure("WS_SYNC_FAILED", context);
     else logOperation(operation, code, context);
+    if (status === 401) return socket.close(1008, "SESSION_EXPIRED");
     this.reply(socket, {
       type: "error",
       mutationId: meta.mutationId,
@@ -196,6 +208,14 @@ export class PageRoom {
       status,
       data: { error: code },
     });
+  }
+  private readConnection(socket: RoomSocket): Connection | null {
+    const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
+    if (!parsed.success || (parsed.output.workspaceId && parsed.output.pageId !== scopeRoom)) {
+      socket.close(1012, "SYNC_REQUIRED");
+      return null;
+    }
+    return parsed.output;
   }
   async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     const deviceConnection = isDeviceSocketAttachment(socket.deserializeAttachment());
@@ -208,16 +228,12 @@ export class PageRoom {
     const startedAt = Date.now();
     const correlation = correlationId();
     try {
-      const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
-      if (!parsed.success) {
-        socket.close(1012, "SYNC_REQUIRED");
-        return;
-      }
-      const connection = parsed.output;
+      const connection = this.readConnection(socket);
+      if (!connection) return;
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
       if (accepted === "ping") return await this.ping(socket, connection);
-      const payload: unknown = JSON.parse(accepted);
+      let payload: unknown = JSON.parse(accepted);
       if (isRecord(payload) && payload.type === "read") {
         const read = v.parse(streamRequestSchema, payload);
         readId = read.id;
@@ -230,6 +246,13 @@ export class PageRoom {
           d1Writes: 0,
         });
         return;
+      }
+      if (PQ_REVIEW) {
+        if (!isRecord(payload) || payload.suite !== PQ_SUITE) {
+          socket.close(1008, "CLIENT_UPDATE_REQUIRED");
+          return;
+        }
+        payload = payload.mutation;
       }
       const mutation = v.parse(mutationSchema, payload);
       mutationId = mutation.id;
@@ -274,13 +297,19 @@ export class PageRoom {
   }
   private async readStream(socket: RoomSocket, connection: Connection, read: StreamRequest) {
     if (connection.pageId !== scopeRoom || !connection.selective) throw new HTTPException(403);
+    if (read.pageId === null && !(await this.authorized(connection))) {
+      closeAccess(socket, connection);
+      return;
+    }
+    // Subscribe before the snapshot so a concurrent body-only update cannot fall into a gap.
     const current = v.parse(connectionSchema, socket.deserializeAttachment());
-    if (read.selection !== undefined && read.selection >= (current.selection ?? 0))
+    if (read.selection !== undefined && read.selection >= (current.selection ?? 0)) {
       socket.serializeAttachment({
         ...current,
         selection: read.selection,
         subscribedPage: read.pageId,
       });
+    }
     const history =
       read.pageId === null
         ? { events: [], cursor: read.cursor, more: false }

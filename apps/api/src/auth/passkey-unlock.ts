@@ -40,15 +40,17 @@ export async function addUnlockPasskey(
   }: { bundle: KeyBundle; baseVersion: number; passkeyName?: string },
 ) {
   const current = await db.account(userId);
-  if (!current || current.bundleVersion !== baseVersion)
+  if (!current || current.bundleVersion !== baseVersion) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   const currentVersion = current.accessKeyVersion;
   const nextVersion = bundle.passkeyAccess?.keyVersion ?? 1;
   if (
     nextVersion !== currentVersion ||
     !addsCredential(v.parse(keyBundleSchema, current.bundle), bundle, credential.id)
-  )
+  ) {
     throw new HTTPException(400, { message: "PASSKEY_WRAP_MISMATCH" });
+  }
   if (
     !(await db.addUnlockPasskey(
       userId,
@@ -56,7 +58,8 @@ export async function addUnlockPasskey(
       bundle,
       baseVersion,
     ))
-  )
+  ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
+  }
   return { version: baseVersion + 1 };
 }

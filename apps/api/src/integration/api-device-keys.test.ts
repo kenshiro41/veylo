@@ -192,12 +192,25 @@ it("enrolls legacy approved device once on reauth", async () => {
       )
     ).status,
   ).toBe(200);
-  expect(accounts.enrollDeviceKey).toHaveBeenCalledWith(userId, deviceId, {
-    signPublicKey: pair.signPublicKey,
-    encryptPublicKey: pair.encryptPublicKey,
-    keyFingerprint: pair.fingerprint,
+  expect(accounts.rotateSession.mock.calls[0][0]).toMatchObject({
+    enroll: true,
+    keys: {
+      signPublicKey: pair.signPublicKey,
+      encryptPublicKey: pair.encryptPublicKey,
+      keyFingerprint: pair.fingerprint,
+    },
   });
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.rotateSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
+  );
 });
 
 it("verifies verification code and signed ECDH grant when approving a pending device", async () => {
@@ -573,6 +586,25 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
   };
   const rotate = (grants: (typeof g1)[]) =>
     call("/keys", { bundle: nextSyncedBundle, baseVersion: 1, nextAccessKeyVersion: 2, grants });
+  const current = {
+    ...nextSyncedBundle,
+    passkeyAccess: { ...nextSyncedBundle.passkeyAccess, keyVersion: 1 },
+  };
+  accounts.account.mockResolvedValue({
+    id: userId,
+    bundle: current,
+    bundleVersion: 1,
+    accessKeyVersion: 1,
+  });
+  const vault = current.vaults[0];
+  expect(
+    await result(
+      await call("/keys", {
+        bundle: { ...current, vaults: [{ ...vault, keyVersion: 2, previous: [vault] }] },
+        baseVersion: 1,
+      }),
+    ),
+  ).toEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
   accounts.deviceById.mockResolvedValueOnce(null);
   expect(await result(await rotate([g1]))).toEqual({
     status: 403,
@@ -684,7 +716,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
 
   accounts.deviceById.mockImplementation(async (_u: string, id: string) => {
-    if (id === pendingId)
+    if (id === pendingId) {
       return {
         id: pendingId,
         userId,
@@ -693,7 +725,8 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: pending.encryptPublicKey,
         keyFingerprint: pending.fingerprint,
       };
-    if (id === deviceId)
+    }
+    if (id === deviceId) {
       return {
         id: deviceId,
         userId,
@@ -702,6 +735,7 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
         encryptPublicKey: approver.encryptPublicKey,
         keyFingerprint: approver.fingerprint,
       };
+    }
     return undefined;
   });
 
@@ -1323,7 +1357,7 @@ it("offers legacy key enrollment only when the login cookie matches the requeste
   });
 });
 
-it.each([
+it.for([
   { status: "revoked", responseStatus: 401, error: "DEVICE_REVOKED" },
   { status: "rejected", responseStatus: 401, error: "SESSION_EXPIRED" },
   { status: null, responseStatus: 401, error: "SESSION_EXPIRED" },
@@ -1345,7 +1379,7 @@ it.each([
       ),
     ).toEqual({ status: responseStatus, body: { error } });
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
-    expect(accounts.reauthenticate).not.toHaveBeenCalled();
+    expect(accounts.rotateSession).not.toHaveBeenCalled();
   },
 );
 
@@ -1362,11 +1396,21 @@ it("reauthenticates an enrolled device only after the credential counter advance
   });
   const reauth = () =>
     call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders);
-  accounts.advanceCounter.mockResolvedValueOnce(false);
+  accounts.rotateSession.mockResolvedValueOnce(false);
   expect(await result(await reauth())).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
-  expect(accounts.reauthenticate).not.toHaveBeenCalled();
+  expect(cookies()).not.toContain("veylo_session=");
   expect(await result(await reauth())).toEqual({ status: 200, body: { ok: true } });
-  expect(accounts.reauthenticate).toHaveBeenCalledWith(session.id);
+  expect(accounts.rotateSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userId,
+      deviceId,
+      newCounter: 2,
+      keys: expect.objectContaining({
+        signPublicKey: deviceProof.signPublicKey,
+        encryptPublicKey: deviceProof.encryptPublicKey,
+      }) as unknown,
+    }) as unknown,
+  );
   expect(accounts.enrollDeviceKey).not.toHaveBeenCalled();
 });
 

@@ -9,8 +9,9 @@ test("scrubs approval links on document navigation from an already running appli
 }) => {
   const leaked: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes(secret) || request.postData()?.includes(secret))
+    if (request.url().includes(secret) || request.postData()?.includes(secret)) {
       leaked.push(request.method());
+    }
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();

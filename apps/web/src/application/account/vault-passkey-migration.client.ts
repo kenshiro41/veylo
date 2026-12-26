@@ -47,8 +47,9 @@ function assertMigrationScope(migration: Migration, scope: MigrationScope) {
     migration.runtime.accountGeneration !== scope.accountEpoch ||
     migration.runtime.store !== scope.store ||
     !sameApprovedSession(useVault.getState().session, scope.session)
-  )
+  ) {
     throw new Error("端末またはアカウントが変更されました");
+  }
 }
 
 async function publishMigratedBundle(
@@ -62,8 +63,9 @@ async function publishMigratedBundle(
   const identity = await loadDeviceIdentity(store);
   const grants: DeviceKeyGrant[] = [];
   const akv = next.passkeyAccess?.keyVersion ?? 1;
-  if (identity?.deviceId === session.deviceId)
+  if (identity?.deviceId === session.deviceId) {
     grants.push(await createSelfDeviceGrant(identity, next.id, vakBytes, akv));
+  }
   const sealedVak = await sealRuntimeVak(vakBytes, akv);
   assertMigrationScope(migration, scope);
   const { version } = await api.v1.keys.update({
@@ -77,8 +79,9 @@ async function publishMigratedBundle(
 async function migrateBundle(migration: Migration, scope: MigrationScope, bundle: KeyBundle) {
   const credential = await assertPasskey(true, scope.store);
   assertMigrationScope(migration, scope);
-  if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id))
+  if (credential && bundle.passkeyAccess?.credentials.some(({ id }) => id === credential.id)) {
     return bundle;
+  }
   const { bundle: next, vakBytes } = await enableDeviceKeyAccess(
     bundle,
     migration.recoveryKey,
@@ -120,8 +123,9 @@ async function reconcileRecoveryRegistration(
   scope: MigrationScope,
   registration: RecoveryRegistration,
 ) {
-  if (migration.runtime.accountGeneration !== scope.accountEpoch)
+  if (migration.runtime.accountGeneration !== scope.accountEpoch) {
     throw new Error("復旧用認証鍵の登録結果を確認できません。対象のアカウントで確認してください");
+  }
   let session: Session | null;
   try {
     session = await migration.actions.refreshSession();
@@ -134,19 +138,21 @@ async function reconcileRecoveryRegistration(
     migration.runtime.accountGeneration !== scope.accountEpoch ||
     !sameApprovedSession(session, scope.session) ||
     session?.hasRecoveryKey === undefined
-  )
+  ) {
     throw new Error("復旧用認証鍵の登録結果を確認できません。再接続して確認してください");
+  }
   if (!session.hasRecoveryKey) {
     if (registration.status === "uncertain") throw registration.error;
     throw new Error("復旧用認証鍵が未登録です。登録を再試行してください");
   }
-  if (registration.status === "uncertain")
+  if (registration.status === "uncertain") {
     throw new Error(
       "復旧用認証鍵は登録済みですが、入力した復旧キーとの一致を確認できませんでした",
       {
         cause: registration.error,
       },
     );
+  }
 }
 
 export async function migrateCloudPasskey(migration: Migration) {

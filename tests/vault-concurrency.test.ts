@@ -87,6 +87,29 @@ it("still locks and clears decrypted state after a local write failure", async (
   await save(createItem());
   expect(await currentDb().items.count()).toBe(1);
 });
+it("does not publish a synced state between the local commit and the outbox count", async () => {
+  useVault.setState({ session: testSession(), syncStatus: "同期済み", pending: 0 });
+  const gate = Promise.withResolvers<number>();
+  const count = vi.spyOn(currentDb(), "pendingCount").mockReturnValueOnce(gate.promise);
+  const saving = save(createItem());
+  try {
+    await expect.poll(() => count.mock.calls.length).toBe(1);
+    expect(useVault.getState().unsaved).toBe(1);
+  } finally {
+    gate.resolve(1);
+    await saving;
+  }
+  expect(useVault.getState()).toMatchObject({ unsaved: 0, pending: 1 });
+});
+
+it("does not retry a committed revision when reading the outbox count fails", async () => {
+  vi.spyOn(currentDb(), "pendingCount").mockRejectedValueOnce(new Error("count failed"));
+  await save(createItem());
+  expect(useVault.getState()).toMatchObject({ unsaved: 0, pending: 1, saveFailed: false });
+  await retryLocalSaves();
+  expect(await currentDb().revisions.count()).toBe(1);
+});
+
 it("keeps a newer queued edit marked unsaved after an older write commits", async () => {
   const item = createItem();
   await save(item);
@@ -311,7 +334,7 @@ it("keeps history newest first and returns no revisions for an unknown page", as
     reset: false,
   });
 });
-it.each([100, 200])(
+it.for([100, 200])(
   "keeps offline history in save order when the clock changes to %s",
   async (time) => {
     const item = createItem();

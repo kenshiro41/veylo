@@ -1,7 +1,10 @@
 import * as v from "valibot";
 import {
   approvalBytesSchema,
+  PQ_REVIEW,
+  PQ_SUITE,
   deviceKeyGrantSchema,
+  deviceEncryptionKeySchema,
   devicePublicKeySchema,
   idSchema,
   keyResponseSchema,
@@ -13,13 +16,13 @@ import {
 import { checkedStrictObject } from "@veylo/shared/validation";
 import { decode, encode, encoder } from "./primitives";
 
-const domain = "veylo:device-approval";
+const domain = PQ_REVIEW ? "veylo:device-approval:" + PQ_SUITE : "veylo:device-approval";
 type Purpose = "request" | "confirmation";
 
 const approverSchema = checkedStrictObject({
   id: idSchema,
   signPublicKey: devicePublicKeySchema,
-  encryptPublicKey: devicePublicKeySchema,
+  encryptPublicKey: deviceEncryptionKeySchema,
   keyFingerprint: approvalBytesSchema,
 });
 
@@ -60,8 +63,9 @@ function confirmationTranscript(input: Confirmation) {
     keys.bundle.id !== request.userId ||
     !keys.bundle.passkeyAccess ||
     (keys.bundle.passkeyAccess.keyVersion ?? 1) !== grant.accessKeyVersion
-  )
+  ) {
     throw new Error("端末承認の対象または鍵世代が一致しません");
+  }
   return [
     "veylo:device-approval-confirmation",
     2,

@@ -72,7 +72,7 @@ it("clears a previous success and reports a failed subsequent submission", async
   await expect.poll(() => useVault.getState().error).toBe("Failed");
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
-it.each(["success", "failure"])(
+it.for(["success", "failure"])(
   "suppresses completion after a closed form's %s while keeping failures visible",
   async (outcome) => {
     let finish!: () => void;

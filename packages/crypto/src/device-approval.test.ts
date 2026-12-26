@@ -1,5 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { type OobApprovalRequest, type DeviceKeyGrant, type KeyResponse } from "@veylo/shared";
+import {
+  PQ_REVIEW,
+  type OobApprovalRequest,
+  type DeviceKeyGrant,
+  type KeyResponse,
+} from "@veylo/shared";
 import {
   signApprovalConfirmation,
   signApprovalRequest,
@@ -14,8 +19,8 @@ const request: OobApprovalRequest = {
   requestId: "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
   userId: "11111111-1111-4111-8111-111111111111",
   targetDeviceId: "22222222-2222-4222-8222-222222222222",
-  targetSignPublicKey: "A".repeat(40),
-  targetEncryptPublicKey: "B".repeat(40),
+  targetSignPublicKey: PQ_REVIEW ? "A".repeat(2645) + "A" : "A".repeat(40),
+  targetEncryptPublicKey: PQ_REVIEW ? "B".repeat(1578) + "A" : "B".repeat(40),
   targetFingerprint: "A".repeat(43),
   issuedAt: 1_700_000_000_000,
   expiresAt: 1_700_000_300_000,
@@ -23,8 +28,8 @@ const request: OobApprovalRequest = {
 
 const approver = {
   id: "33333333-3333-4333-8333-333333333333",
-  signPublicKey: "C".repeat(40),
-  encryptPublicKey: "D".repeat(40),
+  signPublicKey: PQ_REVIEW ? "C".repeat(2645) + "A" : "C".repeat(40),
+  encryptPublicKey: PQ_REVIEW ? "D".repeat(1578) + "A" : "D".repeat(40),
   keyFingerprint: `${"E".repeat(42)}A`,
 };
 const envelope = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
@@ -34,9 +39,9 @@ const grant: DeviceKeyGrant = {
   approverDeviceId: approver.id,
   approverKind: "device",
   accessKeyVersion: 1,
-  ephemeralPublicKey: "F".repeat(40),
+  ephemeralPublicKey: PQ_REVIEW ? "VQ2_" + "F".repeat(1450) + "A" : "F".repeat(40),
   wrappedKey: envelope,
-  signature: "A".repeat(86),
+  signature: "A".repeat(PQ_REVIEW ? 4498 : 86),
   createdAt: request.issuedAt,
 };
 const keys: KeyResponse = {
@@ -62,14 +67,19 @@ const keys: KeyResponse = {
 // Fixed byte-level vectors independently calculated with RFC 5869 HMAC-SHA-256.
 // Public key strings here exercise transcript encoding, not elliptic-curve validation.
 it("authenticates a fixed request and rejects another secret or target key", async () => {
-  const mac = "xFGsk_fiERd3oZCJzdHNtiSy28mnD-Q1J1Nkt-dqlO0";
+  const mac = PQ_REVIEW
+    ? "-NvG4bwFV-trrGT6QfNg3zoQJ68b5oYrM6DJqywujMM"
+    : "xFGsk_fiERd3oZCJzdHNtiSy28mnD-Q1J1Nkt-dqlO0";
   expect(await signApprovalRequest(secret, request)).toBe(mac);
   expect(await verifyApprovalRequestMac(secret, request, mac)).toBe(true);
   expect(await verifyApprovalRequestMac("A".repeat(43), request, mac)).toBe(false);
   expect(
     await verifyApprovalRequestMac(
       secret,
-      { ...request, targetEncryptPublicKey: "C".repeat(40) },
+      {
+        ...request,
+        targetEncryptPublicKey: PQ_REVIEW ? approver.encryptPublicKey : "C".repeat(40),
+      },
       mac,
     ),
   ).toBe(false);
@@ -77,7 +87,9 @@ it("authenticates a fixed request and rejects another secret or target key", asy
 
 it("authenticates the confirmation and detects key bundle or Grant changes", async () => {
   const input = { request, approver, grant, keys };
-  const mac = "GhsBKGOkSzRFIMtvqXs-fMfOC3ZA8VHB5dvjS6rCSX8";
+  const mac = PQ_REVIEW
+    ? "1iAiP8XVnjBSKDCu4AxUSQqn2d74G99t5tSy8w7uSNs"
+    : "GhsBKGOkSzRFIMtvqXs-fMfOC3ZA8VHB5dvjS6rCSX8";
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   expect(await verifyApprovalConfirmationMac(secret, input, mac)).toBe(true);
   expect(
@@ -86,7 +98,7 @@ it("authenticates the confirmation and detects key bundle or Grant changes", asy
   expect(
     await verifyApprovalConfirmationMac(
       secret,
-      { ...input, grant: { ...grant, signature: "B".repeat(86) } },
+      { ...input, grant: { ...grant, signature: "B" + "A".repeat(grant.signature.length - 1) } },
       mac,
     ),
   ).toBe(false);
@@ -132,7 +144,9 @@ it("normalizes nested histories, credentials, and omitted optional/default field
     },
   };
   const input = { request, approver, grant, keys: nestedKeys };
-  const mac = "yzmNyfTPtVi1k4p9oKFt42e2nk2aYaQeIPAGw7FUWrs";
+  const mac = PQ_REVIEW
+    ? "xhJWK3D4r8trNOjBxI5jPF3IFIqopbkgTm8fOU_bYoA"
+    : "yzmNyfTPtVi1k4p9oKFt42e2nk2aYaQeIPAGw7FUWrs";
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   const normalized = {
     ...nestedKeys,

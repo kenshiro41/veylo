@@ -67,7 +67,10 @@ function useDeviceSettingsQueries(userId?: string, currentDeviceId?: string) {
     mutationFn: ({ device, code }: { device: Device; code: string }) => approveDevice(device, code),
   });
   const rejectMutation = useMutation({ mutationFn: (id: string) => rejectDevice(id) });
-  const revokeMutation = useMutation({ mutationFn: (id: string) => revokeDevice(id) });
+  const revokeMutation = useMutation({
+    mutationFn: ({ id, compromise }: { id: string; compromise: boolean }) =>
+      revokeDevice(id, compromise),
+  });
   return { settingsQuery, approveMutation, rejectMutation, revokeMutation };
 }
 
@@ -93,6 +96,19 @@ function pendingResolutionActions(
   }));
 }
 
+function matchesApproval(
+  device: Device,
+  request: ReturnType<typeof parseApprovalRequest>,
+  userId?: string,
+) {
+  return (
+    !!request &&
+    request.userId === userId &&
+    request.deviceId === device.id &&
+    (device.status === "pending" || device.status === "approved")
+  );
+}
+
 function useApprovedDevicesModel({
   close,
   perform,
@@ -105,14 +121,9 @@ function useApprovedDevicesModel({
   const queryClient = useQueryClient();
   const [approvalInput, setApprovalInput] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const request = parseApprovalRequest(approvalInput);
   const { settingsQuery, approveMutation, rejectMutation, revokeMutation } =
     useDeviceSettingsQueries(userId, currentDeviceId);
   const data = settingsQuery.data ?? { devices: [], sessionCount: 0, pendingPins: [] };
-  const sessionActions = createSessionActions({
-    perform,
-    close,
-  });
   const changeApprovalInput = (event: ChangeEvent<HTMLTextAreaElement>) =>
     setApprovalInput(event.target.value);
   const clearApprovalInput = () => setApprovalInput("");
@@ -122,33 +133,39 @@ function useApprovedDevicesModel({
   };
   const approved = data.devices.filter((device) => device.status === "approved");
   const lastApprovedId = approved.length === 1 ? approved[0].id : undefined;
+  const request = parseApprovalRequest(approvalInput);
   const rows = data.devices.map((device) => {
     const lastApproved = device.id === lastApprovedId;
-    const canApprove =
-      request &&
-      request.userId === userId &&
-      request.deviceId === device.id &&
-      (device.status === "pending" || device.status === "approved");
+    const canApprove = matchesApproval(device, request, userId);
+    const changeStatus = (compromise = false) =>
+      perform(
+        async () => {
+          if (canApprove) {
+            setConfirmation(await approveMutation.mutateAsync({ device, code: approvalInput }));
+          } else {
+            await revokeMutation.mutateAsync({ id: device.id, compromise });
+          }
+          if (device.id === currentDeviceId) {
+            close();
+            return;
+          }
+          await refreshDevices();
+        },
+        compromise
+          ? "端末を失効しました。「セキュリティと復旧」で鍵を更新してください"
+          : "端末を更新しました",
+        clearApprovalInput,
+      );
     return {
       device,
-      canApprove: Boolean(canApprove),
+      canApprove,
       canChangeStatus: canApprove || (!lastApproved && device.status !== "pending"),
       lastApproved,
-      changeStatus: () =>
-        perform(
-          async () => {
-            if (canApprove)
-              setConfirmation(await approveMutation.mutateAsync({ device, code: approvalInput }));
-            else await revokeMutation.mutateAsync(device.id);
-            if (device.id === currentDeviceId) {
-              close();
-              return;
-            }
-            await refreshDevices();
-          },
-          "端末を更新しました",
-          clearApprovalInput,
-        ),
+      changeStatus: () => changeStatus(),
+      incident:
+        import.meta.env.DEV && device.status === "approved" && !canApprove && !lastApproved
+          ? () => changeStatus(true)
+          : undefined,
       rejectPending: () =>
         perform(
           async () => {
@@ -167,7 +184,7 @@ function useApprovedDevicesModel({
     approvalInput,
     confirmation,
     changeApprovalInput,
-    ...sessionActions,
+    ...createSessionActions({ perform, close }),
     rows,
   };
 }
@@ -179,6 +196,7 @@ function DeviceRow({
   canApprove,
   canChangeStatus,
   changeStatus,
+  incident,
   rejectPending,
 }: {
   device: Device;
@@ -187,6 +205,7 @@ function DeviceRow({
   canApprove: boolean;
   canChangeStatus: boolean;
   changeStatus: () => Promise<void>;
+  incident?: () => Promise<void>;
   rejectPending: () => Promise<void>;
 }) {
   const active = device.status === "approved" || device.status === "pending";
@@ -201,9 +220,7 @@ function DeviceRow({
           {device.id === currentDeviceId && "この端末 · "}
           {device.id.slice(0, 8)} · {deviceStatusLabel(device.status)}
           {lastApproved && " · 最後の承認済み端末"}
-          {device.sessionCount !== undefined && device.sessionCount > 0
-            ? ` · ${device.sessionCount}セッション`
-            : ""}
+          {device.sessionCount ? ` · ${device.sessionCount}セッション` : ""}
         </small>
       </div>
       {active && (
@@ -214,6 +231,9 @@ function DeviceRow({
             disabled={!canChangeStatus}
             onClick={changeStatus}
           />
+          {incident && (
+            <Button label="侵害の疑いで失効" size="sm" variant="destructive" onClick={incident} />
+          )}
           {device.status === "pending" && <Button label="拒否" size="sm" onClick={rejectPending} />}
         </div>
       )}
@@ -283,9 +303,10 @@ export function ApprovedDevices({
           label="今すぐ同期"
           icon={<Icon name="sync" />}
           disabled={!readyToSync}
+          busy={busy}
           onClick={sync}
         />
-        <Button label="クラウド同期を停止" onClick={endSession} />
+        <Button label="クラウド同期を停止" busy={busy} onClick={endSession} />
       </div>
       <p>
         クラウド同期を停止しても、この端末で編集を続けられます（端末の承認も維持されます）。端末を失効すると、次回ログイン時に再承認が必要です。

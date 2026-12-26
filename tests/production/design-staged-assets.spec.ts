@@ -136,7 +136,9 @@ for (const outcome of ["success", "close", "lock", "failure"] as const) {
         release.resolve();
         // Reopen to prove the delayed successful module load is usable.
         await trigger.press("Enter");
-      } else release.resolve();
+      } else {
+        release.resolve();
+      }
 
       if (outcome === "failure") {
         await expect(dialog.getByRole("alert")).toContainText("画面を読み込めませんでした");

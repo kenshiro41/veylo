@@ -1,12 +1,18 @@
 import { startRegistration, startAuthentication } from "@simplewebauthn/browser";
 import * as v from "valibot";
+import { SESSION_LOCK, SESSION_ROTATED } from "@/application/account/session-changes.client";
 import {
   buildDeviceProof,
   commitDeviceIdentity,
   loadDeviceIdentity,
   prepareDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { ApiError, api, isTurnstileFailure } from "@veylo/api-client";
+import {
+  buildLoginProof,
+  buildReauthProof,
+  confirmLoginBinding,
+} from "@/application/devices/device-migration.client";
+import { api, isApiErrorCode, isTurnstileFailure } from "@veylo/api-client";
 import { derivePasskeyKey, type DeviceKeyPair, encode, generateDeviceKeyPair } from "@veylo/crypto";
 import {
   accountDisplayNameSchema,
@@ -96,7 +102,6 @@ function decodeUserHandle(userHandle: unknown): string | undefined {
 }
 
 async function resolveLoginPair(params: {
-  expectedUserId?: string;
   store?: LocalStore | null;
   peekLocalDevice?: (userId: string) => Promise<DeviceKeyPair | undefined>;
   ignoreLocalDevice: boolean;
@@ -131,7 +136,6 @@ async function attemptPasskeyLogin(params: {
   const assertion = await startAuthentication({ optionsJSON: { ...options, extensions: { prf } } });
   const userHandle = (assertion as { response?: { userHandle?: unknown } }).response?.userHandle;
   const pair = await resolveLoginPair({
-    expectedUserId: params.expectedUserId,
     store: params.store,
     peekLocalDevice: params.peekLocalDevice,
     ignoreLocalDevice: Boolean(params.ignoreLocalDevice),
@@ -139,12 +143,21 @@ async function attemptPasskeyLogin(params: {
     userHandle,
   });
   const key = await readPasskeyKey(assertion);
-  const deviceProof = await buildDeviceProof(pair, "login", options.challenge);
+  const deviceProof = await buildLoginProof(
+    pair,
+    options.challenge,
+    params.store,
+    decodeUserHandle(userHandle),
+  );
   const session = await api.v1.auth.login.verify({
     response: serverResponse(assertion),
     deviceProof,
   });
-  return { session, key, devicePair: pair };
+  return {
+    session: deviceProof.stagedProof ? await confirmLoginBinding(session) : session,
+    key,
+    devicePair: pair,
+  };
 }
 
 export async function loginWithPasskey(options?: {
@@ -155,16 +168,9 @@ export async function loginWithPasskey(options?: {
   try {
     return await attemptPasskeyLogin(options ?? {});
   } catch (error) {
-    const code =
-      error instanceof ApiError &&
-      error.status === 409 &&
-      typeof error.data === "object" &&
-      error.data !== null &&
-      "error" in error.data
-        ? (error.data as { error?: unknown }).error
-        : undefined;
-    if (code === "DEVICE_SWITCH_RETRY" || code === "AUTH_RETRY")
+    if (isApiErrorCode(error, ["DEVICE_SWITCH_RETRY", "AUTH_RETRY"], 409)) {
       return attemptPasskeyLogin({ ...options, ignoreLocalDevice: true });
+    }
     throw error;
   }
 }
@@ -199,10 +205,10 @@ type PrepareRegistration = (
 }>;
 
 function registrationRejected(error: unknown) {
-  if (isTurnstileFailure(error)) return true;
-  if (!(error instanceof ApiError) || !error.data || typeof error.data !== "object") return false;
-  const code = "error" in error.data ? error.data.error : undefined;
-  return error.status === 400 && (code === "CHALLENGE_MISSING" || code === "CHALLENGE_EXPIRED");
+  return (
+    isTurnstileFailure(error) ||
+    isApiErrorCode(error, ["CHALLENGE_MISSING", "CHALLENGE_EXPIRED"], 400)
+  );
 }
 
 function matchesRegistration(
@@ -222,8 +228,9 @@ async function verifyNewRegistration(
   retryDeadline: number,
   signal?: AbortSignal,
 ) {
-  if (signal?.aborted || retryDeadline <= performance.now())
+  if (signal?.aborted || retryDeadline <= performance.now()) {
     throw new RegistrationIncompleteError("unregistered");
+  }
   try {
     const session = await api.v1.auth.register.verify(body, { signal, retryDeadline });
     if (matchesRegistration(session, body)) return session;
@@ -311,8 +318,9 @@ export async function registerPasskey(
     control?.signal?.throwIfAborted();
     return await completeRegistration({ ...registration, prepare, passkeyName }, policy);
   } catch (error) {
-    if (policy.kind === "new-vault" && !(error instanceof RegistrationIncompleteError))
+    if (policy.kind === "new-vault" && !(error instanceof RegistrationIncompleteError)) {
       throw new RegistrationIncompleteError("unregistered");
+    }
     throw error;
   }
 }
@@ -345,7 +353,7 @@ async function optionalRegistrationPrf(
 export async function withSessionChange<T>(action: () => Promise<T>, signal?: AbortSignal) {
   const browser: Partial<Pick<Navigator, "locks">> = navigator;
   signal?.throwIfAborted();
-  return browser.locks ? browser.locks.request("veylo-session", { signal }, action) : action();
+  return browser.locks ? browser.locks.request(SESSION_LOCK, { signal }, action) : action();
 }
 
 export function reauthenticate(store?: LocalStore | null) {
@@ -359,8 +367,10 @@ export async function assertPasskey(withPRF: boolean, store?: LocalStore | null)
     optionsJSON: withPRF ? { ...options, extensions: { prf } } : options,
   });
   const key = withPRF ? await readPasskeyKey(assertion) : undefined;
-  const deviceProof = await buildDeviceProof(pair, "reauth", options.challenge);
+  const deviceProof = await buildReauthProof(pair, options.challenge);
   await api.v1.auth.reauth.verify({ response: serverResponse(assertion), deviceProof });
+  // Stop using old sockets before a follow-up operation can dispatch sync.
+  window.dispatchEvent(new Event(SESSION_ROTATED));
   if (store) await commitDeviceIdentity(store, pair);
   return key;
 }

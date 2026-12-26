@@ -20,6 +20,7 @@ import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
 import { queryKeys } from "@/ui/query-client";
 import { Modal } from "@/ui/vault-dialog.client";
+import { MAX_PAIRING_LENGTH } from "@veylo/shared";
 import { type Device } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
@@ -141,16 +142,18 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
       ) ?? null,
   });
   if (confirmation) return <DeviceApprovalConfirmation confirmation={confirmation} />;
-  if (request && parseApprovalRequest(request)?.userId !== userId)
+  if (request && parseApprovalRequest(request)?.userId !== userId) {
     return <Notice variant="error">この承認リクエストは現在のアカウントと一致しません</Notice>;
-  if (devicesQuery.isError)
+  }
+  if (devicesQuery.isError) {
     return (
       <Notice variant="error">
         端末一覧を取得できませんでした。承認リンクを開き直してください。
       </Notice>
     );
+  }
   const target = devicesQuery.data;
-  if (!target)
+  if (!target) {
     return (
       <output>
         {target === null
@@ -158,6 +161,7 @@ function LinkedDeviceApproval({ id, request }: { id: string; request?: string })
           : "承認対象の端末を確認しています…"}
       </output>
     );
+  }
   return <ApproveTarget target={target} request={request} onApproved={setConfirmation} />;
 }
 
@@ -227,7 +231,13 @@ export function DevicePairing() {
       )}
       <form onSubmit={submit}>
         <Field label="相手の端末の照合情報">
-          <textarea required rows={4} maxLength={600} value={peer} onChange={changePeer} />
+          <textarea
+            required
+            rows={4}
+            maxLength={MAX_PAIRING_LENGTH}
+            value={peer}
+            onChange={changePeer}
+          />
         </Field>
         <Button label="相手の端末を照合" type="submit" busy={busy} />
       </form>

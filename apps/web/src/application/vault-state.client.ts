@@ -9,6 +9,7 @@ import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { type PendingPageEdit } from "@/application/pages/page-save.client";
 import { PageSearchIndex } from "@/application/pages/page-search.client";
 import { type VaultSocket } from "@/application/sync/page-socket.client";
 import { type Item } from "@veylo/core";
@@ -159,7 +160,9 @@ export const useVault = Object.assign(useVaultState, {
 
 export function isWorkspaceReadOnly(state: Pick<VaultState, "workspaceId" | "workspaces">) {
   return state.workspaces.some(
-    (workspace) => workspace.id === state.workspaceId && workspace.role === "viewer",
+    (workspace) =>
+      workspace.id === state.workspaceId &&
+      Boolean(workspace.role === "viewer" || workspace.keyPending),
   );
 }
 
@@ -207,6 +210,7 @@ export class VaultRuntime {
       : undefined;
   private writeChain = Promise.resolve();
   private writesSettled = true;
+  pendingPageSave: Promise<void> | undefined;
   private activeStorageWork = 0;
   private storageWorkDone = Promise.resolve();
   syncAgain = false;
@@ -218,6 +222,7 @@ export class VaultRuntime {
   changingWorkspace = false;
   crdt?: typeof PageCrdt;
   pageDocuments = new Map<string, PageDocument>();
+  pendingPageEdits = new Map<string, PendingPageEdit>();
   loadedVaultId: string | null = null;
   loadedGeneration = -1;
   loadedAccountGeneration = -1;
@@ -247,6 +252,7 @@ export class VaultRuntime {
     this.writesSettled = false;
     next
       .finally(() => {
+        if (this.pendingPageSave === next) this.pendingPageSave = undefined;
         if (this.writeChain === next) this.writesSettled = true;
       })
       .catch(() => {});
@@ -273,19 +279,32 @@ export class VaultRuntime {
     });
   }
 
+  flushWrites = async (): Promise<void> => {
+    window.dispatchEvent(new Event("veylo:flush"));
+    let pendingWrites: Promise<void>;
+    do {
+      pendingWrites = this.writeChain;
+      await pendingWrites;
+      if (this.dirtyPages.size) window.dispatchEvent(new Event("veylo:flush"));
+    } while (pendingWrites !== this.writeChain);
+  };
+
   drainStorageWork = async (): Promise<void> => {
     while (this.hasPendingWrites) {
       const pendingWrites = this.writeChain;
       const pendingStorage = this.storageWorkDone;
       await Promise.all([pendingWrites.catch(() => {}), pendingStorage.catch(() => {})]);
+      // Input can arrive while a lock or access change is waiting for an earlier write.
+      if (this.dirtyPages.size) window.dispatchEvent(new Event("veylo:flush"));
       if (pendingWrites === this.writeChain && pendingStorage === this.storageWorkDone) break;
     }
   };
 
   requireStore(expectedAccountId?: string): LocalStore {
     if (!this.store) throw new Error("保管庫が開かれていません");
-    if (expectedAccountId && this.store.accountId && this.store.accountId !== expectedAccountId)
+    if (expectedAccountId && this.store.accountId && this.store.accountId !== expectedAccountId) {
       throw new Error("保管庫のアカウントが一致しません");
+    }
     return this.store;
   }
 
@@ -333,6 +352,7 @@ export class VaultRuntime {
   closeStore = (): void => {
     this.clearOobApproval();
     this.pageSearchIndex.clear();
+    this.pendingPageEdits.clear();
     this.accountGeneration++;
     this.store?.close();
     this.store = null;

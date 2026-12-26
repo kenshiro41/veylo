@@ -138,8 +138,9 @@ export async function openSample(page: Page) {
           !("useVault" in value) ||
           !("uploadAttachment" in value) ||
           !("updatePage" in value)
-        )
+        ) {
           throw new Error(`Vault module ${modulePath} is unavailable`);
+        }
       }
       assertVaultClient(imported);
       const item = imported.useVault.getState().items[0];
@@ -189,6 +190,18 @@ export async function openSample(page: Page) {
   await expect(page.getByText("詳細の内容", { exact: true })).toBeVisible();
 }
 export async function selectSampleText(page: Page) {
-  await page.getByLabel("ページ本文").getByText("太字", { exact: true }).dblclick();
+  const bold = page.getByLabel("ページ本文").getByText("太字", { exact: true });
+  // Click first so the target is in the viewport and the editor owns focus.
+  // A double-click may select the entire Japanese paragraph instead of this span.
+  await bold.click();
+  await expect(bold).toBeInViewport();
+  await bold.evaluate((element) => {
+    const selection = window.getSelection();
+    if (!selection) throw new Error("Missing editor selection");
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("太字");
 }

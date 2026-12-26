@@ -26,7 +26,7 @@ import { type LocalStore, accountStoreExists, createAccountStore } from "@veylo/
 const DEVICE_IDENTITY_KEY = "deviceIdentity";
 const RUNTIME_VAK_AAD = "veylo:runtime-vak:1";
 
-function isStoredIdentity(value: unknown): value is DeviceKeyPair {
+export function isStoredIdentity(value: unknown): value is DeviceKeyPair {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<DeviceKeyPair>;
   return (
@@ -75,10 +75,19 @@ export async function prepareDeviceIdentity(
 }
 
 export async function commitDeviceIdentity(store: LocalStore, pair: DeviceKeyPair): Promise<void> {
-  const existing = await loadDeviceIdentity(store);
-  if (existing && existing.deviceId === pair.deviceId && existing.fingerprint === pair.fingerprint)
-    return;
-  await store.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
+  await store.transaction("rw", store.meta, async () => {
+    const existing = await loadDeviceIdentity(store);
+    if (existing?.deviceId === pair.deviceId) {
+      if (existing.fingerprint === pair.fingerprint) return;
+      if (
+        existing.signPrivateKey.algorithm.name === "HKDF" &&
+        pair.signPrivateKey.algorithm.name === "ECDSA"
+      ) {
+        throw new Error("移行済みの端末鍵を旧形式に戻せません");
+      }
+    }
+    await store.meta.put({ key: DEVICE_IDENTITY_KEY, value: pair });
+  });
 }
 
 export async function buildDeviceProof(
@@ -122,15 +131,17 @@ async function resolveClaimApproverPublicKey(
 ) {
   const { pins, revoked } = await loadDeviceTrust(store, userId);
   const { approverDeviceId, approverKind } = claimed.grant;
-  if (revoked.includes(pair.deviceId) || revoked.includes(approverDeviceId))
+  if (revoked.includes(pair.deviceId) || revoked.includes(approverDeviceId)) {
     throw new Error("失効済みの端末から鍵共有を受け取れません");
+  }
   if (approverKind === "recovery") throw new Error("復旧キーで保管庫を解除してください");
   const signPublicKey =
     approverDeviceId === pair.deviceId
       ? pair.signPublicKey
       : pins.find(({ id }) => id === approverDeviceId)?.signPublicKey;
-  if (!signPublicKey || claimed.approverSignPublicKey !== signPublicKey)
+  if (!signPublicKey || claimed.approverSignPublicKey !== signPublicKey) {
     throw new Error("鍵共有元の端末を直接照合するか、復旧キーで解除してください");
+  }
   return signPublicKey;
 }
 
@@ -142,13 +153,15 @@ export async function claimDeviceGrant(pair: DeviceKeyPair, expectedAccessKeyVer
   if (
     claimed.targetSignPublicKey !== pair.signPublicKey ||
     claimed.targetEncryptPublicKey !== pair.encryptPublicKey
-  )
+  ) {
     throw new Error("端末の鍵共有先が一致しません");
+  }
   if (
     expectedAccessKeyVersion !== undefined &&
     claimed.grant.accessKeyVersion !== expectedAccessKeyVersion
-  )
+  ) {
     throw new Error("端末の鍵共有世代が一致しません");
+  }
   return claimed;
 }
 

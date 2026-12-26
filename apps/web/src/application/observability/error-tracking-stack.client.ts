@@ -47,8 +47,9 @@ function splitStackFrameParts(trimmed: string): { fnName?: string; target: strin
   if (trimmed.startsWith("at ")) {
     const body = trimmed.slice(3).trim();
     const parenStart = body.lastIndexOf("(");
-    if (parenStart !== -1 && body.endsWith(")"))
+    if (parenStart !== -1 && body.endsWith(")")) {
       return { fnName: body.slice(0, parenStart).trim(), target: body.slice(parenStart + 1, -1) };
+    }
     return { target: body };
   }
   const atIndex = trimmed.indexOf("@");
@@ -77,8 +78,9 @@ export function sanitizeStackFrames(stack: unknown): {
   fromExtension: boolean;
 } {
   if (typeof stack !== "string" || !stack) return { frames: [], fromExtension: false };
-  if (/(?:chrome|moz|safari(?:-web)?)-extension:\/\//i.test(stack))
+  if (/(?:chrome|moz|safari(?:-web)?)-extension:\/\//i.test(stack)) {
     return { frames: [], fromExtension: true };
+  }
   const frames: PostHogStackFrame[] = [];
   for (const line of stack.split("\n")) {
     const frame = parseStackLine(line);

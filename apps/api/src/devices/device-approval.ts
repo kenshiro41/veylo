@@ -15,8 +15,9 @@ async function verifyApprovalGrant(
 ) {
   const { userId, deviceId: approverDeviceId } = currentSession(c);
   const approver = await accounts(c, true).deviceById(userId, approverDeviceId);
-  if (!approver || approver.status !== "approved" || !approver.signPublicKey)
+  if (!approver || approver.status !== "approved" || !approver.signPublicKey) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   await assertSignedGrant({
     grant,
     userId,
@@ -42,10 +43,12 @@ async function approveKeyEnrolledDevice(
   currentAkv: number,
 ) {
   const { userId, deviceId: approverDeviceId } = currentSession(c);
-  if (body.targetKeyFingerprint !== target.keyFingerprint)
+  if (body.targetKeyFingerprint !== target.keyFingerprint) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
-  if ((body.expectedAccessKeyVersion ?? currentAkv) !== currentAkv)
+  }
+  if ((body.expectedAccessKeyVersion ?? currentAkv) !== currentAkv) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   await verifyApprovalGrant(c, target, body.grant, currentAkv);
   return accounts(c, true).approveDevice(userId, target.id, {
     approverDeviceId,
@@ -64,10 +67,12 @@ export async function handleApprove(c: Ctx, targetId: string) {
   const target = await db.deviceById(userId, targetId);
   if (!target) throw new HTTPException(404);
   const expectedStatus = body.renewApproval ? "approved" : "pending";
-  if (targetId === deviceId || target.status !== expectedStatus)
+  if (targetId === deviceId || target.status !== expectedStatus) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
-  if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey)
+  }
+  if (!target.keyFingerprint || !target.signPublicKey || !target.encryptPublicKey) {
     throw new HTTPException(403, { message: "DEVICE_KEY_MISMATCH" });
+  }
   const account = requireValue(await db.account(userId));
   const ok = await approveKeyEnrolledDevice(
     c,

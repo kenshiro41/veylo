@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { expect, it } from "vite-plus/test";
 import { type DeviceKeyGrant, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
-import { accounts, mutation, register, registerFixtureHooks } from "./db.fixture";
+import { accounts, mutation, register, rotation, registerFixtureHooks } from "./db.fixture";
 import { D1AccountRepository, D1ItemRepository, database, eq, schema } from "./index";
 
 registerFixtureHooks();
@@ -73,6 +73,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const pendingSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: pendingSession,
       userId: user.bundle.id,
       deviceId: pendingId,
@@ -158,6 +159,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const rejSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: null, encryptPublicKey: null },
       id: rejSession,
       userId: user.bundle.id,
       deviceId: rejectedId,
@@ -205,6 +207,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
   const recSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: recSession,
       userId: user.bundle.id,
       deviceId: recDevice,
@@ -218,6 +221,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
 
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDevice, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSession,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -232,6 +236,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
 
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDevice, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSession,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -410,6 +415,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   const recSess = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: recSess,
       userId: user.bundle.id,
       deviceId: recDev,
@@ -426,6 +432,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   };
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSess,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -441,6 +448,7 @@ it("enforces SQL guards and atomic cleanup on grant lookup, approval, revocation
   };
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, recDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: recSess,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -516,6 +524,7 @@ async function addApprovedDevice(
   });
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: sessionHash,
       userId,
       deviceId,
@@ -556,6 +565,40 @@ function buildRotatedBundle(bundle: KeyBundle, vaultVersion: number, accessKeyVe
   });
 }
 
+it("rejects rollback and skipped personal key generations at the D1 commit boundary", async () => {
+  const { userId, personalVaultId, dev1, session1, syncedBundle } =
+    await setupSyncedAccountForRotation();
+  const db = new D1AccountRepository(d1, session1, 300_000);
+  const current = buildRotatedBundle(syncedBundle, 2, 2);
+  const committed = await db.updateKeys(userId, current, 1, {
+    nextAccessKeyVersion: 2,
+    grants: [makeGrant(dev1, dev1, 2)],
+  });
+  expect(committed).toMatchObject({ bundleVersion: 2, accessKeyVersion: 2 });
+  const originalGrant = await db.getDeviceGrant(userId, dev1);
+  const nextOptions = { nextAccessKeyVersion: 3, grants: [makeGrant(dev1, dev1, 3)] };
+  for (const version of [1, 4]) {
+    const rejected = buildRotatedBundle(current, version, 3);
+    expect(await db.updateKeys(userId, rejected, 2, nextOptions)).toBeUndefined();
+  }
+  const next = buildRotatedBundle(current, 3, 3);
+  expect(await db.updateKeys(userId, next, 2, { nextAccessKeyVersion: 3 })).toBeUndefined();
+  expect(
+    await db.updateKeys(userId, next, 2, {
+      ...nextOptions,
+      grants: [makeGrant(dev1, dev1, 2)],
+    }),
+  ).toBeUndefined();
+  expect(await db.updateKeys(userId, current, 2, nextOptions)).toBeUndefined();
+  expect(
+    (await d1.prepare("update users set access_key_version = ? where id = ?").bind(1, userId).run())
+      .meta.changes,
+  ).toBe(0);
+  expect(await db.account(userId)).toEqual(committed);
+  expect((await db.vault(userId, personalVaultId))?.keyVersion).toBe(2);
+  expect(await db.getDeviceGrant(userId, dev1)).toEqual(originalGrant);
+});
+
 it("synchronizes vault projections, grant lifecycle, item/attachment guards, and VAK-only updates on rotation", async () => {
   const { userId, personalVaultId, dev1, session1, syncedBundle } =
     await setupSyncedAccountForRotation();
@@ -573,6 +616,8 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
   });
 
   const rotatedV2 = buildRotatedBundle(syncedBundle, 2, 2);
+  expect(await db1.updateKeys(userId, buildRotatedBundle(syncedBundle, 2, 1), 1)).toBeUndefined();
+  expect((await db1.vault(userId, personalVaultId))?.keyVersion).toBe(1);
   expect(
     await db1.updateKeys(userId, rotatedV2, 1, {
       nextAccessKeyVersion: 2,
@@ -733,6 +778,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
   const keepSession = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: keepSession,
       userId: user.bundle.id,
       deviceId: keepOtherDev,
@@ -745,6 +791,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
   );
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: keepSession,
       recentFor: 300_000,
       revokeOtherDevices: false,
@@ -753,6 +800,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
   ).toBe(false);
   expect(
     await accounts.recoverPendingDevice(user.bundle.id, keepOtherDev, {
+      expectedAccessKeyVersion: 1,
       sessionId: keepSession,
       recentFor: 300_000,
       revokeOtherDevices: false,
@@ -788,6 +836,7 @@ async function createPendingDeviceWithSession(
   });
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: sessId,
       userId,
       deviceId: devId,
@@ -851,6 +900,7 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   ).toBe(false);
   expect(
     await accounts.recoverPendingDevice(userB.bundle.id, expiredB.devId, {
+      expectedAccessKeyVersion: 1,
       sessionId: expiredB.sessId,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -895,6 +945,7 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   const bGrant = { ...makeGrant(validB.devId, validB.devId, 1), approverKind: "recovery" as const };
   expect(
     await accounts.recoverPendingDevice(userB.bundle.id, validB.devId, {
+      expectedAccessKeyVersion: 1,
       sessionId: validB.sessId,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -921,6 +972,7 @@ it("enforces challenge one-time consumption, purpose/expiry, session expiry, rep
   );
   expect(
     await accounts.recoverPendingDevice(userB.bundle.id, validB.devId, {
+      expectedAccessKeyVersion: 1,
       sessionId: validB.sessId,
       recentFor: 300_000,
       revokeOtherDevices: true,
@@ -950,8 +1002,20 @@ it("withholds device grants when session reauthentication has expired and restor
     .where(eq(schema.sessions.id, user.sessionHash));
   expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
 
-  await db.reauthenticate(user.sessionHash);
-  expect((await db.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
+  const next = {
+    ...rotation(user),
+    enroll: false,
+    keys: { signPublicKey: pub, encryptPublicKey: pub, keyFingerprint: fp },
+  };
+  expect(await db.rotateSession({ ...next, enroll: true })).toBe(false);
+  expect(
+    await db.rotateSession({ ...next, keys: { ...next.keys, keyFingerprint: "changed" } }),
+  ).toBe(false);
+  expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
+  expect(await db.rotateSession(next)).toBe(true);
+  expect(await db.getDeviceGrant(user.bundle.id, user.deviceId)).toBeUndefined();
+  const fresh = new D1AccountRepository(d1, next.nextId, 300_000);
+  expect((await fresh.getDeviceGrant(user.bundle.id, user.deviceId))?.grant.id).toBe(grant.id);
 });
 
 it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPublicKey overwrite, and previous keyVersion overwrite", async () => {
@@ -973,7 +1037,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
   const foreignBundle = {
     ...userA.bundle,
     vaults: [
-      vaultA,
+      ...userA.bundle.vaults,
       {
         ...vaultB,
         kind: "passwords" as const,
@@ -986,7 +1050,10 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
 
   const missingBundle = {
     ...userA.bundle,
-    vaults: [vaultA, { ...vaultA, id: crypto.randomUUID(), kind: "passwords" as const }],
+    vaults: [
+      ...userA.bundle.vaults,
+      { ...vaultA, id: crypto.randomUUID(), kind: "passwords" as const },
+    ],
   };
   expect(await dbA.updateKeys(userA.bundle.id, missingBundle, 1)).toBeUndefined();
 
@@ -1026,6 +1093,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
           },
         ],
       },
+      ...userA.bundle.vaults.slice(1),
     ],
   };
   await expect(
@@ -1046,6 +1114,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
           { keyVersion: 1, master: tamperedEnvelope, recovery: tamperedEnvelope },
         ],
       },
+      ...userA.bundle.vaults.slice(1),
     ],
   };
   await expect(
@@ -1171,6 +1240,7 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   const revokedSessionId = crypto.randomUUID();
   await accounts.startPasskeySession(
     {
+      verifiedKeys: { signPublicKey: pub, encryptPublicKey: pub },
       id: revokedSessionId,
       userId: userFence.bundle.id,
       deviceId: secondDev.deviceId,
@@ -1185,4 +1255,53 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   expect(await dbFence.changeDevice(userFence.bundle.id, secondDev.deviceId, "revoke")).toBe(true);
   await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
   expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
+});
+
+it("fences compromise revocation against a concurrent reissue and restores progress on other devices", async () => {
+  const { userId, dev1, session1, syncedBundle } = await setupSyncedAccountForRotation();
+  const db = new D1AccountRepository(d1, session1, 300_000);
+  const second = await addApprovedDevice(db, userId, dev1, "trusted");
+  const lost = await addApprovedDevice(db, userId, dev1, "lost");
+  const other = new D1AccountRepository(d1, second.sessionHash, 300_000);
+  const previous = "A".repeat(43);
+  const next = "B".repeat(43);
+  await db.setRecoveryPublicKey(userId, previous);
+  expect(await db.compromiseStatus(userId)).toBeNull();
+  const bundle = buildRotatedBundle(syncedBundle, 2, 2);
+  const updated = v.parse(keyBundleSchema, {
+    ...bundle,
+    passkeyAccess: { ...bundle.passkeyAccess, recoveryVersion: 2 },
+  });
+  const grants = [makeGrant(dev1, dev1, 2), makeGrant(second.deviceId, dev1, 2)];
+  const options = { nextAccessKeyVersion: 2, grants, recoveryChange: { previous, next } };
+  const stale = { ...options, grants: [...grants, makeGrant(lost.deviceId, dev1, 2)] };
+  expect(await db.changeDevice(userId, lost.deviceId, "revoke", true)).toBe(true);
+  const revoked = new D1AccountRepository(d1, lost.sessionHash, 300_000);
+  await expect(revoked.startCompromise(userId)).rejects.toThrow("SESSION_EXPIRED");
+  expect(await revoked.compromiseStatus(userId)).toBeNull();
+  expect(await db.updateKeys(userId, updated, 1, stale)).toBeUndefined();
+  expect(
+    await db.updateKeys(userId, updated, 1, { nextAccessKeyVersion: 2, grants }),
+  ).toBeUndefined();
+  expect(await db.updateKeys(userId, bundle, 1, options)).toBeUndefined();
+  expect(await other.compromiseStatus(userId)).toMatchObject({
+    requiredRecoveryVersion: 2,
+    personalComplete: false,
+  });
+  expect(await db.updateKeys(userId, updated, 1, options)).toMatchObject({
+    recoveryPublicKey: next,
+  });
+  expect(await other.compromiseStatus(userId)).toMatchObject({
+    requiredRecoveryVersion: 2,
+    personalComplete: true,
+  });
+  await database(d1)
+    .delete(schema.deviceKeyGrants)
+    .where(eq(schema.deviceKeyGrants.targetDeviceId, second.deviceId));
+  expect((await other.compromiseStatus(userId))?.personalComplete).toBe(false);
+  await other.startCompromise(userId);
+  expect(await db.compromiseStatus(userId)).toMatchObject({
+    requiredRecoveryVersion: 3,
+    personalComplete: false,
+  });
 });

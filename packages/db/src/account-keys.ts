@@ -1,45 +1,123 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
-import { users } from "./schema";
+import { users, devices, sessions } from "./schema";
 
-export function keyUpdateSet(
-  bundle: KeyBundle,
-  baseVersion: number,
-  options?: { nextAccessKeyVersion?: number },
-) {
+export interface KeyUpdateOptions {
+  nextAccessKeyVersion?: number;
+  recoveryChange?: {
+    previous: string;
+    next: string;
+    migration?: {
+      deviceId: string;
+      previousKeys: { signPublicKey: string; encryptPublicKey: string };
+      keys: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
+    };
+  };
+  grants?: DeviceKeyGrant[];
+}
+
+export function keyUpdateSet(bundle: KeyBundle, baseVersion: number, options?: KeyUpdateOptions) {
   return {
     bundle,
     bundleVersion: baseVersion + 1,
+    ...(options?.recoveryChange?.migration ? { minDeviceSuite: 2 } : {}),
+    ...(options?.recoveryChange ? { recoveryPublicKey: options.recoveryChange.next } : {}),
     ...(options?.nextAccessKeyVersion !== undefined
       ? { accessKeyVersion: options.nextAccessKeyVersion }
       : {}),
   };
 }
 
-export function grantUpdateConditions(
-  userId: string,
-  options?: { nextAccessKeyVersion?: number; grants?: DeviceKeyGrant[] },
-) {
+export function grantUpdateConditions(userId: string, options?: KeyUpdateOptions) {
+  const nextVersion = options?.nextAccessKeyVersion;
+  if (!options?.grants) return nextVersion === undefined ? [] : [sql`0`];
   const conditions = [];
-  if (options?.nextAccessKeyVersion !== undefined)
-    conditions.push(eq(users.accessKeyVersion, options.nextAccessKeyVersion - 1));
-  if (!options?.grants) return conditions;
-  const targetIds = JSON.stringify(options.grants.map((g) => g.targetDeviceId));
+  if (options.recoveryChange) {
+    conditions.push(
+      eq(users.recoveryPublicKey, options.recoveryChange.previous),
+      sql`not exists (select 1 from devices d where d.user_id = ${userId} and d.status = 'approved'
+        and (d.sign_public_key is null or d.encrypt_public_key is null))`,
+    );
+  }
+  conditions.push(...migrationConditions(userId, options));
+  if (nextVersion !== undefined) conditions.push(eq(users.accessKeyVersion, nextVersion - 1));
+  const targets = JSON.stringify(
+    options.grants.map(({ targetDeviceId, accessKeyVersion }) => ({
+      targetDeviceId,
+      accessKeyVersion,
+    })),
+  );
   conditions.push(
     sql`not exists (
-      select 1 from json_each(${targetIds}) as entry
-      where not exists (select 1 from devices d
-        where d.id = entry.value and d.user_id = ${userId} and d.status = 'approved')
+      select 1 from json_each(${targets}) as entry
+      where json_extract(entry.value, '$.accessKeyVersion') is not coalesce(${nextVersion ?? null}, ${users.accessKeyVersion})
+        or not exists (select 1 from devices d
+          where d.id = json_extract(entry.value, '$.targetDeviceId')
+            and d.user_id = ${userId} and d.status = 'approved')
     )`,
   );
-  if (options.nextAccessKeyVersion !== undefined)
+  if (nextVersion !== undefined) {
     conditions.push(
       sql`not exists (
         select 1 from devices d
         where d.user_id = ${userId} and d.status = 'approved'
           and d.sign_public_key is not null and d.encrypt_public_key is not null
-          and not exists (select 1 from json_each(${targetIds}) as entry where entry.value = d.id)
+          and not exists (select 1 from json_each(${targets}) as entry
+            where json_extract(entry.value, '$.targetDeviceId') = d.id)
       )`,
     );
+  }
   return conditions;
+}
+
+export function ownedVaultsCondition(userId: string, bundle: KeyBundle) {
+  return sql`not exists (
+    select 1 from json_each(${JSON.stringify(bundle.vaults)}) as entry
+    where not exists (select 1 from vaults
+      where id = json_extract(entry.value, '$.id')
+        and user_id = ${userId}
+        and kind <> 'workspace')
+  )`;
+}
+
+function migrationConditions(userId: string, options: KeyUpdateOptions) {
+  const conditions = [];
+  const migration = options.recoveryChange?.migration;
+  if (migration) {
+    conditions.push(
+      sql`exists (select 1 from devices d where d.user_id = ${userId} and d.id = ${migration.deviceId}
+        and d.status='approved' and d.sign_public_key = ${migration.previousKeys.signPublicKey}
+        and d.encrypt_public_key = ${migration.previousKeys.encryptPublicKey})`,
+      sql`not exists (select 1 from vaults v where v.kind='workspace' and v.deleted=0
+        and (v.user_id=${userId} or exists (select 1 from workspace_members m
+          where m.workspace_id=v.id and m.user_id=${userId})))`,
+    );
+  }
+
+  return conditions;
+}
+
+export function migrateDevice(
+  db: DrizzleD1Database,
+  userId: string,
+  options: KeyUpdateOptions,
+  sessionId: string | undefined,
+) {
+  const migration = options.recoveryChange?.migration;
+  if (!migration) return [];
+  if (!sessionId) throw new Error("SESSION_EXPIRED");
+  return [
+    // Include the initiating session unchanged so changes() stays positive even with no peers.
+    db
+      .update(sessions)
+      .set({ expiresAt: sql`case when id = ${sessionId} then expires_at else 0 end` })
+      .where(and(eq(sessions.userId, userId), sql`changes() = 1`)),
+    db
+      .update(devices)
+      .set(migration.keys)
+      .where(
+        and(eq(devices.id, migration.deviceId), eq(devices.userId, userId), sql`changes() > 0`),
+      ),
+  ];
 }

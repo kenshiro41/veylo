@@ -92,8 +92,9 @@ async function loadVaultRows(
   vaultId: string | undefined,
   scope: ReadScope,
 ) {
-  for (const storedVaultId of await store.itemVaultIds())
+  for (const storedVaultId of await store.itemVaultIds()) {
     deps.assertKnownVaultId(storedVaultId, scope.currentKeys);
+  }
   if (deps.isStaleRead(scope.epoch, scope.accountEpoch)) return;
   const rows = vaultId ? await visibleVaultRows(store, vaultId) : [];
   const rowIds = new Set(rows.map((row) => row.id));
@@ -102,8 +103,9 @@ async function loadVaultRows(
     await deps.refreshPage(row, scope.epoch, scope.currentKeys, scope.readSeq);
   }
   for (const id of deps.runtime.loadedPages.keys()) {
-    if (!rowIds.has(id) && !hasNewerLocalEdit(deps.runtime, id, scope.readSeq))
+    if (!rowIds.has(id) && !hasNewerLocalEdit(deps.runtime, id, scope.readSeq)) {
       deps.runtime.loadedPages.delete(id);
+    }
   }
   return rowIds;
 }
@@ -118,8 +120,9 @@ async function ensureSelected(
     uncached.has(nextSelected) ||
     !deps.runtime.displayedItems.has(nextSelected) ||
     deps.runtime.pageDocuments.has(nextSelected)
-  )
+  ) {
     return;
+  }
   await deps.ensurePageDocument(nextSelected);
 }
 
@@ -194,8 +197,9 @@ async function refreshIncrementalRow(
   },
 ) {
   const { store, vaultId, pendingIds, scope } = context;
-  if (rawRow && rawRow.item.vaultId !== vaultId)
+  if (rawRow && rawRow.item.vaultId !== vaultId) {
     deps.assertKnownVaultId(rawRow.item.vaultId, scope.currentKeys);
+  }
   const row =
     rawRow && rawRow.item.vaultId === vaultId
       ? await resolveVisibleRow(store, rawRow, { state: useVault.getState(), vaultId, pendingIds })
@@ -204,6 +208,34 @@ async function refreshIncrementalRow(
   if (row) await deps.refreshPage(row, scope.epoch, scope.currentKeys, scope.readSeq);
   else if (!hasNewerLocalEdit(deps.runtime, id, scope.readSeq)) deps.runtime.loadedPages.delete(id);
   return true;
+}
+
+type IncrementalChanges = {
+  itemsChanged: boolean;
+  hierarchyChanged: boolean;
+  updatedMap: Map<string, Item>;
+  uncachedChanges: Map<string, boolean>;
+};
+
+function recordProjectedChange(
+  runtime: VaultRuntime,
+  id: string,
+  projected: { item: Item | undefined; uncached: boolean },
+  changes: IncrementalChanges,
+) {
+  const prevItem = runtime.displayedItems.get(id);
+  if (!sameItemShape(prevItem, projected.item)) {
+    changes.itemsChanged = true;
+    if (hierarchyFieldsChanged(prevItem, projected.item)) changes.hierarchyChanged = true;
+    if (projected.item) changes.updatedMap.set(id, projected.item);
+  }
+  if (projected.item) {
+    runtime.displayedItems.set(id, projected.item);
+  } else {
+    runtime.displayedItems.delete(id);
+    runtime.pageSearchIndex.delete(id);
+  }
+  changes.uncachedChanges.set(id, projected.uncached);
 }
 
 async function applyIncrementalIds(
@@ -220,10 +252,12 @@ async function applyIncrementalIds(
   scope: ReadScope,
 ) {
   const { store, vaultId, ids, rawRows, navRows, pendingIds, readOnly } = params;
-  const uncachedChanges = new Map<string, boolean>();
-  const updatedMap = new Map<string, Item>();
-  let itemsChanged = false;
-  let hierarchyChanged = false;
+  const changes: IncrementalChanges = {
+    itemsChanged: false,
+    hierarchyChanged: false,
+    updatedMap: new Map<string, Item>(),
+    uncachedChanges: new Map<string, boolean>(),
+  };
   for (let index = 0; index < ids.length; index++) {
     const id = ids[index];
     const ok = await refreshIncrementalRow(deps, id, rawRows[index], {
@@ -243,20 +277,9 @@ async function applyIncrementalIds(
       keys: scope.currentKeys,
     });
     if (hasNewerLocalEdit(deps.runtime, id, scope.readSeq)) continue;
-    const prevItem = deps.runtime.displayedItems.get(id);
-    if (!sameItemShape(prevItem, projected.item)) {
-      itemsChanged = true;
-      if (hierarchyFieldsChanged(prevItem, projected.item)) hierarchyChanged = true;
-      if (projected.item) updatedMap.set(id, projected.item);
-    }
-    if (projected.item) deps.runtime.displayedItems.set(id, projected.item);
-    else {
-      deps.runtime.displayedItems.delete(id);
-      deps.runtime.pageSearchIndex.delete(id);
-    }
-    uncachedChanges.set(id, projected.uncached);
+    recordProjectedChange(deps.runtime, id, projected, changes);
   }
-  return { itemsChanged, hierarchyChanged, updatedMap, uncachedChanges };
+  return changes;
 }
 
 function applyUncachedChanges(
@@ -289,12 +312,7 @@ function nextIncrementalItems(
 
 function commitIncrementalState(
   runtime: VaultRuntime,
-  changes: {
-    itemsChanged: boolean;
-    hierarchyChanged: boolean;
-    updatedMap: Map<string, Item>;
-    uncachedChanges: Map<string, boolean>;
-  },
+  changes: IncrementalChanges,
   counts: { readSeq: number; pending: number; conflicts: number },
 ) {
   const state = useVault.getState();
@@ -316,8 +334,9 @@ function commitIncrementalState(
     });
     return;
   }
-  if (counts.pending !== state.pending || counts.conflicts !== state.conflicts)
+  if (counts.pending !== state.pending || counts.conflicts !== state.conflicts) {
     set({ pending: counts.pending, conflicts: counts.conflicts });
+  }
 }
 
 async function refreshCountsOnly(deps: RefreshDeps, scope: ReadScope) {

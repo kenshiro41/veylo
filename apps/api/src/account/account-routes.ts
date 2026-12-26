@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { requireValue } from "@veylo/shared";
+import { idSchema, requireValue } from "@veylo/shared";
+import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   accountDisplayNameUpdateSchema,
+  compromiseStartSchema,
   keysFenceSchema,
   keysUpdateSchema,
 } from "@veylo/shared/requests";
@@ -17,11 +19,33 @@ accountRoutes.get("/api/keys", async (c) => {
   return c.json({ bundle: requireValue(row).bundle, version: requireValue(row).bundleVersion });
 });
 
+accountRoutes.get("/api/keys/history/:id/:generation", async (c) => {
+  const id = v.parse(idSchema, c.req.param("id"));
+  const generation = v.parse(keyHistoryGenerationParamSchema, c.req.param("generation"));
+  return c.json(await accounts(c).personalKeyHistory(currentSession(c).userId, id, generation));
+});
+
 accountRoutes.post("/api/keys", async (c) => {
   recent(c);
   const input = v.parse(keysUpdateSchema, await c.req.json());
+  if (input.recoveryChange && c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
   const db = accounts(c, true);
   return c.json(await updateAccountKeys(db, currentSession(c), input));
+});
+
+accountRoutes.get("/api/account/compromise", async (c) => {
+  if (c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+  return c.json(await accounts(c).compromiseStatus(currentSession(c).userId));
+});
+
+accountRoutes.post("/api/account/compromise", async (c) => {
+  if (c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+  recent(c);
+  const { expectedUserId } = v.parse(compromiseStartSchema, await c.req.json());
+  const { userId } = currentSession(c);
+  if (userId !== expectedUserId) throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  await accounts(c, true).startCompromise(userId);
+  return c.json({ ok: true });
 });
 
 accountRoutes.post("/api/account/display-name", async (c) => {
@@ -30,8 +54,9 @@ accountRoutes.post("/api/account/display-name", async (c) => {
     await c.req.json(),
   );
   const session = currentSession(c);
-  if (expectedUserId !== session.userId)
+  if (expectedUserId !== session.userId) {
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
+  }
   await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
   return c.json({ ok: true });
 });

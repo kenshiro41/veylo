@@ -3,7 +3,8 @@ import { prepareSavedSample } from "../fixtures/browser/ui-regression.fixture";
 import { createVaultOnPage } from "../fixtures/browser/veylo.fixture";
 import { verifyVisualEnvironment } from "./ui-visual-environment.fixture";
 
-test.describe.configure({ mode: "serial" });
+// Keep independent snapshots in one worker without skipping later cases after a failure.
+test.describe.configure({ mode: "default" });
 
 test.use({
   serviceWorkers: "block",
@@ -47,6 +48,9 @@ for (const layout of ["desktop", "mobile"] as const) {
         await page.goto("/");
         await expect(page.getByRole("button", { name: "新しく始める", exact: true })).toBeVisible();
         await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
+        await page
+          .locator('img[src="/icon.svg"]')
+          .evaluate((image: HTMLImageElement) => image.decode());
         await screenshot(page, `gate-${layout}-${theme}.png`);
 
         await createVaultOnPage(page);

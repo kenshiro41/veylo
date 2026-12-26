@@ -69,7 +69,7 @@ it("allows cancelling the verification without retrying the protected request", 
   await rejected;
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-it.each(["click", "Escape"] as const)(
+it.for(["click", "Escape"] as const)(
   "dismisses a safety challenge over an existing dialog using %s and returns focus",
   async (dismiss) => {
     const action = vi.fn();

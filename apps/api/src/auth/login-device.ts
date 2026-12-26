@@ -57,7 +57,7 @@ async function createPendingDevice(params: {
     lastSeenAt: now,
     ...verifiedKeys,
   });
-  if (!created) throw new Error("Device insert failed");
+  if (!created) throw new HTTPException(409, { message: "AUTH_RETRY" });
   upsertDeviceCookieToken(c, userId, newToken, entries);
   return created;
 }
@@ -74,8 +74,9 @@ function resolveScopedEntry(
     pruneUserDeviceCookieToken(c, userId, entries);
     throw new HTTPException(409, { message: "AUTH_RETRY" });
   }
-  if (match.device.userId !== userId)
+  if (match.device.userId !== userId) {
     throw new HTTPException(409, { message: "DEVICE_SWITCH_RETRY" });
+  }
   return match;
 }
 
@@ -149,8 +150,9 @@ export async function persistLoginDevice(params: {
   if (
     !reusable.device.signPublicKey &&
     !(await accounts(c).enrollDeviceKey(userId, reusable.device.id, verifiedKeys))
-  )
+  ) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
+  }
   promoteDeviceCookieToken(c, userId, reusable.token, entries);
   return reusable.device;
 }

@@ -1,31 +1,62 @@
-import { components } from "@blocknote/ariakit";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import {
   BlockNoteViewRaw,
-  type Components,
   ComponentsContext,
+  DesktopFormattingToolbarController,
+  EmojiPickerController,
+  FilePanelController,
+  LinkToolbarController,
   SideMenuController,
+  TableHandlesController,
   useCreateBlockNote,
 } from "@blocknote/react";
-import { type ChangeEvent, type ComponentProps, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { prepareBody } from "@/application/pages/page-crdt.client";
+import { EDITOR_TABLE_OPTIONS } from "@/application/pages/table-utils";
 import {
-  updatePage,
-  report,
-  uploadAttachment,
   attachmentUrl,
-  releaseAttachmentUrl,
-  pageDocument,
-  useVault,
   markPageDirty,
+  pageDocument,
+  releaseAttachmentUrl,
+  report,
+  saveEditorBody,
+  uploadAttachment,
+  useVault,
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import { codeHighlightExtension } from "@/ui/editor/code-highlight-plugin.client";
+import { editorComponents } from "@/ui/editor/editor-components.client";
+import {
+  EditorSideMenu,
+  EditorTableCellHandle,
+  EditorTableExtendButton,
+  EditorTableHandle,
+  emojiPickerFloatingOptions,
+  filePanelFloatingOptions,
+  formattingToolbarFloatingOptions,
+  linkToolbarFloatingOptions,
+  sideMenuFloatingOptions,
+} from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
-import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
+import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
+import {
+  EditorLinkToolbar,
+  handleEditorLinkClick,
+  ReadOnlyLinkToolbarController,
+} from "@/ui/editor/editor-link-toolbar.client";
+import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
+import {
+  handleEditorPaste,
+  tableEnhancementsExtension,
+} from "@/ui/editor/editor-table-extension.client";
+import {
+  CompactFormattingToolbarController,
+  EditorFormattingToolbar,
+} from "@/ui/editor/editor-toolbar.client";
+import { type EditorSearchTarget } from "@/ui/editor/page-find-dom.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
-import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/editor.module.css";
 
@@ -59,10 +90,18 @@ function usePageEditor(item: Pick<Item, "id">) {
         user: { name: "この端末", color: "#2563eb" },
       },
       schema: editorSchema,
+      tables: EDITOR_TABLE_OPTIONS,
       dictionary: ja,
       domAttributes: { editor: { "aria-label": "ページ本文" } },
-      extensions: [keepColorsOnEnter, restoreYUndoOnRemount],
-      uploadFile: (file) => uploadAttachment(file, item),
+      extensions: [
+        keepColorsOnEnter,
+        restoreYUndoOnRemount,
+        codeHighlightExtension,
+        tableEnhancementsExtension,
+      ],
+      links: { onClick: handleEditorLinkClick },
+      pasteHandler: handleEditorPaste,
+      uploadFile: (file) => uploadAttachment(file, page),
       resolveFileUrl: attachments.resolve,
     }),
     [page.doc],
@@ -71,33 +110,77 @@ function usePageEditor(item: Pick<Item, "id">) {
   return { editor, doc: page.doc };
 }
 
-function useEditorSave(
-  editor: ReturnType<typeof usePageEditor>["editor"],
-  doc: Y.Doc,
-  itemId: string,
-  readOnly: boolean,
-) {
-  useEffect(() => {
-    let pendingEdit = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      if (!pendingEdit || useVault.getState().phase !== "open") return;
-      pendingEdit = false;
-      try {
-        // VaultPages owns submitted writes, failure reporting and retries.
-        updatePage(itemId, { blocks: editor.document }).catch(() => {});
-      } catch (error) {
-        pendingEdit = true;
-        report(error);
-      }
-    };
-    const markDirty = () => {
+type SaveableEditor = Pick<ReturnType<typeof usePageEditor>["editor"], "onChange"> & {
+  prosemirrorView?: { readonly composing: boolean; readonly dom?: HTMLElement };
+};
+
+function createEditorSaveScheduler(editor: SaveableEditor, doc: Y.Doc, itemId: string) {
+  let pendingEdit = false;
+  let composing = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const isEditorTarget = (target: EventTarget | null) => {
+    const dom = editor.prosemirrorView?.dom;
+    return !dom || (target instanceof Node && dom.contains(target));
+  };
+  const isComposing = () => {
+    if (!composing) return false;
+    if (editor.prosemirrorView?.composing === false) composing = false;
+    return composing;
+  };
+  const submit = () => {
+    if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return false;
+    pendingEdit = false;
+    try {
+      // VaultPages owns submitted writes, failure reporting and retries.
+      saveEditorBody(itemId, doc).catch(() => {});
+      return true;
+    } catch (error) {
       pendingEdit = true;
-      markPageDirty(itemId);
-      timer ??= setTimeout(flush, 450);
-    };
+      report(error);
+      return false;
+    }
+  };
+  const flush = () => {
+    composing = false;
+    clearTimeout(timer);
+    timer = undefined;
+    submit();
+  };
+  const saveBatch = () => {
+    if (isComposing()) {
+      timer = setTimeout(saveBatch, 450);
+      return;
+    }
+    timer = submit() ? setTimeout(saveBatch, 450) : undefined;
+  };
+  const markDirty = () => {
+    if (doc.isDestroyed || useVault.getState().phase !== "open") return;
+    pendingEdit = true;
+    markPageDirty(itemId);
+    if (timer !== undefined) return;
+    // Hold pre-edit IME text until commit or teardown, while saving non-IME edits immediately.
+    if (!isComposing()) queueMicrotask(submit);
+    timer = setTimeout(saveBatch, 450);
+  };
+  const startComposition = (event: CompositionEvent) => {
+    if (isEditorTarget(event.target)) composing = true;
+  };
+  const endComposition = (event: CompositionEvent) => {
+    if (!composing && !isEditorTarget(event.target)) return;
+    composing = false;
+    // ProseMirror flushes pending composition DOM mutations in a microtask on compositionend.
+    queueMicrotask(flush);
+  };
+  return { flush, markDirty, startComposition, endComposition };
+}
+
+function useEditorSave(editor: SaveableEditor, doc: Y.Doc, itemId: string, readOnly: boolean) {
+  useEffect(() => {
+    const { flush, markDirty, startComposition, endComposition } = createEditorSaveScheduler(
+      editor,
+      doc,
+      itemId,
+    );
     const unsubscribe = readOnly ? undefined : editor.onChange(markDirty, false);
     const onUndoRedo = (transaction: Y.Transaction) => {
       // BlockNote's onChange(..., false) filters y-sync$ transactions including local Undo/Redo.
@@ -105,7 +188,11 @@ function useEditorSave(
         markDirty();
       }
     };
-    if (!readOnly) doc.on("afterTransaction", onUndoRedo);
+    if (!readOnly) {
+      doc.on("afterTransaction", onUndoRedo);
+      document.addEventListener("compositionstart", startComposition);
+      document.addEventListener("compositionend", endComposition);
+    }
     const visibility = () => {
       if (document.hidden) flush();
     };
@@ -115,7 +202,11 @@ function useEditorSave(
     return () => {
       flush();
       unsubscribe?.();
-      if (!readOnly) doc.off("afterTransaction", onUndoRedo);
+      if (!readOnly) {
+        doc.off("afterTransaction", onUndoRedo);
+        document.removeEventListener("compositionstart", startComposition);
+        document.removeEventListener("compositionend", endComposition);
+      }
       window.removeEventListener("veylo:flush", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
@@ -123,17 +214,55 @@ function useEditorSave(
   }, [doc, editor, itemId, readOnly]);
 }
 
+function useEditorSearchTarget(
+  editor: ReturnType<typeof usePageEditor>["editor"],
+  doc: Y.Doc,
+  onSearchTargetChange?: (target: EditorSearchTarget | null) => void,
+) {
+  useEffect(() => {
+    if (!onSearchTargetChange) return;
+    const target: EditorSearchTarget = {
+      getDoc: () => editor.prosemirrorState.doc,
+      domAtPos: (pos) => editor.prosemirrorView.domAtPos(pos),
+      subscribe: (listener) => {
+        let scheduled = false;
+        let active = true;
+        const notify = () => {
+          if (scheduled || !active) return;
+          scheduled = true;
+          queueMicrotask(() => {
+            scheduled = false;
+            if (active) listener();
+          });
+        };
+        const unsubscribeEditor = editor.onChange(notify, true);
+        doc.on("afterTransaction", notify);
+        return () => {
+          active = false;
+          unsubscribeEditor();
+          doc.off("afterTransaction", notify);
+        };
+      },
+    };
+    onSearchTargetChange(target);
+    return () => onSearchTargetChange(null);
+  }, [doc, editor, onSearchTargetChange]);
+}
+
 export default function Editor({
   item,
   dark,
   readOnly,
+  onSearchTargetChange,
 }: {
   item: Pick<Item, "id">;
   dark: boolean;
   readOnly: boolean;
+  onSearchTargetChange?: (target: EditorSearchTarget | null) => void;
 }) {
   const { editor, doc } = usePageEditor(item);
   useEditorSave(editor, doc, item.id, readOnly);
+  useEditorSearchTarget(editor, doc, onSearchTargetChange);
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <ComponentsContext.Provider value={editorComponents}>
@@ -143,61 +272,50 @@ export default function Editor({
         editable={!readOnly}
         theme={dark ? "dark" : "light"}
         sideMenu={false}
-        formattingToolbar={!readOnly && !compact}
+        formattingToolbar={false}
+        slashMenu={false}
+        linkToolbar={false}
+        filePanel={false}
+        tableHandles={false}
+        emojiPicker={false}
       >
-        {!readOnly &&
-          (compact ? (
-            <CompactFormattingToolbarController />
-          ) : (
-            <SideMenuController floatingUIOptions={floatingUIOptions} />
-          ))}
+        {!readOnly ? (
+          <>
+            <EditorSlashMenuController />
+            <EditorInsertMenuController />
+            <EmojiPickerController
+              triggerCharacter=":"
+              floatingUIOptions={emojiPickerFloatingOptions}
+            />
+            <FilePanelController floatingUIOptions={filePanelFloatingOptions} />
+            <LinkToolbarController
+              linkToolbar={EditorLinkToolbar}
+              floatingUIOptions={linkToolbarFloatingOptions}
+            />
+            {compact ? (
+              <CompactFormattingToolbarController />
+            ) : (
+              <>
+                <TableHandlesController
+                  tableHandle={EditorTableHandle}
+                  tableCellHandle={EditorTableCellHandle}
+                  extendButton={EditorTableExtendButton}
+                />
+                <DesktopFormattingToolbarController
+                  formattingToolbar={EditorFormattingToolbar}
+                  floatingUIOptions={formattingToolbarFloatingOptions}
+                />
+                <SideMenuController
+                  sideMenu={EditorSideMenu}
+                  floatingUIOptions={sideMenuFloatingOptions}
+                />
+              </>
+            )}
+          </>
+        ) : (
+          <ReadOnlyLinkToolbarController />
+        )}
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
   );
 }
-
-type AttachmentInputProps = ComponentProps<Components["FilePanel"]["FileInput"]>;
-
-function selectAttachmentFile(onChange: AttachmentInputProps["onChange"]) {
-  return (event: ChangeEvent<HTMLInputElement>) => onChange(event.currentTarget.files?.[0] ?? null);
-}
-
-function AttachmentInput({ accept, placeholder, onChange }: AttachmentInputProps) {
-  const selectFile = selectAttachmentFile(onChange);
-  return (
-    <label className={styles.attachmentPicker}>
-      <input className="bn-visually-hidden" type="file" accept={accept} onChange={selectFile} />
-      <Icon name="upload" size={16} />
-      {placeholder}
-    </label>
-  );
-}
-
-const editorComponents: Components = {
-  ...components,
-  FilePanel: { ...components.FilePanel, FileInput: AttachmentInput },
-};
-
-const floatingUIOptions: NonNullable<
-  ComponentProps<typeof SideMenuController>["floatingUIOptions"]
-> = {
-  useFloatingOptions: {
-    placement: "left",
-    middleware: [
-      {
-        name: "blockContentCenter",
-        fn: ({ elements, y }) => {
-          const reference = elements.reference;
-          const block = reference instanceof Element ? reference : reference.contextElement;
-          const content = block?.querySelector(".bn-block-content");
-          if (!block || !content) return {}; // Center on this block's content, excluding nested child blocks.
-          const blockRect = block.getBoundingClientRect();
-          const contentRect = content.getBoundingClientRect();
-          return {
-            y: y + (contentRect.top + contentRect.bottom - blockRect.top - blockRect.bottom) / 2,
-          };
-        },
-      },
-    ],
-  },
-};

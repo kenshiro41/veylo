@@ -76,6 +76,24 @@ textarea::placeholder {
   line-height: 1.65;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Yu Gothic", sans-serif;
 }
+::highlight(veylo-search-match) {
+  background-color: var(--search-match);
+  color: var(--search-match-ink);
+}
+::highlight(veylo-search-active) {
+  background-color: var(--search-active);
+  color: var(--search-active-ink);
+}
+@media (forced-colors: active) {
+  ::highlight(veylo-search-match) {
+    background-color: Mark;
+    color: MarkText;
+  }
+  ::highlight(veylo-search-active) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *:before,

@@ -27,9 +27,10 @@ export async function deleteOwnedTestStore(db: LocalStore) {
 export async function deleteOwnedTestStores(stores: LocalStore[]) {
   const results = await Promise.allSettled(stores.map(deleteOwnedTestStore));
   const failures = results.filter((result) => result.status === "rejected");
-  if (failures.length)
+  if (failures.length) {
     throw new AggregateError(
       failures.map(({ reason }): unknown => reason),
       "Test database cleanup failed",
     );
+  }
 }

@@ -68,8 +68,9 @@ export function sameParentItems(previous: Item[], next: Item[]) {
   for (let index = 0; index < previous.length; index++) {
     const a = previous[index];
     const b = next[index];
-    if (a.id !== b.id || a.title !== b.title || a.parentId !== b.parentId || a.order !== b.order)
+    if (a.id !== b.id || a.title !== b.title || a.parentId !== b.parentId || a.order !== b.order) {
       return false;
+    }
   }
   return true;
 }

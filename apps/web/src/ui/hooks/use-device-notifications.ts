@@ -76,8 +76,9 @@ export function useDeviceNotifications(queryClient: QueryClient) {
         setFetchScope(nextScope);
       }
       if (event.hasPending) {
-        if (currentScope === scope || event.live)
+        if (currentScope === scope || event.live) {
           queryClient.invalidateQueries({ queryKey }).catch(() => {});
+        }
       } else {
         queryClient.removeQueries({ queryKey });
       }

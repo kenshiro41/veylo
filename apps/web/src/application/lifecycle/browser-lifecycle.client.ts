@@ -3,10 +3,9 @@ import {
   subscribeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
 import { subscribeDeviceConnection } from "@/application/lifecycle/device-connection.client";
-import {
-  initPostHogErrorTracking,
-  reportFrontendException,
-} from "@/application/observability/error-tracking.client";
+import { startPwaInstallTracking } from "@/application/lifecycle/pwa-install.client";
+import { startServiceWorkerUpdates } from "@/application/lifecycle/sw-update.client";
+import { initPostHogErrorTracking } from "@/application/observability/error-tracking.client";
 import { run } from "@/application/run-action.client";
 import {
   initialize,
@@ -14,31 +13,56 @@ import {
   pollSync,
   report,
   resumeSync,
+  refreshSession,
   useVault,
   watchVault,
 } from "@/application/vault.client";
+import { api, ApiError } from "@veylo/api-client";
+import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
 
 export function registerServiceWorker(onError: (cause: unknown) => void) {
-  if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("/sw.js").catch((cause: unknown) => {
-    reportFrontendException(cause, {
-      category: "service_worker",
-      operation: "sw_register",
-      errorCode: "SW_REGISTER_FAILED",
-    });
-    onError(cause);
-  });
+  return startServiceWorkerUpdates({ onRegisterError: onError });
 }
 
 const leaving = (event: BeforeUnloadEvent) => {
+  if (useVault.getState().phase === "open") window.dispatchEvent(new Event("veylo:flush"));
   if (!useVault.getState().unsaved) return;
   event.preventDefault();
 };
 // Lock only this tab on pagehide/freeze/BFCache restore so reloading, freezing, or closing a background tab never locks another open tab.
 const hide = () => run(() => lockVault(false, false));
+function flushHiddenVault(expired: () => boolean) {
+  if (!expired() && useVault.getState().phase === "open") {
+    window.dispatchEvent(new Event("veylo:flush"));
+  }
+}
 function initializeBrowserApp() {
   run(initialize);
-  if (import.meta.env.PROD) registerServiceWorker(report);
+}
+
+function sessionActivity() {
+  let nextActivity = 0;
+  return () => {
+    const { session, phase } = useVault.getState();
+    if (phase !== "open" || !session?.approved || performance.now() < nextActivity) return;
+    nextActivity = performance.now() + SESSION_ACTIVITY_INTERVAL;
+    api.v1.recordActivity(session.userId, session.deviceId).catch((error: unknown) => {
+      if (useVault.getState().session !== session || !(error instanceof ApiError)) return;
+      if (error.status === 401 || error.status === 409) {
+        run(async () => {
+          await refreshSession();
+        });
+      }
+    });
+  };
+}
+
+function pollVisibleVault() {
+  if (document.hidden || !navigator.onLine) return;
+  const { phase, bundle, session } = useVault.getState();
+  if (session?.approved === false) return;
+  if (phase === "locked" && bundle) return;
+  pollSync();
 }
 
 export function subscribeBrowserLifecycle() {
@@ -61,8 +85,11 @@ export function subscribeBrowserLifecycle() {
     scheduleIdle();
   };
   scheduleIdle();
-  const activity = () => {
-    if (!expired()) resetIdleDeadline();
+  const notifyActivity = sessionActivity();
+  const activity = (event: Event) => {
+    if (expired()) return;
+    resetIdleDeadline();
+    if (event.isTrusted && !document.hidden && navigator.onLine) notifyActivity();
   };
   let wasOpen = useVault.getState().phase === "open";
   const unsubscribe = useVault.subscribe((state) => {
@@ -74,13 +101,7 @@ export function subscribeBrowserLifecycle() {
   const unsubscribeAutoLock = subscribeAutoLockMinutes(() => {
     if (!expired()) scheduleIdle();
   });
-  const poll = () => {
-    if (document.hidden || expired() || !navigator.onLine) return;
-    const { phase, bundle, session } = useVault.getState();
-    if (session?.approved === false) return;
-    if (phase === "locked" && bundle) return;
-    pollSync();
-  };
+  const poll = () => !expired() && pollVisibleVault();
   let polling = setInterval(poll, 30000);
   const resume = () => {
     if (expired()) return;
@@ -89,7 +110,7 @@ export function subscribeBrowserLifecycle() {
     polling = setInterval(poll, 30000);
   };
   const visibility = () => {
-    if (document.hidden) expired();
+    if (document.hidden) flushHiddenVault(expired);
     else resume();
   };
 
@@ -157,6 +178,8 @@ export function startBrowserRuntime() {
     cleanup.push(subscribeBrowserLifecycle());
     cleanup.push(subscribeVaultConnection());
     cleanup.push(subscribeDeviceConnection());
+    cleanup.push(startPwaInstallTracking());
+    if (import.meta.env.PROD) cleanup.push(registerServiceWorker(report));
     initializeBrowserApp();
     return stop;
   } catch (error) {

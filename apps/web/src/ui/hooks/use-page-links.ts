@@ -1,22 +1,15 @@
 import { useRouter } from "@tanstack/react-router";
 import { type MouseEvent, type MouseEventHandler, useEffect, useState } from "react";
-import * as v from "valibot";
 import { attachmentUrl, releaseAttachmentUrl, report, useVault } from "@/application/vault.client";
 import { type getRouter } from "@/router";
+import {
+  classifyLinkUrl,
+  isInternalHashLink,
+  isPlainLinkClick,
+  isWorkspacePagePath,
+} from "@/ui/editor/external-link";
 import { run } from "@/ui/hooks/use-async-action";
 import { type Item } from "@veylo/core";
-import { idSchema } from "@veylo/shared";
-function isPlainClick(event: MouseEvent<HTMLElement>, anchor: HTMLAnchorElement | null) {
-  return (
-    event.button === 0 &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey &&
-    !event.altKey &&
-    anchor?.target !== "_blank" &&
-    !anchor?.hasAttribute("download")
-  );
-}
 export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HTMLElement> {
   const navigation: { router?: ReturnType<typeof getRouter> } = {
     router: useRouter({ warn: false }),
@@ -44,7 +37,9 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
         .items.find((candidateItem2) => candidateItem2.id === match[2]);
       if (candidateItem) {
         choose(candidateItem);
-      } else report(new Error("ページが見つからないか、アクセス権限がありません"));
+      } else {
+        report(new Error("ページが見つからないか、アクセス権限がありません"));
+      }
       return;
     }
     downloadAttachment(match[2], anchor?.textContent || "添付ファイル", resources);
@@ -53,32 +48,46 @@ export function usePageLinks(choose: (item: Item) => void): MouseEventHandler<HT
     event: MouseEvent<HTMLElement>,
     anchor: HTMLAnchorElement | null,
     target: URL,
-    path: RegExpExecArray,
   ) => {
-    if (!isPlainClick(event, anchor)) return;
-    if (!v.safeParse(idSchema, path[1]).success || !v.safeParse(idSchema, path[2]).success) return;
+    if (!isPlainLinkClick(event, anchor)) return;
     event.preventDefault();
     event.stopPropagation();
     window.dispatchEvent(new Event("veylo:flush"));
     router?.history.push(target.pathname);
   };
-  return (event) => {
-    if (!(event.target instanceof Element)) return;
-    const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
-    if (!anchor) return;
-    const target = new URL(anchor.href, location.href);
-    if (target.origin !== location.origin) return;
-    const path = /^\/([^/]+)\/pages\/([^/]+)\/?$/.exec(target.pathname);
-    if (path && router && !target.hash) {
-      followRouteLink(event, anchor, target, path);
+  const followInternalLink = (
+    event: MouseEvent<HTMLElement>,
+    anchor: HTMLAnchorElement,
+    target: URL,
+  ) => {
+    if (router && !target.hash && isWorkspacePagePath(target.pathname)) {
+      followRouteLink(event, anchor, target);
       return;
     }
-    if (target.pathname !== location.pathname && target.pathname !== "/") return;
-    const match = /^#(page|file)=([0-9a-f-]{36})$/.exec(target.hash);
+    const match = isInternalHashLink(target, new URL(location.href));
     if (!match) return;
     event.preventDefault();
     event.stopPropagation();
     followHashLink(match, anchor);
+  };
+  return (event) => {
+    if (!(event.target instanceof Element)) return;
+    const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
+    const rawHref = anchor?.getAttribute("href");
+    if (!anchor || !rawHref) return;
+    const classified = classifyLinkUrl(rawHref, location.href);
+    if (classified.kind === "unsafe") {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (classified.kind === "external") {
+      window.dispatchEvent(new Event("veylo:flush"));
+      return;
+    }
+    if (classified.kind === "internal") {
+      followInternalLink(event, anchor, classified.target);
+    }
   };
 }
 type DownloadResources = {

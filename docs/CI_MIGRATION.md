@@ -39,9 +39,9 @@
 
 ## 再実行とラベル
 
-release-candidate の付与だけが追加の検証を要求する。その他のラベル付与イベントは別 concurrency group と別チェック名で即時 skip する。ラベル除去は検証の再起動を要求せず、明示的な release 証跡の照合時には live label がなければ拒否する。部分再実行では prepare の attempt が一致しない場合に失敗するため、全 Job を再実行する。
+release-candidate の付与だけが追加の検証を要求する。その他のラベル付与イベントは別 concurrency group と別チェック名で即時 skip する。ラベル除去は検証の再起動を要求せず、明示的な release 証跡の照合時には live label がなければ拒否する。通常 PR は同じ workflow run の同一候補 SHA に対する成功済み Job を再利用でき、失敗 Job のみ再実行できる。release-candidate は prepare の attempt が一致しない場合に失敗するため、全 Job を再実行する。
 
-取消は明示的な cancelled() step で失敗させる。prepare の実行世代を unit-tests と native-required の双方で照合する。完了済みチェックと workflow 取消との競合は GitHub の実際の ruleset で検証する必要があり、検証前の外部 CI 廃止は禁止する。
+取消は明示的な cancelled() step で失敗させる。native-required は prepare の attempt が有効で現在の attempt 以下であることを検証し、release-candidate では一致を要求する。完了済みチェックと workflow 取消との競合は GitHub の実際の ruleset で検証する必要があり、検証前の外部 CI 廃止は禁止する。
 
 ## 公開証跡
 

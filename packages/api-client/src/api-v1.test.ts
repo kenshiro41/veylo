@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { backupSchema } from "@veylo/shared";
+import { backupSchema, WORKSPACE_GRANT_SUITE } from "@veylo/shared";
+import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import legacyJson from "../../../tests/fixtures/legacy-backup.json";
 import { api, ApiError } from "./index";
 
@@ -9,6 +10,79 @@ const legacy = v.parse(backupSchema, legacyJson);
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("requests shared history as a member or with an unconsumed invitation", async () => {
+  const vaultId = crypto.randomUUID();
+  const segment: KeyHistorySegment = {
+    v: 1,
+    kind: "workspace",
+    vaultId,
+    head: { keyVersion: 2, digest: "A".repeat(43) },
+    previous: null,
+    keyVersions: [1],
+    envelope: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([{ ...segment, keyVersions: [2] }]));
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const invitation = {
+    id: crypto.randomUUID(),
+    token: "A".repeat(43),
+    keyVersion: 3,
+    atOrBelow: 2,
+  };
+  expect(await api.v1.workspaces.history(vaultId, 2, signal)).toEqual([segment]);
+  expect(await api.v1.workspaces.invitations.history(invitation)).toEqual([segment]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    `/api/workspaces/${vaultId}/history/2`,
+    expect.objectContaining({ signal }),
+  );
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    "/api/workspaces/invitations/history",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify(invitation),
+    }),
+  );
+  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow();
+});
+
+it("stages bounded key history and reads back a validated page", async () => {
+  const vaultId = legacy.bundle.vaults[0].id;
+  const segment: KeyHistorySegment = {
+    v: 1,
+    kind: "personal",
+    vaultId,
+    head: { keyVersion: 2, digest: "A".repeat(43) },
+    previous: null,
+    keyVersions: [1],
+    envelope: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json([segment]))
+    .mockResolvedValueOnce(Response.json([{ ...segment, previous: {} }]));
+  vi.stubGlobal("fetch", fetch);
+  await api.v1.auth.register.history(legacy.bundle.id, [segment]);
+  expect(fetch.mock.calls[0][0]).toBe("/api/auth/register/history");
+  expect(fetch.mock.calls[0][1]?.method).toBe("POST");
+  expect(fetch.mock.calls[0][1]?.body).toBe(
+    JSON.stringify({ bundleId: legacy.bundle.id, segments: [segment] }),
+  );
+  const controller = new AbortController();
+  expect(await api.v1.keys.history(vaultId, 2, controller.signal)).toEqual([segment]);
+  expect(fetch.mock.calls[1][0]).toBe(`/api/keys/history/${vaultId}/2`);
+  controller.abort();
+  expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  await expect(api.v1.keys.history(vaultId, 2)).rejects.toThrow();
 });
 
 function createEndpointFixtures() {
@@ -112,6 +186,53 @@ function createEndpointFixtures() {
     keyFingerprint: fp,
     sessionCount: 1,
   };
+  const recipient = {
+    membershipId: memberId,
+    userId,
+    role: "editor" as const,
+    deviceId,
+    keyFingerprint: fp,
+    signPublicKey: pub,
+    encryptPublicKey: pub,
+  };
+  const checkpoint = {
+    v: 1 as const,
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId,
+    ownerId: userId,
+    ownerDeviceId: deviceId,
+    ownerSignPublicKey: pub,
+    ownerEncryptPublicKey: pub,
+    rotationId: crypto.randomUUID(),
+    metadata: legacy.manifest,
+    removedMembershipIds: [],
+    ownerKeyFingerprint: fp,
+    keyVersion: 2,
+    historyDigest: fp,
+    members: [{ membershipId: memberId, userId, role: "editor" as const }],
+    recipients: [recipient],
+    rotatedAt: 1,
+    signature: sig,
+  };
+  const workspaceGrant = {
+    id: crypto.randomUUID(),
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId,
+    keyVersion: 2,
+    historyDigest: fp,
+    membershipId: memberId,
+    targetUserId: userId,
+    targetDeviceId: deviceId,
+    targetKeyFingerprint: fp,
+    approverDeviceId: deviceId,
+    approverSignPublicKey: pub,
+    approverKeyFingerprint: fp,
+    ephemeralPublicKey: pub,
+    wrappedKey: legacy.manifest,
+    checkpoint,
+    signature: sig,
+    createdAt: 1,
+  };
   return {
     userId,
     deviceId,
@@ -125,6 +246,8 @@ function createEndpointFixtures() {
     passkeyResponse,
     deviceProof,
     grant,
+    recipient,
+    workspaceGrant,
     session,
     authOptions,
     regOptions,
@@ -200,10 +323,26 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`PUT /api/workspaces/${f.workspaceId}`, { ok: true }],
     [`POST /api/workspaces/${f.workspaceId}/stop-sharing`, { ok: true }],
     ["POST /api/workspaces/join", { ok: true }],
+    [`GET /api/workspaces/${f.workspaceId}/recipients`, [f.recipient]],
+    [`POST /api/workspaces/${f.workspaceId}/rotate`, { ok: true, replayed: false }],
+    [
+      `POST /api/workspaces/${f.workspaceId}/grant/options`,
+      { challenge: "wg", deviceId: f.deviceId },
+    ],
+    [`GET /api/workspaces/${f.workspaceId}/checkpoints/2`, f.workspaceGrant.checkpoint],
+    [`POST /api/workspaces/${f.workspaceId}/grant`, { grant: f.workspaceGrant }],
     [`GET /api/workspaces/${f.workspaceId}/members`, [f.member]],
     [`PUT /api/workspaces/${f.workspaceId}/members/${f.memberId}`, { ok: true }],
+    [
+      `GET /api/workspaces/${f.workspaceId}/invitations`,
+      [{ id: f.invitationId, role: "editor", expiresAt: 1 }],
+    ],
+    [`DELETE /api/workspaces/${f.workspaceId}/invitations/${f.invitationId}`, { ok: true }],
     [`POST /api/workspaces/${f.workspaceId}/invitations`, { expiresAt: 1 }],
-    ["POST /api/workspaces/invitations/preview", { ...f.workspace, encryptedKey: legacy.manifest }],
+    [
+      "POST /api/workspaces/invitations/preview",
+      { ...f.workspace, keyVersion: 1, encryptedKey: legacy.manifest },
+    ],
   ]);
   vi.stubGlobal(
     "fetch",
@@ -335,19 +474,57 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   await api.v1.files.put(f.fileId, f.asset);
   expect(await api.v1.workspaces.list(signal)).toEqual([f.workspace]);
   await api.v1.workspaces.create(f.workspace);
-  await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest });
+  await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest, keyVersion: 1 });
   await api.v1.workspaces.stopSharing(f.workspaceId, {
     access: f.workspace.access,
     metadata: legacy.manifest,
     baseVersion: 1,
   });
+  const joinMembershipId = crypto.randomUUID();
   await api.v1.workspaces.join({
     id: f.invitationId,
     token: "t".repeat(43),
-    access: f.workspace.access,
+    membershipId: joinMembershipId,
+    access: { ...f.workspace.access, membershipId: joinMembershipId },
+    keyVersion: 1,
   });
+  expect(await api.v1.workspaces.recipients(f.workspaceId, signal)).toEqual([f.recipient]);
+  expect(
+    await api.v1.workspaces.rotate(f.workspaceId, {
+      rotationId: f.workspaceGrant.checkpoint.rotationId,
+      baseVersion: 1,
+      baseMetadata: f.workspace.metadata,
+      metadata: legacy.manifest,
+      history: {
+        v: 1,
+        kind: "workspace",
+        vaultId: f.workspaceId,
+        head: { keyVersion: 2, digest: f.fp },
+        previous: null,
+        keyVersions: [1],
+        envelope: legacy.manifest,
+      },
+      removedMembershipIds: [],
+      checkpoint: f.workspaceGrant.checkpoint,
+      grants: [f.workspaceGrant],
+    }),
+  ).toEqual({ ok: true, replayed: false });
+  expect(await api.v1.workspaces.checkpoint(f.workspaceId, 2)).toEqual(f.workspaceGrant.checkpoint);
+  expect(await api.v1.workspaces.grantOptions(f.workspaceId)).toEqual({
+    challenge: "wg",
+    deviceId: f.deviceId,
+  });
+  expect(await api.v1.workspaces.claimGrant(f.workspaceId, { deviceProof: f.deviceProof })).toEqual(
+    {
+      grant: f.workspaceGrant,
+    },
+  );
   expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);
   await api.v1.workspaces.members.update(f.workspaceId, f.memberId, { role: "viewer" });
+  expect(await api.v1.workspaces.invitations.list(f.workspaceId, signal)).toEqual([
+    { id: f.invitationId, role: "editor", expiresAt: 1 },
+  ]);
+  await api.v1.workspaces.invitations.cancel(f.workspaceId, f.invitationId);
   await api.v1.workspaces.invitations.create(f.workspaceId, {
     id: f.invitationId,
     token: "t".repeat(43),
@@ -357,7 +534,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   });
   expect(
     await api.v1.workspaces.invitations.preview({ id: f.invitationId, token: "t".repeat(43) }),
-  ).toEqual({ ...f.workspace, encryptedKey: legacy.manifest });
+  ).toEqual({ ...f.workspace, keyVersion: 1, encryptedKey: legacy.manifest });
 
   const aborted = AbortSignal.abort();
   await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
@@ -456,12 +633,12 @@ it("preserves client wire payloads without applying server defaults or transform
   });
 });
 
-it.each([
+it.for([
   [401, ""],
   [502, "<html><body>502 Bad Gateway</body></html>"],
 ] as const)(
   "throws ApiError(%i) on non-JSON or empty error response (%j)",
-  async (status, body) => {
+  async ([status, body]) => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -475,3 +652,38 @@ it.each([
     expect(error).toMatchObject({ status, data: null, message: `API: ${status}` });
   },
 );
+
+it("binds incident progress to its account and distinguishes incident revocation", async () => {
+  const userId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const status = {
+    userId,
+    recoveryVersion: 1,
+    requiredRecoveryVersion: 2,
+    personalComplete: false,
+    workspaces: [],
+  };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  const incident = api.v1.account.compromise;
+  expect(await incident.status(userId)).toBeNull();
+  await incident.start(userId);
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    "/api/account/compromise",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ expectedUserId: userId }) }),
+  );
+  expect(await incident.status(userId)).toEqual(status);
+  await expect(incident.status(crypto.randomUUID())).rejects.toThrow("復旧対象");
+  await api.v1.devices.revoke(deviceId, true);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/devices/${deviceId}/revoke?compromise=1`,
+    expect.objectContaining({ method: "POST" }),
+  );
+});

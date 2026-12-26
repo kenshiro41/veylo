@@ -178,8 +178,9 @@ export class VaultCreation {
         { kind: "new-vault", accountDisplayName: accountLabel, ...control },
       );
       registered = true;
-      if (session.userId !== initial.bundle.id || !session.approved)
+      if (session.userId !== initial.bundle.id || !session.approved) {
         throw new Error("登録したアカウントを確認できませんでした");
+      }
       const localPasskey = prfState.enabled
         ? extractLocalPasskeyRecord(registration, passkeyName)
         : undefined;
@@ -215,8 +216,9 @@ export class VaultCreation {
     if (
       (await existingStore.meta.get("userId")) ||
       (await this.actions().pendingKeys(existingStore))
-    )
+    ) {
       throw new Error("端末の承認と保管庫の解除を完了してください");
+    }
   }
 
   private async persistCreatedVault(params: {
@@ -234,8 +236,9 @@ export class VaultCreation {
       "rw",
       [store.meta, store.items, store.queue, store.revisions],
       async () => {
-        if ((await store.meta.get("userId")) || (await this.actions().pendingKeys(store)))
+        if ((await store.meta.get("userId")) || (await this.actions().pendingKeys(store))) {
           throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
+        }
         await store.meta.put({ key: "bundle", value: bundle });
         if (localPasskey) await saveLocalPasskeys(store, [localPasskey]);
         if (!session && accountLabel) await saveAccountLabel(store, accountLabel);
@@ -319,12 +322,15 @@ export class VaultCreation {
   ) {
     state.createdKeys?.clear();
     state.page?.doc.destroy();
-    if (state.openedNewStore && this.runtime.store === state.openedNewStore)
+    if (state.openedNewStore && this.runtime.store === state.openedNewStore) {
       this.runtime.closeStore();
-    if (state.createdNewDbId && this.actions().holdsEditorLock(lockLease))
+    }
+    if (state.createdNewDbId && this.actions().holdsEditorLock(lockLease)) {
       await deleteAccountStore(state.createdNewDbId).catch(() => {});
-    if (epoch === this.runtime.lockGeneration && lockLease)
+    }
+    if (epoch === this.runtime.lockGeneration && lockLease) {
       await this.actions().releaseEditor(lockLease.owner);
+    }
   }
 
   private async createInitialVault(

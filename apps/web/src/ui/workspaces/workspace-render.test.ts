@@ -200,6 +200,8 @@ it("keeps sync details accessible while only allowing available actions", async 
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "同期ステータス" });
   const action = dialog.getByRole("button", { name: "今すぐ同期" });
+  flushSync(() => useVault.setState({ accountKind: "local", pending: 2 }));
+  await expect.element(trigger).toHaveAccessibleName("この端末に保存");
   await expect.element(dialog).toBeVisible();
   await expect.element(action).not.toBeInTheDocument();
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -212,6 +214,7 @@ it("keeps sync details accessible while only allowing available actions", async 
       window.dispatchEvent(new Event("offline"));
     });
     await expect.element(dialog.getByText("オフライン", { exact: true })).toBeVisible();
+    await expect.element(dialog.getByText("2件の未同期", { exact: true })).toBeVisible();
     await expect.element(action).not.toBeInTheDocument();
     onlineSpy.mockReturnValue(true);
     flushSync(() => window.dispatchEvent(new Event("online")));
@@ -221,7 +224,7 @@ it("keeps sync details accessible while only allowing available actions", async 
   }
 });
 
-it.each([
+it.for([
   {
     active: { syncStatus: "この端末に保存", unsaved: 1, pending: 0 },
     activeLabel: "この端末に保存しています…",
@@ -683,5 +686,93 @@ it("announces recovery from sync failures but not ordinary background sync", asy
     await expect.element(completion).toHaveTextContent("");
     flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
     await expect.element(completion).toHaveTextContent("");
+  }
+});
+
+it("marks compact workspace with data-virtual-keyboard only when height shrinks relative to orientation baseline", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  try {
+    // A viewport that starts short (e.g., split-screen) is not treated as an open keyboard.
+    await page.viewport(390, 560);
+    mountWorkspace();
+    const workspace = page.getByTestId("workspace");
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Full portrait height establishes a baseline; shrinking at the same width flags the keyboard.
+    await page.viewport(390, 844);
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+    await page.viewport(390, 420);
+    await expect.element(workspace).toHaveAttribute("data-virtual-keyboard", "true");
+
+    // Closing the keyboard clears the attribute.
+    await page.viewport(390, 844);
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Rotating to landscape resets the baseline instead of flagging the shorter height.
+    await page.viewport(844, 390);
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+  } finally {
+    await page.viewport(prevW, prevH);
+  }
+});
+
+it("normalizes visualViewport height by pinch-zoom scale before flagging data-virtual-keyboard", async () => {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+  const originalVv = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  const vvTarget = new EventTarget();
+  let vvHeight = 844;
+  let vvScale = 1;
+  Object.defineProperty(vvTarget, "height", { get: () => vvHeight });
+  Object.defineProperty(vvTarget, "scale", { get: () => vvScale });
+  Object.defineProperty(window, "visualViewport", {
+    configurable: true,
+    value: vvTarget,
+  });
+  try {
+    await page.viewport(390, 844);
+    mountWorkspace();
+    const workspace = page.getByTestId("workspace");
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Pinch-zoom without keyboard (scale 2, height 422 -> normalized 844) must stay unset.
+    vvScale = 2;
+    vvHeight = 422;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Pinch-zoom where scaled height exceeds innerHeight (scale 2, height 500 -> 1000 > 844)
+    // must not inflate baseline.height and stick data-virtual-keyboard="true" after unzooming.
+    vvScale = 2;
+    vvHeight = 500;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    vvScale = 1;
+    vvHeight = 844;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).not.toHaveAttribute("data-virtual-keyboard");
+
+    // Keyboard opening while zoomed (scale 2, height 270 -> normalized 540) flags keyboard.
+    vvScale = 2;
+    vvHeight = 270;
+    flushSync(() => {
+      vvTarget.dispatchEvent(new Event("resize"));
+    });
+    await expect.element(workspace).toHaveAttribute("data-virtual-keyboard", "true");
+  } finally {
+    if (originalVv) {
+      Object.defineProperty(window, "visualViewport", originalVv);
+    } else {
+      Reflect.deleteProperty(window, "visualViewport");
+    }
+    await page.viewport(prevW, prevH);
   }
 });

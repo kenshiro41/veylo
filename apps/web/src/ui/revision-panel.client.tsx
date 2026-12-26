@@ -86,8 +86,9 @@ function useHistoryPages(itemId: string | null) {
       !state.hasMore ||
       !state.nextCursor ||
       state.loadingMore
-    )
+    ) {
       return;
+    }
     const cursor = state.nextCursor;
     const seq = ++requestSeqRef.current;
     setState((current) =>

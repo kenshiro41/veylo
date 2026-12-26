@@ -18,9 +18,9 @@ import {
 } from "@/application/account/passkeys.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { ApiError, api } from "@veylo/api-client";
+import { api, isApiErrorCode } from "@veylo/api-client";
 import { decryptAccountDisplayName } from "@veylo/crypto";
-import { type Envelope, isRecord, type KeyBundle, type Session } from "@veylo/shared";
+import { type Envelope, type KeyBundle, type Session } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 type PostSpareParams = {
@@ -63,8 +63,9 @@ function maybeSignalChangedSpareName(params: {
   decrypted: string | undefined;
 }) {
   const { guard, rpId, previousEnvelope, serverEnvelope, decrypted } = params;
-  if (!serverEnvelope || !decrypted || sameDisplayNameEnvelope(previousEnvelope, serverEnvelope))
+  if (!serverEnvelope || !decrypted || sameDisplayNameEnvelope(previousEnvelope, serverEnvelope)) {
     return;
+  }
   schedulePasskeyDisplayNameSignal(guard, {
     rpId,
     userId: guard.bundleId,
@@ -137,8 +138,9 @@ async function applyPostSpareDisplayName(
   if (
     sameDisplayNameEnvelope(current.encryptedDisplayName, nextEnvelope) &&
     useVault.getState().accountDisplayName === decrypted
-  )
+  ) {
     return current;
+  }
   await cacheDisplayNameSafely(params.store, nextEnvelope);
   if (!isActiveApprovedCloudVault(params.guard)) return null;
   const { session: updated } = commitProfileDisplayNameState({
@@ -172,12 +174,7 @@ export async function reconcilePostSpareDisplayName(params: PostSpareParams): Pr
 }
 
 function isDisplayNameConflict(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    error.status === 409 &&
-    isRecord(error.data) &&
-    error.data.error === "DISPLAY_NAME_CONFLICT"
-  );
+  return isApiErrorCode(error, "DISPLAY_NAME_CONFLICT", 409);
 }
 
 export async function registerSpareWithFreshDisplayName(params: {

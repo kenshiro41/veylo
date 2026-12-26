@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { PQ_REVIEW, PQ_SUITE } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
-import { api, ApiError, setTurnstileHandler } from "./index";
+import { api, ApiError, isApiErrorCode, setTurnstileHandler } from "./index";
 import { request } from "./transport";
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,21 +35,23 @@ it("keeps the current verification handler when an older registration is removed
     removeCurrent();
   }
 });
-it.each([
+it.for([
   ["headers", false],
   ["headers", true],
   ["body", false],
   ["body", true],
 ] as const)(
   "times out stalled %s with caller signal: %s",
-  async (stage, withCaller) => {
+  { timeout: 1000 },
+  async ([stage, withCaller]) => {
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
     const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
       const signal = init?.signal;
-      if (stage === "headers")
+      if (stage === "headers") {
         return new Promise<Response>((_resolve, reject) => {
           signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
+      }
       return new Response(
         new ReadableStream({
           start(stream) {
@@ -68,7 +71,6 @@ it.each([
     expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
     expect(fetch).toHaveBeenCalledTimes(1);
   },
-  1000,
 );
 it("waits for human verification and retries only the rejected request once", async () => {
   const fetch = vi
@@ -124,7 +126,7 @@ it("performs an uncached GET with same-origin credentials and no JSON body", asy
     signal: expect.any(AbortSignal) as unknown,
   });
 });
-it.each([null, {}, [], "", false, 0])(
+it.for([null, {}, [], "", false, 0])(
   "serializes %j as a POST body with CSRF headers",
   async (body) => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
@@ -135,7 +137,11 @@ it.each([null, {}, [], "", false, 0])(
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify(body),
-        headers: { "Content-Type": "application/json", "X-Veylo-Request": "1" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Veylo-Request": "1",
+          ...(PQ_REVIEW && { "X-Veylo-Suite": PQ_SUITE }),
+        },
       }) as unknown,
     );
   },
@@ -242,7 +248,7 @@ it("also times out the request retried after human verification", async () => {
     unregister();
   }
 }, 1000);
-it.each([400, 401, 403, 409, 429, 500])(
+it.for([400, 401, 403, 409, 429, 500])(
   "preserves status %i and server details in ApiError",
   async (status) => {
     const data = { error: "rejected", version: 2 };
@@ -301,7 +307,7 @@ it("validates push and pull responses and retains complete sync events", async (
   await expect(api.v1.sync.pull(1)).rejects.toThrow();
 });
 
-it.each([
+it.for([
   [401, "<html><body>401 Unauthorized</body></html>", "text/html"],
   [401, "", "text/plain"],
   [502, "<html><body>502 Bad Gateway</body></html>", "text/html"],
@@ -310,7 +316,7 @@ it.each([
   [503, "", ""],
 ] as const)(
   "converts non-JSON or empty %i error responses (%j) into ApiError instead of SyntaxError",
-  async (status, body, contentType) => {
+  async ([status, body, contentType]) => {
     const headers = contentType ? { "Content-Type": contentType } : undefined;
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status, headers })));
     const error = await request("/sync").catch((e: unknown) => e);
@@ -319,7 +325,7 @@ it.each([
   },
 );
 
-it.each([false, true])(
+it.for([false, true])(
   "replays a challenged registration only within its monotonic wait budget: expired=%s",
   async (expired) => {
     const fetch = vi
@@ -381,4 +387,39 @@ it("requests explicit manual retry instead of automatic challenge when a bounded
   } finally {
     unregister();
   }
+});
+
+it("normalizes structured error codes on ApiError and checks them safely with isApiErrorCode", () => {
+  const revoked = new ApiError(401, { error: "DEVICE_REVOKED" });
+  expect(revoked.code).toBe("DEVICE_REVOKED");
+  expect(isApiErrorCode(revoked, "DEVICE_REVOKED")).toBe(true);
+  expect(isApiErrorCode(revoked, "DEVICE_REVOKED", 401)).toBe(true);
+  expect(isApiErrorCode(revoked, "DEVICE_REVOKED", 403)).toBe(false);
+  expect(isApiErrorCode(revoked, ["AUTH_RETRY", "DEVICE_REVOKED"], 401)).toBe(true);
+  expect(isApiErrorCode(revoked, ["AUTH_RETRY", "DEVICE_SWITCH_RETRY"], 401)).toBe(false);
+
+  const unknownCode = new ApiError(400, { error: "FUTURE_UNKNOWN_CODE" });
+  expect(unknownCode.code).toBe("FUTURE_UNKNOWN_CODE");
+  expect(isApiErrorCode(unknownCode, "FUTURE_UNKNOWN_CODE", 400)).toBe(true);
+
+  for (const data of [
+    null,
+    undefined,
+    "plain text",
+    [],
+    {},
+    { error: "" },
+    { error: 123 },
+    { error: null },
+  ]) {
+    const err = new ApiError(500, data);
+    expect(err.code).toBeUndefined();
+    expect(isApiErrorCode(err, "")).toBe(false);
+    expect(isApiErrorCode(err, "REQUEST_FAILED", 500)).toBe(false);
+  }
+
+  expect(isApiErrorCode(new Error("DEVICE_REVOKED"), "DEVICE_REVOKED")).toBe(false);
+  expect(
+    isApiErrorCode({ status: 401, data: { error: "DEVICE_REVOKED" } }, "DEVICE_REVOKED", 401),
+  ).toBe(false);
 });

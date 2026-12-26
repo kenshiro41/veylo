@@ -50,8 +50,9 @@ async function commitLocalBundleUpdate(params: {
       throw new Error("保管庫はロックされています");
     }
     await store.transaction("rw", store.meta, async () => {
-      if (JSON.stringify(await store.bundle()) !== JSON.stringify(expectedBundle))
+      if (JSON.stringify(await store.bundle()) !== JSON.stringify(expectedBundle)) {
         throw new Error("別のタブで鍵が更新されました。再度保管庫を開いてからやり直してください");
+      }
       await write();
     });
     publishCommittedKeyBundle({

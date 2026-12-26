@@ -2,6 +2,8 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { runtime } from "@/application/vault-runtime.client";
 import {
+  markPageDirty,
+  updatePage,
   save,
   switchWorkspace,
   syncNow,
@@ -9,16 +11,24 @@ import {
   useVault,
   watchVault,
 } from "@/application/vault.client";
+import {
+  pendingWorkspaceAttachments,
+  workspaceDraftScope,
+} from "@/application/workspaces/workspace-drafts.client";
 import { createItem, pageMetadata } from "../packages/core/src/index";
 import {
+  decryptItem,
   encryptAttachment,
   encryptItem,
   encryptPageMetadata,
   newWorkspace,
+  rotateWorkspace,
   unlockWorkspaces,
 } from "../packages/crypto/src/index";
 import {
   keyBundleSchema,
+  mutationSchema,
+  type SyncEvent,
   navigationEvent,
   streamRequestSchema,
   syncFingerprint,
@@ -27,6 +37,7 @@ import {
   type Workspace,
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
+import { jsonBody } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -195,29 +206,57 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
   }
 });
 
-it("refreshes a removed workspace and returns to personal notes", async () => {
-  const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
-  await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
-  await switchWorkspace(workspace.id);
-  await cloud([personalWorkspace(), workspace]);
-  const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
-    return syncPullResponse(path, []);
-  });
-  vi.stubGlobal("fetch", fetch);
-  const { send, stop } = watch();
-  try {
-    send(await status(0, [personalWorkspace()]));
-    await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
-    expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([
-      personalWorkspace().id,
-    ]);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
-  } finally {
-    stop();
-  }
-});
+it.for([false, true])(
+  "flushes before revocation without sending the draft (quota failure=%s)",
+  async (failed) => {
+    const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
+    await switchWorkspace(workspace.id);
+    const item = createItem();
+    await save(item);
+    const previous = await currentDb().queue.toArray();
+    const key = requireValue(runtime.keys.get(workspace.id));
+    await cloud([personalWorkspace(), workspace]);
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
+      return syncPullResponse(path, []);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { send, stop } = watch();
+    const flush = () => {
+      updatePage(item.id, { title: "Offline draft" }).catch(() => {});
+    };
+    markPageDirty(item.id);
+    if (failed) {
+      vi.spyOn(currentDb(), "save").mockRejectedValueOnce(
+        new DOMException("full", "QuotaExceededError"),
+      );
+    }
+    window.addEventListener("veylo:flush", flush, { once: true });
+    try {
+      send(await status(0, [personalWorkspace()]));
+      await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
+      expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([
+        personalWorkspace().id,
+      ]);
+      expect(useVault.getState().items).toEqual([]);
+      const queue = await currentDb().queue.toArray();
+      if (failed) {
+        expect(queue).toEqual(previous);
+        expect(useVault.getState().error).toContain("破棄");
+      } else {
+        expect(queue).toHaveLength(1);
+        expect(queue[0].item.vaultId).toBe(workspace.id);
+        expect(await decryptItem(key, queue[0].item)).toMatchObject({ title: "Offline draft" });
+      }
+      expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
+    } finally {
+      window.removeEventListener("veylo:flush", flush);
+      stop();
+    }
+  },
+);
 
 it("checks history when a saved ACK is newer than the server head and the pull cursor", async () => {
   await cloud();
@@ -236,7 +275,7 @@ it("checks history when a saved ACK is newer than the server head and the pull c
   }
 });
 
-it.each([false, true])(
+it.for([false, true])(
   "triggers sync on WS status when db.queue is empty but an unuploaded attachment exists (selective=%s)",
   async (selective) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -274,7 +313,7 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
+it.for([false, true])(
   "does not trigger WS status sync for non-writable uploaded=0 attachments, and uploads them once write role is restored (selective=%s)",
   async (selective) => {
     const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -345,5 +384,69 @@ it.each([false, true])(
       stop();
       onlineSpy.mockRestore();
     }
+  },
+);
+
+it.for([false, true])(
+  "does not retry held drafts on unchanged WS status and syncs new edits (selective=%s)",
+  async (selective) => {
+    const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+    const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+    await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+    const oldKey = requireValue(initial.keys.get(workspace.id));
+    const old = createItem();
+    const draft = await encryptItem(oldKey, workspace.id, 1, old.id, old);
+    await currentDb().save(draft);
+    const asset = await encryptAttachment(oldKey, workspace.id, 1, new Uint8Array([1]));
+    await currentDb().attachments.put({ id: asset.id, asset, uploaded: 0 });
+    const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+    const list = [personalWorkspace(), current];
+    await currentDb().meta.put({ key: "workspaces", value: list });
+    await switchWorkspace(current.id);
+    await cloud(list);
+    const events: SyncEvent[] = [];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json(list);
+      if (path === `/api/files/${asset.id}`) return Response.json({}, { status: 404 });
+      if (path === "/api/sync" && init?.method === "POST") {
+        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+        const event = syncEvent(item, baseVersion + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      }
+      return syncPullResponse(path, events);
+    });
+    vi.stubGlobal("fetch", fetch);
+    await syncNow();
+    expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(1);
+    expect(await currentDb().queueByVault(workspace.id)).toHaveLength(1);
+
+    const base = await status(0, list);
+    const heartbeat = v.parse(syncStatusSchema, selective ? { ...base, selective: true } : base);
+    useVault.setState({ selected: null });
+    fetch.mockClear();
+    await syncStatus(heartbeat, current.id, current.id);
+    await syncStatus(heartbeat, current.id, current.id);
+    expect(runtime.syncDone).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const fresh = createItem();
+    await save(fresh);
+    await syncStatus(heartbeat, current.id, current.id);
+    await runtime.syncDone;
+    expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
+    expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(0);
+    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+      old.id,
+    ]);
+    expect((await currentDb().attachments.get(asset.id))?.uploaded).toBe(0);
+    const newScope = workspaceDraftScope(
+      { ...current, membershipId: crypto.randomUUID() },
+      initial.bundle.id,
+    );
+    expect(await pendingWorkspaceAttachments(currentDb(), current.id, newScope)).toEqual([
+      { id: asset.id, asset, uploaded: 0 },
+    ]);
   },
 );

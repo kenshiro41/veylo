@@ -1,13 +1,23 @@
 import { sql } from "drizzle-orm";
-import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  sqliteTable,
+  text,
+  integer,
+  index,
+  primaryKey,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import type {
   Workspace,
+  WorkspaceCheckpoint,
+  WorkspaceKeyGrant,
   Envelope,
   KeyBundle,
   EncryptedItem,
   OobApprovalRequest,
   OobApprovalReceipt,
 } from "@veylo/shared";
+import type { KeyHistorySegment } from "@veylo/shared/key-history";
 
 export const users = sqliteTable("users", {
   id: text().primaryKey(),
@@ -17,6 +27,7 @@ export const users = sqliteTable("users", {
   recoveryPublicKey: text(),
   accessKeyVersion: integer().notNull().default(1),
   encryptedDisplayName: text({ mode: "json" }).$type<Envelope>(),
+  minDeviceSuite: integer().notNull().default(1),
 });
 export const devices = sqliteTable(
   "devices",
@@ -66,8 +77,13 @@ export const sessions = sqliteTable(
     reauthAt: integer().notNull(),
     createdAt: integer().notNull(),
     credentialId: text(),
+    lastActivityAt: integer(),
+    familyId: text(),
   },
-  (t) => [index("sessions_user_expires").on(t.userId, t.expiresAt)],
+  (t) => [
+    index("sessions_user_expires").on(t.userId, t.expiresAt),
+    index("sessions_family").on(t.familyId),
+  ],
 );
 export const vaults = sqliteTable(
   "vaults",
@@ -98,6 +114,17 @@ export const vaultKeys = sqliteTable(
     updatedAt: integer().notNull(),
   },
   (t) => [uniqueIndex("vault_keys_version").on(t.vaultId, t.keyVersion)],
+);
+export const keyHistorySegments = sqliteTable(
+  "key_history_segments",
+  {
+    vaultId: text()
+      .notNull()
+      .references(() => vaults.id),
+    keyVersion: integer().notNull(),
+    segment: text({ mode: "json" }).$type<KeyHistorySegment>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.vaultId, t.keyVersion] })],
 );
 export const syncEvents = sqliteTable(
   "sync_events",
@@ -132,6 +159,7 @@ export const challenges = sqliteTable("auth_challenges", {
       "reauth",
       "add-passkey",
       "device-grant",
+      "workspace-grant",
       "device-approval-request",
       "device-recover",
       "device-enroll",
@@ -143,6 +171,20 @@ export const challenges = sqliteTable("auth_challenges", {
   deviceId: text().notNull(),
   expiresAt: integer().notNull(),
 });
+export const registrationKeyHistory = sqliteTable(
+  "registration_key_history",
+  {
+    challengeId: text().notNull(),
+    vaultId: text().notNull(),
+    keyVersion: integer().notNull(),
+    segment: text({ mode: "json" }).$type<KeyHistorySegment>().notNull(),
+    expiresAt: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.challengeId, t.vaultId, t.keyVersion] }),
+    index("registration_key_history_expiry").on(t.expiresAt),
+  ],
+);
 export const deviceKeyGrants = sqliteTable(
   "device_key_grants",
   {
@@ -201,7 +243,53 @@ export const workspaces = sqliteTable("workspaces", {
     .notNull()
     .references(() => users.id),
   metadata: text({ mode: "json" }).$type<Envelope>(),
+  rotationPending: integer({ mode: "boolean" }).notNull().default(false),
+  lastRotationCommit: text(),
+  lastRotationDigest: text(),
+  lastRotationCheckpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>(),
 });
+export const workspaceRotationCheckpoints = sqliteTable(
+  "workspace_rotation_checkpoints",
+  {
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    keyVersion: integer().notNull(),
+    digest: text().notNull(),
+    checkpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.keyVersion] })],
+);
+export const workspaceKeyGrants = sqliteTable(
+  "workspace_key_grants",
+  {
+    id: text().primaryKey(),
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    keyVersion: integer().notNull(),
+    membershipId: text().notNull(),
+    targetUserId: text()
+      .notNull()
+      .references(() => users.id),
+    targetDeviceId: text()
+      .notNull()
+      .references(() => devices.id),
+    targetKeyFingerprint: text().notNull(),
+    approverDeviceId: text().notNull(),
+    approverSignPublicKey: text().notNull(),
+    approverKeyFingerprint: text().notNull(),
+    suite: text().$type<WorkspaceKeyGrant["suite"]>().notNull(),
+    ephemeralPublicKey: text().notNull(),
+    wrappedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+    signature: text().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [
+    uniqueIndex("workspace_key_grants_target").on(t.workspaceId, t.targetDeviceId),
+    index("workspace_key_grants_membership").on(t.workspaceId, t.membershipId),
+  ],
+);
 export const workspaceMembers = sqliteTable(
   "workspace_members",
   {
@@ -216,6 +304,7 @@ export const workspaceMembers = sqliteTable(
     role: text({ enum: ["viewer", "editor"] })
       .notNull()
       .default("editor"),
+    joinedKeyVersion: integer().notNull().default(1),
   },
   (t) => [
     uniqueIndex("workspace_members_user").on(t.workspaceId, t.userId),
@@ -234,3 +323,35 @@ export const workspaceInvitations = sqliteTable("workspace_invitations", {
     .notNull()
     .default("editor"),
 });
+export const authFailureLimits = sqliteTable(
+  "auth_failure_limits",
+  {
+    keyHash: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    scope: text({
+      enum: ["reauth_account", "reauth_passkey", "device_recover", "recovery_key_register"],
+    }).notNull(),
+    failures: integer().notNull(),
+    windowEndsAt: integer().notNull(),
+    blockedUntil: integer().notNull(),
+  },
+  (t) => [
+    index("auth_failure_limits_user").on(t.userId),
+    index("auth_failure_limits_expiry").on(t.windowEndsAt),
+  ],
+);
+
+export const compromiseTargets = sqliteTable(
+  "compromise_targets",
+  {
+    userId: text()
+      .notNull()
+      .references(() => users.id),
+    scopeId: text().notNull(),
+    owner: integer({ mode: "boolean" }).notNull(),
+    requiredVersion: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.scopeId] })],
+);

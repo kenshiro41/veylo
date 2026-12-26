@@ -1,5 +1,5 @@
 import { Dexie, type EntityTable, type Transaction } from "dexie";
-import { type EncryptedItem } from "@veylo/shared";
+import { type EncryptedItem, type Mutation } from "@veylo/shared";
 
 type HistoryOrderKey = [
   itemId: string,
@@ -23,6 +23,8 @@ export interface LocalRevision {
   baseVersion?: number;
   // Immutable earliest CAS base for this revision; null for a restored snapshot with unknown origin.
   initialBaseVersion?: number | null;
+  // Earliest key generation of an unconfirmed draft carried across local edits.
+  draftKeyVersion?: number;
   localOrder?: number;
   historyOrder: HistoryOrderKey;
 }
@@ -91,6 +93,55 @@ async function bumpHistoryEpochInMeta(
   return next;
 }
 
+export async function pendingDraftKeyVersion(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: EncryptedItem,
+): Promise<number> {
+  const revision = await revisions.get(item.revisionId);
+  if (revision?.version !== undefined) return item.keyVersion;
+  if (revision?.draftKeyVersion !== undefined) return revision.draftKeyVersion;
+  if (item.keyVersion === 1) return item.keyVersion;
+  // Recover provenance from revisions written before the explicit marker was introduced.
+  const history = await revisions.where("itemId").equals(item.id).toArray();
+  const confirmedOrder = history.reduce(
+    (order, row) => (row.version === undefined ? order : Math.max(order, row.localOrder ?? 0)),
+    0,
+  );
+  return history.reduce((version, row) => {
+    if (row.version !== undefined || (row.localOrder ?? 0) < confirmedOrder) return version;
+    return Math.min(version, row.draftKeyVersion ?? row.item.keyVersion);
+  }, item.keyVersion);
+}
+
+async function nextDraftKeyVersion(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: EncryptedItem,
+  pending: Mutation | undefined,
+) {
+  if (!pending || item.keyVersion === 1) return item.keyVersion;
+  const revision = await revisions.get(pending.id);
+  if (revision?.version !== undefined) return item.keyVersion;
+  return Math.min(item.keyVersion, await pendingDraftKeyVersion(revisions, pending.item));
+}
+
+export async function createPendingRevision(
+  revisions: EntityTable<LocalRevision, "id">,
+  item: EncryptedItem,
+  pending: Mutation | undefined,
+  { baseVersion, localOrder }: { baseVersion: number; localOrder: number },
+): Promise<LocalRevision> {
+  const draftKeyVersion = await nextDraftKeyVersion(revisions, item, pending);
+  return withHistoryOrder({
+    id: item.revisionId,
+    itemId: item.id,
+    item,
+    baseVersion,
+    initialBaseVersion: baseVersion,
+    ...(item.keyVersion > 1 ? { draftKeyVersion } : {}),
+    localOrder,
+  });
+}
+
 export function latestConfirmedRevision(
   revisions: EntityTable<LocalRevision, "id">,
   item: { id: string; vaultId: string },
@@ -109,21 +160,24 @@ export async function assertConfirmedRevisionIdentity(
 ): Promise<LocalRevision | undefined> {
   const { itemId, revisionId, version } = target;
   const known = await revisions.get(revisionId);
-  if (known?.version && known.version !== version)
+  if (known?.version && known.version !== version) {
     throw new Error("過去の暗号文の再送を検出しました");
+  }
   if (
     known?.version === undefined &&
     typeof known?.initialBaseVersion === "number" &&
     version <= known.initialBaseVersion
-  )
+  ) {
     throw new Error("未送信ページの基準版と同期応答が一致しません");
+  }
   // The pending flag separates confirmed versions from drafts with the same baseVersion.
   const confirmed = await revisions
     .where("historyOrder")
     .between([itemId, version, 0], [itemId, version, 1], true, false)
     .primaryKeys();
-  if (confirmed.some((id) => id !== revisionId))
+  if (confirmed.some((id) => id !== revisionId)) {
     throw new Error("同期データの差し替えを検出しました");
+  }
   return known;
 }
 

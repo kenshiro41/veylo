@@ -2,6 +2,9 @@ import * as v from "valibot";
 import { oobApprovalCommitSchema } from "./device-approval";
 import {
   deviceKeyGrantSchema,
+  PQ_REVIEW,
+  legacySignature,
+  migrationProofSchema,
   deviceProofSchema,
   fingerprintSchema,
   recoveryPublicKeySchema,
@@ -15,6 +18,7 @@ import {
   workspaceRoleSchema,
   workspaceSchema,
 } from "./index";
+import { keyHistoryDigestSchema, keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import {
   accountDisplayNameEnvelopeSchema,
   accountDisplayNameSchema,
@@ -22,6 +26,11 @@ import {
   idSchema,
 } from "./primitives";
 import { checkedObject, checkedStrictObject } from "./validation";
+import {
+  MAX_WORKSPACE_ROTATION_DEVICES,
+  workspaceCheckpointSchema,
+  workspaceGrantPayloadSchema,
+} from "./workspace-grants";
 
 // WebAuthn's ceremony-specific verification remains on the server. This guard
 // preserves the existing opaque JSON object check without importing its SDK.
@@ -41,7 +50,18 @@ export const loginOptionsBodySchema = checkedObject({
 export type LoginOptionsBody = v.InferInput<typeof loginOptionsBodySchema>;
 
 export const authVerifyBodySchema = <T>() =>
-  checkedObject({ response: passkeyResponseSchema<T>(), deviceProof: deviceProofSchema });
+  checkedObject({
+    response: passkeyResponseSchema<T>(),
+    deviceProof: PQ_REVIEW
+      ? v.union([
+          deviceProofSchema,
+          checkedObject({
+            ...migrationProofSchema.pipe[1].entries,
+            stagedProof: v.optional(deviceProofSchema),
+          }),
+        ])
+      : deviceProofSchema,
+  });
 export type AuthVerifyBody = v.InferInput<ReturnType<typeof authVerifyBodySchema<PasskeyResponse>>>;
 
 export const registerOptionsSchema = checkedObject({
@@ -127,11 +147,23 @@ export const passkeyVerifyBodySchema = <T>() =>
       })
   >();
 
+export const MAX_KEY_UPDATE_GRANTS = 64;
+
+export const compromiseStartSchema = checkedStrictObject({ expectedUserId: idSchema });
 export const keysUpdateSchema = checkedStrictObject({
+  recoveryChange: v.optional(
+    checkedStrictObject({
+      recoveryPublicKey: recoveryPublicKeySchema,
+      previousSignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
+      legacyDeviceSignature: v.optional(legacySignature),
+      recoverySignature: signatureSchema,
+      deviceProof: deviceProofSchema,
+    }),
+  ),
   bundle: keyBundleSchema,
   baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   nextAccessKeyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
-  grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(64))),
+  grants: v.optional(v.pipe(v.array(deviceKeyGrantSchema), v.maxLength(MAX_KEY_UPDATE_GRANTS))),
 });
 export type KeysUpdateBody = v.InferOutput<typeof keysUpdateSchema>;
 
@@ -176,18 +208,32 @@ export const workspaceCreateSchema = checkedObject({
   metadata: envelopeSchema,
 });
 
-export const workspaceUpdateSchema = checkedObject({ metadata: envelopeSchema });
-// The original client permits nullable metadata from cached Workspace values;
-// keep that public type while the server continues rejecting null.
-export type WorkspaceUpdateBody = {
-  metadata: v.InferInput<typeof workspaceUpdateSchema>["metadata"] | null;
-};
-
-export const workspaceStopSharingSchema = checkedObject({
-  access: workspaceAccessSchema,
+export const workspaceUpdateSchema = checkedObject({
   metadata: envelopeSchema,
-  baseVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1), v.maxValue(100)),
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
+export type WorkspaceUpdateBody = v.InferInput<typeof workspaceUpdateSchema>;
+
+export const workspaceStopSharingSchema = v.pipe(
+  checkedObject({
+    access: workspaceAccessSchema,
+    metadata: envelopeSchema,
+    baseVersion: v.pipe(
+      v.number(),
+      v.safeInteger(),
+      v.minValue(1),
+      v.maxValue(Number.MAX_SAFE_INTEGER - 1),
+    ),
+    history: v.optional(keyHistorySegmentSchema),
+  }),
+  v.check(({ baseVersion, history, access }) =>
+    history
+      ? history.kind === "workspace" &&
+        history.head.keyVersion === baseVersion + 1 &&
+        access.wrappedKey.data.length === 64
+      : baseVersion < MAX_LEGACY_KEYS,
+  ),
+);
 export type WorkspaceStopSharingBody = v.InferInput<typeof workspaceStopSharingSchema>;
 
 export const workspaceMemberUpdateSchema = checkedObject({ role: workspaceRoleSchema });
@@ -199,11 +245,19 @@ export const invitationTokenSchema = checkedObject({
 });
 export type InvitationTokenBody = v.InferInput<typeof invitationTokenSchema>;
 
+export const workspaceInvitationHistorySchema = checkedObject({
+  ...invitationTokenSchema.pipe[1].entries,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
+  atOrBelow: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
+});
+export type WorkspaceInvitationHistoryBody = v.InferInput<typeof workspaceInvitationHistorySchema>;
+
 export const workspaceInvitationCreateSchema = checkedObject({
   ...invitationTokenSchema.pipe[1].entries,
   encryptedKey: envelopeSchema,
   keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1)), 1),
   role: v.optional(workspaceRoleSchema, "editor"),
+  historyDigest: v.optional(keyHistoryDigestSchema),
 });
 // Keep the client's explicit keyVersion/role while accepting legacy omissions
 // at the server boundary.
@@ -211,9 +265,60 @@ export type WorkspaceInvitationCreateBody = v.InferOutput<typeof workspaceInvita
 
 export const workspaceJoinSchema = checkedObject({
   ...invitationTokenSchema.pipe[1].entries,
+  membershipId: idSchema,
   access: workspaceAccessSchema,
+  keyVersion: v.nonOptional(workspaceSchema.pipe[1].entries.keyVersion),
+  historyDigest: v.optional(keyHistoryDigestSchema),
 });
 export type WorkspaceJoinBody = v.InferInput<typeof workspaceJoinSchema>;
+
+export const workspaceRotateSchema = v.pipe(
+  checkedObject({
+    rotationId: idSchema,
+    baseVersion: v.pipe(
+      v.number(),
+      v.safeInteger(),
+      v.minValue(1),
+      v.maxValue(Number.MAX_SAFE_INTEGER - 1),
+    ),
+    baseMetadata: v.nullable(envelopeSchema),
+    metadata: envelopeSchema,
+    history: keyHistorySegmentSchema,
+    removedMembershipIds: v.pipe(v.array(idSchema), v.maxLength(256)),
+    checkpoint: workspaceCheckpointSchema,
+    grants: v.pipe(
+      v.array(workspaceGrantPayloadSchema),
+      v.maxLength(MAX_WORKSPACE_ROTATION_DEVICES),
+    ),
+  }),
+  v.check(
+    ({ rotationId, baseVersion, metadata, history, removedMembershipIds, checkpoint, grants }) => {
+      const nextVersion = baseVersion + 1;
+      return (
+        history.kind === "workspace" &&
+        history.head.keyVersion === nextVersion &&
+        checkpoint.rotationId === rotationId &&
+        checkpoint.keyVersion === nextVersion &&
+        metadata.iv === checkpoint.metadata.iv &&
+        metadata.data === checkpoint.metadata.data &&
+        JSON.stringify(removedMembershipIds.toSorted()) ===
+          JSON.stringify(checkpoint.removedMembershipIds.toSorted()) &&
+        checkpoint.historyDigest === history.head.digest &&
+        new Set(removedMembershipIds).size === removedMembershipIds.length &&
+        grants.every(
+          (grant) =>
+            grant.keyVersion === nextVersion &&
+            grant.historyDigest === history.head.digest &&
+            grant.workspaceId === checkpoint.workspaceId,
+        )
+      );
+    },
+  ),
+);
+export type WorkspaceRotateBody = v.InferInput<typeof workspaceRotateSchema>;
+
+export const workspaceGrantClaimSchema = checkedObject({ deviceProof: deviceProofSchema });
+export type WorkspaceGrantClaimBody = v.InferInput<typeof workspaceGrantClaimSchema>;
 
 export const syncCursorSchema = v.pipe(
   v.string(),

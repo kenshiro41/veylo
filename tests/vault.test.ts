@@ -86,7 +86,7 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   expect(useVault.getState().items).toEqual([item]);
   await expect(renameWorkspace(" ")).rejects.toThrow("名前を入力");
 });
-it.each(["personal", "shared"])(
+it.for(["personal", "shared"])(
   "keeps pending %s edits visible and syncs them after switching workspaces",
   async (source) => {
     const personal = requireValue(useVault.getState().workspaceId);
@@ -162,7 +162,7 @@ it("retains pending shared edits after a background upload fails and retries wit
   expect(await currentDb().queue.count()).toBe(0);
   expect(useVault.getState()).toMatchObject({ pending: 0, workspaceId: personal, items: [] });
 });
-it.each(["removed", "conflicted"])(
+it.for(["removed", "conflicted"])(
   "keeps pending edits visible when their inactive workspace is %s",
   async (condition) => {
     const personal = requireValue(useVault.getState().workspaceId);
@@ -176,15 +176,21 @@ it.each(["removed", "conflicted"])(
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
       if (path === "/api/workspaces") return Response.json(condition === "removed" ? [] : [shared]);
-      if (init?.method === "POST")
+      if (init?.method === "POST") {
         return Response.json({ item: queued.item, version: 1 }, { status: 409 });
+      }
       return Response.json({ events: [], cursor: 0, more: false });
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
     await syncNow();
     expect(await currentDb().queue.toArray()).toEqual([queued]);
-    expect(useVault.getState()).toMatchObject({ pending: 1, workspaceId: personal, items: [] });
+    expect(useVault.getState()).toMatchObject({
+      pending: 1,
+      workspaceId: personal,
+      items: [],
+      syncStatus: "同期未完了",
+    });
     expect(await currentDb().conflicts.count()).toBe(condition === "conflicted" ? 1 : 0);
     expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(
       condition === "conflicted" ? 1 : 0,
@@ -245,7 +251,7 @@ it("keeps the current workspace after a missing switch target and permits retry"
   await renameWorkspace("Still usable");
   expect(useVault.getState().workspaces[0].name).toBe("Still usable");
 });
-it.each(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
+it.for(["id", "owner"])("rejects a cached personal workspace with a forged %s", async (field) => {
   const personalId = requireValue(useVault.getState().workspaceId);
   await lockVault();
   await currentDb().meta.put({
@@ -268,13 +274,15 @@ it("creates, renames and invites to a shared workspace, then joins with another 
     if (path === "/api/keys") return { bundle: useVault.getState().bundle, version: 1 };
     if (path.startsWith("/api/sync")) return { events: [], cursor: 0, more: false };
     if (path === "/api/workspaces") created = v.parse(workspaceSchema, body);
-    if (path.endsWith("/invitations"))
+    if (path.endsWith("/invitations")) {
       invitation = v.parse(
         checkedObject({ id: idSchema, token: v.string(), encryptedKey: envelopeSchema }),
         body,
       );
-    if (path === "/api/workspaces/invitations/preview")
-      return { ...created, encryptedKey: requireValue(invitation).encryptedKey };
+    }
+    if (path === "/api/workspaces/invitations/preview") {
+      return { ...created, keyVersion: 1, encryptedKey: requireValue(invitation).encryptedKey };
+    }
     return {};
   });
   useVault.setState({ session: testSession() });
@@ -321,7 +329,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
   await expect(inviteToWorkspace()).rejects.toThrow("所有者");
   await expect(joinWorkspace(code)).rejects.toThrow("既に参加");
 });
-it.each([
+it.for([
   `invalid.${"A".repeat(43)}.${"A".repeat(43)}`,
   `${crypto.randomUUID()}.invalid.${"A".repeat(43)}`,
   `${crypto.randomUUID()}.${"A".repeat(43)}.invalid`,

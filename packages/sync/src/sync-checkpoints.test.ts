@@ -62,7 +62,7 @@ it("rejects another workspace's pull event without changing either sync cursor",
   expect(await db.items.count()).toBe(0);
   expect(await db.revisions.count()).toBe(0);
 });
-it.each(["item", "vault"])(
+it.for(["item", "vault"])(
   "rejects a conflict for a different %s without replacing local data",
   async (field) => {
     const db = store();
@@ -127,7 +127,7 @@ it("retains an orphaned queued change when the server reports a conflict", async
   expect(await db.queue.count()).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
 });
-it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
+it.for(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
   "rejects a mismatched %s acknowledgement without losing the pending edit",
   async (field) => {
     const db = store();
@@ -143,8 +143,9 @@ it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
           if (field === "revision") event.item = { ...event.item, revisionId: crypto.randomUUID() };
           if (field === "item") event.item = { ...event.item, id: crypto.randomUUID() };
           if (field === "version") event.version++;
-          if (field === "ciphertext")
+          if (field === "ciphertext") {
             event.item = { ...event.item, content: { ...event.item.content, data: "AQAB" } };
+          }
           if (field === "vault") event.item = { ...event.item, vaultId: crypto.randomUUID() };
           return event;
         },
@@ -154,6 +155,24 @@ it.each(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
     expect((await db.items.get(item.id))?.version).toBe(0);
   },
 );
+it("rejects an acknowledgement for an inconsistent queued revision", async () => {
+  const db = store();
+  const item = encrypted();
+  await db.save(item);
+  const id = crypto.randomUUID();
+  const queued = { id, item, baseVersion: 0 };
+  await db.queue.delete(item.revisionId);
+  await db.queue.put(queued);
+  await expect(
+    synchronize(db, {
+      async push() {
+        return { item, mutationId: id, cursor: 1, version: 1 };
+      },
+    }),
+  ).rejects.toThrow("一致");
+  expect(await db.queue.toArray()).toEqual([queued]);
+  expect((await db.items.get(item.id))?.version).toBe(0);
+});
 it("skips a queued snapshot superseded by an edit before its turn to send", async () => {
   const db = store();
   const a = encrypted();

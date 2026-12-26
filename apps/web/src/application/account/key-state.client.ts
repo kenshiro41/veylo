@@ -78,11 +78,13 @@ export function assertNoUnappliedKeyState(snapshot: {
 export function assertRecoveryPaths(local: KeyBundle, remote: KeyBundle) {
   if (local.passkeyAccess) {
     if (!remote.passkeyAccess) throw new Error("パスキー解除から旧形式への変更を拒否しました");
-    if ((remote.passkeyAccess.keyVersion ?? 1) < (local.passkeyAccess.keyVersion ?? 1))
+    if ((remote.passkeyAccess.keyVersion ?? 1) < (local.passkeyAccess.keyVersion ?? 1)) {
       throw new Error("鍵バージョンの巻き戻しを検出しました");
+    }
   }
-  if (!preservesRecoveryKeys(local, remote))
+  if (!preservesRecoveryKeys(local, remote)) {
     throw new Error("これまでの復旧キーで開ける鍵が同期データにありません");
+  }
 }
 
 function classifyPendingUpdate(
@@ -92,8 +94,9 @@ function classifyPendingUpdate(
   if (!existingPending) return "advance";
   if (remote.version < existingPending.version) return "stale";
   if (remote.version === existingPending.version) {
-    if (JSON.stringify(existingPending.bundle) !== JSON.stringify(remote.bundle))
+    if (JSON.stringify(existingPending.bundle) !== JSON.stringify(remote.bundle)) {
       throw new Error("鍵データの差し替えを検出しました");
+    }
     return "same";
   }
   if (JSON.stringify(existingPending.bundle) !== JSON.stringify(remote.bundle)) {
@@ -111,8 +114,9 @@ export async function assertKeyCommitAllowed(params: {
   const { store, bundle, version, verified } = params;
   const existingPending = parsePendingKeys((await store.meta.get("pendingKeys"))?.value);
   if (verified) {
-    if (JSON.stringify(existingPending) !== JSON.stringify(verified))
+    if (JSON.stringify(existingPending) !== JSON.stringify(verified)) {
       throw new Error("別のタブで鍵が更新されました。もう一度解除してください");
+    }
   } else if (existingPending) {
     if (version === undefined || version < existingPending.version) {
       throw new Error(
@@ -337,11 +341,13 @@ export async function resolveOpenTarget(store: LocalStore, approval?: unknown) {
 export async function requireCloudForKeyChange(store: LocalStore) {
   const registered = await isRegisteredCloudVault(store);
   const { session } = useVault.getState();
-  if ((registered || session) && (!session?.approved || !navigator.onLine))
+  if ((registered || session) && (!session?.approved || !navigator.onLine)) {
     throw new Error(
       "クラウド登録済みの保管庫の鍵変更には、端末管理でログイン・端末承認を行い、オンラインで操作してください",
     );
-  if (useVault.getState().pendingKeys)
+  }
+  if (useVault.getState().pendingKeys) {
     throw new Error("クラウドの鍵で保管庫を解除してから鍵を変更してください");
+  }
   return !!session;
 }

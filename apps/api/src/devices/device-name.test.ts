@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { deviceName } from "./device-name";
 
-it.each([
+it.for([
   [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
     "Windows · Chrome 142.0.0.0",
@@ -60,11 +60,11 @@ it.each([
   ],
   ["Chromium/142.0.0.0", "OS不明 · Chromium 142.0.0.0"],
   ["Windows NT 10.0", "Windows · ブラウザ不明"],
-])("names %s as %s", (userAgent, expected) => {
+])("names %s as %s", ([userAgent, expected]) => {
   expect(deviceName(userAgent)).toBe(expected);
 });
 
-it.each([undefined, "", "unknown", "curl/8.0"])(
+it.for([undefined, "", "unknown", "curl/8.0"])(
   "does not replace an existing name for an unrecognized user agent %j",
   (userAgent) => expect(deviceName(userAgent)).toBeUndefined(),
 );

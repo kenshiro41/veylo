@@ -11,25 +11,27 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
+import { readSaveBase } from "./conflicts";
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
   assertConfirmedRevisionIdentity,
   confirmRevisionRecord,
+  createPendingRevision,
   nextAppliedLocalOrder,
   queryRevisionsPage,
   rebasePendingRevisionRecords,
   upgradeRevisionsToV3,
-  withHistoryOrder,
   writeConfirmedRevisionRecord,
   type HistoryCursor,
   type LocalRevision,
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export { assertConflictVersion } from "./conflicts";
+export { assertConflictVersion, saveConflictDraft, StaleLocalRevisionError } from "./conflicts";
 export {
   latestConfirmedRevision,
+  pendingDraftKeyVersion,
   withHistoryOrder,
   type HistoryCursor,
   type LocalRevision,
@@ -56,8 +58,9 @@ function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
   const id = v.parse(idSchema, entry.id);
   const reason = parseQuarantineReason(entry.reason);
   const quarantinedAt = entry.quarantinedAt;
-  if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0)
+  if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0) {
     throw new Error("隔離された添付の日時が不正です");
+  }
   return { id, asset: entry.asset, reason, quarantinedAt };
 }
 
@@ -99,8 +102,9 @@ function superseded(
     event.version === stored.version &&
     !pending &&
     stored.item.revisionId !== event.item.revisionId
-  )
+  ) {
     throw new Error("同期データの差し替えを検出しました");
+  }
   return true;
 }
 export class LocalStore extends Dexie {
@@ -182,8 +186,9 @@ export class LocalStore extends Dexie {
   }
   async bundle() {
     const bundle = v.parse(v.optional(keyBundleSchema), (await this.meta.get("bundle"))?.value);
-    if (bundle && this.accountId && bundle.id !== this.accountId)
+    if (bundle && this.accountId && bundle.id !== this.accountId) {
       throw new Error("保管庫のアカウント識別子が一致しません");
+    }
     return bundle;
   }
   revisionsPage(
@@ -202,21 +207,15 @@ export class LocalStore extends Dexie {
   acknowledgeRevision(itemId: string, revisionId: string, version: number): Promise<void> {
     return acknowledgeRevisionRecords(this.revisions, this.meta, { itemId, revisionId, version });
   }
-  async save(item: EncryptedItem) {
+  async save(item: EncryptedItem, expectedRevision?: string | null) {
     await this.transaction("rw", [this.items, this.queue, this.revisions], async () => {
-      const previous = await this.items.get(item.id);
-      const pending = previous && (await this.queue.get(previous.item.revisionId));
-      const baseVersion = pending?.baseVersion ?? previous?.version ?? 0;
-      const localOrder = (previous?.localOrder ?? 0) + 1;
+      const { previous, pending, baseVersion, localOrder } = await readSaveBase(
+        this,
+        item.id,
+        expectedRevision,
+      );
       await this.revisions.put(
-        withHistoryOrder({
-          id: item.revisionId,
-          itemId: item.id,
-          item,
-          baseVersion,
-          initialBaseVersion: baseVersion,
-          localOrder,
-        }),
+        await createPendingRevision(this.revisions, item, pending, { baseVersion, localOrder }),
       );
       await this.items.put({ id: item.id, item, version: previous?.version ?? 0, localOrder });
       await this.queue.where("item.id").equals(item.id).delete();
@@ -231,8 +230,9 @@ export class LocalStore extends Dexie {
         const key = `quarantine:${item.vaultId}:${item.id}`;
         const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
         const current = await this.items.get(item.id);
-        if (current && current.item.vaultId !== item.vaultId)
+        if (current && current.item.vaultId !== item.vaultId) {
           throw new Error("アイテムの保管庫が一致しません");
+        }
         const conflict = await this.conflicts.get(item.id);
         if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
         if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
@@ -293,8 +293,9 @@ export class LocalStore extends Dexie {
       async () => {
         await this.rememberHead(event.item.vaultId, event.cursor);
         const current = await this.items.get(event.item.id);
-        if (current && current.item.vaultId !== event.item.vaultId)
+        if (current && current.item.vaultId !== event.item.vaultId) {
           throw new Error("アイテムの保管庫が一致しません");
+        }
         const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
         const applicable = await this.shouldApply(event, current);
         if (!applicable) return;

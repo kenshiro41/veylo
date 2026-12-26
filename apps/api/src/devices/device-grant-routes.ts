@@ -18,8 +18,9 @@ export async function claimGrant(c: Ctx) {
   recent(c);
   const { userId, id: sessionId, deviceId } = currentSession(c);
   const ch = await consumeChallenge(c, "device-grant");
-  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId)
+  if (ch.userId !== userId || ch.sessionId !== sessionId || ch.deviceId !== deviceId) {
     throw new HTTPException(400);
+  }
   const { deviceProof } = v.parse(claimGrantSchema, await c.req.json());
   const db = accounts(c, true);
   return c.json(await readDeviceGrant(db, { userId, deviceId }, deviceProof, ch.challenge));

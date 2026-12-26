@@ -43,8 +43,9 @@ export async function verifiedCredential(
   } catch {
     throw new HTTPException(400, { message: "PASSKEY_INVALID" });
   }
-  if (!verified.verified || !Object.hasOwn(verified, "registrationInfo"))
+  if (!verified.verified || !Object.hasOwn(verified, "registrationInfo")) {
     throw new HTTPException(400, { message: "PASSKEY_INVALID" });
+  }
   const info = verified.registrationInfo;
   const { credential } = info;
   const rawType = "credentialDeviceType" in info ? info.credentialDeviceType : undefined;

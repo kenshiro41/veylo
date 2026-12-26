@@ -96,16 +96,18 @@ export function derToP1363(der: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 function verifySignatureAlgorithm(algorithm: LocalPasskeyRecord["algorithm"]) {
-  if (algorithm === -7)
+  if (algorithm === -7) {
     return {
       importAlgo: { name: "ECDSA", namedCurve: "P-256" },
       verifyAlgo: { name: "ECDSA", hash: "SHA-256" },
     } as const;
-  if (algorithm === -257)
+  }
+  if (algorithm === -257) {
     return {
       importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
       verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
     } as const;
+  }
   return { importAlgo: { name: "Ed25519" }, verifyAlgo: { name: "Ed25519" } } as const;
 }
 

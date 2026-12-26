@@ -20,9 +20,23 @@ import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
+import {
+  copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
+  listHeldWorkspaceDrafts as listHeldDrafts,
+  recoverHeldWorkspaceDrafts,
+  publishHeldWorkspaceDrafts as publishHeldDrafts,
+} from "@/application/workspaces/workspace-held-drafts.client";
+import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
+import {
+  currentWorkspaceVerificationCode,
+  verifyWorkspaceMemberCode,
+} from "@/application/workspaces/workspace-trust.client";
+import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
+import { requireValue } from "@veylo/shared";
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
+const workspaceRosterActions = createWorkspaceRosterActions(runtime, workspacesActions);
 const readingActions = new VaultReading(runtime, () => actions);
 const pagesActions = new VaultPages(runtime, () => actions);
 const syncActions = new VaultSync(runtime, () => actions);
@@ -54,6 +68,9 @@ const actions: VaultActions = {
   renameWorkspace: workspacesActions.renameWorkspace,
   inviteToWorkspace: workspacesActions.inviteToWorkspace,
   stopSharing: workspacesActions.stopSharing,
+  rotateWorkspaceKeys: workspacesActions.rotateWorkspaceKeys,
+  removeWorkspaceMembers: workspacesActions.removeWorkspaceMembers,
+  leaveWorkspace: workspacesActions.leaveWorkspace,
   joinWorkspace: workspacesActions.joinWorkspace,
   incomingCandidate: readingActions.incomingCandidate,
   assertPageIdentity: readingActions.assertPageIdentity,
@@ -72,6 +89,7 @@ const actions: VaultActions = {
   save: pagesActions.save,
   restoreRevision: pagesActions.restoreRevision,
   updatePage: pagesActions.updatePage,
+  saveEditorBody: pagesActions.saveEditorBody,
   retryLocalSaves: pagesActions.retryLocalSaves,
   add: pagesActions.add,
   movePage: pagesActions.movePage,
@@ -175,7 +193,26 @@ const actions: VaultActions = {
   report: coreActions.report,
   errorMessage: coreActions.errorMessage,
 };
+export function listHeldWorkspaceDrafts() {
+  const state = useVault.getState();
+  if (state.phase !== "open" || !state.bundle || !runtime.store) return Promise.resolve([]);
+  return listHeldDrafts({
+    store: runtime.store,
+    bundle: state.bundle,
+    keys: runtime.keys,
+  });
+}
+
+export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
+  recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, copyHeldDrafts);
+
+export function publishHeldWorkspaceDrafts(workspaceId: string) {
+  workspacesActions.requireWorkspaceCloud();
+  return recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, publishHeldDrafts);
+}
+
 export const {
+  refreshSession,
   markPageDirty,
   hasPageDocument,
   ensurePageDocument,
@@ -187,6 +224,9 @@ export const {
   renameWorkspace,
   inviteToWorkspace,
   stopSharing,
+  rotateWorkspaceKeys,
+  removeWorkspaceMembers,
+  leaveWorkspace,
   joinWorkspace,
   report,
   errorMessage,
@@ -198,6 +238,7 @@ export const {
   save,
   restoreRevision,
   updatePage,
+  saveEditorBody,
   retryLocalSaves,
   add,
   movePage,
@@ -246,6 +287,60 @@ export const {
   openLocalAccount,
   closeLocalAccount,
 } = actions;
+
+export const previewWorkspaceRosterChange = (
+  workspaceId: string,
+  roleChange?: Parameters<typeof workspaceRosterActions.preview>[1],
+  removedIds?: string[],
+) => workspaceRosterActions.preview(workspaceId, roleChange, removedIds);
+export const departedWorkspaceMembers = (workspaceId: string) =>
+  workspaceRosterActions.departed(workspaceId);
+
+export async function workspaceVerificationCode(workspaceId: string) {
+  const store = runtime.requireStore();
+  const userId = requireValue(useVault.getState().bundle?.id ?? useVault.getState().accountId);
+  return currentWorkspaceVerificationCode(
+    store,
+    userId,
+    workspaceId,
+    useVault.getState().session?.deviceId,
+  );
+}
+
+export async function verifyWorkspaceDeviceCode(
+  workspaceId: string,
+  peerUserId: string,
+  code: string,
+) {
+  const store = runtime.requireStore();
+  const state = useVault.getState();
+  const workspace = requireValue(state.workspaces.find((w) => w.id === workspaceId));
+  workspacesActions.requireWorkspaceCloud();
+  const owner = workspace.ownerId === state.bundle?.id;
+  const assertScope = () => {
+    if (
+      runtime.store !== store ||
+      useVault.getState().session !== state.session ||
+      useVault.getState().workspaceId !== workspaceId
+    ) {
+      throw new Error("ワークスペースが切り替わりました");
+    }
+    workspacesActions.requireWorkspaceCloud();
+  };
+  const expectedDevices =
+    owner && navigator.onLine && state.session?.approved
+      ? await api.v1.workspaces.recipients(workspaceId)
+      : undefined;
+  await verifyWorkspaceMemberCode({
+    store,
+    workspaceId,
+    peerUserId: owner ? peerUserId : workspace.ownerId,
+    code,
+    expectedDevices,
+    assertScope,
+  });
+  await syncNow();
+}
 
 export function matchesVaultPageSearch(item: Item, search: string): boolean {
   if (!search) return true;

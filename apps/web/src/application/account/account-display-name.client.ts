@@ -160,8 +160,9 @@ export function schedulePasskeyDisplayNameSignal(
     if (!isActiveApprovedCloudVault(guard)) return;
     if (
       !sameDisplayNameEnvelope(useVault.getState().session?.encryptedDisplayName, pending.envelope)
-    )
+    ) {
       return;
+    }
     signalPasskeyUserDetails(pending).catch(() => {});
   });
 }
@@ -171,8 +172,9 @@ export function syncActivePasskeyDisplayName(
   accountDisplayName: string | undefined,
 ): void {
   const currentSession = useVault.getState().session;
-  if (!accountDisplayName || !currentSession?.approved || currentSession.userId !== bundleId)
+  if (!accountDisplayName || !currentSession?.approved || currentSession.userId !== bundleId) {
     return;
+  }
   signalPasskeyUserDetails({
     rpId: currentSession.rpId,
     userId: bundleId,

@@ -21,8 +21,9 @@ export function resolveLegacyAccount(meta: StoredMetaEntry[]): {
       (value): value is string => value !== undefined,
     ),
   );
-  if (candidates.size !== 1)
+  if (candidates.size !== 1) {
     throw new Error("旧ローカルストレージのアカウント識別子が一致しません");
+  }
   const accountId = [...candidates][0];
   const kind: AccountKind =
     userId !== undefined ||
@@ -72,8 +73,9 @@ export async function copyLegacySnapshot(
     target.meta.count(),
     target.attachments.count(),
   ]);
-  if (counts.some((count) => count > 0))
+  if (counts.some((count) => count > 0)) {
     throw new Error("移行先のアカウントストレージに既存データが存在します");
+  }
   await target.transaction(
     "rw",
     [

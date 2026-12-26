@@ -35,8 +35,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         "font-family",
         await editor.evaluate((element) => getComputedStyle(element).fontFamily),
       );
-      if (width <= 600)
+      if (width <= 600) {
         await expect(page.locator('[data-testid="document"]')).toHaveCSS("padding-inline", "12px");
+      }
       for (const selector of [
         "html",
         '[data-testid="workspace"]',
@@ -48,8 +49,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         for (const element of await page.locator(selector).all()) await expectContentFits(element);
       }
       await expect(editor).toHaveCSS("font-size", "16px");
-      for (const label of await page.locator('[data-testid="property-label"]').all())
+      for (const label of await page.locator('[data-testid="property-label"]').all()) {
         await expect(label).toHaveCSS("font-size", "14px");
+      }
       if (width <= 960) {
         await expect(page.locator('[data-testid="sidebar"]')).toBeHidden();
         await page.getByRole("button", { name: "メニュー", exact: true }).click();
@@ -148,11 +150,21 @@ test.describe("スマートフォンのヘッダー", () => {
     await createVault(page);
     const topbar = page.locator('[data-testid="topbar"]');
     const sync = topbar.getByRole("button", { name: /^同期ステータス/ });
+    const quickOpen = topbar.getByRole("button", { name: "ページへ移動", exact: true });
     const menu = topbar.getByRole("button", { name: "メニュー", exact: true });
+    const menuBounds = requireValue(await menu.boundingBox());
+    const quickOpenBounds = requireValue(await quickOpen.boundingBox());
     const syncBounds = requireValue(await sync.boundingBox());
-    expect(syncBounds.y).toBeCloseTo(requireValue(await menu.boundingBox()).y, 0);
+    expect(quickOpenBounds.y).toBeCloseTo(menuBounds.y, 0);
+    expect(syncBounds.y).toBeCloseTo(menuBounds.y, 0);
+    expect(menuBounds.width).toBeGreaterThanOrEqual(44);
+    expect(menuBounds.height).toBeGreaterThanOrEqual(44);
+    expect(quickOpenBounds.width).toBeGreaterThanOrEqual(44);
+    expect(quickOpenBounds.height).toBeGreaterThanOrEqual(44);
     expect(syncBounds.width).toBeGreaterThanOrEqual(44);
+    expect(syncBounds.height).toBeGreaterThanOrEqual(44);
     expect(syncBounds.x + syncBounds.width).toBeGreaterThan(300);
+    await expectContentFits(topbar);
     await expect(sync).toHaveText("");
     await context.setOffline(true);
     await expect(sync).toHaveAccessibleName("同期ステータス（オフライン）");
@@ -199,6 +211,43 @@ test.describe("スマートフォンのヘッダー", () => {
     await title.fill("モバイルで編集できる");
     await expect(title).toHaveValue("モバイルで編集できる");
   });
+
+  for (const width of [320, 390]) {
+    test(`長いパンくずでも ${width}px でトップバー操作が1行に収まり44pxタップ領域を保つ`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await createVault(page);
+      const parentTitle = "とても長い親ページ名".repeat(6);
+      const title = page.getByLabel("ページタイトル");
+      await title.fill(parentTitle);
+      await page.getByRole("button", { name: "メニュー", exact: true }).click();
+      await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+      await page.getByRole("button", { name: "メニューを閉じる", exact: true }).click();
+      await title.fill("さらにとても長い子ページタイトル".repeat(6));
+      await page.getByRole("button", { name: /^親ページ / }).click();
+      await page.getByRole("option", { name: parentTitle, exact: true }).tap();
+
+      const topbar = page.locator('[data-testid="topbar"]');
+      const menu = topbar.getByRole("button", { name: "メニュー", exact: true });
+      const quickOpen = topbar.getByRole("button", { name: "ページへ移動", exact: true });
+      const sync = topbar.getByRole("button", { name: /^同期ステータス/ });
+
+      const menuBounds = requireValue(await menu.boundingBox());
+      const quickOpenBounds = requireValue(await quickOpen.boundingBox());
+      const syncBounds = requireValue(await sync.boundingBox());
+
+      expect(quickOpenBounds.y).toBeCloseTo(menuBounds.y, 0);
+      expect(syncBounds.y).toBeCloseTo(menuBounds.y, 0);
+      for (const bounds of [menuBounds, quickOpenBounds, syncBounds]) {
+        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(syncBounds.x + syncBounds.width).toBeLessThanOrEqual(width);
+      await expectContentFits(topbar);
+      await expectContentFits(page.locator("html"));
+    });
+  }
 });
 
 test("画面幅とメニューの開閉を往復しても検索・フィルター・編集状態を保持する", async ({ page }) => {
@@ -278,6 +327,76 @@ test("モバイルサイドバー表示中は背景の長文をスクロール�
   expect(await scrollY()).toBe(300);
   await page.mouse.wheel(0, 500);
   await expect.poll(scrollY).toBeGreaterThan(300);
+});
+
+test.describe("モバイルサイドバーのスワイプ開閉", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("実タッチ入力で左端右スワイプから開き、左スワイプで閉じ、中央スワイプでは誤発火しない", async ({
+    page,
+  }) => {
+    await createVault(page);
+    const sidebar = page.getByTestId("sidebar");
+    const drawer = page.getByRole("dialog", { name: "サイドバー" });
+    await expect(sidebar).toBeHidden();
+
+    const cdp = await page.context().newCDPSession(page);
+    const touchDrag = async (fromX: number, toX: number, y = 360) => {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: fromX, y, id: 1 }],
+      });
+      const steps = 8;
+      for (let i = 1; i <= steps; i++) {
+        const x = Math.round(fromX + ((toX - fromX) * i) / steps);
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x, y, id: 1 }],
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    };
+
+    try {
+      // Swiping from center does not open the sidebar
+      await touchDrag(160, 320);
+      await expect(sidebar).toBeHidden();
+
+      // Swiping right from near the left edge opens the existing dialog
+      await touchDrag(18, 200);
+      await expect(drawer).toBeVisible();
+      await expect(drawer).toHaveAttribute("aria-modal", "true");
+      await expect(
+        page.getByRole("button", { name: "メニューを閉じる", exact: true }),
+      ).toBeFocused();
+      await expect(sidebar).toHaveCount(1);
+
+      // Swiping left on the open sidebar closes it and keeps left-edge editor hit-testing intact
+      await touchDrag(240, 60);
+      await expect(sidebar).toBeHidden();
+      const title = page.getByLabel("ページタイトル");
+      await expect
+        .poll(async () =>
+          page.evaluate(() => {
+            const input = document.querySelector<HTMLElement>('[aria-label="ページタイトル"]');
+            if (!input) return false;
+            const rect = input.getBoundingClientRect();
+            const topEl = document.elementFromPoint(rect.left + 4, rect.top + 12);
+            return topEl !== null && (topEl === input || input.contains(topEl));
+          }),
+        )
+        .toBe(true);
+      await title.click({ position: { x: 4, y: 12 } });
+      await expect(title).toBeFocused();
+      await title.fill("スワイプ後に編集できる");
+      await expect(title).toHaveValue("スワイプ後に編集できる");
+    } finally {
+      await cdp.detach();
+    }
+  });
 });
 
 for (const hasTouch of [false, true]) {
@@ -369,14 +488,43 @@ async function checkDropdownSize(
       "font-size",
       await option.evaluate((el) => getComputedStyle(el).fontSize),
     );
-    const searchBounds = requireValue(await input.boundingBox());
-    const optionBounds = requireValue(await option.boundingBox());
-    expect(searchBounds.x).toBeCloseTo(optionBounds.x, 0);
-    expect(searchBounds.width).toBeCloseTo(optionBounds.width, 0);
-    expect(searchBounds.height).toBeCloseTo(optionBounds.height, 0);
+    let bounds = { sh: 0, oh: 0 };
+    await expect
+      .poll(async () => {
+        let inputHandle: Awaited<ReturnType<typeof input.elementHandle>> | undefined;
+        let optionHandle: Awaited<ReturnType<typeof option.elementHandle>> | undefined;
+        try {
+          inputHandle = await input.elementHandle();
+          optionHandle = await option.elementHandle();
+          const result = await page.evaluate(
+            ([inp, opt]) => {
+              const s = inp.getBoundingClientRect();
+              const o = opt.getBoundingClientRect();
+              const dx = Math.abs(s.x - o.x);
+              const dw = Math.abs(s.width - o.width);
+              const dh = Math.abs(s.height - o.height);
+              return {
+                aligned: dx < 1 && dw < 1 && dh < 1,
+                dx,
+                dw,
+                dh,
+                sh: s.height,
+                oh: o.height,
+              };
+            },
+            [inputHandle, optionHandle] as const,
+          );
+          bounds = { sh: result.sh, oh: result.oh };
+          return { aligned: result.aligned, dx: result.dx, dw: result.dw, dh: result.dh };
+        } finally {
+          await inputHandle?.dispose();
+          await optionHandle?.dispose();
+        }
+      })
+      .toMatchObject({ aligned: true });
     if (hasTouch) {
-      expect(searchBounds.height).toBeGreaterThanOrEqual(44);
-      expect(optionBounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.sh).toBeGreaterThanOrEqual(44);
+      expect(bounds.oh).toBeGreaterThanOrEqual(44);
     }
   }
   await input.press("Escape");

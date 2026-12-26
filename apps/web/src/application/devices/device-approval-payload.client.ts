@@ -27,6 +27,7 @@ export function parseOobApprovalPayload(origin: string, input: string) {
   if (input.length !== prefix.length + 87 || !input.startsWith(prefix)) return;
   const [requestId, secret] = input.slice(prefix.length).split(".");
   const parsed = v.safeParse(oobApprovalPayloadSchema, { requestId, secret });
-  if (parsed.success && formatOobApprovalPayload(origin, parsed.output) === input)
+  if (parsed.success && formatOobApprovalPayload(origin, parsed.output) === input) {
     return parsed.output;
+  }
 }
