@@ -948,3 +948,61 @@ it("sets saveFailed and reports to PostHog when movePage fails within the same o
     await cleanup();
   }
 });
+
+it("deletes using the latest hierarchy and edits after loading an uncached child", async () => {
+  const { actions, store, cleanup } = await seedSyncedIsolatedVault();
+  try {
+    const root = createItem();
+    const parent = createItem();
+    const child = createItem(parent.id);
+    const moved = createItem(parent.id);
+    for (const item of [root, parent, child, moved]) await actions.save(item);
+    useVault.setState({ uncachedPages: new Set([child.id]) });
+    await expect(actions.remove(parent)).rejects.toThrow("ページ本文");
+    expect(useVault.getState()).toMatchObject({ items: [root, parent, child, moved], unsaved: 0 });
+    vi.spyOn(actions, "hydratePages").mockImplementationOnce(async (ids) => {
+      expect(ids).toContain(child.id);
+      useVault.setState({ uncachedPages: new Set() });
+      await actions.updatePage(child.id, { title: "loaded title" });
+      await actions.updatePage(parent.id, { parentId: root.id });
+      await actions.updatePage(moved.id, { parentId: null });
+      await store.queue.clear();
+    });
+    await actions.remove(parent);
+    expect(useVault.getState().items).toEqual([
+      root,
+      { ...child, title: "loaded title", parentId: root.id },
+      { ...moved, parentId: null },
+    ]);
+    expect((await store.queue.toArray()).map(({ item }) => item.id).toSorted()).toEqual(
+      [child.id, parent.id].toSorted(),
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+it.for(["lock", "viewer"])("cancels deletion on %s during hydration", async (change) => {
+  const { actions, store, runtime, cleanup } = await seedSyncedIsolatedVault();
+  try {
+    const parent = createItem();
+    const child = createItem(parent.id);
+    await actions.save(parent);
+    await actions.save(child);
+    await store.queue.clear();
+    vi.spyOn(actions, "hydratePages").mockImplementationOnce(async () => {
+      if (change === "lock") {
+        runtime.lockGeneration++;
+      } else {
+        useVault.setState((state) => ({
+          workspaces: state.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
+        }));
+      }
+    });
+    await expect(actions.remove(parent)).rejects.toThrow(change === "lock" ? "ロック" : "閲覧のみ");
+    expect(useVault.getState()).toMatchObject({ items: [parent, child], unsaved: 0 });
+    expect(await store.queue.count()).toBe(0);
+  } finally {
+    await cleanup();
+  }
+});
