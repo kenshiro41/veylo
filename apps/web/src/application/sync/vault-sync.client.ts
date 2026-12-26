@@ -229,7 +229,15 @@ export class VaultSync {
     if (work.workspaces) await this.actions().loadWorkspaces(true, work.workspaceList);
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
     this.status.assertOpenSyncScope(lockEpoch);
-    await this.syncOpenVault(work, lockEpoch, session, accountEpoch);
+    const epoch = this.runtime.generation;
+    try {
+      await this.syncOpenVault(work, lockEpoch, session, accountEpoch);
+    } catch (error) {
+      // A committed batch may have advanced its cursor before its IDs reached refresh.
+      // Only a successful full refresh can restore the incremental baseline.
+      if (this.isActiveOpenScope(epoch, accountEpoch)) this.runtime.loadedGeneration = -1;
+      throw error;
+    }
     return true;
   };
 
@@ -284,17 +292,13 @@ export class VaultSync {
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return;
     this.status.assertOpenSyncScope(lockEpoch, scope.epoch);
     if (workspaces.some(({ id, keyPending }) => id === currentVaultId && keyPending)) return;
-    if (!socket) {
-      return this.refreshSyncedWorkspace(!isWorkspaceReadOnly(useVault.getState()), changedIds);
+    if (!socket || socket !== this.runtime.socket) {
+      return this.refreshSyncedWorkspace(scope, changedIds);
     }
-    if (socket === this.runtime.socket) {
-      await this.syncStreams(
-        socket,
-        this.absorbSocketUpdates(work, currentVaultId),
-        currentVaultId,
-        { ...scope, changedIds },
-      );
-    }
+    await this.syncStreams(socket, this.absorbSocketUpdates(work, currentVaultId), currentVaultId, {
+      ...scope,
+      changedIds,
+    });
   }
 
   private async syncVaults(
@@ -365,19 +369,20 @@ export class VaultSync {
     });
     for (const id of streamIds) scope.changedIds.add(id);
     if (this.isActiveOpenScope(scope.epoch, scope.accountEpoch)) {
-      await this.refreshSyncedWorkspace(
-        !isWorkspaceReadOnly(useVault.getState()),
-        scope.changedIds,
-      );
+      await this.refreshSyncedWorkspace(scope, scope.changedIds);
     }
   }
 
-  private async refreshSyncedWorkspace(writable: boolean, changedIds: Set<string>) {
-    if (writable) {
+  private async refreshSyncedWorkspace(
+    scope: { epoch: number; accountEpoch: number },
+    changedIds: Set<string>,
+  ) {
+    if (!isWorkspaceReadOnly(useVault.getState())) {
       for (const id of await this.mergeConflicts()) changedIds.add(id);
     }
     await this.runtime.writes.catch(() => {});
-    if (useVault.getState().phase === "open") await this.actions().refresh({ ids: changedIds });
+    if (!this.isActiveOpenScope(scope.epoch, scope.accountEpoch)) return;
+    await this.actions().refresh({ ids: changedIds });
   }
 
   private throwIfLockedMidSync(error: unknown, lockEpoch: number, accountEpoch: number) {
