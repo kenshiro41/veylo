@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Page, BrowserContext, Request } from "@playwright/test";
 import { test, expect } from "@playwright/test";
 import * as v from "valibot";
@@ -10,7 +11,9 @@ import {
   passkey,
   register,
   runSyncStatusAction,
+  unlockPasskey,
 } from "../fixtures/browser/veylo.fixture";
+import { notionZip } from "../fixtures/notion-export";
 import { requireValue } from "../fixtures/required";
 registerFixtureHooks();
 test("ワークスペースを作成・切り替え・招待し、別アカウントで共有編集できる", async ({
@@ -291,17 +294,7 @@ test("端末別配布に移行後、別アカウントの署名済み参加要�
   const guestContext = await newClientContext(browser);
   try {
     const guest = await guestContext.newPage();
-    for (const client of [page, guest]) {
-      const recovery = await createVault(client);
-      await passkey(client);
-      await register(client, recovery);
-      await openWorkspaceSettings(client);
-    }
-    await page.getByLabel("新しいワークスペース名").fill("端末別共有");
-    await click(page, "ワークスペースを作成");
-    await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
-      "端末別共有",
-    );
+    await setupSharedWorkspace(page, guest);
     await click(page, "閉じる");
     await click(page, "ページを追加");
     await page.getByLabel("ページタイトル").fill("参加前のメモ");
@@ -312,17 +305,7 @@ test("端末別配布に移行後、別アカウントの署名済み参加要�
       await expect(guest.getByText("端末別の招待に応答", { exact: true })).toHaveCount(0);
       return;
     }
-    await click(page, "メンバーを維持して鍵を更新");
-    await click(page, "配布先を確認");
-    await click(page, "パスキーで確認して鍵を更新");
-    await page.getByText("端末を指定して招待", { exact: true }).click();
-    await click(page, "招待コードを発行（10分間有効）");
-    const offer = await page.getByLabel("参加者に渡す招待コード").inputValue();
-    await guest.getByText("端末別の招待に応答", { exact: true }).click();
-    await guest.getByLabel("所有者から受け取った招待コード").fill(offer);
-    await click(guest, "所有者を照合して参加要求に署名");
-    const response = await guest.getByLabel("所有者に返す署名済みコード").inputValue();
-    await page.getByLabel("参加者の全承認済み端末の署名済みコード").fill(response);
+    const response = await signAdmission(page, guest);
     // The first submit never reaches D1. Reopen settings without exchanging new codes.
     const rotation = "**/api/workspaces/*/rotate";
     await page.route(
@@ -355,3 +338,158 @@ test("端末別配布に移行後、別アカウントの署名済み参加要�
     await guestContext.close();
   }
 });
+
+async function setupSharedWorkspace(page: Page, guest: Page) {
+  for (const client of [page, guest]) {
+    const recovery = await createVault(client);
+    await passkey(client);
+    await register(client, recovery);
+    await openWorkspaceSettings(client);
+  }
+  await page.getByLabel("新しいワークスペース名").fill("端末別共有");
+  await click(page, "ワークスペースを作成");
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "端末別共有",
+  );
+}
+
+async function signAdmission(page: Page, guest: Page, role: "viewer" | "editor" = "viewer") {
+  await click(page, "メンバーを維持して鍵を更新");
+  await click(page, "配布先を確認");
+  await click(page, "パスキーで確認して鍵を更新");
+  await page.getByText("端末を指定して招待", { exact: true }).click();
+  if (role === "editor") await page.getByLabel("参加時の権限").selectOption(role);
+  await click(page, "招待コードを発行（10分間有効）");
+  const offer = await page.getByLabel("参加者に渡す招待コード").inputValue();
+  await guest.getByText("端末別の招待に応答", { exact: true }).click();
+  await guest.getByLabel("所有者から受け取った招待コード").fill(offer);
+  await click(guest, "所有者を照合して参加要求に署名");
+  const response = await guest.getByLabel("所有者に返す署名済みコード").inputValue();
+  await page.getByLabel("参加者の全承認済み端末の署名済みコード").fill(response);
+
+  return response;
+}
+
+async function saveOfflineDrafts(guest: Page) {
+  await click(guest, "閉じる");
+  await click(guest, "設定とセキュリティ");
+  await click(guest, "Notionからインポート");
+  await expect(guest.getByLabel("Notionエクスポートファイル")).toBeVisible();
+  await guest.context().setOffline(true);
+  await guest.getByLabel("Notionエクスポートファイル").setInputFiles({
+    name: "notion.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(notionZip()),
+  });
+  await click(guest, "インポート");
+  await expect(guest.getByLabel("ページタイトル")).toHaveValue("仕事");
+  await guest.getByLabel("ページタイトル").fill("旧版オフライン作業");
+  await guest.getByLabel("ページタイトル").blur();
+}
+
+async function verifyPersonalCopy(guest: Page) {
+  await click(guest, "個人保管庫へコピー");
+  await expect(guest.getByText(/下書きを個人保管庫へコピーしました/)).toBeVisible();
+  await click(guest, "閉じる");
+  await guest.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await guest.getByRole("option").filter({ hasNotText: "端末別共有" }).first().click();
+  await expect(guest.locator('button[aria-label^="ワークスペースを切り替え"]')).not.toHaveText(
+    "端末別共有",
+  );
+  await expect(async () => {
+    await guest.getByTestId("page-link").filter({ hasText: "旧版オフライン作業" }).click();
+    await expect(guest.getByLabel("ページタイトル")).toHaveValue("旧版オフライン作業", {
+      timeout: 1200,
+    });
+  }).toPass({ timeout: 9000 });
+  await expect(guest.locator(".bn-editor")).toContainText("移行テストの本文");
+  const download = guest.waitForEvent("download");
+  await guest.getByRole("link", { name: "資料", exact: true }).click();
+  expect(await readFile(await (await download).path(), "utf8")).toContain("Notion attachment test");
+  await guest.getByTestId("page-link").filter({ hasText: "子ページ" }).click();
+  await expect
+    .poll(() =>
+      guest
+        .locator(".bn-editor img")
+        .first()
+        .evaluate((img) => (img instanceof HTMLImageElement ? img.naturalWidth : 0)),
+    )
+    .toBe(1);
+}
+
+test("共有停止中のオフライン下書きと添付は再参加後も自動送信せず個人保管庫へ救出できる", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120000);
+  const ctx = await newClientContext(browser);
+  try {
+    const guest = await ctx.newPage();
+    page.setDefaultTimeout(15000);
+    guest.setDefaultTimeout(15000);
+    const preview = test
+      .info()
+      .config.configFile?.endsWith("playwright.functional-preview.config.ts");
+    await setupSharedWorkspace(page, guest);
+    const shared = requireValue(
+      v
+        .parse(v.array(workspaceSchema), (await api(page, "/workspaces")).body)
+        .find((w) => w.access),
+    );
+    await page.getByLabel("招待するメンバーの権限").selectOption("editor");
+    const code = new URL(await issueInvitation(page)).hash.slice("#invite=".length);
+    await joinByCode(guest, code);
+    await saveOfflineDrafts(guest);
+    await click(page, "全員への共有を停止して鍵を更新");
+    await expect(page.getByText("共有を停止して鍵を更新しました", { exact: true })).toBeVisible();
+    await ctx.setOffline(false);
+    if (preview) {
+      await guest.reload();
+      await unlockPasskey(guest);
+    }
+    await expect(guest.locator('button[aria-label^="ワークスペースを切り替え"]')).not.toHaveText(
+      "端末別共有",
+    );
+    await expect(guest.getByLabel("ページタイトル")).toHaveValue("使い方");
+    await openWorkspaceSettings(guest);
+    const held = guest.getByText(/未送信の下書き（ページ 4 件・添付 2 件/);
+    await expect(held).toBeVisible();
+    const uploads: string[] = [];
+    guest.on("request", (r) => {
+      if (r.url().includes("/api/files/") && r.method() === "PUT") uploads.push(r.method());
+    });
+    if (preview) {
+      await joinByCode(guest, new URL(await issueInvitation(page)).hash.slice("#invite=".length));
+    } else {
+      await signAdmission(page, guest, "editor");
+      await click(page, "本人を照合して参加と履歴共有を承認");
+      await expect(
+        page.getByText("参加を承認して共有鍵を更新しました", { exact: true }),
+      ).toBeVisible();
+    }
+    await click(guest, "閉じる");
+    await runSyncStatusAction(guest);
+    if (!preview) {
+      await guest.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+      await guest.getByRole("option", { name: "端末別共有", exact: true }).click();
+    }
+    await openWorkspaceSettings(guest);
+    await expect(held).toBeVisible();
+    expect(await api(page, `/sync?workspace=${shared.id}&cursor=0`)).toMatchObject({
+      status: 200,
+      body: { events: [] },
+    });
+    expect(uploads).toEqual([]);
+    await verifyPersonalCopy(guest);
+  } finally {
+    await ctx.close();
+  }
+});
+
+async function joinByCode(guest: Page, code: string) {
+  await guest.getByLabel("受け取った招待リンクまたはコード").fill(code);
+  await click(guest, "ワークスペースに参加");
+  await expect(guest.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "端末別共有",
+  );
+}
