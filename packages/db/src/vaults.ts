@@ -11,7 +11,6 @@ import {
   workspaces,
   workspaceMembers,
   workspaceInvitations,
-  workspaceKeyGrants,
 } from "./schema";
 import {
   currentWorkspaceHistory,
@@ -299,20 +298,10 @@ export class D1VaultRepository {
       this.db
         .delete(workspaceInvitations)
         .where(and(eq(workspaceInvitations.workspaceId, id), sql`changes() = 1`)),
-      this.db
-        .delete(workspaceKeyGrants)
-        .where(
-          and(
-            eq(workspaceKeyGrants.workspaceId, id),
-            eq(workspaceKeyGrants.membershipId, memberId),
-            eq(workspaceKeyGrants.targetUserId, userId),
-            this.authorized(userId),
-            sql`not exists (select 1 from workspace_members where id = ${memberId})`,
-          ),
-        ),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
-    return result[0].meta.changes === 1;
+    // D1 metadata can include grants deleted by the membership trigger.
+    return result[0].meta.changes > 0;
   }
   async renameWorkspace(
     userId: string,

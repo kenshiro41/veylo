@@ -644,3 +644,49 @@ it("requires an owner checkpoint after personal recovery and invalidates progres
     complete: false,
   });
 });
+
+it("cleans up only the departing member's grants even if the session expires during leave", async () => {
+  const f = await setupSharedFixture();
+  const { ownerDb, memberDb, workspaceId, membership1 } = f;
+  const ownerId = f.owner.bundle.id;
+  const userId = f.member.bundle.id;
+  const recipients = await ownerDb.listWorkspaceRecipients(ownerId, workspaceId);
+  const rotation = makeRotation(f, recipients, makeHistorySegment(workspaceId, 1));
+  expect(await ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, rotation)).toBe("committed");
+  const db = database(d1);
+  const grants = async () =>
+    (
+      await db
+        .select()
+        .from(schema.workspaceKeyGrants)
+        .where(eq(schema.workspaceKeyGrants.workspaceId, workspaceId))
+    )
+      .map((row) => row.targetUserId)
+      .toSorted();
+  const expired = new D1AccountRepository(d1, crypto.randomUUID());
+  await expect(expired.leaveWorkspace(userId, workspaceId, membership1)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
+  expect(await grants()).toEqual([ownerId, userId].toSorted());
+  expect(
+    await db.select().from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId)).get(),
+  ).toMatchObject({ rotationPending: false });
+
+  // Advance the expiry boundary deterministically between the batch statements.
+  await d1
+    .prepare(`CREATE TRIGGER expire_during_leave AFTER UPDATE OF rotation_pending ON workspaces
+    WHEN NEW.rotation_pending = 1 BEGIN
+      UPDATE sessions SET expires_at = 0 WHERE user_id <> NEW.owner_id;
+    END`)
+    .run();
+  try {
+    expect(await memberDb.leaveWorkspace(userId, workspaceId, membership1)).toBe(true);
+  } finally {
+    await d1.prepare("DROP TRIGGER expire_during_leave").run();
+  }
+  await expect(memberDb.assertAuthorized(userId)).rejects.toThrow("SESSION_EXPIRED");
+  expect(await grants()).toEqual([ownerId]);
+  expect(await ownerDb.listWorkspaces(ownerId)).toContainEqual(
+    expect.objectContaining({ id: workspaceId, rotationPending: true }),
+  );
+});

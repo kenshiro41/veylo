@@ -125,8 +125,12 @@ it("assigns the invitation role at join and gates storage writes on the current 
         .all()
     ).results,
   ).toEqual([{ scope: "file:actor:" + member.id, used: 8192 }]);
+  const pending = { ...invite, id: crypto.randomUUID(), tokenHash: "pending" };
+  await accounts.addInvitation(pending);
   expect(await accounts.leaveWorkspace(owner.id, id, row.id)).toBe(false);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toHaveLength(1);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(true);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([]);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(false);
   const remaining = (await accounts.listWorkspaces(owner.id)).find((entry) => entry.id === id);
   expect(remaining).toMatchObject({ rotationPending: true, keyVersion: 1 });
