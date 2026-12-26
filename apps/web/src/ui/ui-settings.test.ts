@@ -13,7 +13,7 @@ import { currentDb, registerFixtureHooks, initial, mount, workspace } from "@/ui
 import { setupSyncedVault } from "@veylo/crypto";
 import { registerAccount } from "@veylo/storage";
 import { version as appVersion } from "../../../../package.json";
-import { testSession } from "../../../../tests/fixtures/session";
+import { managedSession, testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
 it("finishes an outstanding backup size estimate before locking the vault", async () => {
   await workspace();
@@ -42,7 +42,8 @@ it("shows the release version and fetches device data only when device settings 
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
     if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
-    return Response.json(path === "/api/sessions" ? [{}] : []);
+    if (path === "/api/sessions") return Response.json([managedSession()]);
+    return Response.json([]);
   });
   const deviceRequests = () =>
     requests.mock.calls

@@ -47,6 +47,7 @@ it("requires recent authentication for key and device changes at the exact expir
     for (const [path, body] of [
       ["/keys", { bundle, baseVersion: 1 }],
       ["/sessions/revoke", {}],
+      [`/sessions/${crypto.randomUUID()}/revoke`, {}],
       [`/devices/${deviceId}/approve`, {}],
       [`/devices/${deviceId}/revoke`, {}],
     ] as const) {

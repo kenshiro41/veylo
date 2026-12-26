@@ -80,9 +80,13 @@ export const sessions = sqliteTable(
     credentialId: text(),
     lastActivityAt: integer(),
     familyId: text(),
+    // Public, opaque identifier for session management. This is deliberately
+    // separate from the hashed bearer token in `id`.
+    managementId: text().notNull().default(""),
   },
   (t) => [
     index("sessions_user_expires").on(t.userId, t.expiresAt),
+    uniqueIndex("sessions_management_id").on(t.managementId),
     index("sessions_family").on(t.familyId),
   ],
 );
@@ -366,4 +370,17 @@ export const writeBudgets = sqliteTable(
     capacity: integer().notNull(),
   },
   (table) => [check("write_budget_exceeded", sql`${table.used} <= ${table.capacity}`)],
+);
+
+export const securityEvents = sqliteTable(
+  "security_events",
+  {
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    id: integer().notNull(),
+    kind: text().notNull(),
+    createdAt: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.id] })],
 );

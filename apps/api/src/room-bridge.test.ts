@@ -21,6 +21,7 @@ const SESSION: Session = {
   credentialId: null,
   lastActivityAt: null,
   familyId: null,
+  managementId: crypto.randomUUID(),
 };
 
 function createTestApp(

@@ -125,6 +125,14 @@ test("Passkey・端末承認・D1同期・冪等性・認可・失効", async ({
       recovery,
     ),
   ).resolves.toBeInstanceOf(Map);
+  await newPage.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await newPage.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+  await newPage.getByText("全端末のセッション", { exact: true }).click();
+  await newPage.getByRole("button", { name: "終了", exact: true }).click();
+  await expect(newPage.getByText("有効なセッション 1件", { exact: true })).toBeVisible();
+  expect((await api(page, "/keys")).status).toBe(401);
+  expect((await api(newPage, "/keys")).status).toBe(200);
+  await expect(page.locator(".bn-editor")).toBeVisible();
   await second.close();
   await anonymous.close();
 });

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { idSchema, requireValue } from "@veylo/shared";
+import { idSchema, requireValue, sessionManagementIdSchema } from "@veylo/shared";
 import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   accountDisplayNameUpdateSchema,
@@ -13,6 +13,10 @@ import { currentSession, type AppEnv, accounts, cookie, recent } from "../contex
 import { updateAccountKeys } from "./key-update";
 
 export const accountRoutes = new Hono<AppEnv>();
+
+accountRoutes.get("/api/sessions/events", async (c) =>
+  c.json(await accounts(c).securityEvents(currentSession(c).userId)),
+);
 
 accountRoutes.get("/api/keys", async (c) => {
   const row = await accounts(c).account(currentSession(c).userId);
@@ -70,6 +74,17 @@ accountRoutes.post("/api/keys/fence", async (c) => {
 accountRoutes.get("/api/sessions", async (c) =>
   c.json(await accounts(c).listSessions(currentSession(c).userId)),
 );
+
+accountRoutes.post("/api/sessions/:managementId/revoke", async (c) => {
+  recent(c);
+  const managementId = c.req.param("managementId");
+  if (!v.is(sessionManagementIdSchema, managementId)) throw new HTTPException(404);
+  const session = currentSession(c);
+  if (!(await accounts(c, true).revokeManagedSession(session.userId, managementId))) {
+    throw new HTTPException(404, { message: "SESSION_NOT_FOUND" });
+  }
+  return c.json({ ok: true });
+});
 
 accountRoutes.post("/api/sessions/revoke", async (c) => {
   recent(c);

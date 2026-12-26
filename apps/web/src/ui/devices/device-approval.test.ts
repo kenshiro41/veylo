@@ -236,7 +236,7 @@ it("renders deviceType badges and lets unlocked synced users revoke any passkey 
         { id: currentId, name: "Current", status: "approved", createdAt: 1, lastSeenAt: 1 },
       ]);
     }
-    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
     return Response.json([
       {
         id: "cred-1",

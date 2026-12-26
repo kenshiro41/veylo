@@ -52,7 +52,7 @@ export class D1PasskeyRepository extends D1DeviceRepository {
       .onConflictDoNothing()
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
-    return result.meta.changes === 1;
+    return result.meta.changes > 0;
   }
   async addUnlockPasskey(
     userId: string,
@@ -62,7 +62,7 @@ export class D1PasskeyRepository extends D1DeviceRepository {
   ) {
     const access = bundle.passkeyAccess;
     const credentialsJson = JSON.stringify(access?.credentials ?? []);
-    // Only the credential insert reports a single change. Updating users also runs the vault key trigger.
+    // D1 counts notification trigger writes too. The insert can match at most one credential.
     const [, inserted] = await this.db.batch([
       this.db
         .update(users)
@@ -95,7 +95,7 @@ export class D1PasskeyRepository extends D1DeviceRepository {
         ${Number(credential.backedUp ?? false)}, null where changes() = 1`),
     ]);
     if (inserted.meta.changes === 0) await this.assertAuthorized(userId);
-    return inserted.meta.changes === 1;
+    return inserted.meta.changes > 0;
   }
   async revokePasskey(
     userId: string,
@@ -136,6 +136,6 @@ export class D1PasskeyRepository extends D1DeviceRepository {
         ),
     ]);
     if (removed.meta.changes === 0) await this.assertAuthorized(userId);
-    return removed.meta.changes === 1;
+    return removed.meta.changes > 0;
   }
 }

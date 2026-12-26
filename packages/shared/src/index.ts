@@ -367,7 +367,7 @@ export const keyVersionSchema = checkedObject({
 });
 export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
 export * from "./account-passkeys";
-export const sessionListSchema = v.array(v.unknown());
+export * from "./account-sessions";
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");
   return value;

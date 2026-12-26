@@ -113,7 +113,7 @@ function stubAppFetch() {
         },
       ]);
     }
-    if (path === "/api/sessions") return Response.json([{}]);
+    if (path === "/api/sessions" || path === "/api/sessions/events") return Response.json([]);
     if (path === "/api/workspaces") return Response.json([]);
     if (path.endsWith("/invitations")) return Response.json([]);
     if (path === "/api/keys") return Response.json({ bundle, version: 1 });
@@ -287,7 +287,7 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
           { id: deviceId, name: "D1", status: "approved", createdAt: 1, lastSeenAt: 1 },
         ]);
       }
-      if (url === "/api/sessions") return Response.json([{}]);
+      if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
       if (url === "/api/me") {
         return Response.json({
           approved: true,
