@@ -139,6 +139,11 @@ export class PageEditStaging {
     const { runtime } = this;
     const prior = await previous;
     assertScope();
+    // Body edits are already in the captured snapshot. Only a queued predecessor
+    // requires rebuilding this branch before prepareWrite validates it and merges live edits.
+    if (!prior && captured && typeof edit.mode === "object") {
+      return { ...captured, liveDoc: edit.mode.doc };
+    }
     const source = captured ?? prior ?? snapshot(runtime, await load());
     assertScope();
     const page = openSnapshot(runtime, prior ?? source);

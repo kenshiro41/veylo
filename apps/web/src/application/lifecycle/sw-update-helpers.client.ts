@@ -1,6 +1,9 @@
 import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
 import { type AppUpdateState, isValidGeneration } from "@/application/lifecycle/sw-update-model";
-import { type reportFrontendException } from "@/application/observability/error-tracking.client";
+import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { runtime } from "@/application/vault-runtime.client";
+import { useVault } from "@/application/vault-state.client";
+import { lockVault } from "@/application/vault.client";
 
 export interface ServiceWorkerLike {
   readonly state: ServiceWorkerState;
@@ -63,14 +66,14 @@ export const useAppUpdate = Object.assign(useAppUpdateState, {
     appUpdateStore.subscribe(listener).unsubscribe,
 });
 
-export function readDocumentGeneration(): string | null {
+function readDocumentGeneration(): string | null {
   if (typeof document === "undefined") return null;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="veylo-generation"]');
   const value = meta?.content.trim().toLowerCase() ?? null;
   return isValidGeneration(value) ? value : null;
 }
 
-export function wrapBrowserServiceWorker(sw: ServiceWorkerContainer): ServiceWorkerContainerLike {
+function wrapBrowserServiceWorker(sw: ServiceWorkerContainer): ServiceWorkerContainerLike {
   const hasEvents = typeof sw.addEventListener === "function";
   return {
     get controller() {
@@ -84,6 +87,26 @@ export function wrapBrowserServiceWorker(sw: ServiceWorkerContainer): ServiceWor
         }
       : {}),
   };
+}
+
+export function announceClientReady(
+  controller: ServiceWorkerLike | null | undefined,
+  generation: string | null,
+) {
+  if (!controller) return;
+  try {
+    controller.postMessage({ type: "VEYLO_SW_CLIENT_READY", generation }, []);
+  } catch {
+    // Ignore transient detachment during navigation.
+  }
+}
+
+export function replyClientQuery(event: Event, generation: string | null) {
+  if (!(event instanceof MessageEvent)) return;
+  const data: unknown = event.data;
+  if (typeof data !== "object" || data === null || !("type" in data)) return;
+  if (data.type !== "VEYLO_SW_QUERY_CLIENT") return;
+  event.ports.at(0)?.postMessage({ type: "VEYLO_SW_CLIENT_INFO", generation });
 }
 
 export function queryWorkerGen(worker: ServiceWorkerLike | null | undefined, timeoutMs: number) {
@@ -119,6 +142,33 @@ export function queryWorkerGen(worker: ServiceWorkerLike | null | undefined, tim
     }
   });
 }
+
+export type RegistrationState =
+  | { kind: "registering"; promise: Promise<void> }
+  | { kind: "registered"; registration: ServiceWorkerRegistrationLike }
+  | { kind: "retryable" }
+  | { kind: "unsupported" };
+
+export function resolveServiceWorkerOptions(options: ServiceWorkerUpdateOptions) {
+  const browser: Partial<Pick<Navigator, "serviceWorker">> = navigator;
+  const defaultSw = browser.serviceWorker ? wrapBrowserServiceWorker(browser.serviceWorker) : null;
+  return {
+    sw: options.serviceWorker !== undefined ? options.serviceWorker : defaultSw,
+    onRegisterError: options.onRegisterError,
+    reload: options.reload ?? (() => window.location.reload()),
+    getDocumentGeneration: options.getDocumentGeneration ?? readDocumentGeneration,
+    isOnline: options.isOnline ?? (() => navigator.onLine),
+    now: options.now ?? (() => Date.now()),
+    activationTimeoutMs: options.activationTimeoutMs ?? 5000,
+    updateThrottleMs: options.updateThrottleMs ?? 60_000,
+    messageTimeoutMs: options.messageTimeoutMs ?? 300,
+    vault: options.vault ?? useVault,
+    storage: options.storage ?? runtime,
+    lockForReload: options.lockForReload ?? (() => lockVault(false, false)),
+    reportError: options.reportError ?? reportFrontendException,
+  };
+}
+export type ResolvedServiceWorkerOptions = ReturnType<typeof resolveServiceWorkerOptions>;
 
 export function hasUnsavedChanges(
   vault: UpdateVaultAdapter,
