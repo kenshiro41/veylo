@@ -281,8 +281,15 @@ it("checks session ownership and live access when authorizing a page room", asyn
     ownerRecipient,
   ]);
   const personalScope = { userId: outsider.bundle.id };
-  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([
-    { id: outsider.sessionHash },
+  const personalRecipient = { id: outsider.sessionHash };
+  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([personalRecipient]);
+  // HTTP notifications require an authorized source even when a valid recipient is connected.
+  expect(await accounts.approvedRoomRecipients(personalScope, ids, outsider.sessionHash)).toEqual([
+    { id: null },
+    personalRecipient,
+  ]);
+  expect(await accounts.approvedRoomRecipients(personalScope, ids, owner.sessionHash)).toEqual([
+    personalRecipient,
   ]);
   await d1
     .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
