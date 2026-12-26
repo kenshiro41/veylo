@@ -1,5 +1,5 @@
 import { chromium } from "@playwright/test";
-import react from "../../apps/web/node_modules/@vitejs/plugin-react/dist/index.js";
+import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
 import { build } from "vite";
 import { cssModulesConfig } from "../../apps/web/css-modules";
