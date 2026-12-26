@@ -26,6 +26,7 @@ type Snapshot = {
   deleted: boolean;
   revision?: string;
   liveDoc?: PageDocument["doc"];
+  directCapture?: true;
 };
 
 type Scope = {
@@ -139,10 +140,17 @@ export class PageEditStaging {
     const { runtime } = this;
     const prior = await previous;
     assertScope();
-    // Body edits are already in the captured snapshot. Only a queued predecessor
-    // requires rebuilding this branch before prepareWrite validates it and merges live edits.
-    if (!prior && captured && typeof edit.mode === "object") {
-      return { ...captured, liveDoc: edit.mode.doc };
+    // Successive snapshots of the same Y.Doc already include earlier operations
+    // and deletions. A staged metadata edit or a merged branch may not be live yet.
+    if (
+      captured &&
+      typeof edit.mode === "object" &&
+      (!prior ||
+        (prior.directCapture &&
+          prior.liveDoc === edit.mode.doc &&
+          prior.value.crdt.base === captured.value.crdt.base))
+    ) {
+      return { ...captured, liveDoc: edit.mode.doc, directCapture: true as const };
     }
     const source = captured ?? prior ?? snapshot(runtime, await load());
     assertScope();
@@ -195,13 +203,24 @@ function mergeLive(write: PageWrite, page: PageDocument) {
   if (live && requireValue(write.runtime.crdt).mergePage(live, page)) return live;
 }
 
-async function prepareWrite(write: PageWrite, source: Snapshot) {
+function matchingEditor(runtime: VaultRuntime, source: Snapshot) {
+  const live = runtime.pageDocuments.get(source.value.id);
+  if (
+    source.liveDoc &&
+    live?.doc === source.liveDoc &&
+    requireValue(runtime.crdt).matchesSnapshot(live, source.value)
+  ) {
+    return live;
+  }
+}
+
+async function prepareWrite(write: PageWrite, source: Snapshot, unchanged: boolean) {
   const { runtime, store, key, vault, assertScope } = write;
   const page = openSnapshot(runtime, source);
   try {
     assertScope();
     const live = runtime.pageDocuments.get(page.id);
-    if (source.liveDoc && live?.doc === source.liveDoc) {
+    if (!unchanged && source.liveDoc && live?.doc === source.liveDoc) {
       requireValue(runtime.crdt).mergePage(page, live);
     }
     const row = await store.items.get(page.id);
@@ -212,7 +231,10 @@ async function prepareWrite(write: PageWrite, source: Snapshot) {
       !(await mergePersistedPage(write, page, row))
         ? row
         : undefined;
-    const current = snapshot(runtime, page);
+    const current =
+      unchanged && (!row || row.item.revisionId === source.revision)
+        ? source
+        : snapshot(runtime, page);
     const encrypted = await encryptPage(
       key,
       { vaultId: vault.id, keyVersion: vault.keyVersion, id: page.id, deleted: current.deleted },
@@ -245,8 +267,13 @@ async function commitWrites(write: PageWrite, prepared: PreparedWrite[]) {
   );
 }
 
-function publishWrite(write: PageWrite, prepared: PreparedWrite) {
+function publishSnapshot(write: PageWrite, prepared: PreparedWrite) {
   const { runtime } = write;
+  const unchanged = matchingEditor(runtime, prepared.source);
+  if (unchanged) {
+    unchanged.storedRevision = prepared.encrypted.revisionId;
+    return;
+  }
   const page = openSnapshot(runtime, prepared.source);
   const live = mergeLive(write, page);
   if (live) {
@@ -257,6 +284,10 @@ function publishWrite(write: PageWrite, prepared: PreparedWrite) {
     page.storedRevision = prepared.encrypted.revisionId;
     runtime.pageDocuments.set(page.id, page);
   }
+}
+
+function publishWrite(write: PageWrite, prepared: PreparedWrite) {
+  publishSnapshot(write, prepared);
   const { crdt: _crdt, ...item } = prepared.source.value;
   return { encrypted: prepared.encrypted, item, deleted: prepared.source.deleted };
 }
@@ -264,17 +295,24 @@ function publishWrite(write: PageWrite, prepared: PreparedWrite) {
 // All ordinary page writes share revision CAS; multi-page writes commit as a single transaction.
 export async function persistEditedPages(write: PageWrite, sources: Snapshot[]) {
   write.assertScope();
-  for (const source of sources) {
-    const page = openSnapshot(write.runtime, source);
-    try {
-      mergeLive(write, page);
-    } finally {
-      page.doc.destroy();
+  // Only the first single-page attempt reaches prepareWrite without yielding.
+  // Recheck at publication because encryption and CAS both yield to new edits.
+  const unchanged = sources.length === 1 && !!matchingEditor(write.runtime, sources[0]);
+  if (!unchanged) {
+    for (const source of sources) {
+      const page = openSnapshot(write.runtime, source);
+      try {
+        mergeLive(write, page);
+      } finally {
+        page.doc.destroy();
+      }
     }
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     const prepared: PreparedWrite[] = [];
-    for (const source of sources) prepared.push(await prepareWrite(write, source));
+    for (const source of sources) {
+      prepared.push(await prepareWrite(write, source, unchanged && attempt === 0));
+    }
     try {
       await commitWrites(write, prepared);
     } catch (error) {

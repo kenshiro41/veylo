@@ -6,6 +6,7 @@ import {
   generateRecoveryKey,
   setupVault,
   encryptItem,
+  encryptAttachment,
   itemKey,
   decryptItem,
   decode,
@@ -280,6 +281,7 @@ export async function seed(
     ...authentication,
     insert,
     updateBytes,
+    attachment: (bytes: Uint8Array) => encryptAttachment(key, vault.id, vault.keyVersion, bytes),
     containsText: async (text: string) =>
       JSON.stringify(
         v.parse(v.object({ blocks: v.array(v.unknown()) }), await latestValue()).blocks,
