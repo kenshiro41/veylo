@@ -201,7 +201,12 @@ export function seedRevision(db: D1Database, userId: string, item: EncryptedItem
     );
 }
 
-export async function seed(db: D1Database, devices: number, migrations?: URL) {
+export async function seed(
+  db: D1Database,
+  devices: number,
+  migrations?: URL,
+  blocks: unknown[] = [],
+) {
   await applyMigrations(db, migrations);
   const recoveryKey = generateRecoveryKey();
   const { bundle, keys, vakBytes } = await setupVault(recoveryKey);
@@ -233,6 +238,7 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
       const item = await encryptItem(key, vault.id, 1, page.id, {
         ...page,
         order: position,
+        blocks: position === 0 ? blocks : page.blocks,
         title: mode === "reconnect" ? "Reconnected note" : title,
       });
       statements.push(seedRevision(db, bundle.id, item, newPages ? 1 : previous + index + 1));
@@ -240,15 +246,15 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
     }
     if (statements.length) await db.batch(statements);
   }
-  async function updateBytes() {
+  async function latestValue() {
     const ciphertext = await db
       .prepare("SELECT ciphertext FROM sync_events WHERE item_id = ? ORDER BY version DESC LIMIT 1")
       .bind(requireValue(pages[0]).id)
       .first<string>("ciphertext");
-    const value = await decryptItem(
-      key,
-      v.parse(encryptedItemSchema, JSON.parse(requireValue(ciphertext))),
-    );
+    return decryptItem(key, v.parse(encryptedItemSchema, JSON.parse(requireValue(ciphertext))));
+  }
+  async function updateBytes() {
+    const value = await latestValue();
     const crdtFieldsSchema = v.object({ crdt: v.optional(v.object({ state: v.string() })) });
     const { crdt } = v.parse(
       v.pipe(
@@ -274,6 +280,10 @@ export async function seed(db: D1Database, devices: number, migrations?: URL) {
     ...authentication,
     insert,
     updateBytes,
+    containsText: async (text: string) =>
+      JSON.stringify(
+        v.parse(v.object({ blocks: v.array(v.unknown()) }), await latestValue()).blocks,
+      ).includes(`"text":"${text}"`),
     hotVersion: () => latestVersion(requireValue(pages[0]).id),
     hotPageId: requireValue(pages[0]).id,
   };
