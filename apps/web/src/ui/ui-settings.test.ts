@@ -289,3 +289,69 @@ it.for([
     expect(await currentDb().revisions.count()).toBe(revisions);
   },
 );
+
+it("requests persistence only on demand and distinguishes site pressure from backup size", async () => {
+  await workspace();
+  const persist = vi
+    .spyOn(navigator.storage, "persist")
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(true);
+  vi.spyOn(navigator.storage, "persisted").mockResolvedValue(false);
+  vi.spyOn(navigator.storage, "estimate").mockResolvedValue({
+    usage: 9 * 1024 ** 2,
+    quota: 10 * 1024 ** 2,
+  });
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByText(/サイト全体の使用量 約 9.0 MiB/)).toBeVisible();
+  await expect.element(page.getByText("保存領域が残りわずかです")).toBeVisible();
+  await expect.element(page.getByText(/このアカウントの端末内の暗号文/)).toBeVisible();
+  expect(persist).not.toHaveBeenCalled();
+  const request = page.getByRole("button", { name: "永続化を申請" });
+  await request.click();
+  await expect.element(page.getByText(/永続化は許可されませんでした/)).toBeVisible();
+  await request.click();
+  await expect.element(page.getByText(/永続化が許可されています/)).toBeVisible();
+  await expect.element(request).not.toBeInTheDocument();
+});
+
+it.for(["unsupported", "granted"])(
+  "keeps backup available without an estimate (%s)",
+  async (mode) => {
+    await workspace();
+    if (mode === "unsupported") {
+      const browser: Partial<Navigator> = navigator;
+      vi.spyOn(browser, "storage", "get").mockReturnValue(undefined);
+    } else {
+      vi.spyOn(navigator.storage, "persisted").mockResolvedValue(true);
+      vi.spyOn(navigator.storage, "estimate").mockRejectedValue(new TypeError());
+    }
+    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+    await expect.element(page.getByText(/サイト全体の使用量を確認できません/)).toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          mode === "unsupported" ? /永続化を申請できません/ : /永続化が許可されています/,
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "永続化を申請" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "バックアップを書き出す" }))
+      .toBeEnabled();
+  },
+);
+
+it("warns about unsynced changes even when the persistence check fails", async () => {
+  await workspace();
+  flushSync(() => useVault.setState({ accountKind: "cloud", pending: 2 }));
+  vi.spyOn(navigator.storage, "persisted").mockRejectedValue(new TypeError());
+  vi.spyOn(navigator.storage, "estimate").mockResolvedValue({ usage: 0, quota: 0 });
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByText(/永続化の状態を確認できません/)).toBeVisible();
+  await expect.element(page.getByText(/未同期の変更が2件あります/)).toBeVisible();
+  await expect.element(page.getByText("保存領域が残りわずかです")).not.toBeInTheDocument();
+  flushSync(() => useVault.setState({ pending: 0 }));
+  await expect.element(page.getByText(/未同期の変更が/)).not.toBeInTheDocument();
+});

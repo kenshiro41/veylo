@@ -101,7 +101,11 @@ function usePageEditor(item: Pick<Item, "id">) {
       ],
       links: { onClick: handleEditorLinkClick },
       pasteHandler: handleEditorPaste,
-      uploadFile: (file) => uploadAttachment(file, page),
+      uploadFile: (file) =>
+        uploadAttachment(file, page).catch((error: unknown) => {
+          report(error);
+          throw error;
+        }),
       resolveFileUrl: attachments.resolve,
     }),
     [page.doc],

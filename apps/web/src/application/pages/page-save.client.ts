@@ -37,6 +37,7 @@ type Scope = {
 export type SaveMode = "edit" | "restore" | PageDocument;
 
 type Edit = {
+  removal?: Set<string>;
   item: Item;
   previous?: Item;
   deleted: boolean;
@@ -69,6 +70,7 @@ function applyEdit(runtime: VaultRuntime, page: PageDocument, edit: Edit) {
 }
 
 export type PendingPageEdit = {
+  removal?: Set<string>;
   vault: VaultTarget;
   ready: Promise<Snapshot>;
   retry: () => Promise<Snapshot>;
@@ -97,6 +99,7 @@ export class PageEditStaging {
     const prepare = (prior?: Promise<Snapshot>) =>
       this.prepare(edit, { previous: prior, captured, load, assertScope });
     const entry: PendingPageEdit = {
+      removal: edit.removal ?? previous?.removal,
       vault,
       ready: prepare(previous?.ready),
       retry: () => {
@@ -107,6 +110,7 @@ export class PageEditStaging {
         return entry.ready;
       },
       release: () => {
+        entry.removal?.clear();
         if (this.pending.get(id) === entry) this.pending.delete(id);
       },
     };
@@ -120,7 +124,7 @@ export class PageEditStaging {
     if (!entry) return;
     const ready = entry.retry();
     ready.catch(() => {});
-    return { vault: entry.vault, ready, release: entry.release };
+    return { vault: entry.vault, ready, release: entry.release, removal: entry.removal };
   }
 
   private async prepare(
