@@ -39,6 +39,45 @@ export const workspaceRecipientDeviceSchema = checkedObject({
 });
 export type WorkspaceRecipientDevice = v.InferOutput<typeof workspaceRecipientDeviceSchema>;
 
+export const workspaceOfferSchema = checkedObject({
+  workspaceId: idSchema,
+  previousCheckpointDigest: fingerprintSchema,
+  ownerId: idSchema,
+  ownerDeviceId: idSchema,
+  ownerKeyFingerprint: fingerprintSchema,
+  role: workspaceRoleSchema,
+  requestId: idSchema,
+  nonce: idSchema,
+  expiresAt: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type WorkspaceOffer = v.InferOutput<typeof workspaceOfferSchema>;
+
+const responseSchema = checkedObject({
+  offer: workspaceOfferSchema,
+  recipient: workspaceRecipientDeviceSchema,
+  signature: signatureSchema,
+});
+export const workspaceAdmissionSchema = checkedObject({
+  ...responseSchema.pipe[1].entries,
+  additional: v.optional(
+    v.pipe(v.array(responseSchema), v.maxLength(MAX_WORKSPACE_ROTATION_DEVICES - 1)),
+  ),
+});
+export type WorkspaceAdmission = v.InferOutput<typeof workspaceAdmissionSchema>;
+
+export function admissionResponses(admission?: WorkspaceAdmission) {
+  if (!admission) return [];
+  const { additional, ...first } = admission;
+  return [first, ...(additional ?? [])];
+}
+
+export function parseAdmissionResponses(input: string) {
+  const lines = input.trim().split(/\r?\n/);
+  if (lines.length > MAX_WORKSPACE_ROTATION_DEVICES) throw new Error("配布先が多すぎます");
+  const [first, ...additional] = lines.map((line) => v.parse(responseSchema, JSON.parse(line)));
+  return v.parse(workspaceAdmissionSchema, additional.length ? { ...first, additional } : first);
+}
+
 export const workspaceCheckpointBodySchema = checkedObject({
   v: v.literal(1),
   suite: workspaceGrantSuiteSchema,
@@ -51,6 +90,7 @@ export const workspaceCheckpointBodySchema = checkedObject({
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
   historyDigest: keyHistoryDigestSchema,
   previousCheckpointDigest: v.optional(v.nullable(fingerprintSchema)),
+  admission: v.optional(workspaceAdmissionSchema),
   retiredDeviceIds: v.optional(v.pipe(v.array(idSchema), v.maxLength(4096))),
   rotationId: idSchema,
   metadata: envelopeSchema,
@@ -146,6 +186,7 @@ export function workspaceCheckpointTranscript(checkpoint: WorkspaceCheckpointBod
     checkpoint.rotatedAt,
     checkpoint.previousCheckpointDigest ?? null,
     (checkpoint.retiredDeviceIds ?? []).toSorted(),
+    ...(checkpoint.admission ? [v.parse(workspaceAdmissionSchema, checkpoint.admission)] : []),
   ]);
 }
 

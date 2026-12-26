@@ -17,6 +17,12 @@ export * from "./device-approval";
 export {
   WORKSPACE_GRANT_SUITE,
   type WorkspaceGrantPayload,
+  admissionResponses,
+  parseAdmissionResponses,
+  workspaceAdmissionSchema,
+  type WorkspaceAdmission,
+  workspaceOfferSchema,
+  type WorkspaceOffer,
   workspaceCheckpointBodySchema,
   workspaceCheckpointSchema,
   workspaceKeyGrantResponseSchema,

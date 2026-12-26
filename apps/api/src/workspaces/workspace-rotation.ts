@@ -97,7 +97,8 @@ export async function rotateWorkspaceHandler(c: Ctx) {
   if (
     previous
       ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
-      : typeof body.checkpoint.previousCheckpointDigest === "string" ||
+      : body.checkpoint.admission ||
+        typeof body.checkpoint.previousCheckpointDigest === "string" ||
         body.checkpoint.retiredDeviceIds?.length
   ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });

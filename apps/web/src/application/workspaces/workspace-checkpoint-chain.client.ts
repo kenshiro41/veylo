@@ -1,12 +1,18 @@
+import * as v from "valibot";
 import { api } from "@veylo/api-client";
 import {
   verifyWorkspaceCheckpoint,
   verifyWorkspaceTransition,
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
-import { type WorkspaceCheckpoint } from "@veylo/shared";
+import {
+  admissionResponses,
+  workspaceAdmissionSchema,
+  type WorkspaceCheckpoint,
+} from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import {
+  receiptKey,
   loadConfirmedWorkspaceCheckpoint,
   loadWorkspaceTrust,
   type VerifiedWorkspaceCheckpoint,
@@ -36,6 +42,7 @@ async function verifyRoot(
   if (
     trusted !== checkpoint.ownerKeyFingerprint ||
     typeof checkpoint.previousCheckpointDigest === "string" ||
+    checkpoint.admission ||
     checkpoint.retiredDeviceIds?.length ||
     !(await verifyWorkspaceCheckpoint(checkpoint))
   ) {
@@ -87,11 +94,12 @@ export async function verifyReceivedWorkspaceCheckpoint(
   }
   const chain = await checkpointPath(previous, next);
   const root = chain[0];
+  const anchored = await verifyAdmissionAnchor(store, chain, previous, identity);
   if (previous) {
     if ((await workspaceCheckpointDigest(root)) !== (await workspaceCheckpointDigest(previous))) {
       throw new Error("共有鍵の分岐を検出しました");
     }
-  } else {
+  } else if (!anchored) {
     await verifyRoot(store, root, identity);
   }
   for (let i = 1; i < chain.length; i++) {
@@ -100,4 +108,48 @@ export async function verifyReceivedWorkspaceCheckpoint(
     }
   }
   return { previous, next, chain };
+}
+
+async function verifyAdmissionAnchor(
+  store: LocalStore,
+  chain: WorkspaceCheckpoint[],
+  previous: WorkspaceCheckpoint | undefined,
+  identity: AnchorIdentity,
+) {
+  const next = chain[chain.length - 1];
+  const member = next.recipients.find(
+    (r) =>
+      r.userId === identity.userId &&
+      r.deviceId === identity.deviceId &&
+      r.keyFingerprint === identity.fingerprint,
+  );
+  const receipt = v.parse(
+    v.optional(workspaceAdmissionSchema),
+    member
+      ? (await store.meta.get(receiptKey(next.workspaceId, member.membershipId)))?.value
+      : undefined,
+  );
+  const admitted = chain.findIndex(
+    (c) => c.admission && c.admission.recipient.membershipId === member?.membershipId,
+  );
+  const continuing = previous?.recipients.some(
+    (r) => r.deviceId === identity.deviceId && r.membershipId === member?.membershipId,
+  );
+  if (!continuing && (admitted >= 0 || receipt)) {
+    if (
+      !receipt ||
+      admitted < 1 ||
+      !admissionResponses(chain[admitted].admission).some(
+        (response) => JSON.stringify(response) === JSON.stringify(receipt),
+      ) ||
+      receipt.recipient.deviceId !== identity.deviceId ||
+      receipt.recipient.userId !== identity.userId ||
+      receipt.recipient.keyFingerprint !== identity.fingerprint
+    ) {
+      throw new Error("この端末で承認した参加要求と一致しません");
+    }
+    // The independently received offer pins the exact predecessor, including its signer set.
+    if (!previous) chain.splice(0, admitted - 1);
+  }
+  return Boolean(receipt);
 }

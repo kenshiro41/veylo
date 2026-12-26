@@ -33,6 +33,7 @@ export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_B
 export * from "./workspaces";
 export * from "./workspace-grants";
 export * from "./workspace-transitions";
+export * from "./workspace-admission";
 export * from "./device-keys";
 export * from "./device-approval";
 export * from "./account-profile";

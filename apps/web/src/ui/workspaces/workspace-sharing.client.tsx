@@ -20,6 +20,7 @@ import {
   type WorkspaceRole,
   workspaceRoleSchema,
 } from "@veylo/shared";
+import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import { WorkspaceInvitations } from "./workspace-invitations.client";
 import {
   LegacyWorkspaceStopSharing,
@@ -206,6 +207,18 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
           perform={perform}
         />
       )}
+      {reviewKeys &&
+        owner &&
+        connected &&
+        workspace.grantRequired &&
+        !workspace.rotationPending && (
+          <WorkspaceAdmissionPanel
+            workspaceId={workspace.id}
+            refresh={model.refresh}
+            busy={props.busy}
+            perform={props.perform}
+          />
+        )}
       {owner && <OwnerWorkspaceSharing {...props} model={model} reviewKeys={reviewKeys} />}
     </>
   );

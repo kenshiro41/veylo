@@ -1,12 +1,15 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { verifyReceivedWorkspaceCheckpoint } from "@/application/workspaces/workspace-checkpoint-chain.client";
 import {
   commitVerifiedWorkspaceCheckpoint,
+  receiptKey,
   loadConfirmedWorkspaceCheckpoint,
   verifyWorkspaceMemberCode,
 } from "@/application/workspaces/workspace-trust.client";
 import {
   formatWorkspaceVerificationCode,
+  acceptWorkspaceOffer,
+  createWorkspaceOffer,
   generateDeviceKeyPair,
   signWorkspaceCheckpoint,
   workspaceCheckpointDigest,
@@ -104,5 +107,57 @@ it("imports authenticated successors on independent owner devices and rejects a 
     await expect(accept(storeB, b, root)).rejects.toThrow("巻き戻し");
   } finally {
     await Promise.all([storeA.delete(), storeB.delete()]);
+  }
+});
+
+it("requires a matching local admission to establish the guest's checkpoint", async () => {
+  const { a, b, root, ownerId } = await ownerFixture();
+  const device = await generateDeviceKeyPair(crypto.randomUUID());
+  const userId = crypto.randomUUID();
+  const store = new LocalStore(crypto.randomUUID(), userId);
+  const previousCheckpointDigest = await workspaceCheckpointDigest(root);
+  const offer = createWorkspaceOffer({
+    workspaceId: root.workspaceId,
+    previousCheckpointDigest,
+    ownerId,
+    ownerDeviceId: b.deviceId,
+    ownerKeyFingerprint: b.fingerprint,
+    role: "viewer",
+  });
+  const admission = await acceptWorkspaceOffer(offer, userId, device);
+  const next = await signWorkspaceCheckpoint(b.signPrivateKey, {
+    ...root,
+    previousCheckpointDigest,
+    keyVersion: 3,
+    rotationId: crypto.randomUUID(),
+    rotatedAt: Date.now(),
+    admission,
+    ownerDeviceId: b.deviceId,
+    ownerKeyFingerprint: b.fingerprint,
+    ownerSignPublicKey: b.signPublicKey,
+    ownerEncryptPublicKey: b.encryptPublicKey,
+    recipients: [...root.recipients, admission.recipient],
+    members: [...root.members, { membershipId: offer.requestId, userId, role: "viewer" }],
+  });
+  const verify = () =>
+    verifyReceivedWorkspaceCheckpoint(store, next, {
+      userId,
+      deviceId: device.deviceId,
+      fingerprint: device.fingerprint,
+    });
+  vi.stubGlobal("fetch", async () => Response.json(root));
+  try {
+    await expect(verify()).rejects.toThrow("参加要求");
+    const key = receiptKey(root.workspaceId, offer.requestId);
+    await store.meta.put({
+      key,
+      value: { ...admission, offer: { ...offer, ownerDeviceId: a.deviceId } },
+    });
+    await expect(verify()).rejects.toThrow("参加要求");
+    await store.meta.put({ key, value: admission });
+    expect((await verify()).next).toEqual(next);
+  } finally {
+    vi.unstubAllGlobals();
+    await store.delete();
   }
 });

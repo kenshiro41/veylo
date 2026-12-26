@@ -131,7 +131,13 @@ async function claimOrWait(
   cached: Workspace[],
   identity: Awaited<ReturnType<typeof loadDeviceIdentity>> | null,
 ): Promise<Workspace> {
-  if (!identity || cached.some((entry) => entry.id === workspace.id && entry.revoked)) {
+  if (
+    !identity ||
+    cached.some(
+      (entry) =>
+        entry.id === workspace.id && entry.revoked && entry.membershipId === workspace.membershipId,
+    )
+  ) {
     return { ...workspace, keyPending: true };
   }
   const known = matchingCachedGrant(workspace, cached, identity.deviceId);

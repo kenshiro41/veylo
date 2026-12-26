@@ -5,6 +5,7 @@ import {
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
 import { generateDeviceKeyPair, signWorkspaceCheckpoint, workspaceCheckpointDigest } from "./index";
+import { acceptWorkspaceOffer, createWorkspaceOffer } from "./workspace-admission";
 import { retiredWorkspaceDevices, verifyWorkspaceTransition } from "./workspace-transitions";
 
 async function fixture() {
@@ -88,4 +89,55 @@ it("rejects unknown signers, forks and resurrection of retired devices", async (
   expect(await verifyWorkspaceTransition(next, resurrected)).toBe(false);
   const revokedSigner = await successor(next, b, [recipient(a)]);
   expect(await verifyWorkspaceTransition(next, revokedSigner)).toBe(false);
+});
+
+it("binds each admission to both devices, role, expiry and the confirmed generation", async () => {
+  const { a, c, root, successor } = await fixture();
+  const userId = crypto.randomUUID();
+  async function join(previous: WorkspaceCheckpoint) {
+    const offer = createWorkspaceOffer({
+      workspaceId: root.workspaceId,
+      ownerId: root.ownerId,
+      ownerDeviceId: a.deviceId,
+      ownerKeyFingerprint: a.fingerprint,
+      role: "viewer",
+      previousCheckpointDigest: await workspaceCheckpointDigest(previous),
+    });
+    const admission = await acceptWorkspaceOffer(offer, userId, c);
+    const { membershipId, role } = admission.recipient;
+    const next = await successor(previous, a, [...previous.recipients, admission.recipient], {
+      members: [...previous.members, { membershipId, userId, role }],
+      rotatedAt: Date.now(),
+      admission,
+      removedMembershipIds: [],
+      retiredDeviceIds: [],
+    });
+    return { admission, next, offer, membershipId };
+  }
+  const { admission, next, offer, membershipId } = await join(root);
+  expect(await verifyWorkspaceTransition(root, next)).toBe(true);
+  for (const override of [
+    { admission: undefined },
+    { rotatedAt: offer.expiresAt },
+    { admission: { ...admission, offer: { ...offer, nonce: crypto.randomUUID() } } },
+  ]) {
+    const invalid = await signWorkspaceCheckpoint(a.signPrivateKey, { ...next, ...override });
+    expect(await verifyWorkspaceTransition(root, invalid)).toBe(false);
+  }
+  const removed = await successor(next, a, root.recipients, {
+    members: root.members,
+    admission: undefined,
+    removedMembershipIds: [membershipId],
+  });
+  expect(await verifyWorkspaceTransition(next, removed)).toBe(true);
+  const replay = await successor(removed, a, next.recipients, {
+    members: next.members,
+    admission,
+    removedMembershipIds: [],
+    retiredDeviceIds: [],
+  });
+  expect(await verifyWorkspaceTransition(removed, replay)).toBe(false);
+  const rejoin = await join(removed);
+  expect(rejoin.membershipId).not.toBe(membershipId);
+  expect(await verifyWorkspaceTransition(removed, rejoin.next)).toBe(true);
 });
