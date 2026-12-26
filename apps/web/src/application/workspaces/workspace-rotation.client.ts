@@ -25,6 +25,7 @@ import { type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 import { publishWorkspace, responseMayHaveBeenLost } from "./workspace-publication.client";
 import {
+  appendAdmission,
   assertAuthorizedRoster,
   workspaceRotationRoster,
   type WorkspaceRosterApproval,
@@ -68,6 +69,8 @@ async function signAndStageRotation(params: RotationParams): Promise<WorkspaceRo
     approval,
     pendingDeviceIds: params.pendingRemovals.deviceIds,
   });
+  const admission = approval?.admission;
+  appendAdmission(roster, workspace, { previous, removedIds, admission });
   const rotationId = crypto.randomUUID();
   const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
     bundle,
@@ -88,13 +91,19 @@ async function signAndStageRotation(params: RotationParams): Promise<WorkspaceRo
       keyVersion: baseVersion + 1,
       historyDigest: nextHistory.head.digest,
       previousCheckpointDigest: previous ? await workspaceCheckpointDigest(previous) : null,
-      retiredDeviceIds: previous ? retiredWorkspaceDevices(previous, roster.recipients) : [],
+      admission,
+      retiredDeviceIds: previous
+        ? retiredWorkspaceDevices(previous, roster.recipients, admission)
+        : [],
       rotationId,
       metadata: requireValue(nextWorkspace.metadata),
       removedMembershipIds: removedIds,
       ...roster,
       rotatedAt: Date.now(),
     });
+    if (admission && (!previous || !(await verifyWorkspaceTransition(previous, checkpoint)))) {
+      throw new Error("署名済みの参加要求と一致しません");
+    }
     const grants = await createWorkspaceKeyGrants({
       workspaceKeyBytes: currentKeyBytes,
       checkpoint,
@@ -192,11 +201,20 @@ async function buildOrReuseRotation(params: {
   ].toSorted();
   if (staged?.baseVersion === baseVersion) {
     await assertStagedRotation(staged, identity, { previous, workspace, removedIds });
-    await assertAuthorizedRoster(previous, workspace, staged.checkpoint, {
-      removedIds,
-      approval: params.approval,
-      pendingDeviceIds: pendingRemovals.deviceIds,
-    });
+    const admission = staged.checkpoint.admission;
+    if (JSON.stringify(admission) !== JSON.stringify(params.approval?.admission)) {
+      throw new Error("未確定の操作と参加要求が異なります");
+    }
+    await assertAuthorizedRoster(
+      previous,
+      workspace,
+      admission ? requireValue(previous) : staged.checkpoint,
+      {
+        removedIds,
+        approval: params.approval,
+        pendingDeviceIds: pendingRemovals.deviceIds,
+      },
+    );
     await stageWorkspaceRotation(
       store,
       { previous, staged, pendingRemovals, payload: staged },

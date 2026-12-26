@@ -1,12 +1,18 @@
+import * as v from "valibot";
 import { api } from "@veylo/api-client";
 import {
   verifyWorkspaceCheckpoint,
   verifyWorkspaceTransition,
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
-import { type WorkspaceCheckpoint } from "@veylo/shared";
+import {
+  admissionResponses,
+  workspaceAdmissionSchema,
+  type WorkspaceCheckpoint,
+} from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import {
+  receiptKey,
   loadConfirmedWorkspaceCheckpoint,
   loadWorkspaceTrust,
   type VerifiedWorkspaceCheckpoint,
@@ -36,6 +42,7 @@ async function verifyRoot(
   if (
     trusted !== checkpoint.ownerKeyFingerprint ||
     typeof checkpoint.previousCheckpointDigest === "string" ||
+    checkpoint.admission ||
     checkpoint.retiredDeviceIds?.length ||
     !(await verifyWorkspaceCheckpoint(checkpoint))
   ) {
@@ -59,6 +66,7 @@ async function assertCheckpointPredecessor(
 async function checkpointPath(
   previous: WorkspaceCheckpoint | undefined,
   next: WorkspaceCheckpoint,
+  membershipId: string | undefined,
 ) {
   const chain = [next];
   let current = next;
@@ -71,6 +79,15 @@ async function checkpointPath(
         : await api.v1.workspaces.checkpoint(next.workspaceId, current.keyVersion - 1);
     await assertCheckpointPredecessor(current, prior);
     chain.push(prior);
+    // A first admission authenticates its exact predecessor via the local receipt.
+    // Returning devices must still connect all the way to their confirmed checkpoint.
+    if (
+      !previous &&
+      current.admission &&
+      current.admission.recipient.membershipId === membershipId
+    ) {
+      break;
+    }
     current = prior;
   }
   return chain.toReversed();
@@ -85,13 +102,23 @@ export async function verifyReceivedWorkspaceCheckpoint(
   if (previous && next.keyVersion < previous.keyVersion) {
     throw new Error("共有鍵の巻き戻しを検出しました");
   }
-  const chain = await checkpointPath(previous, next);
+  const membershipId = next.recipients.find(
+    (r) =>
+      r.userId === identity.userId &&
+      r.deviceId === identity.deviceId &&
+      r.keyFingerprint === identity.fingerprint,
+  )?.membershipId;
+  const chain = await checkpointPath(previous, next, membershipId);
   const root = chain[0];
+  const anchored = await verifyAdmissionAnchor(store, chain, previous, {
+    ...identity,
+    membershipId,
+  });
   if (previous) {
     if ((await workspaceCheckpointDigest(root)) !== (await workspaceCheckpointDigest(previous))) {
       throw new Error("共有鍵の分岐を検出しました");
     }
-  } else {
+  } else if (!anchored) {
     await verifyRoot(store, root, identity);
   }
   for (let i = 1; i < chain.length; i++) {
@@ -100,4 +127,41 @@ export async function verifyReceivedWorkspaceCheckpoint(
     }
   }
   return { previous, next, chain };
+}
+
+async function verifyAdmissionAnchor(
+  store: LocalStore,
+  chain: WorkspaceCheckpoint[],
+  previous: WorkspaceCheckpoint | undefined,
+  identity: AnchorIdentity & { membershipId: string | undefined },
+) {
+  const { membershipId } = identity;
+  const next = chain[chain.length - 1];
+  const receipt = v.parse(
+    v.optional(workspaceAdmissionSchema),
+    membershipId
+      ? (await store.meta.get(receiptKey(next.workspaceId, membershipId)))?.value
+      : undefined,
+  );
+  const admitted = chain.findIndex(
+    (c) => c.admission && c.admission.recipient.membershipId === membershipId,
+  );
+  const continuing = previous?.recipients.some(
+    (r) => r.deviceId === identity.deviceId && r.membershipId === membershipId,
+  );
+  if (!continuing && (admitted >= 0 || receipt)) {
+    if (
+      !receipt ||
+      admitted < 1 ||
+      !admissionResponses(chain[admitted].admission).some(
+        (response) => JSON.stringify(response) === JSON.stringify(receipt),
+      ) ||
+      receipt.recipient.deviceId !== identity.deviceId ||
+      receipt.recipient.userId !== identity.userId ||
+      receipt.recipient.keyFingerprint !== identity.fingerprint
+    ) {
+      throw new Error("この端末で承認した参加要求と一致しません");
+    }
+  }
+  return Boolean(receipt);
 }

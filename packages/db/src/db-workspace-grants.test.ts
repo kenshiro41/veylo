@@ -645,6 +645,60 @@ it("requires an owner checkpoint after personal recovery and invalidates progres
   });
 });
 
+it("atomically admits a returning device once and rejects stale credentials and expired offers", async () => {
+  const f = await setupSharedFixture();
+  const { ownerDb, memberDb, workspaceId, membership1 } = f;
+  const ownerId = f.owner.bundle.id;
+  const recipients = await ownerDb.listWorkspaceRecipients(ownerId, workspaceId);
+  const returning = recipients.find((r) => r.membershipId === membership1);
+  if (!returning) throw new Error("Missing recipient");
+  const retained = recipients.filter((r) => r.membershipId !== membership1);
+  const history = makeHistorySegment(workspaceId, 1);
+  const initial = makeRotation(f, retained, history);
+  initial.removedMembershipIds.push(membership1);
+  const rotate = (input: RotateWorkspaceMembersInput) =>
+    ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, input);
+  expect(await rotate(initial)).toBe("committed");
+  const request = (membershipId: string, expiresAt: number) => {
+    const recipient = { ...returning, membershipId };
+    const next = makeRotation(f, [...retained, recipient], {
+      ...makeHistorySegment(workspaceId, 2, "K"),
+      previous: history.head,
+      keyVersions: [2],
+    });
+    next.removedMembershipIds.length = 0;
+    next.baseMetadata = history.envelope;
+    next.checkpoint.previousCheckpointDigest = initial.checkpointDigest;
+    next.checkpoint.admission = {
+      recipient,
+      signature: sig,
+      offer: {
+        requestId: membershipId,
+        nonce: crypto.randomUUID(),
+        ownerId,
+        ownerDeviceId: f.owner.deviceId,
+        ownerKeyFingerprint: fp,
+        role: recipient.role,
+        workspaceId,
+        previousCheckpointDigest: initial.checkpointDigest,
+        expiresAt,
+      },
+    };
+    return next;
+  };
+  const future = Date.now() + 60000;
+  expect(await rotate(request(membership1, future))).toBe("conflict");
+  expect(await rotate(request(crypto.randomUUID(), Date.now() - 1000))).toBe("conflict");
+  expect(await memberDb.vault(returning.userId, workspaceId)).toBeUndefined();
+  const valid = request(crypto.randomUUID(), future);
+  expect(await rotate(valid)).toBe("committed");
+  expect(await rotate(valid)).toBe("replayed");
+  expect(await rotate(request(crypto.randomUUID(), future))).toBe("conflict");
+  expect(await ownerDb.listWorkspaceRecipients(ownerId, workspaceId)).toContainEqual(
+    valid.checkpoint.admission?.recipient,
+  );
+});
+
 it("cleans up only the departing member's grants even if the session expires during leave", async () => {
   const f = await setupSharedFixture();
   const { ownerDb, memberDb, workspaceId, membership1 } = f;

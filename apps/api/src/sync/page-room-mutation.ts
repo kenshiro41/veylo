@@ -11,7 +11,7 @@ type PageVault = NonNullable<
 export async function pushPage(
   env: Env,
   mutation: Mutation,
-  { userId, sessionId }: Pick<Connection, "userId" | "sessionId">,
+  { userId, sessionId, membershipId }: Pick<Connection, "userId" | "sessionId" | "membershipId">,
   vault: PageVault | undefined,
 ) {
   if (!vault || vault.deleted || !["notes", "workspace"].includes(vault.kind)) {
@@ -20,7 +20,11 @@ export async function pushPage(
   if (mutation.item.keyVersion !== vault.keyVersion) {
     throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   }
-  const result = await new D1ItemRepository(env.DB, sessionId).push(vault.userId, mutation, userId);
+  const result = await new D1ItemRepository(env.DB, sessionId, membershipId).push(
+    vault.userId,
+    mutation,
+    userId,
+  );
   return { vault, result };
 }
 

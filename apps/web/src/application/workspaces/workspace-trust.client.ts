@@ -11,6 +11,9 @@ import {
 import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 
+export const receiptKey = (workspaceId: string, membershipId: string) =>
+  `workspace-admission:${workspaceId}:${membershipId}`;
+
 const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
 const removalsKey = (workspaceId: string) => `workspace-rotation-removals:${workspaceId}`;
 

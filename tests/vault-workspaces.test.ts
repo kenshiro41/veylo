@@ -35,6 +35,7 @@ import {
   updatePage,
   verifyWorkspaceDeviceCode,
   workspaceVerificationCode,
+  workspaceAdmissionActions,
   syncNow,
   syncStatus,
   useVault,
@@ -42,6 +43,7 @@ import {
 import { createItem } from "../packages/core/src/index";
 import {
   createWorkspaceKeyGrants,
+  acceptWorkspaceOffer,
   formatWorkspaceVerificationCode,
   decryptItem,
   decryptAttachment,
@@ -1577,6 +1579,43 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
   expect(postedRotations).toHaveLength(authorizedCount);
+  memberBActive = false;
+  const { offer } = await workspaceAdmissionActions.invite(created.id, "viewer");
+  const reply = await acceptWorkspaceOffer(offer, member.bundle.id, memberDevice);
+  const secondReply = await acceptWorkspaceOffer(offer, member.bundle.id, secondMemberDevice);
+  const responses = [reply, secondReply].map((r) => JSON.stringify(r)).join("\n");
+  const issued = JSON.stringify(offer);
+  await expect(
+    workspaceAdmissionActions.approve(
+      issued,
+      [reply, reply].map((r) => JSON.stringify(r)).join("\n"),
+    ),
+  ).rejects.toThrow("参加要求");
+  await expect(
+    workspaceAdmissionActions.approve(
+      issued,
+      JSON.stringify({ ...reply, offer: { ...offer, role: "editor" } }),
+    ),
+  ).rejects.toThrow("参加要求");
+  expect(postedRotations).toHaveLength(authorizedCount);
+  failOnce = true;
+  await expect(workspaceAdmissionActions.approve(issued, responses)).rejects.toMatchObject({
+    status: 500,
+  });
+  const uncertain = requireValue(postedRotations.at(-1));
+  // Reopening settings must not require a second signature or change the approved role.
+  const retry = await workspaceAdmissionActions.invite(created.id, "editor");
+  expect(retry).toEqual({ offer, responses });
+  loseAck = true;
+  await workspaceAdmissionActions.approve(JSON.stringify(retry.offer), retry.responses);
+  expect(postedRotations.at(-1)).toEqual(uncertain);
+  const joined = requireValue(postedRotations.at(-1));
+  expect(joined.checkpoint.admission).toEqual({ ...reply, additional: [secondReply] });
+  expect(joined.grants.map((g) => g.membershipId).toSorted()).toEqual(
+    [ownerMembershipId, offer.requestId, offer.requestId].toSorted(),
+  );
+  expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
+  await expect(workspaceAdmissionActions.approve(issued, responses)).rejects.toThrow("参加要求");
 });
 
 function expectWorkspaceKeyPending(id: string, pending: true | undefined) {

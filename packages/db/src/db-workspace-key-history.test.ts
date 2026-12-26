@@ -33,7 +33,9 @@ function segment(
 }
 
 async function fixture(keyVersion: number) {
-  const [registeredOwner, registeredMember] = await Promise.all([register(), register()]);
+  // Fixture setup only needs two existing accounts. Keep concurrent D1 calls in the CAS test.
+  const registeredOwner = await register();
+  const registeredMember = await register();
   const { bundle: owner } = registeredOwner;
   const { bundle: member } = registeredMember;
   const [vault] = owner.vaults;

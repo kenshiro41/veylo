@@ -133,6 +133,7 @@ function buildRotationStatements(
           where json_extract(cm.value, '$.membershipId') = ${workspaceMembers.id})`,
       })
       .where(and(eq(workspaceMembers.workspaceId, workspaceId), committed)),
+    ...admissionStatements(db, workspaceId, input, committed),
     db
       .delete(workspaceInvitations)
       .where(and(eq(workspaceInvitations.workspaceId, workspaceId), committed)),
@@ -324,4 +325,20 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
     }
     return v.parse(workspaceKeyGrantSchema, row);
   }
+}
+
+function admissionStatements(
+  db: D1WorkspaceGrantRepository["db"],
+  workspaceId: string,
+  input: RotateWorkspaceMembersInput,
+  committed: SQL,
+) {
+  const joining = input.checkpoint.admission?.recipient;
+  if (!joining) return [];
+  // Grant-only members have no legacy wrapped key.
+  return [
+    db.insert(workspaceMembers).select(sql`select ${joining.membershipId}, ${workspaceId},
+      ${joining.userId}, 'null', ${joining.role}, ${input.baseVersion + 1}
+      where ${committed}`),
+  ];
 }

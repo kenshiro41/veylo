@@ -425,3 +425,22 @@ it("keeps the socket usable and retries the same mutation after a budget rejecti
   await expect(retry).resolves.toEqual(event);
   expect(failed).not.toHaveBeenCalled();
 });
+
+it("refreshes revoked workspace access after an offline close without reopening the socket", async () => {
+  const socket = await start(crypto.randomUUID());
+  socket.open();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  socket.close(4004);
+  expect(accessChanged).not.toHaveBeenCalled();
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(Response.json(session))
+    .mockResolvedValueOnce(Response.json([]));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  connection?.resume();
+  await vi.advanceTimersByTimeAsync(1000);
+  await vi.waitFor(() => expect(accessChanged).toHaveBeenCalled());
+  connection?.resume();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(Socket.instances).toHaveLength(1);
+  expect(failed).not.toHaveBeenCalled();
+});
