@@ -2,6 +2,8 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import { runtime } from "@/application/vault-runtime.client";
 import {
+  backup,
+  lockVault,
   markPageDirty,
   updatePage,
   save,
@@ -139,6 +141,72 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
     expect(await currentDb().revisions.where("itemId").equals(remote.id).count()).toBe(3);
     expect(useVault.getState().uncachedPages.has(remote.id)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    socket.stop();
+  }
+});
+
+it.for([true, false])(
+  "keeps page availability after empty selection history (backup received body=%s)",
+  async (received) => {
+    const local = createItem();
+    await save(local);
+    await updatePage(local.id, { title: "Local edit" });
+    await currentDb().queue.clear();
+    await cloud();
+    useVault.setState({ selected: local.id });
+    const vaultId = personalWorkspace().id;
+    const key = requireValue(initial.keys.get(vaultId));
+    const remote = { ...createItem(), blocks: [{ type: "paragraph", content: "From backup" }] };
+    const ref = { id: remote.id, vaultId, keyVersion: 1, deleted: false };
+    const metadata = await encryptPageMetadata(key, ref, v.parse(pageMetadata, remote));
+    const event = syncEvent(
+      await encryptItem(key, vaultId, 1, remote.id, remote, false, metadata),
+      1,
+      1,
+    );
+    vi.stubGlobal("fetch", (path: string) => syncPullResponse(path, received ? [event] : []));
+    const cursors: number[] = [];
+    const socket = watch((message) => {
+      const read = v.parse(streamRequestSchema, JSON.parse(message));
+      if (read.pageId === remote.id) cursors.push(read.cursor);
+      socket.send({
+        type: "history",
+        id: read.id,
+        history: { events: [], cursor: read.cursor, more: false },
+      });
+    });
+    try {
+      socket.send({ type: "update", event: navigationEvent(event), previous: 0 });
+      await expect.poll(() => useVault.getState().uncachedPages.has(remote.id)).toBe(true);
+      if (received) await backup(initial.recoveryKey);
+      else await expect(backup(initial.recoveryKey)).rejects.toThrow("ページ本文を同期");
+      expect(useVault.getState().selected).toBe(local.id);
+      expect(useVault.getState().items.find(({ id }) => id === local.id)?.title).toBe("Local edit");
+      expect((await currentDb().items.get(remote.id))?.version).toBe(received ? 1 : undefined);
+      useVault.setState({ selected: remote.id });
+      await expect.poll(() => cursors).toContain(received ? 1 : 0);
+      await runtime.syncDone;
+      expect(useVault.getState().uncachedPages.has(remote.id)).toBe(!received);
+      expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toEqual(
+        received ? remote.blocks : [],
+      );
+    } finally {
+      socket.stop();
+    }
+  },
+);
+
+it("stops backup when the vault locks during the last pull", async () => {
+  await cloud();
+  const socket = watch();
+  vi.stubGlobal("fetch", async (path: string) => {
+    await lockVault();
+    return syncPullResponse(path, []);
+  });
+  try {
+    await expect(backup(initial.recoveryKey)).rejects.toThrow("保管庫はロックされています");
+    expect(useVault.getState().items).toEqual([]);
   } finally {
     socket.stop();
   }
