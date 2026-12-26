@@ -102,13 +102,16 @@ export async function saveWorkspaceName(
     await api.v1.workspaces.update(workspace.id, { metadata, keyVersion });
     assertScope();
     if (!workspace.access) await store.meta.delete("workspaceNamePending");
-  } else {
-    await store.meta.put({ key: "workspaceNamePending", value: encrypted });
   }
-  const list = await cachedWorkspaceList(store);
-  await store.meta.put({
-    key: "workspaces",
-    value: [...list.filter((w) => w.id !== workspace.id), encrypted],
+  await store.transaction("rw", store.meta, async () => {
+    const list = await cachedWorkspaceList(store);
+    if (!publish) {
+      await store.meta.put({ key: "workspaceNamePending", value: encrypted });
+    }
+    await store.meta.put({
+      key: "workspaces",
+      value: [...list.filter((w) => w.id !== workspace.id), encrypted],
+    });
   });
 }
 

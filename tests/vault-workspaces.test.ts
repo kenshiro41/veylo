@@ -1013,6 +1013,61 @@ it("clears workspaceNamePending on online personal workspace rename so fetchWork
   }
 });
 
+it.for([false, true])(
+  "rolls back failed offline renames on reconnect (prior pending name: %s)",
+  async (prior) => {
+    const db = currentDb();
+    const [notes] = initial.bundle.vaults;
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      if (prior) await renameWorkspace("Stable offline name");
+      const beforePending = await db.meta.get("workspaceNamePending");
+      const beforeList = await db.meta.get("workspaces");
+      const originalPut = db.meta.put.bind(db.meta);
+      const put = vi.spyOn(db.meta, "put").mockImplementation((entry) => {
+        if (entry.key === "workspaces") throw new Error("cached workspace write failed");
+        return originalPut(entry);
+      });
+      try {
+        await expect(renameWorkspace("Failed offline name")).rejects.toThrow(
+          "cached workspace write failed",
+        );
+      } finally {
+        put.mockRestore();
+      }
+      expect(await db.meta.get("workspaceNamePending")).toEqual(beforePending);
+      expect(await db.meta.get("workspaces")).toEqual(beforeList);
+      online.mockReturnValue(true);
+      let workspace = v.parse(workspaceSchema, {
+        id: notes.id,
+        ownerId: initial.bundle.id,
+        metadata: null,
+      });
+      const sent: string[] = [];
+      mockApi((path, body, method) => {
+        if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+        if (path === "/api/workspaces") return [workspace];
+        if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
+        if (path === `/api/workspaces/${notes.id}` && method === "PUT") {
+          workspace = v.parse(workspaceSchema, { ...workspace, metadata: body?.metadata });
+          sent.push(path);
+        }
+        return {};
+      });
+      useVault.setState({ session: testSession() });
+      await syncNow();
+      expect(sent).toHaveLength(prior ? 1 : 0);
+      if (prior) {
+        expect(
+          await decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspace),
+        ).toBe("Stable offline name");
+      }
+    } finally {
+      online.mockRestore();
+    }
+  },
+);
+
 it("publishes a personal name saved offline under the current generation after rotation", async () => {
   await renameWorkspace("Offline name before rotation");
   const [notes] = initial.bundle.vaults;
