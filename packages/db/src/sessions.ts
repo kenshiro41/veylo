@@ -53,14 +53,23 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
         ),
       );
   }
-  approvedRoomRecipients(
+  async approvedRoomRecipients(
     { userId, workspaceId }: { userId: string; workspaceId?: string },
     sessionIds: string[],
     sourceSessionId?: string,
-  ) {
-    const recipients = workspaceId
-      ? this.approvedWorkspaceSessions(workspaceId, sessionIds)
-      : this.approvedSessions(userId, sessionIds);
+  ): Promise<{ id: string | null; membershipId?: string | null }[]> {
+    if (workspaceId) {
+      const recipients = this.approvedWorkspaceSessions(workspaceId, sessionIds, true);
+      const source =
+        sourceSessionId === undefined
+          ? sql``
+          : sql`select null as id, null as membershipId
+        where ${this.roomSessionCondition(sourceSessionId, userId, workspaceId)} union all `;
+      return this.db.all<{ id: string | null; membershipId: string | null }>(
+        sql`${source}${recipients.getSQL()}`,
+      );
+    }
+    const recipients = this.approvedSessions(userId, sessionIds);
     if (sourceSessionId === undefined) return recipients;
     const approved = this.roomSessionCondition(sourceSessionId, userId, workspaceId);
     // The null row records the source authorization independently of recipient membership.
@@ -105,9 +114,14 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
       .from(sessions)
       .where(and(eq(sessions.userId, userId), liveSession, this.authorized(userId)));
   }
-  approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[]) {
+  approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[], includeMembership = false) {
     return this.db
-      .select({ id: sessions.id })
+      .select({
+        id: sessions.id,
+        ...(includeMembership
+          ? { membershipId: sql<string>`${workspaceMembers.id}`.as("membershipId") }
+          : {}),
+      })
       .from(sessions)
       .innerJoin(
         devices,

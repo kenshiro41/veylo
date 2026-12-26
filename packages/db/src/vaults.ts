@@ -102,6 +102,20 @@ export class D1VaultRepository {
         ),
       );
   }
+  async approvedRoomMembership(sessionId: string, userId: string, workspaceId: string) {
+    const row = await this.db
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+          this.roomSessionCondition(sessionId, userId, workspaceId),
+        ),
+      )
+      .get();
+    return row?.id;
+  }
   async approvedRoomSession(sessionId: string, userId: string, workspaceId?: string) {
     const condition = this.roomSessionCondition(sessionId, userId, workspaceId);
     const row = await this.db.get<{ approved: number }>(sql`select ${condition} as approved`);

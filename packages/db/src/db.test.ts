@@ -10,6 +10,7 @@ import {
   mutation,
   workspaceJoin,
 } from "./db.fixture";
+import { D1ItemRepository } from "./index";
 registerFixtureHooks();
 it("indexes body versions separately from workspace navigation and preserves legacy snapshots", async () => {
   const { bundle } = await register();
@@ -190,10 +191,21 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
   expect(await accounts.approvedWorkspaceSessions(workspace.id)).toEqual(
     expect.arrayContaining([{ id: owner.sessionHash }, { id: member.sessionHash }]) as unknown,
   );
+  const stale = new D1ItemRepository(d1, member.sessionHash, crypto.randomUUID());
+  const current = new D1ItemRepository(d1, member.sessionHash, join.membershipId);
   const personal = mutation(owner.bundle.vaults[0].id);
   const shared = mutation(workspace.id);
   await items.push(owner.bundle.id, personal);
-  await items.push(owner.bundle.id, shared);
+  const save = (change: typeof shared) => stale.push(owner.bundle.id, change, member.bundle.id);
+  await expect(save(shared)).rejects.toThrow("ITEM_NOT_FOUND");
+  await expect(current.push(owner.bundle.id, shared, member.bundle.id)).resolves.toMatchObject({
+    ok: true,
+  });
+  await expect(save(shared)).rejects.toThrow("ITEM_NOT_FOUND");
+  await expect(save(mutation(workspace.id, shared.item.id, 0))).rejects.toThrow("ITEM_NOT_FOUND");
+  await expect(stale.pullStream(member.bundle.id, 0, workspace.id, shared.item.id)).rejects.toThrow(
+    "ITEM_NOT_FOUND",
+  );
   await expect(
     items.push(owner.bundle.id, { ...shared, item: { ...shared.item, vaultId: other.id } }),
   ).rejects.toThrow("ITEM_NOT_FOUND");
@@ -255,9 +267,14 @@ it("checks session ownership and live access when authorizing a page room", asyn
     approved: 1,
     vault: null,
   });
+  const membershipId = requireValue(
+    await accounts.approvedRoomMembership(owner.sessionHash, owner.bundle.id, workspace.id),
+  );
+  const ownerRecipient = { id: owner.sessionHash, membershipId };
+  expect(await accounts.approvedRoomRecipients(ownerScope, ids)).toEqual([ownerRecipient]);
   expect(await accounts.approvedRoomRecipients(ownerScope, fullRoom, owner.sessionHash)).toEqual([
-    { id: null },
-    { id: owner.sessionHash },
+    { id: null, membershipId: null },
+    ownerRecipient,
   ]);
   const personalScope = { userId: outsider.bundle.id };
   expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([
