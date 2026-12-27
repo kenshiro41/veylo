@@ -240,6 +240,7 @@ function createSwHarness(
   const listeners = new Map<string, (event: unknown) => void>();
   let skipWaitingCalled = false;
   let claimed = false;
+  const clientMessages: { clientId: string; data: unknown }[] = [];
   const self = {
     location: { origin: "https://vault.example.org" },
     registration: {
@@ -262,8 +263,9 @@ function createSwHarness(
       matchAll: async () =>
         (options.clients ?? []).map((client) => ({
           id: client.id,
-          postMessage: (_data: unknown, ports: MessagePort[]) => {
-            if (client.reply !== undefined) ports[0]?.postMessage(client.reply);
+          postMessage: (data: unknown, ports?: MessagePort[]) => {
+            clientMessages.push({ clientId: client.id, data });
+            if (client.reply !== undefined) ports?.[0]?.postMessage(client.reply);
           },
         })),
     },
@@ -304,6 +306,7 @@ function createSwHarness(
     dispatch,
     wasSkipped: () => skipWaitingCalled,
     wasClaimed: () => claimed,
+    clientMessages,
   };
 }
 
@@ -367,12 +370,27 @@ test("service worker validates integrity, stages commits, rejects corrupt instal
           ),
       },
     ];
-    for (const faultMap of faults) {
+    const expectedReasons = [
+      "ASSET_VALIDATION_FAILED:/assets/app.js",
+      "ASSET_VALIDATION_FAILED:/assets/app.js",
+      "ASSET_VALIDATION_FAILED:/assets/app.js",
+      "HTML_GENERATION_MISMATCH",
+    ];
+    for (const [index, faultMap] of faults.entries()) {
       const badHarness = createSwHarness(swSource, {
+        clients: [{ id: "tab-1" }],
         fetchImpl: async (input) => faultMap[pathOf(input)](),
       });
-      await expect(badHarness.dispatch("install", {})).rejects.toThrow();
+      await expect(badHarness.dispatch("install", {})).rejects.toThrow(expectedReasons[index]);
       expect(await badHarness.caches.keys()).toEqual([]);
+      expect(badHarness.clientMessages).toContainEqual({
+        clientId: "tab-1",
+        data: {
+          type: "VEYLO_SW_INSTALL_ERROR",
+          generation: stamped.generation,
+          reason: expectedReasons[index],
+        },
+      });
     }
 
     // 3. Activation message requires exact expectedGeneration.

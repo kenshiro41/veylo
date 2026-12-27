@@ -1,5 +1,9 @@
 import { Store, type UseSelectorOptions, useSelector } from "@tanstack/react-store";
-import { type AppUpdateState, isValidGeneration } from "@/application/lifecycle/sw-update-model";
+import {
+  type AppUpdateState,
+  isValidGeneration,
+  nextStateOnControllerSwitch,
+} from "@/application/lifecycle/sw-update-model";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { useVault } from "@/application/vault-state.client";
@@ -109,6 +113,18 @@ export function replyClientQuery(event: Event, generation: string | null) {
   event.ports.at(0)?.postMessage({ type: "VEYLO_SW_CLIENT_INFO", generation });
 }
 
+const INSTALL_ERROR_REASON_PATTERN = /^[A-Za-z0-9_:/.-]{1,120}$/u;
+
+export function parseInstallErrorReason(event: Event): string | null {
+  if (!(event instanceof MessageEvent)) return null;
+  const data: unknown = event.data;
+  if (typeof data !== "object" || data === null || !("type" in data) || !("reason" in data)) {
+    return null;
+  }
+  if (data.type !== "VEYLO_SW_INSTALL_ERROR" || typeof data.reason !== "string") return null;
+  return INSTALL_ERROR_REASON_PATTERN.test(data.reason) ? data.reason : null;
+}
+
 export function queryWorkerGen(worker: ServiceWorkerLike | null | undefined, timeoutMs: number) {
   if (!worker || typeof MessageChannel === "undefined") return Promise.resolve<string | null>(null);
   return new Promise<string | null>((resolve) => {
@@ -176,4 +192,95 @@ export function hasUnsavedChanges(
 ): boolean {
   const s = vault.getState();
   return storage.dirtyPages.size > 0 || s.unsaved > 0 || s.saveFailed || storage.hasPendingWrites;
+}
+
+export function hasReachedInstalled(state: ServiceWorkerState): boolean {
+  return state === "installed" || state === "activating" || state === "activated";
+}
+
+export function formatInstallRedundantError(reason: string | null): Error {
+  return new Error(reason ? `SW_INSTALL_REDUNDANT:${reason}` : "SW_INSTALL_REDUNDANT");
+}
+
+export async function resolveRetryStateWithoutPendingWorker(params: {
+  activeWorker: ServiceWorkerLike | null;
+  docGen: string | null;
+  messageTimeoutMs: number;
+  current: AppUpdateState;
+}): Promise<AppUpdateState | null> {
+  if (!params.activeWorker) return null;
+  const activeGen = await queryWorkerGen(params.activeWorker, params.messageTimeoutMs);
+  if (params.docGen && activeGen && activeGen !== params.docGen) {
+    return nextStateOnControllerSwitch(params.current, {
+      documentGeneration: params.docGen,
+      controllerGeneration: activeGen,
+    });
+  }
+  return { status: "idle" };
+}
+
+export async function flushOpenVaultForUpdate(
+  vault: UpdateVaultAdapter,
+  storage: UpdateStorageAdapter,
+): Promise<{ ok: true; baselineEditSequence: number } | { ok: false }> {
+  if (vault.getState().phase !== "open") {
+    return { ok: true, baselineEditSequence: storage.editSequence };
+  }
+  window.dispatchEvent(new Event("veylo:flush"));
+  const seqAfterFlush = storage.editSequence;
+  await storage.drainStorageWork();
+  if (hasUnsavedChanges(vault, storage) || storage.editSequence !== seqAfterFlush) {
+    return { ok: false };
+  }
+  return { ok: true, baselineEditSequence: seqAfterFlush };
+}
+
+export function bindUpdateLifecycleListeners(
+  sw: ServiceWorkerContainerLike,
+  vault: UpdateVaultAdapter,
+  handlers: {
+    onMessage: (event: Event) => void;
+    onControllerChange: () => void;
+    onOnline: () => void;
+    onVisible: () => void;
+    onPreloadError: () => void;
+    onVaultChange: () => void;
+  },
+): () => void {
+  const hasSwEvents = typeof sw.addEventListener === "function";
+  if (hasSwEvents) {
+    sw.addEventListener?.("message", handlers.onMessage);
+    sw.addEventListener?.("controllerchange", handlers.onControllerChange);
+  }
+  const onVisibility = () => {
+    if (!document.hidden) handlers.onVisible();
+  };
+  window.addEventListener("online", handlers.onOnline);
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("vite:preloadError", handlers.onPreloadError);
+  const unsubVault = vault.subscribe(handlers.onVaultChange);
+  return () => {
+    if (hasSwEvents) {
+      sw.removeEventListener?.("message", handlers.onMessage);
+      sw.removeEventListener?.("controllerchange", handlers.onControllerChange);
+    }
+    window.removeEventListener("online", handlers.onOnline);
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("vite:preloadError", handlers.onPreloadError);
+    unsubVault();
+  };
+}
+
+export function buildDeferredUpdateState(
+  controllerSwitched: boolean,
+  targetGeneration: string | null,
+  saveFailed: boolean,
+): AppUpdateState {
+  return {
+    status: "available",
+    targetGeneration,
+    controllerSwitched,
+    dismissed: false,
+    deferredReason: saveFailed ? "save-failed" : "unsaved",
+  };
 }
