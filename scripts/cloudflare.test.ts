@@ -10,7 +10,9 @@ import {
   posthogConnectOrigin,
   prerenderHeaders,
   renderServiceWorker,
+  shellAssetPath,
   stampShellHtml,
+  writeShellAsset,
 } from "../apps/web/pwa";
 
 function parseHeadersBlocks(headers: string) {
@@ -310,8 +312,16 @@ function createSwHarness(
   };
 }
 
-function makeAssetResponse(body: string, contentType: string, status = 200) {
-  return new Response(body, { status, headers: { "content-type": contentType } });
+function makeAssetResponse(
+  body: string,
+  contentType: string,
+  status = 200,
+  extraHeaders: Record<string, string> = {},
+) {
+  return new Response(body, {
+    status,
+    headers: { "content-type": contentType, ...extraHeaders },
+  });
 }
 
 test("service worker validates integrity, stages commits, rejects corrupt installs, enforces exclusions, and gates skipWaiting", async () => {
@@ -330,10 +340,20 @@ test("service worker validates integrity, stages commits, rejects corrupt instal
       dir,
       '<!doctype html><html><head><link rel="stylesheet" href="/assets/app.css"><script src="/assets/app.js"></script></head><body>ok</body></html>',
     );
+    const shellPath = writeShellAsset(dir, stamped.html, stamped.generation);
     const swSource = renderServiceWorker(dir, stamped.html);
     const cacheName = `veylo-shell-${stamped.generation}`;
+    const injectedRootHtml = stamped.html.replace(
+      "</body>",
+      "<script>window.__CF$cv$params={r:'test',t:'123'};</script></body>",
+    );
     const validFiles: Record<string, () => Response> = {
-      "/": () => makeAssetResponse(stamped.html, "text/html; charset=utf-8"),
+      "/": () => makeAssetResponse(injectedRootHtml, "text/html; charset=utf-8"),
+      [shellPath]: () =>
+        makeAssetResponse(stamped.html, "text/plain; charset=utf-8", 200, {
+          "cache-control": "public, max-age=31536000, immutable",
+          "content-security-policy": "default-src 'self'",
+        }),
       "/assets/app.js": () => makeAssetResponse(jsBody, "application/javascript; charset=utf-8"),
       "/assets/app.css": () => makeAssetResponse(cssBody, "text/css; charset=utf-8"),
       "/icon.svg": () => makeAssetResponse(svgBody, "image/svg+xml"),
@@ -346,7 +366,8 @@ test("service worker validates integrity, stages commits, rejects corrupt instal
           ? input.pathname
           : new URL(input.url, "https://vault.example.org").pathname;
 
-    // 1. Valid install commits atomically without skipWaiting and clears staging.
+    // 1. Valid install fetches the non-HTML shell asset (immune to edge HTML injection on '/'),
+    // commits atomically without skipWaiting, and restores HTML response headers.
     const okHarness = createSwHarness(swSource, {
       fetchImpl: async (input) => validFiles[pathOf(input)](),
     });
@@ -355,18 +376,23 @@ test("service worker validates integrity, stages commits, rejects corrupt instal
     expect(await okHarness.caches.keys()).toEqual([cacheName]);
     const committedRoot = await (await okHarness.caches.open(cacheName)).match("/");
     expect(committedRoot?.headers.get("x-veylo-sw-committed")).toBe("1");
+    expect(committedRoot?.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(committedRoot?.headers.get("cache-control")).toBe("no-cache");
+    expect(committedRoot?.headers.get("content-security-policy")).toBe("default-src 'self'");
+    expect(await committedRoot?.text()).toBe(stamped.html);
 
-    // 2. Reject 404, 200 text/html misdelivery for JS, corrupt bytes, and mismatched HTML generation.
+    // 2. Reject 404, 200 text/html misdelivery for JS or shell asset, corrupt bytes, and modified shell asset.
     const faults: Record<string, () => Response>[] = [
       { ...validFiles, "/assets/app.js": () => makeAssetResponse("missing", "text/plain", 404) },
       { ...validFiles, "/assets/app.js": () => makeAssetResponse(stamped.html, "text/html") },
       { ...validFiles, "/assets/app.js": () => makeAssetResponse("corrupt!", "application/javascript") },
+      { ...validFiles, [shellPath]: () => makeAssetResponse(stamped.html, "text/html") },
       {
         ...validFiles,
-        "/": () =>
+        [shellPath]: () =>
           makeAssetResponse(
             stamped.html.replace(stamped.generation, "aaaaaaaaaaaaaaaa"),
-            "text/html",
+            "text/plain; charset=utf-8",
           ),
       },
     ];
@@ -374,7 +400,8 @@ test("service worker validates integrity, stages commits, rejects corrupt instal
       "ASSET_VALIDATION_FAILED:/assets/app.js",
       "ASSET_VALIDATION_FAILED:/assets/app.js",
       "ASSET_VALIDATION_FAILED:/assets/app.js",
-      "HTML_GENERATION_MISMATCH",
+      "HTML_TYPE_FAILED",
+      "HTML_HASH_MISMATCH",
     ];
     for (const [index, faultMap] of faults.entries()) {
       const badHarness = createSwHarness(swSource, {
@@ -606,6 +633,7 @@ test("service worker fetches optional emoji locales on demand with integrity che
     }
     const stamped = stampShellHtml(dir, "<!doctype html><html><head></head><body>ok</body></html>");
     bodies["/"] = stamped.html;
+    bodies[shellAssetPath(stamped.generation)] = stamped.html;
     const swSource = renderServiceWorker(dir, stamped.html);
     const cacheName = `veylo-shell-${stamped.generation}`;
     const fetchedPaths: string[] = [];
@@ -625,7 +653,7 @@ test("service worker fetches optional emoji locales on demand with integrity che
         if (corruptAr && pathname === "/assets/ar-1.js") {
           return makeAssetResponse("corrupted", "application/javascript");
         }
-        const type = pathname === "/" ? "text/html" : pathname.endsWith(".svg") ? "image/svg+xml" : pathname.endsWith(".webmanifest") ? "application/manifest+json" : "application/javascript";
+        const type = pathname === "/" ? "text/html" : pathname.endsWith(".txt") ? "text/plain; charset=utf-8" : pathname.endsWith(".svg") ? "image/svg+xml" : pathname.endsWith(".webmanifest") ? "application/manifest+json" : "application/javascript";
         return makeAssetResponse(bodies[pathname], type);
       },
     });

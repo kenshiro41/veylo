@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { renderServiceWorker, stampShellHtml } from "../../apps/web/pwa";
+import { renderServiceWorker, stampShellHtml, writeShellAsset } from "../../apps/web/pwa";
 
 export interface BenchServerHandle {
   origin: string;
@@ -129,6 +129,7 @@ function createUpdatedSyntheticDir(baseDir: string): string {
   );
   const stamped = stampShellHtml(dir, html.replaceAll(`/assets/${match[1]}`, `/assets/${nextStyles}`));
   writeFileSync(indexPath, stamped.html);
+  writeShellAsset(dir, stamped.html, stamped.generation);
   writeFileSync(join(dir, "sw.js"), renderServiceWorker(dir, stamped.html));
   return dir;
 }

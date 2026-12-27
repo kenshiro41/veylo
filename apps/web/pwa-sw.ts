@@ -25,6 +25,7 @@ function isValidContentType(pathname, contentType) {
   if (pathname.endsWith('.woff2')) return mime === 'font/woff2' || mime === 'application/font-woff2' || mime === 'application/octet-stream';
   if (pathname.endsWith('.svg')) return mime === 'image/svg+xml';
   if (pathname.endsWith('.webmanifest')) return mime === 'application/manifest+json' || mime === 'application/json';
+  if (pathname.endsWith('.txt')) return mime === 'text/plain';
   return true;
 }
 async function sha256Base64(bytes) {
@@ -42,9 +43,9 @@ function matchesExpectedGeneration(text, expected) {
 }`;
 }
 
-function renderSwFetchers(): string {
+function renderSwHtmlValidator(): string {
   return `
-async function validateHtml(text, bytes) {
+async function validateHtml(text) {
   if (!/<!doctype\\s+html/i.test(text) || !/<\\/html>/i.test(text)) return 'HTML_INVALID_DOCUMENT';
   if (EXPECTED_META_GENERATION && !matchesExpectedGeneration(text, EXPECTED_META_GENERATION)) {
     return 'HTML_GENERATION_MISMATCH';
@@ -69,11 +70,12 @@ async function validateHtml(text, bytes) {
       return 'HTML_INLINE_SCRIPT_HASH';
     }
   }
-  if (SHELL_ASSETS.length === 0 && !EXPECTED_META_GENERATION) {
-    return (await sha256Base64(bytes)) === HTML_HASH ? null : 'HTML_HASH_MISMATCH';
-  }
   return null;
+}`;
 }
+
+function renderSwFetchers(): string {
+  return `
 async function fetchValidatedAssetOnce(pathname, cacheMode) {
   const res = await fetch(new Request(new URL(pathname, self.location.origin).href, { cache: cacheMode }));
   if (!isValidBasicResponse(res)) return null;
@@ -94,14 +96,19 @@ async function fetchValidatedAsset(pathname) {
   throw new Error('ASSET_VALIDATION_FAILED:' + pathname);
 }
 async function fetchValidatedHtml() {
-  const res = await fetch(new Request(new URL('/', self.location.origin).href, { cache: 'reload' }));
+  // Fetch the versioned non-HTML shell asset so edge HTML rewrites (e.g. Cloudflare JSD/RUM) never alter precached bytes.
+  const res = await fetch(new Request(new URL(SHELL_ASSET_PATH, self.location.origin).href, { cache: 'reload' }));
   if (!isValidBasicResponse(res)) throw new Error('HTML_FETCH_FAILED');
-  if (!isValidContentType('/', res.headers.get('content-type'))) throw new Error('HTML_TYPE_FAILED');
+  if (!isValidContentType(SHELL_ASSET_PATH, res.headers.get('content-type'))) throw new Error('HTML_TYPE_FAILED');
   const bytes = await res.arrayBuffer();
+  if ((await sha256Base64(bytes)) !== HTML_HASH) throw new Error('HTML_HASH_MISMATCH');
   const text = new TextDecoder().decode(bytes);
-  const validationError = await validateHtml(text, bytes);
+  const validationError = await validateHtml(text);
   if (validationError) throw new Error(validationError);
-  return { bytes, headers: cleanHeaders(res.headers, bytes.byteLength) };
+  const headers = cleanHeaders(res.headers, bytes.byteLength);
+  headers.set('content-type', 'text/html; charset=utf-8');
+  headers.set('cache-control', 'no-cache');
+  return { bytes, headers };
 }
 function createResponse(bytes, headers) {
   return new Response(bytes.slice(0), { status: 200, statusText: 'OK', headers });
@@ -341,6 +348,7 @@ self.addEventListener('message', event => {
 export function renderServiceWorkerBody(): string {
   return [
     renderSwValidation(),
+    renderSwHtmlValidator(),
     renderSwFetchers(),
     renderSwClientTracking(),
     renderSwPruning(),

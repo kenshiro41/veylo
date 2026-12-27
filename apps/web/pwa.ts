@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { renderServiceWorkerBody } from "./pwa-sw";
 
 const PRECACHE_EXTENSION = /\.(js|css|woff2)$/;
@@ -204,11 +204,24 @@ export function stampShellHtml(
   return { html: `${metaTag}${stripped}`, generation: version };
 }
 
+export function shellAssetPath(generation: string): string {
+  return `/assets/shell-${generation}.txt`;
+}
+
+export function writeShellAsset(clientDir: string, html: string, generation: string): string {
+  const assetPath = shellAssetPath(generation);
+  const fullPath = join(clientDir, assetPath.slice(1));
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, html);
+  return assetPath;
+}
+
 export function renderServiceWorker(clientDir: string, html: string) {
   const snapshot = collectBuildSnapshot(clientDir, html);
   return `
 const CACHE = 'veylo-shell-${snapshot.version}';
 const GENERATION = '${snapshot.version}';
+const SHELL_ASSET_PATH = ${JSON.stringify(shellAssetPath(snapshot.version))};
 const CACHE_PREFIX = 'veylo-shell-';
 const STAGING_PREFIX = 'veylo-shell-staging-';
 const ASSETS = ${JSON.stringify(snapshot.files)};
