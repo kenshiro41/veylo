@@ -42,6 +42,13 @@ it("names checklist items from their current text or an empty-item fallback", as
     await expect.element(empty).toBeVisible();
     await expect.element(empty).not.toHaveAttribute("aria-labelledby");
     await expect.element(other).not.toBeChecked();
+
+    editor.isEditable = false;
+    await expect.element(empty).toBeDisabled();
+    await expect.element(other).toBeDisabled();
+    editor.isEditable = true;
+    await expect.element(empty).toBeEnabled();
+    await expect.element(other).toBeEnabled();
   } finally {
     editor.unmount();
     container.remove();

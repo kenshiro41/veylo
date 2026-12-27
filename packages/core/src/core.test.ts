@@ -96,7 +96,14 @@ it("creates independent defaults and accepts valid multi-level parents", () => {
   const child = createItem(root.id);
   const grandchild = createItem(child.id);
   expect(root.id).not.toBe(child.id);
-  expect(root).toMatchObject({ parentId: null, icon: "📄", tags: [], favorite: false, order: 0 });
+  expect(root).toMatchObject({
+    parentId: null,
+    icon: "📄",
+    tags: [],
+    favorite: false,
+    locked: false,
+    order: 0,
+  });
   root.tags.push("root only");
   expect(child.tags).toEqual([]);
   expect(() => assertParent(root, [root, child])).not.toThrow();
@@ -118,6 +125,7 @@ it.for([
   ["undefined titles", { title: undefined }],
   ["null tags", { tags: null }],
   ["null blocks", { blocks: null }],
+  ["non-boolean locked", { locked: "yes" }],
 ] as const)("rejects %s", ([_description, change]) => {
   expect(v.safeParse(itemSchema, { ...createItem(), ...change }).success).toBe(false);
 });

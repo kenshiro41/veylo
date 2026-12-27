@@ -12,6 +12,7 @@ function samplePage(overrides: Partial<Item> & Pick<Item, "id" | "title">): Item
     icon: "📄",
     tags: [],
     favorite: false,
+    locked: false,
     parentId: null,
     order: 0,
     blocks: [],

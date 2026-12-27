@@ -16,6 +16,7 @@ export const itemSchema = checkedObject({
   ),
   parentId: v.nullable(idSchema),
   favorite: v.boolean(),
+  locked: v.optional(v.boolean(), false),
   order: v.optional(v.pipe(v.number(), v.finite()), 0),
   blocks: v.pipe(v.array(v.unknown()), v.maxLength(10000)),
 });
@@ -29,6 +30,7 @@ export function createItem(parentId: string | null = null): Item {
     tags: [],
     parentId,
     favorite: false,
+    locked: false,
     order: 0,
     blocks: [],
   };

@@ -427,6 +427,24 @@ it("previews structured and inert content in a read-only workspace", async () =>
   expect(mocks.restoreRevision).not.toHaveBeenCalled();
 });
 
+it("hides revision restore when the selected page is locked", async () => {
+  const item = { ...createItem(), title: "Locked page", locked: true };
+  const previous = { ...item, title: "Earlier version", locked: false };
+  useVault.setState({ items: [item], selected: item.id });
+  mocks.history.mockResolvedValue({
+    items: [{ id: "locked-rev", date: 100, item: previous }],
+    nextCursor: null,
+    hasMore: false,
+    reset: false,
+  });
+  flushSync(() =>
+    root.render(createElement(Panels, { panel: "history", close: vi.fn(), open: vi.fn() })),
+  );
+  await page.getByRole("button", { name: /Earlier version.*内容を確認/ }).click();
+  await expect.element(page.getByText("編集ロック")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
+});
+
 async function previewRevision(blocks: unknown[]) {
   const item = createItem();
   useVault.setState({ items: [item], selected: item.id });

@@ -10,6 +10,7 @@ function pages(count: number, nested: boolean): Item[] {
     tags: [],
     parentId: nested && i + 1 < count ? id(i + 1) : null,
     favorite: false,
+    locked: false,
     order: (i * 7919) % count,
     blocks: [],
   }));

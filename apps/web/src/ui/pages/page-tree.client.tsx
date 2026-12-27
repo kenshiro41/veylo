@@ -303,6 +303,11 @@ function PageTreeRow({
         <span className={styles.title} data-testid="page-link-title">
           {title}
         </span>
+        {item.locked && (
+          <span className={styles.lockedIcon} aria-hidden="true">
+            <Icon name="lock" size={14} />
+          </span>
+        )}
         {item.favorite && (
           <span className={styles.favoriteIcon} aria-hidden="true">
             <Icon name="star" size={14} />

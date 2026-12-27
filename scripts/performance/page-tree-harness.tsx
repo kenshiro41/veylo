@@ -135,6 +135,7 @@ function buildSyntheticItems(count: number): {
       tags,
       parentId,
       favorite: index % 25 === 0,
+      locked: false,
       order: index,
       blocks,
     });

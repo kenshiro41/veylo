@@ -626,6 +626,16 @@
   color: var(--ink);
 }
 
+.root :global(.bn-editor[contenteditable="false"]) {
+  caret-color: transparent;
+}
+
+.root :global(.bn-editor[contenteditable="false"] .bn-toggle-add-block-button),
+.root :global(.bn-editor[contenteditable="false"] .bn-add-file-button),
+.root :global(.bn-editor[contenteditable="false"] .bn-resize-handle) {
+  display: none;
+}
+
 /* Checklist */
 .root :global(.bn-editor [data-content-type="checkListItem"] > div:has(> input)) {
   display: flex;

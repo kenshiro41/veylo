@@ -197,3 +197,61 @@ it("applies the selected palette to the workspace and real editor across theme s
     );
   }
 });
+
+it("locks and unlocks a page, switches editor and metadata to read-only, and persists across reload", async () => {
+  const { a } = await workspace();
+  const title = page.getByLabelText("ページタイトル");
+  const editor = page.getByLabelText("ページ本文");
+  const iconButton = page.getByRole("button", { name: "ページアイコンを変更", exact: true });
+  const tagSelect = page.getByRole("button", { name: /^タグ / });
+  const parentSelect = page.getByRole("button", { name: /^親ページ / });
+
+  const lockButton = page.getByRole("button", { name: "ページをロック", exact: true });
+  await expect.element(lockButton).toHaveAttribute("aria-pressed", "false");
+  await expect.element(editor).toHaveAttribute("contenteditable", "true");
+  await expect.element(page.getByRole("button", { name: "削除", exact: true })).toBeVisible();
+
+  await lockButton.click();
+
+  const unlockButton = page.getByRole("button", { name: "ページのロックを解除", exact: true });
+  await expect.element(unlockButton).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByTestId("document")).toHaveAttribute("data-locked", "true");
+  await expect.element(page.getByTestId("page-lock-badge")).toHaveTextContent("ロック中");
+  await expect
+    .element(page.getByTestId("document-readonly-footer"))
+    .toHaveTextContent("ロック中（閲覧のみ）");
+  await expect.element(title).toHaveAttribute("readonly", "");
+  await expect.element(title).toHaveAttribute("inputmode", "none");
+  await expect.element(editor).toHaveAttribute("contenteditable", "false");
+  await expect.element(iconButton).toBeDisabled();
+  await expect.element(tagSelect).toBeDisabled();
+  await expect.element(parentSelect).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: "削除", exact: true }))
+    .not.toBeInTheDocument();
+
+  // Persist across vault lock and unlock (reloading from Dexie).
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await expect.poll(() => useVault.getState().phase).toBe("locked");
+  await page.getByText("別の方法を使用", { exact: true }).click();
+  await page.getByRole("button", { name: "アクセスを回復する", exact: true }).click();
+  await page.getByLabelText("復旧キー", { exact: true }).fill(initial.recoveryKey);
+  await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
+
+  await expect.element(unlockButton).toHaveAttribute("aria-pressed", "true");
+  await expect.element(editor).toHaveAttribute("contenteditable", "false");
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.locked).toBe(true);
+
+  // Unlocking restores editing controls.
+  await unlockButton.click();
+  await expect.element(lockButton).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByTestId("page-lock-badge")).not.toBeInTheDocument();
+  await expect.element(title).not.toHaveAttribute("readonly");
+  await expect.element(title).not.toHaveAttribute("inputmode");
+  await expect.element(editor).toHaveAttribute("contenteditable", "true");
+  await expect.element(iconButton).toBeEnabled();
+  await expect.element(tagSelect).toBeEnabled();
+  await expect.element(parentSelect).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "削除", exact: true })).toBeVisible();
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.locked).toBe(false);
+});

@@ -141,6 +141,7 @@ export function describeConflictDifferences({
     ["アイコン", localItem.icon !== remoteItem.icon],
     ["タグ", !sameTags(localItem.tags, remoteItem.tags)],
     ["お気に入り", localItem.favorite !== remoteItem.favorite],
+    ["編集ロック", localItem.locked !== remoteItem.locked],
     ["親ページ", localItem.parentId !== remoteItem.parentId],
     ["並び順", localItem.order !== remoteItem.order],
     ["本文", JSON.stringify(localItem.blocks) !== JSON.stringify(remoteItem.blocks)],

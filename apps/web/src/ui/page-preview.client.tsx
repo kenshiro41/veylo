@@ -413,6 +413,8 @@ export function PagePreview({ item }: { item: Item }) {
         </dd>
         <dt>お気に入り</dt>
         <dd>{item.favorite ? "登録済み" : "未登録"}</dd>
+        <dt>編集ロック</dt>
+        <dd>{item.locked ? "ロック中" : "解除"}</dd>
         <dt>親ページ（現在の階層）</dt>
         <dd>{parent}</dd>
         <dt>並び順</dt>

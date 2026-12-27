@@ -69,11 +69,11 @@ it("converges concurrent character edits and independent page fields in either d
   text(a).insert(0, "A");
   text(b).insert(4, "B");
   editPage(a, { ...readPage(a), title: "new title" });
-  editPage(b, { ...readPage(b), favorite: true });
+  editPage(b, { ...readPage(b), favorite: true, locked: true });
   mergePage(a, b);
   mergePage(b, a);
   expect(readPage(a)).toEqual(readPage(b));
-  expect(readPage(a)).toMatchObject({ title: "new title", favorite: true });
+  expect(readPage(a)).toMatchObject({ title: "new title", favorite: true, locked: true });
   expect(text(a).toString()).toBe("AbaseB");
   mergePage(a, b);
   expect(text(a).toString()).toBe("AbaseB");

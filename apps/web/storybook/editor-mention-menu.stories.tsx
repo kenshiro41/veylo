@@ -17,6 +17,7 @@ function samplePage(id: string, title: string, icon = "📄"): Item {
     icon,
     tags: [],
     favorite: false,
+    locked: false,
     parentId: null,
     order: 0,
     blocks: [],
