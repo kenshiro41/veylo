@@ -10,6 +10,7 @@ import {
   wrapWorkspaceKey,
 } from "@veylo/crypto";
 import {
+  WORKSPACE_GRANT_SUITE,
   type KeyBundle,
   requireValue,
   type Workspace,
@@ -131,12 +132,23 @@ async function claimOrWait(
   cached: Workspace[],
   identity: Awaited<ReturnType<typeof loadDeviceIdentity>> | null,
 ): Promise<Workspace> {
-  if (!identity || cached.some((entry) => entry.id === workspace.id && entry.revoked)) {
+  if (
+    !identity ||
+    cached.some(
+      (entry) =>
+        entry.id === workspace.id && entry.revoked && entry.membershipId === workspace.membershipId,
+    )
+  ) {
     return { ...workspace, keyPending: true };
   }
   const known = matchingCachedGrant(workspace, cached, identity.deviceId);
   const confirmed = await loadConfirmedWorkspaceCheckpoint(params.store, workspace.id);
-  if (known && cachedGrantMatchesCheckpoint(confirmed, workspace, identity)) {
+  const prior =
+    confirmed && confirmed.suite !== WORKSPACE_GRANT_SUITE
+      ? (await params.store.meta.get(`previous-fingerprint:${identity.fingerprint}`))?.value
+      : undefined;
+  const cachedIdentity = typeof prior === "string" ? { ...identity, fingerprint: prior } : identity;
+  if (known && cachedGrantMatchesCheckpoint(confirmed, workspace, cachedIdentity)) {
     return { ...workspace, access: known.access, grantDeviceId: known.grantDeviceId };
   }
   try {

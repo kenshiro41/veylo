@@ -1478,6 +1478,7 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const path = requestPath(input);
+        if (path === "/api/workspaces/recovery") return Response.json([]);
         if (path === "/api/keys" && init?.method === "POST") {
           const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
           // Server commits V2, then connection drops before response reaches client.

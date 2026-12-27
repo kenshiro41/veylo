@@ -11,6 +11,9 @@ import {
 } from "@/application/pages/page-crdt.client";
 import {
   closeAccountStore,
+  listTrash,
+  remove,
+  restoreTrash,
   lockVault,
   openAccountStore,
   openVault,
@@ -212,6 +215,37 @@ it("handles out-of-order and duplicate events idempotently without timestamp rel
   expect(useVault.getState().items[0].title).toBe("v2");
 });
 
+it("keeps a concurrent edit deleted until explicit restore and resends the restore after ACK loss", async () => {
+  const item = { ...createItem(), blocks: [paragraph("p1", "original")] };
+  await save(item);
+  const db = currentDb();
+  const base = requireValue(await db.items.get(item.id)).item;
+  const key = vaultKey(base.vaultId);
+  const peer = loadPage(await decryptItem(key, base), base.revisionId);
+  editPage(peer, { ...item, blocks: [paragraph("p1", "offline edit")] });
+  const remote = await encryptItem(key, base.vaultId, 1, item.id, snapshotPage(peer));
+  peer.doc.destroy();
+  await remove(item);
+  const events = [syncEvent(remote, 1, 1)];
+  let drop = false;
+  installCasMock(events, { shouldDrop: () => drop });
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  expect(requireValue(events.at(-1)).item.deleted).toBe(true);
+  expect(useVault.getState().items).toEqual([]);
+  await restoreTrash(requireValue((await listTrash())[0]));
+  drop = true;
+  await expect(syncNow()).rejects.toThrow("Simulated network drop");
+  const restored = requireValue(events.at(-1)).item;
+  expect(restored.deleted).toBe(false);
+  expect(await db.queue.get(restored.revisionId)).toBeDefined();
+  drop = false;
+  await syncNow();
+  expect(await db.queue.count()).toBe(0);
+  expect(events.filter((event) => event.item.revisionId === restored.revisionId)).toHaveLength(1);
+  expect(blockText(useVault.getState().items[0])).toBe("offline edit");
+});
+
 it("auto-merges 409 conflicts between two devices regardless of updatedAt order", async () => {
   const vault = initial.bundle.vaults[0];
   const key = vaultKey(vault.id);
@@ -364,7 +398,7 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   expect(events[0].item.keyVersion).toBe(2);
   expect(await decryptItem(k2, events[0].item)).toMatchObject({ title: "v2 page", crdt: { v: 2 } });
 
-  const encLegacy = await encryptItem(k1, vault.id, 1, itemLegacy.id, itemLegacy);
+  const encLegacy = await encryptItem(k1, vault.id, 1, itemLegacy.id, itemLegacy, true);
   const rotatedItem = { ...createItem(), title: "v2 rotated" };
   const rotDoc = loadPage(rotatedItem, rotatedItem.id);
   prepareBody(rotDoc);
@@ -391,6 +425,13 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   await restoreMissing(store, backup, keys);
   keys.clear();
   await openVault(initial.recoveryKey);
+  const deleted = requireValue((await listTrash())[0]);
+  expect(deleted.id).toBe(itemLegacy.id);
+  expect(deleted.deletedAt).toBeUndefined();
+  await restoreTrash(deleted);
+  const restored = requireValue(await store.items.get(itemLegacy.id)).item;
+  expect(restored.keyVersion).toBe(2);
+  expect(await decryptItem(k2, restored)).toMatchObject({ title: itemLegacy.title });
   const titles = useVault.getState().items.map((page) => page.title);
   expect(titles).toEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));
   rotatedKeys.clear();

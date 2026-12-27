@@ -5,7 +5,12 @@ import {
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
 import { generateDeviceKeyPair, signWorkspaceCheckpoint, workspaceCheckpointDigest } from "./index";
-import { retiredWorkspaceDevices, verifyWorkspaceTransition } from "./workspace-transitions";
+import { acceptWorkspaceOffer, createWorkspaceOffer } from "./workspace-admission";
+import {
+  verifyOwnerResetTransition,
+  retiredWorkspaceDevices,
+  verifyWorkspaceTransition,
+} from "./workspace-transitions";
 
 async function fixture() {
   const [a, b, c] = await Promise.all(
@@ -63,6 +68,38 @@ async function fixture() {
   return { a, b, c, root, recipient, successor };
 }
 
+it("isolates owner recovery from ordinary signer succession and retires every previous device", async () => {
+  const { a, b, c, root, recipient, successor } = await fixture();
+  const reset = await successor(root, c, [recipient(c)], { ownerReset: true });
+  expect(await verifyWorkspaceTransition(root, reset)).toBe(false);
+  expect(await verifyOwnerResetTransition(root, reset)).toBe(true);
+  expect(await verifyOwnerResetTransition(root, { ...reset, ownerReset: undefined })).toBe(false);
+  expect(
+    await verifyOwnerResetTransition(
+      root,
+      await successor(root, c, [recipient(c), recipient(b)], { ownerReset: true }),
+    ),
+  ).toBe(false);
+  expect(
+    await verifyOwnerResetTransition(
+      root,
+      await successor(root, a, [recipient(a)], { ownerReset: true }),
+    ),
+  ).toBe(false);
+  expect(
+    await verifyOwnerResetTransition(
+      root,
+      await successor(root, c, [recipient(c)], { ownerReset: true, retiredDeviceIds: [] }),
+    ),
+  ).toBe(false);
+  expect(
+    await verifyWorkspaceTransition(
+      reset,
+      await successor(reset, c, [recipient(c)], { ownerReset: undefined }),
+    ),
+  ).toBe(true);
+});
+
 it("accepts alternating authorized owners and newly admitted devices", async () => {
   const { a, b, c, root, recipient, successor } = await fixture();
   const next = await successor(root, b, [...root.recipients, recipient(c)]);
@@ -88,4 +125,55 @@ it("rejects unknown signers, forks and resurrection of retired devices", async (
   expect(await verifyWorkspaceTransition(next, resurrected)).toBe(false);
   const revokedSigner = await successor(next, b, [recipient(a)]);
   expect(await verifyWorkspaceTransition(next, revokedSigner)).toBe(false);
+});
+
+it("binds each admission to both devices, role, expiry and the confirmed generation", async () => {
+  const { a, c, root, successor } = await fixture();
+  const userId = crypto.randomUUID();
+  async function join(previous: WorkspaceCheckpoint) {
+    const offer = createWorkspaceOffer({
+      workspaceId: root.workspaceId,
+      ownerId: root.ownerId,
+      ownerDeviceId: a.deviceId,
+      ownerKeyFingerprint: a.fingerprint,
+      role: "viewer",
+      previousCheckpointDigest: await workspaceCheckpointDigest(previous),
+    });
+    const admission = await acceptWorkspaceOffer(offer, userId, c);
+    const { membershipId, role } = admission.recipient;
+    const next = await successor(previous, a, [...previous.recipients, admission.recipient], {
+      members: [...previous.members, { membershipId, userId, role }],
+      rotatedAt: Date.now(),
+      admission,
+      removedMembershipIds: [],
+      retiredDeviceIds: [],
+    });
+    return { admission, next, offer, membershipId };
+  }
+  const { admission, next, offer, membershipId } = await join(root);
+  expect(await verifyWorkspaceTransition(root, next)).toBe(true);
+  for (const override of [
+    { admission: undefined },
+    { rotatedAt: offer.expiresAt },
+    { admission: { ...admission, offer: { ...offer, nonce: crypto.randomUUID() } } },
+  ]) {
+    const invalid = await signWorkspaceCheckpoint(a.signPrivateKey, { ...next, ...override });
+    expect(await verifyWorkspaceTransition(root, invalid)).toBe(false);
+  }
+  const removed = await successor(next, a, root.recipients, {
+    members: root.members,
+    admission: undefined,
+    removedMembershipIds: [membershipId],
+  });
+  expect(await verifyWorkspaceTransition(next, removed)).toBe(true);
+  const replay = await successor(removed, a, next.recipients, {
+    members: next.members,
+    admission,
+    removedMembershipIds: [],
+    retiredDeviceIds: [],
+  });
+  expect(await verifyWorkspaceTransition(removed, replay)).toBe(false);
+  const rejoin = await join(removed);
+  expect(rejoin.membershipId).not.toBe(membershipId);
+  expect(await verifyWorkspaceTransition(removed, rejoin.next)).toBe(true);
 });

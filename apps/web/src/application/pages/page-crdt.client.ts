@@ -183,7 +183,10 @@ export function editPage(page: PageDocument, item: Item, previous?: Item, delete
         fields.set(key, value);
       }
     } // Deleting a page must not be undone by an offline content edit.
-    if (deleted) fields.set("deleted", true);
+    if (deleted) {
+      fields.set("deleted", true);
+      fields.set("deletedAt", Date.now());
+    }
   });
 }
 function assertSnapshotFits(page: PageDocument) {

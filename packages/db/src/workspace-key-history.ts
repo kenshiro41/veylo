@@ -106,7 +106,8 @@ export async function stopWorkspaceSharing(
   const access = JSON.stringify(wrappingKey);
   const ownsCurrent = sql`exists (select 1 from vaults where id = ${workspace.id}
     and user_id = ${userId} and kind = 'workspace' and deleted = 0
-    and key_version = ${baseVersion} and not exists (select 1 from workspaces w where w.id = ${workspace.id} and w.last_rotation_checkpoint is not null) and exists (select 1 from workspace_members
+    and key_version = ${baseVersion} and not exists (select 1 from workspaces w where w.id = ${workspace.id} and (w.last_rotation_checkpoint is not null or (w.rotation_pending=1 and exists (
+      select 1 from users u where u.id=w.owner_id and u.min_device_suite=2)))) and exists (select 1 from workspace_members
       where workspace_id = ${workspace.id} and user_id = ${userId}))`;
   const metadata = workspace.metadata && JSON.stringify(workspace.metadata);
   const metadataMatches = sql`exists (select 1 from workspaces where id = ${workspace.id}

@@ -1,7 +1,7 @@
 import { type WebSocket } from "@cloudflare/workers-types";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { type Mutation, eventSchema, idSchema } from "@veylo/shared";
+import { type Mutation, WORKSPACE_GRANT_SUITE, eventSchema, idSchema } from "@veylo/shared";
 import { checkedObject } from "@veylo/shared/validation";
 
 export interface RoomSocket {
@@ -20,6 +20,8 @@ export const connectionSchema = checkedObject({
   userId: v.string(),
   pageId: v.string(),
   workspaceId: v.optional(v.string()),
+  membershipId: v.optional(idSchema),
+  workspaceSuite: v.optional(v.string()),
   sessionExpiresAt: v.pipe(v.number(), v.finite()),
   cursorNotifications: v.optional(v.boolean()),
   selective: v.optional(v.boolean()),
@@ -56,8 +58,19 @@ export function roomName({
 }
 export function recipientConnection(socket: RoomSocket) {
   try {
-    return v.parse(connectionSchema, socket.deserializeAttachment());
+    const connection = v.parse(connectionSchema, socket.deserializeAttachment());
+    if (
+      connection.workspaceId &&
+      (connection.pageId !== scopeRoom ||
+        !connection.membershipId ||
+        connection.workspaceSuite !== WORKSPACE_GRANT_SUITE)
+    ) {
+      socket.close(1012, "SYNC_REQUIRED");
+      return null;
+    }
+    return connection;
   } catch {
+    socket.close(1012, "SYNC_REQUIRED");
     return null;
   }
 }

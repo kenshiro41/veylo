@@ -12,6 +12,8 @@ import {
 } from "@veylo/crypto";
 import {
   type DeviceProof,
+  migrationPeerSchema,
+  type MigrationPeer,
   type KeyBundle,
   type DeviceKeyGrant,
   PQ_REVIEW,
@@ -25,6 +27,14 @@ import {
   isStoredIdentity,
   loadDeviceIdentity,
 } from "./device-identity.client";
+import {
+  peerCommitSchema,
+  peerCommitKey,
+  responsesKey,
+  applyPinChanges,
+  preparePinChanges,
+  verifyPeerGrant,
+} from "./migration-peers.client";
 const MIGRATION_COMMIT = "pqCommit";
 
 export function buildReauthProof(pair: DeviceKeyPair, challenge: string) {
@@ -50,7 +60,7 @@ export async function buildLoginProof(
     if (
       isStoredIdentity(staged) &&
       staged.deviceId === pair.deviceId &&
-      (await db.meta.get(MIGRATION_COMMIT))
+      ((await db.meta.get(MIGRATION_COMMIT)) || (await db.meta.get(peerCommitKey)))
     ) {
       return { ...proof, stagedProof: await buildDeviceProof(staged, "login", challenge) };
     }
@@ -102,6 +112,8 @@ const commitSchema = v.object({
   previous: v.string(),
   next: v.string(),
   digest: v.string(),
+  userId: v.string(),
+  peers: v.optional(v.array(migrationPeerSchema), []),
   signature: v.string(),
   version: v.number(),
 });
@@ -110,7 +122,13 @@ export async function recordPqDispatch(
   store: LocalStore,
   previous: DeviceKeyPair,
   identity: DeviceKeyPair,
-  data: { bundle: KeyBundle; grant: DeviceKeyGrant; vakBytes: Uint8Array; version: number },
+  data: {
+    bundle: KeyBundle;
+    grant: DeviceKeyGrant;
+    peers?: MigrationPeer[];
+    vakBytes: Uint8Array;
+    version: number;
+  },
 ) {
   const { grant, bundle, vakBytes, version } = data;
   if (
@@ -154,6 +172,8 @@ export async function recordPqDispatch(
         next: identity.fingerprint,
         signature: grant.signature,
         digest,
+        userId: bundle.id,
+        peers: data.peers,
         version,
       },
     });
@@ -175,18 +195,39 @@ export async function reconcilePqIdentity(
   ) {
     return;
   }
-  const saved = (await store.meta.get(MIGRATION_COMMIT))?.value;
-  if (!saved) return;
-  const commit = v.parse(commitSchema, saved);
-  const notes = await verifyPublishedMigration(staged, commit);
+  const own = v.parse(v.optional(commitSchema), (await store.meta.get(MIGRATION_COMMIT))?.value);
+  const peer = v.parse(v.optional(peerCommitSchema), (await store.meta.get(peerCommitKey))?.value);
+  const commit =
+    own && peer
+      ? (await claimDeviceGrant(staged)).grant.approverDeviceId === deviceId
+        ? own
+        : peer
+      : (own ?? peer);
+  if (!commit) return;
+  const self = "signature" in commit;
+  const notes = self
+    ? await verifyPublishedMigration(staged, commit)
+    : await verifyPeerGrant(store, staged, commit);
+  const changes = await preparePinChanges(self ? commit.peers : [commit.coordinator]);
   return store.transaction("rw", store.meta, async () => {
     const current = await loadDeviceIdentity(store);
     if (current?.deviceId !== deviceId || current.fingerprint !== commit.previous) return;
-    const latest = v.parse(commitSchema, (await store.meta.get(MIGRATION_COMMIT))?.value);
-    if (latest.signature !== commit.signature) throw new Error("移行対象の鍵が変更されました");
+    const latest = (await store.meta.get(self ? MIGRATION_COMMIT : peerCommitKey))?.value;
+    if (
+      self
+        ? v.parse(commitSchema, latest).signature !== commit.signature
+        : v.parse(peerCommitSchema, latest).coordinator.signature !== commit.coordinator.signature
+    ) {
+      throw new Error("移行対象の鍵が変更されました");
+    }
+    await applyPinChanges(store, commit.userId, deviceId, changes);
+    await store.meta.put({
+      key: `previous-fingerprint:${staged.fingerprint}`,
+      value: commit.previous,
+    });
     await commitDeviceIdentity(store, staged);
     await store.meta.put({ key: pqNotesKey(notes.id), value: notes.keyVersion });
-    await store.meta.bulkDelete([PENDING_PQ, MIGRATION_COMMIT]);
+    await store.meta.bulkDelete([PENDING_PQ, MIGRATION_COMMIT, peerCommitKey, responsesKey]);
     return { previous: commit.previous, next: commit.next };
   });
 }

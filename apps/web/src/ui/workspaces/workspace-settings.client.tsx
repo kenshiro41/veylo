@@ -18,6 +18,7 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { HeldWorkspaceDraftsNotice } from "@/ui/workspaces/workspace-held-drafts.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
+import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import styles from "@/ui/primitives/surface.module.css";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   const state = useVault(
@@ -193,6 +194,9 @@ function WorkspaceManagement({
           perform={perform}
           onLeft={focusCurrent}
         />
+      )}
+      {import.meta.env.DEV && online && (
+        <WorkspaceAdmissionPanel key={currentKey} busy={busy} perform={perform} />
       )}
       <HeldWorkspaceDraftsNotice connected={online} busy={busy} perform={perform} />
     </>

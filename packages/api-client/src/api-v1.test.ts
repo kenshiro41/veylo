@@ -333,6 +333,7 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`PUT /api/workspaces/${f.workspaceId}`, { ok: true }],
     [`POST /api/workspaces/${f.workspaceId}/stop-sharing`, { ok: true }],
     ["POST /api/workspaces/join", { ok: true }],
+    ["GET /api/workspaces/recovery", []],
     [`GET /api/workspaces/${f.workspaceId}/recipients`, [f.recipient]],
     [`POST /api/workspaces/${f.workspaceId}/rotate`, { ok: true, replayed: false }],
     [
@@ -500,6 +501,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
     access: { ...f.workspace.access, membershipId: joinMembershipId },
     keyVersion: 1,
   });
+  expect(await api.v1.workspaces.recovery()).toEqual([]);
   expect(await api.v1.workspaces.recipients(f.workspaceId, signal)).toEqual([f.recipient]);
   expect(
     await api.v1.workspaces.rotate(f.workspaceId, {
