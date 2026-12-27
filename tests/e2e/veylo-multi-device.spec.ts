@@ -192,6 +192,48 @@ test("synced passkey multi-device login, rejection, mutual approval, per-device 
   await device2.ctx.close();
 });
 
+const trashTestLink = (client: Page) =>
+  client.getByTestId("page-link-title").filter({ hasText: "復元する同期メモ" });
+const removePage = async (client: Page) => {
+  await client.getByRole("button", { name: "削除", exact: true }).click();
+  await client.getByRole("button", { name: "削除する", exact: true }).click();
+};
+
+test("削除したページを別端末のゴミ箱から復元して再削除する", async ({ page, browser }) => {
+  const { auth } = await createSyncedAccount(page);
+  const device = await openNewDeviceContext(browser, auth, false);
+  const peer = device.page;
+  try {
+    await copyCredentials(device.auth, auth);
+    const confirmation = await approveDeviceRequest(page, device);
+    await copyCredentials(auth, device.auth);
+    await confirmDeviceApproval(peer, confirmation);
+    await expect(peer.getByLabel("ページタイトル")).toHaveValue("使い方");
+    await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+    await page.getByLabel("ページタイトル").fill("復元する同期メモ");
+    await expect(trashTestLink(peer)).toBeVisible();
+    await removePage(page);
+    await expect(trashTestLink(peer)).toHaveCount(0);
+    await peer.getByRole("button", { name: "ゴミ箱", exact: true }).click();
+    const trash = peer.getByRole("dialog", { name: "ゴミ箱" });
+    await trash
+      .getByRole("listitem")
+      .filter({ hasText: "復元する同期メモ" })
+      .getByRole("button", { name: "復元" })
+      .click();
+    await trash.getByRole("button", { name: "復元する" }).click();
+    await expect(trash.getByText("ゴミ箱は空です")).toBeVisible();
+    await peer.keyboard.press("Escape");
+    await expect(trashTestLink(page)).toBeVisible();
+    await trashTestLink(peer).click();
+    await expect(peer.getByLabel("ページタイトル")).toHaveValue("復元する同期メモ");
+    await removePage(peer);
+    await expect(trashTestLink(page)).toHaveCount(0);
+  } finally {
+    await device.ctx.close();
+  }
+});
+
 test("independent passkey revocation, 2FA recovery on device loss, revoked reconnect and invite separation", async ({
   page,
   browser,

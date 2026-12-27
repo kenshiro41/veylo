@@ -48,6 +48,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     setQuery("");
   };
   const toggleFavorites = () => setFavorites(!favorites);
+  const openTrash: ButtonClick = (event) => panel("trash", event.currentTarget);
   const openSettings: ButtonClick = (event) => panel("settings", event.currentTarget);
   const openDevices: ButtonClick = (event) => panel("devices", event.currentTarget);
   return {
@@ -67,6 +68,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     tagTriggerRef,
     allNotesRef,
     clearActiveTag,
+    openTrash,
     openSettings,
     openDevices,
   };
@@ -90,12 +92,14 @@ function SidebarNav({
   favorites,
   showAll,
   toggleFavorites,
+  openTrash,
   allNotesRef,
 }: {
   allNotesRef: RefObject<HTMLButtonElement | null>;
   favorites: boolean;
   showAll: () => void;
   toggleFavorites: () => void;
+  openTrash: ButtonClick;
 }) {
   return (
     <nav className={styles.nav} aria-label="保管庫">
@@ -119,6 +123,10 @@ function SidebarNav({
         <Icon name="star" />
         <span>お気に入り</span>
       </button>
+      <button type="button" className={styles.navButton} onClick={openTrash} aria-haspopup="dialog">
+        <Icon name="trash" />
+        <span>ゴミ箱</span>
+      </button>
     </nav>
   );
 }
@@ -140,6 +148,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     tagTriggerRef,
     allNotesRef,
     clearActiveTag,
+    openTrash,
     openSettings,
     openDevices,
   } = useSidebarModel({ choose, panel });
@@ -157,6 +166,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
         <div className={styles.navGroup}>
           <SidebarNav
             favorites={favorites}
+            openTrash={openTrash}
             showAll={showAllPages}
             toggleFavorites={toggleFavorites}
             allNotesRef={allNotesRef}

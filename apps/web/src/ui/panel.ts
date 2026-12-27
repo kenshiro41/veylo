@@ -11,6 +11,7 @@ export type Panel =
   | "history"
   | "conflicts"
   | "restore"
+  | "trash"
   | "delete"
   | "import"
   | "quick-open"
@@ -71,7 +72,7 @@ export function resetPanelOnChange(
   if (previous.phase === "open" && state.phase !== "open") {
     return current === "restore" ? current : null;
   }
-  if (current === "quick-open" && quickOpenScopeChanged(previous, state)) {
+  if ((current === "quick-open" || current === "trash") && quickOpenScopeChanged(previous, state)) {
     return null;
   }
   if (state.selected !== previous.selected && (current === "delete" || current === "history")) {
