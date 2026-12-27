@@ -58,6 +58,8 @@
   - **クラウド同期を停止 / 全端末の同期を停止（`disconnect()` / `disconnect(true)`）**: ローカルファースト編集を継続するため、開いた保管庫と端末承認を維持したままクラウドセッションのみを終了します（「全端末のセッション」内の全端末停止にはパスキー再認証を要求）。再接続は「クラウド同期に再接続」（ロック時は「パスキーで開く」）から行います。
   - **この端末のデータを削除（`deleteLocalData()`）**: サーバーログアウト完了後に当該アカウントの `veylo-account-<accountId>` 自体を削除します。
 - **Turnstile（Bot 対策）**: 未認証の登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（未認証なら直ちに 401 を返す `/api/me`・`/api/session/activity` を除く）、および `/api/turnstile/status` に 1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を要求します。検証済みの有効セッションを持つ通常 API・同期・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近 5 分再認証・CSRF 検証・Rate Limiter で防御します。
+  - 安全確認専用 iframe から受けたトークンを保管庫側が `/api/turnstile/verify` に送信します。本番の Siteverify は成功・専用 hostname・action `api` の一致が必須です。確認 Cookie は保管庫ホストだけで発行します。再認証時のセッション更新・無操作期限・絶対期限を安全確認で代替しません。
+  - 登録中の期限切れ・中止・失敗は既存の待機期限と再試行に従い、実行ごとに iframe を破棄します。親画面を遷移させず、復旧キーや登録要求を子に渡しません。再接続時も Passkey の RP ID・端末承認は保管庫側で検証します。
 - **自動ロック**: 既定は 5 分間の無操作で自動ロックし、「設定とセキュリティ → セキュリティと復旧」から 5 分 / 15 分 / 30 分を選択できます（無効化不可、非機密設定 `veylo-auto-lock-minutes` のみ `localStorage` へ保存）。鍵は平文で永続化せず、`pagehide` / `freeze` / BFCache 復元時は当該タブのみロックして他タブの編集を中断しません。
 - **Vault Access Key (VAK) と端末別鍵共有 (`device_key_grants`)**: パスキー方式（`kdf: null`）の保管庫ではランダムな 256-bit `VAK` が現行・過去 VMK をラップし、`VAK` 自体は (a) 256-bit 復旧キー、(b) 0 個以上の PRF 対応パスキー鍵、(c) 承認済み端末ごとの署名付き ECDH 鍵共有 `device_key_grants` で保護します。
 

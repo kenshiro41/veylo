@@ -4,79 +4,11 @@ import {
   type Challenge,
   type ChallengeView,
   TurnstileCoordinator,
-  failed,
 } from "@/ui/account/turnstile-coordinator.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import { setTurnstileHandler } from "@veylo/api-client";
-
-interface Turnstile {
-  render(
-    container: HTMLElement,
-    options: {
-      sitekey: string;
-      theme?: string;
-      size?: "normal" | "compact";
-      action: string;
-      language: string;
-      callback: (token: string) => void;
-      "error-callback": () => void;
-      "timeout-callback": () => void;
-      "expired-callback": () => void;
-    },
-  ): string;
-  remove(id: string): void;
-}
-declare global {
-  interface Window {
-    turnstile?: Turnstile;
-  }
-}
-
-let loading: Promise<void> | undefined;
-
-function loadTurnstile() {
-  if (window.turnstile) return Promise.resolve();
-  if (loading) return loading;
-  loading = loadScript().finally(() => {
-    loading = undefined;
-  });
-  return loading;
-}
-
-function loadScript() {
-  return new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.async = true;
-    let finished = false;
-    const complete = (error?: Error) => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timeout);
-      if (error) {
-        script.remove();
-        reject(error);
-      } else {
-        resolve();
-      }
-    };
-    const timeout = setTimeout(() => complete(new Error("Turnstile script timed out")), 120000);
-    script.addEventListener(
-      "load",
-      () => complete(window.turnstile ? undefined : new Error("Turnstile unavailable")),
-      { once: true },
-    );
-    script.addEventListener("error", () => complete(new Error("Turnstile script failed")), {
-      once: true,
-    });
-    try {
-      document.head.appendChild(script);
-    } catch {
-      complete(new Error("Turnstile script failed"));
-    }
-  });
-}
+import { mountChallenge } from "./turnstile-frame.client";
 
 function useTurnstileChallenge() {
   const [view, setView] = useState<ChallengeView>();
@@ -155,47 +87,9 @@ function ChallengePresentation({
 function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let widget: string | undefined;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, challenge.signal]);
-    let submitted = false;
-    const fail = () => {
-      if (!signal.aborted && !submitted) challenge.reject(failed());
-    };
-    const verify = (token: string) => {
-      if (signal.aborted || submitted) return;
-      submitted = true;
-      challenge.submit(token);
-    };
-    const render = () => {
-      if (signal.aborted || !container.current) return;
-      if (!window.turnstile) {
-        fail();
-        return;
-      }
-      try {
-        widget = window.turnstile.render(container.current, {
-          sitekey: challenge.sitekey,
-          size: compact ? "compact" : "normal",
-          action: "api",
-          language: "ja",
-          callback: verify,
-          "error-callback": fail,
-          "expired-callback": fail,
-          "timeout-callback": fail,
-        });
-      } catch {
-        fail();
-      }
-    };
-    if (window.turnstile) render();
-    else loadTurnstile().then(render, fail);
-    const timeout = setTimeout(fail, 120000);
-    return () => {
-      controller.abort();
-      clearTimeout(timeout);
-      if (widget !== undefined) window.turnstile?.remove(widget);
-    };
+    if (container.current && !challenge.signal.aborted) {
+      return mountChallenge(container.current, challenge, compact);
+    }
   }, [challenge, compact]);
   return { container };
 }

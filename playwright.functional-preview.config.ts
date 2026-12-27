@@ -1,5 +1,5 @@
 import { defineConfig } from "@playwright/test";
-import base from "./playwright.config";
+import base, { verificationServer } from "./playwright.config";
 
 export default defineConfig({
   ...base,
@@ -12,10 +12,13 @@ export default defineConfig({
     },
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
-  webServer: {
-    command: "bun run db:migrate && bun run build && bun run preview",
-    url: "http://localhost:4317",
-    reuseExistingServer: false,
-    timeout: 60000,
-  },
+  webServer: [
+    verificationServer,
+    {
+      command: "bun run db:migrate && bun run build && bun run preview",
+      url: "http://localhost:4317",
+      reuseExistingServer: false,
+      timeout: 60000,
+    },
+  ],
 });

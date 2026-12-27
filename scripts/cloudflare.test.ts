@@ -1,3 +1,4 @@
+import verification from "../apps/verification/worker";
 import { requireValue } from "../tests/fixtures/required";
 import { Buffer } from "node:buffer";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -14,6 +15,25 @@ import {
   stampShellHtml,
   writeShellAsset,
 } from "../apps/web/pwa";
+
+test("the verification Worker serves only the dedicated frame and has no vault permissions", async () => {
+  const env = { APP_ORIGIN: "https://veylo.ken41.com" };
+  const origin = "https://verify-veylo.ken41.com";
+  const get = (url: string, method = "GET") => verification.fetch(new Request(url, { method }), env);
+  expect(get(env.APP_ORIGIN).status).toBe(404);
+  expect(get(origin + "/api/me").status).toBe(404);
+  expect(get(origin, "POST").status).toBe(404);
+  const frame = get(origin);
+  expect(frame.headers.get("Cache-Control")).toBe("no-store");
+  const policy = requireValue(frame.headers.get("Content-Security-Policy"));
+  expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain("frame-ancestors https://veylo.ken41.com;");
+  expect(policy).toContain("sandbox allow-scripts allow-same-origin");
+  expect(policy).toContain("https://challenges.cloudflare.com/turnstile/v0/api.js;");
+  expect(policy).not.toBe(get(origin).headers.get("Content-Security-Policy"));
+  const nonce = requireValue(/'nonce-([^']+)'/.exec(policy)?.[1]);
+  expect(await frame.text()).toContain(`<script nonce="${nonce}">`);
+});
 
 function parseHeadersBlocks(headers: string) {
   const blocks = new Map<string, string[]>();
@@ -50,10 +70,8 @@ test("static CSP authorizes the exact inline scripts, including whitespace and U
   expect(scriptPolicy).not.toContain("'wasm-unsafe-eval'");
   expect(headers).toContain("frame-ancestors 'none'");
   expect(headers).toContain("connect-src 'self' wss://vault.example.org;");
-  expect(headers).toContain(
-    "script-src 'self' https://challenges.cloudflare.com/turnstile/v0/api.js ",
-  );
-  expect(headers).toContain("frame-src https://challenges.cloudflare.com;");
+  expect(headers).not.toContain("challenges.cloudflare.com");
+  expect(headers).toContain("frame-src https://verify-vault.example.org;");
 });
 
 test("external scripts and empty script tags need no inline hash", () => {

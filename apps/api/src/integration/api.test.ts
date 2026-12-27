@@ -138,7 +138,7 @@ it("validates Turnstile on the server and grants a signed Secure cookie without 
   const fetch = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(
-      Response.json({ success: true, hostname: "vault.example.org", action: "api" }),
+      Response.json({ success: true, hostname: "verify-vault.example.org", action: "api" }),
     );
   expect(
     await result(
@@ -178,7 +178,8 @@ it("validates Turnstile on the server and grants a signed Secure cookie without 
 it.for([
   { success: false, "error-codes": ["timeout-or-duplicate"] },
   { success: true, hostname: "evil.example", action: "api" },
-  { success: true, hostname: "localhost", action: "login" },
+  { success: true, hostname: "localhost", action: "api" },
+  { success: true, hostname: "127.0.0.1", action: "login" },
   { success: true },
   null,
 ])(

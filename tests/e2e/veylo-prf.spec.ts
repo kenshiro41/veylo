@@ -78,6 +78,48 @@ async function stubTurnstileWidget(page: Page) {
   });
 }
 
+test("the safety frame cannot access the vault document, storage or cookies", async ({ page }) => {
+  await stubTurnstileWidget(page);
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("vault-only", "private");
+    document.cookie = "vaultOnly=test; SameSite=Strict";
+  });
+  await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+  await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
+  const frame = page.frameLocator('iframe[title="Cloudflare Turnstile"]');
+  const button = frame.getByRole("button", { name: "安全確認を完了（テスト）" });
+  await expect(button).toBeVisible();
+  expect(
+    await button.evaluate(() => {
+      let blocked = false;
+      try {
+        parent.document.querySelector("body");
+      } catch (error) {
+        blocked = error instanceof DOMException && error.name === "SecurityError";
+      }
+      return {
+        blocked,
+        origin: location.origin,
+        referrer: document.referrer,
+        storage: localStorage.getItem("vault-only"),
+        cookie: document.cookie.includes("vaultOnly="),
+        controlled: Boolean(navigator.serviceWorker.controller),
+        params: [...new URLSearchParams(location.hash.slice(1)).keys()].toSorted(),
+      };
+    }),
+  ).toEqual({
+    blocked: true,
+    origin: "http://127.0.0.1:4318",
+    referrer: "",
+    storage: null,
+    cookie: false,
+    controlled: false,
+    params: ["id", "sitekey", "size"],
+  });
+  expect(await page.evaluate(() => "turnstile" in window)).toBe(false);
+});
+
 for (const phase of ["options", "verify"] as const) {
   test(`new synced setup resumes register/${phase} after clearance expires`, async ({
     page,
@@ -117,7 +159,8 @@ for (const phase of ["options", "verify"] as const) {
     await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "復旧キーを保管してください" });
     const submit = dialog.getByRole("button", { name: "保管したのでパスキーを設定" });
-    const confirm = dialog.getByRole("button", { name: "安全確認を完了（テスト）" });
+    const widget = dialog.frameLocator("iframe");
+    const confirm = widget.getByRole("button", { name: "安全確認を完了（テスト）" });
     await expect(confirm).toBeVisible();
     await expect(submit).toBeDisabled();
     const key = await dialog.getByTestId("recovery-key").innerText();
@@ -146,7 +189,9 @@ for (const phase of ["options", "verify"] as const) {
         "安全確認を失敗（テスト）",
         "安全確認を期限切れ（テスト）",
       ]) {
-        await dialog.getByRole("button", { name: failure, exact: true }).click();
+        await (failure === "安全確認を中止" ? dialog : widget)
+          .getByRole("button", { name: failure, exact: true })
+          .click();
         await expect(submit).toBeDisabled();
         await expect(label).toHaveValue("テストPC");
         expect((await dialog.getByTestId("recovery-key").innerText()) === key).toBe(true);
