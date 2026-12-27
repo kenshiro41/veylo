@@ -744,3 +744,108 @@ it("cleans up only the departing member's grants even if the session expires dur
     expect.objectContaining({ id: workspaceId, rotationPending: true }),
   );
 });
+
+it("binds recovery wraps to the committed workspace and atomically replaces them on owner reissue", async () => {
+  const f = await setupSharedFixture();
+  const { ownerDb, memberDb, owner, workspaceId } = f;
+  const id = owner.bundle.id;
+  const previous = "A".repeat(43);
+  await ownerDb.setRecoveryPublicKey(id, previous);
+  const recipients = await ownerDb.listWorkspaceRecipients(id, workspaceId);
+  const history = makeHistorySegment(workspaceId, 1);
+  const input = makeRotation(f, recipients, history);
+  const wrap = {
+    workspaceId,
+    keyVersion: 2,
+    recoveryVersion: 1,
+    checkpointDigest: input.checkpointDigest,
+    wrappedKey: history.envelope,
+  };
+  const rotate = (row: typeof wrap) =>
+    ownerDb.rotateWorkspaceMembers(id, workspaceId, {
+      ...input,
+      recovery: { wrap: row, publicKey: previous },
+    });
+  expect(await rotate({ ...wrap, checkpointDigest: fp })).toBe("conflict");
+  expect(await rotate({ ...wrap, recoveryVersion: 2 })).toBe("conflict");
+  expect(await rotate(wrap)).toBe("committed");
+  expect(await rotate(wrap)).toBe("replayed");
+  expect(await memberDb.ownerRecoveryWraps(id)).toEqual([]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+
+  const replacement = {
+    ...wrap,
+    recoveryVersion: 2,
+    wrappedKey: { ...wrap.wrappedKey, data: "R".repeat(64) },
+  };
+  const [notes, ...remaining] = owner.bundle.vaults;
+  const next = {
+    ...owner.bundle,
+    kdf: null,
+    vaults: [{ ...notes, keyVersion: 2, previous: [notes] }, ...remaining],
+    passkeyAccess: {
+      v: 1 as const,
+      keyVersion: 2,
+      recoveryVersion: 2,
+      credentials: [],
+      recovery: history.envelope,
+    },
+  };
+  const reissue = (workspaceRecovery: (typeof wrap)[]) =>
+    ownerDb.updateKeys(id, next, 1, {
+      recoveryChange: { previous, next: "C".repeat(43), workspaceRecovery },
+      nextAccessKeyVersion: 2,
+      grants: [
+        {
+          id: crypto.randomUUID(),
+          approverKind: "device",
+          targetDeviceId: owner.deviceId,
+          approverDeviceId: owner.deviceId,
+          accessKeyVersion: 2,
+          ephemeralPublicKey: pub,
+          wrappedKey: history.envelope,
+          signature: sig,
+          createdAt: Date.now(),
+        },
+      ],
+    });
+  expect(await reissue([])).toBeUndefined();
+  expect(await reissue([{ ...replacement, keyVersion: 3 }])).toBeUndefined();
+  expect(await reissue([{ ...replacement, wrappedKey: wrap.wrappedKey }])).toBeUndefined();
+  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+  await d1
+    .prepare(`CREATE TRIGGER fail_rewrap BEFORE UPDATE ON workspace_recovery
+    BEGIN SELECT RAISE(ABORT, 'rewrap failed'); END`)
+    .run();
+  try {
+    await expect(reissue([replacement])).rejects.toThrow();
+    expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+  } finally {
+    await d1.prepare("DROP TRIGGER fail_rewrap").run();
+  }
+  expect((await reissue([replacement]))?.bundleVersion).toBe(2);
+  expect((await ownerDb.getDeviceGrant(id, owner.deviceId))?.grant.accessKeyVersion).toBe(2);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([replacement]);
+  const later = makeRotation(f, recipients, {
+    ...makeHistorySegment(workspaceId, 2, "H"),
+    previous: history.head,
+    keyVersions: [2],
+  });
+  later.removedMembershipIds.length = 0;
+  later.baseMetadata = history.envelope;
+  later.checkpoint.previousCheckpointDigest = input.checkpointDigest;
+  expect(await ownerDb.rotateWorkspaceMembers(id, workspaceId, later)).toBe("conflict");
+  const newer = {
+    ...replacement,
+    keyVersion: 3,
+    checkpointDigest: later.checkpointDigest,
+    wrappedKey: later.history.envelope,
+  };
+  expect(
+    await ownerDb.rotateWorkspaceMembers(id, workspaceId, {
+      ...later,
+      recovery: { wrap: newer, publicKey: "C".repeat(43) },
+    }),
+  ).toBe("committed");
+  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([newer]);
+});

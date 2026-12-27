@@ -31,6 +31,7 @@ import {
   workspaceInvitationPreviewSchema,
   workspaceKeyGrantResponseSchema,
   workspaceCheckpointSchema,
+  ownerRecoverySchema,
   workspaceMemberSchema,
   workspaceRecipientDeviceSchema,
   workspaceRotateResponseSchema,
@@ -283,6 +284,8 @@ export const api = {
       stopSharing: async (id: string, body: WorkspaceStopSharingBody) => {
         await request(`/workspaces/${id}/stop-sharing`, body);
       },
+      recovery: async () =>
+        v.parse(v.array(ownerRecoverySchema), await get("/workspaces/recovery")),
       recipients: async (id: string, signal?: AbortSignal) =>
         v.parse(
           v.array(workspaceRecipientDeviceSchema),

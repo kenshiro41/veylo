@@ -214,6 +214,7 @@ it.for([false, true])("persists a reauthenticated cloud rotation (reissue %s)", 
       });
     }
     if (path.endsWith("/verify")) return Response.json({ ok: true });
+    if (path === "/api/workspaces/recovery") return Response.json([]);
     if (path === "/api/devices") return Response.json([device]);
     if (path === "/api/keys" && init?.method === "POST") {
       const request = v.parse(keysUpdateSchema, jsonBody(init));

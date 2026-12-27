@@ -21,6 +21,7 @@ import { readCompromise, recordCompromise } from "./compromise";
 import { revokeDeviceCleanupStatements } from "./device-revocation-queries";
 import {
   users,
+  workspaceRecovery,
   devices,
   sessions,
   passkeys,
@@ -201,11 +202,24 @@ export class D1AccountRepository extends D1SessionRepository {
     options: KeyUpdateOptions,
   ) {
     const grants = options.grants ?? [];
+    const wraps = options.recoveryChange?.workspaceRecovery;
+    const rewrap = wraps?.length
+      ? [
+          this.db
+            .update(workspaceRecovery)
+            .set({
+              recoveryVersion: sql`recovery_version + 1`,
+              wrappedKey: sql`(select json_extract(e.value, '$.wrappedKey') from json_each(${JSON.stringify(wraps)}) e
+        where json_extract(e.value, '$.workspaceId') = workspace_recovery.workspace_id)`,
+            })
+            .where(and(eq(workspaceRecovery.ownerId, userId), sql`changes() = 1`)),
+        ]
+      : [];
     const grantInserts = grants.map((grant, index) =>
       this.grantInsertStatement(
         userId,
         grant,
-        index === 0 ? sql`changes() = 1` : sql`changes() > 0`,
+        index === 0 && !rewrap.length ? sql`changes() = 1` : sql`changes() > 0`,
       ),
     );
     const cleanup =
@@ -224,6 +238,7 @@ export class D1AccountRepository extends D1SessionRepository {
           ];
     const [updated] = await this.db.batch([
       this.db.update(users).set(setValues).where(whereClause),
+      ...rewrap,
       ...migrateDevice(this.db, userId, options, this.sessionId),
       ...grantInserts,
       ...cleanup,

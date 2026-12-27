@@ -5,12 +5,13 @@ import {
   encode,
   keyHistoryDigestMatches,
   verifyWorkspaceCheckpoint,
+  verifyRecoverySignature,
   verifyWorkspaceGrantSet,
   verifyWorkspaceTransition,
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import { type D1AccountRepository } from "@veylo/db";
-import { idSchema } from "@veylo/shared";
+import { idSchema, ownerRecoveryTranscript } from "@veylo/shared";
 import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   type WorkspaceRotateBody,
@@ -103,9 +104,23 @@ export async function rotateWorkspaceHandler(c: Ctx) {
   ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   }
+  let recovery;
+  if (body.recovery) {
+    if (c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+    const { wrap, signature } = body.recovery;
+    const publicKey = (await db.account(userId))?.recoveryPublicKey;
+    if (
+      !publicKey ||
+      !(await verifyRecoverySignature(publicKey, signature, ownerRecoveryTranscript(userId, wrap)))
+    ) {
+      throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
+    }
+    recovery = { wrap, publicKey };
+  }
   const requestDigest = await rotationRequestDigest(id, body);
   const outcome = await accounts(c, true).rotateWorkspaceMembers(userId, id, {
     ...body,
+    recovery,
     requestDigest,
     checkpointDigest: await workspaceCheckpointDigest(body.checkpoint),
   });

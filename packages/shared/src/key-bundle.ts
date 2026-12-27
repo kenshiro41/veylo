@@ -1,6 +1,11 @@
 import * as v from "valibot";
 import { PQ_REVIEW, PQ_SUITE } from "./device-auth";
-import { keyHistorySegmentSchema, type KeyHistorySegment, MAX_LEGACY_KEYS } from "./key-history";
+import {
+  keyHistoryDigestSchema,
+  keyHistorySegmentSchema,
+  type KeyHistorySegment,
+  MAX_LEGACY_KEYS,
+} from "./key-history";
 import { b64, credentialIdSchema, type Envelope, envelopeSchema, idSchema } from "./primitives";
 import { checkedObject, hasValidPreviousKeyVersions } from "./validation";
 
@@ -117,12 +122,32 @@ export function preservesPasskeyAccess(previous: KeyBundle, next: KeyBundle) {
     sameRecoveryEnvelope(key, updated.credentials.find((entry) => entry.id === id)?.key),
   );
 }
+export const ownerRecoverySchema = checkedObject({
+  workspaceId: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(2)),
+  recoveryVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  checkpointDigest: keyHistoryDigestSchema,
+  wrappedKey: keyEnvelopeSchema,
+});
+export type OwnerRecoveryWrap = v.InferOutput<typeof ownerRecoverySchema>;
+
+export function ownerRecoveryTranscript(ownerId: string, wrap: OwnerRecoveryWrap) {
+  return JSON.stringify([
+    "veylo",
+    1,
+    "workspace-recovery-wrap",
+    ownerId,
+    v.parse(ownerRecoverySchema, wrap),
+  ]);
+}
+
 export function recoveryChangeTranscript(input: {
   userId: string;
   deviceId: string;
   baseVersion: number;
   bundle: KeyBundle;
   recoveryPublicKey: string;
+  workspaceRecovery?: OwnerRecoveryWrap[];
   migration?: { signPublicKey: string; encryptPublicKey: string };
 }): string {
   return JSON.stringify([
@@ -134,6 +159,9 @@ export function recoveryChangeTranscript(input: {
     input.baseVersion,
     v.parse(keyBundleSchema, input.bundle),
     input.recoveryPublicKey,
+    ...(input.workspaceRecovery?.length
+      ? ["workspace-recovery", v.parse(v.array(ownerRecoverySchema), input.workspaceRecovery)]
+      : []),
     ...(input.migration
       ? ["migrate-device-v2", input.migration.signPublicKey, input.migration.encryptPublicKey]
       : []),

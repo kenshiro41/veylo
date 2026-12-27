@@ -1,11 +1,12 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { type DeviceKeyGrant, type KeyBundle } from "@veylo/shared";
+import { type DeviceKeyGrant, type KeyBundle, type OwnerRecoveryWrap } from "@veylo/shared";
 import { users, devices, sessions } from "./schema";
 
 export interface KeyUpdateOptions {
   nextAccessKeyVersion?: number;
   recoveryChange?: {
+    workspaceRecovery?: OwnerRecoveryWrap[];
     previous: string;
     next: string;
     migration?: {
@@ -31,10 +32,23 @@ export function keyUpdateSet(bundle: KeyBundle, baseVersion: number, options?: K
 
 export function grantUpdateConditions(userId: string, options?: KeyUpdateOptions) {
   const nextVersion = options?.nextAccessKeyVersion;
-  if (!options?.grants) return nextVersion === undefined ? [] : [sql`0`];
+  if (!options?.grants) {
+    return nextVersion === undefined && !options?.recoveryChange ? [] : [sql`0`];
+  }
   const conditions = [];
   if (options.recoveryChange) {
+    const wraps = options.recoveryChange.workspaceRecovery ?? [];
+    const rows = JSON.stringify(wraps);
     conditions.push(
+      sql`(select count(*) from workspace_recovery where owner_id = ${userId}) = ${wraps.length}
+        and not exists (select 1 from workspace_recovery r where r.owner_id = ${userId}
+          and (r.recovery_version <> coalesce(json_extract(users.bundle, '$.passkeyAccess.recoveryVersion'), 1)
+            or not exists (select 1 from json_each(${rows}) e
+              where json_extract(e.value, '$.workspaceId') = r.workspace_id
+              and json_extract(e.value, '$.keyVersion') = r.key_version
+              and json_extract(e.value, '$.checkpointDigest') = r.checkpoint_digest
+              and json_extract(e.value, '$.recoveryVersion') = r.recovery_version + 1
+              and json_extract(e.value, '$.wrappedKey.data') <> json_extract(r.wrapped_key, '$.data'))))`,
       eq(users.recoveryPublicKey, options.recoveryChange.previous),
       sql`not exists (select 1 from devices d where d.user_id = ${userId} and d.status = 'approved'
         and (d.sign_public_key is null or d.encrypt_public_key is null))`,

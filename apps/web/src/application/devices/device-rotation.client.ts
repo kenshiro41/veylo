@@ -11,6 +11,7 @@ import {
   rememberRevokedDevices,
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
+import { prepareOwnerRewraps } from "@/application/workspaces/workspace-recovery.client";
 import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
@@ -215,7 +216,7 @@ function assertListedTargets(
 async function signRecoveryChange(
   { identity, previous }: Awaited<ReturnType<typeof verifyRotationRecipients>>,
   bundle: KeyBundle,
-  baseVersion: number,
+  { baseVersion, store }: { baseVersion: number; store: LocalStore },
   keys: { recoveryKey: string; nextRecoveryKey: string } | string,
 ) {
   if (typeof keys === "string") {
@@ -224,7 +225,9 @@ async function signRecoveryChange(
   }
   const userId = bundle.id;
   const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
+  const workspaceRecovery = previous ? undefined : await prepareOwnerRewraps(store, bundle, keys);
   const challenge = recoveryChangeTranscript({
+    workspaceRecovery,
     userId,
     deviceId: identity.deviceId,
     baseVersion,
@@ -233,6 +236,7 @@ async function signRecoveryChange(
     migration: previous ? identity : undefined,
   });
   return {
+    workspaceRecovery,
     recoveryPublicKey,
     ...(previous
       ? await signLegacyMigration({
@@ -258,7 +262,7 @@ export async function prepareRotationGrants(
   const recoveryChange = await signRecoveryChange(
     recipients,
     bundle,
-    params.baseVersion,
+    { baseVersion: params.baseVersion, store },
     params.recoveryKey,
   );
   const grants = await createGrantsForDevices({

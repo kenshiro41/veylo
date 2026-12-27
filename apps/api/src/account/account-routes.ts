@@ -33,6 +33,12 @@ accountRoutes.post("/api/keys", async (c) => {
   recent(c);
   const input = v.parse(keysUpdateSchema, await c.req.json());
   if (input.recoveryChange && c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+  if (
+    input.recoveryChange?.workspaceRecovery?.length &&
+    c.env.WORKSPACE_KEY_DISTRIBUTION !== "review"
+  ) {
+    throw new HTTPException(404);
+  }
   const db = accounts(c, true);
   return c.json(await updateAccountKeys(db, currentSession(c), input));
 });

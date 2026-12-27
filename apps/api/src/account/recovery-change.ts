@@ -60,6 +60,7 @@ async function authorizeChange(
     baseVersion: input.baseVersion,
     bundle: input.bundle,
     recoveryPublicKey: change.recoveryPublicKey,
+    workspaceRecovery: change.workspaceRecovery,
     migration: change.legacyDeviceSignature ? change.deviceProof : undefined,
   });
   const keys = await assertDeviceProof(change.deviceProof, {
@@ -86,6 +87,7 @@ async function authorizeChange(
   return {
     previous,
     next: change.recoveryPublicKey,
+    workspaceRecovery: change.workspaceRecovery,
     migration: change.legacyDeviceSignature
       ? { deviceId, previousKeys: expectedKeys, keys }
       : undefined,
