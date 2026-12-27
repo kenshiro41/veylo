@@ -89,7 +89,7 @@ async function collectReferencedAttachments(
 ) {
   const referenced = new Set<string>();
   for (const item of items) {
-    if (item.deleted || !activeVaultIds.has(item.vaultId)) continue;
+    if (!activeVaultIds.has(item.vaultId)) continue;
     const content = JSON.stringify(await decryptItem(itemKey(keys, item), item));
     for (const match of content.matchAll(/(?:veylo-file:|#file=)([0-9a-f-]{36})/g)) {
       referenced.add(match[1]);

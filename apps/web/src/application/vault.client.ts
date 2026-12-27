@@ -17,6 +17,7 @@ import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
 import { VaultHistory } from "@/application/pages/vault-history.client";
 import { VaultPages } from "@/application/pages/vault-pages.client";
 import { VaultReading } from "@/application/pages/vault-reading.client";
+import { VaultTrash } from "@/application/pages/vault-trash.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
@@ -193,6 +194,8 @@ const actions: VaultActions = {
   report: coreActions.report,
   errorMessage: coreActions.errorMessage,
 };
+export const { listTrash, restoreTrash } = new VaultTrash(runtime, actions);
+
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();
   if (state.phase !== "open" || !state.bundle || !runtime.store) return Promise.resolve([]);

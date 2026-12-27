@@ -34,7 +34,7 @@ type RefreshDeps = {
   awaitPendingCounts: () => Promise<{ pending: number; conflicts: number }>;
 };
 
-async function navigationAhead(runtime: VaultRuntime, store: LocalStore, vaultId: string) {
+export async function navigationAhead(runtime: VaultRuntime, store: LocalStore, vaultId: string) {
   const updates = await store.meta.where("key").startsWith(navigationPrefix(vaultId)).toArray();
   if (!updates.length) return [];
   const pending = isWorkspaceReadOnly(useVault.getState())

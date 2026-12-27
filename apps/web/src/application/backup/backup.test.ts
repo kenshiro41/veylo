@@ -223,42 +223,46 @@ it("checks actual legacy VMKs for same-generation and older shared backups", asy
   keys.clear();
   verified.keys.clear();
 });
-it("estimates a small backup and restores the page, its uncached attachment, and a cached attachment", async () => {
-  const cached = data.attachments[0];
-  const key = requireValue(initial.keys.get(cached.vaultId));
-  const bytes = new Uint8Array([4, 5, 6]);
-  const linked = await encryptAttachment(key, cached.vaultId, 1, bytes);
-  const page = {
-    ...createItem(),
-    title: "Backup with an uncached attachment",
-    blocks: [{ type: "paragraph", content: `#file=${linked.id}` }],
-  };
-  const item = await encryptItem(key, cached.vaultId, 1, page.id, page);
-  await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
-  await db.attachments.put({ id: cached.id, asset: cached, uploaded: 1 });
-  const estimate = await estimateBackupSize(db);
-  expect(estimate).toBe(item.content.data.length + cached.content.data.length);
+it.for([false, true])(
+  "backs up cached and uncached attachments with deleted=%s",
+  async (deleted) => {
+    const cached = data.attachments[0];
+    const key = requireValue(initial.keys.get(cached.vaultId));
+    const bytes = new Uint8Array([4, 5, 6]);
+    const linked = await encryptAttachment(key, cached.vaultId, 1, bytes);
+    const page = {
+      ...createItem(),
+      title: "Backup with an uncached attachment",
+      blocks: [{ type: "paragraph", content: `#file=${linked.id}` }],
+    };
+    const item = await encryptItem(key, cached.vaultId, 1, page.id, page, deleted);
+    await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
+    await db.attachments.put({ id: cached.id, asset: cached, uploaded: 1 });
+    const estimate = await estimateBackupSize(db);
+    expect(estimate).toBe(item.content.data.length + cached.content.data.length);
 
-  const { text } = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
-    expect(id).toBe(linked.id);
-    return linked;
-  });
-  expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
-  const verified = await readBackup(text, initial.recoveryKey);
-  const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
-  try {
-    await restoreMissing(restored, verified.backup, verified.keys);
-    const restoredItem = requireValue(await restored.items.get(item.id)).item;
-    expect(await decryptItem(itemKey(verified.keys, restoredItem), restoredItem)).toEqual(page);
-    expect(await restored.attachments.count()).toBe(2);
-    const restoredLinked = requireValue(await restored.attachments.get(linked.id)).asset;
-    expect(await decryptAttachment(verified.keys, restoredLinked)).toEqual(bytes);
-    const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
-    expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
-  } finally {
-    await deleteOwnedTestStore(restored);
-  }
-});
+    const { text } = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
+      expect(id).toBe(linked.id);
+      return linked;
+    });
+    expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
+    const verified = await readBackup(text, initial.recoveryKey);
+    const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
+    try {
+      await restoreMissing(restored, verified.backup, verified.keys);
+      const restoredItem = requireValue(await restored.items.get(item.id)).item;
+      expect(restoredItem.deleted).toBe(deleted);
+      expect(await decryptItem(itemKey(verified.keys, restoredItem), restoredItem)).toEqual(page);
+      expect(await restored.attachments.count()).toBe(2);
+      const restoredLinked = requireValue(await restored.attachments.get(linked.id)).asset;
+      expect(await decryptAttachment(verified.keys, restoredLinked)).toEqual(bytes);
+      const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
+      expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
+    } finally {
+      await deleteOwnedTestStore(restored);
+    }
+  },
+);
 it("estimates and rejects ten 5 MiB attachments without removing any cached records", async () => {
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));
@@ -382,7 +386,7 @@ it("preserves unknown keyVersion attachments when backup fails and clears attach
   expect(await db.quarantinedAttachments()).toEqual([]);
   expect((await db.attachments.get(asset.id))?.uploaded).toBe(0);
 });
-it("exports backups with cross-workspace refs, skips revoked/deleted uncached refs, and reports ATTACHMENT_NOT_FOUND skips", async () => {
+it("exports backups with cross-workspace refs, skips revoked uncached refs, and reports ATTACHMENT_NOT_FOUND skips", async () => {
   const vault = initial.bundle.vaults[0];
   const personalKey = requireValue(initial.keys.get(vault.id));
   const shared = await newWorkspace(initial.bundle, initial.keys, "Shared");
@@ -451,12 +455,14 @@ it("exports backups with cross-workspace refs, skips revoked/deleted uncached re
   const { text, skippedAttachments } = await writeBackup(db, initial.bundle, keys, async (id) => {
     requested.push(id);
     if (id === sharedAsset.id) return sharedAsset;
-    if (id === missingRefId) throw new ApiError(404, { error: "ATTACHMENT_NOT_FOUND" });
+    if (id === missingRefId || id === deletedUncachedId) {
+      throw new ApiError(404, { error: "ATTACHMENT_NOT_FOUND" });
+    }
     throw new Error(`Unexpected fetch for ${id}`);
   });
   expect(requested).not.toContain(revokedUncachedId);
-  expect(requested).not.toContain(deletedUncachedId);
-  expect(skippedAttachments).toBe(1);
+  expect(requested).toContain(deletedUncachedId);
+  expect(skippedAttachments).toBe(2);
   const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments.map((asset) => asset.id).toSorted()).toEqual(
     [sharedAsset.id, revokedCached.id].toSorted(),
