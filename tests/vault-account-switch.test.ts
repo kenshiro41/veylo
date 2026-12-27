@@ -542,7 +542,7 @@ it("coordinates logout/delete-local across BroadcastChannel tabs and ignores del
     vi.stubGlobal("fetch", fetchMock);
 
     const slowInit = initialize();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     stage = "b";
     await openAccountStore(accB);
     registerAccount(accB, "cloud", true);

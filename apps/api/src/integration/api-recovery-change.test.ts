@@ -75,6 +75,20 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
   expect((await call(path, start)).status).toBe(404);
   expect((await call(path)).status).toBe(404);
   env.RECOVERY_MANAGEMENT = "review";
+  const wrap = {
+    workspaceId: crypto.randomUUID(),
+    keyVersion: 2,
+    recoveryVersion: 2,
+    checkpointDigest: "A".repeat(43),
+    wrappedKey: { v: 1, iv: "A".repeat(16), data: "B".repeat(64) },
+  };
+  const withWraps = (...workspaceRecovery: (typeof wrap)[]) =>
+    call("/keys", { ...body, recoveryChange: { ...recoveryChange, workspaceRecovery } });
+  delete env.WORKSPACE_KEY_DISTRIBUTION;
+  expect((await withWraps(wrap)).status).toBe(404);
+  env.WORKSPACE_KEY_DISTRIBUTION = "review";
+  expect((await withWraps(wrap, wrap)).status).toBe(400);
+  expect((await withWraps(wrap)).status).toBe(403);
   expect(await result(await call(path))).toEqual({ status: 200, body: null });
   expect((await call(path, { expectedUserId: crypto.randomUUID() })).status).toBe(400);
   expect((await call(path, start)).status).toBe(200);

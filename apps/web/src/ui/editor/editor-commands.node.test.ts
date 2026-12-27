@@ -16,7 +16,7 @@ describe("normalizeCommandQuery", () => {
 describe("filterEditorBlockCommands", () => {
   it("returns commands grouped in canonical order when query is empty", () => {
     const all = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "");
-    expect(all.length).toBe(BLOCK_TYPE_DEFINITIONS.length);
+    expect(all).toHaveLength(BLOCK_TYPE_DEFINITIONS.length);
     const seenGroups = distinctAdjacentGroups(all);
     expect(seenGroups).toEqual(["基本", "メディア", "高度なブロック"]);
     expect(all.find((item) => item.key === "callout")?.group).toBe("基本");

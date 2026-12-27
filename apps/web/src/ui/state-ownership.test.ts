@@ -380,7 +380,7 @@ it("ignores post-unmount conflict resolution updates when ConflictsDialog closes
   renderWithQuery(createElement(Panels, { panel: "conflicts", close: vi.fn(), open: vi.fn() }));
   await expect.element(page.getByRole("button", { name: "この端末を残す" })).toBeVisible();
   await page.getByRole("button", { name: "この端末を残す" }).click();
-  await vi.waitFor(() => expect(encryptSpy).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(encryptSpy).toHaveBeenCalledTimes(1));
   flushSync(() => root.render(null));
   gate.resolve();
   await new Promise((resolve) => setTimeout(resolve, 20));

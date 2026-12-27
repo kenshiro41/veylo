@@ -420,7 +420,7 @@ it("prevents stale refreshSession responses from resurrecting a cleared cloud se
       vi.fn(() => meResponse.promise),
     );
     const refreshing = actions.refreshSession();
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     actions.clearCloudSession();
     meResponse.resolve(
       Response.json({
@@ -677,7 +677,7 @@ it("keeps unlocked vault open on normal 401 SESSION_EXPIRED and handles Broadcas
     vi.stubGlobal("fetch", fetch);
     actions.report(new ApiError(401, { error: "SESSION_EXPIRED" }));
     await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(useVault.getState().phase).toBe("open");
     expect(runtime.keys.size).toBeGreaterThan(0);
 

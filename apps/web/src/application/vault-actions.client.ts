@@ -18,3 +18,27 @@ export type VaultActions = Pick<VaultLifecycle, keyof VaultLifecycle> &
   Pick<VaultHistory, keyof VaultHistory> &
   Pick<VaultAttachments, keyof VaultAttachments> &
   Pick<VaultCore, keyof VaultCore>;
+
+export function handleLockChannelEvent(actions: VaultActions, data: unknown) {
+  const stringActions: Record<string, () => Promise<unknown>> = {
+    lock: () => actions.lockVault(false, false),
+    session: () => actions.checkApproval(),
+    "device-revoked": () => actions.lockRevokedDevice(false, false),
+  };
+  if (typeof data === "string") {
+    stringActions[data]?.().catch(actions.report);
+    return;
+  }
+  if (typeof data !== "object" || data === null || !("type" in data)) return;
+  const payload = data as { type?: unknown; accountId?: unknown };
+  const accountId = typeof payload.accountId === "string" ? payload.accountId : undefined;
+  const accountHandlers: Record<string, () => Promise<unknown>> = {
+    "logout-start": () => actions.handleRemoteLogoutStart(accountId),
+    logout: () => actions.handleRemoteLogout(accountId),
+    "delete-local": () => actions.handleRemoteDeleteLocal(accountId),
+    "keys-updated": () => actions.handleRemoteKeysUpdated(accountId),
+  };
+  if (typeof payload.type === "string") {
+    accountHandlers[payload.type]?.().catch(actions.report);
+  }
+}

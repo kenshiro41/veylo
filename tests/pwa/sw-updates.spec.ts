@@ -11,7 +11,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { extname, join, resolve as resolvePath } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { renderServiceWorker, stampShellHtml } from "../../apps/web/pwa";
+import {
+  renderServiceWorker,
+  shellAssetPath,
+  stampShellHtml,
+  writeShellAsset,
+} from "../../apps/web/pwa";
 import {
   chooseLocalVault,
   passkey,
@@ -26,6 +31,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".js": "application/javascript; charset=utf-8",
   ".png": "image/png",
   ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
 };
@@ -98,6 +104,7 @@ function createSyntheticGeneration(
   const stamped = stampShellHtml(dir, updatedHtml);
   const htmlToWrite = options.legacy ? updatedHtml : stamped.html;
   writeFileSync(indexPath, htmlToWrite);
+  if (!options.legacy) writeShellAsset(dir, htmlToWrite, stamped.generation);
   const swSource = renderServiceWorker(dir, htmlToWrite);
   writeFileSync(
     join(dir, "sw.js"),
@@ -445,8 +452,8 @@ test("mid-deploy 404, HTML misdelivery, and HTML generation mismatch fail safely
         return true;
       },
       (pathname, _req, res) => {
-        if (pathname !== "/") return false;
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        if (pathname !== shellAssetPath(genB.generation)) return false;
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
         res.end(readFileSync(join(genA.dir, "index.html")));
         return true;
       },
@@ -534,15 +541,16 @@ test("defers update while save fails, preserves edits and encrypted outbox acros
         },
       });
     });
-    // Both the failed edit and the update flush can show the storage warning over the banner.
+    const editor = page.locator(".bn-editor");
+    await editor.click();
+    await page.keyboard.type("Edited while waiting");
+    await expect(page.getByRole("alert").filter({ hasText: "保存領域が不足" })).toBeVisible();
+    // Only dismiss warnings after observing the failed edit. The update flush may warn again.
     const dismissError = page.getByRole("button", { name: "エラーを閉じる", exact: true });
     await page.addLocatorHandler(dismissError, async () => {
       await expect(page.getByRole("alert")).toContainText("保存領域が不足しています");
       await dismissError.click();
     });
-    const editor = page.locator(".bn-editor");
-    await editor.click();
-    await page.keyboard.type("Edited while waiting");
     await expect(page.getByTestId("app-update-banner")).toBeVisible();
     await page.getByTestId("app-update-banner").getByRole("button", { name: "更新する" }).click();
     await expect(page.getByTestId("app-update-banner")).toContainText(

@@ -162,6 +162,8 @@ check_path packages/db/migrations/001.sql true true true
 expect_suites e2e a11y visual storybook pwa preview coverage mutation perf code_analysis
 check_path apps/api/src/observability/log-failure.ts true true true
 expect_suites coverage mutation
+check_path apps/web/src/ui/example.test.tsx true true true
+expect_suites coverage mutation
 check_path apps/web/src/example.test.ts true true true
 expect_suites coverage mutation
 check_path tests/e2e/example.test.ts true true true

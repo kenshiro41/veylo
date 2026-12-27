@@ -81,7 +81,7 @@ it("keeps the notification socket on session refresh and replaces it on device c
     Vault.useVault.setState({ session: { ...session, deviceId: crypto.randomUUID() } }),
   );
   expect(sockets).toHaveLength(connections + 1);
-  expect(socket.close).toHaveBeenCalledOnce();
+  expect(socket.close).toHaveBeenCalledTimes(1);
 });
 
 it("invalidates each query once for a live notification batched with initial status", () => {
@@ -118,5 +118,5 @@ it("retains the device connection without a screen and replays pending status on
   const queryKey = queryKeys.devices(session.userId, session.deviceId);
   await expect.poll(() => queryClient.getQueryState(queryKey)?.status).toBe("success");
   flushSync(() => Vault.useVault.setState({ phase: "locked" }));
-  expect(socket.close).toHaveBeenCalledOnce();
+  expect(socket.close).toHaveBeenCalledTimes(1);
 });

@@ -35,6 +35,7 @@ import {
   updatePage,
   verifyWorkspaceDeviceCode,
   workspaceVerificationCode,
+  workspaceAdmissionActions,
   syncNow,
   syncStatus,
   useVault,
@@ -42,6 +43,7 @@ import {
 import { createItem } from "../packages/core/src/index";
 import {
   createWorkspaceKeyGrants,
+  acceptWorkspaceOffer,
   formatWorkspaceVerificationCode,
   decryptItem,
   decryptAttachment,
@@ -518,6 +520,7 @@ function createDistributedRotationFetchMock(state: DistributedRotationState) {
   const grantResponse = () => Response.json({ grant: state.substituteGrant ?? state.ownerGrant });
   const routeResponses = new Map<string, () => Response>([
     ["GET /api/workspaces", () => Response.json(state.remoteList)],
+    ["GET /api/workspaces/recovery", () => Response.json([])],
     ["GET /api/keys", () => Response.json({ bundle: initial.bundle, version: 1 })],
     [
       `GET /api/workspaces/${state.created.id}/members`,
@@ -747,6 +750,8 @@ it.for([
     expect(attachmentCalls.every(([, init]) => isGetRequest(init))).toBe(true);
   },
 );
+const draftLink = (id: string) => ({ type: "link", href: `#page=${id}`, content: "page" });
+
 it("syncs unrelated current drafts while preserving a rejoined member's old drafts", async () => {
   const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
   const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
@@ -1773,39 +1778,85 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     2,
     new Uint8Array([3, 4]),
   );
+  const parent = createItem();
+  const child = createItem();
+  const removedPage = createItem();
+  const literal = `#page=${child.id}`;
+  const unchanged = [
+    { type: "paragraph", content: literal },
+    { type: "codeBlock", content: [{ type: "text", text: literal, styles: {} }] },
+    {
+      type: "paragraph",
+      content: [
+        { ...draftLink(child.id), href: `https://example.org/${literal}` },
+        { ...draftLink(child.id), href: `${literal}-suffix` },
+        { type: "link", content: "missing href" },
+        draftLink(removedPage.id),
+        draftLink(crypto.randomUUID()),
+      ],
+    },
+  ];
   const revokedPage = {
-    ...createItem(),
+    ...parent,
     title: "Revoked held draft",
     blocks: [
       { type: "paragraph", content: `veylo-file:${revokedAsset.id} #file=${ackLostAsset.id}` },
+      {
+        type: "paragraph",
+        children: [{ type: "paragraph", content: [draftLink(child.id), draftLink(parent.id)] }],
+      },
+      ...unchanged,
     ],
   };
+  const childPage = {
+    ...child,
+    parentId: parent.id,
+    title: "Held child",
+    blocks: [{ type: "paragraph", content: [draftLink(parent.id)] }],
+  };
   await currentDb().attachments.put({ id: revokedAsset.id, asset: revokedAsset, uploaded: 0 });
-  await currentDb().save(
-    await encryptItem(
-      requireValue(initial.keys.get(created.id)),
-      created.id,
-      2,
-      revokedPage.id,
-      revokedPage,
-    ),
-  );
+  for (const page of [revokedPage, childPage, removedPage]) {
+    await currentDb().save(
+      await encryptItem(
+        requireValue(initial.keys.get(created.id)),
+        created.id,
+        2,
+        page.id,
+        page,
+        page === removedPage,
+      ),
+    );
+  }
+  const sourceQueue = await currentDb().queueByVault(created.id);
   revoked = true;
   await currentDb().meta.put({ key: "workspaces", value: [{ ...rejoined, revoked: true }] });
   const personalId = initial.bundle.vaults[0].id;
   await switchWorkspace(personalId);
   expect(await copyHeldWorkspaceDraftsToPersonal(created.id)).toEqual({
-    copiedPages: 1,
+    copiedPages: 2,
     copiedAttachments: 2,
   });
-  expect(await listHeldWorkspaceDrafts()).toMatchObject([{ revoked: true, draftCount: 1 }]);
-  expect((await currentDb().queueByVault(created.id)).map(({ item }) => item.id)).toEqual([
-    revokedPage.id,
-  ]);
-  expect(useVault.getState().items.map((item) => item.title)).toContain("Revoked held draft");
+  expect(await listHeldWorkspaceDrafts()).toMatchObject([{ revoked: true, draftCount: 3 }]);
+  expect(await currentDb().queueByVault(created.id)).toEqual(sourceQueue);
   const personal = requireValue(
     useVault.getState().items.find((item) => item.title === revokedPage.title),
   );
+  const copiedChild = requireValue(
+    useVault.getState().items.find((item) => item.title === childPage.title),
+  );
+  expect(personal.id).not.toBe(parent.id);
+  expect(copiedChild.id).not.toBe(child.id);
+  expect(copiedChild.parentId).toBe(personal.id);
+  expect(personal.blocks.slice(1)).toEqual([
+    {
+      type: "paragraph",
+      children: [
+        { type: "paragraph", content: [draftLink(copiedChild.id), draftLink(personal.id)] },
+      ],
+    },
+    ...unchanged,
+  ]);
+  expect(copiedChild.blocks).toEqual([{ type: "paragraph", content: [draftLink(personal.id)] }]);
   const content = JSON.stringify(personal.blocks);
   expect(content).not.toContain(ackLostAsset.id);
   expect(content).not.toContain(revokedAsset.id);
@@ -2026,6 +2077,43 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
   expect(state.postedRotations).toHaveLength(authorizedCount);
+  state.memberBActive = false;
+  const { offer } = await workspaceAdmissionActions.invite(created.id, "viewer");
+  const reply = await acceptWorkspaceOffer(offer, member.bundle.id, memberDevice);
+  const secondReply = await acceptWorkspaceOffer(offer, member.bundle.id, secondMemberDevice);
+  const responses = [reply, secondReply].map((r) => JSON.stringify(r)).join("\n");
+  const issued = JSON.stringify(offer);
+  await expect(
+    workspaceAdmissionActions.approve(
+      issued,
+      [reply, reply].map((r) => JSON.stringify(r)).join("\n"),
+    ),
+  ).rejects.toThrow("参加要求");
+  await expect(
+    workspaceAdmissionActions.approve(
+      issued,
+      JSON.stringify({ ...reply, offer: { ...offer, role: "editor" } }),
+    ),
+  ).rejects.toThrow("参加要求");
+  expect(state.postedRotations).toHaveLength(authorizedCount);
+  state.failOnce = true;
+  await expect(workspaceAdmissionActions.approve(issued, responses)).rejects.toMatchObject({
+    status: 500,
+  });
+  const uncertain = requireValue(state.postedRotations.at(-1));
+  // Reopening settings must not require a second signature or change the approved role.
+  const retry = await workspaceAdmissionActions.invite(created.id, "editor");
+  expect(retry).toEqual({ offer, responses });
+  state.loseAck = true;
+  await workspaceAdmissionActions.approve(JSON.stringify(retry.offer), retry.responses);
+  expect(state.postedRotations.at(-1)).toEqual(uncertain);
+  const joined = requireValue(state.postedRotations.at(-1));
+  expect(joined.checkpoint.admission).toEqual({ ...reply, additional: [secondReply] });
+  expect(joined.grants.map((g) => g.membershipId).toSorted()).toEqual(
+    [ownerMembershipId, offer.requestId, offer.requestId].toSorted(),
+  );
+  expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
+  await expect(workspaceAdmissionActions.approve(issued, responses)).rejects.toThrow("参加要求");
 });
 
 function expectWorkspaceKeyPending(id: string, pending: true | undefined) {

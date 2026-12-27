@@ -15,6 +15,7 @@ import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { type Workspace, type WorkspaceMember } from "@veylo/shared";
 import { roleLabels } from "./workspace-role-options.client";
+import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
 import surface from "@/ui/primitives/surface.module.css";
 
 type Actions = Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
@@ -108,19 +109,19 @@ function useWorkspaceKeyRotation(props: RotationProps) {
       "",
       setPreview,
     );
-  const apply = () =>
+  const apply = (recoveryKey?: string) =>
     perform(
       async () => {
         if (preview) {
-          await rotateWorkspaceKeys(workspaceId, preview.approval);
+          await rotateWorkspaceKeys(workspaceId, preview.approval, recoveryKey);
         } else if (confirming === "stop") {
-          await stopSharing();
+          await stopSharing(recoveryKey);
         } else if (confirming === "remove") {
           const ids = selected.flatMap(({ id }) => (id ? [id] : []));
           if (!ids.length) throw new Error("削除対象のメンバーを選択してください");
-          await removeWorkspaceMembers(workspaceId, ids);
+          await removeWorkspaceMembers(workspaceId, ids, recoveryKey);
         } else {
-          await rotateWorkspaceKeys(workspaceId);
+          await rotateWorkspaceKeys(workspaceId, undefined, recoveryKey);
         }
         await reload();
       },
@@ -225,12 +226,14 @@ function WorkspaceRotationConfirmation({
       )}
       <div className={surface.actionsCompact}>
         <Button label="キャンセル" disabled={busy} onClick={cancel} onKeyDown={escape} />
-        <Button
+        <WorkspaceRotationSubmit
+          key={confirming}
+          offerRecovery={allowStop || Boolean(preview)}
           label={label}
           variant={confirming === "keep" ? "primary" : "destructive"}
           busy={busy}
           disabled={!connected}
-          onClick={apply}
+          submit={apply}
           onKeyDown={escape}
         />
       </div>
@@ -242,12 +245,13 @@ function useWorkspaceDepartureRecovery({ workspaceId, perform, reload }: Rotatio
   const [departed, setDeparted] = useState<Awaited<ReturnType<typeof departedWorkspaceMembers>>>();
   const inspect = () => perform(() => departedWorkspaceMembers(workspaceId), "", setDeparted);
   const cancel = () => setDeparted(undefined);
-  const apply = () =>
+  const apply = (recoveryKey?: string) =>
     perform(
       async () => {
         await removeWorkspaceMembers(
           workspaceId,
           (departed ?? []).map(({ membershipId }) => membershipId),
+          recoveryKey,
         );
         await reload();
       },
@@ -277,7 +281,11 @@ function WorkspaceDepartureRecovery(props: RotationProps) {
                   </li>
                 ))}
               </ul>
-              <Button label="パスキーで確認して除外・鍵更新" busy={busy} onClick={apply} />
+              <WorkspaceRotationSubmit
+                label="パスキーで確認して除外・鍵更新"
+                busy={busy}
+                submit={apply}
+              />
             </>
           )}
           <Button label="キャンセル" disabled={busy} onClick={cancel} />
@@ -292,11 +300,11 @@ function useWorkspaceRosterChange({ workspaceId, perform, reload }: RotationProp
     useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const inspect = () => perform(() => previewWorkspaceRosterChange(workspaceId), "", setPreview);
   const cancel = () => setPreview(undefined);
-  const apply = () =>
+  const apply = (recoveryKey?: string) =>
     perform(
       async () => {
         if (!preview) throw new Error("参加資格の変更を確認してください");
-        await rotateWorkspaceKeys(workspaceId, preview.approval);
+        await rotateWorkspaceKeys(workspaceId, preview.approval, recoveryKey);
         await reload();
       },
       "参加資格を確認して共有鍵を更新しました",
@@ -318,7 +326,11 @@ function WorkspaceRosterChange(props: RotationProps) {
           <Notice>
             表示されたアカウント、権限、端末の変更を本人と確認してください。以前失効した端末は追加できません。
           </Notice>
-          <Button label="パスキーで変更を承認して鍵を更新" busy={busy} onClick={apply} />
+          <WorkspaceRotationSubmit
+            label="パスキーで変更を承認して鍵を更新"
+            busy={busy}
+            submit={apply}
+          />
           <Button label="キャンセル" disabled={busy} onClick={cancel} />
         </>
       )}

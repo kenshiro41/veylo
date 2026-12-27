@@ -1,6 +1,10 @@
 import { type ComponentProps, useState } from "react";
-import { type RotationRecipients } from "@/application/devices/device-rotation.client";
 import {
+  exchangeMigration,
+  type RotationRecipients,
+} from "@/application/devices/device-rotation.client";
+import {
+  activeStore,
   generateRecoveryKey,
   isCloudAccount,
   rotate,
@@ -15,7 +19,7 @@ import { Button } from "@/ui/primitives/button.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { RecoveryKeyField } from "@/ui/recovery-key-field.client";
 import { Modal } from "@/ui/vault-dialog.client";
-import { formatVerificationCode } from "@veylo/shared";
+import { PQ_REVIEW, requireValue, formatVerificationCode } from "@veylo/shared";
 import surface from "@/ui/primitives/surface.module.css";
 import styles from "@/ui/settings/settings.module.css";
 
@@ -233,6 +237,9 @@ export function RotationSettings({
           世代です。予備のパスキーは更新後に登録し直してください。
         </p>
       )}
+      {PQ_REVIEW && cloudAccount && !confirmation && (
+        <MigrationCodes busy={busy} perform={perform} />
+      )}
       <RecoveryKeyField value={recoveryKey} onChange={changeRecoveryKey} disabled={busy} />
       {import.meta.env.DEV && <RecoveryReplacement {...replacement} />}
       {cloudAccount && !confirmation && (
@@ -240,7 +247,13 @@ export function RotationSettings({
       )}
       {confirmation?.migration && (
         <p>
-          新しい端末鍵へ移行します。個人利用の単一端末が対象です。バックアップを保存し、復旧キーを再発行してください。完了を確認するまで旧復旧キーも保管してください。
+          新しい端末鍵へ移行します。バックアップを保存し、復旧キーを再発行してください。完了を確認するまで旧復旧キーも保管してください。
+        </p>
+      )}
+      {confirmation?.migrationWorkspaces && (
+        <p>
+          所有する共有先 {confirmation.migrationWorkspaces.length}{" "}
+          件の書き込みと招待を停止します。全員の端末移行後に各共有先で再照合し、共有鍵を配布してください。
         </p>
       )}
       {confirmation && (
@@ -268,5 +281,50 @@ export function RotationSettings({
         ))}
       </div>
     </>
+  );
+}
+
+function useMigrationCodes({
+  perform,
+}: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
+  const [code, setCode] = useState("");
+  const [output, setOutput] = useState("");
+  const run = (mode: Parameters<typeof exchangeMigration>[1]) =>
+    perform(
+      () => exchangeMigration(requireValue(activeStore()), mode, code),
+      mode === "collect" ? "返信を確認しました" : "",
+      (result) => {
+        setOutput(result);
+        setCode("");
+      },
+    );
+  const start = () => run("start");
+  const collect = () => run("collect");
+  const reply = () => run("reply");
+  const change: NonNullable<ComponentProps<"textarea">["onChange"]> = (e) =>
+    setCode(e.target.value);
+  return { code, output, start, reply, collect, change };
+}
+const select: NonNullable<ComponentProps<"textarea">["onFocus"]> = (e) => e.target.select();
+function MigrationCodes(props: Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">) {
+  const { busy } = props;
+  const { code, output, start, reply, collect, change } = useMigrationCodes(props);
+  return (
+    <details>
+      <summary>複数端末の鍵を移行</summary>
+      <p>
+        同期後、開始端末で作ったコードを照合済みの各端末に直接渡してください。各端末で返信を作り、開始端末で全員分を読み取ります。コードは30分間有効です。
+      </p>
+      <Button label="開始コードを作成" busy={busy} onClick={start} />
+      <textarea
+        aria-label="受け取った移行コード"
+        maxLength={12000}
+        value={code}
+        onChange={change}
+      />
+      <Button label="開始コードから返信を作成" busy={busy} disabled={!code} onClick={reply} />
+      <Button label="返信コードを読み取る" busy={busy} disabled={!code} onClick={collect} />
+      {output && <textarea aria-label="渡す移行コード" readOnly value={output} onFocus={select} />}
+    </details>
   );
 }

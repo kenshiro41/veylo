@@ -317,7 +317,7 @@ it("renders the in-app approval banner and clears the request when the selected 
     .element(page.getByText("新しい端末の承認リクエスト（2件）", { exact: true }))
     .toBeVisible();
   await page.getByRole("button", { name: "確認する", exact: true }).click();
-  expect(onReview).toHaveBeenCalledOnce();
+  expect(onReview).toHaveBeenCalledTimes(1);
 
   fetch.mockImplementation(createRouteJsonFetch({ "/api/devices": [pending2] }));
 

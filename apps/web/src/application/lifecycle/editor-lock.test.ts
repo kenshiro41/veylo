@@ -152,7 +152,7 @@ it("serializes concurrent acquisitions while a previous lock is releasing", asyn
     await releasing;
 
     expect(first?.owner).toBe(second?.owner);
-    expect(Boolean(first?.acquired) !== Boolean(second?.acquired)).toBe(true);
+    expect(Boolean(first?.acquired)).not.toBe(Boolean(second?.acquired));
     expect(await isEditorLockAvailable()).toBe(false);
   } finally {
     await manager.release();
@@ -1934,6 +1934,7 @@ function stubCommitThenDropKeysFetch(
   let serverState = { bundle, version: 1 };
   stubRoutedKeysFetch(
     {
+      "/api/workspaces/recovery": () => Response.json([]),
       "POST /api/keys": (_path, init) => {
         const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
         serverState = { bundle: parsed.bundle, version: 2 };

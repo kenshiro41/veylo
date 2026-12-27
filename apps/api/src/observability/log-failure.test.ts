@@ -97,7 +97,7 @@ it("samples normal operation logs while always recording error and conflict oper
     duration_ms: 12,
     d1_writes: 1,
   });
-  expect(infoSpy).toHaveBeenCalledOnce();
+  expect(infoSpy).toHaveBeenCalledTimes(1);
 
   setObservabilitySampleRate(0);
   expect(logOperation("ws_connect", null)).toBeNull();

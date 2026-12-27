@@ -13,6 +13,9 @@ vi.mock("@veylo/db", async () => {
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import {
+  deriveRecoveryPublicKey,
+  signRecoveryChallenge,
+  workspaceCheckpointDigest,
   createWorkspaceKeyGrants,
   generateDeviceKeyPair,
   generateRecoveryKey,
@@ -23,7 +26,11 @@ import {
   signWorkspaceCheckpoint,
   unlockWorkspaces,
 } from "@veylo/crypto";
-import { WORKSPACE_GRANT_SUITE, deviceChallengeSchema } from "@veylo/shared";
+import {
+  WORKSPACE_GRANT_SUITE,
+  deviceChallengeSchema,
+  ownerRecoveryTranscript,
+} from "@veylo/shared";
 import { requireValue } from "../../../../tests/fixtures/required";
 import {
   accounts,
@@ -206,6 +213,38 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   });
   expect(notifyRoom).toHaveBeenCalled();
 
+  const wrap = {
+    workspaceId,
+    keyVersion: 2,
+    recoveryVersion: 1,
+    checkpointDigest: await workspaceCheckpointDigest(checkpoint),
+    wrappedKey: { v: 1 as const, iv: "A".repeat(16), data: "B".repeat(64) },
+  };
+  const signature = await signRecoveryChallenge(
+    owner.recoveryKey,
+    userId,
+    ownerRecoveryTranscript(userId, wrap),
+  );
+  const recoveryPublicKey = await deriveRecoveryPublicKey(owner.recoveryKey, userId);
+  accounts.account.mockResolvedValue({ bundle, recoveryPublicKey });
+  const rotateWith = (recoveryWrap: typeof wrap) =>
+    call(`/workspaces/${workspaceId}/rotate`, {
+      ...rotateBody,
+      recovery: { wrap: recoveryWrap, signature },
+    });
+  expect((await rotateWith({ ...wrap, recoveryVersion: 2 })).status).toBe(409);
+  expect((await rotateWith({ ...wrap, keyVersion: 3 })).status).toBe(400);
+  accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
+  expect((await rotateWith(wrap)).status).toBe(200);
+  expect(accounts.rotateWorkspaceMembers).toHaveBeenLastCalledWith(
+    userId,
+    workspaceId,
+    expect.objectContaining({ recovery: { wrap, publicKey: recoveryPublicKey } }),
+  );
+  accounts.ownerRecoveryWraps.mockResolvedValue([wrap]);
+  expect(await result(await call("/workspaces/recovery"))).toEqual({ status: 200, body: [wrap] });
+  expect(accounts.ownerRecoveryWraps).toHaveBeenCalledWith(userId);
+
   // Grant claim challenge + proof verification + missing/found handling.
   const optionsRes = await call(`/workspaces/${workspaceId}/grant/options`, {});
   expect(optionsRes.status).toBe(200);
@@ -271,6 +310,9 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
 
 it("keeps key distribution endpoints off without the review binding", async () => {
   delete env.WORKSPACE_KEY_DISTRIBUTION;
+  expect(await result(await call("/workspaces/recovery"))).toEqual({ status: 200, body: [] });
+  delete env.RECOVERY_MANAGEMENT;
+  expect((await call("/workspaces/recovery")).status).toBe(404);
   const route = `/workspaces/${crypto.randomUUID()}`;
   expect((await call(`${route}/recipients`)).status).toBe(404);
   expect((await call(`${route}/rotate`, {})).status).toBe(404);

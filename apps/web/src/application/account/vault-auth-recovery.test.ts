@@ -239,7 +239,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
     markPageDirty(item.id);
     useVault.setState({ saveFailed: true });
     watchVault();
-    await vi.waitFor(() => expect(Socket).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(Socket).toHaveBeenCalledTimes(1));
     throw new TypeError("sync unavailable");
   });
   vi.stubGlobal("fetch", server.fetchMock);
@@ -250,7 +250,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
   expect(pageBeforeFailure).toEqual(item);
   expect(() => pageDocument(item.id)).toThrow("ページが見つかりません");
   expect(page?.doc.isDestroyed).toBe(true);
-  expect(close).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(1);
   expect(useVault.getState()).toMatchObject({
     phase: "locked",
     items: [],

@@ -125,3 +125,84 @@ for (const blockColor of [true, false]) {
     }
   });
 }
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(`初期テーマ適用と再読込 (OS: ${colorScheme})`, () => {
+    test.use({ colorScheme });
+
+    for (const savedTheme of [null, "light", "dark"] as const) {
+      const expectedMode = savedTheme === "dark" ? "dark" : "light";
+      const expectedThemeColor = expectedMode === "dark" ? "#0d0d0d" : "#f8faff";
+      const expectedStatusBarStyle = expectedMode === "dark" ? "black" : "default";
+
+      test(`保存済みテーマ=${savedTheme ?? "未設定"} で hydration 警告やちらつきなく ${expectedMode} を維持する`, async ({
+        page,
+      }) => {
+        const consoleErrors: string[] = [];
+        const pageErrors: string[] = [];
+        page.on("console", (msg) => {
+          if (msg.type() !== "error" && msg.type() !== "warning") return;
+          const text = msg.text();
+          if (text.includes("401 (Unauthorized)")) return;
+          consoleErrors.push(text);
+        });
+        page.on("pageerror", (error) => {
+          pageErrors.push(error.message);
+        });
+
+        await page.addInitScript((theme) => {
+          if (theme === null) localStorage.removeItem("veylo-theme");
+          else localStorage.setItem("veylo-theme", theme);
+
+          const modes: string[] = [];
+          (window as Window & { observedDataModes?: string[] }).observedDataModes = modes;
+          const observer = new MutationObserver((records) => {
+            for (const record of records) {
+              if (record.target === document.documentElement) {
+                const mode = document.documentElement.getAttribute("data-mode");
+                if (mode !== null) modes.push(mode);
+              }
+            }
+          });
+          observer.observe(document, {
+            attributes: true,
+            attributeFilter: ["data-mode"],
+            subtree: true,
+          });
+        }, savedTheme);
+
+        for (const phase of ["initial", "reload"] as const) {
+          if (phase === "initial") await page.goto("/");
+          else await page.reload();
+
+          await expect(
+            page.getByRole("heading", { name: "Veylo を使い始める", exact: true }),
+          ).toBeVisible();
+          await expect(page.locator("html")).toHaveAttribute("data-mode", expectedMode);
+          await expect(page.locator('meta[name="theme-color"]')).toHaveCount(1);
+          await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+            "content",
+            expectedThemeColor,
+          );
+          await expect(
+            page.locator('meta[name="apple-mobile-web-app-status-bar-style"]'),
+          ).toHaveCount(1);
+          await expect(
+            page.locator('meta[name="apple-mobile-web-app-status-bar-style"]'),
+          ).toHaveAttribute("content", expectedStatusBarStyle);
+
+          if (expectedMode === "dark") {
+            const observedModes = await page.evaluate(
+              () => (window as Window & { observedDataModes?: string[] }).observedDataModes ?? [],
+            );
+            expect(observedModes).toContain("dark");
+            expect(observedModes).not.toContain("light");
+          }
+        }
+
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
+      });
+    }
+  });
+}

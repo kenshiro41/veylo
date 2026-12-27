@@ -154,7 +154,7 @@ it.for([
       pending.resolve(Response.json({ events: [], cursor: 0, more: false }));
       await syncing;
     });
-    await vi.waitFor(() => expect(pull).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
     syncInBackground({ ifIdle });
     pending.resolve(Response.json({ events: [], cursor: 0, more: false }));
     await syncing;
@@ -261,7 +261,7 @@ it("discards a key response that arrives after the session ended", async () => {
   const fetch = vi.fn().mockReturnValueOnce(response.promise).mockResolvedValueOnce(expired());
   vi.stubGlobal("fetch", fetch);
   const keys = connectKeys();
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
   await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
   response.resolve(Response.json({ bundle: initial.bundle, version: 5 }));
@@ -578,10 +578,11 @@ it("recovers from transient /api/me 503 after WS approval, handles APPROVED clos
   });
   const pending = testSession(false);
   useVault.setState({ session: pending, phase: "locked" });
+  const approvedMe = () => Response.json({ ...pending, approved: true, hasGrant: true });
   const me = vi
     .fn<() => Response>()
     .mockReturnValueOnce(Response.json({ error: "SERVER_BUSY" }, { status: 503 }))
-    .mockImplementation(() => Response.json({ ...pending, approved: true, hasGrant: true }));
+    .mockImplementation(approvedMe);
   vi.stubGlobal(
     "fetch",
     routeFetch({ ...baseSyncRoutes(), "/api/me": me }, (path) => syncPullResponse(path, [])),
@@ -656,7 +657,7 @@ it.for([
     const verify = vi
       .fn<() => Response>()
       .mockReturnValueOnce(Response.json({ error: code }, { status: 400 }))
-      .mockImplementation(() => Response.json({ ok: true }));
+      .mockReturnValueOnce(Response.json({ ok: true }));
     const fetch = routeFetch(
       {
         ...baseSyncRoutes(bundle),
@@ -819,7 +820,7 @@ it("finishes logout when in-flight sync returns 401 during teardown", async () =
   );
   vi.stubGlobal("fetch", fetch);
   const syncing = expect(syncNow()).rejects.toMatchObject({ status: 401 });
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   const ending = logout();
   await expect.poll(() => useVault.getState().phase).toBe("locked");
   response.resolve(expired());
@@ -841,11 +842,11 @@ it("waits for cookie rotation after a delayed invitation 401 without replaying t
   const fetch = routeFetch({ "/api/me": me }, () => invitation.promise);
   vi.stubGlobal("fetch", fetch);
   const pending = inviteToWorkspace().catch(report);
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   await withSessionChange(async () => {
     invitation.resolve(expired());
     await pending;
-    me.mockImplementation(() => Response.json(session));
+    me.mockReturnValueOnce(Response.json(session));
   });
   await expect.poll(() => useVault.getState().error).toContain("操作を再試行");
   expect(useVault.getState().session).toBe(session);
@@ -903,11 +904,11 @@ it.for([
     const fetch = vi.fn((_path: string) => response.promise);
     vi.stubGlobal("fetch", fetch);
     report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     settle(response, session);
     await vi.waitFor(() => expect(useVault.getState().error).not.toBe(""));
     expect(useVault.getState().session).toBe(session);
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0]?.[0]).toBe("/api/me");
   },
 );
@@ -919,11 +920,11 @@ it("verifies ordinary HTTP 401 against the current cookie and clears session whe
   const fetch = vi.fn((_path: string) => response.promise);
   vi.stubGlobal("fetch", fetch);
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   const replacement = testSession(false);
   response.resolve(Response.json(replacement));
   await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0]?.[0]).toBe("/api/me");
 });
 
@@ -934,13 +935,13 @@ it("verifies ordinary HTTP 401 against the current cookie and preserves a supers
   const fetch = vi.fn((_path: string) => response.promise);
   vi.stubGlobal("fetch", fetch);
   report(new ApiError(401, { error: "SESSION_EXPIRED" }));
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   const replacement = testSession(false);
   useVault.setState({ session: replacement });
   response.resolve(expired());
   await response.promise;
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(useVault.getState().session).toBe(replacement);
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0]?.[0]).toBe("/api/me");
 });

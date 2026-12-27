@@ -329,73 +329,73 @@ test("モバイルサイドバー表示中は背景の長文をスクロール�
   await expect.poll(scrollY).toBeGreaterThan(300);
 });
 
+async function touchDrag(page: Page, fromX: number, toX: number) {
+  const cdp = await page.context().newCDPSession(page);
+  const y = 360;
+  try {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: fromX, y, id: 1 }],
+    });
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+      const x = Math.round(fromX + ((toX - fromX) * i) / steps);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y, id: 1 }],
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  } finally {
+    await cdp.detach();
+  }
+}
+
 test.describe("モバイルサイドバーのスワイプ開閉", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("実タッチ入力で左端右スワイプから開き、左スワイプで閉じ、中央スワイプでは誤発火しない", async ({
-    page,
-  }) => {
+  // Isolate the browser's native scroll gesture so it cannot cancel the next edge swipe.
+  test("実タッチ入力で中央から右にスワイプしても開かない", async ({ page }) => {
+    await createVault(page);
+    const sidebar = page.getByTestId("sidebar");
+    await expect(sidebar).toBeHidden();
+    await touchDrag(page, 160, 320);
+    await expect(sidebar).toBeHidden();
+  });
+
+  test("実タッチ入力で左端から右にスワイプして開き、左にスワイプして閉じる", async ({ page }) => {
     await createVault(page);
     const sidebar = page.getByTestId("sidebar");
     const drawer = page.getByRole("dialog", { name: "サイドバー" });
     await expect(sidebar).toBeHidden();
+    await touchDrag(page, 18, 200);
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("aria-modal", "true");
+    await expect(page.getByRole("button", { name: "メニューを閉じる", exact: true })).toBeFocused();
+    await expect(sidebar).toHaveCount(1);
 
-    const cdp = await page.context().newCDPSession(page);
-    const touchDrag = async (fromX: number, toX: number, y = 360) => {
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchStart",
-        touchPoints: [{ x: fromX, y, id: 1 }],
-      });
-      const steps = 8;
-      for (let i = 1; i <= steps; i++) {
-        const x = Math.round(fromX + ((toX - fromX) * i) / steps);
-        await cdp.send("Input.dispatchTouchEvent", {
-          type: "touchMove",
-          touchPoints: [{ x, y, id: 1 }],
-        });
-      }
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        touchPoints: [],
-      });
-    };
-
-    try {
-      // Swiping right from near the left edge opens the existing dialog
-      await touchDrag(18, 200);
-      await expect(drawer).toBeVisible();
-      await expect(drawer).toHaveAttribute("aria-modal", "true");
-      await expect(
-        page.getByRole("button", { name: "メニューを閉じる", exact: true }),
-      ).toBeFocused();
-      await expect(sidebar).toHaveCount(1);
-
-      // Swiping left on the open sidebar closes it and keeps left-edge editor hit-testing intact
-      await touchDrag(240, 60);
-      await expect(sidebar).toBeHidden();
-      // Swiping from center does not open the sidebar
-      await touchDrag(160, 320);
-      await expect(sidebar).toBeHidden();
-
-      const title = page.getByLabel("ページタイトル");
-      await expect
-        .poll(async () =>
-          page.evaluate(() => {
-            const input = document.querySelector<HTMLElement>('[aria-label="ページタイトル"]');
-            if (!input) return false;
-            const rect = input.getBoundingClientRect();
-            const topEl = document.elementFromPoint(rect.left + 4, rect.top + 12);
-            return topEl !== null && (topEl === input || input.contains(topEl));
-          }),
-        )
-        .toBe(true);
-      await title.click({ position: { x: 4, y: 12 } });
-      await expect(title).toBeFocused();
-      await title.fill("スワイプ後に編集できる");
-      await expect(title).toHaveValue("スワイプ後に編集できる");
-    } finally {
-      await cdp.detach();
-    }
+    // Swiping left on the open sidebar closes it and keeps left-edge editor hit-testing intact
+    await touchDrag(page, 240, 60);
+    await expect(sidebar).toBeHidden();
+    const title = page.getByLabel("ページタイトル");
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const input = document.querySelector<HTMLElement>('[aria-label="ページタイトル"]');
+          if (!input) return false;
+          const rect = input.getBoundingClientRect();
+          const topEl = document.elementFromPoint(rect.left + 4, rect.top + 12);
+          return topEl !== null && (topEl === input || input.contains(topEl));
+        }),
+      )
+      .toBe(true);
+    await title.click({ position: { x: 4, y: 12 } });
+    await expect(title).toBeFocused();
+    await title.fill("スワイプ後に編集できる");
+    await expect(title).toHaveValue("スワイプ後に編集できる");
   });
 });
 
@@ -488,43 +488,59 @@ async function checkDropdownSize(
       "font-size",
       await option.evaluate((el) => getComputedStyle(el).fontSize),
     );
-    let bounds = { sh: 0, oh: 0 };
+    type RectBounds = { x: number; width: number; height: number };
+    const measured: { bounds: { search: RectBounds; option: RectBounds } | null } = {
+      bounds: null,
+    };
     await expect
       .poll(async () => {
+        let triggerHandle: Awaited<ReturnType<typeof triggerButton.elementHandle>> | undefined;
         let inputHandle: Awaited<ReturnType<typeof input.elementHandle>> | undefined;
         let optionHandle: Awaited<ReturnType<typeof option.elementHandle>> | undefined;
         try {
-          inputHandle = await input.elementHandle();
-          optionHandle = await option.elementHandle();
+          [triggerHandle, inputHandle, optionHandle] = await Promise.all([
+            triggerButton.elementHandle(),
+            input.elementHandle(),
+            option.elementHandle(),
+          ]);
           const result = await page.evaluate(
-            ([inp, opt]) => {
+            ([trg, inp, opt]) => {
+              const popup = inp.parentElement;
+              if (!popup || popup.hasAttribute("data-placing")) return null;
+              const t = trg.getBoundingClientRect();
+              const p = popup.getBoundingClientRect();
+              const belowTrigger = Math.abs(p.top - t.bottom) <= 16;
+              const aboveTrigger = Math.abs(t.top - p.bottom) <= 16;
+              if (!belowTrigger && !aboveTrigger) return null;
               const s = inp.getBoundingClientRect();
               const o = opt.getBoundingClientRect();
-              const dx = Math.abs(s.x - o.x);
-              const dw = Math.abs(s.width - o.width);
-              const dh = Math.abs(s.height - o.height);
+              if (s.width <= 0 || o.width <= 0) return null;
               return {
-                aligned: dx < 1 && dw < 1 && dh < 1,
-                dx,
-                dw,
-                dh,
-                sh: s.height,
-                oh: o.height,
+                search: { x: s.x, width: s.width, height: s.height },
+                option: { x: o.x, width: o.width, height: o.height },
               };
             },
-            [inputHandle, optionHandle] as const,
+            [triggerHandle, inputHandle, optionHandle] as const,
           );
-          bounds = { sh: result.sh, oh: result.oh };
-          return { aligned: result.aligned, dx: result.dx, dw: result.dw, dh: result.dh };
+          if (!result) return false;
+          measured.bounds = result;
+          return true;
         } finally {
-          await inputHandle?.dispose();
-          await optionHandle?.dispose();
+          await Promise.all([
+            triggerHandle?.dispose(),
+            inputHandle?.dispose(),
+            optionHandle?.dispose(),
+          ]);
         }
       })
-      .toMatchObject({ aligned: true });
+      .toBe(true);
+    const { search: searchBounds, option: optionBounds } = requireValue(measured.bounds);
+    expect(searchBounds.x).toBeCloseTo(optionBounds.x, 0);
+    expect(searchBounds.width).toBeCloseTo(optionBounds.width, 0);
+    expect(searchBounds.height).toBeCloseTo(optionBounds.height, 0);
     if (hasTouch) {
-      expect(bounds.sh).toBeGreaterThanOrEqual(44);
-      expect(bounds.oh).toBeGreaterThanOrEqual(44);
+      expect(searchBounds.height).toBeGreaterThanOrEqual(44);
+      expect(optionBounds.height).toBeGreaterThanOrEqual(44);
     }
   }
   await input.press("Escape");

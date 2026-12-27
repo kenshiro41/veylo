@@ -122,7 +122,7 @@ describe("room-bridge", () => {
     expect(res.headers.get("X-Room")).toBe("ok");
     expect(idFromName).toHaveBeenCalledExactlyOnceWith("devices:user-1");
 
-    expect(logSpy).toHaveBeenCalledOnce();
+    expect(logSpy).toHaveBeenCalledTimes(1);
     const logged = String(logSpy.mock.calls[0][0]);
     expect(logged).toContain('"operation":"ws_connect"');
     expect(logged).toContain('"reconnect":true');

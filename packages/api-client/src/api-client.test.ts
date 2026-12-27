@@ -32,6 +32,7 @@ function createStalledFetch(stage: "headers" | "body") {
   });
 }
 
+const shortTimeout = () => nativeTimeout(10);
 it("keeps the current verification handler when an older registration is removed", async () => {
   const fetch = vi.fn(async () =>
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
@@ -67,7 +68,7 @@ it.for([
   "times out stalled $stage with caller signal: $withCaller",
   { timeout: 1000 },
   async ({ stage, signal }) => {
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(shortTimeout);
     const fetch = createStalledFetch(stage);
     vi.stubGlobal("fetch", fetch);
     await expect(request("/sync", {}, "POST", signal())).rejects.toBeInstanceOf(Error);
@@ -217,7 +218,7 @@ it("does not retry when the caller cancels during human verification", async () 
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("also times out the request retried after human verification", async () => {
-  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(shortTimeout);
   const fetch = vi
     .fn(
       (_path: string, init?: RequestInit) =>

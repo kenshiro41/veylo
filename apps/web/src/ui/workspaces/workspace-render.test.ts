@@ -293,11 +293,11 @@ it("avoids re-rendering workspace selector, sidebar, page tree, and document on 
     });
     flushSync(() => useVault.setState({ items: updated }));
   }
-  expect(vi.mocked(WorkspaceSwitcher).mock.calls.length).toBe(0);
+  expect(vi.mocked(WorkspaceSwitcher).mock.calls).toHaveLength(0);
   expect(counters.sidebar).toBe(0);
   expect(counters.pageTree).toBe(0);
   expect(counters.document).toBe(0);
-  expect(durations.length).toBe(0);
+  expect(durations).toHaveLength(0);
 });
 it("keeps body search and sidebar tags reactive after body and tag updates", async () => {
   const { items } = mountWorkspace();

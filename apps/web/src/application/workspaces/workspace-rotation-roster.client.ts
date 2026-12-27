@@ -1,12 +1,16 @@
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { api } from "@veylo/api-client";
 import {
+  offerCurrent,
   computeDeviceFingerprint,
   retiredWorkspaceDevices,
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import {
+  WORKSPACE_GRANT_SUITE,
   requireValue,
+  admissionResponses,
+  type WorkspaceAdmission,
   type Workspace,
   type WorkspaceCheckpoint,
   type WorkspaceMember,
@@ -25,6 +29,7 @@ import {
 export type RotationRoster = Pick<WorkspaceCheckpoint, "members" | "recipients">;
 export type WorkspaceRoleChange = { membershipId: string; role: WorkspaceRole };
 export type WorkspaceRosterApproval = {
+  admission?: WorkspaceAdmission;
   roleChange?: WorkspaceRoleChange;
   baseDigest: string;
   removedIds: string[];
@@ -187,8 +192,9 @@ async function assertRecipientsVerified(
     const pin =
       recipient.deviceId === identity.deviceId
         ? { userId: recipient.userId, keyFingerprint: identity.fingerprint }
-        : (previous?.recipients.find((device) => device.deviceId === recipient.deviceId) ??
-          trust[recipient.deviceId]);
+        : ((previous?.suite === WORKSPACE_GRANT_SUITE
+            ? previous.recipients.find((device) => device.deviceId === recipient.deviceId)
+            : undefined) ?? trust[recipient.deviceId]);
     if (
       pin?.userId !== recipient.userId ||
       pin.keyFingerprint !== fingerprint ||
@@ -369,4 +375,28 @@ export async function previewWorkspaceRosterChange(
   });
   assertScope();
   return { previous, approval };
+}
+
+export function appendAdmission(
+  roster: RotationRoster,
+  workspace: Workspace,
+  {
+    previous,
+    removedIds,
+    admission,
+  }: { previous?: WorkspaceCheckpoint; removedIds: string[]; admission?: WorkspaceAdmission },
+) {
+  if (admission) {
+    if (
+      !previous ||
+      workspace.rotationPending ||
+      removedIds.length ||
+      !offerCurrent(admission.offer, Date.now())
+    ) {
+      throw new Error("参加要求を更新してください");
+    }
+    const { membershipId, userId, role } = admission.recipient;
+    roster.members.push({ membershipId, userId, role });
+    roster.recipients.push(...admissionResponses(admission).map((r) => r.recipient));
+  }
 }

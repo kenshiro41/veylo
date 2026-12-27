@@ -1,0 +1,20 @@
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) 0;
+  overflow-wrap: anywhere;
+}
+.row + .row {
+  border-top: var(--border-width) solid var(--line);
+}
+.row time {
+  display: block;
+  margin-top: var(--space-1);
+}

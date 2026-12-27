@@ -457,7 +457,7 @@ it("returns a conflict during login when device key enrollment loses the race", 
       ),
     ),
   ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
-  expect(accounts.enrollDeviceKey).toHaveBeenCalledOnce();
+  expect(accounts.enrollDeviceKey).toHaveBeenCalledTimes(1);
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
   expect(accounts.rotateSession).not.toHaveBeenCalled();
   expect(cookies()).not.toContain("veylo_session=");

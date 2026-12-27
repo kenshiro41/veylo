@@ -480,7 +480,7 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
   window.addEventListener("veylo:flush", flush, { once: true });
   try {
     await expect(restoreRevision(selected)).rejects.toThrow("disk full");
-    expect(saveSpy).toHaveBeenCalledOnce();
+    expect(saveSpy).toHaveBeenCalledTimes(1);
     expect(readPage(live)).toEqual(pending);
     expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(pending);
     expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
@@ -566,7 +566,7 @@ it.for([
       await write;
       await rejected;
       await locking;
-      expect(spy).toHaveBeenCalledOnce();
+      expect(spy).toHaveBeenCalledTimes(1);
       const row = requireValue(await db.items.get(item.id)).item;
       expect(
         v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row))

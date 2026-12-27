@@ -1,13 +1,7 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
 import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
-import {
-  LIGHT_THEME_COLOR,
-  statusBarStyleForMode,
-  THEME_INIT_SCRIPT,
-  themeColorForMode,
-  useTheme,
-} from "@/ui/hooks/use-theme";
+import { syncThemeMeta, THEME_INIT_SCRIPT, useTheme } from "@/ui/hooks/use-theme";
 import { NotFoundPage } from "@/ui/not-found";
 import css from "@/styles.css?url";
 
@@ -21,10 +15,8 @@ export const Route = createRootRoute({
       },
       { title: "Veylo — 暗号化メモ" },
       { name: "description", content: "プライベートなメモのための暗号化ワークスペース。" },
-      { name: "theme-color", content: LIGHT_THEME_COLOR },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
-      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
       { name: "apple-mobile-web-app-title", content: "Veylo" },
     ],
     links: [
@@ -44,15 +36,10 @@ export const Route = createRootRoute({
 function RootDocument({ children }: { children: ReactNode }) {
   const { dark } = useTheme();
   useEffect(() => {
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", themeColorForMode(dark));
-    document
-      .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
-      ?.setAttribute("content", statusBarStyleForMode(dark));
+    syncThemeMeta(dark);
   }, [dark]);
   return (
-    <html lang="ja" data-mode={dark ? "dark" : "light"}>
+    <html lang="ja" data-mode={dark ? "dark" : "light"} suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

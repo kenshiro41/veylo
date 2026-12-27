@@ -66,7 +66,7 @@ it("accepts current keys and precise conflicts but rejects retired and unknown w
   accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], keyVersion: 2, userId });
   expect((await call("/sync", mutation)).status).toBe(422);
   expect(items.push).toHaveBeenCalledTimes(2);
-  expect(notifyRoom).toHaveBeenCalledOnce();
+  expect(notifyRoom).toHaveBeenCalledTimes(1);
   const request = notifyRoom.mock.calls[0][0];
   expect(await request.json()).toEqual({
     userId,
@@ -146,7 +146,7 @@ it.for([
     accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
     const response = await call(`/files/${asset.id}`, asset, "PUT");
     expect(response.status).toBe(expectedStatus);
-    expect(files.put).toHaveBeenCalledOnce();
+    expect(files.put).toHaveBeenCalledTimes(1);
     expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
   },
 );

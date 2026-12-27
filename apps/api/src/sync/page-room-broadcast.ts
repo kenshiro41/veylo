@@ -16,14 +16,14 @@ function syncHint(pageId: string, cursor: number) {
 }
 
 async function authorizeBroadcast(env: Env, source: Connection, ids: string[], fromHttp: boolean) {
-  return new Set(
+  return new Map(
     (
       await new D1AccountRepository(env.DB).approvedRoomRecipients(
         source,
         ids,
         fromHttp ? source.sessionId : undefined,
       )
-    ).map((row) => row.id),
+    ).map((row) => [row.id, row.membershipId] as const),
   );
 }
 
@@ -31,7 +31,7 @@ function canDeliver(
   socket: RoomSocket,
   connection: Connection,
   source: Connection,
-  sessions: Set<string | null>,
+  sessions: ReadonlyMap<string | null, string | null | undefined>,
 ) {
   if (!(connection.sessionExpiresAt > Date.now())) {
     socket.close(1008, "SESSION_EXPIRED");
@@ -40,6 +40,7 @@ function canDeliver(
   if (
     connection.workspaceId !== source.workspaceId ||
     (!source.workspaceId && connection.userId !== source.userId) ||
+    (connection.workspaceId && sessions.get(connection.sessionId) !== connection.membershipId) ||
     !sessions.has(connection.sessionId)
   ) {
     closeAccess(socket, connection);

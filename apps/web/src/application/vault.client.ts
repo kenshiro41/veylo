@@ -4,9 +4,11 @@ import {
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { handleLockChannelEvent, type VaultActions } from "@/application/vault-actions.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { useVault } from "@/application/vault-state.client";
+import { createAdmissionActions } from "./workspaces/workspace-admission.client";
+import { createOwnerRecoveryActions } from "./workspaces/workspace-owner-reset.client";
 export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
 export { generateRecoveryKey } from "@veylo/crypto";
@@ -17,6 +19,7 @@ import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
 import { VaultHistory } from "@/application/pages/vault-history.client";
 import { VaultPages } from "@/application/pages/vault-pages.client";
 import { VaultReading } from "@/application/pages/vault-reading.client";
+import { VaultTrash } from "@/application/pages/vault-trash.client";
 import { VaultSync } from "@/application/sync/vault-sync.client";
 import { VaultCore } from "@/application/vault-core.client";
 import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
@@ -37,6 +40,8 @@ import { requireValue } from "@veylo/shared";
 const lifecycleActions = new VaultLifecycle(runtime, () => actions);
 const workspacesActions = new VaultWorkspaces(runtime, () => actions);
 const workspaceRosterActions = createWorkspaceRosterActions(runtime, workspacesActions);
+export const ownerRecoveryActions = createOwnerRecoveryActions(runtime, workspacesActions);
+export const workspaceAdmissionActions = createAdmissionActions(runtime, workspacesActions);
 const readingActions = new VaultReading(runtime, () => actions);
 const pagesActions = new VaultPages(runtime, () => actions);
 const syncActions = new VaultSync(runtime, () => actions);
@@ -193,6 +198,8 @@ const actions: VaultActions = {
   report: coreActions.report,
   errorMessage: coreActions.errorMessage,
 };
+export const { listTrash, restoreTrash } = new VaultTrash(runtime, actions);
+
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();
   if (state.phase !== "open" || !state.bundle || !runtime.store) return Promise.resolve([]);
@@ -381,30 +388,6 @@ export const activeStore = () => runtime.store;
 export const openAccountStore = (accountId: string) => runtime.openStore(accountId);
 export const closeAccountStore = () => runtime.closeStore();
 
-function handleLockChannelEvent(data: unknown) {
-  const stringActions: Record<string, () => Promise<unknown>> = {
-    lock: () => actions.lockVault(false, false),
-    session: () => actions.checkApproval(),
-    "device-revoked": () => actions.lockRevokedDevice(false, false),
-  };
-  if (typeof data === "string") {
-    stringActions[data]?.().catch(actions.report);
-    return;
-  }
-  if (typeof data !== "object" || data === null || !("type" in data)) return;
-  const payload = data as { type?: unknown; accountId?: unknown };
-  const accountId = typeof payload.accountId === "string" ? payload.accountId : undefined;
-  const accountHandlers: Record<string, () => Promise<unknown>> = {
-    "logout-start": () => actions.handleRemoteLogoutStart(accountId),
-    logout: () => actions.handleRemoteLogout(accountId),
-    "delete-local": () => actions.handleRemoteDeleteLocal(accountId),
-    "keys-updated": () => actions.handleRemoteKeysUpdated(accountId),
-  };
-  if (typeof payload.type === "string") {
-    accountHandlers[payload.type]?.().catch(actions.report);
-  }
-}
-
 runtime.lockChannel?.addEventListener("message", (event) => {
-  handleLockChannelEvent(event.data);
+  handleLockChannelEvent(actions, event.data);
 });

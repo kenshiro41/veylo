@@ -125,7 +125,7 @@ function trackDocAndUndo(doc: Y.Doc, editor: VeyloEditor) {
   return {
     expectUnchanged: () => {
       expect(updates).toHaveLength(0);
-      expect(undoManager.undoStack.length).toBe(initialUndo);
+      expect(undoManager.undoStack).toHaveLength(initialUndo);
     },
   };
 }

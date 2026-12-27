@@ -80,8 +80,16 @@ export class D1ItemRepository implements ItemRepository {
   constructor(
     binding: D1Database,
     private sessionId?: string,
+    private membershipId?: string,
   ) {
     this.db = database(binding);
+  }
+  private membershipMatches(actorId: string, vaultId: string) {
+    return this.membershipId === undefined
+      ? sql`1`
+      : sql`exists (
+      select 1 from workspace_members where id = ${this.membershipId}
+        and workspace_id = ${vaultId} and user_id = ${actorId})`;
   }
   async push(userId: string, mutation: Mutation, actorId = userId) {
     const e = mutation.item;
@@ -89,7 +97,7 @@ export class D1ItemRepository implements ItemRepository {
     const writableVault = sql`v.id = ${e.vaultId} and v.user_id = ${userId}
       and v.deleted = 0 and v.key_version = ${e.keyVersion}
       and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)}
-      and ${sessionCondition(this.sessionId, actorId)}`;
+      and ${sessionCondition(this.sessionId, actorId)} and ${this.membershipMatches(actorId, e.vaultId)}`;
     // Resolve the page ID globally before checking scope, including for base version zero.
     const ciphertext = JSON.stringify(e);
     const insert = this.db
@@ -180,6 +188,7 @@ export class D1ItemRepository implements ItemRepository {
           eq(schema.vaults.userId, userId),
           eq(schema.vaults.deleted, false),
           sessionCondition(this.sessionId, actorId),
+          this.membershipMatches(actorId, e.vaultId),
           vaultAccessCondition(sql`${schema.vaults.userId}`, e.vaultId, actorId),
         ),
       )
@@ -218,7 +227,7 @@ export class D1ItemRepository implements ItemRepository {
   }
   private historyAccess(userId: string, vaultId?: string) {
     const owner = vaultId
-      ? sql`(${new D1AccountRepository(this.db.$client).workspaceOwner(userId, vaultId)})`
+      ? sql`case when ${this.membershipMatches(userId, vaultId)} then (${new D1AccountRepository(this.db.$client).workspaceOwner(userId, vaultId)}) end`
       : sql`${userId}`;
     // Read authorization and the history page share one D1 statement and snapshot.
     return this.db.$with("sync_access").as(

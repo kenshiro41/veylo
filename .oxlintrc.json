@@ -29,8 +29,18 @@
   ],
   "rules": {
     "sonarjs/cognitive-complexity": ["error", 15],
-    "max-depth": ["error", { "max": 3 }],
-    "max-params": ["error", { "max": 4 }],
+    "max-depth": [
+      "error",
+      {
+        "max": 3
+      }
+    ],
+    "max-params": [
+      "error",
+      {
+        "max": 4
+      }
+    ],
     "max-lines-per-function": [
       "error",
       {
@@ -177,7 +187,6 @@
         "vitest/valid-title": "error",
         "vitest/valid-expect-in-promise": "error",
         "vitest/require-awaited-expect-poll": "error",
-        "vitest/hoisted-apis-on-top": "error",
         "vitest/expect-expect": "error",
         "vitest/valid-expect": "off",
         "vitest/no-conditional-expect": "error",
@@ -194,6 +203,14 @@
       ],
       "plugins": ["vitest"],
       "rules": {
+        "vitest/hoisted-apis-on-top": "error",
+        "vitest/consistent-test-it": [
+          "error",
+          {
+            "fn": "it",
+            "withinDescribe": "it"
+          }
+        ],
         "vitest/consistent-each-for": [
           "error",
           {
@@ -202,7 +219,21 @@
             "describe": "for",
             "suite": "for"
           }
-        ]
+        ],
+        "vitest/consistent-vitest-vi": "error",
+        "vitest/no-alias-methods": "error",
+        "vitest/no-import-node-test": "error",
+        "vitest/no-unneeded-async-expect-function": "error",
+        "vitest/prefer-called-times": "error",
+        "vitest/prefer-comparison-matcher": "error",
+        "vitest/prefer-each": "error",
+        "vitest/prefer-equality-matcher": "error",
+        "vitest/prefer-hooks-in-order": "error",
+        "vitest/prefer-hooks-on-top": "error",
+        "vitest/prefer-mock-promise-shorthand": "error",
+        "vitest/prefer-mock-return-shorthand": "error",
+        "vitest/prefer-to-be": "error",
+        "vitest/prefer-to-have-length": "error"
       }
     },
     {
@@ -230,7 +261,10 @@
                 "regex": "^(?:\\.\\./)+(?:apps|packages)/",
                 "message": "Use workspace package exports."
               },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
+              {
+                "regex": "^@veylo/[^/]+/src(?:/|$)",
+                "message": "Use workspace package exports."
+              },
               {
                 "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)",
                 "message": "Use workspace package exports."
@@ -273,7 +307,10 @@
                 "regex": "^(?:\\.\\./)+(?:apps|packages)/",
                 "message": "Use workspace package exports."
               },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
+              {
+                "regex": "^@veylo/[^/]+/src(?:/|$)",
+                "message": "Use workspace package exports."
+              },
               {
                 "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)",
                 "message": "Use workspace package exports."
@@ -316,7 +353,10 @@
                 "regex": "^(?:\\.\\./)+(?:apps|packages)/",
                 "message": "Use workspace package exports."
               },
-              { "regex": "^@veylo/[^/]+/src(?:/|$)", "message": "Use workspace package exports." },
+              {
+                "regex": "^@veylo/[^/]+/src(?:/|$)",
+                "message": "Use workspace package exports."
+              },
               {
                 "regex": "^(?:\\.\\./)+(?:api|web|auth|core|crypto|storage|api-client|db|sync|shared)/src(?:/|$)",
                 "message": "Use workspace package exports."
@@ -349,6 +389,19 @@
       "files": ["packages/storage/src/revisions.ts"],
       "rules": {
         "unicorn/no-array-reverse": "off"
+      }
+    },
+    {
+      "files": ["apps/web/sw/*.js"],
+      "rules": {
+        "no-unused-vars": "off",
+        "unicorn/require-post-message-target-origin": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unnecessary-condition": "off"
       }
     }
   ]

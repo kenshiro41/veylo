@@ -208,7 +208,7 @@ it("retains dirty editor state when body validation rejects a write before submi
   markPageDirty(item.id);
   await updatePage(item.id, { blocks: corrected });
   expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
-  expect(saving).toHaveBeenCalledOnce();
+  expect(saving).toHaveBeenCalledTimes(1);
 
   await lockVault();
   await openVault(initial.recoveryKey);

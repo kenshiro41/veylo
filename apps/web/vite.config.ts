@@ -8,7 +8,7 @@ import * as v from "valibot";
 import { defineConfig } from "vite-plus";
 import { deploymentConfigSchema } from "../../scripts/deploy-config";
 import { cssModulesConfig } from "./css-modules";
-import { prerenderHeaders, renderServiceWorker, stampShellHtml } from "./pwa";
+import { prerenderHeaders, renderServiceWorker, stampShellHtml, writeShellAsset } from "./pwa";
 const configPath =
   process.env.VEYLO_DEPLOY_CONFIG ??
   fileURLToPath(new URL("./wrangler.dev.jsonc", import.meta.url));
@@ -27,8 +27,9 @@ export default defineConfig({
             const posthogHost = process.env.VITE_POSTHOG_KEY
               ? (process.env.VITE_POSTHOG_HOST ?? "https://us.i.posthog.com")
               : process.env.VITE_POSTHOG_HOST;
-            const { html: stampedHtml } = stampShellHtml(clientDir, html);
+            const { html: stampedHtml, generation } = stampShellHtml(clientDir, html);
             writeFileSync(join(clientDir, "index.html"), stampedHtml);
+            writeShellAsset(clientDir, stampedHtml, generation);
             writeFileSync(
               join(clientDir, "_headers"),
               prerenderHeaders(

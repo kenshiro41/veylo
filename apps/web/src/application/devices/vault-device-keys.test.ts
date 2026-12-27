@@ -1744,7 +1744,7 @@ it.for([
     });
     onTestFinished(() => incomingApproval.clear());
     await expect(approveDevice(target, payload)).rejects.toThrow("承認リクエスト");
-    expect(passkey.authentication).toHaveBeenCalledOnce();
+    expect(passkey.authentication).toHaveBeenCalledTimes(1);
     expect(approveCalls).toBe(0);
     const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
     expect(trust.pins).toEqual([]);

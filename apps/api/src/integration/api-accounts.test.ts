@@ -279,7 +279,7 @@ it("defaults a missing cursor to zero and preserves repository error semantics",
       body: { error: message },
     });
   }
-  expect(logged).toHaveBeenCalledOnce();
+  expect(logged).toHaveBeenCalledTimes(1);
   expect(JSON.parse(String(logged.mock.calls[0]?.[0]))).toMatchObject({
     level: "error",
     operation: "sync_pull",
@@ -303,7 +303,7 @@ it("logs only a fixed failure code when a database write error contains private 
     status: 500,
     body: { error: "REQUEST_FAILED" },
   });
-  expect(logged).toHaveBeenCalledOnce();
+  expect(logged).toHaveBeenCalledTimes(1);
   const rawLog = String(logged.mock.calls[0]?.[0]);
   expect(JSON.parse(rawLog)).toMatchObject({
     level: "error",

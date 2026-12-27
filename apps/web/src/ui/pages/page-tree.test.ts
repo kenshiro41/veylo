@@ -136,10 +136,6 @@ beforeAll(async () => {
   initial.vakBytes.fill(0);
 });
 
-afterAll(() => {
-  initial.keys.clear();
-});
-
 beforeEach(async () => {
   stylesheet = document.createElement("style");
   stylesheet.textContent = css;
@@ -174,6 +170,10 @@ afterEach(async () => {
       vi.unstubAllGlobals();
     }
   }
+});
+
+afterAll(() => {
+  initial.keys.clear();
 });
 
 it("virtualizes large trees, scrolls rows, reveals off-screen selection, and resets on search", async () => {
@@ -496,7 +496,7 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
   }
 
   const pageLinks = container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
-  expect(pageLinks.length).toBe(6);
+  expect(pageLinks).toHaveLength(6);
   for (const link of pageLinks) {
     expect(link.getBoundingClientRect().height).toBe(32);
     expect(link.scrollWidth).toBeLessThanOrEqual(link.clientWidth + 1);

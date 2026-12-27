@@ -213,6 +213,7 @@ function createCloudRotationFetch(
         deviceId,
       }),
     "/api/auth/reauth/verify": () => Response.json({ ok: true }),
+    "/api/workspaces/recovery": () => Response.json([]),
     "/api/devices": () => Response.json([device]),
     "POST /api/keys": (_path, init) => {
       const body = jsonBody(init);

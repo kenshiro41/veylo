@@ -30,7 +30,8 @@ import {
   streamPageSchema,
   workspaceInvitationPreviewSchema,
   workspaceKeyGrantResponseSchema,
-  workspaceCheckpointSchema,
+  historicalCheckpointSchema,
+  ownerRecoverySchema,
   workspaceMemberSchema,
   workspaceRecipientDeviceSchema,
   workspaceRotateResponseSchema,
@@ -283,6 +284,8 @@ export const api = {
       stopSharing: async (id: string, body: WorkspaceStopSharingBody) => {
         await request(`/workspaces/${id}/stop-sharing`, body);
       },
+      recovery: async () =>
+        v.parse(v.array(ownerRecoverySchema), await get("/workspaces/recovery")),
       recipients: async (id: string, signal?: AbortSignal) =>
         v.parse(
           v.array(workspaceRecipientDeviceSchema),
@@ -290,7 +293,7 @@ export const api = {
         ),
       checkpoint: async (id: string, generation: number) =>
         v.parse(
-          workspaceCheckpointSchema,
+          historicalCheckpointSchema,
           await get(`/workspaces/${encodeURIComponent(id)}/checkpoints/${generation}`),
         ),
       rotate: async (id: string, body: WorkspaceRotateBody) =>

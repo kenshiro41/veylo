@@ -2,14 +2,18 @@ import * as v from "valibot";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { formatWorkspaceVerificationCode, parseWorkspaceVerificationCode } from "@veylo/crypto";
 import {
+  PQ_REVIEW,
   fingerprintSchema,
   idSchema,
-  workspaceCheckpointSchema,
+  historicalCheckpointSchema,
   type WorkspaceCheckpoint,
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
 import { workspaceRotateSchema, type WorkspaceRotateBody } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
+
+export const receiptKey = (workspaceId: string, membershipId: string) =>
+  `workspace-admission:${workspaceId}:${membershipId}`;
 
 const rotationKey = (workspaceId: string) => `workspace-rotation:${workspaceId}`;
 const removalsKey = (workspaceId: string) => `workspace-rotation-removals:${workspaceId}`;
@@ -130,7 +134,7 @@ const checkpointKey = (workspaceId: string) => `workspace-checkpoint:${workspace
 
 export async function loadConfirmedWorkspaceCheckpoint(store: LocalStore, workspaceId: string) {
   return v.parse(
-    v.optional(workspaceCheckpointSchema),
+    v.optional(historicalCheckpointSchema),
     (await store.meta.get(checkpointKey(workspaceId)))?.value,
   );
 }
@@ -196,7 +200,8 @@ export async function discardRejectedRotation(
 const pinSchema = v.object({ userId: idSchema, keyFingerprint: fingerprintSchema });
 const trustSchema = v.record(idSchema, pinSchema);
 
-const trustKey = (workspaceId: string) => `workspace-trust:${workspaceId}`;
+const trustKey = (workspaceId: string) =>
+  PQ_REVIEW ? `workspace-trust-pq:${workspaceId}` : `workspace-trust:${workspaceId}`;
 
 export async function loadWorkspaceTrust(
   store: LocalStore,

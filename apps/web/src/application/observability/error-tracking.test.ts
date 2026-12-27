@@ -202,7 +202,7 @@ it("captures React Error Boundary crashes without leaking decrypted DOM text", a
   expect(container.textContent).toContain("画面の表示中に問題が発生しました");
   expect(container.textContent).not.toContain("decrypted note body");
   flushSync(() => container?.querySelector("button")?.click());
-  expect(resetSpy).toHaveBeenCalledOnce();
+  expect(resetSpy).toHaveBeenCalledTimes(1);
   expect(sentJson(0)).toMatchObject({
     properties: {
       app_version: appVersion,
@@ -257,7 +257,7 @@ it("classifies IndexedDB, Crypto, Service Worker, and Sync errors with fixed saf
     },
   });
   registerServiceWorker(swReport);
-  await vi.waitFor(() => expect(swReport).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(swReport).toHaveBeenCalledTimes(1));
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: originalSw });
 
   await captureFrontendException(new ApiError(503, { error: "REQUEST_FAILED" }));
@@ -322,7 +322,7 @@ it("strips all sensitive data from exception payloads", async () => {
     category: "indexeddb",
     operation: "idb_save",
   });
-  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(sentBodies).toHaveLength(1);
   const rawPayload = sentBodies[0];
   for (const secretValue of secrets) expect(rawPayload).not.toContain(secretValue);
