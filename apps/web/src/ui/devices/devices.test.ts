@@ -554,6 +554,7 @@ it("locks an open vault and clears plaintext UI when revoking the current device
         icon: "📝",
         tags: [],
         favorite: false,
+        locked: false,
         parentId: null,
         order: 0,
         blocks: [],

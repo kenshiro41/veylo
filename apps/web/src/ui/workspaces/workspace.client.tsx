@@ -320,8 +320,8 @@ export default function Workspace(props: WorkspaceProps) {
 function selectDocumentItem(state: ReturnType<typeof useVault.getState>) {
   const selected = state.items.find((item) => item.id === state.selected);
   if (!selected) return;
-  const { id, title, icon, favorite, parentId } = selected;
-  return { id, title, icon, favorite, parentId };
+  const { id, title, icon, favorite, locked, parentId } = selected;
+  return { id, title, icon, favorite, locked, parentId };
 }
 function WorkspaceDocument({
   compact,

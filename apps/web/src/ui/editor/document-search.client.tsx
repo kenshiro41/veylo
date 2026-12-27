@@ -328,6 +328,7 @@ export function PageTitleInput({
         onBlur={input.onBlur}
         onScroll={onScroll}
         readOnly={readOnly}
+        inputMode={readOnly ? "none" : undefined}
       />
     </div>
   );

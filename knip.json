@@ -1,5 +1,5 @@
 {
-  "$schema": "https://unpkg.com/knip@6.56.0/schema.json",
+  "$schema": "https://unpkg.com/knip@6.57.0/schema.json",
   "workspaces": {
     ".": {
       "entry": [
@@ -39,7 +39,7 @@
       "storybook": {
         "config": ["storybook/main.ts"]
       },
-      "entry": ["storybook/preview.tsx", "storybook/*.stories.tsx", "storybook/*.spec.ts"],
+      "entry": ["storybook/*.stories.tsx", "storybook/*.spec.ts"],
       "project": ["src/**/*.{ts,tsx,mdx}", "*.ts", "storybook/*.{ts,tsx,mdx}"]
     },
     "packages/*": {

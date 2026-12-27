@@ -29,7 +29,7 @@ import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/document.module.css";
 
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
-export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
+export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "locked" | "parentId">;
 const createPage = () => run(() => add());
 
 function usePageTitle(item: DocumentItem) {
@@ -96,7 +96,9 @@ function DocumentView({
 }) {
   const changeTitle = usePageTitle(item);
   const loading = useVault((state) => state.uncachedPages.has(item.id));
-  const readOnly = workspaceReadOnly || loading;
+  const workspaceWritable = !workspaceReadOnly && !loading;
+  const locked = item.locked;
+  const readOnly = !workspaceWritable || locked;
   const docReady = usePageDocumentReady(item.id, loading);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -107,7 +109,7 @@ function DocumentView({
   });
 
   return (
-    <article className={styles.document} data-testid="document">
+    <article className={styles.document} data-testid="document" data-locked={locked || undefined}>
       {search.open && (
         <DocumentSearchBar
           query={search.query}
@@ -126,6 +128,7 @@ function DocumentView({
           item={item}
           panel={panel}
           readOnly={readOnly}
+          workspaceWritable={workspaceWritable}
           searchOpen={search.open}
           searchTriggerRef={searchTriggerRef}
           onToggleSearch={search.toggleSearch}
@@ -151,9 +154,9 @@ function DocumentView({
       />
       <PageBacklinks pageId={item.id} />
       {readOnly && (
-        <div className={styles.footer}>
+        <div className={styles.footer} data-testid="document-readonly-footer">
           <Icon name="lock" size={14} />
-          <span>閲覧のみ</span>
+          <span>{workspaceReadOnly || loading ? "閲覧のみ" : "ロック中（閲覧のみ）"}</span>
         </div>
       )}
     </article>
@@ -198,16 +201,21 @@ function DocumentBodySection({
 function useDocumentActionsModel({ item, panel }: { item: DocumentItem; panel: OpenPanel }) {
   const favorite = () =>
     run(() => updatePage(item.id, (current) => ({ favorite: !current.favorite })));
+  const toggleLock = () => {
+    if (!item.locked) window.dispatchEvent(new Event("veylo:flush"));
+    run(() => updatePage(item.id, (current) => ({ locked: !current.locked })));
+  };
   const history: NonNullable<ComponentProps<"button">["onClick"]> = (event) =>
     panel("history", { origin: event.currentTarget });
   const remove = () => panel("delete");
-  return { item, favorite, history, remove };
+  return { item, favorite, toggleLock, history, remove };
 }
 
 function DocumentActions({
   item,
   panel,
   readOnly,
+  workspaceWritable,
   searchOpen,
   searchTriggerRef,
   onToggleSearch,
@@ -215,13 +223,19 @@ function DocumentActions({
   item: DocumentItem;
   panel: OpenPanel;
   readOnly: boolean;
+  workspaceWritable: boolean;
   searchOpen: boolean;
   searchTriggerRef: RefObject<HTMLButtonElement | null>;
   onToggleSearch: () => void;
 }) {
-  const { favorite, history, remove } = useDocumentActionsModel({ item, panel });
+  const { favorite, toggleLock, history, remove } = useDocumentActionsModel({ item, panel });
   return (
     <div className={styles.actions}>
+      {item.locked && (
+        <span className={styles.lockBadge} data-testid="page-lock-badge">
+          ロック中
+        </span>
+      )}
       <IconButton
         ref={searchTriggerRef}
         name="search"
@@ -232,7 +246,17 @@ function DocumentActions({
         aria-controls="document-search-bar"
         onClick={onToggleSearch}
       />
-      {!readOnly && (
+      {workspaceWritable && (
+        <IconButton
+          name={item.locked ? "lock" : "unlock"}
+          size="row"
+          label={item.locked ? "ページのロックを解除" : "ページをロック"}
+          active={item.locked}
+          aria-pressed={item.locked}
+          onClick={toggleLock}
+        />
+      )}
+      {workspaceWritable && (
         <IconButton
           name="star"
           size="row"

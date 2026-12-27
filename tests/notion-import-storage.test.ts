@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   activeStore,
   closeAccountStore,
@@ -76,4 +77,57 @@ it("stores only encrypted pages and files atomically and can retry after a faile
   await expect(importNotion(await prepareNotionImport(file(notionZip())))).rejects.toThrow(
     "ロック",
   );
+});
+
+it("keeps a committed import visible when counting pending changes fails", async () => {
+  const key = generateRecoveryKey();
+  await createLocalVault(key);
+  const db = currentDb();
+  const counts = () =>
+    Promise.all([
+      currentDb().items.count(),
+      currentDb().revisions.count(),
+      currentDb().queue.count(),
+      currentDb().attachments.count(),
+    ]);
+  const [items, revisions, queued] = await counts();
+  const data = await prepareNotionImport(file(notionZip()));
+  const expected = [items + 4, revisions + 4, queued + 4, 2];
+  const gate = Promise.withResolvers<number>();
+  const count = vi.spyOn(db, "pendingCount").mockReturnValueOnce(gate.promise);
+  useVault.setState({ pending: 0 });
+  const saving = importNotion(data);
+  try {
+    await expect.poll(() => count.mock.calls.length).toBe(1);
+    expect(useVault.getState().pending).toBeGreaterThan(0);
+  } finally {
+    gate.reject(new Error("count failed"));
+    await saving;
+  }
+  expect(useVault.getState().selected).toBe(data.pages[0].id);
+  expect(useVault.getState().items).toHaveLength(items + 4);
+  expect(useVault.getState().pending).toBeGreaterThan(0);
+  expect(await counts()).toEqual(expected);
+  await lockVault();
+  await openVault(key);
+  expect(useVault.getState().items).toHaveLength(items + 4);
+  expect(useVault.getState().pending).toBe(queued + 6);
+  expect(await counts()).toEqual(expected);
+});
+
+it("recovers the committed list from storage if updating the in-memory view fails", async () => {
+  await createLocalVault(generateRecoveryKey());
+  const data = await prepareNotionImport(file(notionZip()));
+  const cache = vi.spyOn(runtime.loadedPages, "set").mockImplementationOnce(() => {
+    throw new Error("cache unavailable");
+  });
+  try {
+    await importNotion(data);
+    for (const page of data.pages) {
+      expect(useVault.getState().items.filter((item) => item.id === page.id)).toHaveLength(1);
+    }
+    expect(useVault.getState().pending).toBe(await currentDb().pendingCount());
+  } finally {
+    cache.mockRestore();
+  }
 });

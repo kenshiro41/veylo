@@ -164,7 +164,8 @@
   text-overflow: ellipsis;
 }
 
-.favoriteIcon {
+.favoriteIcon,
+.lockedIcon {
   color: var(--faint);
   flex-shrink: 0;
 }

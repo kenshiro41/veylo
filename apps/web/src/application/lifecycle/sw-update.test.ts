@@ -807,3 +807,126 @@ it("does not repeat register() after register() resolves to undefined", async ()
   expect(onRegisterError).not.toHaveBeenCalled();
   expect(useAppUpdate.getState()).toEqual({ status: "idle" });
 });
+
+it("recovers from failed state on retry when active worker is current or switched, and keeps failed when no active worker exists", async () => {
+  const current = new MockWorker(gen1, "activated");
+  const failedWorker = new MockWorker(gen2, "installing");
+  const reg = new MockRegistration();
+  reg.active = current;
+  reg.installing = failedWorker;
+  const sw = new MockSwContainer(reg, current);
+  const reportError = vi.fn();
+
+  stop = startServiceWorkerUpdates({
+    serviceWorker: sw,
+    getDocumentGeneration: () => gen1,
+    isOnline: () => true,
+    reportError,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledOnce());
+
+  sw.dispatch(
+    "message",
+    new MessageEvent("message", {
+      data: {
+        type: "VEYLO_SW_INSTALL_ERROR",
+        generation: gen2,
+        reason: "HTML_GENERATION_MISMATCH",
+      },
+    }),
+  );
+  reg.installing = null;
+  failedWorker.setState("redundant");
+  await vi.waitFor(() =>
+    expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
+  );
+  expect(reportError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "SW_INSTALL_REDUNDANT:HTML_GENERATION_MISMATCH" }),
+    expect.objectContaining({ errorCode: "SW_UPDATE_FAILED" }),
+  );
+
+  // Retry when server no longer has a newer SW and active worker matches document generation -> idle.
+  await checkForAppUpdate();
+  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+
+  // Retry when failed and active worker has already moved to a newer generation -> available (reload).
+  useAppUpdate.setState({ status: "failed", dismissed: false });
+  const switched = new MockWorker(gen2, "activated");
+  reg.active = switched;
+  sw.controller = switched;
+  await checkForAppUpdate();
+  expect(useAppUpdate.getState()).toEqual({
+    status: "available",
+    targetGeneration: gen2,
+    controllerSwitched: true,
+    dismissed: false,
+  });
+
+  // Retry when no active worker exists (initial install still missing) stays failed.
+  useAppUpdate.setState({ status: "failed", dismissed: false });
+  reg.active = null;
+  sw.controller = null;
+  await checkForAppUpdate();
+  expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false });
+});
+
+it("avoids false install failure when worker transitions straight to activating, ignores invalid error reasons, and handles waiting workers after hard reload", async () => {
+  const active = new MockWorker(gen1, "activated");
+  const waitingMatching = new MockWorker(gen2, "installed");
+  const reg = new MockRegistration();
+  reg.active = active;
+  reg.waiting = waitingMatching;
+  // Simulate a hard reload where navigator.serviceWorker.controller is null while reg.active/waiting exist.
+  const sw = new MockSwContainer(reg, null);
+  const reportError = vi.fn();
+  waitingMatching.onActivate = (expected) => {
+    expect(expected).toBe(gen2);
+    reg.waiting = null;
+    reg.active = waitingMatching;
+    sw.switchController(waitingMatching);
+  };
+
+  stop = startServiceWorkerUpdates({
+    serviceWorker: sw,
+    getDocumentGeneration: () => gen2,
+    isOnline: () => true,
+    reportError,
+    vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
+    storage: createStorageMock(),
+  });
+  await vi.waitFor(() => expect(sw.controller).toBe(waitingMatching));
+  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+
+  // Worker skips "installed" callback and reaches "activating" before becoming redundant -> not a failure.
+  const fastWorker = new MockWorker(gen3, "installing");
+  reg.installing = fastWorker;
+  reg.dispatch("updatefound", new Event("updatefound"));
+  reg.installing = null;
+  fastWorker.setState("activating");
+  fastWorker.setState("redundant");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(reportError).not.toHaveBeenCalled();
+  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+
+  // Invalid characters in VEYLO_SW_INSTALL_ERROR reason are ignored and fall back to SW_INSTALL_REDUNDANT.
+  const badWorker = new MockWorker(gen3, "installing");
+  reg.installing = badWorker;
+  reg.dispatch("updatefound", new Event("updatefound"));
+  sw.dispatch(
+    "message",
+    new MessageEvent("message", {
+      data: { type: "VEYLO_SW_INSTALL_ERROR", generation: gen3, reason: "secret?token=abc" },
+    }),
+  );
+  reg.installing = null;
+  badWorker.setState("redundant");
+  await vi.waitFor(() =>
+    expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
+  );
+  expect(reportError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "SW_INSTALL_REDUNDANT" }),
+    expect.objectContaining({ errorCode: "SW_UPDATE_FAILED" }),
+  );
+});

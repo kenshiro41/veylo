@@ -69,11 +69,11 @@ it("converges concurrent character edits and independent page fields in either d
   text(a).insert(0, "A");
   text(b).insert(4, "B");
   editPage(a, { ...readPage(a), title: "new title" });
-  editPage(b, { ...readPage(b), favorite: true });
+  editPage(b, { ...readPage(b), favorite: true, locked: true });
   mergePage(a, b);
   mergePage(b, a);
   expect(readPage(a)).toEqual(readPage(b));
-  expect(readPage(a)).toMatchObject({ title: "new title", favorite: true });
+  expect(readPage(a)).toMatchObject({ title: "new title", favorite: true, locked: true });
   expect(text(a).toString()).toBe("AbaseB");
   mergePage(a, b);
   expect(text(a).toString()).toBe("AbaseB");
@@ -379,7 +379,7 @@ it("persists and merges callout and tableOfContents blocks across encrypted snap
 });
 
 describe("rich-text snapshots", () => {
-  it("should preserve styled text and nested list order after upgrading and reopening", () => {
+  it("should preserve styled text and nested list order after upgrading and reopening", async () => {
     const fragment = fc.string({
       unit: fc.constantFrom("a", " ", "e\u0301", "界", "🧪", "ס", "&"),
       minLength: 1,
@@ -391,7 +391,7 @@ describe("rich-text snapshots", () => {
       entries: fc.array(fragment, { minLength: 1, maxLength: 3 }),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(section, { minLength: 1, maxLength: 3 }), (sections) => {
         const blocks = sections.map(({ bold, italic, entries }) => ({
           type: "paragraph",

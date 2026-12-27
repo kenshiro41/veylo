@@ -488,43 +488,59 @@ async function checkDropdownSize(
       "font-size",
       await option.evaluate((el) => getComputedStyle(el).fontSize),
     );
-    let bounds = { sh: 0, oh: 0 };
+    type RectBounds = { x: number; width: number; height: number };
+    const measured: { bounds: { search: RectBounds; option: RectBounds } | null } = {
+      bounds: null,
+    };
     await expect
       .poll(async () => {
+        let triggerHandle: Awaited<ReturnType<typeof triggerButton.elementHandle>> | undefined;
         let inputHandle: Awaited<ReturnType<typeof input.elementHandle>> | undefined;
         let optionHandle: Awaited<ReturnType<typeof option.elementHandle>> | undefined;
         try {
-          inputHandle = await input.elementHandle();
-          optionHandle = await option.elementHandle();
+          [triggerHandle, inputHandle, optionHandle] = await Promise.all([
+            triggerButton.elementHandle(),
+            input.elementHandle(),
+            option.elementHandle(),
+          ]);
           const result = await page.evaluate(
-            ([inp, opt]) => {
+            ([trg, inp, opt]) => {
+              const popup = inp.parentElement;
+              if (!popup || popup.hasAttribute("data-placing")) return null;
+              const t = trg.getBoundingClientRect();
+              const p = popup.getBoundingClientRect();
+              const belowTrigger = Math.abs(p.top - t.bottom) <= 16;
+              const aboveTrigger = Math.abs(t.top - p.bottom) <= 16;
+              if (!belowTrigger && !aboveTrigger) return null;
               const s = inp.getBoundingClientRect();
               const o = opt.getBoundingClientRect();
-              const dx = Math.abs(s.x - o.x);
-              const dw = Math.abs(s.width - o.width);
-              const dh = Math.abs(s.height - o.height);
+              if (s.width <= 0 || o.width <= 0) return null;
               return {
-                aligned: dx < 1 && dw < 1 && dh < 1,
-                dx,
-                dw,
-                dh,
-                sh: s.height,
-                oh: o.height,
+                search: { x: s.x, width: s.width, height: s.height },
+                option: { x: o.x, width: o.width, height: o.height },
               };
             },
-            [inputHandle, optionHandle] as const,
+            [triggerHandle, inputHandle, optionHandle] as const,
           );
-          bounds = { sh: result.sh, oh: result.oh };
-          return { aligned: result.aligned, dx: result.dx, dw: result.dw, dh: result.dh };
+          if (!result) return false;
+          measured.bounds = result;
+          return true;
         } finally {
-          await inputHandle?.dispose();
-          await optionHandle?.dispose();
+          await Promise.all([
+            triggerHandle?.dispose(),
+            inputHandle?.dispose(),
+            optionHandle?.dispose(),
+          ]);
         }
       })
-      .toMatchObject({ aligned: true });
+      .toBe(true);
+    const { search: searchBounds, option: optionBounds } = requireValue(measured.bounds);
+    expect(searchBounds.x).toBeCloseTo(optionBounds.x, 0);
+    expect(searchBounds.width).toBeCloseTo(optionBounds.width, 0);
+    expect(searchBounds.height).toBeCloseTo(optionBounds.height, 0);
     if (hasTouch) {
-      expect(bounds.sh).toBeGreaterThanOrEqual(44);
-      expect(bounds.oh).toBeGreaterThanOrEqual(44);
+      expect(searchBounds.height).toBeGreaterThanOrEqual(44);
+      expect(optionBounds.height).toBeGreaterThanOrEqual(44);
     }
   }
   await input.press("Escape");

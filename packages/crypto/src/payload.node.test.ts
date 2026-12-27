@@ -51,12 +51,12 @@ it("rejects plaintext payloads exceeding MAX_ITEM_PLAINTEXT_BYTES", () => {
   );
 });
 
-it("round-trips bounded Unicode and nested JSON with a reproducible seed", () => {
+it("round-trips bounded Unicode and nested JSON with a reproducible seed", async () => {
   const text = fc.string({
     unit: fc.constantFrom("a", "界", "🧪", "e\u0301", "\n", "\u0000", '"', "\\"),
     maxLength: 400,
   });
-  fc.assert(
+  await fc.assert(
     fc.property(fc.record({ title: text, body: fc.array(text, { maxLength: 4 }) }), (value) => {
       expect(decodeItemPayload(encodeItemPayload(value))).toEqual(value);
     }),

@@ -1,3 +1,5 @@
+import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
+import { notionZip } from "./fixtures/notion-export";
 import { testSession } from "./fixtures/session";
 const failure = () => {
   throw new Error("storage unavailable");
@@ -7,6 +9,7 @@ import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.
 import {
   switchWorkspace,
   history,
+  importNotion,
   initialize,
   lockVault,
   markPageDirty,
@@ -108,6 +111,37 @@ it("does not retry a committed revision when reading the outbox count fails", as
   expect(useVault.getState()).toMatchObject({ unsaved: 0, pending: 1, saveFailed: false });
   await retryLocalSaves();
   expect(await currentDb().revisions.count()).toBe(1);
+});
+
+it("syncs each imported revision and attachment once after a failed pending count", async () => {
+  const data = await prepareNotionImport(new File([new Uint8Array(notionZip())], "notion.zip"));
+  const db = currentDb();
+  vi.spyOn(db, "pendingCount").mockRejectedValueOnce(new Error("count failed"));
+  await importNotion(data);
+  let uploads = 0;
+  let pushes = 0;
+  mockApi((path, body) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (path.startsWith("/api/files/")) {
+      uploads++;
+      return { id: path.slice("/api/files/".length) };
+    }
+    if (path === "/api/sync" && body) {
+      pushes++;
+      return { item: body.item, mutationId: body.id, version: 1, cursor: pushes };
+    }
+    return { events: [], cursor: 0, more: false };
+  });
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  await syncNow();
+  expect(pushes).toBe(data.pages.length);
+  expect(uploads).toBe(data.attachments.length);
+  expect(await db.items.count()).toBe(data.pages.length);
+  expect(await db.revisions.count()).toBe(data.pages.length);
+  expect(await db.attachments.count()).toBe(data.attachments.length);
+  expect(await db.pendingCount()).toBe(0);
+  expect(useVault.getState().pending).toBe(0);
 });
 
 it("keeps a newer queued edit marked unsaved after an older write commits", async () => {

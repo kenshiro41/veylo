@@ -24,10 +24,15 @@ const renderChecklist = requireValue(checklist.implementation.render);
 
 const renderAccessibleChecklist: typeof renderChecklist = function (block, editor) {
   const view = renderChecklist.call(this, block, editor);
-  const checkbox = requireValue(view.dom.querySelector('input[type="checkbox"]'));
+  const checkbox = requireValue(view.dom.querySelector<HTMLInputElement>('input[type="checkbox"]'));
   const content = requireValue(view.contentDOM);
   content.id = `checklist-${crypto.randomUUID()}`;
   checkbox.setAttribute("aria-label", "空のチェック項目");
+
+  const syncEditable = () => {
+    checkbox.disabled = !editor.isEditable;
+  };
+  syncEditable();
 
   // ProseMirror fills and updates contentDOM after render, including remote edits.
   const updateLabel = () => {
@@ -42,6 +47,7 @@ const renderAccessibleChecklist: typeof renderChecklist = function (block, edito
   updateLabel();
   const observer = new MutationObserver(updateLabel);
   observer.observe(content, { childList: true, characterData: true, subtree: true });
+  const stopEditable = observeEditable(editor, content, syncEditable);
 
   return {
     ...view,
@@ -49,13 +55,14 @@ const renderAccessibleChecklist: typeof renderChecklist = function (block, edito
       if (
         mutation.type === "attributes" &&
         mutation.target === checkbox &&
-        mutation.attributeName === "aria-labelledby"
+        (mutation.attributeName === "aria-labelledby" || mutation.attributeName === "disabled")
       ) {
         return true;
       }
       return view.ignoreMutation?.(mutation) ?? false;
     },
     destroy() {
+      stopEditable();
       observer.disconnect();
       view.destroy?.();
     },

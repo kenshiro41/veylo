@@ -167,7 +167,11 @@ function HistoryContent({
   action,
 }: RevisionContentProps & { itemId: string | null }) {
   const model = useHistoryDialogModel({ itemId, close, action });
-  const readOnly = useVault(isWorkspaceReadOnly);
+  const readOnly = useVault(
+    (state) =>
+      isWorkspaceReadOnly(state) ||
+      Boolean(itemId && state.items.find((item) => item.id === itemId)?.locked),
+  );
   return (
     <>
       <p>暗号化して保存された、このページの過去のバージョンです。</p>

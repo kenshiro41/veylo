@@ -331,6 +331,15 @@ for (const colorScheme of ["light", "dark"] as const) {
           }),
         )
         .toBe(true);
+      const lockButton = page.getByRole("button", { name: "ページをロック", exact: true });
+      await lockButton.click();
+      const unlockButton = page.getByRole("button", { name: "ページのロックを解除", exact: true });
+      await expect(unlockButton).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("page-lock-badge")).toBeVisible();
+      await expect(page.getByLabel("ページ本文")).toHaveAttribute("contenteditable", "false");
+      await checkAccessibility(page, info, "locked-editor", colorScheme);
+      await unlockButton.click();
+      await expect(lockButton).toHaveAttribute("aria-pressed", "false");
       const dialog = await openSettings(page);
       await checkAccessibility(page, info, "settings", colorScheme);
       await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
