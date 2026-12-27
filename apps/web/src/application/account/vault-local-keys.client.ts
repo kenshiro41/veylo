@@ -9,8 +9,9 @@ import {
 } from "@/application/account/local-passkeys.client";
 import { openRuntimeVak, sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
 import { type SealedVak, type VaultRuntime } from "@/application/vault-state.client";
+import { type VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import {
   type Unlocked,
   addPasskeyWrapWithAccessKey,
@@ -28,6 +29,11 @@ import {
   requireValue,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
+
+type Dependencies = {
+  lifecycle: Pick<VaultLifecycle, "openWithAccessKey">;
+  workspaces: Pick<VaultWorkspaces, "cachedWorkspaces">;
+};
 
 async function commitLocalBundleUpdate(params: {
   runtime: VaultRuntime;
@@ -71,7 +77,7 @@ async function commitLocalBundleUpdate(params: {
 
 async function verifyMigratedKeys(
   store: LocalStore,
-  actions: VaultActions,
+  actions: Dependencies,
   migrated: KeyBundle,
   key: { id: string; key: CryptoKey },
 ) {
@@ -79,7 +85,12 @@ async function verifyMigratedKeys(
   let opened: Unlocked | undefined;
   try {
     opened = await unlockWithAccessKey(migrated, unwrapped);
-    await verifyLocalKeys(store, migrated, opened, await actions.cachedWorkspaces(store));
+    await verifyLocalKeys(
+      store,
+      migrated,
+      opened,
+      await actions.workspaces.cachedWorkspaces(store),
+    );
   } finally {
     unwrapped.fill(0);
     opened?.clear();
@@ -113,7 +124,7 @@ export async function migrateLocalLegacyStore(params: {
   runtime: VaultRuntime;
   store: LocalStore;
   epoch: number;
-  actions: VaultActions;
+  actions: Dependencies;
   recoveryKey: string;
   passkeyName?: string;
   accountLabel?: string;
@@ -153,7 +164,7 @@ export async function migrateLocalLegacyStore(params: {
           if (accountLabel !== undefined) await saveAccountLabel(store, accountLabel);
         },
       });
-      await actions.openWithAccessKey(vakBytes, epoch);
+      await actions.lifecycle.openWithAccessKey(vakBytes, epoch);
     } finally {
       vakBytes.fill(0);
     }
@@ -166,7 +177,7 @@ export async function addLocalPasskeyEntry(params: {
   runtime: VaultRuntime;
   store: LocalStore;
   epoch: number;
-  actions: VaultActions;
+
   recoveryKey?: string;
   passkeyName?: string;
 }) {

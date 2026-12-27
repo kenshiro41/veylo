@@ -19,7 +19,7 @@ import {
   readPendingRotation,
 } from "@/application/lifecycle/pending-rotation.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultRotationDependencies } from "@/application/vault-dependencies.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { itemSchema } from "@veylo/core";
 import {
@@ -38,7 +38,7 @@ const set = useVault.setState;
 export class VaultRotation {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultRotationDependencies,
     private lockVault: (keepEditor?: boolean, broadcast?: boolean) => Promise<void>,
   ) {}
 
@@ -216,7 +216,7 @@ export class VaultRotation {
   }
 
   private assertSameScope(epoch: number, accountEpoch: number) {
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
     }
@@ -251,16 +251,16 @@ export class VaultRotation {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.lockGeneration;
-    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    await this.runtime.syncDone?.catch(this.actions.sync.reportSyncFailure);
     this.assertSameScope(epoch, accountEpoch);
     if (await readPendingRotation(store)) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
     const state = useVault.getState();
     const bundle = requireValue(state.bundle);
     if (!bundle.passkeyAccess) throw new Error("先にパスキー形式へ移行してください");
-    const cloud = await this.actions().requireKeyChangeCloud();
+    const cloud = await this.actions.keys.requireKeyChangeCloud();
     if (cloud && !confirmation) throw new Error("配布先を確認してください");
     await this.runtime.flushWrites();
-    this.actions().assertSaved();
+    this.actions.documents.assertSaved();
     this.assertSameScope(epoch, accountEpoch);
     return { store, accountEpoch, epoch, bundle, followUp: state.revocationRotation, cloud };
   }
@@ -277,14 +277,14 @@ export class VaultRotation {
     const { store, accountEpoch, bundle, followUp, cloud } = prep;
     const epoch = prep.epoch + 1;
     await this.lockVault(true);
-    await this.actions().runLifecycleTransition(
+    await this.actions.transition.runLifecycleTransition(
       epoch,
       async ({ signal }) => {
         this.assertSameScope(epoch, accountEpoch);
         let lockLease: EditorLockLease | null = null;
         let opened: Unlocked | undefined;
         try {
-          lockLease = await this.actions().acquireEditor(epoch);
+          lockLease = await this.actions.transition.acquireEditor(epoch);
           const snapshot = await readKeyState(store);
           this.assertSameScope(epoch, accountEpoch);
           if (snapshot.pendingRotation) throw new Error(PENDING_ROTATION_UNVERIFIED_MESSAGE);
@@ -325,9 +325,9 @@ export class VaultRotation {
           this.runtime.sealedVak = res.sealedVak;
           this.runtime.generation++;
           set({ bundle: res.next, phase: "open" });
-          await this.actions().loadWorkspaces();
-          await this.actions().refresh();
-          await this.actions().syncNow();
+          await this.actions.workspaces.loadWorkspaces();
+          await this.actions.reading.refresh();
+          await this.actions.sync.syncNow();
           this.assertSameScope(epoch, accountEpoch);
         } catch (error) {
           await this.clearFailedRotation({
@@ -360,7 +360,7 @@ export class VaultRotation {
   }) {
     const { store, expectedBundle, next, version, rotatedRecords } = params;
     await this.runtime.trackStorageWork(async () => {
-      await this.actions().saveKeyBundle(store, next, {
+      await this.actions.keys.saveKeyBundle(store, next, {
         version,
         expectedBundle,
         rotatedRecords,
@@ -385,9 +385,9 @@ export class VaultRotation {
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
-    this.actions().clearPages();
+    this.actions.documents.clearPages();
     this.runtime.generation++;
-    if (lockLease) await this.actions().releaseEditor(lockLease.owner);
+    if (lockLease) await this.actions.transition.releaseEditor(lockLease.owner);
     const snapshot =
       accountEpoch === this.runtime.accountGeneration ? await readKeyState(store) : undefined;
     if (epoch !== this.runtime.lockGeneration) throw error;

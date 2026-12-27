@@ -9,19 +9,18 @@ import {
 import { loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { withSessionChange } from "@/application/account/passkeys.client";
 import { openPersonalHistory } from "@/application/account/personal-history.client";
+import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { type ApprovalCommit } from "@/application/devices/device-approval.client";
 import { sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
 import { reconcilePendingRotationUnderLock } from "@/application/lifecycle/pending-rotation.client";
-import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { verifyLocalKeys } from "@/application/lifecycle/vault-key-verification.client";
 import {
   VaultLocalAccounts,
   readStoredAccountSnapshot,
 } from "@/application/lifecycle/vault-local-accounts.client";
 import { finishVaultLock } from "@/application/lifecycle/vault-lock.client";
-import { VaultRotation } from "@/application/lifecycle/vault-rotation.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultLifecycleDependencies } from "@/application/vault-dependencies.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError } from "@veylo/api-client";
 import {
@@ -38,7 +37,7 @@ import { recoveryApproval, maybeStoreRecoverySelfGrant } from "./vault-recovery.
 
 const set = useVault.setState;
 type ActivationOptions = {
-  pending: Awaited<ReturnType<VaultActions["pendingKeys"]>>;
+  pending: Awaited<ReturnType<VaultAccountKeys["pendingKeys"]>>;
   epoch: number;
   accountEpoch: number;
   sealedVak?: SealedVak;
@@ -47,25 +46,13 @@ type ActivationOptions = {
 };
 
 export class VaultLifecycle {
-  createLocalVault: VaultCreation["createLocalVault"];
-  createSyncedVault: VaultCreation["createSyncedVault"];
-  rotate: VaultRotation["rotate"];
-  openLocalAccount: VaultLocalAccounts["openLocalAccount"];
-  closeLocalAccount: VaultLocalAccounts["closeLocalAccount"];
-  private localAccounts: VaultLocalAccounts;
+  readonly localAccounts: VaultLocalAccounts;
 
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultLifecycleDependencies,
   ) {
-    const creation = new VaultCreation(runtime, actions);
-    const rotation = new VaultRotation(runtime, actions, this.lockVault);
     this.localAccounts = new VaultLocalAccounts(runtime, this.loadStoredVault, this.lockVault);
-    this.createLocalVault = creation.createLocalVault;
-    this.createSyncedVault = creation.createSyncedVault;
-    this.rotate = rotation.rotate;
-    this.openLocalAccount = this.localAccounts.openLocalAccount;
-    this.closeLocalAccount = this.localAccounts.closeLocalAccount;
   }
 
   initialize = () =>
@@ -79,7 +66,7 @@ export class VaultLifecycle {
     (error instanceof ApiError && error.status === 401);
 
   private assertSameScope(epoch: number, accountEpoch: number) {
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
     }
@@ -127,18 +114,18 @@ export class VaultLifecycle {
     }
     if (await this.loadInitialAccountState(registry, hasLocalVault)) return;
     try {
-      const session = await this.actions().refreshSession();
+      const session = await this.actions.session.refreshSession();
       if (session?.approved) {
-        await this.actions().syncNow();
+        await this.actions.sync.syncNow();
       }
     } catch (error) {
       if (!this.isOfflineOrUnauthenticated(error)) {
         this.runtime.retryInitialization = !useVault.getState().session;
-        this.actions().report(error);
+        this.actions.errors.report(error);
         return;
       }
       if (error instanceof ApiError) {
-        if (useVault.getState().session) this.actions().clearCloudSession();
+        if (useVault.getState().session) this.actions.session.clearCloudSession();
       } else {
         this.runtime.retryInitialization = !useVault.getState().session;
       }
@@ -148,7 +135,7 @@ export class VaultLifecycle {
   private loadStoredVault = async (store: LocalStore, pendingLogout: boolean) => {
     const snapshot = await readStoredAccountSnapshot(
       store,
-      this.actions().pendingKeys,
+      this.actions.keys.pendingKeys,
       pendingLogout,
     );
     if (useVault.getState().phase === "open") return;
@@ -157,7 +144,7 @@ export class VaultLifecycle {
 
   openVault = async (recoveryKey: string) => {
     const store = this.runtime.requireStore();
-    const approval = await recoveryApproval(store, this.actions());
+    const approval = await recoveryApproval(store, this.actions);
     await this.openBundle(
       async (bundle, load) => {
         if (bundle.passkeyAccess) {
@@ -176,7 +163,7 @@ export class VaultLifecycle {
         approval,
       },
     );
-    await maybeStoreRecoverySelfGrant(store, this.runtime, this.actions());
+    await maybeStoreRecoverySelfGrant(store, this.runtime, this.actions);
   };
 
   openWithAccessKey = (
@@ -211,9 +198,17 @@ export class VaultLifecycle {
   ) {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
-    this.actions().assertNotLocked(epoch);
-    await reconcilePendingRotationUnderLock(store, epoch, this.actions(), () =>
-      this.assertSameScope(epoch, accountEpoch),
+    this.actions.transition.assertNotLocked(epoch);
+    await reconcilePendingRotationUnderLock(
+      store,
+      epoch,
+      {
+        runLifecycleTransition: this.actions.transition.runLifecycleTransition,
+        acquireEditor: this.actions.transition.acquireEditor,
+        releaseEditor: this.actions.transition.releaseEditor,
+        connectKeys: this.actions.keys.connectKeys,
+      },
+      () => this.assertSameScope(epoch, accountEpoch),
     );
     const pending = await resolveOpenTarget(store, approval);
     const local = await store.bundle();
@@ -246,7 +241,7 @@ export class VaultLifecycle {
       const keyGuard = pending
         ? { mode: "pending" as const, bundle, version: pending.version }
         : { mode: "committed" as const, bundle };
-      await this.actions().runLifecycleTransition(
+      await this.actions.transition.runLifecycleTransition(
         epoch,
         async () => {
           if (accountEpoch !== this.runtime.accountGeneration) {
@@ -274,14 +269,19 @@ export class VaultLifecycle {
   ) {
     let lockLease: EditorLockLease | null = null;
     try {
-      lockLease = await this.actions().acquireEditor(epoch);
+      lockLease = await this.actions.transition.acquireEditor(epoch);
       this.assertSameScope(epoch, accountEpoch);
       this.runtime.crdt = await import("@/application/pages/page-crdt.client");
       this.assertSameScope(epoch, accountEpoch);
       if (pending) {
-        await verifyLocalKeys(store, bundle, opened, await this.actions().cachedWorkspaces());
+        await verifyLocalKeys(
+          store,
+          bundle,
+          opened,
+          await this.actions.workspaces.cachedWorkspaces(),
+        );
         this.assertSameScope(epoch, accountEpoch);
-        await this.actions().saveKeyBundle(store, bundle, {
+        await this.actions.keys.saveKeyBundle(store, bundle, {
           version: pending.version,
           verified: pending,
           approval,
@@ -295,7 +295,7 @@ export class VaultLifecycle {
         );
       }
       this.assertSameScope(epoch, accountEpoch);
-      this.actions().clearPendingPasskey();
+      this.actions.session.clearPendingPasskey();
       const accountDisplayName = await resolveAccountDisplayName(store, bundle, opened);
       this.assertSameScope(epoch, accountEpoch);
       this.runtime.keys = opened;
@@ -325,7 +325,7 @@ export class VaultLifecycle {
     if (epoch !== this.runtime.lockGeneration) throw error;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
-    this.actions().clearPages();
+    this.actions.documents.clearPages();
     this.runtime.generation++;
     set({
       phase: "locked",
@@ -335,24 +335,24 @@ export class VaultLifecycle {
       workspaces: [],
       workspaceId: null,
     });
-    if (lockLease) await this.actions().releaseEditor(lockLease.owner);
+    if (lockLease) await this.actions.transition.releaseEditor(lockLease.owner);
     throw error;
   }
 
   private async openLocalPages(store: LocalStore, epoch: number, accountEpoch: number) {
-    await this.actions().loadWorkspaces();
+    await this.actions.workspaces.loadWorkspaces();
     this.assertSameScope(epoch, accountEpoch);
     try {
-      await this.actions().refresh();
+      await this.actions.reading.refresh();
     } catch (error) {
-      this.actions().assertNotLocked(epoch);
+      this.actions.transition.assertNotLocked(epoch);
       if (accountEpoch !== this.runtime.accountGeneration) throw error;
-      const personalId = requireValue(this.actions().personalVault()).id;
+      const personalId = requireValue(this.actions.scope.personalVault()).id;
       if (useVault.getState().workspaceId === personalId) throw error;
       this.runtime.generation++;
-      this.actions().clearPages();
+      this.actions.documents.clearPages();
       set({ workspaceId: personalId, items: [], selected: null });
-      await this.actions().refresh();
+      await this.actions.reading.refresh();
       this.assertSameScope(epoch, accountEpoch);
       await this.runtime.trackStorageWork(async () => {
         await store.meta.put({ key: "workspaceId", value: personalId });
@@ -363,16 +363,16 @@ export class VaultLifecycle {
           "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有メモを開くには所有者に確認してください",
       });
     }
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
   }
 
   lockVault = (keepEditor = false, broadcast = true): Promise<void> => {
     this.runtime.advanceLockGeneration();
-    this.actions().clearPendingPasskey();
+    this.actions.session.clearPendingPasskey();
     if (broadcast) this.runtime.lockChannel?.postMessage("lock");
     window.dispatchEvent(new Event("veylo:flush"));
-    return this.actions().runTeardown(() =>
-      finishVaultLock(this.runtime, this.actions(), keepEditor),
+    return this.actions.transition.runTeardown(() =>
+      finishVaultLock(this.runtime, this.actions, keepEditor),
     );
   };
 }

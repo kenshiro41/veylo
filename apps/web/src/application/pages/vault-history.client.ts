@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultHistoryDependencies } from "@/application/vault-dependencies.client";
 import { type VaultRuntime, assertWorkspaceWritable } from "@/application/vault-state.client";
 import { itemSchema, type Item } from "@veylo/core";
 import { decryptItem, itemKey } from "@veylo/crypto";
@@ -52,7 +52,7 @@ interface HistoryOptions {
 export class VaultHistory {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultHistoryDependencies,
   ) {}
   history = async (itemId: string, options: HistoryOptions = {}): Promise<HistoryPage> => {
     const store = this.runtime.requireStore();
@@ -62,7 +62,7 @@ export class VaultHistory {
       cursor: options.cursor,
     });
     // Short-circuit only on mid-flight lock/unlock; post-lock calls keep the existing itemKey() error contract.
-    if (this.runtime.generation !== epoch) this.actions().assertOpenGeneration(epoch);
+    if (this.runtime.generation !== epoch) this.actions.transition.assertOpenGeneration(epoch);
     const items = await Promise.all(
       page.revisions.map(async (r) => ({
         id: r.id,
@@ -70,7 +70,7 @@ export class VaultHistory {
         item: v.parse(itemSchema, await decryptItem(itemKey(this.runtime.keys, r.item), r.item)),
       })),
     );
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     return {
       items,
       nextCursor: page.nextCursor,
@@ -81,7 +81,7 @@ export class VaultHistory {
   conflicts = async () => {
     const store = this.runtime.requireStore();
     const epoch = this.runtime.generation;
-    const vaultId = this.actions().notesVault()?.id;
+    const vaultId = this.actions.scope.notesVault()?.id;
     const rows = vaultId ? await store.conflictsByVault(vaultId) : [];
     const result = await Promise.all(
       rows.map(async (c) => {
@@ -89,7 +89,7 @@ export class VaultHistory {
         const row = await store.items.get(c.id);
         const local = requireValue(row).item;
         if (local.vaultId !== vaultId) throw new Error("競合の保管庫が一致しません");
-        this.actions().assertOpenGeneration(epoch);
+        this.actions.transition.assertOpenGeneration(epoch);
         return {
           ...c,
           local,
@@ -104,7 +104,7 @@ export class VaultHistory {
         };
       }),
     );
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     return result;
   };
   encryptConflictChoice = async (
@@ -216,20 +216,20 @@ export class VaultHistory {
         conflict.remote.revisionId,
         conflict.remote.deleted,
       );
-      this.actions().assertPageIdentity(
+      this.actions.reading.assertPageIdentity(
         local,
         id,
         row.item.deleted,
         "CRDT の識別情報が一致しません",
       );
-      this.actions().assertPageIdentity(
+      this.actions.reading.assertPageIdentity(
         remote,
         id,
         conflict.remote.deleted,
         "CRDT の識別情報が一致しません",
       );
       const choiceResult = await this.encryptConflictChoice(local, choice, vault, key);
-      this.actions().assertOpenGeneration(epoch);
+      this.actions.transition.assertOpenGeneration(epoch);
       await this.commitConflict(conflict, row, choiceResult?.encrypted, store); // Explicit selection discards the other branch, including its in-memory CRDT.
       if (!this.runtime.dirtyPages.has(id)) {
         this.runtime.pageDocuments.get(id)?.doc.destroy();
@@ -250,16 +250,16 @@ export class VaultHistory {
     window.dispatchEvent(new Event("veylo:flush"));
     const store = this.runtime.requireStore();
     const epoch = this.runtime.generation;
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     let copyId: string | undefined;
     const write = this.runtime.writes.then(async () => {
       const conflict = await store.conflicts.get(id);
       if (!conflict) return false;
-      if (!vault || !key || !this.actions().isOpenGeneration(epoch)) {
+      if (!vault || !key || !this.actions.transition.isOpenGeneration(epoch)) {
         throw new Error("保管庫はロックされています");
       }
-      this.actions().assertSaved();
+      this.actions.documents.assertSaved();
       if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id) {
         throw new Error("競合の保管庫が一致しません");
       }
@@ -283,7 +283,7 @@ export class VaultHistory {
       },
     );
     if (!(await write)) return;
-    await this.actions().refresh({ ids: copyId ? [id, copyId] : [id] });
-    await this.actions().syncNow();
+    await this.actions.reading.refresh({ ids: copyId ? [id, copyId] : [id] });
+    await this.actions.sync.syncNow();
   };
 }

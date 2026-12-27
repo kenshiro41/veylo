@@ -32,9 +32,10 @@ import {
   saveDevicePin,
   stageDeviceApprovalPin,
 } from "@/application/devices/device-trust.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultDevicesDependencies } from "@/application/vault-dependencies.client";
+import { isReauthRequiredError } from "@/application/vault-error.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
-import { api, isApiErrorCode } from "@veylo/api-client";
+import { api } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
   signRecoveryChallenge,
@@ -53,7 +54,7 @@ import { type LocalStore } from "@veylo/storage";
 export class VaultDevices {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultDevicesDependencies,
   ) {}
 
   approveDevice = async (
@@ -69,15 +70,11 @@ export class VaultDevices {
       throw new Error("パスキー解除へ移行してから新しい端末を承認してください");
     }
     const epoch = this.runtime.lockGeneration;
-    const { request, pin, oob } = await this.verifiedApprovalTarget({
-      store,
-      userId: session.userId,
-      target,
-      input,
-    });
+    const targetScope = { store, userId: session.userId, target, input };
+    const { request, pin, oob } = await this.verifiedApprovalTarget(targetScope);
     if (pin.id === session.deviceId) throw new Error("この端末は既に承認されています");
     await reauthenticate(store);
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     oob?.assertOwned();
     return this.sendSignedApproval({
       store,
@@ -248,7 +245,7 @@ export class VaultDevices {
     const epoch = this.runtime.lockGeneration;
     const pin = await parsePeerDevicePin(input, session);
     await reauthenticate(store);
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session) {
       throw new Error("セッションが変更されました。もう一度照合してください");
     }
@@ -260,7 +257,7 @@ export class VaultDevices {
     const session = requireValue(useVault.getState().session);
     const epoch = this.runtime.lockGeneration;
     await reauthenticate(store);
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     if (this.runtime.store !== store || useVault.getState().session !== session) {
       throw new Error("セッションが変更されました");
     }
@@ -312,9 +309,11 @@ export class VaultDevices {
       revoked = true;
       this.runtime.stopWatchingDevices?.();
       await api.v1.logout().catch(() => {});
-      await this.actions().lockRevokedDevice(true);
+      await this.actions.session.lockRevokedDevice(true);
     } finally {
-      if (this.consumeDeferredSelfRevocation(revoked)) await this.actions().lockRevokedDevice(true);
+      if (this.consumeDeferredSelfRevocation(revoked)) {
+        await this.actions.session.lockRevokedDevice(true);
+      }
     }
   }
 
@@ -322,7 +321,7 @@ export class VaultDevices {
     try {
       return await api.v1.devices.recover.options();
     } catch (error) {
-      if (!isApiErrorCode(error, "REAUTH_REQUIRED", 403)) throw error;
+      if (!isReauthRequiredError(error)) throw error;
       const res = await loginWithPasskey({ expectedUserId: userId, store });
       if (res.session.userId !== userId) {
         throw new Error("別のアカウントのパスキーです。この保管庫のパスキーを選び直してください", {
@@ -371,7 +370,7 @@ export class VaultDevices {
       this.runtime.approvalCheck = undefined;
       return nextPair.deviceId;
     });
-    await this.actions().refreshSession();
+    await this.actions.session.refreshSession();
     if (revokeOtherDevices) {
       const { pins, pendingPins } = await loadDeviceTrust(store, session.userId);
       await rememberRevokedDevices(
@@ -383,9 +382,9 @@ export class VaultDevices {
       );
     }
     this.runtime.lockChannel?.postMessage("session");
-    await this.actions().syncNow();
-    await this.actions().openVault(recoveryKey);
-    this.actions().syncInBackground();
+    await this.actions.sync.syncNow();
+    await this.actions.lifecycle.openVault(recoveryKey);
+    this.actions.sync.syncInBackground();
   };
 
   registerRecoveryKey = async (recoveryKey: string) => {
@@ -408,7 +407,7 @@ export class VaultDevices {
           bundle.passkeyAccess?.keyVersion ?? 1,
         );
       }
-      await this.actions().refreshSession();
+      await this.actions.session.refreshSession();
     } finally {
       vakBytes.fill(0);
     }

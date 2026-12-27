@@ -1,11 +1,17 @@
 import { readKeyHistory } from "@/application/key-history.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type PageSession } from "@/application/pages/page-session.client";
+import { type VaultReading } from "@/application/pages/vault-reading.client";
 import { isWorkspaceReadOnly, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, type WorkspaceHistoryReader } from "@veylo/crypto";
 import { type KeyBundle, type Workspace } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { unlockAndNameWorkspaces } from "./workspace-grant-claim.client";
 import { ensurePersonalWorkspace } from "./workspace-list.client";
+
+type Dependencies = {
+  documents: Pick<PageSession, "clearPages">;
+  reading: Pick<VaultReading, "refresh">;
+};
 
 export async function loadWorkspaceState(
   bundle: KeyBundle,
@@ -63,7 +69,7 @@ export async function flushBeforeAccessChange(
 
 export function resetPagesForWorkspace(
   runtime: VaultRuntime,
-  actions: VaultActions,
+  actions: Dependencies,
   state: Parameters<typeof isWorkspaceReadOnly>[0],
 ): boolean {
   const current = useVault.getState();
@@ -71,7 +77,7 @@ export function resetPagesForWorkspace(
     const unsaved = runtime.dirtyPages.size;
     const error = "共有が解除され、端末に保存できなかった変更は破棄されました。";
     runtime.generation++;
-    actions.clearPages();
+    actions.documents.clearPages();
     useVault.setState({
       items: [],
       selected: null,
@@ -82,21 +88,18 @@ export function resetPagesForWorkspace(
   const sameRole = isWorkspaceReadOnly(current) === isWorkspaceReadOnly(state);
   if (sameRole || runtime.dirtyPages.size) return false;
   runtime.generation++;
-  actions.clearPages(false);
+  actions.documents.clearPages(false);
   useVault.setState({ items: [] });
   return true;
 }
 
-export async function refreshResetWorkspacePages(
-  runtime: VaultRuntime,
-  actions: Pick<VaultActions, "refresh">,
-) {
+export async function refreshResetWorkspacePages(runtime: VaultRuntime, actions: Dependencies) {
   const { workspaceId } = useVault.getState();
   if (!workspaceId || !runtime.keys.has(workspaceId)) {
     useVault.setState({ selected: null });
     return;
   }
-  await actions.refresh();
+  await actions.reading.refresh();
   const after = useVault.getState();
   if (after.selected && !after.items.some((item) => item.id === after.selected)) {
     useVault.setState({ selected: after.items.at(0)?.id ?? null });

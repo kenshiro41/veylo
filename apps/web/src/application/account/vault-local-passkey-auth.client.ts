@@ -6,11 +6,17 @@ import {
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { loadDeviceTrust } from "@/application/devices/device-trust.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { unwrapAccessKeyWithPasskey } from "@veylo/crypto";
 import { type LocalPasskeyRecord } from "@veylo/shared";
 import { type LocalStore, readAccountRegistry } from "@veylo/storage";
+
+type Dependencies = {
+  lifecycle: Pick<VaultLifecycle, "openWithAccessKey">;
+  transition: Pick<VaultTransitions, "assertNotLocked">;
+};
 
 const set = useVault.setState;
 
@@ -19,9 +25,9 @@ function assertSameAccountScope(params: {
   store: LocalStore;
   epoch: number;
   accountEpoch: number;
-  actions: VaultActions;
+  actions: Dependencies;
 }) {
-  params.actions.assertNotLocked(params.epoch);
+  params.actions.transition.assertNotLocked(params.epoch);
   if (
     params.runtime.accountGeneration !== params.accountEpoch ||
     params.runtime.store !== params.store
@@ -83,7 +89,7 @@ export async function unlockLocalPasskeyVault(params: {
   runtime: VaultRuntime;
   store: LocalStore;
   epoch: number;
-  actions: VaultActions;
+  actions: Dependencies;
 }) {
   const { runtime, store, epoch, actions } = params;
   const accountEpoch = runtime.accountGeneration;
@@ -102,7 +108,7 @@ export async function unlockLocalPasskeyVault(params: {
     assertSameAccountScope(scope);
     await updateStoredPasskeyCounter(store, records, verified.id, verified.counter);
     assertSameAccountScope(scope);
-    await actions.openWithAccessKey(vakBytes, epoch);
+    await actions.lifecycle.openWithAccessKey(vakBytes, epoch);
   } finally {
     vakBytes.fill(0);
   }
@@ -112,7 +118,7 @@ export async function unlockOfflineSyncedVault(params: {
   runtime: VaultRuntime;
   store: LocalStore;
   epoch: number;
-  actions: VaultActions;
+  actions: Dependencies;
   loadPending: VaultAccountKeys["pendingKeys"];
 }) {
   const { runtime, store, epoch, actions, loadPending } = params;
@@ -136,7 +142,7 @@ export async function unlockOfflineSyncedVault(params: {
     assertSameAccountScope(scope);
     await updateStoredPasskeyCounter(store, records, verified.id, verified.counter);
     assertSameAccountScope(scope);
-    await actions.openWithAccessKey(vakBytes, epoch);
+    await actions.lifecycle.openWithAccessKey(vakBytes, epoch);
     set({ session: null, syncStatus: "オフラインで解除済み（オンライン復帰後に同期）" });
   } finally {
     vakBytes.fill(0);

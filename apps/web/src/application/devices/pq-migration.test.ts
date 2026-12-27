@@ -1,5 +1,4 @@
 import { expect, it, vi } from "vite-plus/test";
-import { VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   stagePqIdentity,
   reconcilePqIdentity,
@@ -7,6 +6,7 @@ import {
   buildLoginProof,
 } from "@/application/devices/device-migration.client";
 import { pqNotesKey } from "@/application/sync/pq-notes.client";
+import { createVaultFeatures } from "@/application/vault-features.client";
 import { VaultRuntime } from "@/application/vault-state.client";
 import { verifyReceivedWorkspaceCheckpoint } from "@/application/workspaces/workspace-checkpoint-chain.client";
 import { verifyWorkspaceMemberCode } from "@/application/workspaces/workspace-trust.client";
@@ -41,16 +41,13 @@ import { prepareRotationGrants } from "./device-rotation.client";
 import { devicePin, saveDevicePin, loadDeviceTrust } from "./device-trust.client";
 import { exchangeCode, migrationTargets } from "./migration-peers.client";
 
-function unused(): never {
-  throw new Error("unexpected account operation");
-}
-
 vi.hoisted(() => {
   vi.stubEnv("MODE", "pq-review");
 });
 
 it("keeps the original device through concurrent staging and commits only the confirmed new fingerprint after reopening", async () => {
   expect(PQ_REVIEW).toBe(true);
+  const runtime = new VaultRuntime();
   const store = new LocalStore(crypto.randomUUID());
   try {
     const old = await legacyPair();
@@ -98,7 +95,7 @@ it("keeps the original device through concurrent staging and commits only the co
     await expect(reconcilePqIdentity(store, deviceId, first.fingerprint)).rejects.toThrow();
     expect((await loadDeviceIdentity(store))?.fingerprint).toBe(old.fingerprint);
     await store.meta.put({ key: "bundle", value: bundle });
-    const sessions = new VaultAccountSession(new VaultRuntime(), unused, unused);
+    const sessions = createVaultFeatures(runtime).session;
     const session = {
       approved: true,
       deviceId,
@@ -130,6 +127,7 @@ it("keeps the original device through concurrent staging and commits only the co
       fingerprint: first.fingerprint,
     });
   } finally {
+    runtime.lockChannel?.close();
     vi.restoreAllMocks();
     await store.delete();
   }

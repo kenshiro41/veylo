@@ -23,7 +23,6 @@ import {
   reconcilePostSpareDisplayName,
   registerSpareWithFreshDisplayName,
 } from "@/application/account/spare-passkey-display-name.client";
-import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   addLocalPasskeyEntry,
   listStoredLocalPasskeys,
@@ -41,7 +40,7 @@ import {
   type ApprovalRequest,
   consumeApprovalRequest,
 } from "@/application/devices/device-trust.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultAccountKeysDependencies } from "@/application/vault-dependencies.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { addPasskeyWrapWithAccessKey, unlock, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
@@ -58,8 +57,7 @@ import { type LocalStore } from "@veylo/storage";
 export class VaultAccountKeys {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
-    private related: () => { session: VaultAccountSession },
+    private actions: VaultAccountKeysDependencies,
   ) {}
 
   private broadcastKeysUpdated(accountId: string | undefined) {
@@ -69,7 +67,7 @@ export class VaultAccountKeys {
   migrateToPasskey = (recoveryKey: string) =>
     migrateCloudPasskey({
       runtime: this.runtime,
-      actions: this.actions(),
+      actions: { keys: this, session: this.actions.session, transition: this.actions.transition },
       recoveryKey,
       keyBaseVersion: (store, bundle) => this.keyBaseVersion(store, bundle),
       commitBundle: (store, bundle, options) => this.commitPasskeyBundle(store, bundle, options),
@@ -90,7 +88,7 @@ export class VaultAccountKeys {
       runtime: this.runtime,
       store,
       epoch: this.runtime.lockGeneration,
-      actions: this.actions(),
+      actions: this.actions,
       recoveryKey,
       passkeyName,
       accountLabel,
@@ -119,7 +117,7 @@ export class VaultAccountKeys {
     recoveryKey?: string,
     passkeyName?: string,
   ) {
-    await this.actions().requireKeyChangeCloud();
+    await this.requireKeyChangeCloud();
     const accountEpoch = this.runtime.accountGeneration;
     const bundle = requireValue(await store.bundle());
     let postSpare: { bundle: KeyBundle; usedEnvelope: Envelope | null } | undefined;
@@ -127,7 +125,7 @@ export class VaultAccountKeys {
       await assertPasskey(false, store);
       const base = {
         runtime: this.runtime,
-        actions: this.actions(),
+        actions: { transition: this.actions.transition },
         store,
         bundle,
         lockEpoch: epoch,
@@ -150,7 +148,7 @@ export class VaultAccountKeys {
               credential,
               this.runtime.keys,
             );
-            this.actions().assertNotLocked(epoch);
+            this.actions.transition.assertNotLocked(epoch);
             return { bundle: candidate, baseVersion: await this.keyBaseVersion(store, bundle) };
           },
         });
@@ -193,14 +191,17 @@ export class VaultAccountKeys {
       runtime: this.runtime,
       store,
       epoch,
-      actions: this.actions(),
       recoveryKey,
       passkeyName,
     });
   };
 
   updateAccountDisplayName = (displayName: string) =>
-    updateCloudAccountDisplayName(this.runtime, this.actions(), displayName);
+    updateCloudAccountDisplayName(
+      this.runtime,
+      { keys: this, transition: this.actions.transition },
+      displayName,
+    );
 
   listLocalPasskeys = () => listStoredLocalPasskeys(this.runtime.requireStore());
 
@@ -233,12 +234,12 @@ export class VaultAccountKeys {
       const res = await api.v1.auth.passkeys.revoke(id);
       await removeLocalPasskey(store, id);
       if (res.sessionEnded !== false) {
-        this.related().session.clearCloudSession();
+        this.actions.session.clearCloudSession();
         this.runtime.lockChannel?.postMessage("session");
-        await this.actions().lockVault();
+        await this.actions.lifecycle.lockVault();
         return;
       }
-      await this.actions().syncNow();
+      await this.actions.sync.syncNow();
     });
 
   saveKeyBundle = async (
@@ -350,7 +351,7 @@ export class VaultAccountKeys {
   handleRemoteKeysUpdated = async (accountId?: string) => {
     await reconcilePublishedKeyState({
       runtime: this.runtime,
-      lockVault: () => this.actions().lockVault(false, false),
+      lockVault: () => this.actions.lifecycle.lockVault(false, false),
       expectedAccountId: accountId,
     });
   };

@@ -3,11 +3,14 @@ import {
   verifyCurrentSession,
   withSessionProbe,
 } from "@/application/account/session-changes.client";
+import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { navigationCursor, pageVersion } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
-import { isDeviceRevokedError } from "@/application/vault-core.client";
+import { isDeviceRevokedError } from "@/application/vault-error.client";
+import { type VaultScope } from "@/application/vault-scope.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { type VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import {
   hasPublishableWorkspaceDrafts,
   workspaceAllowsWrites,
@@ -25,6 +28,13 @@ import {
   type Workspace,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
+
+type Dependencies = {
+  scope: Pick<VaultScope, "conflictCount" | "pendingCount">;
+  session: Pick<VaultAccountSession, "clearCloudSession" | "lockRevokedDevice">;
+  transition: Pick<VaultTransitions, "isOpenGeneration">;
+  workspaces: Pick<VaultWorkspaces, "cachedWorkspaces">;
+};
 
 const set = useVault.setState;
 
@@ -56,7 +66,7 @@ function syncWorkspaceMetadata(workspace: Workspace) {
 export class VaultSyncStatus {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: Dependencies,
     private syncInBackground: (options?: { ifIdle?: boolean; work?: SyncWork }) => void,
   ) {}
 
@@ -71,7 +81,10 @@ export class VaultSyncStatus {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     if (cursor <= (await this.syncCursor(workspaceId))) return;
-    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration) {
+    if (
+      this.actions.transition.isOpenGeneration(epoch) &&
+      accountEpoch === this.runtime.accountGeneration
+    ) {
       this.syncInBackground({ work: { cursor } });
     }
   };
@@ -80,7 +93,7 @@ export class VaultSyncStatus {
     const [keyVersion, bundle, list] = await Promise.all([
       store.meta.get("keyVersion"),
       store.bundle(),
-      this.actions().cachedWorkspaces(store),
+      this.actions.workspaces.cachedWorkspaces(store),
     ]);
     const personalVaultIds =
       bundle?.vaults.filter((vault) => vault.kind === "notes").map(({ id }) => id) ?? [];
@@ -121,7 +134,7 @@ export class VaultSyncStatus {
       selected ? pageVersion(store, vaultId, selected) : 0,
     ]);
     if (
-      !this.actions().isOpenGeneration(epoch) ||
+      !this.actions.transition.isOpenGeneration(epoch) ||
       accountEpoch !== this.runtime.accountGeneration
     ) {
       return;
@@ -136,7 +149,7 @@ export class VaultSyncStatus {
     if (metadata.pending || Object.values(work).some(Boolean)) {
       const workspaceList = await reportedWorkspaces(status, pendingName);
       if (
-        this.actions().isOpenGeneration(epoch) &&
+        this.actions.transition.isOpenGeneration(epoch) &&
         accountEpoch === this.runtime.accountGeneration
       ) {
         this.syncInBackground({ work: { ...work, workspaceList } });
@@ -156,7 +169,7 @@ export class VaultSyncStatus {
     const ids = workspaceId ? [workspaceId] : (metadata.bundle?.vaults ?? []).map(({ id }) => id);
     const heads = await store.meta.bulkGet(ids.map((id) => `sync-head:${id}`));
     if (
-      !this.actions().isOpenGeneration(epoch) ||
+      !this.actions.transition.isOpenGeneration(epoch) ||
       accountEpoch !== this.runtime.accountGeneration
     ) {
       return;
@@ -232,8 +245,8 @@ export class VaultSyncStatus {
     if (!store || !this.canPublishSync(lockEpoch, session, accountEpoch)) return;
     const [unverified, pending, conflicts, migrating] = await Promise.all([
       store.meta.where("key").startsWithAnyOf("unverified:", "unverified-navigation:").count(),
-      this.actions().pendingCount(),
-      this.actions().conflictCount(),
+      this.actions.scope.pendingCount(),
+      this.actions.scope.conflictCount(),
       PQ_REVIEW && store.meta.where("key").startsWith("pqNotes:").count(),
     ]);
     if (!this.canPublishSync(lockEpoch, session, accountEpoch)) return;
@@ -288,10 +301,12 @@ export class VaultSyncStatus {
   ) {
     if (isDeviceRevokedError(e)) {
       if (this.isSameApprovedSession(session, accountEpoch)) {
-        await this.actions().lockRevokedDevice(true);
+        await this.actions.session.lockRevokedDevice(true);
       }
     } else if (e instanceof ApiError && e.status === 401) {
-      if (this.isSameApprovedSession(session, accountEpoch)) this.actions().clearCloudSession();
+      if (this.isSameApprovedSession(session, accountEpoch)) {
+        this.actions.session.clearCloudSession();
+      }
     } else if (
       this.isSameApprovedSession(session, accountEpoch) &&
       lockEpoch === this.runtime.lockGeneration

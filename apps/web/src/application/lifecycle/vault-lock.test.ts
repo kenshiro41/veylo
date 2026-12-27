@@ -15,7 +15,11 @@ function lockActions() {
     clearPages,
     retainEditor,
     releaseEditor,
-    actions: { resetSyncQueue, clearPages, retainEditor, releaseEditor },
+    actions: {
+      sync: { resetSyncQueue },
+      documents: { clearPages },
+      transition: { retainEditor, releaseEditor },
+    },
   };
 }
 

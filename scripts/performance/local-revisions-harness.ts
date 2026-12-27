@@ -612,7 +612,7 @@ async function runLocalRevisionsBench(
     await measureHeap();
     probe.start();
     const t0 = performance.now();
-    const firstResult = await historyActions.history(baseItem.id, { limit: pageSize });
+    const firstResult = await historyActions.history.history(baseItem.id, { limit: pageSize });
     const initialMs = performance.now() - t0;
     const initialCounts = probe.stop();
     const initialHeap = await measureHeap();
@@ -634,7 +634,7 @@ async function runLocalRevisionsBench(
     if (firstResult.nextCursor) {
       probe.start();
       const t1 = performance.now();
-      const secondResult = await historyActions.history(baseItem.id, {
+      const secondResult = await historyActions.history.history(baseItem.id, {
         limit: pageSize,
         cursor: firstResult.nextCursor,
       });
