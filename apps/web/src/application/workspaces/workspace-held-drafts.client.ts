@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { readKeyHistory } from "@/application/key-history.client";
 import { loadPage, pageDeleted, snapshotPage } from "@/application/pages/page-crdt.client";
+import { parseInternalPageTarget } from "@/application/pages/page-links-model";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -15,6 +16,7 @@ import {
 } from "@veylo/crypto";
 import {
   type EncryptedItem,
+  isRecord,
   type KeyBundle,
   type Mutation,
   type Workspace,
@@ -40,6 +42,22 @@ export interface HeldWorkspaceDraftSummary {
 }
 
 const heldAttachmentKey = (id: string) => `held-attachment:${id}`;
+
+function rewritePageLinks(value: unknown, pageIds: ReadonlyMap<string, string>): void {
+  if (Array.isArray(value)) {
+    for (const entry of value) rewritePageLinks(entry, pageIds);
+    return;
+  }
+  if (!isRecord(value) || value.type === "codeBlock") return;
+  if (value.type === "link" && typeof value.href === "string" && value.href.startsWith("#")) {
+    const target = parseInternalPageTarget(value.href);
+    const copy = target && pageIds.get(target);
+    if (copy) value.href = `#page=${copy}`;
+  }
+  for (const field of [value.content, value.children, value.rows, value.cells]) {
+    rewritePageLinks(field, pageIds);
+  }
+}
 
 function rewriteAttachmentRefs(value: Item, replacements: Map<string, string>): Item {
   if (!replacements.size) return value;
@@ -246,6 +264,8 @@ export async function copyHeldWorkspaceDraftsToPersonal(params: RecoveryContext)
     const copies: EncryptedItem[] = [];
     for (const page of pages) {
       const newId = requireValue(pageIds.get(page.id));
+      // Each page is a freshly decrypted draft, detached from the source queue.
+      rewritePageLinks(page.blocks, pageIds);
       copies.push(
         await encryptPage(
           personal.key,
