@@ -23,7 +23,7 @@ import {
   type EncryptedItem,
   type SyncEvent,
 } from "../../packages/shared/src/index";
-import { buildWorker, createRuntime, origin, password, seed, seedRevision, type Metric } from "./runtime";
+import { buildWorker, createRuntime, origin, seed, seedRevision, type Metric } from "./runtime";
 
 type Strategy = "baseline" | "optionA" | "optionC" | "optionB_proto";
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
@@ -371,9 +371,9 @@ async function pushOverSocket(socket: Socket, mutation: { id: string; baseVersio
 async function setupEnv(worker: string, details: boolean, metrics: Metric[]) {
   const runtime = await createRuntime(worker, details, metrics, 0);
   const db = await runtime.getD1Database("DB");
-  const { bundle, tokens, clearance } = await seed(db, 2);
+  const { bundle, tokens, clearance, recoveryKey } = await seed(db, 2);
   const vaultId = requireValue(bundle.vaults[0]).id;
-  const key = itemKey(await unlock(bundle, password), { vaultId, keyVersion: 1 });
+  const key = itemKey(await unlock(bundle, recoveryKey), { vaultId, keyVersion: 1 });
   const cookies = tokens.map((token) => `veylo_session=${token}; veylo_human=${clearance}`);
   const baseItem = {
     ...createItem(),
