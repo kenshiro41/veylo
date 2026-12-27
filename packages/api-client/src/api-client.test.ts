@@ -32,9 +32,6 @@ function createStalledFetch(stage: "headers" | "body") {
   });
 }
 
-function createCallerSignal(withCaller: boolean) {
-  return withCaller ? new AbortController().signal : undefined;
-}
 it("keeps the current verification handler when an older registration is removed", async () => {
   const fetch = vi.fn(async () =>
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
@@ -62,20 +59,18 @@ it("keeps the current verification handler when an older registration is removed
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 it.for([
-  ["headers", false],
-  ["headers", true],
-  ["body", false],
-  ["body", true],
-] as const)(
-  "times out stalled %s with caller signal: %s",
+  { stage: "headers" as const, withCaller: false, signal: () => undefined },
+  { stage: "headers" as const, withCaller: true, signal: () => new AbortController().signal },
+  { stage: "body" as const, withCaller: false, signal: () => undefined },
+  { stage: "body" as const, withCaller: true, signal: () => new AbortController().signal },
+])(
+  "times out stalled $stage with caller signal: $withCaller",
   { timeout: 1000 },
-  async ([stage, withCaller]) => {
+  async ({ stage, signal }) => {
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => nativeTimeout(10));
     const fetch = createStalledFetch(stage);
     vi.stubGlobal("fetch", fetch);
-    await expect(
-      request("/sync", {}, "POST", createCallerSignal(withCaller)),
-    ).rejects.toBeInstanceOf(Error);
+    await expect(request("/sync", {}, "POST", signal())).rejects.toBeInstanceOf(Error);
     expect(fetch.mock.calls[0][1]?.signal).toMatchObject({
       aborted: true,
       reason: expect.objectContaining({ name: "TimeoutError" }) as unknown,

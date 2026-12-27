@@ -58,9 +58,9 @@ it("publishes only an authenticated first segment extending every legacy recover
   const toSegmented = async (
     keyVersion: number,
     versions: number[],
+    retired: number[],
     previous: KeyHistoryHead | null = null,
   ) => {
-    const retired = selectRetiredVersions(keyVersion, versions, previous);
     const history = await sealKeyHistorySegment(
       await aes(random()),
       { kind: "personal", vaultId: vault.id, keyVersion, previous },
@@ -79,16 +79,16 @@ it("publishes only an authenticated first segment extending every legacy recover
       ],
     };
   };
-  const migrated = await toSegmented(4, [1, 3]);
+  const migrated = await toSegmented(4, [1, 3], [1, 3]);
   const initial = migrated.vaults[0];
   const badDigest = {
     ...initial.history,
     head: { ...initial.history.head, digest: "A".repeat(43) },
   };
   for (const candidate of [
-    await toSegmented(3, [1, 2]),
-    await toSegmented(4, [1, 3], { keyVersion: 3, digest: "A".repeat(43) }),
-    await toSegmented(4, [1, 2, 3]),
+    await toSegmented(3, [1, 2], [1, 2]),
+    await toSegmented(4, [1, 3], [3], { keyVersion: 3, digest: "A".repeat(43) }),
+    await toSegmented(4, [1, 2, 3], [1, 2, 3]),
     { ...migrated, vaults: [{ ...initial, history: badDigest }] },
   ]) {
     expect(await result(await call("/keys", { bundle: candidate, baseVersion: 1 }))).toEqual({
@@ -100,7 +100,7 @@ it("publishes only an authenticated first segment extending every legacy recover
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
   expect((await call("/keys", { bundle: migrated, baseVersion: 1 })).status).toBe(200);
   accounts.account.mockResolvedValueOnce({ id: userId, bundle: migrated, bundleVersion: 2 });
-  const next = await toSegmented(5, [1, 3], initial.history.head);
+  const next = await toSegmented(5, [1, 3], [4], initial.history.head);
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 3 });
   expect((await call("/keys", { bundle: next, baseVersion: 2 })).status).toBe(200);
 });
@@ -145,11 +145,3 @@ it("requires human clearance and a registration cookie for every history page", 
     body: { error: "KEY_HISTORY_REGISTRATION_CONFLICT" },
   });
 });
-
-function selectRetiredVersions(
-  keyVersion: number,
-  versions: number[],
-  previous: KeyHistoryHead | null,
-) {
-  return previous ? [keyVersion - 1] : versions;
-}

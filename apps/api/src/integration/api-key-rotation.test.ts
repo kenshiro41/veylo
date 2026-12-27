@@ -225,11 +225,36 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
   expect(accounts.register).not.toHaveBeenCalled();
 });
 it.for([
-  { transports: undefined, userAgent: "" },
-  { transports: ["internal"], userAgent: chromeUserAgent },
+  {
+    label: "minimal headers and no transports",
+    transports: undefined,
+    expectedTransports: [],
+    userAgent: "",
+    cookie: "veylo_challenge=x",
+    expectedDeviceName: "OS不明 · ブラウザ不明",
+    expectedPreviousSession: async () => ({}),
+  },
+  {
+    label: "Chrome UA, internal transport, and prior session cookie",
+    transports: ["internal"],
+    expectedTransports: ["internal"],
+    userAgent: chromeUserAgent,
+    cookie: "veylo_challenge=x; veylo_session=older-registration-session",
+    expectedDeviceName: "Windows · Chrome 142.0.0.0",
+    expectedPreviousSession: async () => ({
+      previousSessionHash: await tokenHash("older-registration-session"),
+    }),
+  },
 ])(
-  "registers verified credentials and stores hashed tokens with %j",
-  async ({ transports, userAgent }) => {
+  "registers verified credentials and stores hashed tokens ($label)",
+  async ({
+    transports,
+    expectedTransports,
+    userAgent,
+    cookie,
+    expectedDeviceName,
+    expectedPreviousSession,
+  }) => {
     accounts.consumeChallenge.mockResolvedValue({ userId, challenge: "challenge", deviceId });
     webauthn.verifyRegistrationResponse.mockResolvedValue({
       verified: true,
@@ -243,9 +268,8 @@ it.for([
       },
     });
     const { pair, body } = await makeRegisterBody("challenge");
-    const registrationExpectation = await buildRegisterExpectation(userAgent, transports);
     const response = await call("/auth/register/verify", body, "POST", {
-      Cookie: registrationExpectation.cookie,
+      Cookie: cookie,
       "User-Agent": userAgent,
     });
     expect(await result(response.clone())).toEqual({
@@ -258,7 +282,7 @@ it.for([
         deviceId,
         recoveryPublicKey,
         deviceGrant: body.deviceGrant,
-        name: registrationExpectation.deviceName,
+        name: expectedDeviceName,
         signPublicKey: pair.signPublicKey,
         encryptPublicKey: pair.encryptPublicKey,
         keyFingerprint: pair.fingerprint,
@@ -266,14 +290,14 @@ it.for([
           id: "credential-id",
           publicKey: "-_8",
           counter: 0,
-          transports: registrationExpectation.transports,
+          transports: expectedTransports,
           deviceType: null,
           backedUp: false,
           name: "",
         },
         deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
         sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
-        ...registrationExpectation.previousSession,
+        ...(await expectedPreviousSession()),
       }) as unknown,
     );
     expect(webauthn.verifyRegistrationResponse).toHaveBeenCalledWith(
@@ -288,19 +312,3 @@ it.for([
     expect(cookies()).toContain("veylo_device=");
   },
 );
-
-async function buildRegisterExpectation(
-  userAgent: string,
-  transports: readonly string[] | undefined,
-) {
-  return {
-    cookie: userAgent
-      ? "veylo_challenge=x; veylo_session=older-registration-session"
-      : "veylo_challenge=x",
-    deviceName: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
-    transports: transports ?? [],
-    previousSession: userAgent
-      ? { previousSessionHash: await tokenHash("older-registration-session") }
-      : {},
-  };
-}

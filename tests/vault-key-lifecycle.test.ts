@@ -109,11 +109,11 @@ it.for([
   });
 });
 it.for([
-  { operation: "history" as const, stopAt: 2 },
-  { operation: "conflicts" as const, stopAt: 4 },
+  { operation: "history", stopAt: 2, run: (itemId: string) => history(itemId) },
+  { operation: "conflicts", stopAt: 4, run: () => conflicts() },
 ])(
   "does not return decrypted $operation after locking during decryption",
-  async ({ operation, stopAt }) => {
+  async ({ stopAt, run }) => {
     const item = createItem();
     await save(item);
     const encrypted = requireValue(await currentDb().items.get(item.id)).item;
@@ -124,7 +124,7 @@ it.for([
       version: 1,
     });
     const gate = blockOnNthDecrypt(stopAt);
-    const result = startDecryptOperation(operation, item.id).then(
+    const result = run(item.id).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -384,10 +384,6 @@ function blockOnNthDecrypt(stopAt: number) {
     release,
     restore: () => spy.mockRestore(),
   };
-}
-
-function startDecryptOperation(operation: "history" | "conflicts", itemId: string) {
-  return operation === "history" ? history(itemId) : conflicts();
 }
 
 function createPushPullHandler() {

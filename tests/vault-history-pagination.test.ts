@@ -422,7 +422,8 @@ it.for(["storage failure", "changed conflict"] as const)(
 );
 
 it("restores the selected revision into the live CRDT and encrypted storage with pending autosave", async () => {
-  const { item, document, selected } = await setupRevisionRestoreCase("pending autosave");
+  const { item, document, selected } = await setupRevisionRestoreCase({});
+  markPageDirty(item.id);
   const autosave = startPendingAutosaveFlush(item.id, document);
   onTestFinished(autosave.cleanup);
   const restored = restoreRevision(selected);
@@ -441,7 +442,14 @@ it("restores the selected revision into the live CRDT and encrypted storage with
 });
 
 it("restores the selected revision into the live CRDT and encrypted storage with diverged document", async () => {
-  const { item, document, selected } = await setupRevisionRestoreCase("diverged document");
+  const { item, document, selected } = await setupRevisionRestoreCase({
+    title: "Different title",
+    icon: "X",
+    tags: [],
+    favorite: false,
+    parentId: null,
+    order: 1,
+  });
   await restoreRevision(selected);
   expect(readPage(document)).toEqual(selected);
   await expectRestoredRevisionPersisted(item.id, document, selected);
@@ -500,9 +508,40 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
   }
 });
 
-it.for(["page", "permission", "lock", "dirty"] as const)(
-  "rejects a waiting restore when its %s precondition changes",
-  async (change) => {
+it.for([
+  {
+    change: "page",
+    interrupt: async () => {
+      useVault.setState({ selected: null });
+    },
+    restoreState: () => {},
+  },
+  {
+    change: "permission",
+    interrupt: async (before: ReturnType<typeof useVault.getState>) => {
+      useVault.setState({
+        workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
+      });
+    },
+    restoreState: (before: ReturnType<typeof useVault.getState>) => {
+      useVault.setState({ workspaces: before.workspaces });
+    },
+  },
+  {
+    change: "lock",
+    interrupt: async () => lockVault(),
+    restoreState: () => {},
+  },
+  {
+    change: "dirty",
+    interrupt: async (_before: ReturnType<typeof useVault.getState>, itemId: string) => {
+      markPageDirty(itemId);
+    },
+    restoreState: () => {},
+  },
+])(
+  "rejects a waiting restore when its $change precondition changes",
+  async ({ interrupt, restoreState }) => {
     const item = createItem();
     await save(item);
     useVault.setState({ selected: item.id });
@@ -522,7 +561,7 @@ it.for(["page", "permission", "lock", "dirty"] as const)(
     const rejected = expect(restore).rejects.toThrow();
     const before = useVault.getState();
     try {
-      const locking = applyRestoreInterruption(change, before, item.id);
+      const locking = interrupt(before, item.id);
       release.resolve();
       await write;
       await rejected;
@@ -535,7 +574,7 @@ it.for(["page", "permission", "lock", "dirty"] as const)(
       ).toBe("Pending save");
     } finally {
       release.resolve();
-      restoreWorkspacesAfterInterruption(change, before);
+      restoreState(before);
       spy.mockRestore();
     }
   },
@@ -640,7 +679,7 @@ function setupAutoMergeFailure(
   return { expectedError: "巻き戻し", expectedConflict: newerConflict };
 }
 
-async function setupRevisionRestoreCase(scenario: "pending autosave" | "diverged document") {
+async function setupRevisionRestoreCase(patch: Partial<ReturnType<typeof createItem>>) {
   const parent = createItem();
   await save(parent);
   const item = {
@@ -656,22 +695,11 @@ async function setupRevisionRestoreCase(scenario: "pending autosave" | "diverged
   prepareBody(document);
   await updatePage(item.id, { blocks: readPage(document).blocks });
   const selected = requireValue((await history(item.id)).items[0]).item;
-  const changed = {
+  editPage(document, {
     ...selected,
-    ...(scenario === "diverged document"
-      ? {
-          title: "Different title",
-          icon: "X",
-          tags: [],
-          favorite: false,
-          parentId: null,
-          order: 1,
-        }
-      : {}),
+    ...patch,
     blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
-  };
-  editPage(document, changed);
-  if (scenario === "pending autosave") markPageDirty(item.id);
+  });
   expect(readPage(document).blocks).not.toEqual(selected.blocks);
   expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
   return { item, document, selected };
@@ -717,27 +745,4 @@ async function expectRestoredRevisionPersisted(
   await openVault(initial.recoveryKey);
   expect(useVault.getState().items.find((entry) => entry.id === itemId)).toEqual(selected);
   expect(readPage(await ensurePageDocument(itemId))).toEqual(selected);
-}
-
-function applyRestoreInterruption(
-  change: string,
-  before: ReturnType<typeof useVault.getState>,
-  itemId: string,
-): Promise<void> {
-  if (change === "page") useVault.setState({ selected: null });
-  if (change === "permission") {
-    useVault.setState({
-      workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
-    });
-  }
-  if (change === "lock") return lockVault();
-  if (change === "dirty") markPageDirty(itemId);
-  return Promise.resolve();
-}
-
-function restoreWorkspacesAfterInterruption(
-  change: string,
-  before: ReturnType<typeof useVault.getState>,
-) {
-  if (change === "permission") useVault.setState({ workspaces: before.workspaces });
 }

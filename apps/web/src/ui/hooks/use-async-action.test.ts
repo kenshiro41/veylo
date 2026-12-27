@@ -73,18 +73,27 @@ it("clears a previous success and reports a failed subsequent submission", async
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
 it.for([
-  { outcome: "success" as const, expectedError: "" },
-  { outcome: "failure" as const, expectedError: "Old form failed" },
+  {
+    outcome: "success",
+    expectedError: "",
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<void>>) => deferred.resolve(),
+  },
+  {
+    outcome: "failure",
+    expectedError: "Old form failed",
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<void>>) =>
+      deferred.reject(new Error("Old form failed")),
+  },
 ])(
   "suppresses completion after a closed form's $outcome while keeping failures visible",
-  async ({ outcome, expectedError }) => {
-    const { pending, finish } = createDeferredOutcome(outcome, new Error("Old form failed"));
+  async ({ settle, expectedError }) => {
+    const deferred = Promise.withResolvers<void>();
     const completed = vi.fn();
-    mount(() => pending, completed);
+    mount(() => deferred.promise, completed);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     flushSync(() => root.render(null));
     mount(async () => {});
-    finish();
+    settle(deferred);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(useVault.getState().error).toBe(expectedError);
     expect(completed).not.toHaveBeenCalled();
@@ -108,11 +117,3 @@ it("does not display validation input in errors and preserves authored messages"
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => useVault.getState().error).toBe("名前を入力してください");
 });
-
-function createDeferredOutcome(outcome: "success" | "failure", error: Error) {
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve, reject) => {
-    finish = () => (outcome === "success" ? resolve() : reject(error));
-  });
-  return { pending, finish };
-}

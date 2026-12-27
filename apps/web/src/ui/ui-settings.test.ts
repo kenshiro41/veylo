@@ -259,36 +259,34 @@ it.for([
   {
     description: "a tag name exceeds 40 characters",
     query: "あ".repeat(41),
+    optionName: `「${"あ".repeat(41)}」を追加`,
     count: 1,
     message: "タグ名は40文字以内で入力してください。",
   },
   {
     description: "comma-separated additions exceed 20 tags",
     query: "追加1, 追加2",
+    optionName: "「追加1, 追加2」を追加",
     count: 19,
     message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
   },
   {
     description: "selecting an existing tag exceeds 20 tags",
     query: "personal",
+    optionName: "personal",
     count: 20,
     message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
   },
 ])(
   "shows an actionable validation message when $description",
-  async ({ query, count, message }) => {
+  async ({ query, optionName, count, message }) => {
     const { a } = await workspace();
     const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
     await save({ ...a, tags });
     const revisions = await currentDb().revisions.count();
     await page.getByRole("button", { name: /^タグ / }).click();
     await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
-    await page
-      .getByRole("option", {
-        name: tagOptionLabel(query),
-        exact: true,
-      })
-      .click();
+    await page.getByRole("option", { name: optionName, exact: true }).click();
     const alert = page.getByRole("alert").filter({ hasText: message });
     await expect.element(alert).toBeVisible();
     await expect.element(alert).toHaveTextContent(message);
@@ -322,17 +320,38 @@ it("requests persistence only on demand and distinguishes site pressure from bac
 });
 
 it.for([
-  { mode: "unsupported" as const, expectedMessage: /永続化を申請できません/ },
-  { mode: "granted" as const, expectedMessage: /永続化が許可されています/ },
-])("keeps backup available without an estimate ($mode)", async ({ mode, expectedMessage }) => {
-  await workspace();
-  stubStorageEstimateMode(mode);
-  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await expect.element(page.getByText(/サイト全体の使用量を確認できません/)).toBeVisible();
-  await expect.element(page.getByText(expectedMessage)).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "永続化を申請" })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeEnabled();
-});
+  {
+    mode: "unsupported",
+    expectedMessage: /永続化を申請できません/,
+    stubStorage: () => {
+      const browser: Partial<Navigator> = navigator;
+      vi.spyOn(browser, "storage", "get").mockReturnValue(undefined);
+    },
+  },
+  {
+    mode: "granted",
+    expectedMessage: /永続化が許可されています/,
+    stubStorage: () => {
+      vi.spyOn(navigator.storage, "persisted").mockResolvedValue(true);
+      vi.spyOn(navigator.storage, "estimate").mockRejectedValue(new TypeError());
+    },
+  },
+])(
+  "keeps backup available without an estimate ($mode)",
+  async ({ stubStorage, expectedMessage }) => {
+    await workspace();
+    stubStorage();
+    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+    await expect.element(page.getByText(/サイト全体の使用量を確認できません/)).toBeVisible();
+    await expect.element(page.getByText(expectedMessage)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "永続化を申請" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "バックアップを書き出す" }))
+      .toBeEnabled();
+  },
+);
 
 it("warns about unsynced changes even when the persistence check fails", async () => {
   await workspace();
@@ -358,20 +377,6 @@ function createSettingsDevicesFetch() {
 
 function isDeviceOrSessionEndpoint(path: unknown) {
   return path === "/api/devices" || path === "/api/sessions";
-}
-
-function tagOptionLabel(query: string) {
-  return query === "personal" ? query : `「${query}」を追加`;
-}
-
-function stubStorageEstimateMode(mode: "unsupported" | "granted") {
-  if (mode === "unsupported") {
-    const browser: Partial<Navigator> = navigator;
-    vi.spyOn(browser, "storage", "get").mockReturnValue(undefined);
-  } else {
-    vi.spyOn(navigator.storage, "persisted").mockResolvedValue(true);
-    vi.spyOn(navigator.storage, "estimate").mockRejectedValue(new TypeError());
-  }
 }
 
 function partitionTabs(tabs: HTMLButtonElement[]) {

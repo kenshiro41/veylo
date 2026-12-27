@@ -66,46 +66,25 @@ function rejectWithFallback(reject: (reason?: unknown) => void, error: unknown, 
   reject(error ?? new Error(message));
 }
 
-async function applyCrossVaultCollision(
-  store: LocalStore,
-  operation: "apply" | "quarantine",
-  foreign: ReturnType<typeof encryptedItem>,
-) {
-  return operation === "apply"
-    ? store.apply(syncEvent(foreign, 2))
-    : store.quarantine(foreign, 2, 2);
-}
-
-async function maybeSavePending(
-  store: LocalStore,
-  item: ReturnType<typeof encryptedItem>,
-  pending: boolean,
-) {
-  if (pending) await store.save({ ...item, revisionId: crypto.randomUUID() });
-}
-
-async function maybeApplyConfirmedV3(
-  store: LocalStore,
-  item: ReturnType<typeof encryptedItem>,
-  rejectedVersion: number,
-) {
-  if (rejectedVersion < 3) {
-    const confirmed = { ...item, revisionId: crypto.randomUUID() };
-    await store.apply(syncEvent(confirmed, 3));
-  }
-}
+const applyCollision = (store: LocalStore, foreign: ReturnType<typeof encryptedItem>) =>
+  store.apply(syncEvent(foreign, 2));
+const quarantineCollision = (store: LocalStore, foreign: ReturnType<typeof encryptedItem>) =>
+  store.quarantine(foreign, 2, 2);
+const savePendingEdit = (store: LocalStore, item: ReturnType<typeof encryptedItem>) =>
+  store.save({ ...item, revisionId: crypto.randomUUID() });
+const noPendingEdit = async () => {};
 
 it.for([
-  ["apply", false],
-  ["apply", true],
-  ["quarantine", false],
-  ["quarantine", true],
-] as const)(
-  "rejects a cross-vault page ID collision during %s (pending: %s)",
-  async ([operation, pending]) => {
+  { operation: "apply", pending: false, prepare: noPendingEdit, run: applyCollision },
+  { operation: "apply", pending: true, prepare: savePendingEdit, run: applyCollision },
+  { operation: "quarantine", pending: false, prepare: noPendingEdit, run: quarantineCollision },
+  { operation: "quarantine", pending: true, prepare: savePendingEdit, run: quarantineCollision },
+])(
+  "rejects a cross-vault page ID collision during $operation (pending: $pending)",
+  async ({ prepare, run }) => {
     const item = encryptedItem();
     await db.apply(syncEvent(item));
-    await maybeSavePending(db, item, pending);
+    await prepare(db, item);
     const before = {
       items: await db.items.toArray(),
       queue: await db.queue.toArray(),
@@ -113,7 +92,7 @@ it.for([
       meta: await db.meta.toArray(),
     };
     const foreign = { ...item, vaultId: crypto.randomUUID(), revisionId: crypto.randomUUID() };
-    await expect(applyCrossVaultCollision(db, operation, foreign)).rejects.toThrow("保管庫");
+    await expect(run(db, foreign)).rejects.toThrow("保管庫");
     expect(await db.items.toArray()).toEqual(before.items);
     expect(await db.queue.toArray()).toEqual(before.queue);
     expect(await db.revisions.toArray()).toEqual(before.revisions);
@@ -151,12 +130,18 @@ it("retains a newer valid conflict when an older rejected event arrives", async 
   expect(await db.meta.get(`quarantine:${item.vaultId}:${item.id}`)).toBeUndefined();
 });
 it.for([
-  { rejectedVersion: 2, expectedBase: 3 },
-  { rejectedVersion: 3, expectedBase: 3 },
-  { rejectedVersion: 4, expectedBase: 4 },
+  {
+    rejectedVersion: 2,
+    expectedBase: 3,
+    afterQuarantine: async (store: LocalStore, item: ReturnType<typeof encryptedItem>) => {
+      await store.apply(syncEvent({ ...item, revisionId: crypto.randomUUID() }, 3));
+    },
+  },
+  { rejectedVersion: 3, expectedBase: 3, afterQuarantine: async () => {} },
+  { rejectedVersion: 4, expectedBase: 4, afterQuarantine: async () => {} },
 ])(
   "preserves the restored base or advances it when quarantining v$rejectedVersion",
-  async ({ rejectedVersion, expectedBase }) => {
+  async ({ rejectedVersion, expectedBase, afterQuarantine }) => {
     const item = encryptedItem();
     await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
     await db.queue.put({ id: item.revisionId, baseVersion: 3, item });
@@ -171,7 +156,7 @@ it.for([
     expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(expectedBase);
     expect((await db.revisions.get(edited.revisionId))?.historyOrder[1]).toBe(expectedBase);
     expect(await db.revisions.get(rejected.revisionId)).toBeUndefined();
-    await maybeApplyConfirmedV3(db, item, rejectedVersion);
+    await afterQuarantine(db, item);
     expect(await db.conflicts.count()).toBe(0);
     const next = { ...edited, revisionId: crypto.randomUUID() };
     await db.save(next);

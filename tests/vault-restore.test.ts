@@ -78,17 +78,6 @@ async function setupConflictCase(title = "local title", remoteTitle = "remote ti
   return item;
 }
 
-async function forgeAttachment(
-  kind: "gcm" | "foreign-vault",
-  key: CryptoKey,
-  good: Awaited<ReturnType<typeof encryptAttachment>>,
-) {
-  if (kind === "gcm") {
-    return { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } };
-  }
-  return encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id);
-}
-
 function spyLockOnSecondDecrypt() {
   const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
   let plaintextBuffer: ArrayBuffer | undefined;
@@ -151,7 +140,10 @@ function createDowngradeSyncFetchMock(options: {
   });
 }
 
-async function setupDowngradeQuarantineScenario(downgrade: "viewer" | "revoked") {
+async function setupDowngradeQuarantineScenario(options: {
+  makeDowngraded: (shared: Workspace, viewer: Workspace) => Workspace;
+  makeInitialRemote: (personal: Workspace, viewer: Workspace) => Workspace[];
+}) {
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   onTestFinished(() => onlineSpy.mockRestore());
   const shared = {
@@ -173,7 +165,7 @@ async function setupDowngradeQuarantineScenario(downgrade: "viewer" | "revoked")
   const queued = requireValue((await currentDb().queue.toArray())[0]);
   expect(queued.baseVersion).toBe(3);
   const viewer = { ...shared, role: "viewer" as const };
-  const downgraded = downgrade === "revoked" ? { ...shared, revoked: true } : viewer;
+  const downgraded = options.makeDowngraded(shared, viewer);
   await currentDb().meta.put({ key: "workspaces", value: [downgraded] });
   await lockVault();
   await openVault(initial.recoveryKey);
@@ -194,7 +186,7 @@ async function setupDowngradeQuarantineScenario(downgrade: "viewer" | "revoked")
     ownerId: initial.bundle.id,
     metadata: null,
   };
-  let remoteWorkspaces: Workspace[] = downgrade === "revoked" ? [personal] : [personal, viewer];
+  let remoteWorkspaces: Workspace[] = options.makeInitialRemote(personal, viewer);
   const uploaded: Mutation[] = [];
   const events = [rejectedEvent];
   vi.stubGlobal(
@@ -324,6 +316,7 @@ async function setupInconsistentHeadScenario(options: {
   version: number;
   received: number;
   error: string;
+  initialEvents: (confirmed: EncryptedItem) => SyncEvent[];
 }) {
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   onTestFinished(() => onlineSpy.mockRestore());
@@ -344,7 +337,7 @@ async function setupInconsistentHeadScenario(options: {
   await restore(text, initial.recoveryKey);
 
   const db = currentDb();
-  const events = options.received ? [syncEvent(confirmed, 3)] : [];
+  const events = options.initialEvents(confirmed);
   for (const event of events) await db.apply(event);
   const row = requireValue(await db.items.get(page.id));
   const queue = await db.queue.toArray();
@@ -368,11 +361,6 @@ async function setupInconsistentHeadScenario(options: {
   // Exercise the persistence boundary even if a stale conflict already exists locally.
   await db.conflicts.put(conflict);
   return { onlineSpy, db, page, conflict, row, queue, revisions };
-}
-
-async function createBackupText(format: "current" | "legacy", confirmed: EncryptedItem) {
-  if (format === "current") return (await backup(initial.recoveryKey)).text;
-  return JSON.stringify(await createBackup(initial.bundle, initial.keys, [confirmed], []));
 }
 
 function createSimpleSyncFetchMock(vaultId: string, event: SyncEvent, pushes: Mutation[]) {
@@ -605,13 +593,26 @@ it("refuses external attachment URLs and mismatched IDs from the server", async 
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(createUrl).toHaveBeenCalledTimes(2);
 });
-it.for(["gcm", "foreign-vault"] as const)(
-  "SA-05: rejects unauthenticated %s attachments without caching and recovers on valid retry",
-  async (kind) => {
+it.for([
+  {
+    kind: "gcm",
+    forge: async (_key: CryptoKey, good: Awaited<ReturnType<typeof encryptAttachment>>) => ({
+      ...good,
+      content: { ...good.content, data: encode(new Uint8Array(32)) },
+    }),
+  },
+  {
+    kind: "foreign-vault",
+    forge: async (key: CryptoKey, good: Awaited<ReturnType<typeof encryptAttachment>>) =>
+      encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id),
+  },
+])(
+  "SA-05: rejects unauthenticated $kind attachments without caching and recovers on valid retry",
+  async ({ forge }) => {
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
     const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([1, 2, 3]));
-    const forged = await forgeAttachment(kind, key, good);
+    const forged = await forge(key, good);
     const local = await uploadAttachment(new File(["local"], "local.txt"), createItem());
     await save({ ...createItem(), title: "unsent page" });
     const queue = await currentDb().queue.toArray();
@@ -829,9 +830,18 @@ it("preserves unsent attachments through viewer downgrade, backup, restore, and 
   expect(useVault.getState().pending).toBe(0);
 });
 
+const viewerDowngrade = {
+  makeDowngraded: (_shared: Workspace, viewer: Workspace) => viewer,
+  makeInitialRemote: (personal: Workspace, viewer: Workspace) => [personal, viewer],
+};
+const revokedDowngrade = {
+  makeDowngraded: (shared: Workspace) => ({ ...shared, revoked: true }),
+  makeInitialRemote: (personal: Workspace) => [personal],
+};
+
 it("preserves offline page edits through viewer restoration and quarantine (concurrent=false)", async () => {
   const { shared, page, personal, uploaded, setRemoteWorkspaces } =
-    await setupDowngradeQuarantineScenario("viewer");
+    await setupDowngradeQuarantineScenario(viewerDowngrade);
 
   setRemoteWorkspaces([personal, shared]);
   await syncNow();
@@ -842,11 +852,14 @@ it("preserves offline page edits through viewer restoration and quarantine (conc
   expect(useVault.getState().items[0]?.title).toBe("Offline edit");
 });
 
-it.for(["viewer", "revoked"] as const)(
-  "preserves offline page edits through %s restoration and quarantine (concurrent=true)",
-  async (downgrade) => {
+it.for([
+  { label: "viewer", config: viewerDowngrade },
+  { label: "revoked", config: revokedDowngrade },
+])(
+  "preserves offline page edits through $label restoration and quarantine (concurrent=true)",
+  async ({ config }) => {
     const { shared, key, page, queued, personal, events, uploaded, setRemoteWorkspaces } =
-      await setupDowngradeQuarantineScenario(downgrade);
+      await setupDowngradeQuarantineScenario(config);
 
     const latestPage = { ...page, title: "Concurrent edit" };
     const latest = await encryptItem(key, shared.id, 1, page.id, latestPage);
@@ -948,16 +961,20 @@ it("preserves a restored pending base version through rotation and sends against
   expect(useVault.getState().items[0]?.title).toBe("Offline edit");
 });
 
+const noInitialEvents = () => [] as SyncEvent[];
+const confirmedV3Event = (confirmed: EncryptedItem) => [syncEvent(confirmed, 3)];
+
 it.for([
-  { version: 2, received: 0, error: "巻き戻し" },
-  { version: 3, received: 3, error: "差し替え" },
-] as const)(
+  { version: 2, received: 0, error: "巻き戻し", initialEvents: noInitialEvents },
+  { version: 3, received: 3, error: "差し替え", initialEvents: confirmedV3Event },
+])(
   "rejects an inconsistent server head v$version after restore and protects automatic resolution",
-  async ({ version, received, error }) => {
+  async ({ version, received, error, initialEvents }) => {
     const { db, page, conflict, row, queue, revisions } = await setupInconsistentHeadScenario({
       version,
       received,
       error,
+      initialEvents,
     });
     await expect(syncNow()).rejects.toThrow(error);
     expect(await db.conflicts.get(page.id)).toEqual(conflict);
@@ -968,17 +985,53 @@ it.for([
 );
 
 it.for([
-  { choice: "local", version: 2, received: 0, error: "巻き戻し" },
-  { choice: "remote", version: 2, received: 0, error: "巻き戻し" },
-  { choice: "both", version: 2, received: 0, error: "巻き戻し" },
-  { choice: "local", version: 3, received: 3, error: "差し替え" },
-  { choice: "remote", version: 3, received: 3, error: "差し替え" },
-  { choice: "both", version: 3, received: 3, error: "差し替え" },
-] as const)(
+  {
+    choice: "local" as const,
+    version: 2,
+    received: 0,
+    error: "巻き戻し",
+    initialEvents: noInitialEvents,
+  },
+  {
+    choice: "remote" as const,
+    version: 2,
+    received: 0,
+    error: "巻き戻し",
+    initialEvents: noInitialEvents,
+  },
+  {
+    choice: "both" as const,
+    version: 2,
+    received: 0,
+    error: "巻き戻し",
+    initialEvents: noInitialEvents,
+  },
+  {
+    choice: "local" as const,
+    version: 3,
+    received: 3,
+    error: "差し替え",
+    initialEvents: confirmedV3Event,
+  },
+  {
+    choice: "remote" as const,
+    version: 3,
+    received: 3,
+    error: "差し替え",
+    initialEvents: confirmedV3Event,
+  },
+  {
+    choice: "both" as const,
+    version: 3,
+    received: 3,
+    error: "差し替え",
+    initialEvents: confirmedV3Event,
+  },
+])(
   "rejects an inconsistent server head v$version after restore and protects $choice resolution",
-  async ({ choice, version, received, error }) => {
+  async ({ choice, version, received, error, initialEvents }) => {
     const { onlineSpy, db, page, conflict, row, queue, revisions } =
-      await setupInconsistentHeadScenario({ version, received, error });
+      await setupInconsistentHeadScenario({ version, received, error, initialEvents });
     onlineSpy.mockReturnValue(false);
     await expect(resolve(page.id, choice)).rejects.toThrow(error);
     expect(await db.conflicts.get(page.id)).toEqual(conflict);
@@ -1030,11 +1083,22 @@ it("restores a viewer's confirmed snapshot offline without displaying new unsent
 });
 
 it.for([
-  { format: "current" as const, expectedRestoredVersion: 3, expectedBaseVersion: 3 },
-  { format: "legacy" as const, expectedRestoredVersion: undefined, expectedBaseVersion: 0 },
+  {
+    format: "current",
+    expectedRestoredVersion: 3,
+    expectedBaseVersion: 3,
+    makeBackup: async () => (await backup(initial.recoveryKey)).text,
+  },
+  {
+    format: "legacy",
+    expectedRestoredVersion: undefined,
+    expectedBaseVersion: 0,
+    makeBackup: async (confirmed: EncryptedItem) =>
+      JSON.stringify(await createBackup(initial.bundle, initial.keys, [confirmed], [])),
+  },
 ])(
   "syncs a confirmed version-three page restored from a $format backup",
-  async ({ format, expectedRestoredVersion, expectedBaseVersion }) => {
+  async ({ makeBackup, expectedRestoredVersion, expectedBaseVersion }) => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     onTestFinished(() => online.mockRestore());
     const vault = initial.bundle.vaults[0];
@@ -1043,7 +1107,7 @@ it.for([
     const confirmed = await encryptItem(key, vault.id, 1, page.id, page);
     const event = syncEvent(confirmed, 3);
     await currentDb().apply(event);
-    const text = await createBackupText(format, confirmed);
+    const text = await makeBackup(confirmed);
     await lockVault();
     closeAccountStore();
     await deleteAllAccountStores();

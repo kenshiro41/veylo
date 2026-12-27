@@ -202,18 +202,23 @@ it("keeps local edits through cancelled reauthentication and a committed leave w
     expect.objectContaining({ id: workspace.id, revoked: true }),
   );
 });
-function connectRecoveryKey(withRecovery: boolean) {
-  return withRecovery ? initial.recoveryKey : undefined;
-}
 it.for([
-  { mode: "register" as const, withRecovery: true, ceremony: "registration" as const },
-  { mode: "login" as const, withRecovery: false, ceremony: "authentication" as const },
+  {
+    mode: "register" as const,
+    recoveryKey: (): string | undefined => initial.recoveryKey,
+    ceremony: "registration" as const,
+  },
+  {
+    mode: "login" as const,
+    recoveryKey: (): string | undefined => undefined,
+    ceremony: "authentication" as const,
+  },
 ])(
   "connects an approved $mode session and validates the local account before syncing",
-  async ({ mode, withRecovery, ceremony }) => {
+  async ({ mode, recoveryKey, ceremony }) => {
     const fetch = createConnectFetch();
     vi.stubGlobal("fetch", fetch);
-    await connect(mode, connectRecoveryKey(withRecovery));
+    await connect(mode, recoveryKey());
     expect(useVault.getState()).toMatchObject({
       session: { approved: true },
       phase: "open",

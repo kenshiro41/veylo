@@ -61,9 +61,18 @@ it("allows cancelling the verification without retrying the protected request", 
   await rejected;
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-it.for(["click", "Escape"] as const)(
-  "dismisses a safety challenge over an existing dialog using %s and returns focus",
-  async (dismiss) => {
+it.for([
+  {
+    dismiss: "click",
+    triggerDismiss: async (cancel: ReturnType<typeof page.getByRole>) => cancel.click(),
+  },
+  {
+    dismiss: "Escape",
+    triggerDismiss: async () => userEvent.keyboard("{Escape}"),
+  },
+])(
+  "dismisses a safety challenge over an existing dialog using $dismiss and returns focus",
+  async ({ triggerDismiss }) => {
     const action = vi.fn();
     const close = vi.fn();
     flushSync(() =>
@@ -96,7 +105,7 @@ it.for(["click", "Escape"] as const)(
     expect(challenge.element().contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     expect(challenge.element().contains(document.activeElement)).toBe(true);
-    await dismissChallenge(dismiss, cancel);
+    await triggerDismiss(cancel);
     await rejected;
     await expect.element(challenge).not.toBeInTheDocument();
     expect(close).not.toHaveBeenCalled();
@@ -159,14 +168,6 @@ function createTurnstileVerifyFetch(verifyBodies: unknown[]) {
       ? Response.json({ ok: true })
       : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
   });
-}
-
-async function dismissChallenge(
-  dismiss: "click" | "Escape",
-  cancel: ReturnType<typeof page.getByRole>,
-) {
-  if (dismiss === "click") await cancel.click();
-  else await userEvent.keyboard("{Escape}");
 }
 
 function createTurnstileInvalidFetch() {

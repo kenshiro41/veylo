@@ -161,13 +161,6 @@ function createReauthUnlockFetch(
   });
 }
 
-function reauthAssertionFor(mode: "prf" | "grant", prfRaw: Uint8Array) {
-  return {
-    id: "cred-1",
-    clientExtensionResults: mode === "prf" ? { prf: { results: { first: prfRaw.buffer } } } : {},
-  };
-}
-
 function createGrantApprovalFetch(pending: Session, bundle: KeyBundle, getHasGrant: () => boolean) {
   return vi.fn(async (path: string) => {
     if (path === "/api/me") {
@@ -296,24 +289,6 @@ function createRotatedInviteFetch(
 
 function requestMethod(init?: RequestInit) {
   return init?.method ?? "GET";
-}
-
-function mutateSessionField(session: Session, change: "account" | "device" | "approval") {
-  const current = { ...session };
-  if (change === "account") current.userId = crypto.randomUUID();
-  if (change === "device") current.deviceId = crypto.randomUUID();
-  if (change === "approval") current.approved = false;
-  return current;
-}
-
-function settleRetainedProbe(
-  response: ReturnType<typeof Promise.withResolvers<Response>>,
-  reason: "rotated" | "503" | "offline",
-  session: Session,
-) {
-  if (reason === "offline") response.reject(new TypeError("offline"));
-  else if (reason === "503") response.resolve(new Response(null, { status: 503 }));
-  else response.resolve(Response.json(session));
 }
 
 it.for([
@@ -578,11 +553,23 @@ async function seedPasskeyVault(mode: "prf" | "grant") {
   return { bundle, deviceId, pair, prfRaw, grant };
 }
 
-it.for(["prf", "grant"] as const)(
-  "unlocks a locked passkey vault via reauth (%s) without starting a new login session",
-  async (mode) => {
+it.for([
+  {
+    mode: "prf" as const,
+    assertion: (prfRaw: Uint8Array) => ({
+      id: "cred-1",
+      clientExtensionResults: { prf: { results: { first: prfRaw.buffer } } },
+    }),
+  },
+  {
+    mode: "grant" as const,
+    assertion: () => ({ id: "cred-1", clientExtensionResults: {} }),
+  },
+])(
+  "unlocks a locked passkey vault via reauth ($mode) without starting a new login session",
+  async ({ mode, assertion }) => {
     const { bundle, deviceId, pair, prfRaw, grant } = await seedPasskeyVault(mode);
-    passkey.authentication.mockResolvedValueOnce(reauthAssertionFor(mode, prfRaw));
+    passkey.authentication.mockResolvedValueOnce(assertion(prfRaw));
     const fetch = createReauthUnlockFetch(bundle, deviceId, pair, grant);
     vi.stubGlobal("fetch", fetch);
     await unlockWithPasskey();
@@ -908,12 +895,22 @@ it("waits for cookie rotation after a delayed invitation 401 without replaying t
   ]);
 });
 
-it.for(["account", "device", "approval"] as const)(
-  "ends the old cloud session when a 401 probe detects a change in %s",
-  async (change) => {
+it.for([
+  {
+    change: "account",
+    mutate: (session: Session) => ({ ...session, userId: crypto.randomUUID() }),
+  },
+  {
+    change: "device",
+    mutate: (session: Session) => ({ ...session, deviceId: crypto.randomUUID() }),
+  },
+  { change: "approval", mutate: (session: Session) => ({ ...session, approved: false }) },
+])(
+  "ends the old cloud session when a 401 probe detects a change in $change",
+  async ({ mutate }) => {
     const session = testSession();
     useVault.setState({ session });
-    const current = mutateSessionField(session, change);
+    const current = mutate(session);
     vi.stubGlobal("fetch", async () => Response.json(current));
     report(new ApiError(401, { error: "SESSION_EXPIRED" }));
     await expect.poll(() => useVault.getState().session).toBeNull();
@@ -921,9 +918,25 @@ it.for(["account", "device", "approval"] as const)(
   },
 );
 
-it.for(["rotated", "503", "offline"] as const)(
-  "verifies ordinary HTTP 401 against the current cookie and retains session (%s)",
-  async (reason) => {
+it.for([
+  {
+    reason: "rotated",
+    settle: (response: ReturnType<typeof Promise.withResolvers<Response>>, session: Session) =>
+      response.resolve(Response.json(session)),
+  },
+  {
+    reason: "503",
+    settle: (response: ReturnType<typeof Promise.withResolvers<Response>>) =>
+      response.resolve(new Response(null, { status: 503 })),
+  },
+  {
+    reason: "offline",
+    settle: (response: ReturnType<typeof Promise.withResolvers<Response>>) =>
+      response.reject(new TypeError("offline")),
+  },
+])(
+  "verifies ordinary HTTP 401 against the current cookie and retains session ($reason)",
+  async ({ settle }) => {
     const session = testSession(false);
     useVault.setState({ session });
     const response = Promise.withResolvers<Response>();
@@ -931,7 +944,7 @@ it.for(["rotated", "503", "offline"] as const)(
     vi.stubGlobal("fetch", fetch);
     report(new ApiError(401, { error: "SESSION_EXPIRED" }));
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-    settleRetainedProbe(response, reason, session);
+    settle(response, session);
     await vi.waitFor(() => expect(useVault.getState().error).not.toBe(""));
     expect(useVault.getState().session).toBe(session);
     expect(fetch).toHaveBeenCalledOnce();

@@ -487,12 +487,15 @@ it("routes workspace sync sockets for workspace members and rejects legacy per-p
   expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
 });
 
-it.for(["notes", undefined] as const)(
-  "rejects workspace sync sockets and legacy per-page shared sockets when vault kind is %s",
-  async (kind) => {
+it.for([
+  { label: "notes", vaultEntry: (workspaceId: string) => ({ id: workspaceId, kind: "notes" }) },
+  { label: "undefined", vaultEntry: () => undefined },
+])(
+  "rejects workspace sync sockets and legacy per-page shared sockets when vault kind is $label",
+  async ({ vaultEntry }) => {
     const id = crypto.randomUUID();
     const workspaceId = crypto.randomUUID();
-    accounts.vault.mockResolvedValue(vaultEntryForKind(workspaceId, kind));
+    accounts.vault.mockResolvedValue(vaultEntry(workspaceId));
     const forward = vi
       .fn<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
@@ -561,8 +564,4 @@ function mockWorkspaceOrPersonalVault<T extends object>(workspaceId: string, per
     vaultId === workspaceId
       ? { id: workspaceId, userId, kind: "workspace", deleted: false, keyVersion: 101 }
       : { ...personal, userId, deleted: false };
-}
-
-function vaultEntryForKind(workspaceId: string, kind: "notes" | undefined) {
-  return kind ? { id: workspaceId, kind } : undefined;
 }

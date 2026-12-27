@@ -147,11 +147,10 @@ it("binds challenges and limits reauth allowCredentials to the current user with
     expect.objectContaining({ purpose: "login", userId, sessionId: null }) as unknown,
   );
 });
-function invalidUserHandleResponses(purpose: "login" | "reauth") {
+function commonInvalidUserHandleResponses() {
   return [
     undefined,
     null,
-    ...(purpose === "login" ? [{}] : []),
     { userHandle: null },
     { userHandle: 123 },
     { userHandle: "" },
@@ -162,16 +161,15 @@ function invalidUserHandleResponses(purpose: "login" | "reauth") {
   ];
 }
 
-function challengeSessionId(purpose: "login" | "reauth") {
-  return purpose === "reauth" ? session.id : null;
-}
-
-it.for(["login", "reauth"] as const)(
-  "rejects invalid user handles during %s without side effects",
-  async (purpose) => {
+it.for([
+  { purpose: "login" as const, extraResponses: [{}] },
+  { purpose: "reauth" as const, extraResponses: [] },
+])(
+  "rejects invalid user handles during $purpose without side effects",
+  async ({ purpose, extraResponses }) => {
     authentication();
     const { deviceProof } = await makeDeviceProof(purpose, "challenge");
-    const invalidResponses = invalidUserHandleResponses(purpose);
+    const invalidResponses = [...extraResponses, ...commonInvalidUserHandleResponses()];
     for (const response of invalidResponses) {
       expect(
         await result(
@@ -239,12 +237,16 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
     ),
   ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
 });
-it.for(["login", "reauth"] as const)(
-  "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified %s assertions",
-  async (purpose) => {
+it.for([
+  { purpose: "login" as const, sessionId: (): string | null => null },
+  { purpose: "reauth" as const, sessionId: (): string | null => session.id },
+])(
+  "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified $purpose assertions",
+  async ({ purpose, sessionId }) => {
     authentication();
     const { deviceProof } = await makeDeviceProof(purpose, "challenge");
     const otherUserId = crypto.randomUUID();
+    const challengeSessionId = sessionId();
 
     // 1. Unregistered credential -> PASSKEY_INVALID
     accounts.passkey.mockResolvedValueOnce(undefined);
@@ -262,7 +264,7 @@ it.for(["login", "reauth"] as const)(
     // 2. Registered credential belonging to another account + invalid signature -> PASSKEY_INVALID (not ACCOUNT_MISMATCH)
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: challengeSessionId(purpose),
+      sessionId: challengeSessionId,
       deviceId,
       challenge: "challenge",
     });
@@ -281,7 +283,7 @@ it.for(["login", "reauth"] as const)(
     // 3. Registered credential belonging to another account + verified: false -> PASSKEY_INVALID
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: challengeSessionId(purpose),
+      sessionId: challengeSessionId,
       deviceId,
       challenge: "challenge",
     });
@@ -300,7 +302,7 @@ it.for(["login", "reauth"] as const)(
     // 4. Registered credential belonging to another account + valid signature -> ACCOUNT_MISMATCH
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: challengeSessionId(purpose),
+      sessionId: challengeSessionId,
       deviceId,
       challenge: "challenge",
     });

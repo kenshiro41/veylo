@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { synchronize } from "./index";
 import { encrypted, registerFixtureHooks, server, store } from "./sync.fixture";
 
@@ -17,9 +17,13 @@ it("keeps the verified prefix and replays the uncommitted page safely", async ()
   await db.meta.put({ key: "cursor", value: 0 });
   const pullOnly = { pull: transport.pull.bind(transport) };
 
-  await expect(
-    synchronize(db, pullOnly, undefined, failValidationForItem(second.id)),
-  ).rejects.toThrow("validation interrupted");
+  const validate = vi
+    .fn<() => Promise<true>>()
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("validation interrupted"));
+  await expect(synchronize(db, pullOnly, undefined, validate)).rejects.toThrow(
+    "validation interrupted",
+  );
 
   expect((await db.items.get(first.id))?.item).toEqual(first);
   expect(await db.revisions.get(first.revisionId)).toMatchObject({ version: 1 });
@@ -61,12 +65,6 @@ it("rolls back the entire validated batch on a later revision write failure", as
   expect(await db.revisions.count()).toBe(2);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
 });
-
-function failValidationForItem(targetId: string) {
-  return async (item: { id: string }) => {
-    if (item.id === targetId) throw new Error("validation interrupted");
-  };
-}
 
 function failRevisionWriteForKey(targetKey: string) {
   return (key: string) => {

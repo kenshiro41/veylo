@@ -28,14 +28,24 @@ afterEach(() => {
   container.remove();
 });
 
+const importFailureError = new Error("Import storage failed");
 it.for([
-  { outcome: "success" as const, reportError: null as Error | null },
-  { outcome: "failure" as const, reportError: new Error("Import storage failed") },
+  {
+    outcome: "success",
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<void>>) => deferred.resolve(),
+    expectedCalls: [] as unknown[][],
+  },
+  {
+    outcome: "failure",
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<void>>) =>
+      deferred.reject(importFailureError),
+    expectedCalls: [[importFailureError]] as unknown[][],
+  },
 ])(
   "does not close another dialog after a closed import's $outcome",
-  async ({ outcome, reportError }) => {
-    const { pending, finish } = createImportOutcome(outcome, reportError);
-    actions.save.mockReturnValue(pending);
+  async ({ settle, expectedCalls }) => {
+    const deferred = Promise.withResolvers<void>();
+    actions.save.mockReturnValue(deferred.promise);
     const close = vi.fn();
     flushSync(() => root.render(createElement(NotionImportForm, { close })));
     await page
@@ -46,11 +56,11 @@ it.for([
     await button.click();
     expect(actions.save).toHaveBeenCalledTimes(1);
     flushSync(() => root.render(createElement("div", null, "Another dialog")));
-    finish();
+    settle(deferred);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(close).not.toHaveBeenCalled();
     expect(container.textContent).toBe("Another dialog");
-    expect(actions.report.mock.calls).toEqual(expectedReportCalls(reportError));
+    expect(actions.report.mock.calls).toEqual(expectedCalls);
   },
 );
 
@@ -69,15 +79,3 @@ it("clears a previous preview and prevents saving when parsing the next file fai
   expect(actions.save).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 });
-
-function createImportOutcome(outcome: "success" | "failure", error: Error | null) {
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve, reject) => {
-    finish = () => (outcome === "success" ? resolve() : reject(error));
-  });
-  return { pending, finish };
-}
-
-function expectedReportCalls(error: Error | null) {
-  return error ? [[error]] : [];
-}

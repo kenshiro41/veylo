@@ -1356,16 +1356,36 @@ it("offers legacy key enrollment only when the login cookie matches the requeste
 });
 
 it.for([
-  { status: "revoked", responseStatus: 401, error: "DEVICE_REVOKED" },
-  { status: "rejected", responseStatus: 401, error: "SESSION_EXPIRED" },
-  { status: null, responseStatus: 401, error: "SESSION_EXPIRED" },
-  { status: "pending", responseStatus: 403, error: "DEVICE_APPROVAL_REQUIRED" },
+  {
+    status: "revoked",
+    deviceRecord: () => ({ id: deviceId, userId, status: "revoked" }),
+    responseStatus: 401,
+    error: "DEVICE_REVOKED",
+  },
+  {
+    status: "rejected",
+    deviceRecord: () => ({ id: deviceId, userId, status: "rejected" }),
+    responseStatus: 401,
+    error: "SESSION_EXPIRED",
+  },
+  {
+    status: "missing",
+    deviceRecord: () => null,
+    responseStatus: 401,
+    error: "SESSION_EXPIRED",
+  },
+  {
+    status: "pending",
+    deviceRecord: () => ({ id: deviceId, userId, status: "pending" }),
+    responseStatus: 403,
+    error: "DEVICE_APPROVAL_REQUIRED",
+  },
 ])(
   "rejects reauthentication for device status $status",
-  async ({ status, responseStatus, error }) => {
+  async ({ deviceRecord, responseStatus, error }) => {
     authentication();
     const { deviceProof } = await makeDeviceProof("reauth", "challenge");
-    accounts.deviceById.mockResolvedValueOnce(deviceRecordForStatus(status));
+    accounts.deviceById.mockResolvedValueOnce(deviceRecord());
     expect(
       await result(
         await call(
@@ -1880,8 +1900,4 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
 function mockDevicesById<T extends { id: string }>(records: readonly T[]) {
   const byId = new Map(records.map((record) => [record.id, record]));
   return async (_u: string, id: string) => byId.get(id);
-}
-
-function deviceRecordForStatus(status: string | null) {
-  return status ? { id: deviceId, userId, status } : null;
 }

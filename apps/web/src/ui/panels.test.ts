@@ -568,10 +568,13 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
   expect(mocks.restoreRevision).toHaveBeenCalledTimes(2);
 });
 
-it.for(["page", "account"] as const)("discards selected history on %s change", async (scope) => {
+it.for([
+  { scope: "page", changeScope: () => useVault.setState({ selected: crypto.randomUUID() }) },
+  { scope: "account", changeScope: () => useVault.setState({ accountId: crypto.randomUUID() }) },
+])("discards selected history on $scope change", async ({ changeScope }) => {
   await previewRevision([{ type: "paragraph", content: "Previous private content" }]);
   mocks.history.mockResolvedValue({ items: [], nextCursor: null, hasMore: false, reset: false });
-  switchHistoryScope(scope);
+  changeScope();
   await expect.element(page.getByText("Previous private content")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
 });
@@ -743,8 +746,3 @@ it("renders pageBreak and table headerCols in PagePreview", async () => {
   expect(table.querySelector('th[scope="row"]')?.textContent).toBe("RowHead");
   expect(table.querySelector("td")?.textContent).toBe("BodyCell");
 });
-
-function switchHistoryScope(scope: "page" | "account") {
-  if (scope === "page") useVault.setState({ selected: crypto.randomUUID() });
-  else useVault.setState({ accountId: crypto.randomUUID() });
-}

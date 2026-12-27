@@ -23,21 +23,41 @@ import { decryptItem, encryptAttachment, encryptItem } from "@veylo/crypto";
 import { syncEvent } from "../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../tests/fixtures/required";
 registerFixtureHooks();
-it.for(["quota", "abort"] as const)(
-  "retains the last encrypted save and retries after a late %s failure",
-  async (failure) => {
+it.for([
+  {
+    failure: "quota",
+    expectedAlert: "保存領域が不足",
+    createInterrupt: () =>
+      function (
+        this: { onsuccess?: (key: string) => void },
+        _key: unknown,
+        _row: unknown,
+        _tx: { abort(): void },
+      ) {
+        throw new DOMException("disk full", "QuotaExceededError");
+      },
+  },
+  {
+    failure: "abort",
+    expectedAlert: "保存処理が中断",
+    createInterrupt: () =>
+      function (
+        this: { onsuccess?: (key: string) => void },
+        _key: unknown,
+        _row: unknown,
+        tx: { abort(): void },
+      ) {
+        this.onsuccess = () => tx.abort();
+      },
+  },
+])(
+  "retains the last encrypted save and retries after a late $failure failure",
+  async ({ expectedAlert, createInterrupt }) => {
     const { a } = await workspace();
     const db = currentDb();
     const previous = await db.items.get(a.id);
     const queue = await db.queue.toArray();
-    function interrupt(
-      this: { onsuccess?: (key: string) => void },
-      _key: unknown,
-      _row: unknown,
-      tx: { abort(): void },
-    ) {
-      injectLocalSaveFailure(this, failure, tx);
-    }
+    const interrupt = createInterrupt();
     db.queue.hook("creating", interrupt);
     try {
       await page.getByLabelText("ページタイトル").fill("Retry title");
@@ -45,7 +65,7 @@ it.for(["quota", "abort"] as const)(
         .element(page.getByRole("button", { name: "この端末への保存に失敗" }))
         .toBeVisible();
       await expect
-        .element(page.getByRole("alert").filter({ hasText: expectedLocalSaveAlert(failure) }))
+        .element(page.getByRole("alert").filter({ hasText: expectedAlert }))
         .toBeVisible();
       expect(await db.items.get(a.id)).toEqual(previous);
       expect(await db.queue.toArray()).toEqual(queue);
@@ -486,16 +506,3 @@ it("commits IME title edits once without saving intermediate pre-edit kana and f
     hidden.mockRestore();
   }
 });
-
-function injectLocalSaveFailure(
-  context: { onsuccess?: (key: string) => void },
-  failure: "quota" | "abort",
-  tx: { abort(): void },
-) {
-  if (failure === "quota") throw new DOMException("disk full", "QuotaExceededError");
-  context.onsuccess = () => tx.abort();
-}
-
-function expectedLocalSaveAlert(failure: "quota" | "abort") {
-  return failure === "quota" ? "保存領域が不足" : "保存処理が中断";
-}

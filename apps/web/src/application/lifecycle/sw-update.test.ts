@@ -442,16 +442,6 @@ function stubUndefinedServiceWorker() {
   };
 }
 
-function dispatchRecoveryTrigger(trigger: "online" | "visibilitychange" | "vite:preloadError") {
-  if (trigger === "visibilitychange") {
-    withDocumentHidden(false, () => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    return;
-  }
-  window.dispatchEvent(new Event(trigger));
-}
-
 it("safely ignores an undefined navigator.serviceWorker property (e.g., blocked service workers)", () => {
   onTestFinished(stubUndefinedServiceWorker());
   const reportError = vi.fn();
@@ -504,9 +494,22 @@ it("safely ignores register() resolving to undefined without reporting an error"
   expect(useAppUpdate.getState()).toEqual({ status: "idle" });
 });
 
-it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
-  "retries initial registration failure on %s and resumes normal update monitoring without reloading or locking",
-  async (trigger) => {
+it.for([
+  { trigger: "online", dispatch: () => window.dispatchEvent(new Event("online")) },
+  {
+    trigger: "visibilitychange",
+    dispatch: () =>
+      withDocumentHidden(false, () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      }),
+  },
+  {
+    trigger: "vite:preloadError",
+    dispatch: () => window.dispatchEvent(new Event("vite:preloadError")),
+  },
+])(
+  "retries initial registration failure on $trigger and resumes normal update monitoring without reloading or locking",
+  async ({ dispatch }) => {
     const current = new MockWorker(gen1, "activated");
     const reg = new MockRegistration();
     reg.active = current;
@@ -547,7 +550,7 @@ it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
     expect(sw.register).toHaveBeenCalledTimes(1);
     expect(useAppUpdate.getState()).toEqual({ status: "idle" });
 
-    dispatchRecoveryTrigger(trigger);
+    dispatch();
 
     await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(2));
     expect(onRegisterError).toHaveBeenCalledOnce();

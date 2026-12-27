@@ -511,7 +511,7 @@ it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONF
     "verify前の最新名",
   );
   server.setOnSpareOptionsRequest(
-    onFirstCall(() => {
+    vi.fn().mockImplementationOnce(() => {
       server.setServerEncryptedDisplayName(conflictRetryEnvelope);
     }),
   );
@@ -680,7 +680,18 @@ it("serializes delayed post-spare GET with external rename + normal refresh and 
   const staleBEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "古いB");
   const externalCEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "外部改名C");
 
-  const { delayedMeStarted, delayedMeRelease } = delaySecondMeRequest(server);
+  const delayedMeStarted = Promise.withResolvers<void>();
+  const delayedMeRelease = Promise.withResolvers<Session | undefined>();
+  // Call 1 is resolveDisplayNameForSparePasskey before /options; Call 2 is post-spare reconcile.
+  server.setOnMeRequest(
+    vi
+      .fn<() => Promise<Session | undefined> | undefined>()
+      .mockReturnValueOnce(undefined)
+      .mockImplementationOnce(() => {
+        delayedMeStarted.resolve();
+        return delayedMeRelease.promise;
+      }),
+  );
 
   passkey.registration.mockReset();
   passkey.registration.mockImplementationOnce(async () => {
@@ -807,30 +818,6 @@ function spyDelayedDisplayNamePut(store: Awaited<ReturnType<typeof openAccountSt
     });
   });
   return { putStarted, putDeferred };
-}
-
-function onFirstCall(fn: () => void) {
-  let calls = 0;
-  return () => {
-    calls += 1;
-    if (calls === 1) fn();
-  };
-}
-
-function delaySecondMeRequest(server: ReturnType<typeof mockDisplayNameServer>) {
-  const delayedMeStarted = Promise.withResolvers<void>();
-  const delayedMeRelease = Promise.withResolvers<Session | undefined>();
-  let meCalls = 0;
-  server.setOnMeRequest(() => {
-    meCalls += 1;
-    // Call 1 is resolveDisplayNameForSparePasskey before /options; Call 2 is post-spare reconcile.
-    if (meCalls === 2) {
-      delayedMeStarted.resolve();
-      return delayedMeRelease.promise;
-    }
-    return undefined;
-  });
-  return { delayedMeStarted, delayedMeRelease };
 }
 
 function spyRejectIdbDisplayNamePut() {

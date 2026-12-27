@@ -42,22 +42,51 @@ vi.mock("@simplewebauthn/browser", () => ({
   ),
 }));
 registerFixtureHooks();
-it.for(["coalesced", "in-flight", "legacy in-flight"])(
-  "keeps coalesced history ordered across sync (%s)",
-  async (mode) => {
-    const inFlight = mode !== "coalesced";
+it.for([
+  {
+    mode: "coalesced",
+    seedLegacy: async () => {},
+    beforeSync: async (edit: () => Promise<void>) => edit(),
+    onFirstPush: async () => {},
+  },
+  {
+    mode: "in-flight",
+    seedLegacy: async () => {},
+    beforeSync: async () => {},
+    onFirstPush: async (edit: () => Promise<void>) => edit(),
+  },
+  {
+    mode: "legacy in-flight",
+    seedLegacy: async (itemId: string) => {
+      const encrypted = requireValue(await currentDb().items.get(itemId)).item;
+      await currentDb().revisions.put(
+        withHistoryOrder({
+          id: encrypted.revisionId,
+          itemId,
+          item: encrypted,
+        }),
+      );
+    },
+    beforeSync: async () => {},
+    onFirstPush: async (edit: () => Promise<void>) => edit(),
+  },
+])(
+  "keeps coalesced history ordered across sync ($mode)",
+  async ({ seedLegacy, beforeSync, onFirstPush }) => {
     const item = createItem();
     const clock = vi.spyOn(Date, "now").mockReturnValue(300);
     await save(item);
-    await maybeSeedLegacyRevision(mode, item.id);
+    await seedLegacy(item.id);
     const edit = async () => {
       clock.mockReturnValue(200);
       await save({ ...item, title: "second save" });
       clock.mockReturnValue(100);
       await save({ ...item, title: "third save" });
     };
-    await maybeRunBeforeSync(inFlight, edit);
-    const transport = createCoalescedTransport(inFlight, edit);
+    await beforeSync(edit);
+    const transport = createCoalescedTransport(
+      vi.fn(async () => {}).mockImplementationOnce(() => onFirstPush(edit)),
+    );
     const expected = ["third save", "second save", item.title];
     await synchronize(currentDb(), transport);
     expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
@@ -103,14 +132,22 @@ it("rejects an incorrect recovery key and clears decrypted state after encounter
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
 });
 it.for([
-  { kind: "unknown-vault" as const, expectedError: "不正な保管庫" },
-  { kind: "payload-id" as const, expectedError: "識別情報" },
-])("refuses $kind stored items when unlocking", async ({ kind, expectedError }) => {
+  {
+    kind: "unknown-vault",
+    expectedError: "不正な保管庫",
+    selectVaultId: () => crypto.randomUUID(),
+  },
+  {
+    kind: "payload-id",
+    expectedError: "識別情報",
+    selectVaultId: (vaultId: string) => vaultId,
+  },
+])("refuses $kind stored items when unlocking", async ({ selectVaultId, expectedError }) => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
   const encrypted = await encryptItem(
     requireValue(initial.keys.get(vault.id)),
-    targetVaultIdForCorruptCase(kind, vault.id),
+    selectVaultId(vault.id),
     1,
     item.id,
     { ...item, id: crypto.randomUUID() },
@@ -360,28 +397,11 @@ it("rolls back a late ACK abort and retries the same mutation", async () => {
   expect(useVault.getState().syncStatus).toBe("同期済み");
 });
 
-async function maybeSeedLegacyRevision(mode: string, itemId: string) {
-  if (mode !== "legacy in-flight") return;
-  const encrypted = requireValue(await currentDb().items.get(itemId)).item;
-  await currentDb().revisions.put(
-    withHistoryOrder({
-      id: encrypted.revisionId,
-      itemId,
-      item: encrypted,
-    }),
-  );
-}
-
-async function maybeRunBeforeSync(inFlight: boolean, edit: () => Promise<void>) {
-  if (!inFlight) await edit();
-}
-
-function createCoalescedTransport(inFlight: boolean, edit: () => Promise<void>) {
-  let pushes = 0;
+function createCoalescedTransport(onPush: () => Promise<void>) {
   const events: SyncEvent[] = [];
   return {
     async push(mutation: Mutation) {
-      if (++pushes === 1 && inFlight) await edit();
+      await onPush();
       const event = syncEvent(mutation.item, mutation.baseVersion + 1);
       events.push(event);
       return event;
@@ -391,10 +411,6 @@ function createCoalescedTransport(inFlight: boolean, edit: () => Promise<void>) 
       return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
     },
   };
-}
-
-function targetVaultIdForCorruptCase(kind: "unknown-vault" | "payload-id", vaultId: string) {
-  return kind === "unknown-vault" ? crypto.randomUUID() : vaultId;
 }
 
 function createAttachmentUploadSyncHandler(attachmentId: string) {

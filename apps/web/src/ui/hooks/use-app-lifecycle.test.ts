@@ -201,13 +201,18 @@ it("reports initialization and automatic lock failures", async () => {
     expect.objectContaining({ message: "Lock failed" }) as unknown,
   );
 });
-it.for(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
-  "checks the idle deadline before accepting %s after suspension",
-  async (event) => {
+it.for([
+  { event: "pointerdown", target: () => window },
+  { event: "keydown", target: () => window },
+  { event: "focus", target: () => window },
+  { event: "visibilitychange", target: () => document },
+  { event: "pageshow", target: () => window },
+])(
+  "checks the idle deadline before accepting $event after suspension",
+  async ({ event, target }) => {
     mount();
     vi.setSystemTime(Date.now() + 300001);
-    const target = lifecycleEventTarget(event);
-    target.dispatchEvent(new Event(event));
+    target().dispatchEvent(new Event(event));
     await Promise.resolve();
     expect(vault.lock).toHaveBeenCalledOnce();
   },
@@ -296,7 +301,3 @@ it("keeps lifecycle subscriptions and the original idle deadline while screens c
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.lock).toHaveBeenCalledOnce();
 });
-
-function lifecycleEventTarget(event: string) {
-  return event === "visibilitychange" ? document : window;
-}

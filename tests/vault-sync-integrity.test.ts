@@ -130,20 +130,36 @@ it.for(["ciphertext", "document", "revision"] as const)(
     await expectLocalPagePreserved(item, before, revisions);
   },
 );
+const clearQueue = () => currentDb().queue.clear();
+const keepQueue = async () => {};
+const skipRealtime = async () => () => {};
+const deliverRealtime = async (
+  receive: () => ((event: { data: string }) => void) | undefined,
+  pageId: string,
+  cursor: number,
+) => {
+  const stop = requireValue(watchVault());
+  await expect.poll(() => typeof receive()).toBe("function");
+  requireValue(receive())({
+    data: JSON.stringify({ type: "sync", pageId, cursor }),
+  });
+  return stop;
+};
+
 it.for([
-  ["pull", "crdt"],
-  ["conflict", "crdt"],
-  ["realtime", "crdt"],
-  ["pull", "payload-id"],
-  ["pull", "tombstone"],
-  ["pull", "schema"],
-  ["pull", "json"],
+  { channel: "pull", invalid: "crdt", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "conflict", invalid: "crdt", prepareQueue: keepQueue, deliver: skipRealtime },
+  { channel: "realtime", invalid: "crdt", prepareQueue: clearQueue, deliver: deliverRealtime },
+  { channel: "pull", invalid: "payload-id", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "pull", invalid: "tombstone", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "pull", invalid: "schema", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "pull", invalid: "json", prepareQueue: clearQueue, deliver: skipRealtime },
 ])(
-  "isolates an authenticated %s update with invalid %s, syncs later pages, and restores good history",
-  async ([channel, invalid]) => {
+  "isolates an authenticated $channel update with invalid $invalid, syncs later pages, and restores good history",
+  async ({ invalid, prepareQueue, deliver }) => {
     const item = createItem();
     await save(item);
-    await clearQueueUnlessConflict(channel);
+    await prepareQueue();
     const good = requireValue(await currentDb().items.get(item.id)).item;
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
@@ -161,7 +177,7 @@ it.for([
     const receive = stubRealtimeUpdates();
     vi.stubGlobal("fetch", createCasFetch(syncState, events, true));
     useVault.setState({ session: testSession() });
-    const stop = await maybeDeliverRealtimeUpdate(channel, receive, bad.id, events[0].cursor);
+    const stop = await deliver(receive, bad.id, events[0].cursor);
     onTestFinished(stop);
     await syncNow();
     expect((await currentDb().items.get(item.id))?.item).toEqual(good);
@@ -370,25 +386,6 @@ function createCasFetch(
     }
     return syncPullResponse(path, events);
   });
-}
-
-async function clearQueueUnlessConflict(channel: string) {
-  if (channel !== "conflict") await currentDb().queue.clear();
-}
-
-async function maybeDeliverRealtimeUpdate(
-  channel: string,
-  receive: () => ((event: { data: string }) => void) | undefined,
-  pageId: string,
-  cursor: number,
-) {
-  if (channel !== "realtime") return () => {};
-  const stop = requireValue(watchVault());
-  await expect.poll(() => typeof receive()).toBe("function");
-  requireValue(receive())({
-    data: JSON.stringify({ type: "sync", pageId, cursor }),
-  });
-  return stop;
 }
 
 function createForgedConflictFetch(remote: EncryptedItem) {

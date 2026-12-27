@@ -1551,12 +1551,31 @@ it("keeps server-approved vault locked without user-provided confirmation", asyn
   expect(await currentDb().bundle()).toBeUndefined();
 });
 
-it.for([false, true])(
-  "requires and consumes the out-of-band approval before PRF (%s) or Grant unlock",
-  async (prf) => {
+it.for([
+  {
+    label: "Grant",
+    createCredential: async () => undefined,
+    prepareAuth: () => {},
+  },
+  {
+    label: "PRF",
+    createCredential: async () => ({
+      id: "cred-1",
+      key: await derivePasskeyKey(new Uint8Array(32).fill(7), "cred-1"),
+    }),
+    prepareAuth: () => {
+      passkey.authentication.mockResolvedValueOnce({
+        id: "cred-1",
+        clientExtensionResults: { prf: { results: { first: new Uint8Array(32).fill(7).buffer } } },
+      });
+    },
+  },
+])(
+  "requires and consumes the out-of-band approval before $label unlock",
+  async ({ createCredential, prepareAuth }) => {
     const target = await generateDeviceKeyPair(crypto.randomUUID());
     const approver = await generateDeviceKeyPair(crypto.randomUUID());
-    const credential = await optionalPrfCredential(prf);
+    const credential = await createCredential();
     const synced = await setupSyncedVault(generateRecoveryKey(), credential);
     const claimedSign = approver.signPublicKey;
     const grant = await wrapVaultAccessKeyForDevice({
@@ -1610,7 +1629,7 @@ it.for([false, true])(
     const targetStore = await openAccountStore(synced.bundle.id);
     registerAccount(synced.bundle.id, "cloud", true);
     await targetStore.meta.put({ key: "deviceIdentity", value: target });
-    mockOptionalPrfAuthentication(prf);
+    prepareAuth();
 
     await connect("login");
     const request = requireValue(await loadApprovalRequest(targetStore, session));
@@ -1672,9 +1691,15 @@ it("rotates after direct pairing resolves an uncertain approval while retaining 
   expect(state.grants.get(dev2)?.accessKeyVersion).toBe(2);
 });
 
-it.for(["closed", "expired"] as const)(
-  "does not publish a grant or pin when an OOB request is %s during reauthentication",
-  async (outcome) => {
+it.for([
+  { outcome: "closed", invalidate: (requestId: string) => incomingApproval.clear(requestId) },
+  {
+    outcome: "expired",
+    invalidate: (requestId: string) => incomingApproval.limit(requestId, performance.now() - 1),
+  },
+])(
+  "does not publish a grant or pin when an OOB request is $outcome during reauthentication",
+  async ({ invalidate }) => {
     const state = emptyCloudState(crypto.randomUUID());
     const cloud = createCloudStub(state);
     const peer = await generateDeviceKeyPair(crypto.randomUUID());
@@ -1714,7 +1739,7 @@ it.for(["closed", "expired"] as const)(
     const assertion = { id: "authentication-response", clientExtensionResults: {} };
     passkey.authentication.mockClear();
     passkey.authentication.mockImplementationOnce(async () => {
-      invalidateIncomingApproval(outcome, payload.requestId);
+      invalidate(payload.requestId);
       return assertion;
     });
     onTestFinished(() => incomingApproval.clear());
@@ -2332,11 +2357,6 @@ function stubUnconfirmedApprovedLoginFetch(
   );
 }
 
-async function optionalPrfCredential(prf: boolean) {
-  if (!prf) return undefined;
-  return { id: "cred-1", key: await derivePasskeyKey(new Uint8Array(32).fill(7), "cred-1") };
-}
-
 function stubRecordingHandlersFetch(handlers: Map<string, () => Response>, calls: string[]) {
   vi.stubGlobal(
     "fetch",
@@ -2345,14 +2365,6 @@ function stubRecordingHandlersFetch(handlers: Map<string, () => Response>, calls
       return handlers.get(path)?.() ?? syncPullResponse(path, []);
     }),
   );
-}
-
-function mockOptionalPrfAuthentication(prf: boolean) {
-  if (!prf) return;
-  passkey.authentication.mockResolvedValueOnce({
-    id: "cred-1",
-    clientExtensionResults: { prf: { results: { first: new Uint8Array(32).fill(7).buffer } } },
-  });
 }
 
 function stubOobApprovalFetch({
@@ -2381,11 +2393,6 @@ function stubOobApprovalFetch({
       return cloud(path, init);
     }),
   );
-}
-
-function invalidateIncomingApproval(outcome: "closed" | "expired", requestId: string) {
-  if (outcome === "closed") incomingApproval.clear(requestId);
-  else incomingApproval.limit(requestId, performance.now() - 1);
 }
 
 function stubOobRegistrationFetch(

@@ -84,23 +84,24 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   expect(await accounts.startPasskeySession(session, credential.id, "approved")).toBe(true);
 });
 
-function applyDeviceRaceAction(
-  db: D1AccountRepository,
-  userId: string,
-  deviceId: string,
-  action: "revoke" | "reject" | "approve",
-) {
-  return action === "reject"
-    ? db.rejectDevice(userId, deviceId)
-    : db.changeDevice(userId, deviceId, action);
-}
-
 it.for([
-  ["approved", "revoke", "revoked"],
-  ["pending", "reject", "rejected"],
-] as const)(
-  "does not start a session for a device read as %s after %s wins the race",
-  async ([expectedStatus, action, currentStatus]) => {
+  {
+    expectedStatus: "approved" as const,
+    action: "revoke",
+    currentStatus: "revoked",
+    runAction: (db: D1AccountRepository, userId: string, deviceId: string) =>
+      db.changeDevice(userId, deviceId, "revoke"),
+  },
+  {
+    expectedStatus: "pending" as const,
+    action: "reject",
+    currentStatus: "rejected",
+    runAction: (db: D1AccountRepository, userId: string, deviceId: string) =>
+      db.rejectDevice(userId, deviceId),
+  },
+])(
+  "does not start a session for a device read as $expectedStatus after $action wins the race",
+  async ({ expectedStatus, currentStatus, runAction }) => {
     const { bundle, credential, sessionHash, expiresAt } = await register();
     const deviceId = crypto.randomUUID();
     await accounts.addDevice({
@@ -114,7 +115,7 @@ it.for([
     });
     const session = legacySession(bundle.id, deviceId, expiresAt);
     const db = new D1AccountRepository(d1, sessionHash, 300_000);
-    expect(await applyDeviceRaceAction(db, bundle.id, deviceId, action)).toBe(true);
+    expect(await runAction(db, bundle.id, deviceId)).toBe(true);
     expect(
       await accounts.startPasskeySession(session, credential.id, expectedStatus, sessionHash),
     ).toBe(false);

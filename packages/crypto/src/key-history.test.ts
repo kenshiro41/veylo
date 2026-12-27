@@ -9,7 +9,11 @@ function segmentLoader(
   updated: KeyHistorySegment,
   previous: Partial<KeyHistorySegment> | undefined,
 ) {
-  return async (head: { keyVersion: number }) => (head.keyVersion === 3 ? updated : previous);
+  const byVersion = new Map<number, Partial<KeyHistorySegment> | undefined>([
+    [3, updated],
+    [2, previous],
+  ]);
+  return async (head: { keyVersion: number }) => byVersion.get(head.keyVersion);
 }
 
 it.for([

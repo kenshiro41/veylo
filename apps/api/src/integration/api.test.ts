@@ -46,15 +46,15 @@ it("waits for scheduled auth cleanup and reports database failures", async () =>
   ).rejects.toThrow("D1 unavailable");
 });
 it.for([
-  ["/auth/register/options", "POST"],
-  ["/auth/register/verify", "POST"],
-  ["/auth/login/options", "POST"],
-  ["/auth/login/verify", "POST"],
-  ["/turnstile/status", "GET"],
-])(
+  ["/auth/register/options", "POST", {}],
+  ["/auth/register/verify", "POST", {}],
+  ["/auth/login/options", "POST", {}],
+  ["/auth/login/verify", "POST", {}],
+  ["/turnstile/status", "GET", undefined],
+] as const)(
   "rejects unverified requests to %s even when a valid session cookie is present",
-  async ([path, method]) => {
-    const response = await call(path, requestBodyForMethod(method), method, {}, false);
+  async ([path, method, body]) => {
+    const response = await call(path, body, method, {}, false);
     expect(await result(response)).toEqual({
       status: 403,
       body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
@@ -65,17 +65,17 @@ it.for([
   },
 );
 it.for([
-  ["/auth/reauth/options", "POST"],
-  ["/auth/reauth/verify", "POST"],
-  ["/sync", "POST"],
-  ["/keys", "GET"],
-  ["/workspaces", "GET"],
-  [`/files/${crypto.randomUUID()}`, "GET"],
-  [`/pages/${crypto.randomUUID()}/socket`, "GET"],
-])(
+  ["/auth/reauth/options", "POST", {}],
+  ["/auth/reauth/verify", "POST", {}],
+  ["/sync", "POST", {}],
+  ["/keys", "GET", undefined],
+  ["/workspaces", "GET", undefined],
+  [`/files/${crypto.randomUUID()}`, "GET", undefined],
+  [`/pages/${crypto.randomUUID()}/socket`, "GET", undefined],
+] as const)(
   "rejects anonymous unverified requests to %s before storage or authentication",
-  async ([path, method]) => {
-    const response = await call(path, requestBodyForMethod(method), method, { Cookie: "" }, false);
+  async ([path, method, body]) => {
+    const response = await call(path, body, method, { Cookie: "" }, false);
     expect(await result(response)).toEqual({
       status: 403,
       body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
@@ -186,13 +186,11 @@ it.for([
   },
 );
 it("fails closed when Siteverify is unavailable or its response is malformed", async () => {
-  const fetch = vi.spyOn(globalThis, "fetch");
-  for (const response of [
-    new Error("network"),
-    new Response("{}", { status: 503 }),
-    new Response("not JSON"),
-  ]) {
-    queueFetchOutcome(fetch, response);
+  vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(new Response("{}", { status: 503 }))
+    .mockResolvedValueOnce(new Response("not JSON"));
+  for (let attempt = 0; attempt < 3; attempt++) {
     expect(
       await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
     ).toEqual({ status: 503, body: { error: "TURNSTILE_UNAVAILABLE" } });
@@ -239,18 +237,3 @@ it.for([undefined, "", "x".repeat(2049), 123])(
     expect(fetch).not.toHaveBeenCalled();
   },
 );
-
-function requestBodyForMethod(method: string) {
-  return method === "POST" ? {} : undefined;
-}
-
-function queueFetchOutcome(
-  fetchSpy: {
-    mockRejectedValueOnce(v: unknown): unknown;
-    mockResolvedValueOnce(v: Response): unknown;
-  },
-  outcome: Error | Response,
-) {
-  if (outcome instanceof Error) fetchSpy.mockRejectedValueOnce(outcome);
-  else fetchSpy.mockResolvedValueOnce(outcome);
-}

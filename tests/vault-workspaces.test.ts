@@ -119,14 +119,6 @@ function workspaceSyncResponse(
   return syncPullResponse(path, path.includes(workspace.id) ? events : []);
 }
 
-async function resolveHeldPhaseWorkspace(
-  phase: "rotation pending" | "rejoined",
-  workspace: Workspace,
-) {
-  if (phase === "rejoined") return rotateWorkspace(initial.bundle, initial.keys, workspace);
-  return { ...workspace, rotationPending: true };
-}
-
 function workspaceKeyVersion(workspace: Workspace) {
   return workspace.keyVersion ?? 1;
 }
@@ -201,44 +193,14 @@ function createAttachmentRecoveryFetchMock(options: {
   };
 }
 
-type HistoricalSource =
-  | "lost acknowledgement"
-  | "restored backup"
-  | "another device re-encrypted the file";
-
-async function prepareHistoricalAttachmentSource(options: {
-  source: HistoricalSource;
-  workspaceId: string;
-  registered: EncryptedAttachment;
-  unregistered: EncryptedAttachment;
-  current: Workspace;
-}) {
-  const { source, workspaceId, registered, unregistered, current } = options;
-  await currentDb().attachments.bulkPut([
-    { id: registered.id, asset: registered, uploaded: source === "restored backup" ? 1 : 0 },
-    { id: unregistered.id, asset: unregistered, uploaded: 0 },
-  ]);
+async function roundTripBackupAndRestore(workspaceId: string) {
+  const { text } = await backup(initial.recoveryKey);
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  await restore(text, initial.recoveryKey);
   await switchWorkspace(workspaceId);
-  if (source !== "lost acknowledgement") {
-    const { text } = await backup(initial.recoveryKey);
-    await lockVault();
-    closeAccountStore();
-    await deleteAllAccountStores();
-    useVault.reset({ phase: "setup" });
-    await restore(text, initial.recoveryKey);
-    await switchWorkspace(workspaceId);
-  }
-  await unlockWorkspaces(initial.keys, initial.bundle, [current]);
-  if (source === "another device re-encrypted the file") {
-    return encryptAttachment(
-      requireValue(initial.keys.get(workspaceId)),
-      workspaceId,
-      2,
-      new Uint8Array([1]),
-      registered.id,
-    );
-  }
-  return registered;
 }
 
 function createHistoricalAttachmentFetchMock(options: {
@@ -713,15 +675,24 @@ async function createGrantAndZeroKey(input: Parameters<typeof createWorkspaceKey
 }
 
 it.for([
-  { phase: "rotation pending" as const, expectsAttachmentCheck: false },
-  { phase: "rejoined" as const, expectsAttachmentCheck: true },
+  {
+    phase: "rotation pending",
+    expectsAttachmentCheck: false,
+    resolveCurrent: async (workspace: Workspace) => ({ ...workspace, rotationPending: true }),
+  },
+  {
+    phase: "rejoined",
+    expectsAttachmentCheck: true,
+    resolveCurrent: async (workspace: Workspace) =>
+      rotateWorkspace(initial.bundle, initial.keys, workspace),
+  },
 ])(
   "keeps queued pages and attachments local while $phase",
-  async ({ phase, expectsAttachmentCheck }) => {
+  async ({ resolveCurrent, expectsAttachmentCheck }) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
     const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
     await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
-    const current = await resolveHeldPhaseWorkspace(phase, workspace);
+    const current = await resolveCurrent(workspace);
     await currentDb().meta.put({ key: "workspaces", value: [workspace] });
     await switchWorkspace(workspace.id);
     const key = requireValue(initial.keys.get(workspace.id));
@@ -865,12 +836,34 @@ it("keeps pending attachments when the registered contents differ or the local r
 });
 
 it.for([
-  "lost acknowledgement",
-  "restored backup",
-  "another device re-encrypted the file",
-] as const)(
-  "recovers registered historical attachments after %s without publishing unregistered ones",
-  async (source) => {
+  {
+    source: "lost acknowledgement",
+    registeredUploaded: 0 as const,
+    afterSwitch: async () => {},
+    buildServerAsset: async (_workspaceId: string, registered: EncryptedAttachment) => registered,
+  },
+  {
+    source: "restored backup",
+    registeredUploaded: 1 as const,
+    afterSwitch: (workspaceId: string) => roundTripBackupAndRestore(workspaceId),
+    buildServerAsset: async (_workspaceId: string, registered: EncryptedAttachment) => registered,
+  },
+  {
+    source: "another device re-encrypted the file",
+    registeredUploaded: 0 as const,
+    afterSwitch: (workspaceId: string) => roundTripBackupAndRestore(workspaceId),
+    buildServerAsset: async (workspaceId: string, registered: EncryptedAttachment) =>
+      encryptAttachment(
+        requireValue(initial.keys.get(workspaceId)),
+        workspaceId,
+        2,
+        new Uint8Array([1]),
+        registered.id,
+      ),
+  },
+])(
+  "recovers registered historical attachments after $source without publishing unregistered ones",
+  async ({ registeredUploaded, afterSwitch, buildServerAsset }) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
     const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
     await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
@@ -885,13 +878,14 @@ it.for([
     const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
     await currentDb().meta.put({ key: "workspaces", value: [current] });
     await currentDb().apply(syncEvent(confirmed));
-    const serverAsset = await prepareHistoricalAttachmentSource({
-      source,
-      workspaceId: workspace.id,
-      registered,
-      unregistered,
-      current,
-    });
+    await currentDb().attachments.bulkPut([
+      { id: registered.id, asset: registered, uploaded: registeredUploaded },
+      { id: unregistered.id, asset: unregistered, uploaded: 0 },
+    ]);
+    await switchWorkspace(workspace.id);
+    await afterSwitch(workspace.id);
+    await unlockWorkspaces(initial.keys, initial.bundle, [current]);
+    const serverAsset = await buildServerAsset(workspace.id, registered);
     expect((await currentDb().attachments.get(registered.id))?.uploaded).toBe(0);
 
     await updatePage(page.id, { title: "Current edit" });

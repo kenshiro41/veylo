@@ -114,22 +114,31 @@ it("never rewinds a newer item version or rebased queue entry on a delayed ACK",
   expect((await db.revisions.get(later.revisionId))?.historyOrder[1]).toBe(3);
 });
 
-async function updateQueueBase(
-  db: ReturnType<typeof store>,
-  mutationId: string,
-  currentBase: number | undefined,
-) {
-  if (currentBase === undefined) await db.queue.delete(mutationId);
-  else await db.queue.update(mutationId, { baseVersion: currentBase });
-}
-
 it.for([
-  { sentBase: 3, currentBase: 3 },
-  { sentBase: 1, currentBase: 3 },
-  { sentBase: 3, currentBase: undefined },
+  {
+    sentBase: 3,
+    currentBase: 3,
+    updateQueue: async (db: ReturnType<typeof store>, id: string) => {
+      await db.queue.update(id, { baseVersion: 3 });
+    },
+  },
+  {
+    sentBase: 1,
+    currentBase: 3,
+    updateQueue: async (db: ReturnType<typeof store>, id: string) => {
+      await db.queue.update(id, { baseVersion: 3 });
+    },
+  },
+  {
+    sentBase: 3,
+    currentBase: undefined,
+    updateQueue: async (db: ReturnType<typeof store>, id: string) => {
+      await db.queue.delete(id);
+    },
+  },
 ])(
   "rejects a rolled-back conflict against sent base $sentBase and current base $currentBase",
-  async ({ sentBase, currentBase }) => {
+  async ({ sentBase, currentBase, updateQueue }) => {
     const db = store();
     const item = encrypted();
     await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
@@ -141,7 +150,7 @@ it.for([
       synchronize(db, {
         async push(mutation) {
           expect(mutation.baseVersion).toBe(sentBase);
-          await updateQueueBase(db, mutation.id, currentBase);
+          await updateQueue(db, mutation.id);
           throw new ApiError(409, { item: remote, version: 2 });
         },
       }),
