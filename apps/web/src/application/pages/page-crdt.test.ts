@@ -379,7 +379,7 @@ it("persists and merges callout and tableOfContents blocks across encrypted snap
 });
 
 describe("rich-text snapshots", () => {
-  it("should preserve styled text and nested list order after upgrading and reopening", () => {
+  it("should preserve styled text and nested list order after upgrading and reopening", async () => {
     const fragment = fc.string({
       unit: fc.constantFrom("a", " ", "e\u0301", "界", "🧪", "ס", "&"),
       minLength: 1,
@@ -391,7 +391,7 @@ describe("rich-text snapshots", () => {
       entries: fc.array(fragment, { minLength: 1, maxLength: 3 }),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(section, { minLength: 1, maxLength: 3 }), (sections) => {
         const blocks = sections.map(({ bold, italic, entries }) => ({
           type: "paragraph",

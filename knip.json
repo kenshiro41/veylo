@@ -1,5 +1,5 @@
 {
-  "$schema": "https://unpkg.com/knip@6.56.0/schema.json",
+  "$schema": "https://unpkg.com/knip@6.57.0/schema.json",
   "workspaces": {
     ".": {
       "entry": [
@@ -10,6 +10,7 @@
         "scripts/mutator/plugin.ts",
         "scripts/performance/crdt-sync-strategy.ts",
         "scripts/performance/d1-indexes.ts",
+        "scripts/performance/editor.ts",
         "scripts/performance/key-history.ts",
         "scripts/performance/local-refresh-harness.ts",
         "scripts/performance/local-refresh.ts",
@@ -38,7 +39,7 @@
       "storybook": {
         "config": ["storybook/main.ts"]
       },
-      "entry": ["storybook/preview.tsx", "storybook/*.stories.tsx", "storybook/*.spec.ts"],
+      "entry": ["storybook/*.stories.tsx", "storybook/*.spec.ts"],
       "project": ["src/**/*.{ts,tsx,mdx}", "*.ts", "storybook/*.{ts,tsx,mdx}"]
     },
     "packages/*": {
