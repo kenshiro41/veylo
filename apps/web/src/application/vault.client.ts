@@ -3,7 +3,7 @@ import {
   listDevicesAndRememberRevocations as listAccountDevices,
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
-import { matchesPageSearch } from "@/application/pages/page-search.client";
+import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
 import { type VaultActions } from "@/application/vault-actions.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { useVault } from "@/application/vault-state.client";
@@ -344,8 +344,9 @@ export async function verifyWorkspaceDeviceCode(
 
 export function matchesVaultPageSearch(item: Item, search: string): boolean {
   if (!search) return true;
-  return useVault.getState().phase === "open"
-    ? runtime.pageSearchIndex.matches(item, search)
+  const state = useVault.getState();
+  return state.phase === "open"
+    ? runtime.pageSearchIndex.matches(item, search, buildPageTitleLookup(state.items))
     : matchesPageSearch(item, search);
 }
 
@@ -353,7 +354,20 @@ export function pruneVaultPageSearch(
   validIds: ReadonlyMap<string, unknown> | ReadonlySet<string>,
 ): void {
   runtime.pageSearchIndex.prune(validIds);
+  runtime.pageBacklinkIndex.prune(validIds);
 }
+
+export const deriveVaultPageBacklinks = (targetPageId: string, baseUrl?: string) => {
+  const s = useVault.getState();
+  if (s.phase !== "open") return { entries: [], uncachedCount: 0 };
+  return runtime.pageBacklinkIndex.derive({
+    items: s.items,
+    uncachedIds: s.uncachedPages,
+    targetPageId,
+    currentWorkspaceId: s.workspaceId,
+    baseUrl,
+  });
+};
 
 export const estimateLocalBackupSize = () => {
   const store = runtime.requireStore();

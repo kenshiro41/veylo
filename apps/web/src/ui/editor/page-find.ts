@@ -16,6 +16,8 @@ export type ProseMirrorNodeLike = {
   readonly isTextblock: boolean;
   readonly isText: boolean;
   readonly text?: string;
+  readonly type?: { readonly name: string };
+  readonly attrs?: Record<string, unknown>;
   forEach(callback: (child: ProseMirrorNodeLike, offset: number, index: number) => void): void;
 };
 
@@ -33,6 +35,7 @@ type TextRun = {
   readonly start: number;
   readonly end: number;
   readonly docStart: number;
+  readonly atomNodeSize?: number;
 };
 
 function buildLowerCaseMap(text: string): { lower: string; starts: number[]; ends: number[] } {
@@ -91,17 +94,35 @@ function mapRunOffset(runs: readonly TextRun[], target: number, inclusiveEnd: bo
   const lookup = inclusiveEnd ? target - 1 : target;
   for (const run of runs) {
     if (lookup >= run.start && lookup < run.end) {
+      if (run.atomNodeSize !== undefined) {
+        return inclusiveEnd ? run.docStart + run.atomNodeSize : run.docStart;
+      }
       return run.docStart + (target - run.start);
     }
   }
   const last = runs.at(-1);
-  return last ? last.docStart + (last.end - last.start) : 0;
+  if (!last) return 0;
+  return last.atomNodeSize !== undefined
+    ? last.docStart + last.atomNodeSize
+    : last.docStart + (last.end - last.start);
+}
+
+function resolveInlineAtomText(
+  child: ProseMirrorNodeLike,
+  resolvePageTitle?: (pageId: string, fallbackTitle: string) => string,
+): string | null {
+  if (child.type?.name !== "pageMention") return null;
+  const pageId = typeof child.attrs?.pageId === "string" ? child.attrs.pageId : "";
+  const fallback = typeof child.attrs?.fallbackTitle === "string" ? child.attrs.fallbackTitle : "";
+  const resolved = resolvePageTitle ? resolvePageTitle(pageId, fallback) : fallback;
+  return resolved || null;
 }
 
 function extractTextblockMatches(
   block: ProseMirrorNodeLike,
   contentStart: number,
   query: string,
+  resolvePageTitle?: (pageId: string, fallbackTitle: string) => string,
 ): BodySearchMatch[] {
   const runs: TextRun[] = [];
   let text = "";
@@ -110,6 +131,13 @@ function extractTextblockMatches(
       const start = text.length;
       text += child.text;
       runs.push({ start, end: text.length, docStart: contentStart + offset });
+      return;
+    }
+    const atomText = resolveInlineAtomText(child, resolvePageTitle);
+    if (atomText) {
+      const start = text.length;
+      text += atomText;
+      runs.push({ start, end: text.length, docStart: contentStart + offset, atomNodeSize: 1 });
       return;
     }
     text += "\uFFFC";
@@ -122,12 +150,16 @@ function extractTextblockMatches(
   }));
 }
 
-export function findBodyMatches(doc: ProseMirrorDocLike, query: string): BodySearchMatch[] {
+export function findBodyMatches(
+  doc: ProseMirrorDocLike,
+  query: string,
+  resolvePageTitle?: (pageId: string, fallbackTitle: string) => string,
+): BodySearchMatch[] {
   if (query.length === 0) return [];
   const matches: BodySearchMatch[] = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    const blockMatches = extractTextblockMatches(node, pos + 1, query);
+    const blockMatches = extractTextblockMatches(node, pos + 1, query, resolvePageTitle);
     for (const match of blockMatches) matches.push(match);
     return false;
   });
@@ -138,10 +170,11 @@ export function findPageMatches(
   title: string,
   doc: ProseMirrorDocLike | null,
   query: string,
+  resolvePageTitle?: (pageId: string, fallbackTitle: string) => string,
 ): PageSearchMatch[] {
   if (query.length === 0) return [];
   const titleMatches = findTitleMatches(title, query);
-  const bodyMatches = doc ? findBodyMatches(doc, query) : [];
+  const bodyMatches = doc ? findBodyMatches(doc, query, resolvePageTitle) : [];
   return [...titleMatches, ...bodyMatches];
 }
 

@@ -23,11 +23,14 @@ describe("filterEditorBlockCommands", () => {
     }
     expect(seenGroups).toEqual(["基本", "メディア", "高度なブロック"]);
     expect(all.find((item) => item.key === "callout")?.group).toBe("基本");
+    expect(all.find((item) => item.key === "page_link")?.group).toBe("基本");
     expect(all.find((item) => item.key === "table_of_contents")?.group).toBe("高度なブロック");
   });
 
   it("matches Japanese, kana, full-width, English, and Markdown aliases", () => {
     expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "ｈ１")[0]?.key).toBe("heading");
+    expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "ぺーじ")[0]?.key).toBe("page_link");
+    expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "[[")[0]?.key).toBe("page_link");
     expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "てーぶる")[0]?.key).toBe("table");
     expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "とぐる").map((i) => i.key)).toContain(
       "toggle_list",

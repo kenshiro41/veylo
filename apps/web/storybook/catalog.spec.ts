@@ -268,6 +268,30 @@ for (const theme of ["light", "dark"] as const) {
       await checkAccessibility(page);
     }
 
+    for (const story of [
+      "editor-mentionmenu--default",
+      "editor-mentionmenu--with-uncached-backlink-limit",
+      "editor-mentionmenu--long-labels",
+      "editor-mentionmenu--empty",
+    ]) {
+      await page.goto(storyUrl(story, theme));
+      await expect(page.locator(".bn-mention-menu")).toBeVisible();
+      if (story === "editor-mentionmenu--empty") {
+        await expect(
+          page.getByRole("listbox", { name: "ページをメンション", exact: true }),
+        ).toHaveCount(1);
+        await expect(page.getByRole("status", { name: "検索結果", exact: true })).toHaveText(
+          "一致するページがありません",
+        );
+      } else {
+        await expect(
+          page.getByRole("listbox", { name: "ページをメンション", exact: true }),
+        ).toBeVisible();
+        await expect(page.getByRole("option").first()).toBeVisible();
+      }
+      await checkAccessibility(page);
+    }
+
     for (const [story, expected] of [
       ["primitives-iconbutton--small", 28],
       ["primitives-iconbutton--row", 32],

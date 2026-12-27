@@ -43,12 +43,31 @@ interface ImportLinks {
   attachments: Map<string, { reference: string; bytes: Uint8Array }>;
   warnings: Set<string>;
 }
+function resolveHashTarget(
+  url: string,
+  pageId: string,
+  context: {
+    importedIds: ReadonlySet<string>;
+    ids: ReadonlyMap<string, string>;
+    warnings: Set<string>;
+  },
+): ResolvedImportLink | undefined {
+  const hashPage = /^#page=([0-9a-f-]{36})$/i.exec(url);
+  if (!hashPage) return { url: `#page=${pageId}` };
+  const lower = hashPage[1].toLowerCase();
+  if (context.importedIds.has(lower)) return { url: `#page=${lower}` };
+  const mapped = context.ids.get(lower.replaceAll("-", ""));
+  if (mapped) return { url: `#page=${mapped}` };
+  context.warnings.add(`参照先が見つかりません: ${url.slice(0, 180)}`);
+}
+
 export function importLinkResolver(
   path: string,
   pageId: string,
   context: ImportLinks,
 ): ResolveImportLink {
   const { files, pages, ids, attachments, warnings } = context;
+  const importedIds = new Set([...pages.values()].map((entry) => entry.id.toLowerCase()));
   const externalLink = (url: string, media: boolean) => {
     if (/^https?:/i.test(url)) {
       let parsed: URL;
@@ -76,7 +95,9 @@ export function importLinkResolver(
   const resolve: ResolveImportLink = (url, media) => {
     const external = externalLink(url, media);
     if (external.handled) return external.url ? { url: external.url } : undefined;
-    if (url.startsWith("#")) return { url: `#page=${pageId}` };
+    if (url.startsWith("#")) {
+      return resolveHashTarget(url, pageId, { importedIds, ids, warnings });
+    }
     const { target, decoded } = decodePathTarget(url);
     const candidates = [relativePath(path, decoded), relativePath(path, target)];
     const found = candidates.find((p) => p !== undefined && files.has(p));
@@ -133,18 +154,35 @@ function rewriteMedia(node: Record<string, unknown>, resolve: ResolveImportLink)
     props: { ...props, url, name },
   };
 }
+function rewritePageMention(node: Record<string, unknown>, resolve: ResolveImportLink): unknown {
+  const props = v.parse(recordSchema, node.props);
+  const rawPageId = typeof props.pageId === "string" ? props.pageId : "";
+  const resolved = rawPageId ? resolve(`#page=${rawPageId}`, false) : undefined;
+  const matched = resolved?.url ? /^#page=([0-9a-f-]{36})$/i.exec(resolved.url) : null;
+  const fallbackText =
+    typeof props.fallbackTitle === "string" && props.fallbackTitle.trim()
+      ? props.fallbackTitle
+      : "ページ";
+  if (!matched) return [{ type: "text", text: fallbackText, styles: {} }];
+  return { ...node, props: { ...props, pageId: matched[1], fallbackTitle: fallbackText } };
+}
+
+function shouldFlattenRewrittenInline(entry: unknown, next: unknown): next is unknown[] {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    "type" in entry &&
+    (entry.type === "link" || entry.type === "pageMention") &&
+    Array.isArray(next)
+  );
+}
+
 export function importContentRewriter(resolve: ResolveImportLink) {
   const rewrite = (value: unknown): unknown => {
     if (Array.isArray(value)) {
       return (value as unknown[]).flatMap((entry) => {
         const next = rewrite(entry);
-        return typeof entry === "object" &&
-          entry !== null &&
-          "type" in entry &&
-          entry.type === "link" &&
-          Array.isArray(next)
-          ? (next as unknown[])
-          : [next];
+        return shouldFlattenRewrittenInline(entry, next) ? next : [next];
       });
     }
     if (typeof value !== "object" || value === null) return value;
@@ -152,6 +190,9 @@ export function importContentRewriter(resolve: ResolveImportLink) {
     if (node.type === "link" && typeof node.href === "string") {
       const resolved = resolve(node.href, false);
       return resolved ? { ...node, href: resolved.url } : node.content;
+    }
+    if (node.type === "pageMention" && typeof node.props === "object" && node.props !== null) {
+      return rewritePageMention(node, resolve);
     }
     if (typeof node.type === "string" && ["image", "video", "audio", "file"].includes(node.type)) {
       return rewriteMedia(node, resolve);

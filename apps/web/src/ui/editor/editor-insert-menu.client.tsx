@@ -30,6 +30,7 @@ import {
   useInsertComboboxFocusAndKeys,
   useOptionClick,
 } from "@/ui/editor/editor-insert-combobox.client";
+import { EditorPagePickerView } from "@/ui/editor/editor-page-picker.client";
 import {
   groupSlashItems,
   SlashMenuItemContent,
@@ -207,7 +208,7 @@ function isTargetInvalidated(
   if (initialElement && !initialElement.isConnected) return true;
   const currentParentId = editor.getParentBlock(state.targetBlockId)?.id ?? null;
   if (currentParentId !== initialParentId) return true;
-  if (state.kind === "emoji" && state.mode === "inline") {
+  if ((state.kind === "emoji" || state.kind === "page") && state.mode === "inline") {
     return editor.getTextCursorPosition().block.id !== state.targetBlockId;
   }
   return false;
@@ -216,13 +217,13 @@ function isTargetInvalidated(
 function useInvalidateMissingTarget(editor: VeyloEditor, state: EditorInsertMenuState) {
   const kind = state.kind;
   const targetBlockId = state.kind === "closed" ? undefined : state.targetBlockId;
-  const mode = state.kind === "emoji" ? state.mode : undefined;
+  const mode = state.kind === "emoji" || state.kind === "page" ? state.mode : undefined;
 
   useEffect(() => {
     if (kind === "closed" || !targetBlockId) return;
     const activeState: OpenInsertMenuState =
-      kind === "emoji" && mode
-        ? { kind: "emoji", targetBlockId, mode }
+      (kind === "emoji" || kind === "page") && mode
+        ? { kind, targetBlockId, mode }
         : { kind: "commands", targetBlockId };
     const initialElement = getBlockDomElement(editor, targetBlockId);
     const initialParentId = editor.getParentBlock(targetBlockId)?.id ?? null;
@@ -326,6 +327,12 @@ export function EditorInsertMenuController() {
     >
       {state.kind === "commands" ? (
         <EditorCommandsMenuView key={state.targetBlockId} editor={editor} state={state} />
+      ) : state.kind === "page" ? (
+        <EditorPagePickerView
+          key={`page-${state.targetBlockId}-${state.mode}`}
+          editor={editor}
+          state={state}
+        />
       ) : (
         <EditorEmojiPickerView
           key={`${state.targetBlockId}-${state.mode}`}

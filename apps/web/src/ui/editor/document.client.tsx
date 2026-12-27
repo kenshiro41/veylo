@@ -1,4 +1,3 @@
-import { shallow } from "@tanstack/react-store";
 import {
   type ComponentProps,
   lazy,
@@ -17,28 +16,28 @@ import {
   updatePage,
   useVault,
 } from "@/application/vault.client";
+import { PageProperties } from "@/ui/editor/document-properties.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
-import { mergeTags } from "@/ui/editor/page-tags";
+import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
 import { run } from "@/ui/hooks/use-async-action";
-import { sameParentItems, sortedTags, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { type OpenPanel } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
-import { SearchSelect, TagSelect } from "@/ui/primitives/select.client";
-import { orderedPages, type Item } from "@veylo/core";
+import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/document.module.css";
 
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
-const emptyTags: string[] = [];
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "parentId">;
 const createPage = () => run(() => add());
+
 function usePageTitle(item: DocumentItem) {
   return (title: string) => {
     run(() => updatePage(item.id, { title }));
   };
 }
+
 function usePageDocumentReady(itemId: string, loading: boolean) {
   const [tick, setTick] = useState(0);
   const docReady = tick >= 0 && hasPageDocument(itemId);
@@ -142,6 +141,42 @@ function DocumentView({
       />
       <PageProperties item={item} readOnly={readOnly} />
       <hr className={styles.rule} data-testid="document-rule" />
+      <DocumentBodySection
+        item={item}
+        dark={dark}
+        loading={loading}
+        docReady={docReady}
+        readOnly={readOnly}
+        onSearchTargetChange={search.setSearchTarget}
+      />
+      <PageBacklinks pageId={item.id} />
+      {readOnly && (
+        <div className={styles.footer}>
+          <Icon name="lock" size={14} />
+          <span>閲覧のみ</span>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function DocumentBodySection({
+  item,
+  dark,
+  loading,
+  docReady,
+  readOnly,
+  onSearchTargetChange,
+}: {
+  item: DocumentItem;
+  dark: boolean;
+  loading: boolean;
+  docReady: boolean;
+  readOnly: boolean;
+  onSearchTargetChange: ComponentProps<typeof Editor>["onSearchTargetChange"];
+}) {
+  return (
+    <>
       <output className={styles.statusText}>
         {loading ? "ページ本文の同期を待っています…" : !docReady ? "エディタを開いています…" : ""}
       </output>
@@ -152,17 +187,11 @@ function DocumentView({
             item={item}
             dark={dark}
             readOnly={readOnly}
-            onSearchTargetChange={search.setSearchTarget}
+            onSearchTargetChange={onSearchTargetChange}
           />
         </Suspense>
       )}
-      {readOnly && (
-        <div className={styles.footer}>
-          <Icon name="lock" size={14} />
-          <span>閲覧のみ</span>
-        </div>
-      )}
-    </article>
+    </>
   );
 }
 
@@ -174,6 +203,7 @@ function useDocumentActionsModel({ item, panel }: { item: DocumentItem; panel: O
   const remove = () => panel("delete");
   return { item, favorite, history, remove };
 }
+
 function DocumentActions({
   item,
   panel,
@@ -217,6 +247,7 @@ function DocumentActions({
     </div>
   );
 }
+
 function usePageIconModel({ item }: { item: DocumentItem }) {
   const changeIcon = () => {
     const icons = ["📄", "🌿", "💡", "📚", "☕", "✦"];
@@ -228,6 +259,7 @@ function usePageIconModel({ item }: { item: DocumentItem }) {
   };
   return { changeIcon, item };
 }
+
 function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
   const { changeIcon } = usePageIconModel({ item });
   return (
@@ -242,121 +274,7 @@ function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean })
     </button>
   );
 }
-function usePageTagsModel(itemId: string) {
-  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
-  const selectedTags = useVault(
-    (state) => state.items.find((entry) => entry.id === itemId)?.tags ?? emptyTags,
-    { compare: shallow },
-  );
-  const changeTags = (values: string[]) => {
-    run(() => updatePage(itemId, { tags: values }));
-  };
-  const createTags = (query: string) => {
-    run(() =>
-      updatePage(itemId, (current) => ({
-        tags: mergeTags(current.tags, query),
-      })),
-    );
-  };
-  return { tags, selectedTags, changeTags, createTags };
-}
-function PageTags({ itemId, readOnly }: { itemId: string; readOnly: boolean }) {
-  const { tags, selectedTags, changeTags, createTags } = usePageTagsModel(itemId);
-  return (
-    <div className={styles.propertyRow} data-testid="property-row">
-      <span className={styles.propertyLabel} data-testid="property-label">
-        <span className={styles.propertyGlyph} aria-hidden="true">
-          #
-        </span>
-        タグ
-      </span>
-      <TagSelect
-        key={itemId}
-        label="タグ"
-        className={styles.tagsSelect}
-        options={tags}
-        value={selectedTags}
-        disabled={readOnly}
-        searchLabel="タグを検索"
-        placeholder="検索・新規追加（カンマ区切り可）"
-        onCreate={createTags}
-        onChange={changeTags}
-      />
-    </div>
-  );
-}
-function descendantIds(items: readonly Pick<Item, "id" | "parentId">[], rootId: string) {
-  const children = new Map<string, string[]>();
-  for (const item of items) {
-    if (!item.parentId) continue;
-    const list = children.get(item.parentId) ?? [];
-    list.push(item.id);
-    children.set(item.parentId, list);
-  }
-  const excluded = new Set([rootId]);
-  const pending = [rootId];
-  while (pending.length) {
-    const id = pending.pop();
-    if (!id) continue;
-    for (const child of children.get(id) ?? []) {
-      if (excluded.has(child)) continue;
-      excluded.add(child);
-      pending.push(child);
-    }
-  }
-  return excluded;
-}
-function usePageParentModel(itemId: string) {
-  const items = useVaultSelector((state) => state.items, sameParentItems);
-  const pages = orderedPages(items);
-  const excluded = descendantIds(pages, itemId);
-  const changeParent: ComponentProps<typeof SearchSelect>["onChange"] = (value: string) =>
-    run(() => updatePage(itemId, { parentId: value || null }));
-  const parents = [
-    { value: "", label: "親ページなし" },
-    ...pages
-      .filter((page) => !excluded.has(page.id))
-      .map((page) => ({ value: page.id, label: page.title || "無題" })),
-  ];
-  return { parents, changeParent };
-}
-function PageParent({
-  itemId,
-  parentId,
-  readOnly,
-}: {
-  itemId: string;
-  parentId: string | null;
-  readOnly: boolean;
-}) {
-  const { parents, changeParent } = usePageParentModel(itemId);
-  return (
-    <div className={styles.propertyRow} data-testid="property-row">
-      <span className={styles.propertyLabel} data-testid="property-label">
-        <Icon name="note" size={14} />
-        親ページ
-      </span>
-      <SearchSelect
-        key={itemId}
-        label="親ページ"
-        className={styles.parentSelect}
-        options={parents}
-        value={parentId ?? ""}
-        disabled={readOnly}
-        searchLabel="親ページを検索"
-        onChange={changeParent}
-      />
-    </div>
-  );
-}
-function PageProperties({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
-  return (
-    <div className={styles.properties}>
-      <PageTags itemId={item.id} readOnly={readOnly} />
-      <PageParent itemId={item.id} parentId={item.parentId} readOnly={readOnly} />
-    </div>
-  );
-}
+
 function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: boolean }) {
   return (
     <div className={styles.emptyState}>
