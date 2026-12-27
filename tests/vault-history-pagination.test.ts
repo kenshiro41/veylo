@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import {
   editPage,
   readPage,
@@ -425,14 +425,17 @@ it("restores the selected revision into the live CRDT and encrypted storage with
   const { item, document, selected } = await setupRevisionRestoreCase({});
   markPageDirty(item.id);
   const autosave = startPendingAutosaveFlush(item.id, document);
-  onTestFinished(autosave.cleanup);
-  const restored = restoreRevision(selected);
-  vi.advanceTimersByTime(450);
-  vi.useRealTimers();
-  await restored;
-  const submitted = autosave.getSubmitted();
-  assert(submitted, "Expected pending autosave to submit on flush");
-  await submitted;
+  try {
+    const restored = restoreRevision(selected);
+    vi.advanceTimersByTime(450);
+    vi.useRealTimers();
+    await restored;
+    const submitted = autosave.getSubmitted();
+    assert(submitted, "Expected pending autosave to submit on flush");
+    await submitted;
+  } finally {
+    autosave.cleanup();
+  }
   expect(
     (await history(item.id)).items.some((entry) =>
       JSON.stringify(entry.item.blocks).includes("Unsubmitted body"),

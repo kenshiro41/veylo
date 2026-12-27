@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -150,14 +150,13 @@ it.for([
     pull.mockReturnValueOnce(pending.promise);
     vi.stubGlobal("fetch", routeFetch(baseSyncRoutes(), pull));
     const syncing = syncNow();
-    onTestFinished(async () => {
+    try {
+      await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
+      syncInBackground({ ifIdle });
+    } finally {
       pending.resolve(Response.json({ events: [], cursor: 0, more: false }));
       await syncing;
-    });
-    await vi.waitFor(() => expect(pull).toHaveBeenCalledTimes(1));
-    syncInBackground({ ifIdle });
-    pending.resolve(Response.json({ events: [], cursor: 0, more: false }));
-    await syncing;
+    }
     expect(pull).toHaveBeenCalledTimes(expectedPulls);
   },
 );
@@ -571,60 +570,61 @@ it("recovers from transient /api/me 503 after WS approval, handles APPROVED clos
   vi.stubGlobal("WebSocket", MockDeviceWebSocket);
   let stop1: (() => void) | undefined;
   let stop2: (() => void) | undefined;
-  onTestFinished(() => {
-    stop1?.();
-    stop2?.();
-    vi.useRealTimers();
-  });
-  const pending = testSession(false);
-  useVault.setState({ session: pending, phase: "locked" });
-  const approvedMe = () => Response.json({ ...pending, approved: true, hasGrant: true });
-  const me = vi
-    .fn<() => Response>()
-    .mockReturnValueOnce(Response.json({ error: "SERVER_BUSY" }, { status: 503 }))
-    .mockImplementation(approvedMe);
-  vi.stubGlobal(
-    "fetch",
-    routeFetch({ ...baseSyncRoutes(), "/api/me": me }, (path) => syncPullResponse(path, [])),
-  );
+  try {
+    const pending = testSession(false);
+    useVault.setState({ session: pending, phase: "locked" });
+    const approvedMe = () => Response.json({ ...pending, approved: true, hasGrant: true });
+    const me = vi
+      .fn<() => Response>()
+      .mockReturnValueOnce(Response.json({ error: "SERVER_BUSY" }, { status: 503 }))
+      .mockImplementation(approvedMe);
+    vi.stubGlobal(
+      "fetch",
+      routeFetch({ ...baseSyncRoutes(), "/api/me": me }, (path) => syncPullResponse(path, [])),
+    );
 
-  stop1 = watchDevices();
-  const ws1 = MockDeviceWebSocket.instances[0];
-  ws1.dispatchEvent(new Event("open"));
-  ws1.emitFrame({ type: "approval", status: "approved" });
-  ws1.close(1000, "APPROVED");
-  await vi.waitFor(() => expect(me).toHaveBeenCalledTimes(1));
-  await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
-  await vi.advanceTimersByTimeAsync(1000);
-  await vi.waitFor(() => {
-    expect(useVault.getState().session?.approved).toBe(true);
+    stop1 = watchDevices();
+    const ws1 = MockDeviceWebSocket.instances[0];
+    ws1.dispatchEvent(new Event("open"));
+    ws1.emitFrame({ type: "approval", status: "approved" });
+    ws1.close(1000, "APPROVED");
+    await vi.waitFor(() => expect(me).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => {
+      expect(useVault.getState().session?.approved).toBe(true);
+      expect(useVault.getState().approvalNotice).toBe(
+        "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
+      );
+    });
+    // Flush microtasks so checkApprovalStatus().finally() clears runtime.approvalCheck
+    // and DeviceSocket.finishPendingConfirmation() completes before Part 2.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(me).toHaveBeenCalledTimes(2);
+    stop1?.();
+    stop1 = undefined;
+    vi.useRealTimers();
+
+    // APPROVED close alone without prior frame + concurrent checkApproval deduplicates /api/me
+    me.mockClear();
+    useVault.setState({ session: pending, phase: "locked", approvalNotice: undefined });
+    stop2 = watchDevices();
+    const ws2 = MockDeviceWebSocket.instances[1];
+    ws2.dispatchEvent(new Event("open"));
+    ws2.close(1000, "APPROVED");
+    await expect(checkApproval()).resolves.toBe(true);
+    expect(me).toHaveBeenCalledTimes(1);
     expect(useVault.getState().approvalNotice).toBe(
       "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
     );
-  });
-  // Flush microtasks so checkApprovalStatus().finally() clears runtime.approvalCheck
-  // and DeviceSocket.finishPendingConfirmation() completes before Part 2.
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(me).toHaveBeenCalledTimes(2);
-  stop1?.();
-  stop1 = undefined;
-  vi.useRealTimers();
-
-  // APPROVED close alone without prior frame + concurrent checkApproval deduplicates /api/me
-  me.mockClear();
-  useVault.setState({ session: pending, phase: "locked", approvalNotice: undefined });
-  stop2 = watchDevices();
-  const ws2 = MockDeviceWebSocket.instances[1];
-  ws2.dispatchEvent(new Event("open"));
-  ws2.close(1000, "APPROVED");
-  await expect(checkApproval()).resolves.toBe(true);
-  expect(me).toHaveBeenCalledTimes(1);
-  expect(useVault.getState().approvalNotice).toBe(
-    "この端末が承認されました。パスキーで再認証して保管庫を解除してください。",
-  );
-  stop2?.();
-  stop2 = undefined;
+    stop2?.();
+    stop2 = undefined;
+  } finally {
+    stop1?.();
+    stop2?.();
+    vi.useRealTimers();
+  }
 });
 
 it("locks the open vault on device revocation without any mounted screen", async () => {
@@ -633,14 +633,17 @@ it("locks the open vault on device revocation without any mounted screen", async
   await save(createItem());
   useVault.setState({ session: { ...testSession(), userId: initial.bundle.id } });
   const stop = subscribeDeviceConnection();
-  onTestFinished(() => stop());
-  const socket = MockDeviceWebSocket.instances[0];
-  socket.dispatchEvent(new Event("open"));
-  socket.emitFrame({ type: "status", role: "approved", status: "revoked" });
-  await expect.poll(() => useVault.getState().approvalNotice).toBeTruthy();
-  expect(useVault.getState()).toMatchObject({ phase: "locked", session: null, items: [] });
-  expect(socket.readyState).toBe(3);
-  expect(await currentDb().items.count()).toBe(1);
+  try {
+    const socket = MockDeviceWebSocket.instances[0];
+    socket.dispatchEvent(new Event("open"));
+    socket.emitFrame({ type: "status", role: "approved", status: "revoked" });
+    await expect.poll(() => useVault.getState().approvalNotice).toBeTruthy();
+    expect(useVault.getState()).toMatchObject({ phase: "locked", session: null, items: [] });
+    expect(socket.readyState).toBe(3);
+    expect(await currentDb().items.count()).toBe(1);
+  } finally {
+    stop();
+  }
 });
 
 it.for([

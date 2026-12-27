@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { vi, expect, it, onTestFinished } from "vite-plus/test";
+import { vi, expect, it } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -101,11 +101,13 @@ it("rolls back both local key records after a failed rotation save and recovers 
   const fail = failUpdatingMetaKey("bundle");
   const db = currentDb();
   db.meta.hook("updating", fail);
-  onTestFinished(() => db.meta.hook("updating").unsubscribe(fail));
-  await expect(
-    rotate(initial.bundle.vaults[0].id, initial.recoveryKey, confirmation),
-  ).rejects.toThrow("disk full");
-  db.meta.hook("updating").unsubscribe(fail);
+  try {
+    await expect(
+      rotate(initial.bundle.vaults[0].id, initial.recoveryKey, confirmation),
+    ).rejects.toThrow("disk full");
+  } finally {
+    db.meta.hook("updating").unsubscribe(fail);
+  }
   expect(server.getLastBaseVersion()).toBe(7);
 
   currentDb().close();
@@ -144,9 +146,11 @@ it("rolls back both local key records after a failed sync save and recovers thro
   const fail = failUpdatingMetaKey("keyVersion");
   const db = currentDb();
   db.meta.hook("updating", fail);
-  onTestFinished(() => db.meta.hook("updating").unsubscribe(fail));
-  await expect(openVault(initial.recoveryKey)).rejects.toThrow("disk full");
-  db.meta.hook("updating").unsubscribe(fail);
+  try {
+    await expect(openVault(initial.recoveryKey)).rejects.toThrow("disk full");
+  } finally {
+    db.meta.hook("updating").unsubscribe(fail);
+  }
 
   currentDb().close();
   await currentDb().open();

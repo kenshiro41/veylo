@@ -36,6 +36,7 @@ const beforeEachFixture2 = async () => {
   await openVault(initial.recoveryKey);
 };
 const afterEachFixture3 = async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   try {

@@ -189,10 +189,12 @@ it("approves a new pending device with verification code + ECDH grant and reject
   const userId = requireValue(useVault.getState().bundle).id;
   const failPin = failCreatingMetaKey(`deviceTrust:${userId}`, "pin storage failed");
   store.meta.hook("creating", failPin);
-  onTestFinished(() => store.meta.hook("creating").unsubscribe(failPin));
-  await expect(approveDevice(pendingTarget, request)).rejects.toThrow("pin storage failed");
-  expect(approveServer.getApproveCalls()).toBe(0);
-  store.meta.hook("creating").unsubscribe(failPin);
+  try {
+    await expect(approveDevice(pendingTarget, request)).rejects.toThrow("pin storage failed");
+    expect(approveServer.getApproveCalls()).toBe(0);
+  } finally {
+    store.meta.hook("creating").unsubscribe(failPin);
+  }
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
   expect(approveServer.getApproveCalls()).toBe(1);
   expect(approveServer.getLastPendingPins()).toEqual([devicePin(newPair)]);
@@ -1248,9 +1250,15 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(state.version);
 
   // 3. Local saveKeyBundle failure after server commits v2 leaves local at v1, then connect("login") recovers
-  currentDb().meta.hook("updating", failBundleSave);
-  await expect(rotate(vaultId, recovery, await rotationRecipients())).rejects.toThrow("disk full");
-  currentDb().meta.hook("updating").unsubscribe(failBundleSave);
+  const meta = currentDb().meta;
+  meta.hook("updating", failBundleSave);
+  try {
+    await expect(rotate(vaultId, recovery, await rotationRecipients())).rejects.toThrow(
+      "disk full",
+    );
+  } finally {
+    meta.hook("updating").unsubscribe(failBundleSave);
+  }
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(1);
   expect(state.bundle.vaults[0].keyVersion).toBe(2);
   await connect("login");
@@ -1946,13 +1954,14 @@ it("rolls back verified OOB approval when its deadline elapses during pin persis
   const clock = vi.spyOn(performance, "now");
   const pinExpiry = expireClockOnCreatingMetaKey(`deviceTrust:${session.userId}`, clock, deadline);
   store.meta.hook("creating", pinExpiry.hook);
-  onTestFinished(() => {
+  try {
+    await expect(confirmDeviceApproval("")).rejects.toThrow("承認リクエスト");
+    expect(pinExpiry.wasReached()).toBe(true);
+  } finally {
     store.meta.hook("creating").unsubscribe(pinExpiry.hook);
     clock.mockRestore();
     runtime.clearOobApproval();
-  });
-  await expect(confirmDeviceApproval("")).rejects.toThrow("承認リクエスト");
-  expect(pinExpiry.wasReached()).toBe(true);
+  }
   expect(await loadApprovalRequest(store, session)).toEqual(marker);
   expect(await store.bundle()).toBeUndefined();
   expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);

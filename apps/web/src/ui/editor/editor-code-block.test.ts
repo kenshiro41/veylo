@@ -31,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   activeEditor?.unmount();
   activeEditor = undefined;
@@ -267,9 +268,6 @@ describe("code block enhancements", () => {
 
   it("resets copy status after timeout, toggles wrap off, handles Enter/IME picker keys, and observes deferred editable host", async () => {
     vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },

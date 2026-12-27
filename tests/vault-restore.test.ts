@@ -490,8 +490,11 @@ it.for(["local", "both"] as const)(
     const revisions = await currentDb().revisions.toArray();
     const db = currentDb();
     db.queue.hook("creating", fail);
-    onTestFinished(() => db.queue.hook("creating").unsubscribe(fail));
-    await expect(resolve(item.id, choice)).rejects.toThrow("disk full");
+    try {
+      await expect(resolve(item.id, choice)).rejects.toThrow("disk full");
+    } finally {
+      db.queue.hook("creating").unsubscribe(fail);
+    }
     expect(await currentDb().items.get(item.id)).toEqual(row);
     expect(await currentDb().queue.toArray()).toEqual(queue);
     expect(await currentDb().conflicts.get(item.id)).toEqual(conflict);

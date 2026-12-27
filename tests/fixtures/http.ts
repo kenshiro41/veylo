@@ -22,7 +22,9 @@ export function routeFetch(
   return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const path = requestPath(input);
     const pathname = path.split("?")[0];
-    const method = (init?.method ?? "GET").toUpperCase();
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
     const handler =
       routes[`${method} ${path}`] ??
       routes[path] ??
@@ -33,21 +35,25 @@ export function routeFetch(
   });
 }
 
-export type ApiRouteHandler = (path: string, body?: Record<string, unknown>) => unknown;
+export type ApiRouteHandler = (
+  path: string,
+  body?: Record<string, unknown>,
+  method?: string,
+) => unknown;
 
 export function routeApi(
   routes: Partial<Record<string, ApiRouteHandler>>,
   fallback: ApiRouteHandler = () => ({ events: [], cursor: 0, more: false }),
 ): ApiRouteHandler {
-  return (path, body) => {
+  return (path, body, method) => {
     const pathname = path.split("?")[0];
-    const method = body ? "POST" : "GET";
+    const normalizedMethod = (method ?? (body ? "POST" : "GET")).toUpperCase();
     const handler =
-      routes[`${method} ${path}`] ??
+      routes[`${normalizedMethod} ${path}`] ??
       routes[path] ??
-      routes[`${method} ${pathname}`] ??
+      routes[`${normalizedMethod} ${pathname}`] ??
       routes[pathname] ??
       fallback;
-    return handler(path, body);
+    return handler(path, body, normalizedMethod);
   };
 }
