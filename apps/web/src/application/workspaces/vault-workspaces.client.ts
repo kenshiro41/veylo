@@ -302,6 +302,7 @@ export class VaultWorkspaces {
     workspaceId: string,
     removedMembershipIds: string[],
     approval?: WorkspaceRosterApproval,
+    recoveryKey?: string,
   ) {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
@@ -315,6 +316,7 @@ export class VaultWorkspaces {
         workspace,
         sessionDeviceId: state.session?.deviceId,
         removedMembershipIds,
+        recoveryKey,
         approval,
         assertScope: this.workspaceScope(store),
       }).catch(async (error: unknown) => {
@@ -325,17 +327,21 @@ export class VaultWorkspaces {
       return workspace.id;
     });
   }
-  rotateWorkspaceKeys = (workspaceId: string, approval?: WorkspaceRosterApproval) =>
-    this.rotateMembers(workspaceId, approval?.removedIds ?? [], approval);
-  removeWorkspaceMembers = (workspaceId: string, memberIds: string[]) =>
-    this.rotateMembers(workspaceId, memberIds);
-  stopSharing = async () => {
+  rotateWorkspaceKeys = (
+    workspaceId: string,
+    approval?: WorkspaceRosterApproval,
+    recoveryKey?: string,
+  ) => this.rotateMembers(workspaceId, approval?.removedIds ?? [], approval, recoveryKey);
+  removeWorkspaceMembers = (workspaceId: string, memberIds: string[], recoveryKey?: string) =>
+    this.rotateMembers(workspaceId, memberIds, undefined, recoveryKey);
+  stopSharing = async (recoveryKey?: string) => {
     this.requireWorkspaceCloud();
     await this.updateWorkspaces(async () => {
       const store = this.runtime.requireStore();
       const state = useVault.getState();
       const workspace = state.workspaces.find((w) => w.id === state.workspaceId);
       const publication = await stopSharedWorkspace({
+        recoveryKey,
         store,
         bundle: requireValue(state.bundle),
         keys: this.runtime.keys,

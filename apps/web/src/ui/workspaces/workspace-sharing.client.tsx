@@ -29,6 +29,7 @@ import {
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
+import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
 import styles from "./workspace.module.css";
 
 type WorkspaceSharingProps = {
@@ -93,13 +94,13 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
     changeRole: (event: ChangeEvent<HTMLSelectElement>) =>
       member.id && changeRole(member.id, event),
   }));
-  const revoke = () => perform(stopSharing, "共有を停止して鍵を更新しました", clearMembers);
+  const revoke = () => perform(() => stopSharing(), "共有を停止して鍵を更新しました", clearMembers);
   const cancelRoleChange = () => setRolePreview(undefined);
-  const applyRoleChange = () =>
+  const applyRoleChange = (recoveryKey?: string) =>
     perform(
       async () => {
         if (!rolePreview) throw new Error("権限変更を確認してください");
-        await rotateWorkspaceKeys(workspace.id, rolePreview.approval);
+        await rotateWorkspaceKeys(workspace.id, rolePreview.approval, recoveryKey);
         await refresh();
       },
       "メンバーの権限を変更しました",
@@ -238,7 +239,11 @@ function WorkspaceRoleConfirmation({
       <RosterSummary label="変更前" roster={rolePreview.previous} />
       <RosterSummary label="変更後" roster={rolePreview.approval.roster} />
       <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。</Notice>
-      <Button label="パスキーで権限変更を承認して鍵を更新" busy={busy} onClick={applyRoleChange} />
+      <WorkspaceRotationSubmit
+        label="パスキーで権限変更を承認して鍵を更新"
+        busy={busy}
+        submit={applyRoleChange}
+      />
       <Button label="キャンセル" disabled={busy} onClick={cancelRoleChange} />
     </section>
   );

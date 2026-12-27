@@ -4,13 +4,13 @@ import { openAccountStore } from "@/application/vault.client";
 import {
   generateRecoveryKey,
   workspaceCheckpointDigest,
-  sealOwnerWorkspaceRecovery,
+  verifyRecoverySignature,
   openOwnerWorkspaceRecovery,
   rotateVaultWithNewAccessKey,
 } from "@veylo/crypto";
-import { requireValue } from "@veylo/shared";
+import { ownerRecoveryTranscript, requireValue } from "@veylo/shared";
 import { buildSignedRotationFixture } from "../../../../../tests/fixtures/workspace-rotation";
-import { prepareOwnerRewraps } from "./workspace-recovery.client";
+import { prepareRotationRecovery, prepareOwnerRewraps } from "./workspace-recovery.client";
 
 registerFixtureHooks({ seedVault: false });
 it("requires a locally confirmed checkpoint before replacing an owner's recovery wrap", async () => {
@@ -19,18 +19,20 @@ it("requires a locally confirmed checkpoint before replacing an owner's recovery
   const { checkpoint } = f;
   const store = await openAccountStore(bundle.id);
   const confirmedDigest = await workspaceCheckpointDigest(checkpoint);
-  const wrappedKey = await sealOwnerWorkspaceRecovery(
-    { bundle, recoveryKey, checkpoint, confirmedDigest },
-    f.currentKeyBytes,
+  await expect(
+    prepareRotationRecovery(bundle, checkpoint, f.currentKeyBytes, generateRecoveryKey()),
+  ).rejects.toThrow();
+  const { wrap, signature } = requireValue(
+    await prepareRotationRecovery(bundle, checkpoint, f.currentKeyBytes, recoveryKey),
   );
   f.currentKeyBytes.fill(0);
-  const wrap = {
-    workspaceId: checkpoint.workspaceId,
-    keyVersion: checkpoint.keyVersion,
-    recoveryVersion: 1,
-    checkpointDigest: confirmedDigest,
-    wrappedKey,
-  };
+  expect(
+    await verifyRecoverySignature(
+      f.owner.recoveryPublicKey,
+      signature,
+      ownerRecoveryTranscript(bundle.id, wrap),
+    ),
+  ).toBe(true);
   const keys = { recoveryKey, nextRecoveryKey: generateRecoveryKey() };
   const next = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, keys);
   next.vakBytes.fill(0);

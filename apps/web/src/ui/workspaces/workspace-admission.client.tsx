@@ -12,6 +12,7 @@ import {
   type WorkspaceRole,
 } from "@veylo/shared";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
+import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
 
 type Props = Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
 
@@ -57,11 +58,11 @@ function useAdmission({ workspaceId, perform, refresh }: PanelProps) {
     );
   };
   const respond = () => perform(() => workspaceAdmissionActions.respond(input), "", setOutput);
-  const approve = () =>
+  const approve = (recoveryKey?: string) =>
     perform(async () => {
       let approved = false;
       try {
-        await workspaceAdmissionActions.approve(output, input);
+        await workspaceAdmissionActions.approve(output, input, recoveryKey);
         approved = true;
       } finally {
         if (approved || retry) {
@@ -151,7 +152,8 @@ export function WorkspaceAdmissionPanel(props: PanelProps) {
       {peer && (
         <>
           <AdmissionPeer peer={peer} />
-          <Button
+          <WorkspaceRotationSubmit
+            offerRecovery={Boolean(workspaceId) && !retry}
             busy={busy}
             label={
               retry
@@ -160,7 +162,7 @@ export function WorkspaceAdmissionPanel(props: PanelProps) {
                   ? "本人を照合して参加と履歴共有を承認"
                   : "所有者を照合して参加要求に署名"
             }
-            onClick={submit}
+            submit={submit}
           />
         </>
       )}

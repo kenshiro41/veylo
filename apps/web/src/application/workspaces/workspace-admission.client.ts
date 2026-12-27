@@ -80,7 +80,7 @@ export function createAdmissionActions(runtime: VaultRuntime, actions: VaultWork
   }
 
   const respond = (input: string) => respondToOffer(runtime, actions, input);
-  async function approve(issued: string, response: string) {
+  async function approve(issued: string, response: string, recoveryKey?: string) {
     const admission = parseAdmissionResponses(response);
     const { offer } = admission;
     const { store, device, userId, assertScope } = await context(runtime, actions);
@@ -105,12 +105,8 @@ export function createAdmissionActions(runtime: VaultRuntime, actions: VaultWork
       throw new Error("参加要求または相手の端末鍵が一致しません");
     }
     assertScope();
-    await actions.rotateWorkspaceKeys(offer.workspaceId, {
-      baseDigest,
-      removedIds: [],
-      roster: previous,
-      admission,
-    });
+    const approval = { baseDigest, removedIds: [], roster: previous, admission };
+    await actions.rotateWorkspaceKeys(offer.workspaceId, approval, recoveryKey);
   }
   return { invite, respond, approve };
 }

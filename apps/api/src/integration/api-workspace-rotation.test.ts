@@ -232,7 +232,8 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
       ...rotateBody,
       recovery: { wrap: recoveryWrap, signature },
     });
-  expect((await rotateWith({ ...wrap, recoveryVersion: 2 })).status).toBe(400);
+  expect((await rotateWith({ ...wrap, recoveryVersion: 2 })).status).toBe(409);
+  expect((await rotateWith({ ...wrap, keyVersion: 3 })).status).toBe(400);
   accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
   expect((await rotateWith(wrap)).status).toBe(200);
   expect(accounts.rotateWorkspaceMembers).toHaveBeenLastCalledWith(

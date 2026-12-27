@@ -108,7 +108,11 @@ export async function rotateWorkspaceHandler(c: Ctx) {
   if (body.recovery) {
     if (c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
     const { wrap, signature } = body.recovery;
-    const publicKey = (await db.account(userId))?.recoveryPublicKey;
+    const account = await db.account(userId);
+    if (account && wrap.recoveryVersion !== (account.bundle.passkeyAccess?.recoveryVersion ?? 1)) {
+      throw new HTTPException(409, { message: "KEY_CONFLICT" });
+    }
+    const publicKey = account?.recoveryPublicKey;
     if (
       !publicKey ||
       !(await verifyRecoverySignature(publicKey, signature, ownerRecoveryTranscript(userId, wrap)))
