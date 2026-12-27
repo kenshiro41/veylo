@@ -16,7 +16,6 @@ import {
   createRuntime,
   type Metric,
   origin,
-  password,
   seed,
   seedRevision,
 } from "./runtime";
@@ -88,9 +87,9 @@ async function prepare(worker: string, details: boolean, metrics: Metric[], sele
   const migrations = selective
     ? undefined
     : pathToFileURL(resolvePath(requireValue(baseline), "packages/db/migrations") + "/");
-  const { bundle, tokens, clearance } = await seed(db, 2, migrations);
+  const { bundle, tokens, clearance, recoveryKey } = await seed(db, 2, migrations);
   const vaultId = requireValue(bundle.vaults[0]).id;
-  const key = itemKey(await unlock(bundle, password), { vaultId, keyVersion: 1 });
+  const key = itemKey(await unlock(bundle, recoveryKey), { vaultId, keyVersion: 1 });
   const cookies = tokens.map((token) => `veylo_session=${token}; veylo_human=${clearance}`);
   const pages = await Promise.all(
     [createItem(), createItem()].map(async (item) => {

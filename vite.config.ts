@@ -57,7 +57,7 @@ export default defineConfig({
       provider: "v8",
       include: ["packages/*/src/**/*.ts", "apps/*/src/**/*.{ts,tsx}", "apps/web/pwa.ts"],
       exclude: [
-        "**/*.test.ts",
+        "**/*.test.{ts,tsx}",
         "**/*.fixture.ts",
         "**/*-mock.ts",
         "**/*-mocks.ts",

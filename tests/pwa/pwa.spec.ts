@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve as resolvePath } from "node:path";
 import { test, expect } from "@playwright/test";
-import { renderServiceWorker, stampShellHtml } from "../../apps/web/pwa";
+import { renderServiceWorker, stampShellHtml, writeShellAsset } from "../../apps/web/pwa";
 import { chooseLocalVault, passkey, unlockPasskey } from "../fixtures/browser/veylo.fixture";
 import { notionZip } from "../fixtures/notion-export";
 import { requireValue } from "../fixtures/required";
@@ -23,6 +23,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".js": "application/javascript; charset=utf-8",
   ".png": "image/png",
   ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
 };
@@ -46,8 +47,9 @@ function createSyntheticPreviousGeneration(currentClientDir: string) {
     `/assets/${currentStylesName}`,
     `/assets/${legacyStylesName}`,
   );
-  const { html: legacyHtml } = stampShellHtml(previousDir, replacedHtml);
+  const { html: legacyHtml, generation } = stampShellHtml(previousDir, replacedHtml);
   writeFileSync(indexPath, legacyHtml);
+  writeShellAsset(previousDir, legacyHtml, generation);
   writeFileSync(join(previousDir, "sw.js"), renderServiceWorker(previousDir, legacyHtml));
   return {
     previousDir,

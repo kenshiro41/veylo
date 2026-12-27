@@ -18,7 +18,7 @@ import {
 } from "../../packages/crypto/src/index";
 import { encryptedItem } from "../../tests/fixtures/encrypted";
 import { summary, type Result } from "./report";
-import { buildWorker, createRuntime, origin, password, seed, type Metric } from "./runtime";
+import { buildWorker, createRuntime, origin, seed, type Metric } from "./runtime";
 
 type Runtime = Awaited<ReturnType<typeof createRuntime>>;
 type Status = 200 | 409;
@@ -153,7 +153,6 @@ async function measurePageBurst(
   const cursors: number[] = [];
   const results: Result[] = [];
   const events: SyncEvent[] = [];
-  const burstHeaders = { ...headers, "CF-Connecting-IP": "192.0.2.1" };
   socket.addEventListener("message", ({ data }) => {
     if (typeof data !== "string") throw new Error("PERF expected a WebSocket text frame");
     const message = v.parse(pageSocketMessageSchema, JSON.parse(data));
@@ -164,7 +163,7 @@ async function measurePageBurst(
     await Bun.sleep(120);
     const offset = metrics.length;
     for (const mutation of mutations) {
-      const { event, sample } = await post(runtime, burstHeaders, mutation, 200);
+      const { event, sample } = await post(runtime, headers, mutation, 200);
       const saved = requireValue(event);
       if (saved.version !== mutation.baseVersion + 1) throw new Error("PERF wrong saved version");
       events.push(saved);
@@ -188,43 +187,17 @@ async function measurePageBurst(
   };
 }
 
-async function compareBursts(runtime: Runtime, credentials: BurstSession, metrics: Metric[]) {
-  const db = await runtime.getD1Database("DB");
-  const results = [];
-  const storage = [];
-  for (const operation of ["samePage100", "body100", "navigation100"] as const) {
-    const burst = await prepareBurst(runtime, credentials, operation);
-    const before = await db.prepare("SELECT 1").run();
-    const { history, results: samples } = await measurePageBurst(
-      runtime,
-      credentials,
-      burst,
-      metrics,
-    );
-    const after = await db.prepare("SELECT 1").run();
-    if (operation !== "samePage100") {
-      for (const { item } of history) await decryptItem(credentials.key, item);
-    }
-    results.push(samples);
-    storage.push({
-      operation,
-      databaseBytesBefore: before.meta.size_after,
-      databaseBytesAfter: after.meta.size_after,
-      ciphertextBytes: history.reduce(
-        (bytes, { item }) => bytes + new TextEncoder().encode(JSON.stringify(item)).length,
-        0,
-      ),
-    });
-  }
-  return { results, storage };
-}
-
-async function measure(worker: string, profile: boolean) {
+// Give each independent workload its own local rate-limit window and database.
+async function withSession<T>(
+  worker: string,
+  profile: boolean,
+  run: (runtime: Runtime, session: BurstSession, metrics: Metric[]) => Promise<T>,
+) {
   const metrics: Metric[] = [];
   const runtime = await createRuntime(worker, profile, metrics, 0);
   try {
     const db = await runtime.getD1Database("DB");
-    const { bundle, tokens, clearance } = await seed(db, 2);
+    const { bundle, tokens, clearance, recoveryKey } = await seed(db, 2);
     const vaultId = requireValue(bundle.vaults[0]).id;
     const headers = {
       Cookie: `veylo_session=${requireValue(tokens[0])}; veylo_human=${clearance}`,
@@ -232,6 +205,16 @@ async function measure(worker: string, profile: boolean) {
       "Content-Type": "application/json",
       "X-Veylo-Request": "1",
     };
+    const peerCookie = `veylo_session=${requireValue(tokens[1])}; veylo_human=${clearance}`;
+    const key = itemKey(await unlock(bundle, recoveryKey), { vaultId, keyVersion: 1 });
+    return await run(runtime, { headers, peerCookie, key, vaultId }, metrics);
+  } finally {
+    await runtime.dispose();
+  }
+}
+
+async function measure(worker: string, profile: boolean) {
+  const pushes = await withSession(worker, profile, async (runtime, { headers, vaultId }, metrics) => {
     const samples = Array.from({ length: profile ? 1 : 40 }, () => newMutation(vaultId));
     const results: Result[] = [];
     const scenarios = [
@@ -258,13 +241,39 @@ async function measure(worker: string, profile: boolean) {
       await Bun.sleep(1600);
       requireValue(results.at(-1)).worker = metrics.slice(offset);
     }
-    const peerCookie = `veylo_session=${requireValue(tokens[1])}; veylo_human=${clearance}`;
-    const key = itemKey(await unlock(bundle, password), { vaultId, keyVersion: 1 });
-    const bursts = await compareBursts(runtime, { headers, peerCookie, key, vaultId }, metrics);
-    return { ...summary([results, ...bursts.results], profile), storage: bursts.storage };
-  } finally {
-    await runtime.dispose();
+    return results;
+  });
+  const results = [pushes];
+  const storage = [];
+  for (const operation of ["samePage100", "body100", "navigation100"] as const) {
+    const measurement = await withSession(worker, profile, async (runtime, credentials, metrics) => {
+      const db = await runtime.getD1Database("DB");
+      const burst = await prepareBurst(runtime, credentials, operation);
+      const before = await db.prepare("SELECT 1").run();
+      const { history, results: samples } = await measurePageBurst(
+        runtime,
+        credentials,
+        burst,
+        metrics,
+      );
+      const after = await db.prepare("SELECT 1").run();
+      if (operation !== "samePage100") {
+        for (const { item } of history) await decryptItem(credentials.key, item);
+      }
+      results.push(samples);
+      return {
+        operation,
+        databaseBytesBefore: before.meta.size_after,
+        databaseBytesAfter: after.meta.size_after,
+        ciphertextBytes: history.reduce(
+          (bytes, { item }) => bytes + new TextEncoder().encode(JSON.stringify(item)).length,
+          0,
+        ),
+      };
+    });
+    storage.push(measurement);
   }
+  return { ...summary(results, profile), storage };
 }
 
 const worker = await buildWorker();

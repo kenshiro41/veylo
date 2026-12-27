@@ -112,6 +112,7 @@ printf '%s\n' "static=$static" "runtime=$runtime" "deploy=$deploy" \
 suite_scoped=(
   ":(exclude,glob)tests/**/*.test.ts"
   ":(exclude,glob)apps/**/src/**/*.test.ts"
+  ":(exclude,glob)apps/web/src/**/*.test.tsx"
   ":(exclude,glob)packages/**/src/**/*.test.ts"
   ":(exclude,glob)apps/web/src/**/*.css"
   ":(exclude)apps/api/src/observability/log-failure.ts"
@@ -142,9 +143,9 @@ pwa=$(changed tests/pwa "${preview_common[@]}" ':(exclude,glob)**/*.test.ts')
 preview=$(changed tests/production "${preview_common[@]}" scripts/measure-web-assets.ts \
   scripts/deploy.ts scripts/deploy.test.ts scripts/deploy-config.ts ':(glob)packages/db/migrations/meta/**' \
   ':(exclude,glob)tests/production/**/*.test.ts')
-coverage=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)packages/**/src/**/*.test.ts' \
+coverage=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)apps/web/src/**/*.test.tsx' ':(glob)packages/**/src/**/*.test.ts' \
   ':(glob)tests/**/*.test.ts' apps/api/src/observability/log-failure.ts)
-mutation=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)packages/**/src/**/*.test.ts' \
+mutation=$(changed ':(glob)apps/**/src/**/*.test.ts' ':(glob)apps/web/src/**/*.test.tsx' ':(glob)packages/**/src/**/*.test.ts' \
   ':(glob)tests/**/*.test.ts' apps/api/src/observability/log-failure.ts \
   scripts/mutator mutator.config.ts mutator.accepted.json)
 perf=$(changed scripts/performance ':(glob)apps/web/src/**/*.css')

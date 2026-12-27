@@ -7,7 +7,7 @@
     "**/coverage/**",
     "**/routeTree.gen.ts",
     "**/*.d.ts",
-    "**/*.test.ts",
+    "**/*.test.{ts,tsx}",
     "**/*.spec.ts",
     "**/*.fixture.ts",
     "**/*-mock.ts",
