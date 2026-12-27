@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { beforeEach, expect, vi, test } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { type D1ItemRepository } from "../../../../packages/db/src/index";
 import {
   PQ_REVIEW,
@@ -133,7 +133,7 @@ function scopedRoom(sockets: ReturnType<typeof socket>[]) {
     env,
   );
 }
-test("reads history, preserves the latest selection and stops broadcasting after unsubscribe", async () => {
+it("reads history, preserves the latest selection and stops broadcasting after unsubscribe", async () => {
   const selective = socket("approved", Date.now() + 3600000, false, {});
   room = scopedRoom([selective, sender]);
   const read = (page: string | null, selection: number) =>
@@ -158,7 +158,7 @@ test("reads history, preserves the latest selection and stops broadcasting after
   );
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(403);
 });
-test("delivers a body-only save while the initial selected-page history read is pending", async () => {
+it("delivers a body-only save while the initial selected-page history read is pending", async () => {
   const author = socket("approved", Date.now() + 3600000, false, {});
   const reader = socket("approved", Date.now() + 3600000, false, {});
   room = scopedRoom([author, reader]);
@@ -193,7 +193,7 @@ test("delivers a body-only save while the initial selected-page history read is 
     { type: "history", id: readId, history: { events: [], cursor: 0, more: false } },
   ]);
 });
-test("a selective save acknowledges only the version and routes a title independently from the body", async () => {
+it("a selective save acknowledges only the version and routes a title independently from the body", async () => {
   const change = mutation();
   change.item.navigation = v.parse(pageMetadataSchema, legacy.bundle.vaults[0].master);
   const author = socket("approved", Date.now() + 3600000, false, {});
@@ -218,7 +218,7 @@ test("a selective save acknowledges only the version and routes a title independ
     event: { page: { id: pageId, navigation: change.item.navigation } },
   });
 });
-test("encrypted workspace changes refresh an approved scope and ignore outdated sessions", async () => {
+it("encrypted workspace changes refresh an approved scope and ignore outdated sessions", async () => {
   const selective = socket("approved", Date.now() + 3600000, false, { subscribedPage: pageId });
   const expired = socket("approved", Date.now() - 1, false, {});
   room = scopedRoom([selective, expired, peer]);
@@ -253,7 +253,7 @@ const mutation = () => {
 function writeFrame(change: ReturnType<typeof mutation>) {
   return JSON.stringify(PQ_REVIEW ? { suite: PQ_SUITE, mutation: change } : change);
 }
-test.runIf(PQ_REVIEW)(
+it.runIf(PQ_REVIEW)(
   "WebSocket writes require the current suite even on existing connections",
   async () => {
     const change = mutation();
@@ -265,7 +265,7 @@ test.runIf(PQ_REVIEW)(
     }
   },
 );
-test("WebSocket writes persist before ack and broadcast, and exclude revoked recipients", async () => {
+it("WebSocket writes persist before ack and broadcast, and exclude revoked recipients", async () => {
   const change = mutation();
   await room.webSocketMessage(sender, writeFrame(change));
   expect(push).toHaveBeenCalledWith(userId, change, userId);
@@ -277,7 +277,7 @@ test("WebSocket writes persist before ack and broadcast, and exclude revoked rec
   expect(revoked.send).not.toHaveBeenCalled();
   expect(revoked.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
 });
-test("a save with only the sending socket needs no recipient lookup", async () => {
+it("a save with only the sending socket needs no recipient lookup", async () => {
   room = new PageRoom(
     { id: { equals: () => true }, getWebSockets: () => [sender], acceptWebSocket: unavailable },
     env,
@@ -286,7 +286,7 @@ test("a save with only the sending socket needs no recipient lookup", async () =
   expect(parseMessage(requireValue(sender.send.mock.calls[0])[0]).type).toBe("ack");
   expect(approvedRoomRecipients).not.toHaveBeenCalled();
 });
-test("a sender disconnecting during ACK does not suppress delivery to approved peers", async () => {
+it("a sender disconnecting during ACK does not suppress delivery to approved peers", async () => {
   const change = mutation();
   sender.send.mockImplementationOnce(() => {
     throw new Error("socket closed");
@@ -318,7 +318,7 @@ const notify = (id: string, sessionId: string) =>
       }),
     }),
   );
-test("HTTP notifications use the same page room and check both sessions before sending a cursor", async () => {
+it("HTTP notifications use the same page room and check both sessions before sending a cursor", async () => {
   expect((await notify(pageId, "approved")).status).toBe(204);
   expect(peer.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
     { type: "sync", pageId, cursor: 42 },
@@ -330,7 +330,7 @@ test("HTTP notifications use the same page room and check both sessions before s
   expect((await notify(pageId, "expired")).status).toBe(403);
   expect(peer.send).toHaveBeenCalledTimes(1);
 });
-test("HTTP notifications reconnect older clients and skip D1 for an empty room", async () => {
+it("HTTP notifications reconnect older clients and skip D1 for an empty room", async () => {
   const older = socket("approved", Date.now() + 3600000, false);
   const peers = [older];
   room = new PageRoom(
@@ -346,7 +346,7 @@ test("HTTP notifications reconnect older clients and skip D1 for an empty room",
   expect(approvedRoomRecipients).not.toHaveBeenCalled();
   expect(session).not.toHaveBeenCalled();
 });
-test("expired session attachments cannot write or receive WebSocket events", async () => {
+it("expired session attachments cannot write or receive WebSocket events", async () => {
   const expired = socket("approved", Date.now() - 1);
   await room.webSocketMessage(expired, writeFrame(mutation()));
   expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
@@ -365,7 +365,7 @@ test("expired session attachments cannot write or receive WebSocket events", asy
   expect(expired.send).not.toHaveBeenCalled();
   expect(peer.send).toHaveBeenCalledTimes(1);
 });
-test("broadcasts to more than 100 distinct sessions with one authorization query", async () => {
+it("broadcasts to more than 100 distinct sessions with one authorization query", async () => {
   const ids = Array.from({ length: 120 }, (_, index) => `peer-${index}`);
   const peers = ids.map((id) => socket(id));
   room = new PageRoom(
@@ -387,7 +387,7 @@ test("broadcasts to more than 100 distinct sessions with one authorization query
   for (const candidatePeer of peers) expect(candidatePeer.send).toHaveBeenCalledTimes(1);
   expect(revoked.send).not.toHaveBeenCalled();
 });
-test("rejects cross-page writes, expired sessions, malformed frames and oversized messages", async () => {
+it("rejects cross-page writes, expired sessions, malformed frames and oversized messages", async () => {
   const change = mutation();
   await room.webSocketMessage(
     sender,
@@ -402,7 +402,7 @@ test("rejects cross-page writes, expired sessions, malformed frames and oversize
   await room.webSocketMessage(sender, "あ".repeat(400000));
   expect(sender.close).toHaveBeenCalledWith(1009, "MESSAGE_TOO_LARGE");
 });
-test("revalidates idle sessions on ping and rate limits WebSocket frames", async () => {
+it("revalidates idle sessions on ping and rate limits WebSocket frames", async () => {
   await room.webSocketMessage(sender, "ping");
   expect(sender.send).toHaveBeenCalledWith("pong");
   expect(session).toHaveBeenCalledWith("approved", userId, undefined);
@@ -411,7 +411,7 @@ test("revalidates idle sessions on ping and rate limits WebSocket frames", async
   expect(sender.close).toHaveBeenCalledWith(1008, "RATE_LIMITED");
   expect(push).not.toHaveBeenCalled();
 });
-test("rejects unknown vault keys and retains precise CAS conflicts for client merging", async () => {
+it("rejects unknown vault keys and retains precise CAS conflicts for client merging", async () => {
   const change = mutation();
   await room.webSocketMessage(
     sender,
@@ -429,7 +429,7 @@ test("rejects unknown vault keys and retains precise CAS conflicts for client me
   });
   expect(peer.send).not.toHaveBeenCalled();
 });
-test("rejects retired WebSocket write keys, including rotations racing with persistence", async () => {
+it("rejects retired WebSocket write keys, including rotations racing with persistence", async () => {
   const change = mutation();
   const rotated = { ...legacy.bundle.vaults[0], userId, deleted: false, keyVersion: 2 };
   roomMutationVault.mockResolvedValueOnce({ approved: 1, vault: rotated });
@@ -441,7 +441,7 @@ test("rejects retired WebSocket write keys, including rotations racing with pers
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(422);
   expect(peer.send).not.toHaveBeenCalled();
 });
-test("logs only fixed failure codes for WebSocket writes, broadcasts and connection errors", async () => {
+it("logs only fixed failure codes for WebSocket writes, broadcasts and connection errors", async () => {
   const change = mutation();
   const failure = new Error(
     `Failed query: insert into items values (?, ?, ?)\nparams: ${userId},${pageId},${JSON.stringify(change.item)}`,
@@ -505,7 +505,7 @@ test("logs only fixed failure codes for WebSocket writes, broadcasts and connect
   }
 });
 
-test("closes hibernated per-page workspace sockets and revokes unauthorized non-selective workspace sockets", async () => {
+it("closes hibernated per-page workspace sockets and revokes unauthorized non-selective workspace sockets", async () => {
   const workspaceId = crypto.randomUUID();
   const legacySocket = socket("approved", Date.now() + 3600000, false);
   legacySocket.serializeAttachment({
@@ -562,7 +562,7 @@ test("closes hibernated per-page workspace sockets and revokes unauthorized non-
   expect(response.status).toBe(204);
   expect(nonSelective.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
 });
-test("returns a retryable budget rejection only to the sender", async () => {
+it("returns a retryable budget rejection only to the sender", async () => {
   const change = mutation();
   push.mockRejectedValueOnce(new Error("WRITE_BUDGET_EXCEEDED"));
   await room.webSocketMessage(sender, writeFrame(change));

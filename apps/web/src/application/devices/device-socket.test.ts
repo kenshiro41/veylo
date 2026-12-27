@@ -157,7 +157,7 @@ it("handles 1008 SESSION_EXPIRED, RATE_LIMITED backoff, and probe fallback on fa
   fetchMock.mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   MockSocket.instances[1].close(1008, "SESSION_EXPIRED");
   await vi.advanceTimersByTimeAsync(60_000);
-  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledTimes(1));
   await vi.advanceTimersByTimeAsync(60_000);
   expect(MockSocket.instances).toHaveLength(2);
 });
@@ -274,7 +274,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   const ws1 = requireValue(MockSocket.instances.at(0));
   ws1.open();
   ws1.message({ type: "status", role: "approved", status: "revoked" });
-  expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  expect(onDeviceRevoked).toHaveBeenCalledTimes(1);
   expect(onSessionExpired).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(MockSocket.instances).toHaveLength(1);
@@ -291,7 +291,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   const ws2 = requireValue(MockSocket.instances.at(0));
   ws2.open();
   ws2.close(1008, "DEVICE_REVOKED");
-  expect(onDeviceRevoked).toHaveBeenCalledOnce();
+  expect(onDeviceRevoked).toHaveBeenCalledTimes(1);
   expect(onSessionExpired).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(MockSocket.instances).toHaveLength(1);
@@ -311,7 +311,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   });
   requireValue(MockSocket.instances.at(0)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  await vi.waitFor(() => expect(onDeviceRevoked).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onDeviceRevoked).toHaveBeenCalledTimes(1));
   expect(onSessionExpired).not.toHaveBeenCalled();
 
   // Case 4: failed upgrade probe returning 401 SESSION_EXPIRED only calls onSessionExpired
@@ -329,7 +329,7 @@ it("notifies onDeviceRevoked on revoked status, 1008 DEVICE_REVOKED close, and 4
   });
   requireValue(MockSocket.instances.at(0)).close(1006, "");
   await vi.advanceTimersByTimeAsync(1000);
-  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledTimes(1));
   expect(onDeviceRevoked).not.toHaveBeenCalled();
 });
 
@@ -405,7 +405,7 @@ it("stops the old device socket when rotation changes the device", async () => {
   MockSocket.instances[0].open();
   MockSocket.instances[0].close(1008, "SESSION_EXPIRED");
   await vi.advanceTimersByTimeAsync(1000);
-  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onSessionExpired).toHaveBeenCalledTimes(1));
   expect(socketClient.resume()).toBe(false);
   expect(MockSocket.instances).toHaveLength(1);
 });

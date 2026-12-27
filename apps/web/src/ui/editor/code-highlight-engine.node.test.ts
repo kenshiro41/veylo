@@ -107,16 +107,14 @@ describe("tokenizeCode", () => {
     },
   ];
 
-  for (const sample of samples) {
-    it(`tokenizes ${sample.language} with sorted non-overlapping ranges`, () => {
-      const tokens = tokenizeCode(sample.code, sample.language);
-      assertValidRanges(sample.code, tokens);
-      const types = new Set<string>(tokens.map((t) => t.type));
-      for (const expected of sample.expectedTypes) {
-        expect(types.has(expected)).toBe(true);
-      }
-    });
-  }
+  it.for(samples)("tokenizes $language with sorted non-overlapping ranges", (sample) => {
+    const tokens = tokenizeCode(sample.code, sample.language);
+    assertValidRanges(sample.code, tokens);
+    const types = new Set<string>(tokens.map((t) => t.type));
+    for (const expected of sample.expectedTypes) {
+      expect(types.has(expected)).toBe(true);
+    }
+  });
 
   it("returns empty tokens for plain text and unknown languages", () => {
     expect(tokenizeCode("const a = 1;", "text")).toEqual([]);

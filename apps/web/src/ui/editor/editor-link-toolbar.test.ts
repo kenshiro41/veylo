@@ -341,7 +341,7 @@ it("lets native anchor navigation run in read-only mode and exposes read-only op
     window.removeEventListener("veylo:flush", flushed);
   }
   expect(preventedBeforeBubble).toBe(false);
-  expect(flushed).toHaveBeenCalledOnce();
+  expect(flushed).toHaveBeenCalledTimes(1);
   expect(openSpy).not.toHaveBeenCalled();
 
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
@@ -407,7 +407,7 @@ it("renders LinkToolbar open action as a standard anchor without preventing defa
     window.removeEventListener("veylo:flush", flushed);
   }
   expect(preventedBeforeBubble).toBe(false);
-  expect(flushed).toHaveBeenCalledOnce();
+  expect(flushed).toHaveBeenCalledTimes(1);
 });
 
 it("omits target=_blank in LinkToolbar for in-app internal links and disables unsafe URLs", () => {

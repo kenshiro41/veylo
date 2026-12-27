@@ -416,7 +416,7 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   items.push.mockResolvedValue({ ok: true, event: syncEvent(change) });
   expect((await call("/sync", mutation)).status).toBe(200);
   expect(items.push).toHaveBeenCalledWith(ownerId, mutation, userId);
-  expect(notifyRoom).toHaveBeenCalledOnce();
+  expect(notifyRoom).toHaveBeenCalledTimes(1);
   expect(await notifyRoom.mock.calls[0][0].json()).toMatchObject({
     pageId: "scope",
     itemId: change.id,
@@ -431,7 +431,7 @@ it("scopes shared sync to a membership and the workspace owner's stream", async 
   expect((await call(`/sync?workspace=${workspaceId}`)).status).toBe(404);
   expect((await call("/sync", mutation)).status).toBe(404);
   expect(items.push).toHaveBeenCalledExactlyOnceWith(ownerId, mutation, userId);
-  expect(notifyRoom).toHaveBeenCalledOnce();
+  expect(notifyRoom).toHaveBeenCalledTimes(1);
 });
 it.for([undefined, { userId, kind: "passwords" }])(
   "denies workspace renaming and invitations without an eligible owned vault: %j",

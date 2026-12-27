@@ -155,7 +155,7 @@ it.for(["meta", "items", "queue", "revisions"] as const)(
     const targetId = crypto.randomUUID();
     const store = await openAccountStore(targetId);
     const randomUuid = crypto.randomUUID.bind(crypto);
-    const uuidSpy = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => targetId);
+    const uuidSpy = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(targetId);
     useVault.reset({ phase: "setup" });
     const phases: string[] = [];
     const unsubscribe = useVault.subscribe((state) => phases.push(state.phase));
@@ -187,7 +187,7 @@ it.for(["meta", "items", "queue", "revisions"] as const)(
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
       expect(lock).not.toBeNull();
     });
-    const retrySpy = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => targetId);
+    const retrySpy = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(targetId);
     const recoveryKey = generateRecoveryKey();
     await createLocalVault(recoveryKey).finally(() => {
       retrySpy.mockImplementation(randomUuid);
@@ -256,7 +256,7 @@ it("rejects a key update that would invalidate an already issued recovery key", 
 it("leaves the local key bundle alone when the server responds with an empty bundle", async () => {
   const fetch = mockApi(() => ({ bundle: null, version: 0 }));
   await expect(connectKeys()).rejects.toThrow();
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(await currentDb().bundle()).toEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
 });

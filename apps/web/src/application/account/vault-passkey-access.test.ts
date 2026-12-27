@@ -169,7 +169,7 @@ it("keeps one verified PRF result during an interrupted keys download and never 
   expect(useVault.getState().phase).toBe("locked");
   await connect("login");
   expect(useVault.getState().phase).toBe("open");
-  expect(passkey.authentication).toHaveBeenCalledOnce();
+  expect(passkey.authentication).toHaveBeenCalledTimes(1);
   const sent = cloud.fetch.mock.calls.find(([path]) => path === "/api/auth/login/verify");
   expect(jsonBody(sent?.[1])).toEqual({
     response: { id: primary, clientExtensionResults: {} },
@@ -190,7 +190,7 @@ it.for([false, true])(
     cloud.approve();
     await checkApproval();
     expect(useVault.getState().phase).toBe(locked ? "locked" : "open");
-    expect(passkey.authentication).toHaveBeenCalledOnce();
+    expect(passkey.authentication).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -279,7 +279,7 @@ it("reports a server-expired WebAuthn challenge as unregistered without creating
     return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
   });
   await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
-  expect(passkey.registration).toHaveBeenCalledOnce();
+  expect(passkey.registration).toHaveBeenCalledTimes(1);
   expect(useVault.getState().phase).toBe("setup");
 });
 
@@ -303,7 +303,7 @@ it.for([false, true])(
       await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unknown" });
       expect(useVault.getState().phase).toBe("setup");
     }
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -312,7 +312,7 @@ it("distinguishes a confirmed server registration from a failed local persistenc
   const cloud = server(testSession());
   vi.spyOn(LocalStore.prototype, "save").mockRejectedValueOnce(new Error("storage unavailable"));
   await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "registered" });
-  expect(passkey.registration).toHaveBeenCalledOnce();
+  expect(passkey.registration).toHaveBeenCalledTimes(1);
   expect(useVault.getState().phase).toBe("setup");
   const verify = cloud.fetch.mock.calls.find(([path]) => path === "/api/auth/register/verify");
   const bundle = v.parse(keyBundleSchema, jsonBody(verify?.[1]).bundle);
@@ -335,7 +335,7 @@ it("abandoning a rejected registration verification does not restart the ceremon
   });
   try {
     await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
     const attempts = cloud.fetch.mock.calls.filter(
       ([path]) => path === "/api/auth/register/verify",
     );
@@ -354,7 +354,7 @@ it.for([-600000, 600000])(
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + offset);
     await connect("register", initial.recoveryKey);
     expect((await currentDb().bundle())?.passkeyAccess?.credentials).toHaveLength(1);
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -371,7 +371,7 @@ it.for([-600000, 600000])(
     });
     await createSyncedVault(recovery);
     expect(useVault.getState().phase).toBe("open");
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -411,14 +411,14 @@ it("pauses for manual retry without looping when clearance is not preserved afte
     activeChallenge().submit("token-1");
     await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
     expect(verifyAttempts).toBe(2);
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
     clearancePreserved = true;
     coordinator.retry();
     await vi.waitFor(() => expect(view()?.kind).toBe("active"));
     activeChallenge().submit("token-2");
     await pending;
     expect(verifyAttempts).toBe(3);
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
     expect(useVault.getState().phase).toBe("open");
   } finally {
     coordinator.dispose();
@@ -452,7 +452,7 @@ it("allows abandoning a paused registration after clearance is not preserved", a
     coordinator.abandon();
     await pending;
     expect(verifyAttempts).toBe(2);
-    expect(passkey.registration).toHaveBeenCalledOnce();
+    expect(passkey.registration).toHaveBeenCalledTimes(1);
     expect(useVault.getState().phase).toBe("setup");
   } finally {
     coordinator.dispose();

@@ -16,7 +16,7 @@ describe("normalizeCommandQuery", () => {
 describe("filterEditorBlockCommands", () => {
   it("returns commands grouped in canonical order when query is empty", () => {
     const all = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "");
-    expect(all.length).toBe(BLOCK_TYPE_DEFINITIONS.length);
+    expect(all).toHaveLength(BLOCK_TYPE_DEFINITIONS.length);
     const seenGroups: string[] = [];
     for (const item of all) {
       if (seenGroups.at(-1) !== item.group) seenGroups.push(item.group);

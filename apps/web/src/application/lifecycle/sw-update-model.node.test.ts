@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import {
   isValidGeneration,
   nextStateOnControllerSwitch,
@@ -11,7 +11,7 @@ const gen1 = "1111111111111111";
 const gen2 = "2222222222222222";
 const gen3 = "3333333333333333";
 
-test("validates 16-char lowercase hex generation identifiers", () => {
+it("validates 16-char lowercase hex generation identifiers", () => {
   expect(isValidGeneration(gen1)).toBe(true);
   expect(isValidGeneration("abcdef0123456789")).toBe(true);
   expect(isValidGeneration("ABCDEF0123456789")).toBe(false);
@@ -20,7 +20,7 @@ test("validates 16-char lowercase hex generation identifiers", () => {
   expect(isValidGeneration(123)).toBe(false);
 });
 
-test("auto-aligns controller only when waiting worker matches the current document generation", () => {
+it("auto-aligns controller only when waiting worker matches the current document generation", () => {
   expect(
     shouldAutoAlignController({
       documentGeneration: gen2,
@@ -58,7 +58,7 @@ test("auto-aligns controller only when waiting worker matches the current docume
   ).toBe(false);
 });
 
-test("nextStateOnWaiting preserves dismissal only for the same waiting generation", () => {
+it("nextStateOnWaiting preserves dismissal only for the same waiting generation", () => {
   const initial = nextStateOnWaiting({ status: "idle" }, gen2);
   expect(initial).toEqual({
     status: "available",
@@ -93,7 +93,7 @@ test("nextStateOnWaiting preserves dismissal only for the same waiting generatio
   });
 });
 
-test("nextStateOnControllerSwitch returns idle on matching document and prompts reload otherwise", () => {
+it("nextStateOnControllerSwitch returns idle on matching document and prompts reload otherwise", () => {
   expect(
     nextStateOnControllerSwitch(
       { status: "available", targetGeneration: gen2, controllerSwitched: false, dismissed: true },
@@ -121,7 +121,7 @@ test("nextStateOnControllerSwitch returns idle on matching document and prompts 
   });
 });
 
-test("nextStateOnSaveSettled clears deferredReason only when unsaved and saveFailed clear", () => {
+it("nextStateOnSaveSettled clears deferredReason only when unsaved and saveFailed clear", () => {
   const deferred = {
     status: "available" as const,
     targetGeneration: gen2,

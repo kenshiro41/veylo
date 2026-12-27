@@ -155,7 +155,7 @@ it("serializes concurrent acquisitions while a previous lock is releasing", asyn
     await releasing;
 
     expect(first?.owner).toBe(second?.owner);
-    expect(Boolean(first?.acquired) !== Boolean(second?.acquired)).toBe(true);
+    expect(Boolean(first?.acquired)).not.toBe(Boolean(second?.acquired));
     expect(await isEditorLockAvailable()).toBe(false);
   } finally {
     await manager.release();

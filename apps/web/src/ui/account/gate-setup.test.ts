@@ -300,7 +300,7 @@ it("retries a cancelled WebAuthn ceremony using the existing clearance", async (
   passkey.registration
     .mockReset()
     .mockRejectedValueOnce(cancelled)
-    .mockImplementationOnce(() => pendingRetry.promise);
+    .mockReturnValueOnce(pendingRetry.promise);
   await chooseSync();
   await labelField().fill("テストPC");
   await setupButton().click();

@@ -394,7 +394,7 @@ it("disables conflicting sync actions until the current session action finishes"
     expect(close).not.toHaveBeenCalled();
   } finally {
     logoutResponse.resolve(Response.json({ ok: true }));
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   }
   expect(useVault.getState().session).toBeNull();
   await expect
@@ -438,7 +438,7 @@ it("ends the current browser's revoked session without refetching protected data
   await expect
     .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
     .toBeVisible();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(useVault.getState()).toMatchObject({
     session: null,
     error: "",
@@ -578,7 +578,7 @@ it("locks an open vault and clears plaintext UI when revoking the current device
   renderWithQuery(createElement(DeviceSettings, { close }));
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
   await page.getByRole("button", { name: "失効", exact: true }).nth(0).click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(useVault.getState()).toMatchObject({
     phase: "locked",
     items: [],
@@ -641,7 +641,7 @@ it("offers local-account switching instead of cloud login when viewing local-onl
     .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
     .not.toBeInTheDocument();
   await page.getByRole("button", { name: "別のアカウントでログイン", exact: true }).click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(useVault.getState()).toMatchObject({ phase: "setup", accountId: undefined });
 });
 

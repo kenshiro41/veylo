@@ -111,7 +111,7 @@ it("auto-closes ConflictsDialog after resolving the last conflict and shows empt
   const close = vi.fn();
   flushSync(() => root.render(createElement(Panels, { panel: "conflicts", close, open: vi.fn() })));
   await page.getByRole("button", { name: "この端末を残す", exact: true }).click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
 
   flushSync(() => root.render(null));
   mocks.conflicts.mockResolvedValueOnce([]);
@@ -185,10 +185,10 @@ it("resets HistoryDialog revisions when load-more returns a stale-cursor reset p
   await moreButton.click();
   await expect.element(page.getByRole("region", { name: "本文" })).not.toBeInTheDocument();
   await expect.element(page.getByText("Rev C")).toBeVisible();
-  expect(container.querySelectorAll('[data-testid="history-list"] strong').length).toBe(1);
+  expect(container.querySelectorAll('[data-testid="history-list"] strong')).toHaveLength(1);
   await moreButton.click();
   await expect.element(page.getByText("Rev B")).toBeVisible();
-  expect(container.querySelectorAll('[data-testid="history-list"] strong').length).toBe(2);
+  expect(container.querySelectorAll('[data-testid="history-list"] strong')).toHaveLength(2);
 });
 
 it("ignores delayed stale history responses and rejections after StrictMode effect re-execution", async () => {
@@ -282,7 +282,7 @@ it("previews the selected revision without saving, then restores exactly that re
   await expect.element(preview).toHaveTextContent("Long " + "x".repeat(1200) + " END");
   expect(mocks.restoreRevision).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "この版を復元" }).click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(mocks.restoreRevision).toHaveBeenCalledWith(previous);
 });
 
@@ -342,7 +342,7 @@ it.for([
     await expect.element(page.getByRole("button", { name: "両方を残す" })).toBeDisabled();
     expect(mocks.resolve).toHaveBeenCalledExactlyOnceWith(item.id, choice, conflict);
     pending.resolve();
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   },
 );
 
@@ -542,7 +542,7 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
   const button = page.getByRole("button", { name: "この版を復元" });
   await button.click();
   await expect.element(button).toBeDisabled();
-  expect(mocks.restoreRevision).toHaveBeenCalledOnce();
+  expect(mocks.restoreRevision).toHaveBeenCalledTimes(1);
   pending.reject(new Error("save failed"));
   await expect
     .element(page.getByRole("alert"))
@@ -551,7 +551,7 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
     );
   expect(close).not.toHaveBeenCalled();
   await button.click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(mocks.restoreRevision).toHaveBeenCalledTimes(2);
 });
 
