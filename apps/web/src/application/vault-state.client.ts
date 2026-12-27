@@ -9,6 +9,7 @@ import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { PageBacklinkIndex } from "@/application/pages/page-links-model";
 import { type PendingPageEdit } from "@/application/pages/page-save.client";
 import { PageSearchIndex } from "@/application/pages/page-search.client";
 import { type VaultSocket } from "@/application/sync/page-socket.client";
@@ -230,6 +231,7 @@ export class VaultRuntime {
   loadedNavigation = new Map<string, LoadedNavigation>();
   displayedItems = new Map<string, Item>();
   pageSearchIndex = new PageSearchIndex();
+  pageBacklinkIndex = new PageBacklinkIndex();
   socket: VaultSocket | undefined;
   stopWatching?: () => void;
   deviceSocket: DeviceSocket | undefined;
@@ -352,6 +354,7 @@ export class VaultRuntime {
   closeStore = (): void => {
     this.clearOobApproval();
     this.pageSearchIndex.clear();
+    this.pageBacklinkIndex.clear();
     this.pendingPageEdits.clear();
     this.accountGeneration++;
     this.store?.close();

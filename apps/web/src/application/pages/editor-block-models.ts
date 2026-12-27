@@ -89,22 +89,22 @@ export type TocHeadingEntry = {
   duplicateIndex: number;
 };
 
+function inlinePartText(part: unknown): string {
+  if (typeof part === "string") return part;
+  if (!isRecord(part)) return "";
+  if (typeof part.text === "string") return part.text;
+  if (part.type === "pageMention" && isRecord(part.props)) {
+    const fallback = part.props.fallbackTitle;
+    return typeof fallback === "string" && fallback.trim() ? fallback : "";
+  }
+  return Array.isArray(part.content) ? extractPlainInlineText(part.content) : "";
+}
+
 function extractPlainInlineText(value: unknown): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
   let out = "";
-  for (const part of value) {
-    if (typeof part === "string") {
-      out += part;
-      continue;
-    }
-    if (!isRecord(part)) continue;
-    if (typeof part.text === "string") {
-      out += part.text;
-    } else if (Array.isArray(part.content)) {
-      out += extractPlainInlineText(part.content);
-    }
-  }
+  for (const part of value) out += inlinePartText(part);
   return out;
 }
 

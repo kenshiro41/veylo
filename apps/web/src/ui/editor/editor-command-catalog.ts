@@ -28,7 +28,7 @@ export type CommandDefinition = {
   iconName: IconName;
   blockSpec?: CommandBlockSpec;
   openFilePanel?: boolean;
-  kind?: "emoji" | "table";
+  kind?: "emoji" | "table" | "page_link";
 };
 
 export const BLOCK_TYPE_DEFINITIONS: readonly CommandDefinition[] = [
@@ -183,6 +183,27 @@ export const BLOCK_TYPE_DEFINITIONS: readonly CommandDefinition[] = [
     ],
     iconName: "info",
     blockSpec: { type: "callout", props: { variant: "info" } },
+  },
+  {
+    key: "page_link",
+    title: "ページリンク",
+    group: "基本",
+    aliases: [
+      "page",
+      "pagelink",
+      "link",
+      "mention",
+      "@",
+      "[[",
+      "ページ",
+      "ページリンク",
+      "内部リンク",
+      "メンション",
+      "ぺーじ",
+      "りんく",
+    ],
+    iconName: "link",
+    kind: "page_link",
   },
   {
     key: "divider",

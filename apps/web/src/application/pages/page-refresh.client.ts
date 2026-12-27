@@ -156,6 +156,7 @@ export async function runFullRefresh(
   if (deps.isStaleRead(scope.epoch, scope.accountEpoch)) return;
   deps.runtime.displayedItems = new Map(displayed.items.map((item) => [item.id, item]));
   deps.runtime.pageSearchIndex.prune(deps.runtime.displayedItems);
+  deps.runtime.pageBacklinkIndex.prune(deps.runtime.displayedItems);
   deps.runtime.loadedVaultId = vaultId ?? null;
   deps.runtime.loadedGeneration = scope.epoch;
   deps.runtime.loadedAccountGeneration = scope.accountEpoch;
@@ -234,6 +235,7 @@ function recordProjectedChange(
   } else {
     runtime.displayedItems.delete(id);
     runtime.pageSearchIndex.delete(id);
+    runtime.pageBacklinkIndex.delete(id);
   }
   changes.uncachedChanges.set(id, projected.uncached);
 }

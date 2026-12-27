@@ -1,4 +1,10 @@
-import { BlockNoteSchema, createBlockSpec, defaultBlockSpecs, defaultProps } from "@blocknote/core";
+import {
+  BlockNoteSchema,
+  createBlockSpec,
+  defaultBlockSpecs,
+  defaultInlineContentSpecs,
+  defaultProps,
+} from "@blocknote/core";
 import {
   CALLOUT_VARIANT_META,
   CALLOUT_VARIANTS,
@@ -10,6 +16,7 @@ import {
 } from "@/application/pages/editor-block-models";
 import { parseCalloutElement } from "@/application/pages/editor-callout-parse.client";
 import { editorCodeBlockSpec, observeEditable } from "@/application/pages/editor-code-block.client";
+import { pageMentionInlineContentSpec } from "@/application/pages/editor-page-mention.client";
 import { requireValue } from "@veylo/shared";
 
 const checklist = defaultBlockSpecs.checkListItem;
@@ -393,5 +400,9 @@ export const editorSchema = BlockNoteSchema.create({
     callout: calloutBlockSpec(),
     codeBlock: editorCodeBlockSpec,
     tableOfContents: tableOfContentsBlockSpec(),
+  },
+  inlineContentSpecs: {
+    ...defaultInlineContentSpecs,
+    pageMention: pageMentionInlineContentSpec,
   },
 });

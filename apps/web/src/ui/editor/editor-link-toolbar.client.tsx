@@ -30,6 +30,7 @@ import styles from "@/ui/editor/editor.module.css";
 const COPY_FEEDBACK_MS = 1500;
 const READ_ONLY_HIDE_DELAY_MS = 180;
 const LINK_SELECTOR = 'a[data-inline-content-type="link"]';
+const PAGE_MENTION_SELECTOR = 'a[data-page-mention="true"]';
 
 function flushEditorChanges() {
   window.dispatchEvent(new Event("veylo:flush"));
@@ -38,6 +39,11 @@ function flushEditorChanges() {
 function findEditorLinkAnchor(target: EventTarget | null): HTMLAnchorElement | null {
   if (!(target instanceof Element)) return null;
   return target.closest<HTMLAnchorElement>(LINK_SELECTOR);
+}
+
+function findEditorPageMentionAnchor(target: EventTarget | null): HTMLAnchorElement | null {
+  if (!(target instanceof Element)) return null;
+  return target.closest<HTMLAnchorElement>(PAGE_MENTION_SELECTOR);
 }
 
 function openClassifiedLink(
@@ -206,12 +212,16 @@ type ActiveReadOnlyLink = {
   url: string;
 };
 
+function findToolbarTargetAnchor(target: EventTarget | null): HTMLAnchorElement | null {
+  return findEditorLinkAnchor(target) ?? findEditorPageMentionAnchor(target);
+}
+
 function resolveSafeLinkAnchor(
   target: EventTarget | null,
   editorDOMElement: HTMLElement | null | undefined,
 ): ActiveReadOnlyLink | null {
   if (!editorDOMElement) return null;
-  const anchor = findEditorLinkAnchor(target);
+  const anchor = findToolbarTargetAnchor(target);
   if (!anchor || !anchor.isConnected || !editorDOMElement.contains(anchor)) return null;
   const rawHref = anchor.getAttribute("href");
   if (!rawHref) return null;
@@ -237,7 +247,7 @@ function classifyReadOnlyLeave(
 ): "keep" | "dismiss" | "schedule" {
   if (related instanceof Node && popoverEl?.contains(related)) return "keep";
   if (resolveSafeLinkAnchor(related, editorDOMElement)) return "keep";
-  return findEditorLinkAnchor(related) ? "dismiss" : "schedule";
+  return findToolbarTargetAnchor(related) ? "dismiss" : "schedule";
 }
 
 function attachReadOnlyLinkListeners(
@@ -264,7 +274,7 @@ function attachReadOnlyLinkListeners(
     hideTimer.current = setTimeout(() => setActiveLink(null), READ_ONLY_HIDE_DELAY_MS);
   };
   const activate = (target: EventTarget | null) => {
-    const anchor = findEditorLinkAnchor(target);
+    const anchor = findToolbarTargetAnchor(target);
     if (!anchor) return;
     clear();
     setActiveLink(resolveSafeLinkAnchor(anchor, editorDOMElement));
@@ -277,10 +287,10 @@ function attachReadOnlyLinkListeners(
     else if (action === "schedule") schedule();
   };
   const onMouseOut = (event: MouseEvent) => {
-    if (findEditorLinkAnchor(event.target)) onLeave(event.relatedTarget);
+    if (findToolbarTargetAnchor(event.target)) onLeave(event.relatedTarget);
   };
   const onFocusOut = (event: globalThis.FocusEvent) => {
-    if (findEditorLinkAnchor(event.target)) onLeave(event.relatedTarget);
+    if (findToolbarTargetAnchor(event.target)) onLeave(event.relatedTarget);
   };
   const observer = new MutationObserver(() => {
     setActiveLink((current) => reconcileActiveLink(current, editorDOMElement));
@@ -289,7 +299,7 @@ function attachReadOnlyLinkListeners(
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["href", "data-inline-content-type"],
+    attributeFilter: ["href", "data-inline-content-type", "data-page-mention"],
   });
   editorDOMElement.addEventListener("mouseover", onMouseOver);
   editorDOMElement.addEventListener("focusin", onFocusIn);

@@ -10,6 +10,7 @@ import {
 } from "@blocknote/core/extensions";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { createElement } from "react";
+import { createPageMentionInlineContent } from "@/application/pages/editor-page-mention.client";
 import type { editorSchema } from "@/application/pages/editor-schema.client";
 import type { VeyloPartialBlock } from "@/ui/editor/editor-block-clone";
 import { BLOCK_TYPE_DEFINITIONS, type CommandDefinition } from "@/ui/editor/editor-command-catalog";
@@ -41,6 +42,12 @@ export type EditorInsertMenuState =
   | { kind: "commands"; targetBlockId: string; returnFocusTo?: HTMLElement | null }
   | {
       kind: "emoji";
+      targetBlockId: string;
+      mode: "after" | "inline";
+      returnFocusTo?: HTMLElement | null;
+    }
+  | {
+      kind: "page";
       targetBlockId: string;
       mode: "after" | "inline";
       returnFocusTo?: HTMLElement | null;
@@ -203,11 +210,69 @@ function openEditorEmojiPicker(
   });
 }
 
-/** Close the external insert/emoji menu without mutating document content or selection. */
+/** Open the page picker bound explicitly to targetBlockId without mutating the doc on open. */
+function openEditorPagePicker(
+  editor: VeyloEditor,
+  targetBlockId: string,
+  mode: "after" | "inline",
+): void {
+  if (!editor.getBlock(targetBlockId)) return;
+  editor.getExtension(SuggestionMenu)?.closeMenu();
+  const current = getInsertMenuStore(editor).state;
+  const returnFocusTo = current.kind !== "closed" ? current.returnFocusTo : undefined;
+  setInsertMenuState(editor, {
+    kind: "page",
+    targetBlockId,
+    mode,
+    ...(returnFocusTo ? { returnFocusTo } : {}),
+  });
+}
+
+/** Close the external insert/emoji/page menu without mutating document content or selection. */
 export function closeEditorInsertMenu(editor: VeyloEditor): void {
   const store = getInsertMenuStore(editor);
   if (store.state.kind === "closed") return;
   setInsertMenuState(editor, CLOSED_INSERT_STATE);
+}
+
+function acceptsInlineAtoms(
+  editor: VeyloEditor,
+  blockType: keyof VeyloEditor["schema"]["blockSchema"],
+): boolean {
+  return editor.schema.blockSchema[blockType].content === "inline" && blockType !== "codeBlock";
+}
+
+/** Insert chosen page mention inline at cursor or as a paragraph after targetBlockId. */
+export function commitEditorPageMentionInsert(
+  editor: VeyloEditor,
+  page: { id: string; title: string; icon?: string },
+  targetBlockId: string,
+  mode: "after" | "inline",
+): void {
+  const target = editor.getBlock(targetBlockId);
+  if (!target) return;
+  const mention = createPageMentionInlineContent(page);
+  if (mode === "inline") {
+    if (editor.getTextCursorPosition().block.id !== target.id) return;
+    if (acceptsInlineAtoms(editor, target.type)) {
+      editor.insertInlineContent([mention, " "]);
+      editor.focus();
+      return;
+    }
+  }
+  if (mode === "after" && acceptsInlineAtoms(editor, target.type) && isEmptyInlineBlock(target)) {
+    editor.updateBlock(target, { content: [mention, " "] });
+    editor.setTextCursorPosition(target, "end");
+    editor.focus();
+    return;
+  }
+  const [inserted] = editor.insertBlocks(
+    [{ type: "paragraph", content: [mention, " "] }],
+    target,
+    "after",
+  );
+  editor.setTextCursorPosition(inserted, "end");
+  editor.focus();
 }
 
 /** Insert chosen emoji inline at cursor or as a paragraph after targetBlockId. */
@@ -253,6 +318,18 @@ export function getEditorBlockCommands(editor: VeyloEditor): EditorBlockCommand[
           openEditorEmojiPicker(activeEditor, targetBlockId, "after");
         } else {
           openEditorEmojiPicker(
+            activeEditor,
+            activeEditor.getTextCursorPosition().block.id,
+            "inline",
+          );
+        }
+        return;
+      }
+      if (def.kind === "page_link") {
+        if (targetBlockId) {
+          openEditorPagePicker(activeEditor, targetBlockId, "after");
+        } else {
+          openEditorPagePicker(
             activeEditor,
             activeEditor.getTextCursorPosition().block.id,
             "inline",

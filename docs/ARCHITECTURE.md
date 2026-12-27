@@ -144,30 +144,31 @@ flowchart TD
 
 ### 主要モジュールの責務
 
-| モジュール                                                                | 所有する責務                                                                              |
-| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `ui/app.client`                                                           | 保管庫の段階に応じた画面組み立て、表示中パネル、初回の復旧キー表示                        |
-| `ui/hooks/use-app-lifecycle`                                              | React のマウント・アンマウント、ロック通知、テーマ表示                                    |
-| `application/lifecycle/browser-lifecycle.client`                          | 初期化、自動ロック、定期同期、購読スコープ、ブラウザイベントと後始末                      |
-| `application/lifecycle/auto-lock.client`                                  | 自動ロック時間の許容値・既定値・非機密設定の保存と変更通知                                |
-| `application/app-link.client`                                             | ワークスペース招待リンクおよび旧形式承認リンクの解析と検証                                |
-| `application/devices/device-approval-link.client`                         | 起動境界（`client.tsx`）での承認リンク早期受領・fragment 除去（失敗時は起動停止）         |
-| `application/pages/page-search.client`                                    | メモ本文・添付名・タグ・タイトルの検索文字列と一致判定                                    |
-| `ui/account/gate.client`                                                  | 保管庫作成・解除の入力と表示                                                              |
-| `ui/workspaces/workspace.client`                                          | レイアウト、幅変更、モバイル表示、ページ一覧の導出                                        |
-| `ui/pages/sidebar.client`                                                 | 検索・絞り込み（内部の `PageTree` が階層開閉・並べ替えを所有）                            |
-| `ui/editor/document.client`                                               | props から文書・プロパティを描画するステートレス表示                                      |
-| `ui/hooks/use-page-links`                                                 | ハッシュと内部リンク、添付ダウンロードと Blob URL の寿命管理                              |
-| `ui/settings/settings.client` / `ui/workspaces/workspace-settings.client` | 設定とワークスペース操作（各フォームが自身の入力を所有）                                  |
-| `ui/panels.client` / `ui/settings/restore.client`                         | ダイアログ切り替えと、履歴・競合・削除・復元ごとの状態・非同期取得                        |
-| `application/account/passkeys.client`                                     | WebAuthn 登録・ログイン・再認証、クライアント内の PRF 鍵導出                              |
-| `application/backup/backup.client`                                        | 確定版・未送信状態を含むバックアップ生成・検証と、既存を壊さない不足分の原子的復元        |
-| `application/notion-import/notion-import-storage.client`                  | 添付参照の置換、検証・暗号化、取り込みレコードの一括保存                                  |
-| `application/sync/vault-sync.client`                                      | 同期スケジューリング・合流、`push` / `pull` / `catchUp` 調整、CRDT 自動統合、公開状態     |
-| `application/sync/page-socket.client`                                     | WebSocket の再接続・バックオフ・429 抑止・Turnstile / セッション検証・HTTP フォールバック |
-| `application/sync/vault-stream.client`                                    | 選択購読ストリームの差分適用・欠落追いつき・単調 `navigation-cursor` 管理                 |
-| `application/observability/error-tracking.client`                         | 本番限定の PostHog 例外分類・許可リスト方式サニタイズ・レート制限                         |
-| `packages/sync`                                                           | `withSyncLock` による直列化、outbox 集約・ACK 照合・単調版管理・pull 適用                 |
+| モジュール                                                                | 所有する責務                                                                                     |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `ui/app.client`                                                           | 保管庫の段階に応じた画面組み立て、表示中パネル、初回の復旧キー表示                               |
+| `ui/hooks/use-app-lifecycle`                                              | React のマウント・アンマウント、ロック通知、テーマ表示                                           |
+| `application/lifecycle/browser-lifecycle.client`                          | 初期化、自動ロック、定期同期、購読スコープ、ブラウザイベントと後始末                             |
+| `application/lifecycle/auto-lock.client`                                  | 自動ロック時間の許容値・既定値・非機密設定の保存と変更通知                                       |
+| `application/app-link.client`                                             | ワークスペース招待リンクおよび旧形式承認リンクの解析と検証                                       |
+| `application/devices/device-approval-link.client`                         | 起動境界（`client.tsx`）での承認リンク早期受領・fragment 除去（失敗時は起動停止）                |
+| `application/pages/page-search.client`                                    | メモ本文・ページメンション・添付名・タグ・タイトルの検索文字列と一致判定                         |
+| `application/pages/page-links-model` / `editor-page-mention.client`       | ページ ID 正本の内部メンション（`pageMention`）、`#page=<UUID>` 検証、メモリ限定バックリンク導出 |
+| `ui/account/gate.client`                                                  | 保管庫作成・解除の入力と表示                                                                     |
+| `ui/workspaces/workspace.client`                                          | レイアウト、幅変更、モバイル表示、ページ一覧の導出                                               |
+| `ui/pages/sidebar.client`                                                 | 検索・絞り込み（内部の `PageTree` が階層開閉・並べ替えを所有）                                   |
+| `ui/editor/document.client`                                               | props から文書・プロパティを描画するステートレス表示                                             |
+| `ui/hooks/use-page-links`                                                 | ハッシュと内部リンク、添付ダウンロードと Blob URL の寿命管理                                     |
+| `ui/settings/settings.client` / `ui/workspaces/workspace-settings.client` | 設定とワークスペース操作（各フォームが自身の入力を所有）                                         |
+| `ui/panels.client` / `ui/settings/restore.client`                         | ダイアログ切り替えと、履歴・競合・削除・復元ごとの状態・非同期取得                               |
+| `application/account/passkeys.client`                                     | WebAuthn 登録・ログイン・再認証、クライアント内の PRF 鍵導出                                     |
+| `application/backup/backup.client`                                        | 確定版・未送信状態を含むバックアップ生成・検証と、既存を壊さない不足分の原子的復元               |
+| `application/notion-import/notion-import-storage.client`                  | 添付参照の置換、検証・暗号化、取り込みレコードの一括保存                                         |
+| `application/sync/vault-sync.client`                                      | 同期スケジューリング・合流、`push` / `pull` / `catchUp` 調整、CRDT 自動統合、公開状態            |
+| `application/sync/page-socket.client`                                     | WebSocket の再接続・バックオフ・429 抑止・Turnstile / セッション検証・HTTP フォールバック        |
+| `application/sync/vault-stream.client`                                    | 選択購読ストリームの差分適用・欠落追いつき・単調 `navigation-cursor` 管理                        |
+| `application/observability/error-tracking.client`                         | 本番限定の PostHog 例外分類・許可リスト方式サニタイズ・レート制限                                |
+| `packages/sync`                                                           | `withSyncLock` による直列化、outbox 集約・ACK 照合・単調版管理・pull 適用                        |
 
 ### 編集・UI フォーム・エラー伝播の不変条件
 
@@ -470,7 +471,7 @@ sequenceDiagram
 - `ui/settings/notion-import.client` はファイル選択・プレビュー・実行を扱い、画面を開いたときのみ遅延ロードします。
 - `application/notion-import/notion-import.client` はブラウザ内で `fflate` による制限付き ZIP 展開、BlockNote 標準 Markdown パーサーによる変換、CSV の表変換を行います。フォルダ階層から親ページを復元し、相対パスと Notion ページ ID から内部リンクを解決します。本文から参照されないファイルは別ページに保持します。
 - `vault.client.importNotion` は既存の書き込み列に参加し、添付の新しい暗号 ID をページ内参照へ反映してから全ページを検証・暗号化します。IndexedDB の `items` / `revisions` / `queue` / `attachments` を単一トランザクションで追加し、失敗時はすべてロールバックします。既存アイテムは上書きしません。取り込み中に鍵世代が変わった場合は保存を中止し、ロック後に平文を UI へ戻しません。成功後は通常の outbox 同期を利用します（SSR・Server Functions・専用サーバー API は不使用）。
-- ページリンクは `#page=<UUID>`（クリックでエディタ内移動）、添付リンクは `#file=<UUID>`（クライアント復号 Blob のダウンロード）、本文画像は既存の `veylo-file:` 参照へ変換します。タイトル・元ファイル名・親子関係はメモ本文とともに暗号化します。
+- ページリンクは `#page=<UUID>`（クリックでエディタ内移動）、構造化メンションは `pageMention`（UUID 正本 + `fallbackTitle`、HTML 出力 `<a href="#page=<UUID>" data-page-mention="true">`・Markdown 出力 `[タイトル](#page=<UUID>)` との相互変換に対応し、インポート時に解決不能な `#page=<UUID>` は警告のうえ自己参照化せずテキストへ安全に降格）、添付リンクは `#file=<UUID>`（クライアント復号 Blob のダウンロード）、本文画像は既存の `veylo-file:` 参照へ変換します。バックリンクは解除中メモリの認可済み・復号済みローカル本文のみから導出し、本文未取得（`uncachedPages`）の全件復号や平文インデックスの永続化は行いません。タイトル・元ファイル名・親子関係・リンク構造はメモ本文とともに暗号化します。
 
 ## ページ階層・並び順とサイドバー
 
