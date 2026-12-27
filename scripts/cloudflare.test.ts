@@ -112,7 +112,8 @@ test("service worker version updates when index.html, manifest.webmanifest, icon
     expect(baseSw).toContain(
       'const ASSETS = ["/assets/app.js","/assets/font.woff2","/assets/style.css","/icon.svg","/manifest.webmanifest"];',
     );
-    expect(baseSw).not.toContain('"/sw.js"');
+    expect(requireValue(baseSw.match(/const ASSETS = \[.*\];/)?.[0])).not.toContain('"/sw.js"');
+    expect(requireValue(baseSw.match(/const ASSET_HASHES = \{.*\};/)?.[0])).not.toContain('"/sw.js"');
     expect(extractCacheName(renderServiceWorker(dir, baseHtml))).toBe(baseVersion);
 
     const htmlUpdatedVersion = extractCacheName(
@@ -145,7 +146,7 @@ test("service worker navigate fallback uses ignoreVary and returns a network err
     await writeFile(join(dir, "manifest.webmanifest"), "{}");
 
     const swSource = renderServiceWorker(dir, "<!doctype html><html></html>");
-    expect(swSource).toContain("match('/', {ignoreVary: true})");
+    expect(swSource).toContain('match("/", { ignoreVary: true })');
     expectApprovalNavigationNotIntercepted(swSource);
     expect(swSource).toContain("?? Response.error()");
   } finally {
