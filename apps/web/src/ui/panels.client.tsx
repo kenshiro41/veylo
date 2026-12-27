@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useVault, remove } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { TrashDialog } from "@/ui/pages/trash-dialog.client";
 import { VaultQuickOpenDialog } from "@/ui/pages/vault-quick-open-dialog.client";
 import { revisionScope, type Panel, type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
@@ -25,6 +26,7 @@ export default function Panels({
   finalFocus?: PanelFocus;
   recentPageIds?: readonly string[];
 }) {
+  if (panel === "trash") return <TrashDialog close={close} finalFocus={finalFocus} />;
   if (panel === "quick-open") {
     return <VaultQuickOpenDialog close={close} finalFocus={finalFocus} recentIds={recentPageIds} />;
   }
@@ -140,7 +142,9 @@ function DeleteDialog({ close }: { close: () => void }) {
   const { busy, deletePage } = useDeleteDialogModel(close);
   return (
     <Modal title="このページを削除しますか？" close={close}>
-      <p>削除は端末間で同期されます。暗号化された変更履歴は保持されます。</p>
+      <p>
+        ゴミ箱に移動し、端末間で同期します。子ページは一つ上の階層に移動します。暗号化された変更履歴は保持されます。
+      </p>
       <div className={styles.actions}>
         <Button label="キャンセル" onClick={close} />
         <Button label="削除する" variant="destructive" busy={busy} onClick={deletePage} />

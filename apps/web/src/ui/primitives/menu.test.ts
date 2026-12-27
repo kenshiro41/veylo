@@ -1,7 +1,7 @@
 import { createElement, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { MenuDropdown, MenuItem, MenuRoot, MenuTrigger } from "@/ui/primitives/menu.client";
 import css from "@/styles.css?inline";
@@ -75,8 +75,13 @@ async function tapTouch(point: Point) {
   });
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+async function withControlledRestTimer<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 function NestedMenuFixture({
@@ -196,6 +201,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   flushSync(() => root.unmount());
   container.remove();
   stylesheet.remove();
@@ -229,12 +235,14 @@ it("keeps submenu open across diagonal hover without wiggling on trigger, switch
     x: Math.round(betaRect.left + 90),
     y: Math.round(betaRect.top + 18),
   };
-  await moveMouse(alphaPoint, midCross, 6);
-  await expect.element(alphaLow).toBeVisible();
-  await expect.element(page.getByRole("menuitem", { name: "Beta 1" })).not.toBeInTheDocument();
+  await withControlledRestTimer(async () => {
+    await moveMouse(alphaPoint, midCross, 6);
+    await expect.element(alphaLow).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Beta 1" })).not.toBeInTheDocument();
 
-  // Finish moving into Alpha Low and click it
-  await moveMouse(midCross, alphaLowTarget, 6);
+    // Finish moving into Alpha Low and click it
+    await moveMouse(midCross, alphaLowTarget, 6);
+  });
   await clickMouse(alphaLowTarget);
   await expect.element(page.getByTestId("picked")).toHaveTextContent("alpha-low");
 
@@ -247,13 +255,17 @@ it("keeps submenu open across diagonal hover without wiggling on trigger, switch
   await expect.element(page.getByRole("menuitem", { name: "Beta 1" })).toBeVisible();
   await expect.element(alphaLow).not.toBeInTheDocument();
 
-  // Reopen, hover Alpha Sub, move into corridor on Beta Sub and REST > 100ms -> switches cleanly
+  // Reopen, hover Alpha Sub, move into corridor on Beta Sub and REST >= 150ms -> switches cleanly
   await userEvent.keyboard("{Escape}");
   await clickMouse(centerOf(page.getByRole("button", { name: "Menu" }).element()));
   await moveMouse({ x: 0, y: 0 }, alphaPoint, 2);
   await expect.element(alphaLow).toBeVisible();
-  await moveMouse(alphaPoint, midCross, 5);
-  await sleep(220);
+  await withControlledRestTimer(async () => {
+    await moveMouse(alphaPoint, midCross, 5);
+    await vi.advanceTimersByTimeAsync(149);
+    await expect.element(alphaLow).toBeVisible();
+    await vi.advanceTimersByTimeAsync(1);
+  });
   await expect.element(alphaLow).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
 });
@@ -279,8 +291,10 @@ it("does not block clicking a sibling or outside while in transit, and handles l
     x: Math.round(rectOf(betaTrigger.element()).left + 90),
     y: Math.round(rectOf(betaTrigger.element()).top + 18),
   };
-  await moveMouse(alphaPoint, betaMid, 5);
-  await clickMouse(centerOf(plainSibling.element()));
+  await withControlledRestTimer(async () => {
+    await moveMouse(alphaPoint, betaMid, 5);
+    await clickMouse(centerOf(plainSibling.element()));
+  });
   await expect.poll(() => selections).toContain("plain-sibling");
 
   // 3-level nested diagonal move keeps both level 2 and level 3 open
@@ -300,10 +314,12 @@ it("does not block clicking a sibling or outside while in transit, and handles l
     x: Math.round(alphaMidRect.left + 100),
     y: Math.round(alphaMidRect.top + 18),
   };
-  await moveMouse(deepPoint, level2Mid, 5);
-  await expect.element(deep2).toBeVisible();
-  await moveMouse(level2Mid, centerOf(deep2.element()), 5);
-  await expect.element(deep2).toBeVisible();
+  await withControlledRestTimer(async () => {
+    await moveMouse(deepPoint, level2Mid, 5);
+    await expect.element(deep2).toBeVisible();
+    await moveMouse(level2Mid, centerOf(deep2.element()), 5);
+    await expect.element(deep2).toBeVisible();
+  });
   await userEvent.keyboard("{Escape}");
 
   // Viewport-flipped (left-opening) submenu near right edge
@@ -326,10 +342,12 @@ it("does not block clicking a sibling or outside while in transit, and handles l
     x: Math.round(rectOf(flippedBeta.element()).left + 30),
     y: Math.round(rectOf(flippedBeta.element()).top + 18),
   };
-  await moveMouse(flippedStart, flippedCross, 5);
-  await expect.element(flippedLow).toBeVisible();
-  await moveMouse(flippedCross, centerOf(flippedLow.element()), 5);
-  await expect.element(flippedLow).toBeVisible();
+  await withControlledRestTimer(async () => {
+    await moveMouse(flippedStart, flippedCross, 5);
+    await expect.element(flippedLow).toBeVisible();
+    await moveMouse(flippedCross, centerOf(flippedLow.element()), 5);
+    await expect.element(flippedLow).toBeVisible();
+  });
   await userEvent.keyboard("{Escape}");
 });
 
@@ -388,16 +406,18 @@ it("does not suppress hover outside the menu tree and resets anchor on scroll/re
       x: Math.round(rectOf(beta.element()).left + 120),
       y: Math.round(rectOf(beta.element()).top + 18),
     };
-    await moveMouse(alphaPoint, betaPoint, 3);
-    // Hover events on unrelated elements outside the menu tree must still propagate
-    outside.dispatchEvent(
-      new MouseEvent("mousemove", { bubbles: true, clientX: 520, clientY: 60 }),
-    );
-    outside.dispatchEvent(
-      new MouseEvent("mouseover", { bubbles: true, clientX: 520, clientY: 60 }),
-    );
-    expect(outsideMouseMoves).toBe(1);
-    expect(outsideMouseOvers).toBe(1);
+    await withControlledRestTimer(async () => {
+      await moveMouse(alphaPoint, betaPoint, 3);
+      // Hover events on unrelated elements outside the menu tree must still propagate
+      outside.dispatchEvent(
+        new MouseEvent("mousemove", { bubbles: true, clientX: 520, clientY: 60 }),
+      );
+      outside.dispatchEvent(
+        new MouseEvent("mouseover", { bubbles: true, clientX: 520, clientY: 60 }),
+      );
+      expect(outsideMouseMoves).toBe(1);
+      expect(outsideMouseOvers).toBe(1);
+    });
 
     // Scroll / resize / blur / visibilitychange reset anchor so stale corridor no longer holds
     window.dispatchEvent(new Event("scroll"));
@@ -465,11 +485,16 @@ it("resets stale pointer coordinates on keyboard navigation and scopes hover sup
     overlayMouseOvers += 1;
   });
   try {
-    await moveMouse(start, { x: corridorX, y: corridorY }, 4);
-    expect(overlayMouseMoves).toBeGreaterThanOrEqual(1);
-    expect(overlayMouseOvers).toBeGreaterThanOrEqual(1);
-    const movesBeforeRest = overlayMouseMoves;
-    await sleep(220);
+    let movesBeforeRest = 0;
+    await withControlledRestTimer(async () => {
+      await moveMouse(start, { x: corridorX, y: corridorY }, 4);
+      expect(overlayMouseMoves).toBeGreaterThanOrEqual(1);
+      expect(overlayMouseOvers).toBeGreaterThanOrEqual(1);
+      movesBeforeRest = overlayMouseMoves;
+      await vi.advanceTimersByTimeAsync(149);
+      await expect.element(alphaLow).toBeVisible();
+      await vi.advanceTimersByTimeAsync(1);
+    });
     await expect.element(alphaLow).not.toBeInTheDocument();
     expect(overlayMouseMoves).toBe(movesBeforeRest);
     await userEvent.keyboard("{Escape}");
@@ -548,10 +573,15 @@ it("dispatches synthetic mousemove to grandparent menu item when resting in a 3-
     gpMouseMoves += 1;
   });
 
-  await moveMouse(level2Point, restPoint, 4);
-  expect(gpMouseMoves).toBe(0);
-  await expect.element(leaf1).toBeVisible();
-  await sleep(220);
+  await withControlledRestTimer(async () => {
+    await moveMouse(level2Point, restPoint, 4);
+    expect(gpMouseMoves).toBe(0);
+    await expect.element(leaf1).toBeVisible();
+    await vi.advanceTimersByTimeAsync(149);
+    expect(gpMouseMoves).toBe(0);
+    await expect.element(leaf1).toBeVisible();
+    await vi.advanceTimersByTimeAsync(1);
+  });
   await expect.element(leaf1).not.toBeInTheDocument();
   expect(gpMouseMoves).toBeGreaterThanOrEqual(1);
   await userEvent.keyboard("{Escape}");

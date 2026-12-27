@@ -3,18 +3,33 @@ import { useSyncExternalStore } from "react";
 const themeKey = "veylo-theme";
 const themeEvent = "veylo:theme";
 
-export const LIGHT_THEME_COLOR = "#f8faff";
+const LIGHT_THEME_COLOR = "#f8faff";
 const DARK_THEME_COLOR = "#0d0d0d";
 
 export const THEME_INIT_SCRIPT =
-  'try{if(localStorage.getItem("veylo-theme")==="dark"){document.documentElement.dataset.mode="dark";var m=document.querySelector(\'meta[name="theme-color"]\');if(m)m.setAttribute("content","#0d0d0d");var s=document.querySelector(\'meta[name="apple-mobile-web-app-status-bar-style"]\');if(s)s.setAttribute("content","black");}}catch{}';
+  'try{var d=localStorage.getItem("veylo-theme")==="dark";if(d)document.documentElement.dataset.mode="dark";var u=function(n,c){var m=document.querySelector(\'meta[name="\'+n+\'"]\');if(!m){m=document.createElement("meta");m.name=n;document.head.appendChild(m);}m.setAttribute("content",c);};u("theme-color",d?"#0d0d0d":"#f8faff");u("apple-mobile-web-app-status-bar-style",d?"black":"default");}catch{}';
 
-export function themeColorForMode(dark: boolean): string {
+function themeColorForMode(dark: boolean): string {
   return dark ? DARK_THEME_COLOR : LIGHT_THEME_COLOR;
 }
 
-export function statusBarStyleForMode(dark: boolean): "default" | "black" {
+function statusBarStyleForMode(dark: boolean): "default" | "black" {
   return dark ? "black" : "default";
+}
+
+function setHeadMeta(name: string, content: string) {
+  let meta = document.querySelector(`meta[name="${name}"]`);
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.setAttribute("name", name);
+    document.head.appendChild(meta);
+  }
+  meta.setAttribute("content", content);
+}
+
+export function syncThemeMeta(dark: boolean) {
+  setHeadMeta("theme-color", themeColorForMode(dark));
+  setHeadMeta("apple-mobile-web-app-status-bar-style", statusBarStyleForMode(dark));
 }
 
 function subscribe(onChange: () => void) {

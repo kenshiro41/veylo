@@ -128,7 +128,9 @@ export class VaultSync {
     return true;
   }
 
-  hydratePages = async (ids: string[]) => {
+  hydratePages = async (ids: string[], source: "visible" | "trash" = "visible") => {
+    // Tombstones are excluded from the visible uncachedPages projection.
+    if (source === "trash") return this.sync({ hydrate: ids });
     const uncached = ids.filter((id) => useVault.getState().uncachedPages.has(id));
     if (!uncached.length) return;
     if (!this.runtime.socket) throw new Error("ページ本文を読み込んでから操作してください");
