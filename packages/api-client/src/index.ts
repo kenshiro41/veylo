@@ -25,6 +25,7 @@ import {
   registerOptionsResponseSchema,
   registrationOptionsSchema,
   sessionListSchema,
+  securityEventsSchema,
   sessionSchema,
   streamPageSchema,
   workspaceInvitationPreviewSchema,
@@ -235,6 +236,11 @@ export const api = {
     sessions: {
       list: async (signal?: AbortSignal) =>
         v.parse(sessionListSchema, await get("/sessions", signal)),
+      events: async (signal?: AbortSignal) =>
+        v.parse(securityEventsSchema, await get("/sessions/events", signal)),
+      revokeOne: async (managementId: string) => {
+        await request(`/sessions/${encodeURIComponent(managementId)}/revoke`, {});
+      },
       revoke: async () => {
         await request("/sessions/revoke", {});
       },

@@ -17,26 +17,60 @@ function attachmentText(node: Record<string, unknown>): string[] {
   }
   return text;
 }
-function searchableText(value: unknown): string {
+function pageMentionText(
+  node: Record<string, unknown>,
+  pageTitles?: ReadonlyMap<string, string>,
+): string {
+  if (node.type !== "pageMention" || !isRecord(node.props)) return "";
+  const pageId = typeof node.props.pageId === "string" ? node.props.pageId : "";
+  const liveTitle = pageId && pageTitles ? pageTitles.get(pageId) : undefined;
+  if (liveTitle !== undefined) return liveTitle;
+  return typeof node.props.fallbackTitle === "string" ? node.props.fallbackTitle : "";
+}
+
+function searchableText(value: unknown, pageTitles?: ReadonlyMap<string, string>): string {
   if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(searchableText).join("");
+  if (Array.isArray(value)) return value.map((entry) => searchableText(entry, pageTitles)).join("");
   if (!isRecord(value)) return "";
   const node = value;
   if (typeof node.text === "string") return node.text;
-  if (Array.isArray(node.rows)) return node.rows.map(searchableText).join("\n");
-  if (Array.isArray(node.cells)) return node.cells.map(searchableText).join("\t");
-  const text = [searchableText(node.content)];
+  const mention = pageMentionText(node, pageTitles);
+  if (mention) return mention;
+  if (Array.isArray(node.rows)) {
+    return node.rows.map((entry) => searchableText(entry, pageTitles)).join("\n");
+  }
+  if (Array.isArray(node.cells)) {
+    return node.cells.map((entry) => searchableText(entry, pageTitles)).join("\t");
+  }
+  const text = [searchableText(node.content, pageTitles)];
   text.push(...attachmentText(node));
-  if (Array.isArray(node.children)) text.push(...node.children.map(searchableText));
+  if (Array.isArray(node.children)) {
+    text.push(...node.children.map((entry) => searchableText(entry, pageTitles)));
+  }
   return text.join("\n");
 }
 
-function pageSearchText(item: Item): string {
-  return `${item.title} ${item.tags.join(" ")} ${item.blocks.map(searchableText).join("\n")}`.toLowerCase();
+function pageSearchText(item: Item, pageTitles?: ReadonlyMap<string, string>): string {
+  return `${item.title} ${item.tags.join(" ")} ${item.blocks.map((block) => searchableText(block, pageTitles)).join("\n")}`.toLowerCase();
 }
 
-export function matchesPageSearch(item: Item, search: string): boolean {
-  return !search || pageSearchText(item).includes(search);
+export function matchesPageSearch(
+  item: Item,
+  search: string,
+  pageTitles?: ReadonlyMap<string, string>,
+): boolean {
+  return !search || pageSearchText(item, pageTitles).includes(search);
+}
+
+const pageTitlesCache = new WeakMap<readonly Item[], Map<string, string>>();
+
+export function buildPageTitleLookup(items: readonly Item[]): ReadonlyMap<string, string> {
+  const cached = pageTitlesCache.get(items);
+  if (cached) return cached;
+  const titles = new Map<string, string>();
+  for (const entry of items) titles.set(entry.id, entry.title);
+  pageTitlesCache.set(items, titles);
+  return titles;
 }
 
 /**
@@ -44,18 +78,23 @@ export function matchesPageSearch(item: Item, search: string): boolean {
  * Any edit, sync update, or body hydration replaces the `Item` reference and invalidates that entry.
  */
 export class PageSearchIndex {
-  private entries = new Map<string, { item: Item; text: string }>();
+  private entries = new Map<
+    string,
+    { item: Item; titlesRef: ReadonlyMap<string, string> | undefined; text: string }
+  >();
 
   get size(): number {
     return this.entries.size;
   }
 
-  matches(item: Item, search: string): boolean {
+  matches(item: Item, search: string, pageTitles?: ReadonlyMap<string, string>): boolean {
     if (!search) return true;
     const cached = this.entries.get(item.id);
-    if (cached && cached.item === item) return cached.text.includes(search);
-    const text = pageSearchText(item);
-    this.entries.set(item.id, { item, text });
+    if (cached && cached.item === item && cached.titlesRef === pageTitles) {
+      return cached.text.includes(search);
+    }
+    const text = pageSearchText(item, pageTitles);
+    this.entries.set(item.id, { item, titlesRef: pageTitles, text });
     return text.includes(search);
   }
 

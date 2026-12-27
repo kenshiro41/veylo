@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { matchesPageSearch, PageSearchIndex } from "@/application/pages/page-search.client";
+import {
+  buildPageTitleLookup,
+  matchesPageSearch,
+  PageSearchIndex,
+} from "@/application/pages/page-search.client";
 import { createItem } from "@veylo/core";
 
 it("matches titles, tags and literal body text without indexing block metadata", () => {
@@ -174,4 +178,37 @@ it("caches search text by Item identity and invalidates on update, delete, prune
 
   index.clear();
   expect(index.size).toBe(0);
+});
+
+it("indexes pageMention nodes using live page titles and invalidates when target page is renamed", () => {
+  const index = new PageSearchIndex();
+  const target = { ...createItem(), title: "初期タイトル" };
+  const source = {
+    ...createItem(),
+    title: "参照元",
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "pageMention",
+            props: { pageId: target.id, fallbackTitle: "古いフォールバック" },
+          },
+        ],
+      },
+    ],
+  };
+
+  const initialLookup = buildPageTitleLookup([source, target]);
+  expect(index.matches(source, "初期タイトル", initialLookup)).toBe(true);
+  expect(index.matches(source, "古いフォールバック", initialLookup)).toBe(false);
+
+  const renamedTarget = { ...target, title: "改名後のタイトル" };
+  const renamedLookup = buildPageTitleLookup([source, renamedTarget]);
+  expect(index.matches(source, "改名後のタイトル", renamedLookup)).toBe(true);
+  expect(index.matches(source, "初期タイトル", renamedLookup)).toBe(false);
+
+  // Without a live page in lookup (deleted), falls back to fallbackTitle.
+  const deletedLookup = buildPageTitleLookup([source]);
+  expect(index.matches(source, "古いフォールバック", deletedLookup)).toBe(true);
 });

@@ -107,6 +107,26 @@ describe("findBodyMatches and findPageMatches", () => {
     expect(findBodyMatches(doc, "bar")).toEqual([{ kind: "body", from: 10, to: 13 }]);
   });
 
+  it("matches pageMention inline atoms using resolved live titles and maps match range to the atom node", () => {
+    const mentionNode: ProseMirrorNodeLike = {
+      isTextblock: false,
+      isText: false,
+      type: { name: "pageMention" },
+      attrs: { pageId: "page-1", fallbackTitle: "旧タイトル" },
+      forEach() {},
+    };
+    const doc = mockDoc([
+      {
+        pos: 10,
+        node: textblockNode([textNode("詳細は "), mentionNode, textNode(" を参照")]),
+      },
+    ]);
+    // "詳細は " has length 4, so mentionNode is at contentStart (11) + 4 = 15..16
+    expect(
+      findBodyMatches(doc, "最新ガイド", (id) => (id === "page-1" ? "最新ガイド" : "")),
+    ).toEqual([{ kind: "body", from: 15, to: 16 }]);
+  });
+
   it("orders title matches before body matches across multiple blocks", () => {
     const doc = mockDoc([
       { pos: 1, node: textblockNode([textNode("設計メモ")]) },

@@ -699,12 +699,69 @@
   }
 }
 
-/* Inline marks, links, quote, divider, page break */
+/* Inline marks, links, page mentions, quote, divider, page break */
 .root :global(.bn-editor a) {
   color: var(--accent);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+
+:is(.root, .preview) :global(.bn-page-mention) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 1px 6px;
+  margin-inline: 1px;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-weight: 500;
+  line-height: 1.45;
+  text-decoration: none;
+  vertical-align: baseline;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.root :global(.bn-editor a.bn-page-mention) {
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.root :global(.bn-editor a.bn-page-mention:hover) {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.root :global(.bn-editor a.bn-page-mention:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: 1px;
+}
+
+:is(.root, .preview) :global(.bn-page-mention[data-mention-missing="true"]) {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.root :global(.bn-editor a.bn-page-mention[data-mention-missing="true"]) {
+  color: var(--muted);
+}
+
+:is(.root, .preview) :global(.bn-page-mention-icon) {
+  flex-shrink: 0;
+  font-size: 0.92em;
+  line-height: 1;
+}
+
+:is(.root, .preview) :global(.bn-page-mention-title) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .root :global(.bn-editor [data-content-type]:not([data-content-type="codeBlock"]) code) {
@@ -2083,6 +2140,24 @@
   white-space: nowrap;
 }
 
+.root :global(.bn-mention-candidate-glyph) {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.root :global(.bn-mention-candidate-badge) {
+  font-family: var(--editor-font-family);
+  font-size: var(--text-xs);
+}
+
+.root :global(.bn-mention-menu-footer) {
+  padding: var(--space-1) var(--space-2);
+  border-top: var(--border-width) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
 .root :global(.bn-suggestion-menu-loader) {
   display: flex;
   align-items: center;
@@ -2390,6 +2465,20 @@
     touch-action: manipulation;
   }
 
+  .root :global(.bn-editor a.bn-page-mention) {
+    position: relative;
+    touch-action: manipulation;
+  }
+
+  .root :global(.bn-editor a.bn-page-mention::after) {
+    content: "";
+    position: absolute;
+    inset-inline: -4px;
+    top: 50%;
+    height: var(--control-touch);
+    transform: translateY(-50%);
+  }
+
   .root :global(.bn-editor [data-content-type="checkListItem"] > div:has(> input)) {
     height: var(--control-touch);
     margin-inline-end: var(--space-1);
@@ -2580,6 +2669,18 @@
     border-inline-start-width: 4px;
   }
 
+  :is(.root, .preview) :global(.bn-page-mention) {
+    border: var(--border-width) solid ButtonBorder;
+    background: Canvas;
+    color: LinkText;
+  }
+
+  :is(.root, .preview) :global(.bn-page-mention[data-mention-missing="true"]) {
+    border-style: dashed;
+    color: GrayText;
+  }
+
+  .root :global(.bn-editor a.bn-page-mention:focus-visible),
   :is(.root, .preview) :global(.bn-callout-variant-button:focus-visible),
   :is(.root, .preview) :global(.bn-toc-link:focus-visible) {
     outline: var(--focus-ring) solid Highlight;

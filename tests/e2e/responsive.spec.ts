@@ -361,10 +361,6 @@ test.describe("モバイルサイドバーのスワイプ開閉", () => {
     };
 
     try {
-      // Swiping from center does not open the sidebar
-      await touchDrag(160, 320);
-      await expect(sidebar).toBeHidden();
-
       // Swiping right from near the left edge opens the existing dialog
       await touchDrag(18, 200);
       await expect(drawer).toBeVisible();
@@ -377,6 +373,10 @@ test.describe("モバイルサイドバーのスワイプ開閉", () => {
       // Swiping left on the open sidebar closes it and keeps left-edge editor hit-testing intact
       await touchDrag(240, 60);
       await expect(sidebar).toBeHidden();
+      // Swiping from center does not open the sidebar
+      await touchDrag(160, 320);
+      await expect(sidebar).toBeHidden();
+
       const title = page.getByLabel("ページタイトル");
       await expect
         .poll(async () =>

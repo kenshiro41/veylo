@@ -37,7 +37,7 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
   await page.getByRole("button", { name: "削除する", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
   expect(useVault.getState().items).toEqual([{ ...b, parentId: null }]);
-  expect((await currentDb().items.get(a.id))?.item.deleted).toBe(true);
+  await expect.poll(async () => (await currentDb().items.get(a.id))?.item.deleted).toBe(true);
 });
 it("recovers an import preview after invalid input and encrypts the confirmed import", async () => {
   await workspace();

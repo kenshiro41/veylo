@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, or, sql } from "drizzle-orm";
+import { and, eq, ne, isNotNull, or, sql } from "drizzle-orm";
 import { SESSION_LIFETIME } from "@veylo/auth";
 import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
 import {
@@ -76,15 +76,34 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result;
   }
+  async revokeManagedSession(userId: string, managementId: string) {
+    if (!this.sessionId) throw new Error("SESSION_EXPIRED");
+    const result = await this.db
+      .delete(sessions)
+      .where(
+        and(
+          eq(sessions.userId, userId),
+          eq(sessions.managementId, managementId),
+          ne(sessions.id, this.sessionId),
+          liveSession,
+          this.authorized(userId),
+        ),
+      )
+      .run();
+    if (!result.meta.changes) await this.assertAuthorized(userId);
+    return result.meta.changes === 1;
+  }
   listSessions(userId: string) {
     return this.db
       .select({
+        managementId: sessions.managementId,
         deviceId: sessions.deviceId,
         expiresAt: sessionDeadline,
         createdAt: sessions.createdAt,
+        current: sql`${sessions.id} = ${this.sessionId ?? ""}`.mapWith(Boolean),
       })
       .from(sessions)
-      .where(and(eq(sessions.userId, userId), liveSession));
+      .where(and(eq(sessions.userId, userId), liveSession, this.authorized(userId)));
   }
   approvedWorkspaceSessions(workspaceId: string, sessionIds?: string[]) {
     return this.db
@@ -210,7 +229,7 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
   async startSession(input: typeof sessions.$inferInsert) {
     await this.db.batch([
       this.db.update(devices).set({ lastSeenAt: Date.now() }).where(eq(devices.id, input.deviceId)),
-      this.db.insert(sessions).values(input),
+      this.db.insert(sessions).values({ ...input, managementId: crypto.randomUUID() }),
     ]);
   }
   async startPasskeySession(
@@ -222,7 +241,7 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
     // Update lastSeenAt and retire the old session only when this batch inserts a replacement.
     const [inserted] = await this.db.batch([
       this.db.insert(sessions).select(sql`select ${input.id}, ${input.userId}, ${input.deviceId},
-        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}, null, null
+        ${input.expiresAt}, ${input.reauthAt}, ${input.createdAt}, ${credentialId}, null, null, ${crypto.randomUUID()}
         from devices
         where id = ${input.deviceId} and user_id = ${input.userId} and status = ${expectedStatus} and ${sessionKeysCondition(input.verifiedKeys)}
         and ${supportedDeviceSuite(input.userId)}
@@ -239,6 +258,6 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
           ]
         : []),
     ]);
-    return inserted.meta.changes === 1;
+    return inserted.meta.changes > 0;
   }
 }

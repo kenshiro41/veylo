@@ -21,7 +21,7 @@ import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { type Session } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
-import { testSession } from "../../../../../tests/fixtures/session";
+import { managedSession, testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: vi.fn(async () => ({
@@ -295,7 +295,7 @@ it("approves only the pending browser whose full request was entered, even when 
   const session = await openSyncedApprover(current.id);
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, first, second]);
-    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
     if (url === `/api/devices/${second.id}/approve`) second.status = "approved";
     return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
   });
@@ -330,6 +330,7 @@ it("approves only the pending browser whose full request was entered, even when 
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     "/api/devices",
     "/api/sessions",
+    "/api/sessions/events",
     "/api/auth/reauth/options",
     "/api/auth/reauth/verify",
     `/api/devices/${second.id}/approve`,
@@ -343,7 +344,8 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
     .mockResolvedValueOnce(
       Response.json([device("approved"), device("pending"), device("revoked")]),
     )
-    .mockResolvedValueOnce(Response.json([{}, {}]));
+    .mockResolvedValueOnce(Response.json([managedSession(), managedSession(undefined, false)]))
+    .mockResolvedValueOnce(Response.json([]));
   const session = testSession();
   await openAccountStore(session.userId);
   useVault.setState({ session });
@@ -355,7 +357,11 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
   await expect.element(page.getByRole("button", { name: "承認", exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "失効", exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ syncStatus: "同期済み", pending: 3 }));
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices", "/api/sessions"]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/devices",
+    "/api/sessions",
+    "/api/sessions/events",
+  ]);
 });
 
 it("disables conflicting sync actions until the current session action finishes", async () => {
@@ -367,7 +373,8 @@ it("disables conflicting sync actions until the current session action finishes"
   const logoutResponse = Promise.withResolvers<Response>();
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/sessions") return Response.json([managedSession(current.id)]);
+    if (url === "/api/sessions/events") return Response.json([]);
     if (url === "/api/logout") return logoutResponse.promise;
     throw new Error("Unexpected request");
   });
@@ -421,7 +428,7 @@ it("ends the current browser's revoked session without refetching protected data
   useVault.setState({ session, accountKind: "cloud" });
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, device("approved")]);
-    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
     return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
   });
   const close = vi.fn();
@@ -439,6 +446,7 @@ it("ends the current browser's revoked session without refetching protected data
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     "/api/devices",
     "/api/sessions",
+    "/api/sessions/events",
     "/api/auth/reauth/options",
     "/api/auth/reauth/verify",
     `/api/devices/${current.id}/revoke`,
@@ -509,7 +517,7 @@ it("loads registered passkeys on demand and retries after a failure", async () =
   let passkeyAttempt = 0;
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions") return Response.json([{}]);
+    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
     if (url === "/api/auth/passkeys") {
       passkeyAttempt++;
       if (passkeyAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
@@ -556,7 +564,10 @@ it("locks an open vault and clears plaintext UI when revoking the current device
   const peer = await enrolledDevice("approved");
   fetch.mockImplementation(async (url) => {
     if (url === "/api/devices") return Response.json([current, peer]);
-    if (url === "/api/sessions") return Response.json([{}, {}]);
+    if (url === "/api/sessions/events") return Response.json([]);
+    if (url === "/api/sessions") {
+      return Response.json([managedSession(), managedSession(undefined, false)]);
+    }
     if (url === "/api/auth/reauth/options") {
       return Response.json({ challenge: "challenge", deviceId: currentId });
     }
@@ -584,7 +595,10 @@ it("distinguishes sync stop, all-device stop, and account-switching logout while
   await openAccountStore(session.userId);
   registerAccount(session.userId, "cloud", true);
   useVault.setState({ session, accountKind: "cloud", pending: 2 });
-  fetch.mockResolvedValueOnce(Response.json([current])).mockResolvedValueOnce(Response.json([{}]));
+  fetch
+    .mockResolvedValueOnce(Response.json([current]))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([]));
   mount();
   await expect
     .element(page.getByText(/未同期の変更（2件）はこの端末に保存されています/))
@@ -628,4 +642,35 @@ it("offers local-account switching instead of cloud login when viewing local-onl
   await page.getByRole("button", { name: "別のアカウントでログイン", exact: true }).click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(useVault.getState()).toMatchObject({ phase: "setup", accountId: undefined });
+});
+
+it("retries security history and ends only the selected session on the same device", async () => {
+  const current = await enrolledDevice("approved");
+  const session = await openSyncedApprover(current.id);
+  const own = managedSession(current.id);
+  const target = managedSession(current.id, false);
+  let revoked = false;
+  let offline = true;
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/devices") return Response.json([current]);
+    if (url === "/api/sessions") return Response.json(revoked ? [own] : [own, target]);
+    if (url === "/api/sessions/events") {
+      return offline
+        ? new Response(null, { status: 503 })
+        : Response.json([{ id: 1, kind: "recovery", createdAt: 1 }]);
+    }
+    if (url === `/api/sessions/${target.managementId}/revoke`) revoked = true;
+    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
+  });
+  mount();
+  const retry = page.getByRole("button", { name: "再試行", exact: true });
+  await expect.element(retry).toBeVisible();
+  offline = false;
+  await retry.click();
+  await expect.element(page.getByText("復旧操作", { exact: true })).toBeVisible();
+  await page.getByText("全端末のセッション", { exact: true }).click();
+  await page.getByRole("button", { name: "終了", exact: true }).click();
+  await expect.element(page.getByText("有効なセッション 1件")).toBeVisible();
+  expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/auth/reauth/verify");
+  expect(useVault.getState().session).toEqual(session);
 });

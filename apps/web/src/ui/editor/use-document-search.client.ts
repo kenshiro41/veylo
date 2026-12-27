@@ -1,4 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { resolvePageMentionDisplay } from "@/application/pages/page-links-model";
+import { useVault } from "@/application/vault.client";
 import {
   clampMatchIndex,
   findPageMatches,
@@ -40,6 +42,12 @@ const initialState: SearchState = {
 };
 
 const emptyMatches: readonly PageSearchMatch[] = [];
+
+function resolveVaultMentionTitle(pageId: string, fallbackTitle: string): string {
+  const vaultState = useVault.getState();
+  const items = vaultState.phase === "open" ? vaultState.items : [];
+  return resolvePageMentionDisplay({ pageId, fallbackTitle }, items).title;
+}
 
 function usePageFindShortcut({
   open,
@@ -152,7 +160,9 @@ export function useDocumentSearch({ title, titleInputRef, triggerRef }: Document
 
   const active = state.open && state.query.length > 0;
   const doc = active && docVersion >= 0 ? (searchTarget?.getDoc() ?? null) : null;
-  const matches = active ? findPageMatches(title, doc, state.query) : emptyMatches;
+  const matches = active
+    ? findPageMatches(title, doc, state.query, resolveVaultMentionTitle)
+    : emptyMatches;
   const activeIndex = clampMatchIndex(state.rawIndex, matches.length);
   const activeMatch: PageSearchMatch | undefined = matches.at(activeIndex);
   const titleMatches = matches.filter((match): match is TitleSearchMatch => match.kind === "title");

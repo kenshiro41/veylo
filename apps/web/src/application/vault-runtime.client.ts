@@ -11,6 +11,7 @@ useVault.subscribe((state) => {
     state.accountId !== lastAccountId
   ) {
     runtime.pageSearchIndex.clear();
+    runtime.pageBacklinkIndex.clear();
   }
   lastWorkspaceId = state.workspaceId;
   lastAccountId = state.accountId;

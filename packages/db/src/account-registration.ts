@@ -110,6 +110,7 @@ export async function registerAccount(db: DrizzleD1Database, input: RegisterInpu
     db.insert(passkeys).values(registerPasskeyRow(input, now)),
     db.insert(sessions).values({
       id: input.sessionHash,
+      managementId: crypto.randomUUID(),
       userId: bundle.id,
       deviceId: input.deviceId,
       expiresAt: input.expiresAt,

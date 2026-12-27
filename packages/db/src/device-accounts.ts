@@ -254,7 +254,7 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
       ...grantOps,
       ...(input.revokeOtherDevices ? revokeOtherDevicesStatements(this.db, userId, deviceId) : []),
     ]);
-    return approved.meta.changes === 1;
+    return approved.meta.changes > 0;
   }
 
   protected grantInsertStatement(
@@ -371,7 +371,7 @@ export class D1DeviceRepository extends D1ApprovalRequestRepository {
       .where(and(eq(users.id, userId), isNull(users.recoveryPublicKey), this.authorized(userId)))
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
-    return result.meta.changes === 1;
+    return result.meta.changes > 0;
   }
 
   async addPendingChallenge(input: typeof challenges.$inferInsert) {

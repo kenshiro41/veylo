@@ -380,6 +380,13 @@ it("approves pending devices once, isolates account tokens, and revokes all thei
   expect(await accounts.changeDevice(input.bundle.id, device.id, "approve")).toBe(false);
   expect(await accounts.changeDevice(input.bundle.id, device.id, "revoke")).toBe(false);
   expect(await accounts.changeDevice(input.bundle.id, crypto.randomUUID(), "revoke")).toBe(false);
+  expect((await accounts.securityEvents(input.bundle.id)).map((event) => event.kind)).toEqual([
+    "device_revoked",
+    "login",
+    "device_approved",
+    "login",
+    "passkey_added",
+  ]);
   const listed = await accounts.listDevices(input.bundle.id);
   expect(listed).toHaveLength(2);
   expect(listed.find((d) => d.id === device.id)?.status).toBe("revoked");

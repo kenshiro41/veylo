@@ -263,6 +263,14 @@ function createEndpointFixtures() {
   };
 }
 
+const managedSession = {
+  managementId: crypto.randomUUID(),
+  current: false,
+  createdAt: 1,
+  expiresAt: 2,
+  deviceId: crypto.randomUUID(),
+};
+const securityEvent = { id: 1, kind: "login", createdAt: 1 };
 function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
   const routes = new Map<string, unknown>([
     ["GET /api/me", f.session],
@@ -314,7 +322,9 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/devices/grant/self", { ok: true }],
     ["POST /api/devices/recover/options", { challenge: "r", deviceId: f.deviceId }],
     ["POST /api/devices/recover/verify", { approved: true, revokedOtherDevices: true }],
-    ["GET /api/sessions", [{ id: "session" }]],
+    ["GET /api/sessions", [managedSession]],
+    ["GET /api/sessions/events", [securityEvent]],
+    [`POST /api/sessions/${managedSession.managementId}/revoke`, { ok: true }],
     ["POST /api/sessions/revoke", { ok: true }],
     [`GET /api/files/${f.fileId}`, f.asset],
     [`PUT /api/files/${f.fileId}`, { id: f.fileId }],
@@ -461,7 +471,9 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       grant: f.grant,
     }),
   ).toEqual({ approved: true, revokedOtherDevices: true });
-  expect(await api.v1.sessions.list(signal)).toEqual([{ id: "session" }]);
+  expect(await api.v1.sessions.list(signal)).toEqual([managedSession]);
+  expect(await api.v1.sessions.events(signal)).toEqual([securityEvent]);
+  await api.v1.sessions.revokeOne(managedSession.managementId);
   await api.v1.sessions.revoke();
 });
 

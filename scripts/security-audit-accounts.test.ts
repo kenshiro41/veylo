@@ -187,7 +187,7 @@ test.each(["revoke", "logout-all", "expire"])(
   },
 );
 test.each(
-  ["revoke", "logout-all", "expire"].flatMap((loss) =>
+  ["revoke", "logout-all", "expire", "individual"].flatMap((loss) =>
     [0, 1].map((baseVersion) => ({ loss, baseVersion })),
   ),
 )(
@@ -220,7 +220,8 @@ test.each(
     const original = gate.getMockImplementation();
     if (!original) throw new Error("Missing item implementation");
     gate.mockImplementation(async function (this: D1ItemRepository, ...args) {
-      await loseAccess(user, loss);
+      if (loss === "individual") await revokeFromOtherSession(user);
+      else await loseAccess(user, loss);
       return original.apply(this, args);
     });
     const room = new PageRoom(
@@ -737,3 +738,15 @@ test.each(["initial", "intermediate"])(
     expect(await accounts.session(await tokenHash(independent))).toBeDefined();
   },
 );
+
+async function revokeFromOtherSession(user: Awaited<ReturnType<typeof register>>) {
+  const manager = randomToken();
+  const { session } = requireValue(await accounts.session(await tokenHash(user.token)));
+  await accounts.startSession({ ...session, id: await tokenHash(manager) });
+  const revoke = async (token: string) =>
+    app.request(await request(`/sessions/${session.managementId}/revoke`, token, {}), undefined, env);
+  expect((await revoke((await register()).token)).status).toBe(404);
+  expect((await revoke(manager)).status).toBe(200);
+  const denied = await request("/sessions", user.token, undefined, "", "GET");
+  expect((await app.request(denied, undefined, env)).status).toBe(401);
+}

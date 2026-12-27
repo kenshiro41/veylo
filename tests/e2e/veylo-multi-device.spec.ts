@@ -451,6 +451,61 @@ async function reissueRecoveryKey(
   return key;
 }
 
+async function createTeamAndReturnToPersonal(page: Page) {
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByLabel("新しいワークスペース名").fill("鍵を更新するチーム");
+  await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "鍵を更新するチーム",
+  );
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await page.getByRole("option", { name: "マイワークスペース", exact: true }).click();
+}
+
+test("recovery key reissue keeps the owned workspace pending until verified redistribution", async ({
+  page,
+}) => {
+  test.skip(
+    test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts") === true,
+    "Recovery management is disabled in production",
+  );
+  const { recovery } = await createSyncedAccount(page);
+  await createTeamAndReturnToPersonal(page);
+  await openSecuritySettings(page);
+  const progress = page.getByText(/^侵害後の復旧/);
+  await progress.click();
+  await page.getByRole("button", { name: "侵害の疑いを記録" }).click();
+  await expect(page.getByText(/復旧キーを再発行してください/)).toBeVisible();
+  await reissueRecoveryKey(page, recovery, "synced");
+  await page.reload();
+  await syncAndUnlockWithPasskey(page, "使い方");
+  await openSecuritySettings(page);
+  await progress.click();
+  await expect(page.getByText(/個人鍵を更新・配布済み/)).toBeVisible();
+  await expect(page.getByText(/鍵を更新するチーム（1 \/ 2）配布先を確認/)).toBeVisible();
+  const close = page.getByRole("button", { name: "閉じる", exact: true });
+  await close.click();
+  const picker = page.getByRole("button", { name: /^ワークスペースを切り替え / });
+  await picker.click();
+  await page.getByRole("option", { name: "鍵を更新するチーム", exact: true }).click();
+  await expect(picker).toHaveText("鍵を更新するチーム");
+  await picker.click();
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByRole("button", { name: "メンバーを維持して鍵を更新" }).click();
+  await page.getByRole("button", { name: "配布先を確認" }).click();
+  await page.getByRole("button", { name: "パスキーで確認して鍵を更新" }).click();
+  await expect(page.getByText("共有鍵を更新しました", { exact: true })).toBeVisible();
+  await close.click();
+  await openSecuritySettings(page);
+  await progress.click();
+  await expect(page.getByText("鍵を更新するチーム（2 / 2）更新・配布済み")).toBeVisible();
+  await page.getByRole("button", { name: "新たな侵害を記録" }).click();
+  await expect(page.getByText(/復旧キーを再発行してください.*2 \/ 必要な世代 3/)).toBeVisible();
+  await expect(page.getByText(/鍵を更新するチーム（2 \/ 3）配布先を確認/)).toBeVisible();
+});
+
 test("local recovery key reissue revokes the previous key and preserves pages offline", async ({
   page,
 }) => {
@@ -920,16 +975,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
     device2Sibling.getByRole("button", { name: "パスキーで開く", exact: true }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
-  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
-  await page.getByLabel("新しいワークスペース名").fill("鍵を更新するチーム");
-  await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
-  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
-    "鍵を更新するチーム",
-  );
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
-  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
-  await page.getByRole("option", { name: "マイワークスペース", exact: true }).click();
+  await createTeamAndReturnToPersonal(page);
 
   // Revoke Device 2 from Device 1 -> Device 2 locks immediately and sibling tab clears its session
   await openDeviceSettings(page);

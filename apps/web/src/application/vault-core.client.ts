@@ -277,6 +277,7 @@ export class VaultCore {
     this.runtime.loadedNavigation.clear();
     this.runtime.displayedItems.clear();
     this.runtime.pageSearchIndex.clear();
+    this.runtime.pageBacklinkIndex.clear();
     this.runtime.loadedVaultId = null;
     this.runtime.loadedGeneration = -1;
     this.runtime.loadedAccountGeneration = -1;

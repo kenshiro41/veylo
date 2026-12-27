@@ -5,6 +5,7 @@ import {
   parseTsvGrid,
   serializeTableToTsv,
 } from "@/application/pages/table-tsv";
+import { useVault } from "@/application/vault.client";
 import {
   type TableActionEditor,
   addTableRow,
@@ -24,6 +25,12 @@ function handleTablePasteEvent(event: ClipboardEvent, editor: TableActionEditor)
   const ctx = getTableCursorContext(editor);
   if (!ctx) return false;
   const next = applyTsvGridToTable(ctx.table, { row: ctx.absRow, col: ctx.absCol }, grid);
+  if (!next) {
+    useVault.setState({
+      error: "貼り付け範囲に結合セルがあります。セルの結合を解除してから貼り付けてください。",
+    });
+    return true;
+  }
   return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: ctx.colIndex });
 }
 

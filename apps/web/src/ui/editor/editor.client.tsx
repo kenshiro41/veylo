@@ -46,6 +46,7 @@ import {
   handleEditorLinkClick,
   ReadOnlyLinkToolbarController,
 } from "@/ui/editor/editor-link-toolbar.client";
+import { EditorPageMentionController } from "@/ui/editor/editor-mention-menu.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
   handleEditorPaste,
@@ -286,6 +287,7 @@ export default function Editor({
         {!readOnly ? (
           <>
             <EditorSlashMenuController />
+            <EditorPageMentionController />
             <EditorInsertMenuController />
             <EmojiPickerController
               triggerCharacter=":"

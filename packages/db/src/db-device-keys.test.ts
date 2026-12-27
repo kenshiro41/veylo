@@ -247,6 +247,15 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
   expect(await accounts.session(user.sessionHash)).toBeUndefined();
 
   const recDb = new D1AccountRepository(d1, recSession, 300_000);
+  expect((await recDb.securityEvents(user.bundle.id)).map((event) => event.kind)).toEqual([
+    "device_revoked",
+    "recovery",
+    "login",
+    "recovery_changed",
+    "login",
+    "passkey_added",
+  ]);
+  expect(await db.securityEvents(user.bundle.id)).toEqual([]);
   const v1Grant = makeGrant(recDevice, recDevice, 1);
   expect(await recDb.upsertSelfGrant(user.bundle.id, recDevice, v1Grant)).toBe(true);
 
