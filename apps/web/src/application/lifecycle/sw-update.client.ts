@@ -1,9 +1,16 @@
 import {
   announceClientReady,
+  bindUpdateLifecycleListeners,
+  buildDeferredUpdateState,
+  flushOpenVaultForUpdate,
+  formatInstallRedundantError,
+  hasReachedInstalled,
   hasUnsavedChanges,
+  parseInstallErrorReason,
   queryWorkerGen,
   type RegistrationState,
   replyClientQuery,
+  resolveRetryStateWithoutPendingWorker,
   type ResolvedServiceWorkerOptions,
   resolveServiceWorkerOptions,
   type ServiceWorkerContainerLike,
@@ -37,6 +44,7 @@ class ServiceWorkerUpdateManager implements ActiveController {
   private baselineEditSequence = 0;
   private activationTimer: ReturnType<typeof setTimeout> | undefined;
   private lastCheckAt: number | null = null;
+  private lastInstallFailureReason: string | null = null;
   private trackedWorkers = new WeakSet<ServiceWorkerLike>();
   private cleanupFns: (() => void)[] = [];
 
@@ -93,10 +101,13 @@ class ServiceWorkerUpdateManager implements ActiveController {
     if (reg?.waiting) return this.handleWaitingWorker(reg.waiting);
     if (!reachedInstalled) {
       if (!this.deps.isOnline()) return;
-      this.reportFailure(new Error("SW_INSTALL_REDUNDANT"));
+      const reason = this.lastInstallFailureReason;
+      this.lastInstallFailureReason = null;
+      this.reportFailure(formatInstallRedundantError(reason));
       useAppUpdate.setState({ status: "failed", dismissed: false });
       return;
     }
+    this.lastInstallFailureReason = null;
     const controllerGen = await queryWorkerGen(
       this.deps.sw?.controller,
       this.deps.messageTimeoutMs,
@@ -108,12 +119,17 @@ class ServiceWorkerUpdateManager implements ActiveController {
   private trackInstalling(worker: ServiceWorkerLike) {
     if (this.trackedWorkers.has(worker)) return;
     this.trackedWorkers.add(worker);
-    let reachedInstalled = worker.state === "installed" || worker.state === "activated";
+    this.lastInstallFailureReason = null;
+    let reachedInstalled = hasReachedInstalled(worker.state);
     const onStateChange = () => {
       if (this.isDisposed()) return worker.removeEventListener("statechange", onStateChange);
-      if (worker.state === "installed") {
+      if (hasReachedInstalled(worker.state)) {
         reachedInstalled = true;
-        if (this.deps.sw?.controller) {
+        this.lastInstallFailureReason = null;
+        if (
+          worker.state === "installed" &&
+          (this.deps.sw?.controller || this.registration?.waiting === worker)
+        ) {
           this.handleWaitingWorker(worker).catch(this.reportFailure);
         }
       } else if (worker.state === "redundant") {
@@ -125,13 +141,13 @@ class ServiceWorkerUpdateManager implements ActiveController {
     this.cleanupFns.push(() => worker.removeEventListener("statechange", onStateChange));
   }
   private deferUpdate(controllerSwitched: boolean, targetGeneration: string | null) {
-    useAppUpdate.setState({
-      status: "available",
-      targetGeneration,
-      controllerSwitched,
-      dismissed: false,
-      deferredReason: this.deps.vault.getState().saveFailed ? "save-failed" : "unsaved",
-    });
+    useAppUpdate.setState(
+      buildDeferredUpdateState(
+        controllerSwitched,
+        targetGeneration,
+        this.deps.vault.getState().saveFailed,
+      ),
+    );
   }
   private async safeFinalizeReload(targetGeneration: string | null): Promise<boolean> {
     if (this.isDisposed()) return false;
@@ -181,7 +197,11 @@ class ServiceWorkerUpdateManager implements ActiveController {
     const target = state.status === "applying" ? state.targetGeneration : null;
     this.safeFinalizeReload(target).catch(this.reportFailure);
   };
-  private onMessage = (event: Event) => replyClientQuery(event, this.docGen);
+  private onMessage = (event: Event) => {
+    replyClientQuery(event, this.docGen);
+    const reason = parseInstallErrorReason(event);
+    if (reason) this.lastInstallFailureReason = reason;
+  };
   private onRegistrationReady(reg: ServiceWorkerRegistrationLike) {
     if (this.isDisposed()) return;
     this.announceReady();
@@ -191,7 +211,7 @@ class ServiceWorkerUpdateManager implements ActiveController {
     reg.addEventListener("updatefound", onUpdateFound);
     this.cleanupFns.push(() => reg.removeEventListener("updatefound", onUpdateFound));
     if (reg.installing) this.trackInstalling(reg.installing);
-    if (reg.waiting && this.deps.sw?.controller) {
+    if (reg.waiting && (this.deps.sw?.controller || reg.active)) {
       this.handleWaitingWorker(reg.waiting).catch(this.reportFailure);
     }
   }
@@ -237,13 +257,9 @@ class ServiceWorkerUpdateManager implements ActiveController {
     return promise;
   }
   private scheduleCheck(force: boolean) {
+    const state = this.registrationState;
     if (this.isDisposed() || !this.deps.isOnline()) return;
-    if (
-      this.registrationState.kind === "unsupported" ||
-      this.registrationState.kind === "registering"
-    ) {
-      return;
-    }
+    if (state.kind === "unsupported" || state.kind === "registering") return;
     const now = this.deps.now();
     if (
       !force &&
@@ -253,13 +269,11 @@ class ServiceWorkerUpdateManager implements ActiveController {
       return;
     }
     this.lastCheckAt = now;
-    if (this.registrationState.kind === "retryable") {
-      const sw = this.deps.sw;
-      if (!sw) return;
-      this.registerSw(sw, false).catch(this.reportFailure);
+    if (state.kind === "retryable") {
+      if (this.deps.sw) this.registerSw(this.deps.sw, false).catch(this.reportFailure);
       return;
     }
-    this.registrationState.registration.update().catch((error: unknown) => {
+    state.registration.update().catch((error: unknown) => {
       if (this.deps.isOnline() && !this.isDisposed()) this.reportFailure(error);
     });
   }
@@ -269,54 +283,36 @@ class ServiceWorkerUpdateManager implements ActiveController {
       this.registrationState = { kind: "unsupported" };
       return;
     }
-    if (typeof sw.addEventListener === "function") {
-      sw.addEventListener("message", this.onMessage);
-      sw.addEventListener("controllerchange", this.onControllerChange);
-      this.cleanupFns.push(() => {
-        sw.removeEventListener?.("message", this.onMessage);
-        sw.removeEventListener?.("controllerchange", this.onControllerChange);
-      });
-    }
-    const onOnline = () => this.scheduleCheck(true);
-    const onVisibility = () => {
-      if (document.hidden) return;
-      this.announceReady();
-      this.scheduleCheck(false);
-    };
-    const onPreloadError = () => this.scheduleCheck(true);
-    window.addEventListener("online", onOnline);
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("vite:preloadError", onPreloadError);
-    const unsubVault = this.deps.vault.subscribe(() => {
-      const current = useAppUpdate.getState();
-      const next = nextStateOnSaveSettled(current, this.deps.vault.getState());
-      if (next !== current) useAppUpdate.setState(next);
-    });
-    this.cleanupFns.push(() => {
-      window.removeEventListener("online", onOnline);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("vite:preloadError", onPreloadError);
-      unsubVault();
-    });
+    this.cleanupFns.push(
+      bindUpdateLifecycleListeners(sw, this.deps.vault, {
+        onMessage: this.onMessage,
+        onControllerChange: this.onControllerChange,
+        onOnline: () => this.scheduleCheck(true),
+        onVisible: () => {
+          this.announceReady();
+          this.scheduleCheck(false);
+        },
+        onPreloadError: () => this.scheduleCheck(true),
+        onVaultChange: () => {
+          const current = useAppUpdate.getState();
+          const next = nextStateOnSaveSettled(current, this.deps.vault.getState());
+          if (next !== current) useAppUpdate.setState(next);
+        },
+      }),
+    );
     this.registerSw(sw, true).catch(this.reportFailure);
   }
   apply = async (): Promise<boolean> => {
     const state = useAppUpdate.getState();
     if (state.status !== "available") return false;
     const { vault, storage } = this.deps;
-    if (vault.getState().phase === "open") {
-      window.dispatchEvent(new Event("veylo:flush"));
-      const seqAfterFlush = storage.editSequence;
-      await storage.drainStorageWork();
-      if (this.isDisposed()) return false;
-      if (hasUnsavedChanges(vault, storage) || storage.editSequence !== seqAfterFlush) {
-        this.deferUpdate(state.controllerSwitched, state.targetGeneration);
-        return false;
-      }
-      this.baselineEditSequence = seqAfterFlush;
-    } else {
-      this.baselineEditSequence = storage.editSequence;
+    const flushed = await flushOpenVaultForUpdate(vault, storage);
+    if (this.isDisposed()) return false;
+    if (!flushed.ok) {
+      this.deferUpdate(state.controllerSwitched, state.targetGeneration);
+      return false;
     }
+    this.baselineEditSequence = flushed.baselineEditSequence;
     useAppUpdate.setState({
       status: "applying",
       targetGeneration: state.targetGeneration,
@@ -346,23 +342,36 @@ class ServiceWorkerUpdateManager implements ActiveController {
   };
   check = async (): Promise<void> => {
     if (this.isDisposed() || !this.deps.isOnline()) return;
-    if (this.registrationState.kind === "unsupported") return;
-    if (this.registrationState.kind === "registering") {
-      await this.registrationState.promise;
-      return;
-    }
-    if (this.registrationState.kind === "retryable") {
-      const sw = this.deps.sw;
-      if (!sw) return;
+    const state = this.registrationState;
+    if (state.kind === "unsupported") return;
+    if (state.kind === "registering") return state.promise;
+    if (state.kind === "retryable") {
+      if (!this.deps.sw) return;
       this.lastCheckAt = this.deps.now();
-      await this.registerSw(sw, false);
-      return;
+      return this.registerSw(this.deps.sw, false);
     }
     try {
       this.lastCheckAt = this.deps.now();
-      await this.registrationState.registration.update();
+      await state.registration.update();
+      if (this.isDisposed()) return;
+      const reg = this.registration;
+      if (reg?.installing) return this.trackInstalling(reg.installing);
       const waiting = this.currentWaiting();
-      if (waiting && this.deps.sw?.controller) await this.handleWaitingWorker(waiting);
+      if (waiting && (this.deps.sw?.controller || reg?.active)) {
+        await this.handleWaitingWorker(waiting);
+        return;
+      }
+      const current = useAppUpdate.getState();
+      if (current.status !== "failed") return;
+      const next = await resolveRetryStateWithoutPendingWorker({
+        activeWorker: this.deps.sw?.controller ?? reg?.active ?? null,
+        docGen: this.docGen,
+        messageTimeoutMs: this.deps.messageTimeoutMs,
+        current,
+      });
+      if (next && !this.isDisposed() && useAppUpdate.getState().status === "failed") {
+        useAppUpdate.setState(next);
+      }
     } catch (error) {
       this.reportFailure(error);
     }

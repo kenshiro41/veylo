@@ -45,28 +45,34 @@ function matchesExpectedGeneration(text, expected) {
 function renderSwFetchers(): string {
   return `
 async function validateHtml(text, bytes) {
-  if (!/<!doctype\\s+html/i.test(text) || !/<\\/html>/i.test(text)) return false;
-  if (EXPECTED_META_GENERATION && !matchesExpectedGeneration(text, EXPECTED_META_GENERATION)) return false;
+  if (!/<!doctype\\s+html/i.test(text) || !/<\\/html>/i.test(text)) return 'HTML_INVALID_DOCUMENT';
+  if (EXPECTED_META_GENERATION && !matchesExpectedGeneration(text, EXPECTED_META_GENERATION)) {
+    return 'HTML_GENERATION_MISMATCH';
+  }
   for (const ref of SHELL_ASSETS) {
-    if (!text.includes(ref)) return false;
+    if (!text.includes(ref)) return 'HTML_MISSING_SHELL_ASSET';
   }
   const refs = text.matchAll(/\\b(?:src|href)=["'](\\/assets\\/[^"'?#]+)["']/gi);
   for (const match of refs) {
-    if (match[1] && !ASSET_SET.has(match[1]) && !OPTIONAL_ASSET_SET.has(match[1])) return false;
+    if (match[1] && !ASSET_SET.has(match[1]) && !OPTIONAL_ASSET_SET.has(match[1])) {
+      return 'HTML_UNKNOWN_ASSET_REF';
+    }
   }
   const inlineBodies = [];
   for (const match of text.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)) {
     if (match[1]) inlineBodies.push(match[1]);
   }
-  if (inlineBodies.length !== INLINE_SCRIPT_HASHES.length) return false;
+  if (inlineBodies.length !== INLINE_SCRIPT_HASHES.length) return 'HTML_INLINE_SCRIPT_COUNT';
   const encoder = new TextEncoder();
   for (let i = 0; i < inlineBodies.length; i++) {
-    if ((await sha256Base64(encoder.encode(inlineBodies[i]))) !== INLINE_SCRIPT_HASHES[i]) return false;
+    if ((await sha256Base64(encoder.encode(inlineBodies[i]))) !== INLINE_SCRIPT_HASHES[i]) {
+      return 'HTML_INLINE_SCRIPT_HASH';
+    }
   }
   if (SHELL_ASSETS.length === 0 && !EXPECTED_META_GENERATION) {
-    return (await sha256Base64(bytes)) === HTML_HASH;
+    return (await sha256Base64(bytes)) === HTML_HASH ? null : 'HTML_HASH_MISMATCH';
   }
-  return true;
+  return null;
 }
 async function fetchValidatedAssetOnce(pathname, cacheMode) {
   const res = await fetch(new Request(new URL(pathname, self.location.origin).href, { cache: cacheMode }));
@@ -93,7 +99,8 @@ async function fetchValidatedHtml() {
   if (!isValidContentType('/', res.headers.get('content-type'))) throw new Error('HTML_TYPE_FAILED');
   const bytes = await res.arrayBuffer();
   const text = new TextDecoder().decode(bytes);
-  if (!(await validateHtml(text, bytes))) throw new Error('HTML_VALIDATION_FAILED');
+  const validationError = await validateHtml(text, bytes);
+  if (validationError) throw new Error(validationError);
   return { bytes, headers: cleanHeaders(res.headers, bytes.byteLength) };
 }
 function createResponse(bytes, headers) {
@@ -231,12 +238,40 @@ async function pruneUnusedCaches() {
 }`;
 }
 
+function renderSwInstallFailure(): string {
+  return `
+function formatInstallError(error) {
+  const msg = error && typeof error.message === 'string' ? error.message : '';
+  if (/^(?:HTML_[A-Z_]+|ASSET_VALIDATION_FAILED:\\/[A-Za-z0-9._/-]+|STAGING_MISSING:\\/[A-Za-z0-9._/-]*)$/.test(msg)) {
+    return msg;
+  }
+  const name = error && typeof error.name === 'string' && /^[A-Za-z0-9_]+$/.test(error.name) ? error.name : 'INSTALL_ERROR';
+  return name;
+}
+async function notifyInstallFailure(error) {
+  try {
+    const reason = formatInstallError(error);
+    const activeClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of activeClients) {
+      try {
+        client.postMessage({ type: 'VEYLO_SW_INSTALL_ERROR', generation: GENERATION, reason });
+      } catch {
+        // Ignore detached clients during navigation.
+      }
+    }
+  } catch {
+    // Never mask the original install failure.
+  }
+}`;
+}
+
 function renderSwEvents(): string {
   return `
 async function installGeneration() {
   const stagingName = STAGING_PREFIX + GENERATION + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 10);
-  const staging = await caches.open(stagingName);
+  let staging = null;
   try {
+    staging = await caches.open(stagingName);
     const htmlEntry = await fetchValidatedHtml();
     await staging.put('/', createResponse(htmlEntry.bytes, htmlEntry.headers));
     await runBounded(ASSETS, 6, async pathname => {
@@ -257,8 +292,11 @@ async function installGeneration() {
     commitHeaders.set('x-veylo-sw-installed-at', String(Date.now()));
     const rootBytes = await stagedRoot.arrayBuffer();
     await target.put('/', createResponse(rootBytes, cleanHeaders(commitHeaders, rootBytes.byteLength)));
+  } catch (error) {
+    await notifyInstallFailure(error);
+    throw error;
   } finally {
-    await caches.delete(stagingName);
+    if (staging) await caches.delete(stagingName).catch(() => {});
   }
 }
 self.addEventListener('install', event => event.waitUntil(installGeneration()));
@@ -306,6 +344,7 @@ export function renderServiceWorkerBody(): string {
     renderSwFetchers(),
     renderSwClientTracking(),
     renderSwPruning(),
+    renderSwInstallFailure(),
     renderSwEvents(),
     renderSwFetch(),
   ].join("\n");
