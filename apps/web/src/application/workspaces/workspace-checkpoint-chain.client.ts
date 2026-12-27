@@ -44,6 +44,7 @@ async function verifyRoot(
   if (
     trusted !== checkpoint.ownerKeyFingerprint ||
     typeof checkpoint.previousCheckpointDigest === "string" ||
+    checkpoint.migrationSignature ||
     checkpoint.ownerReset ||
     checkpoint.admission ||
     checkpoint.retiredDeviceIds?.length ||
@@ -132,6 +133,16 @@ export async function verifyReceivedWorkspaceCheckpoint(
   } else if (admissionIndex < 1) {
     await verifyRoot(store, root, identity);
   }
+  await verifyPath(store, chain, identity, admissionIndex);
+  return { previous, next, chain };
+}
+
+async function verifyPath(
+  store: LocalStore,
+  chain: WorkspaceCheckpoint[],
+  identity: AnchorIdentity,
+  admissionIndex: number,
+) {
   for (let i = 1; i < chain.length; i++) {
     // A fresh local admission receipt authenticates its exact predecessor, including
     // the linked history before it. A reset after admission always needs new consent.
@@ -139,11 +150,16 @@ export async function verifyReceivedWorkspaceCheckpoint(
       chain[i].ownerReset && i < admissionIndex
         ? await verifyOwnerResetTransition(chain[i - 1], chain[i])
         : await verifyWorkspaceTransition(chain[i - 1], chain[i]);
+    if (
+      chain[i].migrationSignature &&
+      (await rootFingerprint(store, chain[i], identity)) !== chain[i].ownerKeyFingerprint
+    ) {
+      throw new Error("移行後の所有者端末を照合してください");
+    }
     if (!valid) {
       throw new Error("共有鍵の参加資格の遷移が不正です");
     }
   }
-  return { previous, next, chain };
 }
 
 async function verifyAdmissionAnchor(
@@ -154,6 +170,10 @@ async function verifyAdmissionAnchor(
 ) {
   const { membershipId } = identity;
   const next = chain[chain.length - 1];
+  const continuing = previous?.recipients.some(
+    (r) => r.deviceId === identity.deviceId && r.membershipId === membershipId,
+  );
+  if (continuing) return -1;
   const receipt = v.parse(
     v.optional(workspaceAdmissionSchema),
     membershipId
@@ -163,10 +183,7 @@ async function verifyAdmissionAnchor(
   const admitted = chain.findIndex(
     (c) => c.admission && c.admission.recipient.membershipId === membershipId,
   );
-  const continuing = previous?.recipients.some(
-    (r) => r.deviceId === identity.deviceId && r.membershipId === membershipId,
-  );
-  if (!continuing && (admitted >= 0 || receipt)) {
+  if (admitted >= 0 || receipt) {
     if (
       !receipt ||
       admitted < 1 ||
@@ -180,7 +197,7 @@ async function verifyAdmissionAnchor(
       throw new Error("この端末で承認した参加要求と一致しません");
     }
   }
-  return !continuing && receipt ? admitted : -1;
+  return receipt ? admitted : -1;
 }
 async function verifyStagedReset(
   store: LocalStore,

@@ -5,7 +5,7 @@ import {
   PQ_REVIEW,
   fingerprintSchema,
   idSchema,
-  workspaceCheckpointSchema,
+  historicalCheckpointSchema,
   type WorkspaceCheckpoint,
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
@@ -134,7 +134,7 @@ const checkpointKey = (workspaceId: string) => `workspace-checkpoint:${workspace
 
 export async function loadConfirmedWorkspaceCheckpoint(store: LocalStore, workspaceId: string) {
   return v.parse(
-    v.optional(workspaceCheckpointSchema),
+    v.optional(historicalCheckpointSchema),
     (await store.meta.get(checkpointKey(workspaceId)))?.value,
   );
 }

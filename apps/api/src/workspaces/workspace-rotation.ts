@@ -107,7 +107,8 @@ export async function rotateWorkspaceHandler(c: Ctx) {
   } else if (
     previous
       ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
-      : body.checkpoint.admission ||
+      : body.checkpoint.migrationSignature ||
+        body.checkpoint.admission ||
         typeof body.checkpoint.previousCheckpointDigest === "string" ||
         body.checkpoint.retiredDeviceIds?.length
   ) {

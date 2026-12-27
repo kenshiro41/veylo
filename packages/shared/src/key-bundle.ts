@@ -171,7 +171,14 @@ export function recoveryChangeTranscript(input: {
       ? ["workspace-recovery", v.parse(v.array(ownerRecoverySchema), input.workspaceRecovery)]
       : []),
     ...(input.migrationWorkspaces?.length
-      ? ["migrate-workspaces", input.migrationWorkspaces.map((row) => [row.id, row.keyVersion])]
+      ? [
+          "migrate-workspaces",
+          input.migrationWorkspaces.map((row) => [
+            row.id,
+            row.keyVersion,
+            row.checkpointDigest ?? null,
+          ]),
+        ]
       : []),
     ...(input.migrationPeers?.length
       ? ["migration-peers", v.parse(v.array(migrationPeerSchema), input.migrationPeers)]

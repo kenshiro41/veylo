@@ -8,7 +8,7 @@ import {
   type WorkspaceGrantPayload,
   type WorkspaceRecipientDevice,
   workspaceKeyGrantSchema,
-  workspaceCheckpointSchema,
+  historicalCheckpointSchema,
   workspaceRecipientDeviceSchema,
 } from "@veylo/shared";
 import { keyHistorySegmentSchema, type KeyHistorySegment } from "@veylo/shared/key-history";
@@ -320,7 +320,7 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
         ),
       )
       .get();
-    return row ? v.parse(workspaceCheckpointSchema, row.checkpoint) : undefined;
+    return row ? v.parse(historicalCheckpointSchema, row.checkpoint) : undefined;
   }
 
   async claimWorkspaceKeyGrant(

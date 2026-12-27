@@ -8,16 +8,29 @@ import {
 } from "@/application/devices/device-migration.client";
 import { pqNotesKey } from "@/application/sync/pq-notes.client";
 import { VaultRuntime } from "@/application/vault-state.client";
+import { verifyReceivedWorkspaceCheckpoint } from "@/application/workspaces/workspace-checkpoint-chain.client";
+import { verifyWorkspaceMemberCode } from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
 import {
   setupSyncedVault,
+  type DeviceKeyPair,
+  generateDeviceKeyPair,
+  workspaceCheckpointDigest,
+  signWorkspaceMigration,
+  signWorkspaceCheckpoint,
+  formatWorkspaceVerificationCode,
   rotateVaultWithNewAccessKey,
   generateRecoveryKey,
   encode,
   signDeviceProof,
   verifyDeviceProof,
 } from "@veylo/crypto";
-import { PQ_REVIEW } from "@veylo/shared";
+import {
+  CLASSICAL_SUITE,
+  WORKSPACE_GRANT_SUITE,
+  workspaceCheckpointTranscript,
+  PQ_REVIEW,
+} from "@veylo/shared";
 import { LocalStore } from "@veylo/storage";
 import {
   createSelfDeviceGrant,
@@ -141,6 +154,17 @@ async function legacyPair() {
     ),
     fingerprint: encode(crypto.getRandomValues(new Uint8Array(32))),
   };
+  const binding = JSON.stringify([
+    "veylo",
+    1,
+    "device-binding",
+    deviceId,
+    old.signPublicKey,
+    old.encryptPublicKey,
+  ]);
+  old.fingerprint = encode(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding))),
+  );
   return old;
 }
 
@@ -231,5 +255,91 @@ it("requires a directly paired response and verifies the migrated grant before p
     vi.restoreAllMocks();
     await coordinator.delete();
     await peer.delete();
+  }
+});
+
+const signer = (pair: DeviceKeyPair) => ({
+  ownerDeviceId: pair.deviceId,
+  ownerSignPublicKey: pair.signPublicKey,
+  ownerEncryptPublicKey: pair.encryptPublicKey,
+  ownerKeyFingerprint: pair.fingerprint,
+});
+
+it("requires independent verification of the upgraded owner even with pinned classical history", async () => {
+  const store = new LocalStore(crypto.randomUUID());
+  try {
+    const owner = await legacyPair();
+    const member = await legacyPair();
+    const ownerId = crypto.randomUUID();
+    const userId = crypto.randomUUID();
+    const workspaceId = crypto.randomUUID();
+    const members = [
+      { userId: ownerId, membershipId: crypto.randomUUID(), role: "editor" as const },
+      { userId, membershipId: crypto.randomUUID(), role: "viewer" as const },
+    ];
+    const recipients = (devices: DeviceKeyPair[]) =>
+      devices.map((pair, index) => ({
+        ...members[index],
+        deviceId: pair.deviceId,
+        keyFingerprint: pair.fingerprint,
+        signPublicKey: pair.signPublicKey,
+        encryptPublicKey: pair.encryptPublicKey,
+      }));
+    const body = {
+      v: 1 as const,
+      suite: CLASSICAL_SUITE,
+      workspaceId,
+      ownerId,
+      ...signer(owner),
+      keyVersion: 2,
+      historyDigest: "A".repeat(43),
+      metadata: { v: 1 as const, iv: "A".repeat(16), data: "E".repeat(64) },
+      rotationId: crypto.randomUUID(),
+      rotatedAt: Date.now(),
+      members,
+      recipients: recipients([owner, member]),
+      removedMembershipIds: [],
+    } as const;
+    const priorBody = { ...body, removedMembershipIds: [] };
+    const signed = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      owner.signPrivateKey,
+      new TextEncoder().encode(workspaceCheckpointTranscript(priorBody)),
+    );
+    const prior = { ...priorBody, signature: encode(new Uint8Array(signed)) };
+    await store.meta.put({ key: `workspace-checkpoint:${workspaceId}`, value: prior });
+    const a = await generateDeviceKeyPair(owner.deviceId);
+    const b = await generateDeviceKeyPair(member.deviceId);
+    const next = await signWorkspaceCheckpoint(a.signPrivateKey, {
+      ...priorBody,
+      ...signer(a),
+      keyVersion: 3,
+      suite: WORKSPACE_GRANT_SUITE,
+      previousCheckpointDigest: await workspaceCheckpointDigest(prior),
+      migrationSignature: await signWorkspaceMigration(prior, owner, a),
+      recipients: recipients([a, b]),
+    });
+    const receive = () =>
+      verifyReceivedWorkspaceCheckpoint(store, next, {
+        userId,
+        deviceId: b.deviceId,
+        fingerprint: b.fingerprint,
+      });
+    await expect(receive()).rejects.toThrow("移行後の所有者端末");
+    await verifyWorkspaceMemberCode({
+      store,
+      workspaceId,
+      peerUserId: ownerId,
+      code: formatWorkspaceVerificationCode({
+        workspaceId,
+        userId: ownerId,
+        deviceId: a.deviceId,
+        keyFingerprint: a.fingerprint,
+      }),
+      assertScope: () => {},
+    });
+    expect((await receive()).next).toEqual(next);
+  } finally {
+    await store.delete();
   }
 });

@@ -5,12 +5,12 @@ import {
   type WorkspaceCheckpoint,
   requireValue,
   keyBundleSchema,
-  workspaceCheckpointSchema,
+  historicalCheckpointSchema,
 } from "@veylo/shared";
 import { openKeyHistory } from "./key-history";
 import { aes, decode, encoder, open, seal, type Unlocked } from "./primitives";
 import { unwrapAccessKeyWithRecovery } from "./vault-access";
-import { verifyWorkspaceCheckpoint, workspaceCheckpointDigest } from "./workspace-grants";
+import { verifyHistoricalCheckpoint, workspaceCheckpointDigest } from "./workspace-grants";
 import { wrapWorkspaceKey, decryptWorkspaceName, type WorkspaceHistoryReader } from "./workspaces";
 
 type OwnerRecovery = {
@@ -23,12 +23,12 @@ type OwnerRecovery = {
 
 async function recoveryContext(params: OwnerRecovery) {
   const { recoveryKey, confirmedDigest } = params;
-  const checkpoint = v.parse(workspaceCheckpointSchema, params.checkpoint);
+  const checkpoint = v.parse(historicalCheckpointSchema, params.checkpoint);
   const bundle = v.parse(keyBundleSchema, params.bundle);
   const { workspaceId, ownerId, keyVersion, historyDigest, suite } = checkpoint;
   if (
     bundle.id !== ownerId ||
-    !(await verifyWorkspaceCheckpoint(checkpoint)) ||
+    !(await verifyHistoricalCheckpoint(checkpoint)) ||
     (await workspaceCheckpointDigest(checkpoint)) !== confirmedDigest
   ) {
     throw new Error("所有者または共有鍵の確認情報が一致しません");

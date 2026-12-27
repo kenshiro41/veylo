@@ -78,6 +78,7 @@ export async function signAndStageRotation(params: RotationParams): Promise<Work
     const nextHistory = requireValue(nextWorkspace.history);
     const checkpoint = await signWorkspaceCheckpoint(identity.signPrivateKey, {
       v: 1,
+      migrationSignature: await migrationSignature(params),
       ownerReset: params.ownerReset,
       suite: WORKSPACE_GRANT_SUITE,
       workspaceId: workspace.id,
@@ -137,10 +138,22 @@ export async function signAndStageRotation(params: RotationParams): Promise<Work
     currentKeyBytes.fill(0);
   }
 }
+async function migrationSignature({ store, workspace, previous }: RotationParams) {
+  if (!previous || previous.suite === WORKSPACE_GRANT_SUITE) return;
+  const signature = (await store.meta.get(`workspace-migration:${workspace.id}`))?.value;
+  if (typeof signature !== "string") {
+    throw new Error("移行を開始した所有者端末で共有鍵を更新してください");
+  }
+  return signature;
+}
+
 async function verifyCandidate(params: RotationParams, checkpoint: WorkspaceCheckpoint) {
   const { previous } = params;
   const admission = checkpoint.admission;
-  if (admission && (!previous || !(await verifyWorkspaceTransition(previous, checkpoint)))) {
+  if (
+    (admission || checkpoint.migrationSignature) &&
+    (!previous || !(await verifyWorkspaceTransition(previous, checkpoint)))
+  ) {
     throw new Error("署名済みの参加要求と一致しません");
   }
   if (

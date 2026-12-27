@@ -132,9 +132,10 @@ function migrationConditions(userId: string, options: KeyUpdateOptions) {
        select 1 from vaults v join workspaces w on w.id=v.id
        where v.kind='workspace' and v.deleted=0 and v.user_id=${userId} and w.owner_id=${userId}
        and v.id=json_extract(e.value,'$.id') and v.key_version=json_extract(e.value,'$.keyVersion')
-       and w.last_rotation_checkpoint is null))
-      and not exists (select 1 from workspace_members m join workspaces w on w.id=m.workspace_id
-        join vaults v on v.id=w.id where m.user_id=${userId} and v.deleted=0 and w.last_rotation_checkpoint is not null)`,
+       and ((w.last_rotation_checkpoint is null and json_extract(e.value,'$.checkpointDigest') is null)
+        or exists (select 1 from workspace_rotation_checkpoints cp where cp.workspace_id=w.id
+         and cp.key_version=v.key_version and cp.checkpoint=w.last_rotation_checkpoint
+         and cp.digest=json_extract(e.value,'$.checkpointDigest')))))`,
     );
   }
 

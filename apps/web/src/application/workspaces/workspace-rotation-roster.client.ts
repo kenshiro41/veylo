@@ -7,6 +7,7 @@ import {
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import {
+  WORKSPACE_GRANT_SUITE,
   requireValue,
   admissionResponses,
   type WorkspaceAdmission,
@@ -191,8 +192,9 @@ async function assertRecipientsVerified(
     const pin =
       recipient.deviceId === identity.deviceId
         ? { userId: recipient.userId, keyFingerprint: identity.fingerprint }
-        : (previous?.recipients.find((device) => device.deviceId === recipient.deviceId) ??
-          trust[recipient.deviceId]);
+        : ((previous?.suite === WORKSPACE_GRANT_SUITE
+            ? previous.recipients.find((device) => device.deviceId === recipient.deviceId)
+            : undefined) ?? trust[recipient.deviceId]);
     if (
       pin?.userId !== recipient.userId ||
       pin.keyFingerprint !== fingerprint ||

@@ -221,6 +221,10 @@ export async function reconcilePqIdentity(
       throw new Error("移行対象の鍵が変更されました");
     }
     await applyPinChanges(store, commit.userId, deviceId, changes);
+    await store.meta.put({
+      key: `previous-fingerprint:${staged.fingerprint}`,
+      value: commit.previous,
+    });
     await commitDeviceIdentity(store, staged);
     await store.meta.put({ key: pqNotesKey(notes.id), value: notes.keyVersion });
     await store.meta.bulkDelete([PENDING_PQ, MIGRATION_COMMIT, peerCommitKey, responsesKey]);

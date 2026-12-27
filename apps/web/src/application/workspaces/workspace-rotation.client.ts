@@ -5,12 +5,14 @@ import {
   openWorkspaceKeyGrant,
   rotateWorkspace,
   verifyWorkspaceCheckpoint,
+  verifyHistoricalCheckpoint,
   workspaceCheckpointDigest,
   verifyWorkspaceTransition,
   verifyWorkspaceGrantSet,
   type Unlocked,
 } from "@veylo/crypto";
 import {
+  WORKSPACE_GRANT_SUITE,
   type KeyBundle,
   requireValue,
   type Workspace,
@@ -46,7 +48,7 @@ async function assertLocalRotation(
         device.deviceId === identity.deviceId &&
         device.keyFingerprint === identity.fingerprint,
     ) ||
-    !(await verifyWorkspaceCheckpoint(checkpoint))
+    !(await verifyHistoricalCheckpoint(checkpoint))
   ) {
     throw new Error("検証済みの共有鍵配布状態が一致しません");
   }
@@ -95,7 +97,17 @@ async function buildOrReuseRotation(params: {
   }
   const baseVersion = workspace.keyVersion ?? 1;
   const previous = await loadConfirmedWorkspaceCheckpoint(store, workspace.id);
-  if (previous) await assertLocalRotation(previous, workspace, identity);
+  if (previous) {
+    const old =
+      previous.suite !== WORKSPACE_GRANT_SUITE
+        ? (await store.meta.get(`previous-fingerprint:${identity.fingerprint}`))?.value
+        : undefined;
+    await assertLocalRotation(
+      previous,
+      workspace,
+      typeof old === "string" ? { ...identity, fingerprint: old } : identity,
+    );
+  }
   const staged = await loadStagedWorkspaceRotation(store, workspace.id);
   const pendingRemovals = await loadPendingWorkspaceRemovals(store, workspace.id);
   const removedIds = [
@@ -252,6 +264,18 @@ async function rejectedBaseMatches(
   if (base.history?.head.digest !== confirmed.historyDigest) return false;
   const identity = await loadDeviceIdentity(store);
   if (!identity) return false;
+  // After migration, the old grant cannot be claimed with the new device key.
+  if (confirmed.suite !== WORKSPACE_GRANT_SUITE) {
+    if (!base.grantRequired || !base.rotationPending || !payload.checkpoint.migrationSignature) {
+      return false;
+    }
+    const prior = await api.v1.workspaces.checkpoint(base.id, payload.baseVersion);
+    assertScope();
+    return (
+      (await workspaceCheckpointDigest(prior)) === (await workspaceCheckpointDigest(confirmed)) &&
+      (await verifyWorkspaceTransition(prior, payload.checkpoint))
+    );
+  }
   const { challenge } = await api.v1.workspaces.grantOptions(base.id);
   const deviceProof = await buildDeviceProof(identity, "workspace-grant", challenge);
   assertScope();

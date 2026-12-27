@@ -12,6 +12,10 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
 import { prepareOwnerRewraps } from "@/application/workspaces/workspace-recovery.client";
+import {
+  loadConfirmedWorkspaceCheckpoint,
+  loadStagedWorkspaceRotation,
+} from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
@@ -19,6 +23,8 @@ import {
   type RotationRecovery,
   deriveRecoveryPublicKey,
   signLegacyMigration,
+  signWorkspaceMigration,
+  workspaceCheckpointDigest,
   signRecoveryChallenge,
 } from "@veylo/crypto";
 import {
@@ -150,7 +156,7 @@ async function resolveTargets(
     return {
       identity: next,
       ...(await migrationTargets(store, userId, devicePin(next), targets.slice(1))),
-      migrationWorkspaces: ownedMigrationWorkspaces(userId),
+      migrationWorkspaces: await ownedMigrationWorkspaces(store, userId),
       previousTargets: targets,
       previous: identity,
     };
@@ -158,18 +164,49 @@ async function resolveTargets(
   return { identity, targets };
 }
 
-function ownedMigrationWorkspaces(userId: string) {
-  const shared = useVault
-    .getState()
-    .workspaces.filter((w) => !w.revoked && (w.access || w.grantRequired));
-  if (shared.some((w) => w.grantRequired)) {
-    throw new Error("署名済みの共有先は旧端末のまま保持してください");
+async function ownedMigrationWorkspaces(store: LocalStore, userId: string) {
+  const owned: MigrationWorkspace[] = [];
+  for (const w of useVault.getState().workspaces) {
+    if (w.revoked || (!w.access && !w.grantRequired)) continue;
+    const previous = await loadConfirmedWorkspaceCheckpoint(store, w.id);
+    if (
+      (await loadStagedWorkspaceRotation(store, w.id)) ||
+      !!previous !== !!w.grantRequired ||
+      !w.access ||
+      (previous &&
+        (previous.workspaceId !== w.id ||
+          previous.ownerId !== w.ownerId ||
+          previous.keyVersion !== w.keyVersion ||
+          previous.historyDigest !== w.history?.head.digest))
+    ) {
+      throw new Error("移行前の共有鍵と未確定の更新を確認してください");
+    }
+    if (w.ownerId === userId) {
+      owned.push({
+        id: w.id,
+        keyVersion: w.keyVersion ?? 1,
+        checkpointDigest: previous ? await workspaceCheckpointDigest(previous) : undefined,
+      });
+    }
   }
-  const owned = shared
-    .filter((w) => w.ownerId === userId)
-    .map((w) => ({ id: w.id, keyVersion: w.keyVersion ?? 1 }))
-    .toSorted((a, b) => a.id.localeCompare(b.id));
-  return owned.length ? owned : undefined;
+  return owned.length ? owned.toSorted((a, b) => a.id.localeCompare(b.id)) : undefined;
+}
+
+async function stageMigrationProofs(
+  store: LocalStore,
+  owned: MigrationWorkspace[],
+  previous: DeviceKeyPair,
+  identity: DeviceKeyPair,
+) {
+  for (const row of owned) {
+    if (!row.checkpointDigest) continue;
+    const checkpoint = await loadConfirmedWorkspaceCheckpoint(store, row.id);
+    if (!checkpoint || (await workspaceCheckpointDigest(checkpoint)) !== row.checkpointDigest) {
+      throw new Error(recipientsChanged);
+    }
+    const signature = await signWorkspaceMigration(checkpoint, previous, identity);
+    await store.meta.put({ key: `workspace-migration:${row.id}`, value: signature });
+  }
 }
 
 export async function rotationRecipients(store: LocalStore): Promise<RotationRecipients> {
@@ -282,7 +319,13 @@ async function signRecoveryChange(
   }
   const userId = bundle.id;
   const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
-  const workspaceRecovery = previous ? undefined : await prepareOwnerRewraps(store, bundle, keys);
+  if (previous && migrationWorkspaces) {
+    await stageMigrationProofs(store, migrationWorkspaces, previous, identity);
+  }
+  const workspaceRecovery =
+    previous && !migrationWorkspaces?.some((w) => w.checkpointDigest)
+      ? undefined
+      : await prepareOwnerRewraps(store, bundle, keys);
   const challenge = recoveryChangeTranscript({
     workspaceRecovery,
     migrationWorkspaces,

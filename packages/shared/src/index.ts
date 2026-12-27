@@ -16,6 +16,8 @@ export * from "./device-auth";
 export * from "./device-approval";
 export {
   WORKSPACE_GRANT_SUITE,
+  CLASSICAL_SUITE,
+  historicalCheckpointSchema,
   type WorkspaceGrantPayload,
   admissionResponses,
   parseAdmissionResponses,
