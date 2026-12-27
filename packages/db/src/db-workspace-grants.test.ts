@@ -841,6 +841,15 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
     checkpointDigest: later.checkpointDigest,
     wrappedKey: later.history.envelope,
   };
+  const reset = { ...later, checkpoint: { ...later.checkpoint, ownerReset: true as const } };
+  expect(await ownerDb.rotateWorkspaceMembers(id, workspaceId, reset)).toBe("conflict");
+  expect(
+    await ownerDb.rotateWorkspaceMembers(id, workspaceId, {
+      ...reset,
+      recovery: { wrap: newer, publicKey: "C".repeat(43) },
+    }),
+  ).toBe("conflict");
+  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([replacement]);
   expect(
     await ownerDb.rotateWorkspaceMembers(id, workspaceId, {
       ...later,

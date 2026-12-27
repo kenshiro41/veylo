@@ -166,8 +166,16 @@ function rotationRecovery(
     };
   }
   const { wrap, publicKey } = recovery;
+  const resetGuard = input.checkpoint.ownerReset
+    ? sql`and exists (
+    select 1 from workspace_recovery r join workspaces w on w.id=r.workspace_id where r.workspace_id=${workspaceId} and r.owner_id=u.id and w.rotation_pending=1
+      and r.key_version=${input.baseVersion} and r.recovery_version=${wrap.recoveryVersion}
+      and r.checkpoint_digest=${input.checkpoint.previousCheckpointDigest ?? null}
+      and not exists (select 1 from workspace_key_grants g where g.workspace_id=r.workspace_id and g.target_user_id=u.id)
+  )`
+    : sql``;
   return {
-    matches: sql`exists (select 1 from users u where u.id = ${ownerId} and u.recovery_public_key = ${publicKey}
+    matches: sql`exists (select 1 from users u where u.id = ${ownerId} and u.recovery_public_key = ${publicKey} ${resetGuard}
       and (select count(*) from workspace_recovery r
         where r.owner_id = u.id and r.workspace_id <> ${workspaceId}) < ${MAX_OWNER_RECOVERY_WRAPS}
       and coalesce(json_extract(u.bundle, '$.passkeyAccess.recoveryVersion'), 1) = ${wrap.recoveryVersion})`,
@@ -260,6 +268,7 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
     input: RotateWorkspaceMembersInput,
   ): Promise<"committed" | "replayed" | "conflict"> {
     const wrap = input.recovery?.wrap;
+    if (input.checkpoint.ownerReset && !wrap) return "conflict";
     if (
       wrap &&
       (wrap.workspaceId !== workspaceId ||

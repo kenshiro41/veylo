@@ -6,7 +6,11 @@ import {
 } from "@veylo/shared";
 import { generateDeviceKeyPair, signWorkspaceCheckpoint, workspaceCheckpointDigest } from "./index";
 import { acceptWorkspaceOffer, createWorkspaceOffer } from "./workspace-admission";
-import { retiredWorkspaceDevices, verifyWorkspaceTransition } from "./workspace-transitions";
+import {
+  verifyOwnerResetTransition,
+  retiredWorkspaceDevices,
+  verifyWorkspaceTransition,
+} from "./workspace-transitions";
 
 async function fixture() {
   const [a, b, c] = await Promise.all(
@@ -63,6 +67,38 @@ async function fixture() {
     });
   return { a, b, c, root, recipient, successor };
 }
+
+it("isolates owner recovery from ordinary signer succession and retires every previous device", async () => {
+  const { a, b, c, root, recipient, successor } = await fixture();
+  const reset = await successor(root, c, [recipient(c)], { ownerReset: true });
+  expect(await verifyWorkspaceTransition(root, reset)).toBe(false);
+  expect(await verifyOwnerResetTransition(root, reset)).toBe(true);
+  expect(await verifyOwnerResetTransition(root, { ...reset, ownerReset: undefined })).toBe(false);
+  expect(
+    await verifyOwnerResetTransition(
+      root,
+      await successor(root, c, [recipient(c), recipient(b)], { ownerReset: true }),
+    ),
+  ).toBe(false);
+  expect(
+    await verifyOwnerResetTransition(
+      root,
+      await successor(root, a, [recipient(a)], { ownerReset: true }),
+    ),
+  ).toBe(false);
+  expect(
+    await verifyOwnerResetTransition(
+      root,
+      await successor(root, c, [recipient(c)], { ownerReset: true, retiredDeviceIds: [] }),
+    ),
+  ).toBe(false);
+  expect(
+    await verifyWorkspaceTransition(
+      reset,
+      await successor(reset, c, [recipient(c)], { ownerReset: undefined }),
+    ),
+  ).toBe(true);
+});
 
 it("accepts alternating authorized owners and newly admitted devices", async () => {
   const { a, b, c, root, recipient, successor } = await fixture();

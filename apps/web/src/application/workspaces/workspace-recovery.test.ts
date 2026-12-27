@@ -2,6 +2,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { registerFixtureHooks } from "@/application/account/vault-auth.fixture";
 import { openAccountStore } from "@/application/vault.client";
 import {
+  acceptWorkspaceOffer,
+  createWorkspaceOffer,
+  generateDeviceKeyPair,
+  retiredWorkspaceDevices,
+  signWorkspaceCheckpoint,
   generateRecoveryKey,
   workspaceCheckpointDigest,
   verifyRecoverySignature,
@@ -10,8 +15,9 @@ import {
 } from "@veylo/crypto";
 import { ownerRecoveryTranscript, requireValue } from "@veylo/shared";
 import { buildSignedRotationFixture } from "../../../../../tests/fixtures/workspace-rotation";
+import { verifyReceivedWorkspaceCheckpoint } from "./workspace-checkpoint-chain.client";
 import { prepareRotationRecovery, prepareOwnerRewraps } from "./workspace-recovery.client";
-
+import { receiptKey } from "./workspace-trust.client";
 registerFixtureHooks({ seedVault: false });
 it("requires a locally confirmed checkpoint before replacing an owner's recovery wrap", async () => {
   const f = await buildSignedRotationFixture();
@@ -55,4 +61,85 @@ it("requires a locally confirmed checkpoint before replacing an owner's recovery
     async () => f.nextWorkspace.history,
   );
   expect(restored.has(checkpoint.workspaceId)).toBe(true);
+});
+
+it("requires a fresh signed membership receipt to cross an owner reset", async () => {
+  const f = await buildSignedRotationFixture();
+  f.currentKeyBytes.fill(0);
+  const { ownerDevice, memberDevice, recipient, body } = f;
+  const store = await openAccountStore(f.member.bundle.id);
+  const member = {
+    userId: body.ownerId,
+    membershipId: crypto.randomUUID(),
+    role: "editor" as const,
+  };
+  const device = (pair: typeof ownerDevice) => ({
+    ...member,
+    deviceId: pair.deviceId,
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  });
+  const previous = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+    ...body,
+    members: [member, ...body.members],
+    recipients: [device(ownerDevice), recipient],
+  });
+  const { workspaceId, ownerId } = previous;
+  await store.meta.put({ key: "workspace-checkpoint:" + workspaceId, value: previous });
+  const replacement = await generateDeviceKeyPair(crypto.randomUUID());
+  const reset = await signWorkspaceCheckpoint(replacement.signPrivateKey, {
+    ...body,
+    ownerDeviceId: replacement.deviceId,
+    ownerKeyFingerprint: replacement.fingerprint,
+    ownerEncryptPublicKey: replacement.encryptPublicKey,
+    ownerSignPublicKey: replacement.signPublicKey,
+    keyVersion: 3,
+    rotationId: crypto.randomUUID(),
+    previousCheckpointDigest: await workspaceCheckpointDigest(previous),
+    members: [member],
+    recipients: [device(replacement)],
+    removedMembershipIds: [recipient.membershipId],
+    retiredDeviceIds: retiredWorkspaceDevices(previous, [device(replacement)]),
+    ownerReset: true,
+  });
+  const admission = await acceptWorkspaceOffer(
+    createWorkspaceOffer({
+      workspaceId,
+      ownerId,
+      ownerDeviceId: replacement.deviceId,
+      ownerKeyFingerprint: replacement.fingerprint,
+      role: "viewer",
+      previousCheckpointDigest: await workspaceCheckpointDigest(reset),
+    }),
+    recipient.userId,
+    memberDevice,
+  );
+  const recipients = [device(replacement), admission.recipient];
+  const next = await signWorkspaceCheckpoint(replacement.signPrivateKey, {
+    ...reset,
+    ownerReset: undefined,
+    keyVersion: 4,
+    rotationId: crypto.randomUUID(),
+    previousCheckpointDigest: await workspaceCheckpointDigest(reset),
+    members: [member, admission.recipient],
+    recipients,
+    removedMembershipIds: [],
+    admission,
+    rotatedAt: Date.now(),
+    retiredDeviceIds: retiredWorkspaceDevices(reset, recipients, admission),
+  });
+  vi.stubGlobal("fetch", async () => Response.json(reset));
+  const verify = () =>
+    verifyReceivedWorkspaceCheckpoint(store, next, {
+      userId: recipient.userId,
+      deviceId: memberDevice.deviceId,
+      fingerprint: memberDevice.fingerprint,
+    });
+  await expect(verify()).rejects.toThrow("参加要求");
+  await store.meta.put({
+    key: receiptKey(workspaceId, admission.recipient.membershipId),
+    value: admission,
+  });
+  expect((await verify()).chain.map((c) => c.keyVersion)).toEqual([2, 3, 4]);
 });

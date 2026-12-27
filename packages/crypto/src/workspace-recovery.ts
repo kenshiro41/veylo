@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import {
   type KeyBundle,
+  type Workspace,
   type WorkspaceCheckpoint,
   requireValue,
   keyBundleSchema,
@@ -10,7 +11,7 @@ import { openKeyHistory } from "./key-history";
 import { aes, decode, encoder, open, seal, type Unlocked } from "./primitives";
 import { unwrapAccessKeyWithRecovery } from "./vault-access";
 import { verifyWorkspaceCheckpoint, workspaceCheckpointDigest } from "./workspace-grants";
-import { decryptWorkspaceName, type WorkspaceHistoryReader } from "./workspaces";
+import { wrapWorkspaceKey, decryptWorkspaceName, type WorkspaceHistoryReader } from "./workspaces";
 
 type OwnerRecovery = {
   bundle: KeyBundle;
@@ -97,6 +98,15 @@ export async function openOwnerWorkspaceRecovery(
   envelope: unknown,
   load: WorkspaceHistoryReader,
 ): Promise<Unlocked> {
+  return withVerifiedWorkspaceKey(params, envelope, load, (keys) => keys);
+}
+
+async function withVerifiedWorkspaceKey<T>(
+  params: OwnerRecovery,
+  envelope: unknown,
+  load: WorkspaceHistoryReader,
+  consume: (keys: Unlocked, raw: Uint8Array) => T | Promise<T>,
+): Promise<T> {
   const { key, aad, checkpoint } = await recoveryContext(params);
   const raw = await open(key, envelope, aad);
   try {
@@ -113,10 +123,45 @@ export async function openOwnerWorkspaceRecovery(
       [`${workspaceId}:${keyVersion}`, current],
     ]);
     for (const [version, retired] of history) keys.set(`${workspaceId}:${version}`, retired);
-    return keys;
+    return await consume(keys, raw);
   } finally {
     raw.fill(0);
   }
+}
+
+// This access envelope is temporary and must never be published or cached as a device grant.
+export async function recoverOwnerWorkspaceForRotation(
+  params: OwnerRecovery,
+  envelope: unknown,
+  load: WorkspaceHistoryReader,
+  { workspace, personalKeys }: { workspace: Workspace; personalKeys: Unlocked },
+) {
+  const { checkpoint, bundle } = params;
+  if (
+    workspace.id !== checkpoint.workspaceId ||
+    workspace.ownerId !== bundle.id ||
+    workspace.history?.head.digest !== checkpoint.historyDigest ||
+    workspace.keyVersion !== checkpoint.keyVersion ||
+    !checkpoint.members.some(
+      (m) =>
+        m.userId === bundle.id &&
+        m.membershipId === workspace.membershipId &&
+        m.role === workspace.role,
+    )
+  ) {
+    throw new Error("共有鍵の復旧対象が一致しません");
+  }
+  return withVerifiedWorkspaceKey(params, envelope, load, async (restored, raw) => {
+    const access = await wrapWorkspaceKey(
+      bundle,
+      personalKeys,
+      workspace.id,
+      raw,
+      workspace.history,
+      workspace.membershipId,
+    );
+    return { workspace: { ...workspace, access }, keys: new Map([...personalKeys, ...restored]) };
+  });
 }
 
 export async function rewrapOwnerWorkspaceRecovery(

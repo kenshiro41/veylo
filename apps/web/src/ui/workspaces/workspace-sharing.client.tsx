@@ -28,6 +28,7 @@ import {
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
+import { WorkspaceOwnerReset } from "./workspace-owner-reset.client";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
 import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
 import styles from "./workspace.module.css";
@@ -206,6 +207,12 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
           members={rows}
           busy={busy}
           perform={perform}
+        />
+      )}
+      {reviewKeys && connected && workspace.grantRequired && (
+        <WorkspaceOwnerReset
+          key={JSON.stringify([workspace.id, workspace.keyVersion, workspace.keyPending])}
+          {...props}
         />
       )}
       {reviewKeys && owner && connected && workspace.grantRequired && (

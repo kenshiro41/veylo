@@ -5,6 +5,7 @@ import {
   signWorkspaceCheckpoint,
   retiredWorkspaceDevices,
   verifyWorkspaceTransition,
+  verifyOwnerResetTransition,
   workspaceCheckpointDigest,
   type Unlocked,
 } from "@veylo/crypto";
@@ -37,6 +38,7 @@ type RotationParams = {
   pendingRemovals: WorkspaceRevocations;
   approval?: WorkspaceRosterApproval;
   recoveryKey?: string;
+  ownerReset?: true;
   assertScope: () => void;
 };
 
@@ -76,6 +78,7 @@ export async function signAndStageRotation(params: RotationParams): Promise<Work
     const nextHistory = requireValue(nextWorkspace.history);
     const checkpoint = await signWorkspaceCheckpoint(identity.signPrivateKey, {
       v: 1,
+      ownerReset: params.ownerReset,
       suite: WORKSPACE_GRANT_SUITE,
       workspaceId: workspace.id,
       ownerId: bundle.id,
@@ -96,9 +99,7 @@ export async function signAndStageRotation(params: RotationParams): Promise<Work
       ...roster,
       rotatedAt: Date.now(),
     });
-    if (admission && (!previous || !(await verifyWorkspaceTransition(previous, checkpoint)))) {
-      throw new Error("署名済みの参加要求と一致しません");
-    }
+    await verifyCandidate(params, checkpoint);
     const grants = await createWorkspaceKeyGrants({
       workspaceKeyBytes: currentKeyBytes,
       checkpoint,
@@ -123,11 +124,29 @@ export async function signAndStageRotation(params: RotationParams): Promise<Work
     };
     await stageWorkspaceRotation(
       store,
-      { previous, staged, pendingRemovals: params.pendingRemovals, payload },
+      {
+        previous: params.ownerReset ? undefined : previous,
+        staged,
+        pendingRemovals: params.pendingRemovals,
+        payload,
+      },
       assertScope,
     );
     return payload;
   } finally {
     currentKeyBytes.fill(0);
+  }
+}
+async function verifyCandidate(params: RotationParams, checkpoint: WorkspaceCheckpoint) {
+  const { previous } = params;
+  const admission = checkpoint.admission;
+  if (admission && (!previous || !(await verifyWorkspaceTransition(previous, checkpoint)))) {
+    throw new Error("署名済みの参加要求と一致しません");
+  }
+  if (
+    params.ownerReset &&
+    (!previous || !params.recoveryKey || !(await verifyOwnerResetTransition(previous, checkpoint)))
+  ) {
+    throw new Error("所有者の復旧先を確認できません");
   }
 }

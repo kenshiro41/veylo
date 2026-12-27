@@ -192,7 +192,9 @@ export class VaultCore {
     ) {
       return;
     }
-    const workspaceId = state.workspaces.find((w) => w.id === state.workspaceId && w.access)?.id;
+    const selected = state.workspaces.find((w) => w.id === state.workspaceId);
+    if (selected?.keyPending || selected?.revoked) return;
+    const workspaceId = selected?.access || selected?.grantRequired ? selected.id : undefined;
     const vaultId = state.workspaceId;
     const connection = this.createVaultSocket(state.session, vaultId, workspaceId);
     this.runtime.socket = connection;

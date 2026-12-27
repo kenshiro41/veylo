@@ -283,7 +283,7 @@ function publishedVersionMatches(workspace: Workspace, payload: WorkspaceRotateB
   );
 }
 
-async function publishWorkspaceRotation(
+export async function publishWorkspaceRotation(
   store: LocalStore,
   payload: WorkspaceRotateBody,
   assertScope: () => void,

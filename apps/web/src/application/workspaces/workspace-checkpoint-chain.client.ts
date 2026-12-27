@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { api } from "@veylo/api-client";
 import {
   verifyWorkspaceCheckpoint,
+  verifyOwnerResetTransition,
   verifyWorkspaceTransition,
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
@@ -13,6 +14,7 @@ import {
 import { type LocalStore } from "@veylo/storage";
 import {
   receiptKey,
+  loadStagedWorkspaceRotation,
   loadConfirmedWorkspaceCheckpoint,
   loadWorkspaceTrust,
   type VerifiedWorkspaceCheckpoint,
@@ -42,6 +44,7 @@ async function verifyRoot(
   if (
     trusted !== checkpoint.ownerKeyFingerprint ||
     typeof checkpoint.previousCheckpointDigest === "string" ||
+    checkpoint.ownerReset ||
     checkpoint.admission ||
     checkpoint.retiredDeviceIds?.length ||
     !(await verifyWorkspaceCheckpoint(checkpoint))
@@ -102,6 +105,14 @@ export async function verifyReceivedWorkspaceCheckpoint(
   if (previous && next.keyVersion < previous.keyVersion) {
     throw new Error("共有鍵の巻き戻しを検出しました");
   }
+  if (
+    !previous &&
+    next.ownerReset &&
+    next.ownerId === identity.userId &&
+    next.ownerDeviceId === identity.deviceId
+  ) {
+    return verifyStagedReset(store, next, identity);
+  }
   const membershipId = next.recipients.find(
     (r) =>
       r.userId === identity.userId &&
@@ -110,7 +121,7 @@ export async function verifyReceivedWorkspaceCheckpoint(
   )?.membershipId;
   const chain = await checkpointPath(previous, next, membershipId);
   const root = chain[0];
-  const anchored = await verifyAdmissionAnchor(store, chain, previous, {
+  const admissionIndex = await verifyAdmissionAnchor(store, chain, previous, {
     ...identity,
     membershipId,
   });
@@ -118,11 +129,17 @@ export async function verifyReceivedWorkspaceCheckpoint(
     if ((await workspaceCheckpointDigest(root)) !== (await workspaceCheckpointDigest(previous))) {
       throw new Error("共有鍵の分岐を検出しました");
     }
-  } else if (!anchored) {
+  } else if (admissionIndex < 1) {
     await verifyRoot(store, root, identity);
   }
   for (let i = 1; i < chain.length; i++) {
-    if (!(await verifyWorkspaceTransition(chain[i - 1], chain[i]))) {
+    // A fresh local admission receipt authenticates its exact predecessor, including
+    // the linked history before it. A reset after admission always needs new consent.
+    const valid =
+      chain[i].ownerReset && i < admissionIndex
+        ? await verifyOwnerResetTransition(chain[i - 1], chain[i])
+        : await verifyWorkspaceTransition(chain[i - 1], chain[i]);
+    if (!valid) {
       throw new Error("共有鍵の参加資格の遷移が不正です");
     }
   }
@@ -163,5 +180,25 @@ async function verifyAdmissionAnchor(
       throw new Error("この端末で承認した参加要求と一致しません");
     }
   }
-  return Boolean(receipt);
+  return !continuing && receipt ? admitted : -1;
+}
+async function verifyStagedReset(
+  store: LocalStore,
+  next: WorkspaceCheckpoint,
+  identity: AnchorIdentity,
+) {
+  const staged = await loadStagedWorkspaceRotation(store, next.workspaceId);
+  if (
+    !staged?.recovery ||
+    next.ownerKeyFingerprint !== identity.fingerprint ||
+    staged.checkpoint.signature !== next.signature ||
+    (await workspaceCheckpointDigest(staged.checkpoint)) !== (await workspaceCheckpointDigest(next))
+  ) {
+    throw new Error("この端末で承認した復旧処理と一致しません");
+  }
+  const prior = await api.v1.workspaces.checkpoint(next.workspaceId, next.keyVersion - 1);
+  if (!(await verifyOwnerResetTransition(prior, next))) {
+    throw new Error("共有鍵の復旧履歴が一致しません");
+  }
+  return { previous: undefined, next, chain: [prior, next] };
 }

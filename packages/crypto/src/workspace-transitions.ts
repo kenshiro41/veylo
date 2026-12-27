@@ -65,13 +65,51 @@ export async function verifyWorkspaceTransition(
   previous: WorkspaceCheckpoint,
   next: WorkspaceCheckpoint,
 ) {
+  return (
+    !next.ownerReset && workspaceSignerAuthorized(previous, next) && validSuccessor(previous, next)
+  );
+}
+
+// Checks the shape and signatures only. A new signer requires separate recovery authorization.
+export async function verifyOwnerResetTransition(
+  previous: WorkspaceCheckpoint,
+  next: WorkspaceCheckpoint,
+) {
+  const [owner] = next.recipients;
+  return (
+    Boolean(next.ownerReset) &&
+    !next.admission &&
+    next.members.length === 1 &&
+    next.recipients.length === 1 &&
+    owner.userId === previous.ownerId &&
+    owner.deviceId === next.ownerDeviceId &&
+    owner.keyFingerprint === next.ownerKeyFingerprint &&
+    owner.signPublicKey === next.ownerSignPublicKey &&
+    owner.encryptPublicKey === next.ownerEncryptPublicKey &&
+    previous.members.some(
+      (m) =>
+        m.userId === previous.ownerId &&
+        m.membershipId === owner.membershipId &&
+        m.role === owner.role,
+    ) &&
+    !previous.recipients.some(
+      (r) =>
+        r.deviceId === owner.deviceId ||
+        r.signPublicKey === owner.signPublicKey ||
+        r.encryptPublicKey === owner.encryptPublicKey,
+    ) &&
+    (await verifyWorkspaceCheckpoint(previous)) &&
+    validSuccessor(previous, next)
+  );
+}
+
+async function validSuccessor(previous: WorkspaceCheckpoint, next: WorkspaceCheckpoint) {
   const retired = retiredWorkspaceDevices(previous, next.recipients, next.admission);
   return (
     next.workspaceId === previous.workspaceId &&
     next.ownerId === previous.ownerId &&
     next.keyVersion === previous.keyVersion + 1 &&
     next.previousCheckpointDigest === (await workspaceCheckpointDigest(previous)) &&
-    workspaceSignerAuthorized(previous, next) &&
     (next.admission
       ? await validAdmissionTransition(previous, next, next.admission)
       : validMembershipTransition(previous, next)) &&
