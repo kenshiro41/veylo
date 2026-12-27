@@ -8,6 +8,7 @@ import {
   type WorkspaceGrantPayload,
   type WorkspaceRecipientDevice,
   WORKSPACE_GRANT_SUITE,
+  historicalCheckpointSchema,
   fingerprintSchema,
   idSchema,
   requireValue,
@@ -25,6 +26,7 @@ import {
   verifyDeviceSignature,
 } from "./device-keys";
 import { prepareGrant, openGrantSource, deriveGrantAesKey } from "./grant-key";
+import { verifyClassical } from "./legacy-auth";
 import { aes, encode, encoder, open, random, seal, type Unlocked } from "./primitives";
 import {
   decryptWorkspaceName,
@@ -74,6 +76,47 @@ function hasUniqueMembersAndMatchingRecipients(body: WorkspaceCheckpointBody): b
     }
   }
   return true;
+}
+
+export async function verifyHistoricalCheckpoint(checkpoint: WorkspaceCheckpoint) {
+  if (checkpoint.suite === WORKSPACE_GRANT_SUITE) return verifyWorkspaceCheckpoint(checkpoint);
+  const parsed = v.safeParse(historicalCheckpointSchema, checkpoint);
+  if (!parsed.success || !hasUniqueMembersAndMatchingRecipients(parsed.output)) return false;
+  const prior = parsed.output;
+  try {
+    for (const r of [
+      ...prior.recipients,
+      {
+        deviceId: prior.ownerDeviceId,
+        signPublicKey: prior.ownerSignPublicKey,
+        encryptPublicKey: prior.ownerEncryptPublicKey,
+        keyFingerprint: prior.ownerKeyFingerprint,
+      },
+    ]) {
+      const binding = JSON.stringify([
+        "veylo",
+        1,
+        "device-binding",
+        r.deviceId,
+        r.signPublicKey,
+        r.encryptPublicKey,
+      ]);
+      if (
+        encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(binding)))) !==
+        r.keyFingerprint
+      ) {
+        return false;
+      }
+    }
+    return await verifyClassical(
+      prior.ownerSignPublicKey,
+      prior.signature,
+      workspaceCheckpointTranscript(prior),
+      false,
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function verifyWorkspaceCheckpoint(checkpoint: WorkspaceCheckpoint): Promise<boolean> {

@@ -144,14 +144,20 @@ export function subscribeBrowserLifecycle() {
   };
 }
 
-const scope = (state: ReturnType<typeof useVault.getState>) =>
-  state.phase === "open" &&
-  state.session?.approved &&
-  !state.approvalRequest &&
-  !state.pendingKeys &&
-  state.workspaceId
-    ? `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}`
-    : null;
+const scope = (state: ReturnType<typeof useVault.getState>) => {
+  if (
+    state.phase !== "open" ||
+    !state.session?.approved ||
+    state.approvalRequest ||
+    state.pendingKeys ||
+    !state.workspaceId
+  ) {
+    return null;
+  }
+  const selected = state.workspaces.find((w) => w.id === state.workspaceId);
+  if (selected?.keyPending || selected?.revoked) return null;
+  return `${state.session.userId}:${state.session.deviceId}:${state.workspaceId}:${selected?.membershipId ?? ""}`;
+};
 export function subscribeVaultConnection() {
   let activeScope = scope(useVault.getState());
   let close = watchVault();

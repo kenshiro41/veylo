@@ -14,6 +14,13 @@
   box-shadow: 0 8px 24px #0f172a1a;
 }
 
+body:has([role="alert"]:popover-open) .banner {
+  top: calc(var(--space-7) + var(--space-4) + env(safe-area-inset-top));
+  bottom: auto;
+  /* Keep the sticky workspace header and its save retry popover above the banner. */
+  z-index: 19;
+}
+
 body:has([data-sidebar-modal-open]) .banner {
   display: none;
 }

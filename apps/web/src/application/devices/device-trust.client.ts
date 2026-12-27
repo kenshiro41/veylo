@@ -61,7 +61,7 @@ export async function checkDevicePin(store: LocalStore, userId: string, pin: Dev
   return { ...trust, existing, pending };
 }
 
-function writeDeviceTrust(store: LocalStore, userId: string, trust: DeviceTrust) {
+export function writeDeviceTrust(store: LocalStore, userId: string, trust: DeviceTrust) {
   const { pins, pendingPins, revoked } = trust;
   return store.meta.put({
     key: trustKey(userId),

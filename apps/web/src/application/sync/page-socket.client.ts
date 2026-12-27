@@ -200,7 +200,7 @@ export class VaultSocket {
     this.rejectPending("WebSocket が切断されました");
     if (this.connection.isStopped) return "stop";
     if (code === 4004) {
-      this.callbacks.accessChanged();
+      if (navigator.onLine) this.callbacks.accessChanged();
       return { required: true, verify: () => this.verifyReconnect("workspace") };
     }
     if (code === 1008 && reason === "SESSION_EXPIRED") {
@@ -239,7 +239,10 @@ export class VaultSocket {
         !(await api.v1.workspaces.list()).some((entry) => entry.id === this.workspaceId)
       ) {
         return () => {
+          // An offline close cannot refresh the active workspace. Reconcile it
+          // after the mandatory probe, even though this socket will not reopen.
           this.close();
+          this.callbacks.accessChanged();
           return "stop";
         };
       }

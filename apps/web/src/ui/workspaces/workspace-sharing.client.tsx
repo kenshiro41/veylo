@@ -15,11 +15,13 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import {
+  PQ_REVIEW,
   type Workspace,
   type WorkspaceMember,
   type WorkspaceRole,
   workspaceRoleSchema,
 } from "@veylo/shared";
+import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import { WorkspaceInvitations } from "./workspace-invitations.client";
 import {
   LegacyWorkspaceStopSharing,
@@ -27,7 +29,9 @@ import {
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
+import { WorkspaceOwnerReset } from "./workspace-owner-reset.client";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
+import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
 import styles from "./workspace.module.css";
 
 type WorkspaceSharingProps = {
@@ -92,13 +96,13 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
     changeRole: (event: ChangeEvent<HTMLSelectElement>) =>
       member.id && changeRole(member.id, event),
   }));
-  const revoke = () => perform(stopSharing, "共有を停止して鍵を更新しました", clearMembers);
+  const revoke = () => perform(() => stopSharing(), "共有を停止して鍵を更新しました", clearMembers);
   const cancelRoleChange = () => setRolePreview(undefined);
-  const applyRoleChange = () =>
+  const applyRoleChange = (recoveryKey?: string) =>
     perform(
       async () => {
         if (!rolePreview) throw new Error("権限変更を確認してください");
-        await rotateWorkspaceKeys(workspace.id, rolePreview.approval);
+        await rotateWorkspaceKeys(workspace.id, rolePreview.approval, recoveryKey);
         await refresh();
       },
       "メンバーの権限を変更しました",
@@ -206,6 +210,22 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
           perform={perform}
         />
       )}
+      {reviewKeys && connected && workspace.grantRequired && (
+        <WorkspaceOwnerReset
+          key={JSON.stringify([workspace.id, workspace.keyVersion, workspace.keyPending])}
+          {...props}
+        />
+      )}
+      {reviewKeys && owner && connected && workspace.grantRequired && (
+        <WorkspaceAdmissionPanel
+          key={JSON.stringify([workspace.id, workspace.keyVersion])}
+          rotationPending={workspace.rotationPending}
+          workspaceId={workspace.id}
+          refresh={model.refresh}
+          busy={props.busy}
+          perform={props.perform}
+        />
+      )}
       {owner && <OwnerWorkspaceSharing {...props} model={model} reviewKeys={reviewKeys} />}
     </>
   );
@@ -227,7 +247,11 @@ function WorkspaceRoleConfirmation({
       <RosterSummary label="変更前" roster={rolePreview.previous} />
       <RosterSummary label="変更後" roster={rolePreview.approval.roster} />
       <Notice>表示されたアカウント、権限、端末の変更を本人と確認してください。</Notice>
-      <Button label="パスキーで権限変更を承認して鍵を更新" busy={busy} onClick={applyRoleChange} />
+      <WorkspaceRotationSubmit
+        label="パスキーで権限変更を承認して鍵を更新"
+        busy={busy}
+        submit={applyRoleChange}
+      />
       <Button label="キャンセル" disabled={busy} onClick={cancelRoleChange} />
     </section>
   );
@@ -267,7 +291,7 @@ function OwnerWorkspaceSharing({
           rotationPending={workspace.rotationPending}
         />
       )}
-      {!workspace.grantRequired && (
+      {!workspace.grantRequired && !(PQ_REVIEW && workspace.rotationPending) && (
         <LegacyWorkspaceStopSharing busy={busy} connected={connected} revoke={revoke} />
       )}
     </>

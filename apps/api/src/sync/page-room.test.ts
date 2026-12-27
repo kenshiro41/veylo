@@ -4,6 +4,7 @@ import { type D1ItemRepository } from "../../../../packages/db/src/index";
 import {
   PQ_REVIEW,
   PQ_SUITE,
+  WORKSPACE_GRANT_SUITE,
   pageSocketMessageSchema,
   pageMetadataSchema,
 } from "../../../../packages/shared/src/index";
@@ -21,9 +22,11 @@ const roomMutationVault = vi.fn(async (id: string) => ({
   vault: notesVault,
 }));
 const approvedRoomRecipients = vi.fn(
-  async (_scope: { userId: string }, ids: string[], source?: string) => [
+  async (scope: { userId: string; workspaceId?: string }, ids: string[], source?: string) => [
     ...(source === "approved" ? [{ id: null }] : []),
-    ...ids.filter((id) => id !== "revoked").map((id) => ({ id })),
+    ...ids
+      .filter((id) => id !== "revoked")
+      .map((id) => ({ id, membershipId: scope.workspaceId ? userId : undefined })),
   ],
 );
 const push = vi.fn(
@@ -52,6 +55,7 @@ const workspaces = [{ id: legacy.bundle.vaults[0].id, ownerId: userId, metadata:
 vi.mock("@veylo/db", () => ({
   D1AccountRepository: class {
     approvedRoomSession = session;
+    approvedRoomMembership = async (id: string) => (id === "approved" ? userId : undefined);
     roomMutationVault = roomMutationVault;
     approvedRoomRecipients = approvedRoomRecipients;
     roomAccount = roomAccount;
@@ -535,6 +539,8 @@ test("closes hibernated per-page workspace sockets and revokes unauthorized non-
     userId,
     pageId: "scope",
     workspaceId,
+    membershipId: userId,
+    workspaceSuite: WORKSPACE_GRANT_SUITE,
     sessionExpiresAt: Date.now() + 3600000,
     selective: false,
   });
@@ -561,6 +567,62 @@ test("closes hibernated per-page workspace sockets and revokes unauthorized non-
   );
   expect(response.status).toBe(204);
   expect(nonSelective.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
+});
+test("hibernated workspace sockets cannot inherit a new membership on the same session", async () => {
+  const workspaceId = crypto.randomUUID();
+  const base = {
+    sessionId: "approved",
+    userId,
+    workspaceId,
+    pageId: "scope",
+    selective: true,
+    sessionExpiresAt: Date.now() + 60000,
+  };
+  const current = { ...base, membershipId: userId, workspaceSuite: WORKSPACE_GRANT_SUITE };
+  const old = { ...current, membershipId: crypto.randomUUID() };
+  const sockets = [base, { ...current, workspaceSuite: "obsolete" }, old, current].map(
+    (attachment) => {
+      const peerSocket = socket();
+      peerSocket.serializeAttachment(attachment);
+      return peerSocket;
+    },
+  );
+  const [legacyScope, wrongSuite, previous, active] = sockets;
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => sockets,
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  const response = await room.fetch(
+    new Request("https://internal/scope", {
+      method: "POST",
+      body: JSON.stringify({ ...base, itemId: pageId, cursor: 42 }),
+    }),
+  );
+  expect(response.status).toBe(204);
+  expect(parseMessage(active.send.mock.calls[0][0])).toMatchObject({ type: "sync", cursor: 42 });
+  expect(previous.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
+  for (const stale of [legacyScope, wrongSuite]) {
+    expect(stale.close).toHaveBeenCalledWith(1012, "SYNC_REQUIRED");
+    await room.webSocketMessage(stale, "ping");
+    expect(stale.send).not.toHaveBeenCalled();
+  }
+  const change = mutation();
+  change.item.vaultId = workspaceId;
+  for (const frame of [
+    "ping",
+    writeFrame(change),
+    JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0, pageId, selection: 1 }),
+  ]) {
+    previous.close.mockClear();
+    await room.webSocketMessage(previous, frame);
+    expect(previous.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
+    expect(previous.send).not.toHaveBeenCalled();
+  }
+  expect(push).not.toHaveBeenCalled();
 });
 test("returns a retryable budget rejection only to the sender", async () => {
   const change = mutation();

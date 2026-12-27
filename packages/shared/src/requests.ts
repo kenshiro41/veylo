@@ -5,6 +5,8 @@ import {
   PQ_REVIEW,
   legacySignature,
   migrationProofSchema,
+  migrationPeerSchema,
+  migrationWorkspaceSchema,
   deviceProofSchema,
   fingerprintSchema,
   recoveryPublicKeySchema,
@@ -12,6 +14,7 @@ import {
 } from "./device-auth";
 import {
   type KeyBundle,
+  ownerRecoverySchema,
   keyBundleSchema,
   type PasskeyResponse,
   workspaceAccessSchema,
@@ -147,6 +150,7 @@ export const passkeyVerifyBodySchema = <T>() =>
       })
   >();
 
+export const MAX_OWNER_RECOVERY_WRAPS = 256;
 export const MAX_KEY_UPDATE_GRANTS = 64;
 
 export const compromiseStartSchema = checkedStrictObject({ expectedUserId: idSchema });
@@ -154,8 +158,35 @@ export const keysUpdateSchema = checkedStrictObject({
   recoveryChange: v.optional(
     checkedStrictObject({
       recoveryPublicKey: recoveryPublicKeySchema,
+      workspaceRecovery: v.optional(
+        v.pipe(
+          v.array(ownerRecoverySchema),
+          v.maxLength(MAX_OWNER_RECOVERY_WRAPS),
+          v.check((rows) => new Set(rows.map((row) => row.workspaceId)).size === rows.length),
+        ),
+      ),
       previousSignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
       legacyDeviceSignature: v.optional(legacySignature),
+      migrationWorkspaces: v.optional(
+        PQ_REVIEW
+          ? v.pipe(
+              v.array(migrationWorkspaceSchema),
+              v.minLength(1),
+              v.maxLength(256),
+              v.check((rows) => new Set(rows.map((row) => row.id)).size === rows.length),
+            )
+          : v.never(),
+      ),
+      migrationPeers: v.optional(
+        PQ_REVIEW
+          ? v.pipe(
+              v.array(migrationPeerSchema),
+              v.minLength(1),
+              v.maxLength(MAX_KEY_UPDATE_GRANTS - 1),
+              v.check((rows) => new Set(rows.map((row) => row.deviceId)).size === rows.length),
+            )
+          : v.never(),
+      ),
       recoverySignature: signatureSchema,
       deviceProof: deviceProofSchema,
     }),
@@ -285,6 +316,9 @@ export const workspaceRotateSchema = v.pipe(
     metadata: envelopeSchema,
     history: keyHistorySegmentSchema,
     removedMembershipIds: v.pipe(v.array(idSchema), v.maxLength(256)),
+    recovery: v.optional(
+      checkedStrictObject({ wrap: ownerRecoverySchema, signature: signatureSchema }),
+    ),
     checkpoint: workspaceCheckpointSchema,
     grants: v.pipe(
       v.array(workspaceGrantPayloadSchema),

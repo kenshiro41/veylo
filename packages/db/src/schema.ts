@@ -384,3 +384,20 @@ export const securityEvents = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.id] })],
 );
+
+export const workspaceRecovery = sqliteTable(
+  "workspace_recovery",
+  {
+    workspaceId: text()
+      .primaryKey()
+      .references(() => workspaces.id),
+    ownerId: text()
+      .notNull()
+      .references(() => users.id),
+    keyVersion: integer().notNull(),
+    checkpointDigest: text().notNull(),
+    recoveryVersion: integer().notNull(),
+    wrappedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+  },
+  (t) => [index("workspace_recovery_owner").on(t.ownerId)],
+);

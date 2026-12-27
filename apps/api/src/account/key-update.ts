@@ -31,7 +31,7 @@ export async function updateAccountKeys(
     deviceId,
     current,
     input,
-    migrationKeys: recoveryChange?.migration?.keys,
+    migrationKeys: recoveryChange?.migration,
   });
   const result = await db.updateKeys(userId, input.bundle, input.baseVersion, {
     nextAccessKeyVersion: input.nextAccessKeyVersion,

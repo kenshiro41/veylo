@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { WORKSPACE_GRANT_SUITE, requireValue, type WorkspaceRecipientDevice } from "@veylo/shared";
+import { requireValue } from "@veylo/shared";
+import { buildSignedRotationFixture } from "../../../tests/fixtures/workspace-rotation";
 import {
   createWorkspaceKeyGrants,
   decryptItem,
@@ -9,11 +10,13 @@ import {
   generateDeviceKeyPair,
   generateRecoveryKey,
   itemKey,
-  newWorkspace,
   openWorkspaceKeyGrant,
+  openOwnerWorkspaceRecovery,
+  sealOwnerWorkspaceRecovery,
+  rewrapOwnerWorkspaceRecovery,
+  rotateVaultWithNewAccessKey,
   parseWorkspaceVerificationCode,
   rotateWorkspaceForMembers,
-  setupVault,
   signWorkspaceCheckpoint,
   unlockWorkspaces,
   verifyWorkspaceCheckpoint,
@@ -22,71 +25,88 @@ import {
   wrapWorkspaceKey,
 } from "./index";
 
-async function buildSignedRotationFixture() {
-  const owner = await setupVault(generateRecoveryKey());
-  const member = await setupVault(generateRecoveryKey());
-  const ownerDevice = await generateDeviceKeyPair(crypto.randomUUID());
-  const memberDevice = await generateDeviceKeyPair(crypto.randomUUID());
-  const workspace = await newWorkspace(owner.bundle, owner.keys, "Team Vault");
-  await unlockWorkspaces(owner.keys, owner.bundle, [workspace]);
-  const oldItem = await encryptItem(
-    requireValue(owner.keys.get(workspace.id)),
-    workspace.id,
-    1,
-    crypto.randomUUID(),
-    { title: "Before rotation" },
-  );
-  const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
-    owner.bundle,
-    owner.keys,
-    workspace,
-  );
-  const membershipId = crypto.randomUUID();
-  const recipient: WorkspaceRecipientDevice = {
-    membershipId,
-    userId: member.bundle.id,
-    role: "editor",
-    deviceId: memberDevice.deviceId,
-    keyFingerprint: memberDevice.fingerprint,
-    signPublicKey: memberDevice.signPublicKey,
-    encryptPublicKey: memberDevice.encryptPublicKey,
-  };
-  const body = {
-    v: 1 as const,
-    suite: WORKSPACE_GRANT_SUITE,
-    workspaceId: workspace.id,
-    ownerId: owner.bundle.id,
-    ownerDeviceId: ownerDevice.deviceId,
-    ownerSignPublicKey: ownerDevice.signPublicKey,
-    ownerEncryptPublicKey: ownerDevice.encryptPublicKey,
-    rotationId: crypto.randomUUID(),
-    metadata: nextWorkspace.metadata,
-    removedMembershipIds: [],
-    ownerKeyFingerprint: ownerDevice.fingerprint,
-    keyVersion: 2,
-    historyDigest: nextWorkspace.history.head.digest,
-    members: [{ membershipId, userId: member.bundle.id, role: "editor" as const }],
-    recipients: [recipient],
-    rotatedAt: Date.now(),
-  };
-  const checkpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, body);
-  return {
-    owner,
-    member,
-    ownerDevice,
-    memberDevice,
-    workspace,
-    nextWorkspace,
-    currentKeyBytes,
-    oldItem,
-    membershipId,
-    recipient,
-    body,
-    checkpoint,
-  };
-}
-
 describe("workspace-grants crypto", () => {
+  it("recovers signed workspace history without an owner device and binds the recovery generation", async () => {
+    const f = await buildSignedRotationFixture();
+    const { bundle, recoveryKey } = f.owner;
+    const params = {
+      bundle,
+      recoveryKey,
+      checkpoint: f.checkpoint,
+      confirmedDigest: await workspaceCheckpointDigest(f.checkpoint),
+    };
+    const load = async () => f.nextWorkspace.history;
+    const nextRecoveryKey = generateRecoveryKey();
+    try {
+      const wrapped = await sealOwnerWorkspaceRecovery(params, f.currentKeyBytes);
+      await expect(sealOwnerWorkspaceRecovery(params, new Uint8Array(32))).rejects.toThrow();
+      await expect(
+        sealOwnerWorkspaceRecovery({ ...params, recoveryKey: nextRecoveryKey }, f.currentKeyBytes),
+      ).rejects.toThrow();
+      await unlockWorkspaces(f.owner.keys, bundle, [f.nextWorkspace]);
+      const currentItem = await encryptItem(
+        requireValue(f.owner.keys.get(f.workspace.id)),
+        f.workspace.id,
+        2,
+        f.oldItem.id,
+        { title: "New version" },
+      );
+      f.currentKeyBytes.fill(0);
+      f.owner.keys.clear();
+      const restored = await openOwnerWorkspaceRecovery(params, wrapped, load);
+      expect(await decryptItem(itemKey(restored, f.oldItem), f.oldItem)).toEqual({
+        title: "Before rotation",
+      });
+      expect(await decryptItem(itemKey(restored, currentItem), currentItem)).toEqual({
+        title: "New version",
+      });
+      expect(requireValue(restored.get(f.workspace.id)).extractable).toBe(false);
+      expect(restored.has(bundle.vaults[0].id)).toBe(false);
+      await expect(
+        openOwnerWorkspaceRecovery(
+          { ...params, bundle: f.member.bundle, recoveryKey: f.member.recoveryKey },
+          wrapped,
+          load,
+        ),
+      ).rejects.toThrow();
+      await expect(
+        openOwnerWorkspaceRecovery({ ...params, confirmedDigest: "A".repeat(43) }, wrapped, load),
+      ).rejects.toThrow();
+      await expect(
+        openOwnerWorkspaceRecovery(params, wrapped, async () => ({
+          ...f.nextWorkspace.history,
+          envelope: wrapped,
+        })),
+      ).rejects.toThrow();
+      const fork = await signWorkspaceCheckpoint(f.ownerDevice.signPrivateKey, {
+        ...f.body,
+        rotationId: crypto.randomUUID(),
+      });
+      await expect(
+        openOwnerWorkspaceRecovery(
+          { ...params, checkpoint: fork, confirmedDigest: await workspaceCheckpointDigest(fork) },
+          wrapped,
+          load,
+        ),
+      ).rejects.toThrow();
+      const next = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, {
+        recoveryKey,
+        nextRecoveryKey,
+      });
+      next.vakBytes.fill(0);
+      const changed = { ...params, bundle: next.bundle, recoveryKey: nextRecoveryKey };
+      await expect(openOwnerWorkspaceRecovery(changed, wrapped, load)).rejects.toThrow();
+      await expect(rewrapOwnerWorkspaceRecovery(params, wrapped, params)).rejects.toThrow();
+      const replacement = await rewrapOwnerWorkspaceRecovery(params, wrapped, changed);
+      await expect(openOwnerWorkspaceRecovery(params, replacement, load)).rejects.toThrow();
+      const migrated = await openOwnerWorkspaceRecovery(changed, replacement, load);
+      expect(await decryptItem(itemKey(migrated, f.oldItem), f.oldItem)).toEqual({
+        title: "Before rotation",
+      });
+    } finally {
+      f.currentKeyBytes.fill(0);
+    }
+  });
   it("rotates keys, signs checkpoints, delivers E2E grants, and unlocks prior + current versions", async () => {
     const f = await buildSignedRotationFixture();
     try {

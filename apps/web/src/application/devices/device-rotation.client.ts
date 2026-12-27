@@ -11,6 +11,11 @@ import {
   rememberRevokedDevices,
 } from "@/application/devices/device-trust.client";
 import { type VaultState, useVault } from "@/application/vault-state.client";
+import { prepareOwnerRewraps } from "@/application/workspaces/workspace-recovery.client";
+import {
+  loadConfirmedWorkspaceCheckpoint,
+  loadStagedWorkspaceRotation,
+} from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
 import {
   type DeviceKeyPair,
@@ -18,16 +23,26 @@ import {
   type RotationRecovery,
   deriveRecoveryPublicKey,
   signLegacyMigration,
+  signWorkspaceMigration,
+  workspaceCheckpointDigest,
   signRecoveryChallenge,
 } from "@veylo/crypto";
-import { type KeyBundle, PQ_REVIEW, recoveryChangeTranscript } from "@veylo/shared";
+import {
+  type MigrationPeer,
+  type MigrationWorkspace,
+  type KeyBundle,
+  PQ_REVIEW,
+  recoveryChangeTranscript,
+} from "@veylo/shared";
 import { MAX_KEY_UPDATE_GRANTS } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
+import { exchangeCode, migrationTargets } from "./migration-peers.client";
 
 export type RotationRecipients = {
   userId: string;
   deviceId: string;
   migration?: boolean;
+  migrationWorkspaces?: MigrationWorkspace[];
   recipients: Pick<DevicePin, "id" | "keyFingerprint">[];
 };
 
@@ -47,6 +62,23 @@ export function completeRevocationRotation(
   }
 }
 
+export async function exchangeMigration(
+  store: LocalStore,
+  mode: Parameters<typeof exchangeCode>[2],
+  code: string,
+) {
+  const session = useVault.getState().session;
+  const identity = await loadDeviceIdentity(store);
+  if (
+    !session?.approved ||
+    session.deviceId !== identity?.deviceId ||
+    session.userId !== (await store.bundle())?.id
+  ) {
+    throw new Error(recipientsChanged);
+  }
+  const next = await stagePqIdentity(store, identity);
+  return exchangeCode(store, { previous: identity, next }, mode, code);
+}
 const recipientsChanged =
   "配布先が一致しません。端末の状態と確認コードを照合し、配布先を確認し直してください";
 
@@ -78,7 +110,7 @@ function assertNoUncertainRecipients(trust: Awaited<ReturnType<typeof loadDevice
 async function localRotationTargets(store: LocalStore, userId: string, deviceId: string) {
   const identity = await loadDeviceIdentity(store);
   const trust = await loadDeviceTrust(store, userId);
-  const { pins, revoked } = trust;
+  const { revoked } = trust;
   const { session, approvalRequest } = useVault.getState();
   if (
     approvalRequest ||
@@ -92,15 +124,22 @@ async function localRotationTargets(store: LocalStore, userId: string, deviceId:
     throw new Error("この端末の暗号鍵を確認できません");
   }
   assertNoUncertainRecipients(trust);
-  return resolveTargets(store, identity, pins, revoked);
+  return resolveTargets(store, userId, identity, trust);
 }
 
 async function resolveTargets(
   store: LocalStore,
+  userId: string,
   identity: DeviceKeyPair,
-  pins: DevicePin[],
-  revoked: string[],
-) {
+  { pins, revoked }: Awaited<ReturnType<typeof loadDeviceTrust>>,
+): Promise<{
+  identity: DeviceKeyPair;
+  targets: DevicePin[];
+  previous?: DeviceKeyPair;
+  previousTargets?: DevicePin[];
+  migrationPeers?: MigrationPeer[];
+  migrationWorkspaces?: MigrationWorkspace[];
+}> {
   const { deviceId } = identity;
   const revokedIds = new Set(revoked);
   const targets = [
@@ -113,26 +152,76 @@ async function resolveTargets(
     throw new Error(recipientsChanged);
   }
   if (PQ_REVIEW && identity.signPrivateKey.algorithm.name === "ECDSA") {
-    if (targets.length !== 1) {
-      throw new Error(
-        "複数端末の一括移行には対応していません。未同期の編集と旧端末を保持してください",
-      );
-    }
     const next = await stagePqIdentity(store, identity);
-    return { identity: next, targets: [devicePin(next)], previous: identity };
+    return {
+      identity: next,
+      ...(await migrationTargets(store, userId, devicePin(next), targets.slice(1))),
+      migrationWorkspaces: await ownedMigrationWorkspaces(store, userId),
+      previousTargets: targets,
+      previous: identity,
+    };
   }
   return { identity, targets };
+}
+
+async function ownedMigrationWorkspaces(store: LocalStore, userId: string) {
+  const owned: MigrationWorkspace[] = [];
+  for (const w of useVault.getState().workspaces) {
+    if (w.revoked || (!w.access && !w.grantRequired)) continue;
+    const previous = await loadConfirmedWorkspaceCheckpoint(store, w.id);
+    if (
+      (await loadStagedWorkspaceRotation(store, w.id)) ||
+      !!previous !== !!w.grantRequired ||
+      !w.access ||
+      (previous &&
+        (previous.workspaceId !== w.id ||
+          previous.ownerId !== w.ownerId ||
+          previous.keyVersion !== w.keyVersion ||
+          previous.historyDigest !== w.history?.head.digest))
+    ) {
+      throw new Error("移行前の共有鍵と未確定の更新を確認してください");
+    }
+    if (w.ownerId === userId) {
+      owned.push({
+        id: w.id,
+        keyVersion: w.keyVersion ?? 1,
+        checkpointDigest: previous ? await workspaceCheckpointDigest(previous) : undefined,
+      });
+    }
+  }
+  return owned.length ? owned.toSorted((a, b) => a.id.localeCompare(b.id)) : undefined;
+}
+
+async function stageMigrationProofs(
+  store: LocalStore,
+  owned: MigrationWorkspace[],
+  previous: DeviceKeyPair,
+  identity: DeviceKeyPair,
+) {
+  for (const row of owned) {
+    if (!row.checkpointDigest) continue;
+    const checkpoint = await loadConfirmedWorkspaceCheckpoint(store, row.id);
+    if (!checkpoint || (await workspaceCheckpointDigest(checkpoint)) !== row.checkpointDigest) {
+      throw new Error(recipientsChanged);
+    }
+    const signature = await signWorkspaceMigration(checkpoint, previous, identity);
+    await store.meta.put({ key: `workspace-migration:${row.id}`, value: signature });
+  }
 }
 
 export async function rotationRecipients(store: LocalStore): Promise<RotationRecipients> {
   const { session } = useVault.getState();
   if (!session?.approved) throw new Error("配布先を確認するには承認済み端末でログインしてください");
   const { userId, deviceId } = session;
-  const { targets, previous } = await localRotationTargets(store, userId, deviceId);
+  const { targets, previous, migrationWorkspaces } = await localRotationTargets(
+    store,
+    userId,
+    deviceId,
+  );
   return {
     userId,
     deviceId,
-    ...(previous ? { migration: true } : {}),
+    ...(previous ? { migration: true, migrationWorkspaces } : {}),
     recipients: targets.map(({ id, keyFingerprint }) => ({ id, keyFingerprint })),
   };
 }
@@ -145,6 +234,7 @@ export async function requireCurrentRotationTargets(
   if (confirmed.userId !== userId) throw new Error(recipientsChanged);
   const current = await localRotationTargets(store, userId, confirmed.deviceId);
   if (
+    JSON.stringify(confirmed.migrationWorkspaces) !== JSON.stringify(current.migrationWorkspaces) ||
     !!confirmed.migration !== !!current.previous ||
     confirmed.recipients.length !== current.targets.length ||
     current.targets.some(
@@ -183,7 +273,7 @@ export async function verifyRotationRecipients(
   const devices = await listDevicesAndRememberRevocations(store, userId);
   assertRotationRecipientLimit(devices);
   const current = await requireCurrentRotationTargets(store, userId, confirmed);
-  const targets = current.previous ? [devicePin(current.previous)] : current.targets;
+  const targets = current.previousTargets ?? current.targets;
   assertListedTargets(devices, targets);
   return current;
 }
@@ -213,9 +303,14 @@ function assertListedTargets(
 }
 
 async function signRecoveryChange(
-  { identity, previous }: Awaited<ReturnType<typeof verifyRotationRecipients>>,
+  {
+    identity,
+    previous,
+    migrationPeers,
+    migrationWorkspaces,
+  }: Awaited<ReturnType<typeof verifyRotationRecipients>>,
   bundle: KeyBundle,
-  baseVersion: number,
+  { baseVersion, store }: { baseVersion: number; store: LocalStore },
   keys: { recoveryKey: string; nextRecoveryKey: string } | string,
 ) {
   if (typeof keys === "string") {
@@ -224,15 +319,28 @@ async function signRecoveryChange(
   }
   const userId = bundle.id;
   const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
+  if (previous && migrationWorkspaces) {
+    await stageMigrationProofs(store, migrationWorkspaces, previous, identity);
+  }
+  const workspaceRecovery =
+    previous && !migrationWorkspaces?.some((w) => w.checkpointDigest)
+      ? undefined
+      : await prepareOwnerRewraps(store, bundle, keys);
   const challenge = recoveryChangeTranscript({
+    workspaceRecovery,
+    migrationWorkspaces,
     userId,
     deviceId: identity.deviceId,
     baseVersion,
     bundle,
     recoveryPublicKey,
+    migrationPeers,
     migration: previous ? identity : undefined,
   });
   return {
+    migrationPeers,
+    migrationWorkspaces,
+    workspaceRecovery,
     recoveryPublicKey,
     ...(previous
       ? await signLegacyMigration({
@@ -258,7 +366,7 @@ export async function prepareRotationGrants(
   const recoveryChange = await signRecoveryChange(
     recipients,
     bundle,
-    params.baseVersion,
+    { baseVersion: params.baseVersion, store },
     params.recoveryKey,
   );
   const grants = await createGrantsForDevices({
@@ -271,6 +379,7 @@ export async function prepareRotationGrants(
   if (previous) {
     await recordPqDispatch(store, previous, identity, {
       bundle,
+      peers: recipients.migrationPeers,
       grant: grants[0],
       vakBytes,
       version: params.baseVersion + 1,

@@ -6,8 +6,10 @@ function rotationMembersCovered(
   ownerId: string,
   workspaceId: string,
   removedJson: string,
-  membersJson: string,
+  input: RotateWorkspaceMembersInput,
 ) {
+  const membersJson = JSON.stringify(input.checkpoint.members);
+  const joiningId = input.checkpoint.admission?.recipient.membershipId ?? null;
   return sql`not exists (
     select 1 from workspace_members m
     where m.workspace_id = ${workspaceId}
@@ -28,7 +30,7 @@ function rotationMembersCovered(
           ))
   ) and not exists (
     select 1 from json_each(${membersJson}) cm
-    where not exists (
+    where json_extract(cm.value, '$.membershipId') is not ${joiningId} and not exists (
       select 1 from workspace_members m
       where m.workspace_id = ${workspaceId}
         and m.id = json_extract(cm.value, '$.membershipId')
@@ -72,7 +74,7 @@ export function buildRotationConditions(
           and json_extract(cm.value, '$.userId') <> ${ownerId})
     )
   )`;
-  const membersCovered = rotationMembersCovered(ownerId, workspaceId, removedJson, membersJson);
+  const membersCovered = admissionCovered(ownerId, workspaceId, removedJson, input);
   const grantsCovered = sql`not exists (
     select 1 from json_each(${grantsJson}) g
     where not exists (
@@ -99,4 +101,27 @@ export function buildRotationConditions(
       where json_extract(g.value, '$.membershipId') = json_extract(cm.value, '$.membershipId'))
   )`;
   return { removedJson, grantsJson, ownsVault, noOwnerRemoval, membersCovered, grantsCovered };
+}
+
+function admissionCovered(
+  ownerId: string,
+  workspaceId: string,
+  removedJson: string,
+  input: RotateWorkspaceMembersInput,
+) {
+  const admission = input.checkpoint.admission;
+  const joining = admission?.recipient;
+  const covered = rotationMembersCovered(ownerId, workspaceId, removedJson, input);
+  return admission && joining
+    ? sql`${covered}
+    and ${admission.offer.expiresAt} > cast((julianday('now') - 2440587.5) * 86400000 as integer)
+    and exists (select 1 from workspaces w where w.id = ${workspaceId}
+      and w.rotation_pending = 0 and w.last_rotation_checkpoint is not null)
+    and not exists (select 1 from workspace_members m where m.id = ${joining.membershipId}
+      or (m.workspace_id = ${workspaceId} and m.user_id = ${joining.userId}))
+    and not exists (select 1 from workspace_rotation_checkpoints cp, json_each(cp.checkpoint,'$.members') m
+      where cp.workspace_id = ${workspaceId} and json_extract(m.value,'$.membershipId') = ${joining.membershipId})
+    and not exists (select 1 from workspace_rotation_checkpoints cp, json_each(cp.checkpoint,'$.removedMembershipIds') r
+      where cp.workspace_id = ${workspaceId} and r.value = ${joining.membershipId})`
+    : covered;
 }
