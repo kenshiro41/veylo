@@ -80,7 +80,7 @@ export const approvalRequestSchema = checkedObject({
 });
 
 // Legacy keys are visible only for revocation, migration, and direct reauthentication.
-const legacySpki = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{121}[AQgw]$/));
+export const legacySpki = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{121}[AQgw]$/));
 export const legacySignature = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{85}[AQgw]$/));
 export const listedSigningKey = PQ_REVIEW
   ? v.union([devicePublicKeySchema, legacySpki])
@@ -354,3 +354,21 @@ export function recoveryRegistrationTranscript(input: {
     input.recoveryPublicKey,
   ]);
 }
+
+export const migrationWorkspaceSchema = checkedObject({
+  checkpointDigest: v.optional(fingerprintSchema),
+  id: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type MigrationWorkspace = v.InferOutput<typeof migrationWorkspaceSchema>;
+export const migrationPeerSchema = checkedObject({
+  deviceId: idSchema,
+  previousSignPublicKey: legacySpki,
+  previousEncryptPublicKey: legacySpki,
+  signPublicKey: devicePublicKeySchema,
+  encryptPublicKey: deviceEncryptionKeySchema,
+  expiresAt: v.pipe(v.number(), v.safeInteger()),
+  legacySignature,
+  signature: signatureSchema,
+});
+export type MigrationPeer = v.InferOutput<typeof migrationPeerSchema>;

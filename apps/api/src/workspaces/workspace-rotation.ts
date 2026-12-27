@@ -5,12 +5,14 @@ import {
   encode,
   keyHistoryDigestMatches,
   verifyWorkspaceCheckpoint,
+  verifyRecoverySignature,
   verifyWorkspaceGrantSet,
   verifyWorkspaceTransition,
+  verifyOwnerResetTransition,
   workspaceCheckpointDigest,
 } from "@veylo/crypto";
 import { type D1AccountRepository } from "@veylo/db";
-import { idSchema } from "@veylo/shared";
+import { idSchema, ownerRecoveryTranscript } from "@veylo/shared";
 import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   type WorkspaceRotateBody,
@@ -94,17 +96,29 @@ export async function rotateWorkspaceHandler(c: Ctx) {
   await assertValidRotationCheckpoint(db, id, { userId, deviceId, body });
   const previous =
     body.baseVersion > 1 ? await db.workspaceCheckpointAt(userId, id, body.baseVersion) : undefined;
-  if (
+  if (body.checkpoint.ownerReset) {
+    if (
+      !previous ||
+      !body.recovery ||
+      !(await verifyOwnerResetTransition(previous, body.checkpoint))
+    ) {
+      throw new HTTPException(409, { message: "KEY_CONFLICT" });
+    }
+  } else if (
     previous
       ? !(await verifyWorkspaceTransition(previous, body.checkpoint))
-      : typeof body.checkpoint.previousCheckpointDigest === "string" ||
+      : body.checkpoint.migrationSignature ||
+        body.checkpoint.admission ||
+        typeof body.checkpoint.previousCheckpointDigest === "string" ||
         body.checkpoint.retiredDeviceIds?.length
   ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   }
+  const recovery = await verifyRotationRecovery(c, db, userId, body);
   const requestDigest = await rotationRequestDigest(id, body);
   const outcome = await accounts(c, true).rotateWorkspaceMembers(userId, id, {
     ...body,
+    recovery,
     requestDigest,
     checkpointDigest: await workspaceCheckpointDigest(body.checkpoint),
   });
@@ -156,4 +170,27 @@ export async function claimWorkspaceGrantHandler(c: Ctx) {
   const grant = await db.claimWorkspaceKeyGrant(userId, deviceId, id);
   if (!grant) throw new HTTPException(404, { message: "GRANT_NOT_FOUND" });
   return c.json({ grant });
+}
+async function verifyRotationRecovery(
+  c: Ctx,
+  db: D1AccountRepository,
+  userId: string,
+  body: WorkspaceRotateBody,
+) {
+  if (body.recovery) {
+    if (c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+    const { wrap, signature } = body.recovery;
+    const account = await db.account(userId);
+    if (account && wrap.recoveryVersion !== (account.bundle.passkeyAccess?.recoveryVersion ?? 1)) {
+      throw new HTTPException(409, { message: "KEY_CONFLICT" });
+    }
+    const publicKey = account?.recoveryPublicKey;
+    if (
+      !publicKey ||
+      !(await verifyRecoverySignature(publicKey, signature, ownerRecoveryTranscript(userId, wrap)))
+    ) {
+      throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
+    }
+    return { wrap, publicKey };
+  }
 }

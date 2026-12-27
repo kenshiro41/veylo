@@ -2,15 +2,17 @@ import { and, eq, ne, sql, type SQL } from "drizzle-orm";
 import * as v from "valibot";
 import {
   type Envelope,
+  type OwnerRecoveryWrap,
   type WorkspaceCheckpoint,
   type WorkspaceKeyGrant,
   type WorkspaceGrantPayload,
   type WorkspaceRecipientDevice,
   workspaceKeyGrantSchema,
-  workspaceCheckpointSchema,
+  historicalCheckpointSchema,
   workspaceRecipientDeviceSchema,
 } from "@veylo/shared";
 import { keyHistorySegmentSchema, type KeyHistorySegment } from "@veylo/shared/key-history";
+import { MAX_OWNER_RECOVERY_WRAPS } from "@veylo/shared/requests";
 import {
   devices,
   keyHistorySegments,
@@ -19,12 +21,14 @@ import {
   workspaceKeyGrants,
   workspaceMembers,
   workspaceRotationCheckpoints,
+  workspaceRecovery,
   workspaces,
 } from "./schema";
 import { D1WorkspaceInvitationRepository } from "./workspace-invitations";
 import { buildRotationConditions } from "./workspace-rotation-conditions";
 
 export interface RotateWorkspaceMembersInput {
+  recovery?: { wrap: OwnerRecoveryWrap; publicKey: string };
   rotationId: string;
   requestDigest: string;
   checkpointDigest: string;
@@ -64,16 +68,18 @@ function insertRotatedWorkspaceGrants(
   );
 }
 
+type RotationParams = {
+  ownerId: string;
+  keyVersion: number;
+  input: RotateWorkspaceMembersInput;
+  segment: KeyHistorySegment;
+  authorized: SQL;
+};
+
 function buildRotationStatements(
   db: D1WorkspaceGrantRepository["db"],
   workspaceId: string,
-  params: {
-    ownerId: string;
-    keyVersion: number;
-    input: RotateWorkspaceMembersInput;
-    segment: KeyHistorySegment;
-    authorized: SQL;
-  },
+  params: RotationParams,
 ) {
   const { ownerId, keyVersion, input, segment, authorized } = params;
   const { removedJson, grantsJson, ownsVault, noOwnerRemoval, membersCovered, grantsCovered } =
@@ -84,11 +90,12 @@ function buildRotationStatements(
     where w.id = ${workspaceId} and w.last_rotation_commit = ${commitId}
       and w.last_rotation_digest = ${input.requestDigest} and v.key_version = ${keyVersion}
   )`;
+  const recovery = rotationRecovery(db, workspaceId, params, committed);
   return [
     db
       .update(vaults)
       .set({ keyVersion, updatedAt: Date.now() })
-      .where(and(ownsVault, noOwnerRemoval, membersCovered, grantsCovered)),
+      .where(and(ownsVault, noOwnerRemoval, membersCovered, grantsCovered, recovery.matches)),
     db
       .update(workspaces)
       .set({
@@ -133,6 +140,7 @@ function buildRotationStatements(
           where json_extract(cm.value, '$.membershipId') = ${workspaceMembers.id})`,
       })
       .where(and(eq(workspaceMembers.workspaceId, workspaceId), committed)),
+    ...admissionStatements(db, workspaceId, input, committed),
     db
       .delete(workspaceInvitations)
       .where(and(eq(workspaceInvitations.workspaceId, workspaceId), committed)),
@@ -140,10 +148,61 @@ function buildRotationStatements(
       .delete(workspaceKeyGrants)
       .where(and(eq(workspaceKeyGrants.workspaceId, workspaceId), committed)),
     insertRotatedWorkspaceGrants(db, workspaceId, { keyVersion, grantsJson, committed }),
+    ...recovery.statements,
   ] as const;
 }
 
+function rotationRecovery(
+  db: D1WorkspaceGrantRepository["db"],
+  workspaceId: string,
+  { ownerId, input }: RotationParams,
+  committed: SQL,
+) {
+  const { recovery } = input;
+  if (!recovery) {
+    return {
+      matches: sql`not exists (select 1 from workspace_recovery where workspace_id = ${workspaceId})`,
+      statements: [],
+    };
+  }
+  const { wrap, publicKey } = recovery;
+  const resetGuard = input.checkpoint.ownerReset
+    ? sql`and exists (
+    select 1 from workspace_recovery r join workspaces w on w.id=r.workspace_id where r.workspace_id=${workspaceId} and r.owner_id=u.id and w.rotation_pending=1
+      and r.key_version=${input.baseVersion} and r.recovery_version=${wrap.recoveryVersion}
+      and r.checkpoint_digest=${input.checkpoint.previousCheckpointDigest ?? null}
+      and not exists (select 1 from workspace_key_grants g where g.workspace_id=r.workspace_id and g.target_user_id=u.id)
+  )`
+    : sql``;
+  return {
+    matches: sql`exists (select 1 from users u where u.id = ${ownerId} and u.recovery_public_key = ${publicKey} ${resetGuard}
+      and (select count(*) from workspace_recovery r
+        where r.owner_id = u.id and r.workspace_id <> ${workspaceId}) < ${MAX_OWNER_RECOVERY_WRAPS}
+      and coalesce(json_extract(u.bundle, '$.passkeyAccess.recoveryVersion'), 1) = ${wrap.recoveryVersion})`,
+    statements: [
+      db
+        .delete(workspaceRecovery)
+        .where(and(eq(workspaceRecovery.workspaceId, workspaceId), committed)),
+      db.insert(workspaceRecovery).select(sql`select ${workspaceId}, ${ownerId}, ${wrap.keyVersion},
+        ${input.checkpointDigest}, ${wrap.recoveryVersion}, ${JSON.stringify(wrap.wrappedKey)} where ${committed}`),
+    ],
+  };
+}
+
 export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository {
+  ownerRecoveryWraps(ownerId: string) {
+    return this.db
+      .select({
+        workspaceId: workspaceRecovery.workspaceId,
+        keyVersion: workspaceRecovery.keyVersion,
+        checkpointDigest: workspaceRecovery.checkpointDigest,
+        recoveryVersion: workspaceRecovery.recoveryVersion,
+        wrappedKey: workspaceRecovery.wrappedKey,
+      })
+      .from(workspaceRecovery)
+      .where(and(eq(workspaceRecovery.ownerId, ownerId), this.authorized(ownerId)));
+  }
+
   async listWorkspaceRecipients(
     ownerId: string,
     workspaceId: string,
@@ -208,6 +267,16 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
     workspaceId: string,
     input: RotateWorkspaceMembersInput,
   ): Promise<"committed" | "replayed" | "conflict"> {
+    const wrap = input.recovery?.wrap;
+    if (input.checkpoint.ownerReset && !wrap) return "conflict";
+    if (
+      wrap &&
+      (wrap.workspaceId !== workspaceId ||
+        wrap.keyVersion !== input.baseVersion + 1 ||
+        wrap.checkpointDigest !== input.checkpointDigest)
+    ) {
+      return "conflict";
+    }
     const existing = await this.lastWorkspaceRotation(ownerId, workspaceId);
     if (existing?.rotationId === input.rotationId) {
       await this.assertAuthorized(ownerId);
@@ -251,7 +320,7 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
         ),
       )
       .get();
-    return row ? v.parse(workspaceCheckpointSchema, row.checkpoint) : undefined;
+    return row ? v.parse(historicalCheckpointSchema, row.checkpoint) : undefined;
   }
 
   async claimWorkspaceKeyGrant(
@@ -324,4 +393,20 @@ export class D1WorkspaceGrantRepository extends D1WorkspaceInvitationRepository 
     }
     return v.parse(workspaceKeyGrantSchema, row);
   }
+}
+
+function admissionStatements(
+  db: D1WorkspaceGrantRepository["db"],
+  workspaceId: string,
+  input: RotateWorkspaceMembersInput,
+  committed: SQL,
+) {
+  const joining = input.checkpoint.admission?.recipient;
+  if (!joining) return [];
+  // Grant-only members have no legacy wrapped key.
+  return [
+    db.insert(workspaceMembers).select(sql`select ${joining.membershipId}, ${workspaceId},
+      ${joining.userId}, 'null', ${joining.role}, ${input.baseVersion + 1}
+      where ${committed}`),
+  ];
 }

@@ -16,7 +16,15 @@ export * from "./device-auth";
 export * from "./device-approval";
 export {
   WORKSPACE_GRANT_SUITE,
+  CLASSICAL_SUITE,
+  historicalCheckpointSchema,
   type WorkspaceGrantPayload,
+  admissionResponses,
+  parseAdmissionResponses,
+  workspaceAdmissionSchema,
+  type WorkspaceAdmission,
+  workspaceOfferSchema,
+  type WorkspaceOffer,
   workspaceCheckpointBodySchema,
   workspaceCheckpointSchema,
   workspaceKeyGrantResponseSchema,
@@ -38,6 +46,9 @@ export {
   keyBundleSchema,
   vaultKeySchema,
   recoveryChangeTranscript,
+  ownerRecoverySchema,
+  ownerRecoveryTranscript,
+  type OwnerRecoveryWrap,
   preservesPasskeyAccess,
   preservesRecoveryKeys,
   type KeyBundle,
@@ -361,34 +372,7 @@ export const keyVersionSchema = checkedObject({
 });
 export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
 export * from "./account-passkeys";
-export const sessionManagementIdSchema = v.union([
-  idSchema,
-  v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/)),
-]);
-export const sessionListSchema = v.array(
-  checkedObject({
-    managementId: sessionManagementIdSchema,
-    current: v.boolean(),
-    deviceId: idSchema,
-    createdAt: v.pipe(v.number(), v.safeInteger()),
-    expiresAt: v.pipe(v.number(), v.safeInteger()),
-  }),
-);
-export const securityEventsSchema = v.array(
-  checkedObject({
-    id: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-    kind: v.picklist([
-      "login",
-      "passkey_added",
-      "passkey_revoked",
-      "device_approved",
-      "device_revoked",
-      "recovery",
-      "recovery_changed",
-    ]),
-    createdAt: v.pipe(v.number(), v.safeInteger()),
-  }),
-);
+export * from "./account-sessions";
 export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");
   return value;

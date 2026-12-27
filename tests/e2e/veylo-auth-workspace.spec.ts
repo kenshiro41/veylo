@@ -21,6 +21,15 @@ import { humanCookie } from "../fixtures/human";
 
 registerFixtureHooks();
 
+async function stopCloudSync(page: Page) {
+  // Logout clears the human verification cookie. Finish it before installing a new one.
+  const loggedOut = page.waitForResponse(
+    (response) => response.url().endsWith("/api/logout") && response.status() === 200,
+  );
+  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
+  expect(await (await loggedOut).finished()).toBeNull();
+}
+
 async function verifyHumanForLocalTest(page: Page) {
   // The local Worker uses Cloudflare's published development key. Exercise its signed-cookie check without the external widget.
   const cookie = await humanCookie("1x0000000000000000000000000000000AA", false);
@@ -99,11 +108,7 @@ test("another open tab can create a workspace after passkey login and sees logou
   await createWorkspace(second, "パスキーで接続したワークスペース");
   await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
   await page.getByText("別の方法を使用", { exact: true }).click();
-  const loggedOut = page.waitForResponse(
-    (response) => response.url().endsWith("/api/logout") && response.status() === 200,
-  );
-  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
-  await loggedOut;
+  await stopCloudSync(page);
   await expect(second.getByTestId("sync-status-button")).toHaveAccessibleName("この端末に保存");
   expect((await api(second, "/me")).status).toBe(401);
   await second.close();
@@ -256,7 +261,7 @@ test("requires a valid authenticator assertion and can log in with a spare passk
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "予備のパスキーを登録", exact: true }).click();
   await expect(page.getByText("予備のパスキーを登録しました", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
+  await stopCloudSync(page);
   await verifyHumanForLocalTest(page);
   await openDeviceSettings(page);
   const login = page.getByRole("button", { name: "クラウド同期に再接続", exact: true });
@@ -356,7 +361,7 @@ async function rejectAccountBCredentialOnAccountA(
   credB: Awaited<ReturnType<typeof createAccountB>>["credB"],
 ) {
   await openDeviceSettings(page);
-  await page.getByRole("button", { name: "クラウド同期を停止", exact: true }).click();
+  await stopCloudSync(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await verifyHumanForLocalTest(page);
   await authA.cdp.send("WebAuthn.addCredential", {

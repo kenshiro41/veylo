@@ -10,7 +10,8 @@ import {
 import { type KeysUpdateBody } from "@veylo/shared/requests";
 import { assertSignedGrant } from "../devices/device-proof";
 
-type MigrationKeys = { signPublicKey: string; encryptPublicKey: string };
+type Replacement = { deviceId: string; keys: { signPublicKey: string; encryptPublicKey: string } };
+type MigrationKeys = Replacement & { peers: Replacement[] };
 
 async function requireApproverPublicKey(db: D1AccountRepository, userId: string, deviceId: string) {
   const approver = await db.deviceById(userId, deviceId);
@@ -33,12 +34,20 @@ async function rotationRoster(
       approverPublicKey: await requireApproverPublicKey(db, userId, approverId),
     };
   }
-  if (approvedDevices.length !== 1 || approvedDevices[0].id !== approverId) {
+  const replacements = [keys, ...keys.peers];
+  const ids = new Set(replacements.map((row) => row.deviceId));
+  if (
+    approvedDevices.length !== replacements.length ||
+    approvedDevices.some((row) => !ids.has(row.id))
+  ) {
     throw new HTTPException(409, { message: "KEY_CONFLICT" });
   }
   return {
-    approvedDevices: [{ ...approvedDevices[0], ...keys }],
-    approverPublicKey: keys.signPublicKey,
+    approvedDevices: replacements.map(({ deviceId, keys: replacement }) => ({
+      id: deviceId,
+      ...replacement,
+    })),
+    approverPublicKey: keys.keys.signPublicKey,
   };
 }
 

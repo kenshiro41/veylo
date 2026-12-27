@@ -8,6 +8,7 @@ import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
   PQ_REVIEW,
   PQ_SUITE,
+  WORKSPACE_GRANT_SUITE,
   type StreamRequest,
   idSchema,
   isRecord,
@@ -54,8 +55,14 @@ export class PageRoom {
     private ctx: RoomContext,
     private env: Env,
   ) {}
-  private authorized({ sessionId, userId, workspaceId }: Connection) {
-    return new D1AccountRepository(this.env.DB).approvedRoomSession(sessionId, userId, workspaceId);
+  private async authorized({ sessionId, userId, workspaceId, membershipId }: Connection) {
+    const accounts = new D1AccountRepository(this.env.DB);
+    if (workspaceId && membershipId) {
+      return (
+        (await accounts.approvedRoomMembership(sessionId, userId, workspaceId)) === membershipId
+      );
+    }
+    return accounts.approvedRoomSession(sessionId, userId, workspaceId);
   }
   private validConnection(connection: Connection) {
     return (
@@ -73,7 +80,17 @@ export class PageRoom {
     if (request.method === "POST") return this.notify(request);
     const connection = connectionFromRequest(request);
     if (!this.validConnection(connection)) return new Response(null, { status: 403 });
-    if (!(await this.authorized(connection))) return new Response(null, { status: 403 });
+    if (connection.workspaceId) {
+      connection.membershipId = await new D1AccountRepository(this.env.DB).approvedRoomMembership(
+        connection.sessionId,
+        connection.userId,
+        connection.workspaceId,
+      );
+      if (!connection.membershipId) return new Response(null, { status: 403 });
+      connection.workspaceSuite = WORKSPACE_GRANT_SUITE;
+    } else if (!(await this.authorized(connection))) {
+      return new Response(null, { status: 403 });
+    }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response(null, { status: 426 });
     }
@@ -209,14 +226,6 @@ export class PageRoom {
       data: { error: code },
     });
   }
-  private readConnection(socket: RoomSocket): Connection | null {
-    const parsed = v.safeParse(connectionSchema, socket.deserializeAttachment());
-    if (!parsed.success || (parsed.output.workspaceId && parsed.output.pageId !== scopeRoom)) {
-      socket.close(1012, "SYNC_REQUIRED");
-      return null;
-    }
-    return parsed.output;
-  }
   async webSocketMessage(socket: RoomSocket, message: string | ArrayBuffer) {
     const deviceConnection = isDeviceSocketAttachment(socket.deserializeAttachment());
     if (deviceConnection) {
@@ -228,7 +237,7 @@ export class PageRoom {
     const startedAt = Date.now();
     const correlation = correlationId();
     try {
-      const connection = this.readConnection(socket);
+      const connection = recipientConnection(socket);
       if (!connection) return;
       const accepted = await this.acceptMessage(socket, connection, message);
       if (accepted === null) return;
@@ -257,6 +266,10 @@ export class PageRoom {
       const mutation = v.parse(mutationSchema, payload);
       mutationId = mutation.id;
       assertRoomPage(connection, mutation);
+      if (connection.workspaceId && !(await this.authorized(connection))) {
+        closeAccess(socket, connection);
+        return;
+      }
       const result = await saveMutation(this.env, socket, connection, mutation);
       if (!result) return;
       await this.deliverMutation(socket, connection, mutationId, result);
@@ -313,12 +326,15 @@ export class PageRoom {
     const history =
       read.pageId === null
         ? { events: [], cursor: read.cursor, more: false }
-        : await new D1ItemRepository(this.env.DB, connection.sessionId).pullStream(
-            connection.userId,
-            read.cursor,
-            connection.workspaceId,
-            read.pageId,
-          );
+        : await new D1ItemRepository(
+            this.env.DB,
+            connection.sessionId,
+            connection.membershipId,
+          ).pullStream(connection.userId, read.cursor, connection.workspaceId, read.pageId);
+    if (connection.workspaceId && read.pageId !== null && !(await this.authorized(connection))) {
+      closeAccess(socket, connection);
+      return;
+    }
     this.reply(socket, { type: "history", id: read.id, history });
   }
   private reply(socket: RoomSocket, message: object) {

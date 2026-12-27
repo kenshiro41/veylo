@@ -18,6 +18,7 @@ import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { createItem } from "@veylo/core";
 import {
   encryptItem,
+  createWorkspaceOffer,
   generateRecoveryKey,
   newWorkspace,
   rotateWorkspace,
@@ -31,6 +32,7 @@ import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
+import css from "@/styles.css?inline";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -481,3 +483,49 @@ it("requires a selection and offers a keyboard-cancellable confirmation for batc
   await expect.element(remove).toHaveFocus();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.for(["app", "app dark"])(
+  "shows admission scope before signing on mobile (%s)",
+  async (theme) => {
+    const sheet = document.createElement("style");
+    sheet.textContent = css;
+    document.head.append(sheet);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    try {
+      await page.viewport(390, 844);
+      container.className = theme;
+      vi.stubGlobal("fetch", async () => Response.json([]));
+      useVault.setState({ workspaces: [{ ...workspace, grantRequired: true }] });
+      mount();
+      await page.getByText("端末を指定して招待", { exact: true }).click();
+      await expect
+        .element(page.getByRole("combobox", { name: "参加時の権限" }))
+        .toHaveValue("viewer");
+      await page.getByText("端末別の招待に応答", { exact: true }).click();
+      const input = page.getByRole("textbox", { name: "所有者から受け取った招待コード" });
+      const sign = page.getByRole("button", { name: "所有者を照合して参加要求に署名" });
+      await input.fill("invalid");
+      await expect.element(sign).not.toBeInTheDocument();
+      const offer = createWorkspaceOffer({
+        workspaceId: crypto.randomUUID(),
+        ownerId: crypto.randomUUID(),
+        ownerDeviceId: crypto.randomUUID(),
+        role: "editor",
+        ownerKeyFingerprint: "A".repeat(43),
+        previousCheckpointDigest: "B".repeat(43),
+      });
+      await input.fill(JSON.stringify(offer));
+      await expect.element(sign).toBeVisible();
+      const details = sign.element().closest("details");
+      expect(details?.textContent).toContain("過去の履歴と添付");
+      expect(details?.textContent).toContain(offer.ownerKeyFingerprint);
+      expect(details?.textContent).toContain("編集可");
+      expect(requireValue(details).scrollWidth).toBeLessThanOrEqual(390);
+      expect(sign.element().getBoundingClientRect().right).toBeLessThanOrEqual(390);
+    } finally {
+      sheet.remove();
+      await page.viewport(width, height);
+    }
+  },
+);

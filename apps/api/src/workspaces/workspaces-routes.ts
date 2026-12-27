@@ -139,6 +139,14 @@ function reviewKeyDistribution(handler: (c: Ctx) => Promise<Response>) {
   };
 }
 
+workspacesRoutes.get("/api/workspaces/recovery", async (c) => {
+  if (c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
+  recent(c);
+  // The account CAS still rejects an omitted wrap if distribution was disabled after enrollment.
+  if (c.env.WORKSPACE_KEY_DISTRIBUTION !== "review") return c.json([]);
+  return c.json(await accounts(c, true).ownerRecoveryWraps(currentSession(c).userId));
+});
+
 workspacesRoutes.get(
   "/api/workspaces/:id/recipients",
   reviewKeyDistribution(listWorkspaceRecipientsHandler),

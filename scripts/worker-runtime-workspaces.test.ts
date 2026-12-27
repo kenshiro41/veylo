@@ -607,11 +607,8 @@ async function rotateWorkspaceAfterRevocation({
       })
     ).status,
   ).toBe(201);
-  const closed = new Promise<number>((resolve) =>
-    member.addEventListener("close", (candidateEvent2) => resolve(candidateEvent2.code), {
-      once: true,
-    }),
-  );
+  // Stopping legacy sharing also replaces the owner's membership ID.
+  const closed = Promise.all([nextClose(member), nextClose(owner)]);
   expect(
     (
       await request(`/workspaces/${workspaceId}/stop-sharing`, {
@@ -663,10 +660,16 @@ async function rotateWorkspaceAfterRevocation({
       })
     ).status,
   ).toBe(404);
-  expect(await closed).toBe(4004);
+  const changed = { code: 4004, reason: "WORKSPACE_ACCESS_CHANGED" };
+  expect(await closed).toEqual([changed, changed]);
   const fresh = { ...item, keyVersion: 2, revisionId: crypto.randomUUID() };
-  const nextAck = receive(owner, "ack");
-  owner.send(JSON.stringify({ id: fresh.revisionId, baseVersion: 1, item: fresh }));
-  expect(eventMessage(await nextAck)).toMatchObject({ item: fresh, version: 2 });
+  const reconnected = await connect("owner-token", `/sync/socket?workspace=${workspaceId}`);
+  try {
+    const nextAck = receive(reconnected, "ack");
+    reconnected.send(JSON.stringify({ id: fresh.revisionId, baseVersion: 1, item: fresh }));
+    expect(eventMessage(await nextAck)).toMatchObject({ item: fresh, version: 2 });
+  } finally {
+    reconnected.close(1000);
+  }
   return unused;
 }

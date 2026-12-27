@@ -506,6 +506,80 @@ async function createTeamAndReturnToPersonal(page: Page) {
   await page.getByRole("option", { name: "マイワークスペース", exact: true }).click();
 }
 
+const selectWorkspaceSettings = async (target: Page, name: string) => {
+  const picker = target.getByRole("button", { name: /^ワークスペースを切り替え / });
+  await picker.click();
+  await target.getByRole("option", { name, exact: true }).click();
+  await expect(picker).toHaveText(name);
+  await picker.click();
+  await target.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+};
+test("restores an enrolled workspace on a replacement owner device after loss of all grants", async ({
+  page,
+  browser,
+}) => {
+  test.skip(
+    test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts") === true,
+    "Recovery management is disabled in production",
+  );
+  const { auth, recovery } = await createSyncedAccount(page);
+  await createTeamAndReturnToPersonal(page);
+  await selectWorkspaceSettings(page, "鍵を更新するチーム");
+  await page.getByRole("button", { name: "メンバーを維持して鍵を更新" }).click();
+  await page.getByRole("button", { name: "配布先を確認" }).click();
+  await page.getByLabel(/^共有鍵の復旧キー/).fill(recovery);
+  await page.getByRole("button", { name: "パスキーで確認して鍵を更新" }).click();
+  await expect(page.getByText("共有鍵を更新しました", { exact: true })).toBeVisible();
+  await page.getByText("共有鍵の復旧照合コード", { exact: true }).click();
+  await page.getByRole("button", { name: "復旧照合コードを表示" }).click();
+  const confirmed = await page.getByLabel("確定済みの復旧照合コード").inputValue();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  await page.getByLabel("ページタイトル").fill("端末喪失前のメモ");
+  await page.locator(".bn-editor").click();
+  await page.keyboard.type("Recovered workspace text");
+  await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+  const peer = await openNewDeviceContext(browser, auth, false);
+  try {
+    const target = peer.page;
+    await target.getByText("承認済み端末が使えない場合", { exact: true }).click();
+    await target.getByLabel("復旧キー", { exact: true }).fill(recovery);
+    await target.getByRole("button", { name: "復旧キーでこの端末を承認", exact: true }).click();
+    await expect(target.getByLabel("ページタイトル")).toHaveValue("使い方");
+    await selectWorkspaceSettings(target, "鍵の更新待ちワークスペース");
+    await target.getByText("所有者の全端末を失った場合", { exact: true }).click();
+    const submit = target.getByRole("button", { name: "パスキーで確認して共有停止・復旧" });
+    const code = target.getByLabel("共有鍵の復旧照合コード", { exact: true });
+    const secret = target.getByLabel("所有者の復旧キー");
+    await code.fill("A".repeat(43));
+    await secret.fill(recovery);
+    await submit.click();
+    await expect(target.getByText("共有鍵の復旧照合コードが一致しません")).toBeVisible();
+    await expect(secret).toHaveValue("");
+    await code.fill(confirmed);
+    await secret.fill(recovery);
+    await target.route(
+      "**/api/workspaces/*/rotate",
+      async (route) => {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await submit.click();
+    await expect(target.getByText("共有を停止し、この端末で共有鍵を復旧しました")).toBeVisible();
+    await expect(target.getByRole("button", { name: /^ワークスペースを切り替え / })).toHaveText(
+      "鍵を更新するチーム",
+    );
+    await target.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(target.getByLabel("ページタイトル")).toHaveValue("端末喪失前のメモ");
+    await expect(target.locator(".bn-editor")).toContainText("Recovered workspace text");
+  } finally {
+    await peer.ctx.close();
+  }
+});
+
 test("recovery key reissue keeps the owned workspace pending until verified redistribution", async ({
   page,
 }) => {
@@ -520,7 +594,7 @@ test("recovery key reissue keeps the owned workspace pending until verified redi
   await progress.click();
   await page.getByRole("button", { name: "侵害の疑いを記録" }).click();
   await expect(page.getByText(/復旧キーを再発行してください/)).toBeVisible();
-  await reissueRecoveryKey(page, recovery, "synced");
+  const nextRecovery = requireValue(await reissueRecoveryKey(page, recovery, "synced"));
   await page.reload();
   await syncAndUnlockWithPasskey(page, "使い方");
   await openSecuritySettings(page);
@@ -537,15 +611,41 @@ test("recovery key reissue keeps the owned workspace pending until verified redi
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await page.getByRole("button", { name: "メンバーを維持して鍵を更新" }).click();
   await page.getByRole("button", { name: "配布先を確認" }).click();
+  const field = page.getByLabel(/^共有鍵の復旧キー/);
+  await field.fill(nextRecovery);
   await page.getByRole("button", { name: "パスキーで確認して鍵を更新" }).click();
   await expect(page.getByText("共有鍵を更新しました", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "メンバーを維持して鍵を更新" }).click();
+  await expect(field).toHaveValue("");
+  const rotate = page.getByRole("button", { name: "パスキーで確認して鍵を更新" });
+  await rotate.click();
+  await expect(
+    page.getByText("登録済みの共有鍵を更新するには復旧キーを入力してください"),
+  ).toBeVisible();
+  await field.fill(nextRecovery);
+  await rotate.click();
+  await expect(field).toHaveCount(0);
   await close.click();
   await openSecuritySettings(page);
   await progress.click();
-  await expect(page.getByText("鍵を更新するチーム（2 / 2）更新・配布済み")).toBeVisible();
+  await expect(page.getByText("鍵を更新するチーム（3 / 2）更新・配布済み")).toBeVisible();
   await page.getByRole("button", { name: "新たな侵害を記録" }).click();
   await expect(page.getByText(/復旧キーを再発行してください.*2 \/ 必要な世代 3/)).toBeVisible();
-  await expect(page.getByText(/鍵を更新するチーム（2 \/ 3）配布先を確認/)).toBeVisible();
+  await expect(page.getByText(/鍵を更新するチーム（3 \/ 4）配布先を確認/)).toBeVisible();
+  await close.click();
+  await picker.click();
+  await page.getByRole("option", { name: "マイワークスペース", exact: true }).click();
+  await openSecuritySettings(page);
+  const reissued = requireValue(await reissueRecoveryKey(page, nextRecovery, "synced"));
+  await picker.click();
+  await page.getByRole("option", { name: "鍵を更新するチーム", exact: true }).click();
+  await expect(picker).toHaveText("鍵を更新するチーム");
+  await picker.click();
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  await page.getByRole("button", { name: "メンバーを維持して鍵を更新" }).click();
+  await field.fill(reissued);
+  await rotate.click();
+  await expect(page.getByText("共有鍵を更新しました", { exact: true })).toBeVisible();
 });
 
 test("local recovery key reissue revokes the previous key and preserves pages offline", async ({
