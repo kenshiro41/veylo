@@ -28,6 +28,8 @@ bun run dev
 | 端末の失効             | 承認も取り消すため再ログイン時は新しい承認待ち端末になります。復帰不能を防ぐため最後の承認済み端末は失効できません（先に別端末を承認してください）。                                                                                                                       |
 | この端末のデータを削除 | 対象アカウントを開いた状態で「設定とセキュリティ → データとバックアップ → この端末のデータを削除」を実行します。当該アカウントの暗号化データのみ削除し、他アカウントのデータは保持します。                                                                                 |
 
+**クラウドアカウントの削除は未提供です。** ログアウトや「この端末のデータを削除」を実行しても、クラウド上のデータは残ります。端末を消去する前に保存・同期を確認し、必要なデータは暗号化バックアップに書き出してください。未同期の変更はクラウドから復元できません。バックアップは同じ保管庫への復元用で、変更履歴の全世代は含みません。
+
 承認待ち端末でもクラウド同期の停止やログアウトでログインをやり直せます。セッション失効時もローカル保管庫や未同期データを保持して再ログインを案内します。詳細な認証・復旧手順は [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) を参照してください。
 
 ### Cloudflare Turnstile による安全確認
@@ -187,7 +189,7 @@ D1 の現在状態・変更履歴・同期イベントは追記専用の `sync_e
 
 ## 設計・検証ドキュメント
 
-- [アーキテクチャ](docs/ARCHITECTURE.md) / [認証・保管庫・復旧](docs/AUTHENTICATION.md) / [セキュリティ設計](docs/SECURITY.md) / [コーディング規約](docs/CODING_STANDARDS.md)
+- [アーキテクチャ](docs/ARCHITECTURE.md) / [認証・保管庫・復旧](docs/AUTHENTICATION.md) / [セキュリティ設計](docs/SECURITY.md) / [退会の設計案（未実装）](docs/ACCOUNT_ERASURE_DESIGN.md) / [コーディング規約](docs/CODING_STANDARDS.md)
 - [同期状態遷移と責務設計](docs/SYNC_STATE_MACHINE.md) / [フロントエンド状態所有とキャッシュ境界設計](docs/STATE_OWNERSHIP.md)
 - [デザインシステム](docs/DESIGN_SYSTEM.md) / [監視と障害追跡](docs/OBSERVABILITY.md) / [品質検証と実行記録](docs/VERIFICATION.md)
 
