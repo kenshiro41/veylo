@@ -534,16 +534,16 @@ test("defers update while save fails, preserves edits and encrypted outbox acros
         },
       });
     });
-    // Both the failed edit and the update flush can show the storage warning over the banner.
+    const editor = page.locator(".bn-editor");
+    await editor.click();
+    await page.keyboard.type("Edited while waiting");
+    await expect(page.getByRole("alert").filter({ hasText: "保存領域が不足" })).toBeVisible();
+    // Only dismiss warnings after observing the failed edit. The update flush may warn again.
     const dismissError = page.getByRole("button", { name: "エラーを閉じる", exact: true });
     await page.addLocatorHandler(dismissError, async () => {
       await expect(page.getByRole("alert")).toContainText("保存領域が不足しています");
       await dismissError.click();
     });
-    const editor = page.locator(".bn-editor");
-    await editor.click();
-    await page.keyboard.type("Edited while waiting");
-    await expect(page.getByRole("alert").filter({ hasText: "保存領域が不足" })).toBeVisible();
     await expect(page.getByTestId("app-update-banner")).toBeVisible();
     await page.getByTestId("app-update-banner").getByRole("button", { name: "更新する" }).click();
     await expect(page.getByTestId("app-update-banner")).toContainText(
