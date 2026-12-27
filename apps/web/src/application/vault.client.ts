@@ -4,7 +4,7 @@ import {
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { handleLockChannelEvent, type VaultActions } from "@/application/vault-actions.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { useVault } from "@/application/vault-state.client";
 import { createAdmissionActions } from "./workspaces/workspace-admission.client";
@@ -385,30 +385,6 @@ export const activeStore = () => runtime.store;
 export const openAccountStore = (accountId: string) => runtime.openStore(accountId);
 export const closeAccountStore = () => runtime.closeStore();
 
-function handleLockChannelEvent(data: unknown) {
-  const stringActions: Record<string, () => Promise<unknown>> = {
-    lock: () => actions.lockVault(false, false),
-    session: () => actions.checkApproval(),
-    "device-revoked": () => actions.lockRevokedDevice(false, false),
-  };
-  if (typeof data === "string") {
-    stringActions[data]?.().catch(actions.report);
-    return;
-  }
-  if (typeof data !== "object" || data === null || !("type" in data)) return;
-  const payload = data as { type?: unknown; accountId?: unknown };
-  const accountId = typeof payload.accountId === "string" ? payload.accountId : undefined;
-  const accountHandlers: Record<string, () => Promise<unknown>> = {
-    "logout-start": () => actions.handleRemoteLogoutStart(accountId),
-    logout: () => actions.handleRemoteLogout(accountId),
-    "delete-local": () => actions.handleRemoteDeleteLocal(accountId),
-    "keys-updated": () => actions.handleRemoteKeysUpdated(accountId),
-  };
-  if (typeof payload.type === "string") {
-    accountHandlers[payload.type]?.().catch(actions.report);
-  }
-}
-
 runtime.lockChannel?.addEventListener("message", (event) => {
-  handleLockChannelEvent(event.data);
+  handleLockChannelEvent(actions, event.data);
 });

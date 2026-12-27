@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { formatWorkspaceVerificationCode, parseWorkspaceVerificationCode } from "@veylo/crypto";
 import {
+  PQ_REVIEW,
   fingerprintSchema,
   idSchema,
   workspaceCheckpointSchema,
@@ -199,7 +200,8 @@ export async function discardRejectedRotation(
 const pinSchema = v.object({ userId: idSchema, keyFingerprint: fingerprintSchema });
 const trustSchema = v.record(idSchema, pinSchema);
 
-const trustKey = (workspaceId: string) => `workspace-trust:${workspaceId}`;
+const trustKey = (workspaceId: string) =>
+  PQ_REVIEW ? `workspace-trust-pq:${workspaceId}` : `workspace-trust:${workspaceId}`;
 
 export async function loadWorkspaceTrust(
   store: LocalStore,

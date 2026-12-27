@@ -34,7 +34,8 @@ accountRoutes.post("/api/keys", async (c) => {
   const input = v.parse(keysUpdateSchema, await c.req.json());
   if (input.recoveryChange && c.env.RECOVERY_MANAGEMENT !== "review") throw new HTTPException(404);
   if (
-    input.recoveryChange?.workspaceRecovery?.length &&
+    (input.recoveryChange?.workspaceRecovery?.length ||
+      input.recoveryChange?.migrationWorkspaces) &&
     c.env.WORKSPACE_KEY_DISTRIBUTION !== "review"
   ) {
     throw new HTTPException(404);

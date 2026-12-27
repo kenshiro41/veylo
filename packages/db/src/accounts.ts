@@ -219,7 +219,9 @@ export class D1AccountRepository extends D1SessionRepository {
       this.grantInsertStatement(
         userId,
         grant,
-        index === 0 && !rewrap.length ? sql`changes() = 1` : sql`changes() > 0`,
+        index === 0 && !rewrap.length
+          ? sql`changes() = ${options.recoveryChange?.migration?.workspaces?.length ?? 1}`
+          : sql`changes() > 0`,
       ),
     );
     const cleanup =

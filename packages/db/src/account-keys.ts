@@ -1,8 +1,13 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { type DeviceKeyGrant, type KeyBundle, type OwnerRecoveryWrap } from "@veylo/shared";
+import {
+  type MigrationWorkspace,
+  type DeviceKeyGrant,
+  type KeyBundle,
+  type OwnerRecoveryWrap,
+} from "@veylo/shared";
 import { databaseNow } from "./authorization";
-import { users, devices, sessions } from "./schema";
+import { users, devices, sessions, workspaces } from "./schema";
 
 interface Replacement {
   deviceId: string;
@@ -15,7 +20,10 @@ export interface KeyUpdateOptions {
     workspaceRecovery?: OwnerRecoveryWrap[];
     previous: string;
     next: string;
-    migration?: Replacement & { peers?: (Replacement & { expiresAt: number })[] };
+    migration?: Replacement & {
+      workspaces?: MigrationWorkspace[];
+      peers?: (Replacement & { expiresAt: number })[];
+    };
   };
   grants?: DeviceKeyGrant[];
 }
@@ -101,6 +109,7 @@ function migrationConditions(userId: string, options: KeyUpdateOptions) {
   const conditions = [];
   const migration = options.recoveryChange?.migration;
   if (migration) {
+    const owned = migration.workspaces ?? [];
     const peers = (migration.peers ?? []).map(({ deviceId, previousKeys, expiresAt }) => ({
       deviceId,
       ...previousKeys,
@@ -118,9 +127,14 @@ function migrationConditions(userId: string, options: KeyUpdateOptions) {
       sql`exists (select 1 from devices d where d.user_id = ${userId} and d.id = ${migration.deviceId}
         and d.status='approved' and d.sign_public_key = ${migration.previousKeys.signPublicKey}
         and d.encrypt_public_key = ${migration.previousKeys.encryptPublicKey})`,
-      sql`not exists (select 1 from vaults v where v.kind='workspace' and v.deleted=0
-        and (v.user_id=${userId} or exists (select 1 from workspace_members m
-          where m.workspace_id=v.id and m.user_id=${userId})))`,
+      sql`(select count(*) from vaults v where v.kind='workspace' and v.deleted=0 and v.user_id=${userId})=${owned.length}
+      and not exists (select 1 from json_each(${JSON.stringify(owned)}) e where not exists (
+       select 1 from vaults v join workspaces w on w.id=v.id
+       where v.kind='workspace' and v.deleted=0 and v.user_id=${userId} and w.owner_id=${userId}
+       and v.id=json_extract(e.value,'$.id') and v.key_version=json_extract(e.value,'$.keyVersion')
+       and w.last_rotation_checkpoint is null))
+      and not exists (select 1 from workspace_members m join workspaces w on w.id=m.workspace_id
+        join vaults v on v.id=w.id where m.user_id=${userId} and v.deleted=0 and w.last_rotation_checkpoint is not null)`,
     );
   }
 
@@ -154,5 +168,18 @@ export function migrateDevice(
         .set(peer.keys)
         .where(and(eq(devices.id, peer.deviceId), eq(devices.userId, userId), sql`changes() = 1`)),
     ),
+    ...(migration.workspaces?.length
+      ? [
+          db
+            .update(workspaces)
+            .set({ rotationPending: true })
+            .where(
+              and(
+                eq(workspaces.ownerId, userId),
+                sql`changes()=1 and workspaces.id in (select json_extract(value,'$.id') from json_each(${JSON.stringify(migration.workspaces)}))`,
+              ),
+            ),
+        ]
+      : []),
   ];
 }

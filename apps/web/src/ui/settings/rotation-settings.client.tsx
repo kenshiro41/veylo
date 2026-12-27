@@ -247,7 +247,13 @@ export function RotationSettings({
       )}
       {confirmation?.migration && (
         <p>
-          新しい端末鍵へ移行します。共有のないアカウントが対象です。バックアップを保存し、復旧キーを再発行してください。完了を確認するまで旧復旧キーも保管してください。
+          新しい端末鍵へ移行します。バックアップを保存し、復旧キーを再発行してください。完了を確認するまで旧復旧キーも保管してください。
+        </p>
+      )}
+      {confirmation?.migrationWorkspaces && (
+        <p>
+          所有する共有先 {confirmation.migrationWorkspaces.length}{" "}
+          件の書き込みと招待を停止します。全員の端末移行後に各共有先で再照合し、共有鍵を配布してください。
         </p>
       )}
       {confirmation && (

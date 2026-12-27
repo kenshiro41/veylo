@@ -6,6 +6,7 @@ import {
   legacySignature,
   migrationProofSchema,
   migrationPeerSchema,
+  migrationWorkspaceSchema,
   deviceProofSchema,
   fingerprintSchema,
   recoveryPublicKeySchema,
@@ -166,6 +167,16 @@ export const keysUpdateSchema = checkedStrictObject({
       ),
       previousSignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
       legacyDeviceSignature: v.optional(legacySignature),
+      migrationWorkspaces: v.optional(
+        PQ_REVIEW
+          ? v.pipe(
+              v.array(migrationWorkspaceSchema),
+              v.minLength(1),
+              v.maxLength(256),
+              v.check((rows) => new Set(rows.map((row) => row.id)).size === rows.length),
+            )
+          : v.never(),
+      ),
       migrationPeers: v.optional(
         PQ_REVIEW
           ? v.pipe(

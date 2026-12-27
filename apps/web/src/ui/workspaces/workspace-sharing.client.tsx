@@ -15,6 +15,7 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
 import {
+  PQ_REVIEW,
   type Workspace,
   type WorkspaceMember,
   type WorkspaceRole,
@@ -290,7 +291,7 @@ function OwnerWorkspaceSharing({
           rotationPending={workspace.rotationPending}
         />
       )}
-      {!workspace.grantRequired && (
+      {!workspace.grantRequired && !(PQ_REVIEW && workspace.rotationPending) && (
         <LegacyWorkspaceStopSharing busy={busy} connected={connected} revoke={revoke} />
       )}
     </>

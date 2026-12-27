@@ -1,5 +1,11 @@
 import * as v from "valibot";
-import { PQ_REVIEW, PQ_SUITE, type MigrationPeer, migrationPeerSchema } from "./device-auth";
+import {
+  PQ_REVIEW,
+  PQ_SUITE,
+  type MigrationWorkspace,
+  type MigrationPeer,
+  migrationPeerSchema,
+} from "./device-auth";
 import {
   keyHistoryDigestSchema,
   keyHistorySegmentSchema,
@@ -148,6 +154,7 @@ export function recoveryChangeTranscript(input: {
   bundle: KeyBundle;
   recoveryPublicKey: string;
   workspaceRecovery?: OwnerRecoveryWrap[];
+  migrationWorkspaces?: MigrationWorkspace[];
   migrationPeers?: MigrationPeer[];
   migration?: { signPublicKey: string; encryptPublicKey: string };
 }): string {
@@ -162,6 +169,9 @@ export function recoveryChangeTranscript(input: {
     input.recoveryPublicKey,
     ...(input.workspaceRecovery?.length
       ? ["workspace-recovery", v.parse(v.array(ownerRecoverySchema), input.workspaceRecovery)]
+      : []),
+    ...(input.migrationWorkspaces?.length
+      ? ["migrate-workspaces", input.migrationWorkspaces.map((row) => [row.id, row.keyVersion])]
       : []),
     ...(input.migrationPeers?.length
       ? ["migration-peers", v.parse(v.array(migrationPeerSchema), input.migrationPeers)]

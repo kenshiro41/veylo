@@ -355,6 +355,11 @@ export function recoveryRegistrationTranscript(input: {
   ]);
 }
 
+export const migrationWorkspaceSchema = checkedObject({
+  id: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+});
+export type MigrationWorkspace = v.InferOutput<typeof migrationWorkspaceSchema>;
 export const migrationPeerSchema = checkedObject({
   deviceId: idSchema,
   previousSignPublicKey: legacySpki,
