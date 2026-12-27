@@ -45,7 +45,7 @@
 .approvalBanner {
   position: fixed;
   right: var(--space-5);
-  bottom: var(--space-5);
+  bottom: calc(var(--space-5) + env(safe-area-inset-bottom));
   z-index: var(--layer-notification);
   display: flex;
   align-items: center;
@@ -161,7 +161,7 @@ body:has([data-sidebar-modal-open]) .approvalBanner {
   .approvalBanner {
     left: var(--space-3);
     right: var(--space-3);
-    bottom: var(--space-4);
+    bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
     max-width: none;
   }
 }
