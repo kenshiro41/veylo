@@ -538,14 +538,7 @@ it("coordinates logout/delete-local across BroadcastChannel tabs and ignores del
     const delayed = Promise.withResolvers<Response>();
     const accB = crypto.randomUUID();
     let stage: "slow-a" | "b" = "slow-a";
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      if (path === "/api/me") {
-        if (stage === "slow-a") return delayed.promise;
-        return Response.json({ userId: accB, deviceId: crypto.randomUUID(), approved: true });
-      }
-      return Response.json({ ok: true });
-    });
+    const fetchMock = createDelayedMeFetch(() => stage, delayed.promise, accB);
     vi.stubGlobal("fetch", fetchMock);
 
     const slowInit = initialize();
@@ -563,3 +556,18 @@ it("coordinates logout/delete-local across BroadcastChannel tabs and ignores del
     channel.close();
   }
 });
+
+function createDelayedMeFetch(
+  getStage: () => "slow-a" | "b",
+  delayedPromise: Promise<Response>,
+  accB: string,
+) {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    if (path === "/api/me") {
+      if (getStage() === "slow-a") return delayedPromise;
+      return Response.json({ userId: accB, deviceId: crypto.randomUUID(), approved: true });
+    }
+    return Response.json({ ok: true });
+  });
+}

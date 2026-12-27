@@ -5,14 +5,21 @@ import { decryptAttachment, encryptAttachment, encryptItem, decryptItem } from "
 import { openKeyHistory, sealKeyHistorySegment } from "./key-history";
 import { aes, random } from "./primitives";
 
-it.for(["personal", "workspace"] as const)(
+function segmentLoader(
+  updated: KeyHistorySegment,
+  previous: Partial<KeyHistorySegment> | undefined,
+) {
+  return async (head: { keyVersion: number }) => (head.keyVersion === 3 ? updated : previous);
+}
+
+it.for([
+  ["personal", 2],
+  ["workspace", 1],
+] as const)(
   "migrates a full %s legacy history and retains old data without exposing future keys",
-  async (kind) => {
+  async ([kind, step]) => {
     const scope = { kind, vaultId: crypto.randomUUID() };
-    const versions = Array.from(
-      { length: 101 },
-      (_, index) => index * (kind === "personal" ? 2 : 1) + 1,
-    );
+    const versions = Array.from({ length: 101 }, (_, index) => index * step + 1);
     const lastVersion = versions[100];
     const raw = new Map(versions.map((version) => [version, random()]));
     const oldest = await aes(requireValue(raw.get(1)));
@@ -83,14 +90,15 @@ it("rejects a replaced or missing predecessor and can retry against the original
   ];
   for (const predecessor of variants) {
     await expect(
-      openKeyHistory(next, scope, updated.head, async (head) =>
-        head.keyVersion === 3 ? updated : predecessor,
-      ),
+      openKeyHistory(next, scope, updated.head, segmentLoader(updated, predecessor)),
     ).rejects.toThrow();
   }
 
-  const recovered = await openKeyHistory(next, scope, updated.head, async (head) =>
-    head.keyVersion === 3 ? updated : original,
+  const recovered = await openKeyHistory(
+    next,
+    scope,
+    updated.head,
+    segmentLoader(updated, original),
   );
   expect([...recovered.keys()]).toEqual([2, 1]);
 });

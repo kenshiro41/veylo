@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   checkApproval,
   closeAccountStore,
@@ -23,28 +23,18 @@ it("handles BroadcastChannel lock during sync without committing remote pull", a
   const item = createItem();
   await save(item);
   const stored = await currentDb().items.get(item.id);
-  if (!stored) throw new Error("Expected saved item in IndexedDB");
+  assert(stored, "Expected saved item in IndexedDB");
   await currentDb().queue.clear();
 
   let releasePull!: () => void;
   const blocked = new Promise<void>((resolve) => {
     releasePull = resolve;
   });
-  let pullEntered = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      pullEntered = true;
-      await blocked;
-      return syncPullResponse(path, [syncEvent(stored.item, 1, 1)]);
-    }),
-  );
+  const pullState = { entered: false };
+  vi.stubGlobal("fetch", createBlockedPullFetch(pullState, blocked, stored.item));
   useVault.setState({ session: testSession() });
   const syncing = syncNow();
-  await expect.poll(() => pullEntered).toBe(true);
+  await expect.poll(() => pullState.entered).toBe(true);
   const channel = new BroadcastChannel("veylo-vault");
   const tellPeer = channel.postMessage.bind(channel);
   try {
@@ -74,14 +64,11 @@ it("clears unbundled accountId when BroadcastChannel session change hits expired
     vi.fn(async () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 })),
   );
   const channel = new BroadcastChannel("veylo-vault");
+  onTestFinished(() => channel.close());
   const tellPeer = channel.postMessage.bind(channel);
-  try {
-    tellPeer("session");
-    await expect.poll(() => useVault.getState().session).toBeNull();
-    expect(useVault.getState().accountId).toBeUndefined();
-  } finally {
-    channel.close();
-  }
+  tellPeer("session");
+  await expect.poll(() => useVault.getState().session).toBeNull();
+  expect(useVault.getState().accountId).toBeUndefined();
 });
 
 it("switches safely across Account A -> rejected Account B -> Account A while preserving A outbox", async () => {
@@ -135,21 +122,7 @@ it("handles unbundled Account A -> Account B -> Account A session transitions cl
   let serverUser: string | null = accountA;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      if (path === "/api/me") {
-        if (!serverUser) return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
-        return Response.json({
-          userId: serverUser,
-          deviceId: crypto.randomUUID(),
-          approved: false,
-        });
-      }
-      if (path.endsWith("/options")) {
-        return Response.json({ challenge: "c", deviceId: crypto.randomUUID() });
-      }
-      return Response.json({ ok: true });
-    }),
+    createUnbundledSessionFetch(() => serverUser),
   );
   expect(await checkApproval()).toBe(false);
   expect(useVault.getState().accountId).toBe(accountA);
@@ -199,4 +172,38 @@ function createAccountSwitchFetch(options: {
 function meResponse(userId: string | null, devices: Record<string, string>) {
   if (!userId) return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
   return Response.json({ userId, deviceId: devices[userId], approved: true });
+}
+
+function createBlockedPullFetch(
+  state: { entered: boolean },
+  blocked: Promise<void>,
+  item: SyncEvent["item"],
+) {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    state.entered = true;
+    await blocked;
+    return syncPullResponse(path, [syncEvent(item, 1, 1)]);
+  });
+}
+
+function createUnbundledSessionFetch(getUser: () => string | null) {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    if (path === "/api/me") {
+      const user = getUser();
+      if (!user) return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
+      return Response.json({
+        userId: user,
+        deviceId: crypto.randomUUID(),
+        approved: false,
+      });
+    }
+    if (path.endsWith("/options")) {
+      return Response.json({ challenge: "c", deviceId: crypto.randomUUID() });
+    }
+    return Response.json({ ok: true });
+  });
 }

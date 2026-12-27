@@ -60,7 +60,7 @@ it("publishes only an authenticated first segment extending every legacy recover
     versions: number[],
     previous: KeyHistoryHead | null = null,
   ) => {
-    const retired = previous ? [keyVersion - 1] : versions;
+    const retired = selectRetiredVersions(keyVersion, versions, previous);
     const history = await sealKeyHistorySegment(
       await aes(random()),
       { kind: "personal", vaultId: vault.id, keyVersion, previous },
@@ -145,3 +145,11 @@ it("requires human clearance and a registration cookie for every history page", 
     body: { error: "KEY_HISTORY_REGISTRATION_CONFLICT" },
   });
 });
+
+function selectRetiredVersions(
+  keyVersion: number,
+  versions: number[],
+  previous: KeyHistoryHead | null,
+) {
+  return previous ? [keyVersion - 1] : versions;
+}

@@ -5,7 +5,16 @@ import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vite-plus/test";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
@@ -314,7 +323,7 @@ describe("editor block actions", () => {
     editor.updateBlock(first, { content: "維持する段落" });
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
     undoManager?.stopCapturing();
-    const initialUndoLen = undoManager?.undoStack.length ?? 0;
+    const initialUndoLen = undoStackLength(undoManager);
     const updateSpy = vi.fn();
     doc.on("update", updateSpy);
 
@@ -323,7 +332,7 @@ describe("editor block actions", () => {
     flushSync(() => closeEditorInsertMenu(editor));
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
     expect(updateSpy).not.toHaveBeenCalled();
-    expect(undoManager?.undoStack.length ?? 0).toBe(initialUndoLen);
+    expect(undoStackLength(undoManager)).toBe(initialUndoLen);
 
     doc.off("update", updateSpy);
     doc.destroy();
@@ -389,8 +398,7 @@ describe("editor block actions", () => {
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
     undoManager?.stopCapturing();
 
-    const measuredWidth = editor.domElement?.firstElementChild?.clientWidth ?? 0;
-    const containerWidth = measuredWidth > 0 ? measuredWidth : 640;
+    const containerWidth = effectiveContainerWidth(editor);
     const halfWidth = Math.max(64, Math.round(containerWidth * 0.5));
     const fullWidth = Math.max(64, Math.round(containerWidth));
     setMediaPreviewWidth(editor, image.id, 0.5);
@@ -402,19 +410,16 @@ describe("editor block actions", () => {
 
     // When clientWidth === 0 (e.g., before layout or hidden), fall back to 640 instead of 64.
     const hostChild = editor.domElement?.firstElementChild;
-    if (hostChild) {
-      const zeroWidthSpy = vi.spyOn(hostChild, "clientWidth", "get").mockReturnValue(0);
-      try {
-        setMediaPreviewWidth(editor, image.id, 0.5);
-        expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 320 });
-        setMediaPreviewWidth(editor, image.id, 1);
-        expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 640 });
-      } finally {
-        zeroWidthSpy.mockRestore();
-      }
-      setMediaPreviewWidth(editor, image.id, 1);
-      expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: fullWidth });
-    }
+    assert(hostChild, "Expected editor host child element");
+    const zeroWidthSpy = vi.spyOn(hostChild, "clientWidth", "get").mockReturnValue(0);
+    onTestFinished(() => zeroWidthSpy.mockRestore());
+    setMediaPreviewWidth(editor, image.id, 0.5);
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 320 });
+    setMediaPreviewWidth(editor, image.id, 1);
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: 640 });
+    zeroWidthSpy.mockRestore();
+    setMediaPreviewWidth(editor, image.id, 1);
+    expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: fullWidth });
 
     undoManager?.undo();
     expect(editor.getBlock(image.id)?.props).toMatchObject({ previewWidth: halfWidth });
@@ -475,7 +480,7 @@ describe("editor block actions", () => {
     setBlockTextAlignment(editor, "center", divider.id);
     setMediaPreviewWidth(editor, divider.id, 0.5);
     setMediaPreviewWidth(editor, video.id, 0.75);
-    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    const containerWidth = rawContainerWidth(editor);
     expect(editor.getBlock(video.id)?.props).toMatchObject({
       previewWidth: Math.max(64, Math.round(containerWidth * 0.75)),
     });
@@ -488,3 +493,16 @@ describe("editor block actions", () => {
     doc.destroy();
   });
 });
+
+function undoStackLength(undoManager: { undoStack: unknown[] } | undefined) {
+  return undoManager?.undoStack.length ?? 0;
+}
+
+function effectiveContainerWidth(editor: { domElement?: HTMLElement | null }) {
+  const measuredWidth = editor.domElement?.firstElementChild?.clientWidth ?? 0;
+  return measuredWidth > 0 ? measuredWidth : 640;
+}
+
+function rawContainerWidth(editor: { domElement?: HTMLElement | null }) {
+  return editor.domElement?.firstElementChild?.clientWidth ?? 640;
+}

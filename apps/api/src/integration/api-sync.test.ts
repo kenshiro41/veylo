@@ -125,9 +125,12 @@ it("reports viewer write rejection and denies uploads before accessing R2", asyn
   });
   expect(files.put).not.toHaveBeenCalled();
 });
-it.for(["read-only", "departed"] as const)(
+it.for([
+  ["read-only", 403],
+  ["departed", 404],
+] as const)(
   "removes an unpublished attachment when permission changes to %s during upload",
-  async (outcome) => {
+  async ([outcome, expectedStatus]) => {
     const item = encryptedItem({ vaultId: bundle.vaults[0].id });
     const asset = {
       id: item.id,
@@ -139,10 +142,10 @@ it.for(["read-only", "departed"] as const)(
     const vault = { kind: "workspace", userId, keyVersion: 1 };
     accounts.vault
       .mockResolvedValueOnce({ ...vault, writable: true })
-      .mockResolvedValueOnce(outcome === "read-only" ? { ...vault, writable: false } : undefined);
+      .mockResolvedValueOnce(secondVaultAccess(vault, outcome));
     accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
     const response = await call(`/files/${asset.id}`, asset, "PUT");
-    expect(response.status).toBe(outcome === "read-only" ? 403 : 404);
+    expect(response.status).toBe(expectedStatus);
     expect(files.put).toHaveBeenCalledOnce();
     expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
   },
@@ -290,18 +293,26 @@ it("routes the scoped socket after origin and session checks", async () => {
   expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`personal:${userId}`);
   expect(notifyRoom.mock.calls[0][0].headers.get("X-Veylo-Session")).toBe(session.id);
 });
-it.for([403, 503])("acknowledges a durable save when the room returns %s", async (status) => {
-  const item = encryptedItem({ vaultId: bundle.vaults[0].id });
-  const event = syncEvent(item);
-  items.push.mockResolvedValueOnce({ ok: true, event });
-  notifyRoom.mockResolvedValueOnce(new Response(null, { status }));
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
-    status: 200,
-    body: event,
-  });
-  expect(log).toHaveBeenCalledTimes(status === 403 ? 0 : 1);
-});
+it.for([
+  [403, 0],
+  [503, 1],
+] as const)(
+  "acknowledges a durable save when the room returns %s",
+  async ([status, expectedLogs]) => {
+    const item = encryptedItem({ vaultId: bundle.vaults[0].id });
+    const event = syncEvent(item);
+    items.push.mockResolvedValueOnce({ ok: true, event });
+    notifyRoom.mockResolvedValueOnce(new Response(null, { status }));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item })),
+    ).toEqual({
+      status: 200,
+      body: event,
+    });
+    expect(log).toHaveBeenCalledTimes(expectedLogs);
+  },
+);
 it("avoids over-budget uploads and cleans up only the losing object on a registration race", async () => {
   const { id, vaultId, wrappedKey, content } = encryptedItem({ vaultId: bundle.vaults[0].id });
   const asset = { id, vaultId, keyVersion: 1, wrappedKey, content };
@@ -336,3 +347,7 @@ it("allows restoration of an already registered missing object without new stora
   expect(files.put.mock.calls[0][0]).toBe(objectKey);
   expect(files.delete).not.toHaveBeenCalled();
 });
+
+function secondVaultAccess<T extends object>(vault: T, outcome: "read-only" | "departed") {
+  return outcome === "read-only" ? { ...vault, writable: false } : undefined;
+}

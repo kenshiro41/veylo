@@ -2,7 +2,7 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { assert, afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -207,7 +207,8 @@ it("does not store synced account display name in plaintext in D1 passkeys.name 
   expect(JSON.stringify(registerVerifyBodies[0])).not.toContain(secretName);
 
   // Verify IndexedDB meta stores encryptedDisplayName and NO plaintext accountLabel or plaintext copy.
-  const accountId = useVault.getState().accountId ?? "";
+  const accountId = useVault.getState().accountId;
+  assert(accountId);
   const store = await openAccountStore(accountId);
   const allMeta = await store.meta.toArray();
   expect(allMeta.some((entry) => entry.key === "encryptedDisplayName")).toBe(true);

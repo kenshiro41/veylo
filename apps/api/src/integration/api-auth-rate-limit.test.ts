@@ -432,13 +432,11 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
   expect(entries).toHaveLength(5);
   for (const raw of entries) {
     const parsed: unknown = JSON.parse(raw);
-    expect(parsed).toMatchObject({ operation: "auth_verify", level: "warn" });
-    expect(
-      typeof parsed === "object" &&
-        parsed !== null &&
-        "error_code" in parsed &&
-        (parsed.error_code === "RATE_LIMITER_UNAVAILABLE" || parsed.error_code === "RATE_LIMITED"),
-    ).toBe(true);
+    expect(parsed).toMatchObject({
+      operation: "auth_verify",
+      level: "warn",
+      error_code: expect.stringMatching(/^(?:RATE_LIMITER_UNAVAILABLE|RATE_LIMITED)$/) as unknown,
+    });
     expect(raw).not.toContain(userId);
     expect(raw).not.toContain("credential-id");
     expect(raw).not.toContain(deviceId);

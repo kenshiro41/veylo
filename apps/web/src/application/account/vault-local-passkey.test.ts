@@ -139,9 +139,9 @@ it("creates, saves, restarts, and re-unlocks a local Passkey-first vault with ze
   await unlockWithPasskey();
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(useVault.getState()).toMatchObject({ phase: "open" });
-  expect(
-    useVault.getState().items.some((entry) => entry.id === page.id && entry.title === secretTitle),
-  ).toBe(true);
+  expect(useVault.getState().items).toContainEqual(
+    expect.objectContaining({ id: page.id, title: secretTitle }),
+  );
 });
 
 it("fails closed on missing PRF, credential mismatch, cancel, tampered wraps, and lock races", async () => {
@@ -316,23 +316,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
   expect(await listLocalPasskeys()).toHaveLength(2);
 
   // Failed local -> cloud sync enablement keeps local vault usable offline
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      if (path.endsWith("/options")) {
-        return Response.json({
-          challenge: "cloud-reg",
-          expiresInMs: 300000,
-          rp: { name: "Veylo", id: window.location.hostname },
-          user: { id: "dXNlcg", name: "Veylo", displayName: "Veylo" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          deviceId: crypto.randomUUID(),
-        });
-      }
-      return Response.json({ error: "SERVER_ERROR" }, { status: 500 });
-    }),
-  );
+  vi.stubGlobal("fetch", createFailingCloudUpgradeFetch());
   await expect(connect("register", recovery, "Cloud Passkey")).rejects.toThrow();
   expect(useVault.getState().accountKind).toBe("local");
   await lockVault();
@@ -345,52 +329,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
   );
 
   // Successful local -> cloud sync enablement replaces local credentials and upgrades accountKind
-  let serverBundle: KeyBundle | undefined;
-  let serverCursor = 0;
-  const serverEvents: SyncEvent[] = [];
-  const regDeviceId = crypto.randomUUID();
-  const handleSyncRequest = (path: string, init?: RequestInit) => {
-    if (init?.method === "POST") {
-      const body = jsonBody(init);
-      const item = v.parse(encryptedItemSchema, body.item);
-      serverCursor += 1;
-      const event = v.parse(eventSchema, {
-        cursor: serverCursor,
-        item,
-        mutationId: body.id,
-        version: 1,
-      });
-      serverEvents.push(event);
-      return Response.json(event);
-    }
-    const reqCursor = Number(
-      new URL(path, window.location.origin).searchParams.get("cursor") ?? "0",
-    );
-    const events = serverEvents.filter((entry) => entry.cursor > reqCursor);
-    return Response.json({ events, cursor: events.at(-1)?.cursor ?? reqCursor, more: false });
-  };
-  const cloudFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const path = requestPath(input);
-    if (path.endsWith("/options")) {
-      return Response.json({
-        challenge: "cloud-reg-ok",
-        expiresInMs: 300000,
-        rp: { name: "Veylo", id: window.location.hostname },
-        user: { id: "dXNlcg", name: "Veylo", displayName: "Veylo" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        deviceId: regDeviceId,
-      });
-    }
-    if (path === "/api/auth/register/verify") {
-      serverBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-      return Response.json({ userId: serverBundle.id, approved: true, deviceId: regDeviceId });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: serverBundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path === "/api/sync" || path.startsWith("/api/sync?")) return handleSyncRequest(path, init);
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
-  vi.stubGlobal("fetch", cloudFetch);
+  vi.stubGlobal("fetch", createCloudUpgradeFetch(crypto.randomUUID()));
   await connect("register", recovery, "Cloud Key");
   expect(useVault.getState()).toMatchObject({ accountKind: "cloud", session: { approved: true } });
   expect((await activeStore()?.bundle())?.passkeyAccess?.credentials).toHaveLength(1);
@@ -454,3 +393,67 @@ it("allows offline PRF unlock for synced vaults only when strict local precondit
   await expect(unlockWithPasskey()).rejects.toThrow();
   onlineSpy.mockRestore();
 });
+
+function createFailingCloudUpgradeFetch() {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    if (path.endsWith("/options")) {
+      return Response.json({
+        challenge: "cloud-reg",
+        expiresInMs: 300000,
+        rp: { name: "Veylo", id: window.location.hostname },
+        user: { id: "dXNlcg", name: "Veylo", displayName: "Veylo" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId: crypto.randomUUID(),
+      });
+    }
+    return Response.json({ error: "SERVER_ERROR" }, { status: 500 });
+  });
+}
+
+function createCloudUpgradeFetch(regDeviceId: string) {
+  let serverBundle: KeyBundle | undefined;
+  let serverCursor = 0;
+  const serverEvents: SyncEvent[] = [];
+  const handleSyncRequest = (path: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const body = jsonBody(init);
+      const item = v.parse(encryptedItemSchema, body.item);
+      serverCursor += 1;
+      const event = v.parse(eventSchema, {
+        cursor: serverCursor,
+        item,
+        mutationId: body.id,
+        version: 1,
+      });
+      serverEvents.push(event);
+      return Response.json(event);
+    }
+    const reqCursor = Number(
+      new URL(path, window.location.origin).searchParams.get("cursor") ?? "0",
+    );
+    const events = serverEvents.filter((entry) => entry.cursor > reqCursor);
+    return Response.json({ events, cursor: events.at(-1)?.cursor ?? reqCursor, more: false });
+  };
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const path = requestPath(input);
+    if (path.endsWith("/options")) {
+      return Response.json({
+        challenge: "cloud-reg-ok",
+        expiresInMs: 300000,
+        rp: { name: "Veylo", id: window.location.hostname },
+        user: { id: "dXNlcg", name: "Veylo", displayName: "Veylo" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId: regDeviceId,
+      });
+    }
+    if (path === "/api/auth/register/verify") {
+      serverBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+      return Response.json({ userId: serverBundle.id, approved: true, deviceId: regDeviceId });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: serverBundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/sync" || path.startsWith("/api/sync?")) return handleSyncRequest(path, init);
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}

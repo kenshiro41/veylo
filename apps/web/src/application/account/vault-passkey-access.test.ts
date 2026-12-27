@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
@@ -152,11 +152,9 @@ async function migrated() {
   return res.bundle;
 }
 
-it("keeps one verified PRF result during an interrupted keys download and never transmits it", async () => {
-  const cloud = server(testSession());
-  cloud.keys(await migrated());
-  await lockVault();
-  passkey.authentication.mockResolvedValueOnce(prf());
+type CloudServer = ReturnType<typeof server>;
+
+function interruptThirdRequest(cloud: CloudServer, error: Error) {
   const normal = cloud.fetch.getMockImplementation();
   cloud.fetch.mockImplementationOnce(
     (...args) => normal?.(...args) ?? Promise.reject(new Error("options")),
@@ -164,7 +162,99 @@ it("keeps one verified PRF result during an interrupted keys download and never 
   cloud.fetch.mockImplementationOnce(
     (...args) => normal?.(...args) ?? Promise.reject(new Error("verification")),
   );
-  cloud.fetch.mockRejectedValueOnce(new TypeError("connection interrupted"));
+  cloud.fetch.mockRejectedValueOnce(error);
+}
+
+function interceptRegisterVerify(
+  cloud: CloudServer,
+  onRegisterVerify: (
+    normal: NonNullable<ReturnType<CloudServer["fetch"]["getMockImplementation"]>>,
+    path: string,
+    init?: RequestInit,
+  ) => Promise<Response>,
+) {
+  const normal = cloud.fetch.getMockImplementation();
+  if (!normal) throw new Error("expected cloud fetch implementation");
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/auth/register/verify") return onRegisterVerify(normal, path, init);
+    return normal(path, init);
+  });
+}
+
+function interceptTurnstileRegistration(cloud: CloudServer, isClearancePreserved: () => boolean) {
+  const normal = cloud.fetch.getMockImplementation();
+  if (!normal) throw new Error("expected cloud fetch implementation");
+  let verifyAttempts = 0;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/turnstile/verify") return Response.json({ ok: true });
+    if (path === "/api/auth/register/verify") {
+      verifyAttempts++;
+      if (!isClearancePreserved()) {
+        return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+      }
+    }
+    return normal(path, init);
+  });
+  return () => verifyAttempts;
+}
+
+function interceptRecoveryVerifyFailure(cloud: CloudServer, shouldFail: () => boolean) {
+  const normal = cloud.fetch.getMockImplementation();
+  if (!normal) throw new Error("expected cloud fetch implementation");
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/account/recovery-key/verify" && shouldFail()) {
+      throw new TypeError("recovery network failure");
+    }
+    return normal(path, init);
+  });
+}
+
+function interceptLostRecoveryCommit(cloud: CloudServer) {
+  const normal = cloud.fetch.getMockImplementation();
+  if (!normal) throw new Error("expected cloud fetch implementation");
+  let loseResponse = true;
+  let loseRefresh = false;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/account/recovery-key/verify" && loseResponse) {
+      loseResponse = false;
+      await normal(path, init);
+      loseRefresh = true;
+      throw new TypeError("response lost after commit");
+    }
+    if (path === "/api/me" && loseRefresh) {
+      loseRefresh = false;
+      throw new TypeError("session refresh lost");
+    }
+    return normal(path, init);
+  });
+}
+
+function interceptSessionExpiryAfterRecoveryVerify(cloud: CloudServer) {
+  const normal = cloud.fetch.getMockImplementation();
+  if (!normal) throw new Error("expected cloud fetch implementation");
+  let verified = false;
+  cloud.fetch.mockImplementation(async (path, init) => {
+    if (path === "/api/me" && verified) {
+      return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+    }
+    const result = await normal(path, init);
+    if (path === "/api/account/recovery-key/verify") verified = true;
+    return result;
+  });
+}
+
+function countPostKeysCalls(cloud: CloudServer) {
+  return cloud.fetch.mock.calls.filter(
+    ([path, init]) => path === "/api/keys" && init?.method === "POST",
+  ).length;
+}
+
+it("keeps one verified PRF result during an interrupted keys download and never transmits it", async () => {
+  const cloud = server(testSession());
+  cloud.keys(await migrated());
+  await lockVault();
+  passkey.authentication.mockResolvedValueOnce(prf());
+  interruptThirdRequest(cloud, new TypeError("connection interrupted"));
   await expect(connect("login")).rejects.toThrow("connection interrupted");
   expect(useVault.getState().phase).toBe("locked");
   await connect("login");
@@ -177,22 +267,32 @@ it("keeps one verified PRF result during an interrupted keys download and never 
   });
 });
 
-it.for([false, true])(
-  "keeps approval distinct from release of keys when a lock intervenes: %s",
-  async (locked) => {
-    const cloud = server(testSession(false));
-    cloud.keys(await migrated());
-    await lockVault();
-    passkey.authentication.mockResolvedValueOnce(prf());
-    await connect("login");
-    expect(cloud.fetch.mock.calls.some(([path]) => path === "/api/keys")).toBe(false);
-    if (locked) await lockVault();
-    cloud.approve();
-    await checkApproval();
-    expect(useVault.getState().phase).toBe(locked ? "locked" : "open");
-    expect(passkey.authentication).toHaveBeenCalledOnce();
-  },
-);
+it("releases keys on approval when the vault was not locked in between", async () => {
+  const cloud = server(testSession(false));
+  cloud.keys(await migrated());
+  await lockVault();
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await connect("login");
+  expect(cloud.fetch.mock.calls.some(([path]) => path === "/api/keys")).toBe(false);
+  cloud.approve();
+  await checkApproval();
+  expect(useVault.getState().phase).toBe("open");
+  expect(passkey.authentication).toHaveBeenCalledOnce();
+});
+
+it("keeps approval distinct from release of keys when a lock intervenes", async () => {
+  const cloud = server(testSession(false));
+  cloud.keys(await migrated());
+  await lockVault();
+  passkey.authentication.mockResolvedValueOnce(prf());
+  await connect("login");
+  expect(cloud.fetch.mock.calls.some(([path]) => path === "/api/keys")).toBe(false);
+  await lockVault();
+  cloud.approve();
+  await checkApproval();
+  expect(useVault.getState().phase).toBe("locked");
+  expect(passkey.authentication).toHaveBeenCalledOnce();
+});
 
 it("leaves the active vault locked when a valid assertion returns an invalid PRF length", async () => {
   const cloud = server(testSession());
@@ -271,41 +371,36 @@ async function prepareNewRegistration() {
 it("reports a server-expired WebAuthn challenge as unregistered without creating a second credential", async () => {
   const recovery = await prepareNewRegistration();
   const cloud = server(testSession());
-  const normal = cloud.fetch.getMockImplementation();
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/verify") {
-      return Response.json({ error: "CHALLENGE_EXPIRED" }, { status: 400 });
-    }
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  interceptRegisterVerify(cloud, async () =>
+    Response.json({ error: "CHALLENGE_EXPIRED" }, { status: 400 }),
+  );
   await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
   expect(passkey.registration).toHaveBeenCalledOnce();
   expect(useVault.getState().phase).toBe("setup");
 });
 
-it.for([false, true])(
-  "reconciles a lost registration response only with the matching server session: %s",
-  async (committed) => {
-    const recovery = await prepareNewRegistration();
-    const cloud = server(testSession());
-    const normal = cloud.fetch.getMockImplementation();
-    cloud.fetch.mockImplementation(async (path, init) => {
-      if (path === "/api/auth/register/verify") {
-        if (committed) await normal?.(path, init);
-        throw new TypeError("response lost");
-      }
-      return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-    });
-    if (committed) {
-      await createSyncedVault(recovery);
-      expect(useVault.getState().phase).toBe("open");
-    } else {
-      await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unknown" });
-      expect(useVault.getState().phase).toBe("setup");
-    }
-    expect(passkey.registration).toHaveBeenCalledOnce();
-  },
-);
+it("reports an unknown outcome when a lost registration response was not committed on the server", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  interceptRegisterVerify(cloud, async () => {
+    throw new TypeError("response lost");
+  });
+  await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unknown" });
+  expect(useVault.getState().phase).toBe("setup");
+  expect(passkey.registration).toHaveBeenCalledOnce();
+});
+
+it("reconciles a lost registration response when the server committed the matching session", async () => {
+  const recovery = await prepareNewRegistration();
+  const cloud = server(testSession());
+  interceptRegisterVerify(cloud, async (normal, path, init) => {
+    await normal(path, init);
+    throw new TypeError("response lost");
+  });
+  await createSyncedVault(recovery);
+  expect(useVault.getState().phase).toBe("open");
+  expect(passkey.registration).toHaveBeenCalledOnce();
+});
 
 it("distinguishes a confirmed server registration from a failed local persistence", async () => {
   const recovery = await prepareNewRegistration();
@@ -323,27 +418,18 @@ it("distinguishes a confirmed server registration from a failed local persistenc
 it("abandoning a rejected registration verification does not restart the ceremony", async () => {
   const recovery = await prepareNewRegistration();
   const cloud = server(testSession());
-  const normal = cloud.fetch.getMockImplementation();
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/verify") {
-      return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
-    }
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  interceptRegisterVerify(cloud, async () =>
+    Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 }),
+  );
   const removeHandler = setTurnstileHandler(async () => {
     throw new TurnstileWaitError("安全確認を中止しました");
   });
-  try {
-    await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
-    expect(passkey.registration).toHaveBeenCalledOnce();
-    const attempts = cloud.fetch.mock.calls.filter(
-      ([path]) => path === "/api/auth/register/verify",
-    );
-    expect(attempts).toHaveLength(1);
-    expect(useVault.getState().phase).toBe("setup");
-  } finally {
-    removeHandler();
-  }
+  onTestFinished(() => removeHandler());
+  await expect(createSyncedVault(recovery)).rejects.toMatchObject({ outcome: "unregistered" });
+  expect(passkey.registration).toHaveBeenCalledOnce();
+  const attempts = cloud.fetch.mock.calls.filter(([path]) => path === "/api/auth/register/verify");
+  expect(attempts).toHaveLength(1);
+  expect(useVault.getState().phase).toBe("setup");
 });
 
 it.for([-600000, 600000])(
@@ -390,74 +476,52 @@ function createCoordinatorFixture() {
 it("pauses for manual retry without looping when clearance is not preserved after Turnstile verify", async () => {
   const recovery = await prepareNewRegistration();
   const cloud = server(testSession());
-  const normal = cloud.fetch.getMockImplementation();
-  let verifyAttempts = 0;
   let clearancePreserved = false;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/turnstile/verify") return Response.json({ ok: true });
-    if (path === "/api/auth/register/verify") {
-      verifyAttempts++;
-      if (!clearancePreserved) {
-        return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
-      }
-    }
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  const getVerifyAttempts = interceptTurnstileRegistration(cloud, () => clearancePreserved);
   const { coordinator, view, activeChallenge } = createCoordinatorFixture();
   const removeHandler = setTurnstileHandler(coordinator.wait);
-  try {
-    const pending = createSyncedVault(recovery);
-    await vi.waitFor(() => expect(view()?.kind).toBe("active"));
-    activeChallenge().submit("token-1");
-    await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
-    expect(verifyAttempts).toBe(2);
-    expect(passkey.registration).toHaveBeenCalledOnce();
-    clearancePreserved = true;
-    coordinator.retry();
-    await vi.waitFor(() => expect(view()?.kind).toBe("active"));
-    activeChallenge().submit("token-2");
-    await pending;
-    expect(verifyAttempts).toBe(3);
-    expect(passkey.registration).toHaveBeenCalledOnce();
-    expect(useVault.getState().phase).toBe("open");
-  } finally {
+  onTestFinished(() => {
     coordinator.dispose();
     removeHandler();
-  }
+  });
+  const pending = createSyncedVault(recovery);
+  await vi.waitFor(() => expect(view()?.kind).toBe("active"));
+  activeChallenge().submit("token-1");
+  await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
+  expect(getVerifyAttempts()).toBe(2);
+  expect(passkey.registration).toHaveBeenCalledOnce();
+  clearancePreserved = true;
+  coordinator.retry();
+  await vi.waitFor(() => expect(view()?.kind).toBe("active"));
+  activeChallenge().submit("token-2");
+  await pending;
+  expect(getVerifyAttempts()).toBe(3);
+  expect(passkey.registration).toHaveBeenCalledOnce();
+  expect(useVault.getState().phase).toBe("open");
 });
 
 it("allows abandoning a paused registration after clearance is not preserved", async () => {
   const recovery = await prepareNewRegistration();
   const cloud = server(testSession());
-  const normal = cloud.fetch.getMockImplementation();
-  let verifyAttempts = 0;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/turnstile/verify") return Response.json({ ok: true });
-    if (path === "/api/auth/register/verify") {
-      verifyAttempts++;
-      return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
-    }
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  const getVerifyAttempts = interceptTurnstileRegistration(cloud, () => false);
   const { coordinator, view, activeChallenge } = createCoordinatorFixture();
   const removeHandler = setTurnstileHandler(coordinator.wait);
-  try {
-    const pending = expect(createSyncedVault(recovery)).rejects.toMatchObject({
-      outcome: "unregistered",
-    });
-    await vi.waitFor(() => expect(view()?.kind).toBe("active"));
-    activeChallenge().submit("token-1");
-    await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
-    expect(verifyAttempts).toBe(2);
-    coordinator.abandon();
-    await pending;
-    expect(verifyAttempts).toBe(2);
-    expect(passkey.registration).toHaveBeenCalledOnce();
-    expect(useVault.getState().phase).toBe("setup");
-  } finally {
+  onTestFinished(() => {
     coordinator.dispose();
     removeHandler();
-  }
+  });
+  const pending = expect(createSyncedVault(recovery)).rejects.toMatchObject({
+    outcome: "unregistered",
+  });
+  await vi.waitFor(() => expect(view()?.kind).toBe("active"));
+  activeChallenge().submit("token-1");
+  await vi.waitFor(() => expect(view()?.kind).toBe("retry"));
+  expect(getVerifyAttempts()).toBe(2);
+  coordinator.abandon();
+  await pending;
+  expect(getVerifyAttempts()).toBe(2);
+  expect(passkey.registration).toHaveBeenCalledOnce();
+  expect(useVault.getState().phase).toBe("setup");
 });
 
 it("registers recovery with proof and retries a migrated bundle after verification fails", async () => {
@@ -465,14 +529,8 @@ it("registers recovery with proof and retries a migrated bundle after verificati
   const cloud = server(session);
   useVault.setState({ session });
   await syncNow();
-  const normal = cloud.fetch.getMockImplementation();
   let failVerify = true;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/account/recovery-key/verify" && failVerify) {
-      throw new TypeError("recovery network failure");
-    }
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  interceptRecoveryVerifyFailure(cloud, () => failVerify);
   passkey.authentication.mockResolvedValueOnce(prf());
   await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("recovery network failure");
   expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
@@ -510,11 +568,7 @@ it("registers recovery with proof and retries a migrated bundle after verificati
       }),
     ),
   ).toBe(true);
-  expect(
-    cloud.fetch.mock.calls.filter(
-      ([path, init]) => path === "/api/keys" && init?.method === "POST",
-    ),
-  ).toHaveLength(1);
+  expect(countPostKeysCalls(cloud)).toBe(1);
   await checkApproval();
   expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
 });
@@ -524,22 +578,7 @@ it("reconciles a committed recovery registration after the response and first re
   const cloud = server(session);
   useVault.setState({ session });
   await syncNow();
-  const normal = cloud.fetch.getMockImplementation();
-  let loseResponse = true;
-  let loseRefresh = false;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/account/recovery-key/verify" && loseResponse) {
-      loseResponse = false;
-      await normal?.(path, init);
-      loseRefresh = true;
-      throw new TypeError("response lost after commit");
-    }
-    if (path === "/api/me" && loseRefresh) {
-      loseRefresh = false;
-      throw new TypeError("session refresh lost");
-    }
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  interceptLostRecoveryCommit(cloud);
   passkey.authentication.mockResolvedValueOnce(prf());
   await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("登録結果を確認できません");
   expect(useVault.getState().session?.hasRecoveryKey).toBe(false);
@@ -559,11 +598,7 @@ it("reconciles a committed recovery registration after the response and first re
   expect(
     cloud.fetch.mock.calls.filter(([path]) => path === "/api/account/recovery-key/options"),
   ).toHaveLength(2);
-  expect(
-    cloud.fetch.mock.calls.filter(
-      ([path, init]) => path === "/api/keys" && init?.method === "POST",
-    ),
-  ).toHaveLength(1);
+  expect(countPostKeysCalls(cloud)).toBe(1);
   await checkApproval();
   expect(useVault.getState().session?.hasRecoveryKey).toBe(true);
 });
@@ -573,16 +608,7 @@ it("does not report recovery registration as confirmed if the session expires af
   const cloud = server(session);
   useVault.setState({ session });
   await syncNow();
-  const normal = cloud.fetch.getMockImplementation();
-  let verified = false;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/me" && verified) {
-      return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
-    }
-    const result = await normal?.(path, init);
-    if (path === "/api/account/recovery-key/verify") verified = true;
-    return result ?? Promise.reject(new Error("unexpected request"));
-  });
+  interceptSessionExpiryAfterRecoveryVerify(cloud);
   passkey.authentication.mockResolvedValueOnce(prf());
   await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("登録結果を確認できません");
   expect(useVault.getState().session).toBeNull();

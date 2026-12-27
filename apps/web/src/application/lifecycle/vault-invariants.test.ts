@@ -602,17 +602,7 @@ it("does not resurrect sealedVak when lockVault completes while migrateToPasskey
         },
       ],
     ]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          location.origin,
-        );
-        const handler = routes.get(`${init?.method ?? "GET"} ${url.pathname}`);
-        return handler ? handler() : originalFetch(input, init);
-      }),
-    );
+    stubRoutedFetch(routes, originalFetch);
 
     const migrating = migrateToPasskey(recovery);
     await postStarted.promise;
@@ -763,17 +753,7 @@ it("invalidates a re-unlocked V1 open session when a delayed migrateToPasskey PO
         },
       ],
     ]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(
-          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          location.origin,
-        );
-        const handler = routes.get(`${init?.method ?? "GET"} ${url.pathname}`);
-        return handler ? handler() : originalFetch(input, init);
-      }),
-    );
+    stubRoutedFetch(routes, originalFetch);
 
     const migrating = migrateToPasskey(recovery);
     await postStarted.promise;
@@ -796,3 +776,20 @@ it("invalidates a re-unlocked V1 open session when a delayed migrateToPasskey PO
     reset();
   }
 });
+
+function stubRoutedFetch(
+  routes: Map<string, () => Response | Promise<Response>>,
+  originalFetch: typeof fetch,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        location.origin,
+      );
+      const handler = routes.get(`${init?.method ?? "GET"} ${url.pathname}`);
+      return handler ? handler() : originalFetch(input, init);
+    }),
+  );
+}

@@ -128,11 +128,7 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
   const updatedTarget: Item = { ...target, title: "Updated Page 5" };
   const remoteEncrypted = await encryptItem(key, personalId, 1, target.id, updatedTarget);
   const remoteEvent: SyncEvent = syncEvent(remoteEncrypted, 2, 40);
-  mockApi((path) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/sync?")) return { events: [remoteEvent], cursor: 40, more: false };
-    return { events: [], cursor: 40, more: false };
-  });
+  mockApi(createSingleEventSyncHandler(remoteEvent, 40));
   useVault.setState({ session: testSession() });
   await syncNow();
 
@@ -144,12 +140,7 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
     "Updated Page 5",
   );
   // Offline search works on non-selected untouched pages without Y.Docs
-  const untouched = requireValue(
-    pages.find(
-      (entry, index) =>
-        index >= 10 && entry.id !== target.id && entry.id !== useVault.getState().selected,
-    ),
-  );
+  const untouched = requireValue(findUntouchedPage(pages, target.id, useVault.getState().selected));
   const untouchedIndex = pages.indexOf(untouched);
   expect(hasPageDocument(untouched.id)).toBe(false);
   expect(
@@ -258,3 +249,17 @@ it("bounds live Y.Doc instances, pins dirty/selected/conflicted docs, and preser
     "Edited Evicted Page",
   );
 });
+
+function createSingleEventSyncHandler(remoteEvent: SyncEvent, cursor: number) {
+  return (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (path.startsWith("/api/sync?")) return { events: [remoteEvent], cursor, more: false };
+    return { events: [], cursor, more: false };
+  };
+}
+
+function findUntouchedPage(pages: readonly Item[], targetId: string, selectedId: string | null) {
+  return pages.find(
+    (entry, index) => index >= 10 && entry.id !== targetId && entry.id !== selectedId,
+  );
+}

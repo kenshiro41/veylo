@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import legacyBackup from "../../../../../tests/fixtures/legacy-backup.json";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -135,71 +135,13 @@ async function resetToSetup() {
 
 it("creates and reopens a synced vault completely without PRF using device grants", async () => {
   const deviceId = crypto.randomUUID();
-  let storedGrant: DeviceKeyGrant | undefined;
-  let storedBundle!: KeyBundle;
-  let approverSignPub = "";
-  let targetEncryptPub = "";
-  let version = 1;
-  const events: SyncEvent[] = [];
-
-  const routes = new Map<string, (init?: RequestInit) => Response>([
-    ["/api/keys", () => Response.json({ bundle: storedBundle, version })],
-    ["/api/workspaces", () => Response.json([])],
-    [
-      "/api/devices/grant/claim",
-      () =>
-        Response.json({
-          grant: storedGrant,
-          approverSignPublicKey: approverSignPub,
-          recoveryPublicKey: null,
-          targetSignPublicKey: approverSignPub,
-          targetEncryptPublicKey: targetEncryptPub,
-        }),
-    ],
-  ]);
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(deviceId));
-      if (path === "/api/auth/register/verify") {
-        const body = jsonBody(init);
-        storedBundle = v.parse(keyBundleSchema, body.bundle);
-        storedGrant = v.parse(deviceKeyGrantSchema, body.deviceGrant);
-        const proof = v.parse(deviceProofSchema, body.deviceProof);
-        approverSignPub = proof.signPublicKey;
-        targetEncryptPub = proof.encryptPublicKey;
-      }
-      if (path.startsWith("/api/auth/") && path.endsWith("/verify")) {
-        return Response.json({
-          userId: storedBundle.id,
-          deviceId,
-          approved: true,
-          deviceKeyEnrolled: true,
-          hasGrant: true,
-          hasRecoveryKey: true,
-        });
-      }
-      if (path === "/api/sync" && init?.method === "POST") {
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        const event = {
-          item: mutation.item,
-          mutationId: mutation.id,
-          version: mutation.baseVersion + 1,
-          cursor: events.length + 1,
-        };
-        events.push(event);
-        return Response.json(event);
-      }
-      return routes.get(path)?.(init) ?? syncPullResponse(path, events);
-    }),
-  );
+  const grantServer = stubZeroPrfGrantServer(deviceId);
 
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, "Passkey Without PRF");
-  expect(storedBundle.kdf).toBeNull();
-  expect(storedBundle.passkeyAccess?.credentials).toEqual([]);
-  expect(storedGrant).toBeDefined();
+  expect(grantServer.getBundle().kdf).toBeNull();
+  expect(grantServer.getBundle().passkeyAccess?.credentials).toEqual([]);
+  expect(grantServer.getGrant()).toBeDefined();
   const note = { ...createItem(), title: "Zero-PRF synced note" };
   await save(note);
   await syncNow();
@@ -225,37 +167,8 @@ it("approves a new pending device with verification code + ECDH grant and reject
   const approverId = crypto.randomUUID();
   const newDeviceId = crypto.randomUUID();
   const newPair = await generateDeviceKeyPair(newDeviceId);
-  let approvedBody: Record<string, unknown> | undefined;
   let loseResponse = true;
-  let targetStatus: "pending" | "approved" = "pending";
-  let approveCalls = 0;
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
-      if (path === "/api/auth/register/verify") {
-        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
-      }
-      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
-      if (path === `/api/devices/${newDeviceId}/approve`) {
-        approveCalls++;
-        const userId = requireValue(useVault.getState().bundle).id;
-        expect((await loadDeviceTrust(currentDb(), userId)).pendingPins).toEqual([
-          devicePin(newPair),
-        ]);
-        const body = jsonBody(init);
-        expect(Boolean(body.renewApproval)).toBe(targetStatus === "approved");
-        targetStatus = "approved";
-        approvedBody = body;
-        if (loseResponse) throw new Error("approval response lost");
-        return Response.json({ ok: true });
-      }
-      if (path === "/api/workspaces") return Response.json([]);
-      return Response.json({ events: [], cursor: 0, more: false });
-    }),
-  );
+  const approveServer = stubDeviceApprovalServer(approverId, newDeviceId, () => loseResponse);
 
   await createSyncedVault(recovery);
   const pendingTarget = {
@@ -274,19 +187,17 @@ it("approves a new pending device with verification code + ECDH grant and reject
   );
   const store = currentDb();
   const userId = requireValue(useVault.getState().bundle).id;
-  const failPin = (key: string) => {
-    if (key === `deviceTrust:${userId}`) throw new Error("pin storage failed");
-  };
+  const failPin = failCreatingMetaKey(`deviceTrust:${userId}`, "pin storage failed");
   store.meta.hook("creating", failPin);
-  try {
-    await expect(approveDevice(pendingTarget, request)).rejects.toThrow("pin storage failed");
-    expect(approveCalls).toBe(0);
-  } finally {
-    store.meta.hook("creating").unsubscribe(failPin);
-  }
+  onTestFinished(() => store.meta.hook("creating").unsubscribe(failPin));
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow("pin storage failed");
+  expect(approveServer.getApproveCalls()).toBe(0);
+  store.meta.hook("creating").unsubscribe(failPin);
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
-  expect(approveCalls).toBe(1);
-  expect(targetStatus).toBe("approved");
+  expect(approveServer.getApproveCalls()).toBe(1);
+  expect(approveServer.getLastPendingPins()).toEqual([devicePin(newPair)]);
+  expect(approveServer.getLastRenewFlag()).toBe(false);
+  expect(approveServer.getTargetStatus()).toBe("approved");
   expect(await loadDeviceTrust(store, userId)).toMatchObject({
     pins: [],
     pendingPins: [devicePin(newPair)],
@@ -297,17 +208,18 @@ it("approves a new pending device with verification code + ECDH grant and reject
     [userId, newPair.deviceId, newPair.signPublicKey, newPair.encryptPublicKey].join("."),
   );
   expect((await loadDeviceTrust(store, userId)).pendingPins).toBeUndefined();
-  expect(approveCalls).toBe(1);
+  expect(approveServer.getApproveCalls()).toBe(1);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
   ).toEqual([devicePin(newPair)]);
+  const approvedBody = approveServer.getApprovedBody();
   expect(approvedBody).toMatchObject({
     targetKeyFingerprint: newPair.fingerprint,
     expectedAccessKeyVersion: 1,
     grant: expect.objectContaining({ targetDeviceId: newDeviceId }) as unknown,
   });
   const storedId = v.parse(recordSchema, (await currentDb().meta.get("deviceIdentity"))?.value);
-  const createdBundleId = useVault.getState().bundle?.id ?? "";
+  const createdBundleId = requireValue(useVault.getState().bundle).id;
   expect(
     await verifyDeviceGrantSignature({
       grant: v.parse(deviceKeyGrantSchema, approvedBody?.grant),
@@ -319,7 +231,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   ).toBe(true);
   await rememberRevokedDevices(store, userId, [newDeviceId]);
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow("失効");
-  expect(approveCalls).toBe(1);
+  expect(approveServer.getApproveCalls()).toBe(1);
 });
 
 it("recovers a pending device after losing all devices and keeps independent passkey sessions on revoke", async () => {
@@ -360,15 +272,7 @@ it("recovers a pending device after losing all devices and keeps independent pas
       hasGrant: Boolean(storedGrant),
     });
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) {
-        return Response.json({ challenge: "ch-rec", deviceId: pendingDeviceId });
-      }
-      return handlers.get(path)?.(init) ?? Response.json({ events: [], cursor: 0, more: false });
-    }),
-  );
+  stubOptionsAndHandlersFetch(handlers, () => ({ challenge: "ch-rec", deviceId: pendingDeviceId }));
 
   await connect("login");
   expect(useVault.getState().session?.approved).toBe(false);
@@ -439,7 +343,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
       "/api/me",
       () =>
         Response.json({
-          userId: useVault.getState().bundle?.id ?? remoteBundle.id,
+          userId: currentBundleIdOr(remoteBundle.id),
           deviceId: dev1,
           approved: true,
           hasRecoveryKey: true,
@@ -461,36 +365,23 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
     ["/api/workspaces", () => Response.json([])],
   ]);
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(dev1));
-      if (path === "/api/keys" && init?.method === "POST") {
-        rotatePayload = jsonBody(init);
-        remoteBundle = v.parse(keyBundleSchema, rotatePayload.bundle);
-        return Response.json({ version: ++remoteVersion });
-      }
-      if (path === "/api/keys") {
-        return Response.json({ bundle: remoteBundle, version: remoteVersion });
-      }
-      if (path === "/api/sync" && init?.method === "POST") {
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        const event = {
-          item: mutation.item,
-          mutationId: mutation.id,
-          version: mutation.baseVersion + 1,
-          cursor: events.length + 1,
-        };
-        events.push(event);
-        return Response.json(event);
-      }
-      const handler = routes.get(path);
-      return handler ? handler(init) : syncPullResponse(path, events);
-    }),
-  );
+  stubRotateVakFetch({
+    dev1,
+    routes,
+    events,
+    getBundle: () => remoteBundle,
+    setBundle: (next) => {
+      remoteBundle = next;
+    },
+    getVersion: () => remoteVersion,
+    bumpVersion: () => ++remoteVersion,
+    onRotatePayload: (payload) => {
+      rotatePayload = payload;
+    },
+  });
 
   await createSyncedVault(recovery);
-  const currentBundle = useVault.getState().bundle ?? synced.bundle;
+  const currentBundle = requireValue(useVault.getState().bundle);
   await registerRecoveryKey(recovery);
   expect(recoveryRegPayload?.recoveryPublicKey).toBe(
     (await deriveRecoveryAuthKeyPair(recovery, currentBundle.id)).publicKey,
@@ -516,19 +407,7 @@ it("rejects server-substituted target keys/fingerprints during device approval b
   const attackerPair = await generateDeviceKeyPair(pendingId);
   const approveCalls: string[] = [];
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
-      if (path === "/api/auth/register/verify") {
-        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
-      }
-      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
-      if (path.endsWith("/approve")) approveCalls.push(path);
-      return Response.json({ events: [], cursor: 0, more: false });
-    }),
-  );
+  stubRegisterAndRecordApproveFetch(approverId, approveCalls);
 
   await createSyncedVault(recovery);
   const realCode = approvalRequestFor(pendingPair.fingerprint, pendingId);
@@ -580,16 +459,10 @@ it("refuses approving a pending device from a non-passkeyAccess vault", async ()
   const pendingId = crypto.randomUUID();
   const pendingPair = await generateDeviceKeyPair(pendingId);
   const approveCalls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path.endsWith("/approve")) approveCalls.push(path);
-      return Response.json({ ok: true });
-    }),
-  );
+  stubRecordApproveOnlyFetch(approveCalls);
   useVault.setState({
     session: {
-      userId: useVault.getState().bundle?.id ?? crypto.randomUUID(),
+      userId: requireValue(useVault.getState().bundle).id,
       deviceId: approverId,
       approved: true,
     },
@@ -642,15 +515,9 @@ it("pins self-grant approver keys and rejects version/target/recovery spoofing o
 
   let claimResponse: Record<string, unknown> = {};
   let optsDeviceId = deviceId;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/devices/grant/options") {
-        return Response.json({ challenge: "ch-claim", deviceId: optsDeviceId });
-      }
-      if (path === "/api/devices/grant/claim") return Response.json(claimResponse);
-      throw new Error(`Unexpected path: ${path}`);
-    }),
+  stubGrantClaimFetch(
+    () => optsDeviceId,
+    () => claimResponse,
   );
 
   const claimStore = await openAccountStore(userId);
@@ -728,22 +595,14 @@ it("requires a locally pinned rotation signer even when the passkey can unwrap t
     accessKeyVersion: 2,
   });
   let approverSignPublicKey = signer.signPublicKey;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/devices/grant/options") {
-        return Response.json({ challenge: "ch-claim", deviceId: recipient.deviceId });
-      }
-      if (path === "/api/devices/grant/claim") {
-        return Response.json({
-          grant,
-          approverSignPublicKey,
-          recoveryPublicKey: null,
-          targetSignPublicKey: recipient.signPublicKey,
-          targetEncryptPublicKey: recipient.encryptPublicKey,
-        });
-      }
-      throw new Error(`Unexpected path: ${path}`);
+  stubGrantClaimFetch(
+    () => recipient.deviceId,
+    () => ({
+      grant,
+      approverSignPublicKey,
+      recoveryPublicKey: null,
+      targetSignPublicKey: recipient.signPublicKey,
+      targetEncryptPublicKey: recipient.encryptPublicKey,
     }),
   );
   const store = await openAccountStore(userId);
@@ -1162,17 +1021,11 @@ it("stops rotation before wrapping grants when the approved device list differs 
   const rejected = async (confirmation?: RotationRecipients) => {
     deriveBits.mockClear();
     fetchStub.mockClear();
-    await expect(
-      rotate(vaultId, recovery, confirmation ?? (await rotationRecipients())),
-    ).rejects.toThrow("配布先が一致しません");
-    expect(
-      deriveBits.mock.calls.some(([algorithm]) =>
-        typeof algorithm === "string" ? algorithm === "ECDH" : algorithm.name === "ECDH",
-      ),
-    ).toBe(false);
-    expect(
-      fetchStub.mock.calls.some(([path, init]) => path === "/api/keys" && init?.method === "POST"),
-    ).toBe(false);
+    await expect(rotate(vaultId, recovery, await resolveRecipients(confirmation))).rejects.toThrow(
+      "配布先が一致しません",
+    );
+    expect(calledEcdhDeriveBits(deriveBits)).toBe(false);
+    expect(calledKeysPost(fetchStub)).toBe(false);
     expect((await currentDb().bundle())?.passkeyAccess?.keyVersion).toBe(1);
     await openVault(recovery);
   };
@@ -1219,14 +1072,8 @@ it("asks the user to revoke devices when the current recipient count exceeds the
   await expect(rotate(bundle.vaults[0].id, recovery, confirmation)).rejects.toThrow(
     "鍵を配布できる承認済み端末は64台までです。「アカウントと端末」で不要な端末を失効し、配布先を確認し直してください",
   );
-  expect(
-    deriveBits.mock.calls.some(([algorithm]) =>
-      typeof algorithm === "string" ? algorithm === "ECDH" : algorithm.name === "ECDH",
-    ),
-  ).toBe(false);
-  expect(
-    fetchStub.mock.calls.some(([path, init]) => path === "/api/keys" && init?.method === "POST"),
-  ).toBe(false);
+  expect(calledEcdhDeriveBits(deriveBits)).toBe(false);
+  expect(calledKeysPost(fetchStub)).toBe(false);
   expect(await currentDb().bundle()).toEqual(bundle);
   expect(state.bundle).toEqual(bundle);
   expect(state.version).toBe(1);
@@ -1241,22 +1088,9 @@ it("resolves a failed approval rejected by another device without trusting a hid
   const state = emptyCloudState(dev1);
   const cloud = createCloudStub(state);
   let rejected = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === `/api/devices/${dev2}/approve`) {
-        return Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 });
-      }
-      if (path === `/api/devices/${dev2}/reject`) {
-        rejected = true;
-        state.devices = state.devices.map((device) =>
-          device.id === dev2 ? { ...device, status: "rejected" } : device,
-        );
-        return Response.json({ ok: true });
-      }
-      return cloud(path, init);
-    }),
-  );
+  stubApproveConflictRejectFetch(state, cloud, dev2, () => {
+    rejected = true;
+  });
   const prf = await prfPasskey("registration-response");
   passkey.authentication.mockResolvedValue(prf.assertion);
   await createSyncedVault(recovery);
@@ -1462,31 +1296,15 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
     releaseSync = resolve;
   });
   const baseFetch = createCloudStub(state);
-  let pullStarted = false;
-  let syncReleased = false;
-  let rotateCallsBeforeSyncEnds = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith("/api/sync?") && !pullStarted) {
-        pullStarted = true;
-        await blockedSync;
-        syncReleased = true;
-      }
-      if (path === "/api/keys" && init?.method === "POST" && !syncReleased) {
-        rotateCallsBeforeSyncEnds++;
-      }
-      return baseFetch(path, init);
-    }),
-  );
+  const syncGate = stubBlockedSyncBeforeRotateFetch(baseFetch, blockedSync);
   const inFlight = syncNow();
-  await expect.poll(() => pullStarted).toBe(true);
+  await expect.poll(() => syncGate.hasPullStarted()).toBe(true);
   const pendingRotate = rotate(vaultId, recovery, await rotationRecipients());
   await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(rotateCallsBeforeSyncEnds).toBe(0);
+  expect(syncGate.getRotateCallsBeforeSyncEnds()).toBe(0);
   releaseSync();
   await Promise.all([inFlight, pendingRotate]);
-  expect(rotateCallsBeforeSyncEnds).toBe(0);
+  expect(syncGate.getRotateCallsBeforeSyncEnds()).toBe(0);
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(4);
 });
 
@@ -1541,27 +1359,7 @@ it("rejects accessKeyVersion rollback and stale-generation DeviceKeyGrant replay
   await lockVault();
   await currentDb().meta.put({ key: "bundle", value: synced.bundle });
   await currentDb().meta.put({ key: "keyVersion", value: 1 });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(dev1));
-      if (path === "/api/auth/login/verify" || path === "/api/me") {
-        return Response.json({ userId: synced.bundle.id, deviceId: dev1, approved: true });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: v2.bundle, version: 2 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/devices/grant/claim") {
-        return Response.json({
-          grant: v1Grant,
-          approverSignPublicKey: pair1.signPublicKey,
-          recoveryPublicKey: null,
-          targetSignPublicKey: pair1.signPublicKey,
-          targetEncryptPublicKey: pair1.encryptPublicKey,
-        });
-      }
-      return syncPullResponse(path, []);
-    }),
-  );
+  stubStaleGrantLoginFetch({ dev1, userId: synced.bundle.id, v2Bundle: v2.bundle, v1Grant, pair1 });
   passkey.authentication.mockResolvedValueOnce((await prfPasskey("other-prf")).assertion);
   await expect(connect("login")).rejects.toThrow("世代");
   expect(useVault.getState().phase).toBe("locked");
@@ -1598,8 +1396,6 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
   const replacementDevId = crypto.randomUUID();
   let activeDevId = initialDevId;
   let approved = false;
-  let requireReauthOnce = true;
-  let failSelfGrantOnce = true;
   let storedGrant: DeviceKeyGrant | undefined;
   let lastVerifyPayload: Record<string, unknown> | undefined;
   const events: SyncEvent[] = [
@@ -1626,14 +1422,12 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
     ["/api/me", () => meResponse()],
     [
       "/api/devices/recover/options",
-      () => {
-        if (requireReauthOnce) {
-          requireReauthOnce = false;
+      createOnce403RecoverOptionsHandler(
+        () => activeDevId,
+        () => {
           activeDevId = replacementDevId;
-          return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
-        }
-        return Response.json({ challenge: "rec-ch-2", deviceId: activeDevId });
-      },
+        },
+      ),
     ],
     [
       "/api/devices/recover/verify",
@@ -1648,14 +1442,9 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
     ],
     [
       "/api/devices/grant/self",
-      (init) => {
-        if (failSelfGrantOnce) {
-          failSelfGrantOnce = false;
-          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
-        }
-        storedGrant = v.parse(deviceKeyGrantSchema, jsonBody(init).grant);
-        return Response.json({ ok: true });
-      },
+      createOnce503SelfGrantHandler((grant) => {
+        storedGrant = grant;
+      }),
     ],
     [
       "/api/devices/grant/options",
@@ -1679,15 +1468,7 @@ it("retries REAUTH_REQUIRED on recoverDevice, commits deviceIdentity, pulls note
     ["/api/workspaces", () => Response.json([])],
   ]);
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/login/options")) {
-        return Response.json({ challenge: "login-ch", deviceId: activeDevId });
-      }
-      return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
-    }),
-  );
+  stubLoginOptionsAndHandlersFetch(handlers, () => activeDevId, events);
 
   // 1. Wrong recovery key formats and wrong 43-char recovery key fail before approving
   await connect("login");
@@ -1752,28 +1533,7 @@ it("keeps server-approved vault locked without user-provided confirmation", asyn
 
   const devId = crypto.randomUUID();
   let approved = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path.endsWith("/login/options")) {
-        return Response.json({ challenge: "login-ch", deviceId: devId });
-      }
-      if (path === "/api/auth/login/verify" || path === "/api/me") {
-        return Response.json({
-          userId: synced.bundle.id,
-          deviceId: devId,
-          approved,
-          hasGrant: true,
-        });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/devices/grant/options") {
-        return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
-      }
-      return syncPullResponse(path, []);
-    }),
-  );
+  stubUnconfirmedApprovedLoginFetch(devId, synced.bundle, () => approved);
 
   passkey.authentication.mockResolvedValueOnce({ id: "cred-1", clientExtensionResults: {} });
   await connect("login");
@@ -1796,9 +1556,7 @@ it.for([false, true])(
   async (prf) => {
     const target = await generateDeviceKeyPair(crypto.randomUUID());
     const approver = await generateDeviceKeyPair(crypto.randomUUID());
-    const credential = prf
-      ? { id: "cred-1", key: await derivePasskeyKey(new Uint8Array(32).fill(7), "cred-1") }
-      : undefined;
+    const credential = await optionalPrfCredential(prf);
     const synced = await setupSyncedVault(generateRecoveryKey(), credential);
     const claimedSign = approver.signPublicKey;
     const grant = await wrapVaultAccessKeyForDevice({
@@ -1848,22 +1606,11 @@ it.for([false, true])(
       ["/api/devices/grant/self", () => Response.json({ ok: true })],
       ["/api/workspaces", () => Response.json([])],
     ]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (path: string) => {
-        calls.push(path);
-        return handlers.get(path)?.() ?? syncPullResponse(path, []);
-      }),
-    );
+    stubRecordingHandlersFetch(handlers, calls);
     const targetStore = await openAccountStore(synced.bundle.id);
     registerAccount(synced.bundle.id, "cloud", true);
     await targetStore.meta.put({ key: "deviceIdentity", value: target });
-    if (prf) {
-      passkey.authentication.mockResolvedValueOnce({
-        id: "cred-1",
-        clientExtensionResults: { prf: { results: { first: new Uint8Array(32).fill(7).buffer } } },
-      });
-    }
+    mockOptionalPrfAuthentication(prf);
 
     await connect("login");
     const request = requireValue(await loadApprovalRequest(targetStore, session));
@@ -1939,19 +1686,15 @@ it.for(["closed", "expired"] as const)(
     let request: OobApprovalRequest;
     let requestMac: string;
     let approveCalls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (path: string, init?: RequestInit) => {
-        if (path === `/api/devices/approval/${payload.requestId}`) {
-          return Response.json({ request, requestMac });
-        }
-        if (path === `/api/devices/${peer.deviceId}/approve`) {
-          approveCalls++;
-          return Response.json({ ok: true });
-        }
-        return cloud(path, init);
-      }),
-    );
+    stubOobApprovalFetch({
+      cloud,
+      requestId: payload.requestId,
+      peerDeviceId: peer.deviceId,
+      getApproval: () => ({ request, requestMac }),
+      onApprove: () => {
+        approveCalls++;
+      },
+    });
     await createSyncedVault(generateRecoveryKey());
     const issuedAt = Date.now();
     request = {
@@ -1971,92 +1714,99 @@ it.for(["closed", "expired"] as const)(
     const assertion = { id: "authentication-response", clientExtensionResults: {} };
     passkey.authentication.mockClear();
     passkey.authentication.mockImplementationOnce(async () => {
-      if (outcome === "closed") incomingApproval.clear(payload.requestId);
-      else incomingApproval.limit(payload.requestId, performance.now() - 1);
+      invalidateIncomingApproval(outcome, payload.requestId);
       return assertion;
     });
-    try {
-      await expect(approveDevice(target, payload)).rejects.toThrow("承認リクエスト");
-      expect(passkey.authentication).toHaveBeenCalledOnce();
-      expect(approveCalls).toBe(0);
-      const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
-      expect(trust.pins).toEqual([]);
-      expect(trust.pendingPins).toBeUndefined();
-    } finally {
-      incomingApproval.clear();
-    }
+    onTestFinished(() => incomingApproval.clear());
+    await expect(approveDevice(target, payload)).rejects.toThrow("承認リクエスト");
+    expect(passkey.authentication).toHaveBeenCalledOnce();
+    expect(approveCalls).toBe(0);
+    const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
+    expect(trust.pins).toEqual([]);
+    expect(trust.pendingPins).toBeUndefined();
   },
 );
 
-it.for([false, true])(
-  "automatically issues only one QR request when the response is lost: %s",
-  async (loseResponse) => {
-    const target = await generateDeviceKeyPair(crypto.randomUUID());
-    const session = { userId: crypto.randomUUID(), deviceId: target.deviceId, approved: false };
-    const store = await openAccountStore(session.userId);
-    await store.meta.bulkPut([
-      { key: "deviceIdentity", value: target },
-      { key: "userId", value: session.userId },
-    ]);
-    const registrations: unknown[] = [];
-    const request = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/auth/login/options") {
-        return Response.json({ challenge: "login-ch", deviceId: target.deviceId });
-      }
-      if (path === "/api/auth/login/verify") return Response.json(session);
-      if (path === "/api/devices/approval/options") {
-        return Response.json({
-          challenge: "approval-ch",
-          deviceId: target.deviceId,
-          previousRequestId: null,
-        });
-      }
-      if (path === "/api/devices/approval/register") {
-        registrations.push(await new Response(init?.body).text());
-        if (loseResponse && registrations.length === 1) {
-          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
-        }
-        return Response.json({ ok: true });
-      }
-      throw new Error(`Unexpected request ${path}`);
-    });
-    vi.stubGlobal("fetch", request);
+it("automatically issues only one QR request when registration succeeds", async () => {
+  const target = await generateDeviceKeyPair(crypto.randomUUID());
+  const session = { userId: crypto.randomUUID(), deviceId: target.deviceId, approved: false };
+  const store = await openAccountStore(session.userId);
+  await store.meta.bulkPut([
+    { key: "deviceIdentity", value: target },
+    { key: "userId", value: session.userId },
+  ]);
+  const registrations: unknown[] = [];
+  stubOobRegistrationFetch(target.deviceId, session, registrations, false);
 
-    await connect("login");
-    const original = requireValue(await loadApprovalRequest(store, session));
-    const first = startOobApproval(true);
-    await startOobApproval(true);
-    if (loseResponse) await expect(first).rejects.toThrow();
-    else await first;
+  await connect("login");
+  const original = requireValue(await loadApprovalRequest(store, session));
+  const first = startOobApproval(true);
+  await startOobApproval(true);
+  await first;
 
-    const marker = requireValue(await loadApprovalRequest(store, session));
-    expect(marker.method).toBe("oob");
-    expect(marker.nonce).not.toBe(original.nonce);
-    expect(registrations).toHaveLength(1);
-    const replacement = { ...marker, nonce: createOobApprovalPayload().requestId };
-    await expect(
-      persistOobApprovalRequest(store, session, replacement, {
-        nonce: original.nonce,
-        assertCurrent: () => {
-          throw new Error("A stale request reached the commit");
-        },
-      }),
-    ).resolves.toBe(false);
-    expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  const marker = requireValue(await loadApprovalRequest(store, session));
+  expect(marker.method).toBe("oob");
+  expect(marker.nonce).not.toBe(original.nonce);
+  expect(registrations).toHaveLength(1);
+  const replacement = { ...marker, nonce: createOobApprovalPayload().requestId };
+  await expect(
+    persistOobApprovalRequest(store, session, replacement, {
+      nonce: original.nonce,
+      assertCurrent: () => {
+        throw new Error("A stale request reached the commit");
+      },
+    }),
+  ).resolves.toBe(false);
+  expect(await loadApprovalRequest(store, session)).toEqual(marker);
 
-    if (loseResponse) {
-      expect(runtime.oobApproval).toBeUndefined();
-      await startOobApproval(true);
-      expect(registrations).toHaveLength(1);
-      await startOobApproval();
-      expect(registrations).toHaveLength(2);
-    }
-    const active = requireValue(runtime.oobApproval);
-    expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
-    expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
-    expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
-  },
-);
+  const active = requireValue(runtime.oobApproval);
+  expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
+  expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
+  expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+});
+
+it("automatically issues only one QR request when the first registration response is lost", async () => {
+  const target = await generateDeviceKeyPair(crypto.randomUUID());
+  const session = { userId: crypto.randomUUID(), deviceId: target.deviceId, approved: false };
+  const store = await openAccountStore(session.userId);
+  await store.meta.bulkPut([
+    { key: "deviceIdentity", value: target },
+    { key: "userId", value: session.userId },
+  ]);
+  const registrations: unknown[] = [];
+  stubOobRegistrationFetch(target.deviceId, session, registrations, true);
+
+  await connect("login");
+  const original = requireValue(await loadApprovalRequest(store, session));
+  const first = startOobApproval(true);
+  await startOobApproval(true);
+  await expect(first).rejects.toThrow();
+
+  const marker = requireValue(await loadApprovalRequest(store, session));
+  expect(marker.method).toBe("oob");
+  expect(marker.nonce).not.toBe(original.nonce);
+  expect(registrations).toHaveLength(1);
+  const replacement = { ...marker, nonce: createOobApprovalPayload().requestId };
+  await expect(
+    persistOobApprovalRequest(store, session, replacement, {
+      nonce: original.nonce,
+      assertCurrent: () => {
+        throw new Error("A stale request reached the commit");
+      },
+    }),
+  ).resolves.toBe(false);
+  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+
+  expect(runtime.oobApproval).toBeUndefined();
+  await startOobApproval(true);
+  expect(registrations).toHaveLength(1);
+  await startOobApproval();
+  expect(registrations).toHaveLength(2);
+  const active = requireValue(runtime.oobApproval);
+  expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
+  expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
+  expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+});
 
 it("preserves an explicitly selected manual request even when the automatic nonce matches", async () => {
   const target = await generateDeviceKeyPair(crypto.randomUUID());
@@ -2152,13 +1902,7 @@ it("rolls back verified OOB approval when its deadline elapses during pin persis
     ["/api/devices/grant/self", () => Response.json({ ok: true })],
     ["/api/workspaces", () => Response.json([])],
   ]);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      calls.push(path);
-      return handlers.get(path)?.() ?? syncPullResponse(path, []);
-    }),
-  );
+  stubRecordingHandlersFetch(handlers, calls);
   const store = await openAccountStore(session.userId);
   registerAccount(session.userId, "cloud", true);
   await store.meta.put({ key: "deviceIdentity", value: target });
@@ -2173,27 +1917,522 @@ it("rolls back verified OOB approval when its deadline elapses during pin persis
   const deadline = performance.now() + approvalLifetimeMs;
   runtime.setOobApproval({ payload, request, deadline });
   const clock = vi.spyOn(performance, "now");
-  let reachedPin = false;
-  const expire = (key: string) => {
-    if (key === `deviceTrust:${session.userId}`) {
-      reachedPin = true;
-      clock.mockReturnValue(deadline);
-    }
-  };
-  store.meta.hook("creating", expire);
-  try {
-    await expect(confirmDeviceApproval("")).rejects.toThrow("承認リクエスト");
-    expect(reachedPin).toBe(true);
-    expect(await loadApprovalRequest(store, session)).toEqual(marker);
-    expect(await store.bundle()).toBeUndefined();
-    expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);
-    expect(useVault.getState().phase).toBe("locked");
-    expect(calls).not.toContain("/api/devices/grant/self");
-    expect(calls).not.toContain("/api/workspaces");
-    expect(calls.some((path) => path.startsWith("/api/sync"))).toBe(false);
-  } finally {
-    store.meta.hook("creating").unsubscribe(expire);
+  const pinExpiry = expireClockOnCreatingMetaKey(`deviceTrust:${session.userId}`, clock, deadline);
+  store.meta.hook("creating", pinExpiry.hook);
+  onTestFinished(() => {
+    store.meta.hook("creating").unsubscribe(pinExpiry.hook);
     clock.mockRestore();
     runtime.clearOobApproval();
-  }
+  });
+  await expect(confirmDeviceApproval("")).rejects.toThrow("承認リクエスト");
+  expect(pinExpiry.wasReached()).toBe(true);
+  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await store.bundle()).toBeUndefined();
+  expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);
+  expect(useVault.getState().phase).toBe("locked");
+  expect(calls).not.toContain("/api/devices/grant/self");
+  expect(calls).not.toContain("/api/workspaces");
+  expect(calls.some((path) => path.startsWith("/api/sync"))).toBe(false);
 });
+
+function stubZeroPrfGrantServer(deviceId: string) {
+  let storedGrant: DeviceKeyGrant | undefined;
+  let storedBundle!: KeyBundle;
+  let approverSignPub = "";
+  let targetEncryptPub = "";
+  const version = 1;
+  const events: SyncEvent[] = [];
+
+  const routes = new Map<string, (init?: RequestInit) => Response>([
+    ["/api/keys", () => Response.json({ bundle: storedBundle, version })],
+    ["/api/workspaces", () => Response.json([])],
+    [
+      "/api/devices/grant/claim",
+      () =>
+        Response.json({
+          grant: storedGrant,
+          approverSignPublicKey: approverSignPub,
+          recoveryPublicKey: null,
+          targetSignPublicKey: approverSignPub,
+          targetEncryptPublicKey: targetEncryptPub,
+        }),
+    ],
+  ]);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(deviceId));
+      if (path === "/api/auth/register/verify") {
+        const body = jsonBody(init);
+        storedBundle = v.parse(keyBundleSchema, body.bundle);
+        storedGrant = v.parse(deviceKeyGrantSchema, body.deviceGrant);
+        const proof = v.parse(deviceProofSchema, body.deviceProof);
+        approverSignPub = proof.signPublicKey;
+        targetEncryptPub = proof.encryptPublicKey;
+      }
+      if (path.startsWith("/api/auth/") && path.endsWith("/verify")) {
+        return Response.json({
+          userId: storedBundle.id,
+          deviceId,
+          approved: true,
+          deviceKeyEnrolled: true,
+          hasGrant: true,
+          hasRecoveryKey: true,
+        });
+      }
+      if (path === "/api/sync" && init?.method === "POST") {
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        const event = {
+          item: mutation.item,
+          mutationId: mutation.id,
+          version: mutation.baseVersion + 1,
+          cursor: events.length + 1,
+        };
+        events.push(event);
+        return Response.json(event);
+      }
+      return routes.get(path)?.(init) ?? syncPullResponse(path, events);
+    }),
+  );
+
+  return {
+    getBundle: () => storedBundle,
+    getGrant: () => storedGrant,
+  };
+}
+
+function stubDeviceApprovalServer(
+  approverId: string,
+  newDeviceId: string,
+  shouldLoseResponse: () => boolean,
+) {
+  let approvedBody: Record<string, unknown> | undefined;
+  let targetStatus: "pending" | "approved" = "pending";
+  let approveCalls = 0;
+  let lastPendingPins: unknown;
+  let lastRenewFlag: boolean | undefined;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
+      if (path === "/api/auth/register/verify") {
+        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
+      }
+      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+      if (path === `/api/devices/${newDeviceId}/approve`) {
+        approveCalls++;
+        const userId = requireValue(useVault.getState().bundle).id;
+        lastPendingPins = (await loadDeviceTrust(currentDb(), userId)).pendingPins;
+        const body = jsonBody(init);
+        lastRenewFlag = Boolean(body.renewApproval);
+        targetStatus = "approved";
+        approvedBody = body;
+        if (shouldLoseResponse()) throw new Error("approval response lost");
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/workspaces") return Response.json([]);
+      return Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+
+  return {
+    getApprovedBody: () => approvedBody,
+    getTargetStatus: () => targetStatus,
+    getApproveCalls: () => approveCalls,
+    getLastPendingPins: () => lastPendingPins,
+    getLastRenewFlag: () => lastRenewFlag,
+  };
+}
+
+function failCreatingMetaKey(targetKey: string, message: string) {
+  return (key: string) => {
+    if (key === targetKey) throw new Error(message);
+  };
+}
+
+function stubOptionsAndHandlersFetch(
+  handlers: Map<string, (init?: RequestInit) => Response>,
+  getOptions: () => Record<string, unknown>,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(getOptions());
+      return handlers.get(path)?.(init) ?? Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+}
+
+function currentBundleIdOr(fallback: string) {
+  return useVault.getState().bundle?.id ?? fallback;
+}
+
+function stubRotateVakFetch(config: {
+  dev1: string;
+  routes: Map<string, (init?: RequestInit) => Promise<Response> | Response>;
+  events: SyncEvent[];
+  getBundle: () => KeyBundle;
+  setBundle: (next: KeyBundle) => void;
+  getVersion: () => number;
+  bumpVersion: () => number;
+  onRotatePayload: (payload: Record<string, unknown>) => void;
+}) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(config.dev1));
+      if (path === "/api/keys" && init?.method === "POST") {
+        const payload = jsonBody(init);
+        config.onRotatePayload(payload);
+        config.setBundle(v.parse(keyBundleSchema, payload.bundle));
+        return Response.json({ version: config.bumpVersion() });
+      }
+      if (path === "/api/keys") {
+        return Response.json({ bundle: config.getBundle(), version: config.getVersion() });
+      }
+      if (path === "/api/sync" && init?.method === "POST") {
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        const event = {
+          item: mutation.item,
+          mutationId: mutation.id,
+          version: mutation.baseVersion + 1,
+          cursor: config.events.length + 1,
+        };
+        config.events.push(event);
+        return Response.json(event);
+      }
+      const handler = config.routes.get(path);
+      return handler ? handler(init) : syncPullResponse(path, config.events);
+    }),
+  );
+}
+
+function stubRegisterAndRecordApproveFetch(approverId: string, approveCalls: string[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
+      if (path === "/api/auth/register/verify") {
+        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
+      }
+      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+      if (path.endsWith("/approve")) approveCalls.push(path);
+      return Response.json({ events: [], cursor: 0, more: false });
+    }),
+  );
+}
+
+function stubRecordApproveOnlyFetch(approveCalls: string[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/approve")) approveCalls.push(path);
+      return Response.json({ ok: true });
+    }),
+  );
+}
+
+function stubGrantClaimFetch(
+  getDeviceId: () => string,
+  getClaimResponse: () => Record<string, unknown>,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/devices/grant/options") {
+        return Response.json({ challenge: "ch-claim", deviceId: getDeviceId() });
+      }
+      if (path === "/api/devices/grant/claim") return Response.json(getClaimResponse());
+      throw new Error(`Unexpected path: ${path}`);
+    }),
+  );
+}
+
+async function resolveRecipients(confirmation?: RotationRecipients) {
+  return confirmation ?? (await rotationRecipients());
+}
+
+function calledEcdhDeriveBits(deriveBits: { mock: { calls: unknown[][] } }) {
+  return deriveBits.mock.calls.some(([algorithm]) => {
+    if (typeof algorithm === "string") return algorithm === "ECDH";
+    return (
+      typeof algorithm === "object" &&
+      algorithm !== null &&
+      Reflect.get(algorithm, "name") === "ECDH"
+    );
+  });
+}
+
+function calledKeysPost(fetchStub: { mock: { calls: [string, RequestInit?][] } }) {
+  return fetchStub.mock.calls.some(
+    ([path, init]) => path === "/api/keys" && init?.method === "POST",
+  );
+}
+
+function stubApproveConflictRejectFetch(
+  state: CloudStubState,
+  cloud: ReturnType<typeof createCloudStub>,
+  dev2: string,
+  onReject: () => void,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/devices/${dev2}/approve`) {
+        return Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 });
+      }
+      if (path === `/api/devices/${dev2}/reject`) {
+        onReject();
+        state.devices = state.devices.map((device) =>
+          device.id === dev2 ? { ...device, status: "rejected" } : device,
+        );
+        return Response.json({ ok: true });
+      }
+      return cloud(path, init);
+    }),
+  );
+}
+
+function stubBlockedSyncBeforeRotateFetch(
+  baseFetch: ReturnType<typeof createCloudStub>,
+  blockedSync: Promise<void>,
+) {
+  let pullStarted = false;
+  let syncReleased = false;
+  let rotateCallsBeforeSyncEnds = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/api/sync?") && !pullStarted) {
+        pullStarted = true;
+        await blockedSync;
+        syncReleased = true;
+      }
+      if (path === "/api/keys" && init?.method === "POST" && !syncReleased) {
+        rotateCallsBeforeSyncEnds++;
+      }
+      return baseFetch(path, init);
+    }),
+  );
+  return {
+    hasPullStarted: () => pullStarted,
+    getRotateCallsBeforeSyncEnds: () => rotateCallsBeforeSyncEnds,
+  };
+}
+
+function stubStaleGrantLoginFetch({
+  dev1,
+  userId,
+  v2Bundle,
+  v1Grant,
+  pair1,
+}: {
+  dev1: string;
+  userId: string;
+  v2Bundle: KeyBundle;
+  v1Grant: DeviceKeyGrant;
+  pair1: Awaited<ReturnType<typeof generateDeviceKeyPair>>;
+}) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/options")) return Response.json(regOptions(dev1));
+      if (path === "/api/auth/login/verify" || path === "/api/me") {
+        return Response.json({ userId, deviceId: dev1, approved: true });
+      }
+      if (path === "/api/keys") return Response.json({ bundle: v2Bundle, version: 2 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/devices/grant/claim") {
+        return Response.json({
+          grant: v1Grant,
+          approverSignPublicKey: pair1.signPublicKey,
+          recoveryPublicKey: null,
+          targetSignPublicKey: pair1.signPublicKey,
+          targetEncryptPublicKey: pair1.encryptPublicKey,
+        });
+      }
+      return syncPullResponse(path, []);
+    }),
+  );
+}
+
+function createOnce403RecoverOptionsHandler(
+  getActiveDevId: () => string,
+  onFirstRequireReauth: () => void,
+) {
+  let requireReauthOnce = true;
+  return () => {
+    if (requireReauthOnce) {
+      requireReauthOnce = false;
+      onFirstRequireReauth();
+      return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+    }
+    return Response.json({ challenge: "rec-ch-2", deviceId: getActiveDevId() });
+  };
+}
+
+function createOnce503SelfGrantHandler(onGrant: (grant: DeviceKeyGrant) => void) {
+  let failSelfGrantOnce = true;
+  return (init?: RequestInit) => {
+    if (failSelfGrantOnce) {
+      failSelfGrantOnce = false;
+      return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
+    }
+    onGrant(v.parse(deviceKeyGrantSchema, jsonBody(init).grant));
+    return Response.json({ ok: true });
+  };
+}
+
+function stubLoginOptionsAndHandlersFetch(
+  handlers: Map<string, (init?: RequestInit) => Response>,
+  getActiveDevId: () => string,
+  events: SyncEvent[],
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/login/options")) {
+        return Response.json({ challenge: "login-ch", deviceId: getActiveDevId() });
+      }
+      return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
+    }),
+  );
+}
+
+function stubUnconfirmedApprovedLoginFetch(
+  devId: string,
+  bundle: KeyBundle,
+  isApproved: () => boolean,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/login/options")) {
+        return Response.json({ challenge: "login-ch", deviceId: devId });
+      }
+      if (path === "/api/auth/login/verify" || path === "/api/me") {
+        return Response.json({
+          userId: bundle.id,
+          deviceId: devId,
+          approved: isApproved(),
+          hasGrant: true,
+        });
+      }
+      if (path === "/api/keys") return Response.json({ bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      if (path === "/api/devices/grant/options") {
+        return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+      }
+      return syncPullResponse(path, []);
+    }),
+  );
+}
+
+async function optionalPrfCredential(prf: boolean) {
+  if (!prf) return undefined;
+  return { id: "cred-1", key: await derivePasskeyKey(new Uint8Array(32).fill(7), "cred-1") };
+}
+
+function stubRecordingHandlersFetch(handlers: Map<string, () => Response>, calls: string[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      calls.push(path);
+      return handlers.get(path)?.() ?? syncPullResponse(path, []);
+    }),
+  );
+}
+
+function mockOptionalPrfAuthentication(prf: boolean) {
+  if (!prf) return;
+  passkey.authentication.mockResolvedValueOnce({
+    id: "cred-1",
+    clientExtensionResults: { prf: { results: { first: new Uint8Array(32).fill(7).buffer } } },
+  });
+}
+
+function stubOobApprovalFetch({
+  cloud,
+  requestId,
+  peerDeviceId,
+  getApproval,
+  onApprove,
+}: {
+  cloud: ReturnType<typeof createCloudStub>;
+  requestId: string;
+  peerDeviceId: string;
+  getApproval: () => { request: OobApprovalRequest; requestMac: string };
+  onApprove: () => void;
+}) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === `/api/devices/approval/${requestId}`) {
+        return Response.json(getApproval());
+      }
+      if (path === `/api/devices/${peerDeviceId}/approve`) {
+        onApprove();
+        return Response.json({ ok: true });
+      }
+      return cloud(path, init);
+    }),
+  );
+}
+
+function invalidateIncomingApproval(outcome: "closed" | "expired", requestId: string) {
+  if (outcome === "closed") incomingApproval.clear(requestId);
+  else incomingApproval.limit(requestId, performance.now() - 1);
+}
+
+function stubOobRegistrationFetch(
+  deviceId: string,
+  session: { userId: string; deviceId: string; approved: boolean },
+  registrations: unknown[],
+  loseFirstResponse: boolean,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/auth/login/options") {
+        return Response.json({ challenge: "login-ch", deviceId });
+      }
+      if (path === "/api/auth/login/verify") return Response.json(session);
+      if (path === "/api/devices/approval/options") {
+        return Response.json({
+          challenge: "approval-ch",
+          deviceId,
+          previousRequestId: null,
+        });
+      }
+      if (path === "/api/devices/approval/register") {
+        registrations.push(await new Response(init?.body).text());
+        if (loseFirstResponse && registrations.length === 1) {
+          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
+        }
+        return Response.json({ ok: true });
+      }
+      throw new Error(`Unexpected request ${path}`);
+    }),
+  );
+}
+
+function expireClockOnCreatingMetaKey(
+  targetKey: string,
+  clock: { mockReturnValue(value: number): unknown },
+  deadline: number,
+) {
+  let reached = false;
+  return {
+    hook: (key: string) => {
+      if (key === targetKey) {
+        reached = true;
+        clock.mockReturnValue(deadline);
+      }
+    },
+    wasReached: () => reached,
+  };
+}

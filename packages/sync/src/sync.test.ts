@@ -36,8 +36,7 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   const bad = encrypted(good.id);
   const event = await transport.push({ id: bad.revisionId, item: bad, baseVersion: 1 });
   event.version = 999;
-  const validate = async (item: EncryptedItem) =>
-    item.revisionId === bad.revisionId ? ("unauthenticated" as const) : true;
+  const validate = rejectRevisionAsUnauthenticated(bad.revisionId);
   await synchronize(db, transport, undefined, validate);
   expect(await db.items.get(good.id)).toEqual({
     id: good.id,
@@ -67,7 +66,7 @@ it.for(["pull", "conflict"])(
     const transport = server();
     const bad = encrypted();
     await transport.push({ id: bad.revisionId, item: bad, baseVersion: 0 });
-    if (channel === "conflict") await db.save(encrypted(bad.id));
+    await maybeCreateConflict(db, bad.id, channel);
     const before = await db.items.toArray();
     const queued = await db.queue.toArray();
     db.meta.hook("creating", fail);
@@ -247,3 +246,12 @@ const failQuarantineWrite = (key: string) => {
 const failPersistence = () => {
   throw new DOMException("disk full", "QuotaExceededError");
 };
+
+function rejectRevisionAsUnauthenticated(badRevisionId: string) {
+  return async (item: EncryptedItem) =>
+    item.revisionId === badRevisionId ? ("unauthenticated" as const) : true;
+}
+
+async function maybeCreateConflict(db: ReturnType<typeof store>, itemId: string, channel: string) {
+  if (channel === "conflict") await db.save(encrypted(itemId));
+}

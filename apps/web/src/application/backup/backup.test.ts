@@ -346,17 +346,40 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
     { id: good.id, reason: "unauthenticated" },
   ]);
 
-  const { text } = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
-    if (id === good.id) {
-      await db.cacheAttachment(good);
-      return good;
-    }
-    return requireValue(await db.attachments.get(id)).asset;
-  });
+  const { text } = await writeBackup(
+    db,
+    initial.bundle,
+    initial.keys,
+    createCachingAttachmentFetcher(db, good),
+  );
   const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toHaveLength(2);
   expect(await db.quarantinedAttachments()).toEqual([]);
 });
+function createCachingAttachmentFetcher(
+  store: LocalStore,
+  good: Awaited<ReturnType<typeof encryptAttachment>>,
+) {
+  return async (id: string) => {
+    if (id === good.id) {
+      await store.cacheAttachment(good);
+      return good;
+    }
+    return requireValue(await store.attachments.get(id)).asset;
+  };
+}
+function createScopedAttachmentFetcher(
+  requested: string[],
+  sharedAsset: Awaited<ReturnType<typeof encryptAttachment>>,
+  missingRefId: string,
+) {
+  return async (id: string) => {
+    requested.push(id);
+    if (id === sharedAsset.id) return sharedAsset;
+    if (id === missingRefId) throw new ApiError(404, { error: "ATTACHMENT_NOT_FOUND" });
+    throw new Error(`Unexpected fetch for ${id}`);
+  };
+}
 it("preserves unknown keyVersion attachments when backup fails and clears attachment quarantine on restore", async () => {
   const vault = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(vault.id));
@@ -448,12 +471,12 @@ it("exports backups with cross-workspace refs, skips revoked/deleted uncached re
   await db.attachments.put({ id: revokedCached.id, asset: revokedCached, uploaded: 1 });
 
   const requested: string[] = [];
-  const { text, skippedAttachments } = await writeBackup(db, initial.bundle, keys, async (id) => {
-    requested.push(id);
-    if (id === sharedAsset.id) return sharedAsset;
-    if (id === missingRefId) throw new ApiError(404, { error: "ATTACHMENT_NOT_FOUND" });
-    throw new Error(`Unexpected fetch for ${id}`);
-  });
+  const { text, skippedAttachments } = await writeBackup(
+    db,
+    initial.bundle,
+    keys,
+    createScopedAttachmentFetcher(requested, sharedAsset, missingRefId),
+  );
   expect(requested).not.toContain(revokedUncachedId);
   expect(requested).not.toContain(deletedUncachedId);
   expect(skippedAttachments).toBe(1);

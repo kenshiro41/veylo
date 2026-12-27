@@ -76,27 +76,7 @@ it("rejects a registered vault's rotation after logout and can still reconnect",
   useVault.setState({ session: testSession() });
   await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   await currentDb().meta.put({ key: "keyVersion", value: 7 });
-  const fetch = vi.fn(async (path: string) => {
-    if (path.endsWith("/options")) {
-      return Response.json({
-        challenge: "challenge",
-        rp: { name: "Veylo" },
-        user: { id: "user", name: "user", displayName: "user" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        deviceId: crypto.randomUUID(),
-      });
-    }
-    if (path.endsWith("/verify")) {
-      return Response.json({
-        userId: initial.bundle.id,
-        approved: true,
-        deviceId: crypto.randomUUID(),
-      });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 7 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
+  const fetch = createReconnectFetch();
   vi.stubGlobal("fetch", fetch);
   await disconnect();
   fetch.mockClear();
@@ -113,14 +93,17 @@ it("rejects a registered vault's rotation after logout and can still reconnect",
     syncStatus: "同期済み",
   });
 });
+function configureRejectedRotationState(condition: "offline" | "unapproved" | "version-only") {
+  useVault.setState({
+    session: condition === "version-only" ? null : testSession(condition === "offline"),
+  });
+  if (condition === "offline") vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+}
 it.for(["offline", "unapproved", "version-only"] as const)(
   "rejects key changes for a registered vault that is %s",
   async (condition) => {
     await currentDb().meta.put({ key: "keyVersion", value: 7 });
-    useVault.setState({
-      session: condition === "version-only" ? null : testSession(condition === "offline"),
-    });
-    if (condition === "offline") vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    configureRejectedRotationState(condition);
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     await expect(rotate(initial.bundle.vaults[0].id, initial.recoveryKey)).rejects.toThrow(
@@ -196,66 +179,122 @@ it("preserves the old keys and local key version after a failed cloud key CAS", 
   expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: initial.bundle });
   expect(jsonBody(fetch.mock.calls[3][1]).baseVersion).toBe(7);
 });
-it.for([false, true])("persists a reauthenticated cloud rotation (reissue %s)", async (reissue) => {
-  const session = testSession();
-  useVault.setState({ session });
-  await currentDb().meta.put({ key: "keyVersion", value: 7 });
-  const device = await seedCloudDevice(session.deviceId);
-  const nextRecoveryKey = reissue ? generateRecoveryKey() : initial.recoveryKey;
-  let storedBundle = initial.bundle;
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+function createReconnectFetch() {
+  return vi.fn(async (path: string) => {
     if (path.endsWith("/options")) {
       return Response.json({
         challenge: "challenge",
         rp: { name: "Veylo" },
         user: { id: "user", name: "user", displayName: "user" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        deviceId: session.deviceId,
+        deviceId: crypto.randomUUID(),
+      });
+    }
+    if (path.endsWith("/verify")) {
+      return Response.json({
+        userId: initial.bundle.id,
+        approved: true,
+        deviceId: crypto.randomUUID(),
+      });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 7 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+function createCloudRotationFetch(
+  deviceId: string,
+  device: Awaited<ReturnType<typeof seedCloudDevice>>,
+) {
+  let storedBundle = initial.bundle;
+  let lastKeysUpdate: v.InferOutput<typeof keysUpdateSchema> | undefined;
+  let lastKeysRawBody = "";
+  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/options")) {
+      return Response.json({
+        challenge: "challenge",
+        rp: { name: "Veylo" },
+        user: { id: "user", name: "user", displayName: "user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId,
       });
     }
     if (path.endsWith("/verify")) return Response.json({ ok: true });
     if (path === "/api/devices") return Response.json([device]);
     if (path === "/api/keys" && init?.method === "POST") {
-      const request = v.parse(keysUpdateSchema, jsonBody(init));
-      storedBundle = request.bundle;
-      if (reissue) {
-        const change = requireValue(request.recoveryChange);
-        expect(JSON.stringify(jsonBody(init))).not.toContain(nextRecoveryKey);
-        expect(JSON.stringify(jsonBody(init))).not.toContain(initial.recoveryKey);
-        const { recoveryPublicKey, previousSignature, recoverySignature } = change;
-        const { id: userId } = initial.bundle;
-        expect(recoveryPublicKey).toBe(await deriveRecoveryPublicKey(nextRecoveryKey, userId));
-        const transcript = recoveryChangeTranscript({
-          userId,
-          deviceId: session.deviceId,
-          baseVersion: 7,
-          bundle: storedBundle,
-          recoveryPublicKey,
-        });
-        expect(
-          await verifyRecoverySignature(initial.recoveryPublicKey, previousSignature, transcript),
-        ).toBe(true);
-        expect(
-          await verifyRecoverySignature(recoveryPublicKey, recoverySignature, transcript),
-        ).toBe(true);
-      } else {
-        expect(request.recoveryChange).toBeUndefined();
-      }
+      const body = jsonBody(init);
+      lastKeysRawBody = JSON.stringify(body);
+      lastKeysUpdate = v.parse(keysUpdateSchema, body);
+      storedBundle = lastKeysUpdate.bundle;
       return Response.json({ version: 8 });
     }
     if (path === "/api/keys") return Response.json({ bundle: storedBundle, version: 8 });
     if (path === "/api/workspaces") return Response.json([]);
     return Response.json({ events: [], cursor: 0, more: false });
   });
-  vi.stubGlobal("fetch", fetch);
-  const recovery = reissue
-    ? { recoveryKey: initial.recoveryKey, nextRecoveryKey }
-    : initial.recoveryKey;
-  await rotate(initial.bundle.vaults[0].id, recovery, await rotationRecipients());
+  return {
+    fetchMock,
+    getLastKeysUpdate: () => lastKeysUpdate,
+    getLastKeysRawBody: () => lastKeysRawBody,
+    getStoredBundle: () => storedBundle,
+  };
+}
+
+it("persists a reauthenticated cloud rotation without reissuing the recovery key", async () => {
+  const session = testSession();
+  useVault.setState({ session });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
+  const device = await seedCloudDevice(session.deviceId);
+  const server = createCloudRotationFetch(session.deviceId, device);
+  vi.stubGlobal("fetch", server.fetchMock);
+  await rotate(initial.bundle.vaults[0].id, initial.recoveryKey, await rotationRecipients());
+  const request = requireValue(server.getLastKeysUpdate());
+  expect(request.recoveryChange).toBeUndefined();
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(2);
   await lockVault();
-  if (reissue) await expect(openVault(initial.recoveryKey)).rejects.toThrow();
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().phase).toBe("open");
+});
+
+it("persists a reauthenticated cloud rotation with recovery key reissue", async () => {
+  const session = testSession();
+  useVault.setState({ session });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
+  const device = await seedCloudDevice(session.deviceId);
+  const nextRecoveryKey = generateRecoveryKey();
+  const server = createCloudRotationFetch(session.deviceId, device);
+  vi.stubGlobal("fetch", server.fetchMock);
+  await rotate(
+    initial.bundle.vaults[0].id,
+    { recoveryKey: initial.recoveryKey, nextRecoveryKey },
+    await rotationRecipients(),
+  );
+  const request = requireValue(server.getLastKeysUpdate());
+  const change = requireValue(request.recoveryChange);
+  expect(server.getLastKeysRawBody()).not.toContain(nextRecoveryKey);
+  expect(server.getLastKeysRawBody()).not.toContain(initial.recoveryKey);
+  const { recoveryPublicKey, previousSignature, recoverySignature } = change;
+  const { id: userId } = initial.bundle;
+  expect(recoveryPublicKey).toBe(await deriveRecoveryPublicKey(nextRecoveryKey, userId));
+  const transcript = recoveryChangeTranscript({
+    userId,
+    deviceId: session.deviceId,
+    baseVersion: 7,
+    bundle: server.getStoredBundle(),
+    recoveryPublicKey,
+  });
+  expect(
+    await verifyRecoverySignature(initial.recoveryPublicKey, previousSignature, transcript),
+  ).toBe(true);
+  expect(await verifyRecoverySignature(recoveryPublicKey, recoverySignature, transcript)).toBe(
+    true,
+  );
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
+  expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(2);
+  await lockVault();
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow();
   await openVault(nextRecoveryKey);
   expect(useVault.getState().phase).toBe("open");
 });

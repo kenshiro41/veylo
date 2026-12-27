@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import {
   estimateLocalBackupSize,
@@ -39,16 +39,9 @@ it("shows the release version and fetches device data only when device settings 
     .element(page.getByRole("complementary").getByText(version, { exact: true }))
     .not.toBeInTheDocument();
   flushSync(() => useVault.setState({ selected: null, session: testSession() }));
-  const requests = vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
-    if (path === "/api/sessions") return Response.json([managedSession()]);
-    return Response.json([]);
-  });
+  const requests = createSettingsDevicesFetch();
   const deviceRequests = () =>
-    requests.mock.calls
-      .map(([path]) => path)
-      .filter((path) => path === "/api/devices" || path === "/api/sessions");
+    requests.mock.calls.map(([path]) => path).filter(isDeviceOrSessionEndpoint);
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await expect.element(page.getByRole("tablist", { name: "設定セクション" })).toBeVisible();
@@ -78,14 +71,27 @@ it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navi
   expect(tabs).toHaveLength(4);
   for (const tab of tabs) {
     const controls = tab.getAttribute("aria-controls");
-    expect(controls).toBeTruthy();
-    const panel = controls ? document.getElementById(controls) : null;
+    assert(controls, "Expected aria-controls on tab");
+    const panel = document.getElementById(controls);
     expect(panel?.getAttribute("role")).toBe("tabpanel");
     expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
-    const isSelected = tab.getAttribute("aria-selected") === "true";
-    expect(tab.tabIndex).toBe(isSelected ? 0 : -1);
-    expect(panel?.hidden).toBe(!isSelected);
-    if (!isSelected) expect(panel?.childElementCount).toBe(0);
+  }
+  const { selected, unselected } = partitionTabs(tabs);
+  expect(selected).toHaveLength(1);
+  expect(unselected).toHaveLength(3);
+  const [selectedTab] = selected;
+  expect(selectedTab.tabIndex).toBe(0);
+  const selectedControls = selectedTab.getAttribute("aria-controls");
+  assert(selectedControls);
+  expect(document.getElementById(selectedControls)?.hidden).toBe(false);
+  for (const tab of unselected) {
+    expect(tab.getAttribute("aria-selected")).toBe("false");
+    expect(tab.tabIndex).toBe(-1);
+    const controls = tab.getAttribute("aria-controls");
+    assert(controls);
+    const panel = document.getElementById(controls);
+    expect(panel?.hidden).toBe(true);
+    expect(panel?.childElementCount).toBe(0);
   }
   const generalTab = page.getByRole("tab", { name: "データとバックアップ", exact: true });
   const workspacesTab = page.getByRole("tab", { name: "ワークスペース", exact: true });
@@ -279,7 +285,7 @@ it.for([
     await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
     await page
       .getByRole("option", {
-        name: query === "personal" ? query : `「${query}」を追加`,
+        name: tagOptionLabel(query),
         exact: true,
       })
       .click();
@@ -315,34 +321,18 @@ it("requests persistence only on demand and distinguishes site pressure from bac
   await expect.element(request).not.toBeInTheDocument();
 });
 
-it.for(["unsupported", "granted"])(
-  "keeps backup available without an estimate (%s)",
-  async (mode) => {
-    await workspace();
-    if (mode === "unsupported") {
-      const browser: Partial<Navigator> = navigator;
-      vi.spyOn(browser, "storage", "get").mockReturnValue(undefined);
-    } else {
-      vi.spyOn(navigator.storage, "persisted").mockResolvedValue(true);
-      vi.spyOn(navigator.storage, "estimate").mockRejectedValue(new TypeError());
-    }
-    await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-    await expect.element(page.getByText(/サイト全体の使用量を確認できません/)).toBeVisible();
-    await expect
-      .element(
-        page.getByText(
-          mode === "unsupported" ? /永続化を申請できません/ : /永続化が許可されています/,
-        ),
-      )
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "永続化を申請" }))
-      .not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "バックアップを書き出す" }))
-      .toBeEnabled();
-  },
-);
+it.for([
+  { mode: "unsupported" as const, expectedMessage: /永続化を申請できません/ },
+  { mode: "granted" as const, expectedMessage: /永続化が許可されています/ },
+])("keeps backup available without an estimate ($mode)", async ({ mode, expectedMessage }) => {
+  await workspace();
+  stubStorageEstimateMode(mode);
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await expect.element(page.getByText(/サイト全体の使用量を確認できません/)).toBeVisible();
+  await expect.element(page.getByText(expectedMessage)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "永続化を申請" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "バックアップを書き出す" })).toBeEnabled();
+});
 
 it("warns about unsynced changes even when the persistence check fails", async () => {
   await workspace();
@@ -356,3 +346,37 @@ it("warns about unsynced changes even when the persistence check fails", async (
   flushSync(() => useVault.setState({ pending: 0 }));
   await expect.element(page.getByText(/未同期の変更が/)).not.toBeInTheDocument();
 });
+
+function createSettingsDevicesFetch() {
+  return vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
+    if (path === "/api/sessions") return Response.json([managedSession()]);
+    return Response.json([]);
+  });
+}
+
+function isDeviceOrSessionEndpoint(path: unknown) {
+  return path === "/api/devices" || path === "/api/sessions";
+}
+
+function tagOptionLabel(query: string) {
+  return query === "personal" ? query : `「${query}」を追加`;
+}
+
+function stubStorageEstimateMode(mode: "unsupported" | "granted") {
+  if (mode === "unsupported") {
+    const browser: Partial<Navigator> = navigator;
+    vi.spyOn(browser, "storage", "get").mockReturnValue(undefined);
+  } else {
+    vi.spyOn(navigator.storage, "persisted").mockResolvedValue(true);
+    vi.spyOn(navigator.storage, "estimate").mockRejectedValue(new TypeError());
+  }
+}
+
+function partitionTabs(tabs: HTMLButtonElement[]) {
+  return {
+    selected: tabs.filter((tab) => tab.getAttribute("aria-selected") === "true"),
+    unselected: tabs.filter((tab) => tab.getAttribute("aria-selected") !== "true"),
+  };
+}

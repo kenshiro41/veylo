@@ -6,7 +6,7 @@ const leave = () => {
 import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { assert, afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import {
   AUTO_LOCK_STORAGE_KEY,
   readAutoLockMinutes,
@@ -206,7 +206,7 @@ it.for(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
   async (event) => {
     mount();
     vi.setSystemTime(Date.now() + 300001);
-    const target = event === "visibilitychange" ? document : window;
+    const target = lifecycleEventTarget(event);
     target.dispatchEvent(new Event(event));
     await Promise.resolve();
     expect(vault.lock).toHaveBeenCalledOnce();
@@ -219,7 +219,7 @@ it.for(["pagehide", "pageshow"])(
     mount(); // Calling our handler directly avoids closing Vitest's own channel on pagehide.
     const listener = listeners.mock.calls.find(([name]) => name === type)?.[1];
     expect(listener).toBeTypeOf("function");
-    if (typeof listener !== "function") throw new Error("Expected an event listener");
+    assert(typeof listener === "function", "Expected an event listener");
     listener(new PageTransitionEvent(type, { persisted: true }));
     await Promise.resolve();
     expect(vault.lock).toHaveBeenCalledExactlyOnceWith(false, false);
@@ -296,3 +296,7 @@ it("keeps lifecycle subscriptions and the original idle deadline while screens c
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.lock).toHaveBeenCalledOnce();
 });
+
+function lifecycleEventTarget(event: string) {
+  return event === "visibilitychange" ? document : window;
+}

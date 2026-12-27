@@ -54,7 +54,7 @@ it.for([
 ])(
   "rejects unverified requests to %s even when a valid session cookie is present",
   async ([path, method]) => {
-    const response = await call(path, method === "POST" ? {} : undefined, method, {}, false);
+    const response = await call(path, requestBodyForMethod(method), method, {}, false);
     expect(await result(response)).toEqual({
       status: 403,
       body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
@@ -75,13 +75,7 @@ it.for([
 ])(
   "rejects anonymous unverified requests to %s before storage or authentication",
   async ([path, method]) => {
-    const response = await call(
-      path,
-      method === "POST" ? {} : undefined,
-      method,
-      { Cookie: "" },
-      false,
-    );
+    const response = await call(path, requestBodyForMethod(method), method, { Cookie: "" }, false);
     expect(await result(response)).toEqual({
       status: 403,
       body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
@@ -198,8 +192,7 @@ it("fails closed when Siteverify is unavailable or its response is malformed", a
     new Response("{}", { status: 503 }),
     new Response("not JSON"),
   ]) {
-    if (response instanceof Error) fetch.mockRejectedValueOnce(response);
-    else fetch.mockResolvedValueOnce(response);
+    queueFetchOutcome(fetch, response);
     expect(
       await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
     ).toEqual({ status: 503, body: { error: "TURNSTILE_UNAVAILABLE" } });
@@ -246,3 +239,18 @@ it.for([undefined, "", "x".repeat(2049), 123])(
     expect(fetch).not.toHaveBeenCalled();
   },
 );
+
+function requestBodyForMethod(method: string) {
+  return method === "POST" ? {} : undefined;
+}
+
+function queueFetchOutcome(
+  fetchSpy: {
+    mockRejectedValueOnce(v: unknown): unknown;
+    mockResolvedValueOnce(v: Response): unknown;
+  },
+  outcome: Error | Response,
+) {
+  if (outcome instanceof Error) fetchSpy.mockRejectedValueOnce(outcome);
+  else fetchSpy.mockResolvedValueOnce(outcome);
+}

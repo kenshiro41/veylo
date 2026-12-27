@@ -17,10 +17,7 @@ describe("filterEditorBlockCommands", () => {
   it("returns commands grouped in canonical order when query is empty", () => {
     const all = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "");
     expect(all.length).toBe(BLOCK_TYPE_DEFINITIONS.length);
-    const seenGroups: string[] = [];
-    for (const item of all) {
-      if (seenGroups.at(-1) !== item.group) seenGroups.push(item.group);
-    }
+    const seenGroups = distinctAdjacentGroups(all);
     expect(seenGroups).toEqual(["基本", "メディア", "高度なブロック"]);
     expect(all.find((item) => item.key === "callout")?.group).toBe("基本");
     expect(all.find((item) => item.key === "page_link")?.group).toBe("基本");
@@ -59,10 +56,7 @@ describe("filterEditorBlockCommands", () => {
   it("keeps each group contiguous without duplicates on partial queries", () => {
     for (const query of ["a", "h", "list", "見出し"]) {
       const matches = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, query);
-      const seenGroups: string[] = [];
-      for (const item of matches) {
-        if (seenGroups.at(-1) !== item.group) seenGroups.push(item.group);
-      }
+      const seenGroups = distinctAdjacentGroups(matches);
       expect(seenGroups.length).toBeGreaterThan(0);
       expect(new Set(seenGroups).size).toBe(seenGroups.length);
     }
@@ -72,3 +66,11 @@ describe("filterEditorBlockCommands", () => {
     expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "存在しないブロック")).toEqual([]);
   });
 });
+
+function distinctAdjacentGroups(items: Array<{ group: string }>) {
+  const seenGroups: string[] = [];
+  for (const item of items) {
+    if (seenGroups.at(-1) !== item.group) seenGroups.push(item.group);
+  }
+  return seenGroups;
+}

@@ -175,16 +175,21 @@ it("applies the selected palette to the workspace and real editor across theme s
   const topbar = page.getByTestId("topbar");
   const sidebar = page.getByTestId("sidebar");
   const toggle = page.getByRole("button", { name: "テーマ切り替え", exact: true });
-  for (const dark of [true, false, true]) {
-    if (dark !== (localStorage.getItem("veylo-theme") === "dark")) await toggle.click();
-    const paper = dark ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)";
-    const ink = dark ? "rgb(237, 237, 237)" : "rgb(48, 58, 75)";
-    await expect.element(main).toHaveStyle({ backgroundColor: paper });
-    await expect.element(topbar).toHaveStyle({ backgroundColor: paper });
-    await expect.element(sidebar).toHaveStyle({
-      backgroundColor: dark ? "rgb(8, 8, 8)" : "rgb(241, 245, 252)",
-    });
-    await expect.element(editor).toHaveStyle({ backgroundColor: paper, color: ink });
+  for (const theme of [
+    { dark: true, paper: "rgb(0, 0, 0)", ink: "rgb(237, 237, 237)", sidebarBg: "rgb(8, 8, 8)" },
+    {
+      dark: false,
+      paper: "rgb(255, 255, 255)",
+      ink: "rgb(48, 58, 75)",
+      sidebarBg: "rgb(241, 245, 252)",
+    },
+    { dark: true, paper: "rgb(0, 0, 0)", ink: "rgb(237, 237, 237)", sidebarBg: "rgb(8, 8, 8)" },
+  ]) {
+    await ensureThemeMode(toggle, theme.dark);
+    await expect.element(main).toHaveStyle({ backgroundColor: theme.paper });
+    await expect.element(topbar).toHaveStyle({ backgroundColor: theme.paper });
+    await expect.element(sidebar).toHaveStyle({ backgroundColor: theme.sidebarBg });
+    await expect.element(editor).toHaveStyle({ backgroundColor: theme.paper, color: theme.ink });
     const style = getComputedStyle(editor.element());
     expect(style.getPropertyValue("--bn-colors-editor-background").trim()).toBe(
       style.getPropertyValue("--paper").trim(),
@@ -255,3 +260,7 @@ it("locks and unlocks a page, switches editor and metadata to read-only, and per
   await expect.element(page.getByRole("button", { name: "削除", exact: true })).toBeVisible();
   expect(useVault.getState().items.find((item) => item.id === a.id)?.locked).toBe(false);
 });
+
+async function ensureThemeMode(toggle: ReturnType<typeof page.getByRole>, dark: boolean) {
+  if (dark !== (localStorage.getItem("veylo-theme") === "dark")) await toggle.click();
+}

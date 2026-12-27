@@ -491,13 +491,7 @@ it("commits signed role changes with the key generation and retains member acces
     previous: history.head,
     keyVersions: [2],
   };
-  const viewer = makeRotation(
-    f,
-    recipients.map((recipient) =>
-      recipient.membershipId === membership1 ? { ...recipient, role: "viewer" } : recipient,
-    ),
-    viewerHistory,
-  );
+  const viewer = makeRotation(f, withMemberRole(recipients, membership1, "viewer"), viewerHistory);
   const downgrade = {
     ...viewer,
     baseMetadata: history.envelope,
@@ -690,3 +684,13 @@ it("cleans up only the departing member's grants even if the session expires dur
     expect.objectContaining({ id: workspaceId, rotationPending: true }),
   );
 });
+
+function withMemberRole<T extends { membershipId: string; role: string }>(
+  recipients: readonly T[],
+  membershipId: string,
+  role: T["role"],
+): T[] {
+  return recipients.map((recipient) =>
+    recipient.membershipId === membershipId ? { ...recipient, role } : recipient,
+  );
+}

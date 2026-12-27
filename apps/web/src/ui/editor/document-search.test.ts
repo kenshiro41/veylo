@@ -3,7 +3,7 @@ import { withCollaboration } from "@blocknote/core/yjs";
 import { type ChangeEvent, createElement, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
@@ -325,29 +325,22 @@ describe("in-page search browser integration", () => {
 
     window.scrollTo(0, document.documentElement.scrollHeight);
     await waitTick();
-    const matchRanges = Array.from(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT) ?? []);
+    const matchRanges = highlightRanges(SEARCH_MATCH_HIGHLIGHT);
     expect(matchRanges).toHaveLength(1050);
 
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     await waitTick();
     expect(searchBar.getAttribute("data-search-index")).toBe("1050");
-    const activeRange = Array.from(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT) ?? []).at(0);
+    const activeRange = highlightRanges(SEARCH_ACTIVE_HIGHLIGHT).at(0);
     expect(activeRange instanceof Range).toBe(true);
-    if (!(activeRange instanceof Range)) throw new Error("Expected active body Range");
-    expect(
-      matchRanges.some(
-        (candidate) =>
-          candidate instanceof Range &&
-          candidate.startContainer === activeRange.startContainer &&
-          candidate.startOffset === activeRange.startOffset,
-      ),
-    ).toBe(true);
+    assert(activeRange instanceof Range, "Expected active body Range");
+    expect(hasMatchingRangeStart(matchRanges, activeRange)).toBe(true);
   });
 
   it("does not pull manual scroll back on unrelated parent re-renders or body updates", async () => {
     const blocks = Array.from({ length: 80 }, (_, index) => ({
       type: "paragraph" as const,
-      content: index === 0 ? "先頭の一致ターゲット" : `ダミー行 ${index}`,
+      content: dummySearchParagraphText(index),
     }));
     editor.replaceBlocks(editor.document, blocks);
     const target = createTarget(editor, doc);
@@ -379,7 +372,7 @@ describe("in-page search browser integration", () => {
 
     const lastBlock = editor.document.at(-1);
     expect(lastBlock).toBeDefined();
-    if (!lastBlock) throw new Error("Expected last block");
+    assert(lastBlock, "Expected last block");
     editor.updateBlock(lastBlock, { content: "末尾の無関係な編集" });
     await waitTick();
     expect(window.scrollY).toBe(scrolledY);
@@ -567,3 +560,20 @@ describe("in-page search browser integration", () => {
     }
   });
 });
+
+function highlightRanges(name: string) {
+  return Array.from(CSS.highlights.get(name) ?? []);
+}
+
+function hasMatchingRangeStart(candidates: AbstractRange[], activeRange: Range) {
+  return candidates.some(
+    (candidate) =>
+      candidate instanceof Range &&
+      candidate.startContainer === activeRange.startContainer &&
+      candidate.startOffset === activeRange.startOffset,
+  );
+}
+
+function dummySearchParagraphText(index: number) {
+  return index === 0 ? "先頭の一致ターゲット" : `ダミー行 ${index}`;
+}

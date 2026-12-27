@@ -2,7 +2,7 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import {
   formatApprovalRequest,
@@ -26,6 +26,7 @@ import {
   setupVault,
   setupSyncedVault,
 } from "@veylo/crypto";
+import type { KeyBundle } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { testSession } from "../../../../../tests/fixtures/session";
 import { disposeTestVault } from "../../../../../tests/fixtures/vault-runtime";
@@ -105,6 +106,36 @@ function DialogFromLocation() {
   });
 }
 
+function createRecoveryFetch(syncedBundle: KeyBundle, deviceId: string) {
+  let approved = false;
+  return async (url: string | URL | Request) => {
+    if (url === "/api/devices/recover/options") return Response.json({ challenge: "c", deviceId });
+    if (url === "/api/devices/recover/verify") {
+      approved = true;
+      return Response.json({ approved: true, revokedOtherDevices: true });
+    }
+    if (url === "/api/me") {
+      return Response.json({
+        userId: syncedBundle.id,
+        deviceId,
+        approved,
+        hasRecoveryKey: true,
+      });
+    }
+    if (url === "/api/keys") return Response.json({ bundle: syncedBundle, version: 1 });
+    if (url === "/api/workspaces") return Response.json([]);
+    if (url === "/api/devices/grant/self") return Response.json({ ok: true });
+    return Response.json({ events: [], cursor: 0, more: false });
+  };
+}
+
+function createRouteJsonFetch(routes: Record<string, unknown>, fallback: unknown = { ok: true }) {
+  return async (url: string | URL | Request) => {
+    const key = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+    return Response.json(key in routes ? routes[key] : fallback);
+  };
+}
+
 it("surfaces existing-account login cleanly at top level on new setup gate", async () => {
   renderWithQuery(createElement(Gate, { onRestore: vi.fn(), showError: true }));
   await expect
@@ -130,36 +161,18 @@ it("displays a full approval link on pending devices and supports 2FA recovery",
     session,
     pair,
   );
+  assert(request);
   registerAccount(synced.bundle.id, "cloud", true);
   await (await openAccountStore(synced.bundle.id)).meta.put({ key: "deviceIdentity", value: pair });
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   useVault.setState({ session, approvalRequest: request });
-  let approved = false;
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices/recover/options") return Response.json({ challenge: "c", deviceId });
-    if (url === "/api/devices/recover/verify") {
-      approved = true;
-      return Response.json({ approved: true, revokedOtherDevices: true });
-    }
-    if (url === "/api/me") {
-      return Response.json({
-        userId: synced.bundle.id,
-        deviceId,
-        approved,
-        hasRecoveryKey: true,
-      });
-    }
-    if (url === "/api/keys") return Response.json({ bundle: synced.bundle, version: 1 });
-    if (url === "/api/workspaces") return Response.json([]);
-    if (url === "/api/devices/grant/self") return Response.json({ ok: true });
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
+  fetch.mockImplementation(createRecoveryFetch(synced.bundle, deviceId));
 
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
   await page.getByText("手動で承認する", { exact: true }).click();
   await page.getByRole("button", { name: "承認リンクをコピー", exact: true }).click();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(
-    `${location.origin}/#approve-device=${request && formatApprovalRequest(request)}`,
+    `${location.origin}/#approve-device=${formatApprovalRequest(request)}`,
   );
   await page.getByText("承認済み端末が使えない場合", { exact: true }).click();
   await page.getByLabelText("復旧キー", { exact: true }).fill(recovery);
@@ -192,9 +205,9 @@ it("reads the full approval request from a link and supports rejection", async (
   const originalUrl = location.href;
   await openAccountStore(session.userId);
   useVault.setState({ session });
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") {
-      return Response.json([
+  fetch.mockImplementation(
+    createRouteJsonFetch({
+      "/api/devices": [
         {
           id: pendingId,
           name: "Unknown PC",
@@ -205,55 +218,52 @@ it("reads the full approval request from a link and supports rejection", async (
           encryptPublicKey: pendingPair.encryptPublicKey,
           keyFingerprint: pendingPair.fingerprint,
         },
-      ]);
-    }
-    if (url === "/api/auth/reauth/options") {
-      return Response.json({ challenge: "ch", deviceId: crypto.randomUUID() });
-    }
-    return Response.json({ ok: true });
-  });
+      ],
+      "/api/auth/reauth/options": { challenge: "ch", deviceId: crypto.randomUUID() },
+    }),
+  );
   window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
-  try {
-    renderWithQuery(createElement(DialogFromLocation));
-    await expect.element(page.getByText("Unknown PC", { exact: true })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "この端末を承認", exact: true }))
-      .toBeEnabled();
-    await page.getByRole("button", { name: "拒否", exact: true }).click();
-    await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
-    expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pendingId}/reject`)).toBe(true);
-  } finally {
-    window.history.replaceState(window.history.state, "", originalUrl);
-  }
+  onTestFinished(() => window.history.replaceState(window.history.state, "", originalUrl));
+  renderWithQuery(createElement(DialogFromLocation));
+  await expect.element(page.getByText("Unknown PC", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "この端末を承認", exact: true }))
+    .toBeEnabled();
+  await page.getByRole("button", { name: "拒否", exact: true }).click();
+  await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
+  expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pendingId}/reject`)).toBe(true);
 });
 
 it("renders deviceType badges and lets unlocked synced users revoke any passkey when >= 2 remain", async () => {
   const currentId = crypto.randomUUID();
   useVault.setState({ session: testSession(true, currentId) });
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") {
-      return Response.json([
-        { id: currentId, name: "Current", status: "approved", createdAt: 1, lastSeenAt: 1 },
-      ]);
-    }
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    return Response.json([
+  fetch.mockImplementation(
+    createRouteJsonFetch(
       {
-        id: "cred-1",
-        name: "MacBook",
-        unlocks: true,
-        deviceType: "multiDevice",
-        backedUp: true,
+        "/api/devices": [
+          { id: currentId, name: "Current", status: "approved", createdAt: 1, lastSeenAt: 1 },
+        ],
+        "/api/sessions": [],
+        "/api/sessions/events": [],
       },
-      {
-        id: "cred-2",
-        name: "SecurityKey",
-        unlocks: false,
-        deviceType: "singleDevice",
-        backedUp: false,
-      },
-    ]);
-  });
+      [
+        {
+          id: "cred-1",
+          name: "MacBook",
+          unlocks: true,
+          deviceType: "multiDevice",
+          backedUp: true,
+        },
+        {
+          id: "cred-2",
+          name: "SecurityKey",
+          unlocks: false,
+          deviceType: "singleDevice",
+          backedUp: false,
+        },
+      ],
+    ),
+  );
   renderWithQuery(createElement(DeviceSettings, { close: vi.fn() }));
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
@@ -310,10 +320,7 @@ it("renders the in-app approval banner and clears the request when the selected 
   await page.getByRole("button", { name: "確認する", exact: true }).click();
   expect(onReview).toHaveBeenCalledOnce();
 
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([pending2]);
-    return Response.json({ ok: true });
-  });
+  fetch.mockImplementation(createRouteJsonFetch({ "/api/devices": [pending2] }));
 
   renderWithQuery(
     createElement(PendingApprovalModal, {
@@ -390,14 +397,13 @@ it("renders the in-app approval banner and clears the request when the selected 
   await expect.element(approveButton).toBeDisabled();
 
   // Reject second device -> calls /api/devices/:id/reject after Passkey reauth
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/auth/reauth/options") {
-      return Response.json({ challenge: "reauth-ch", deviceId: approverId });
-    }
-    if (url === `/api/devices/${pending2Id}/reject`) return Response.json({ ok: true });
-    if (url === "/api/devices") return Response.json([pending1]);
-    return Response.json({ ok: true });
-  });
+  fetch.mockImplementation(
+    createRouteJsonFetch({
+      "/api/auth/reauth/options": { challenge: "reauth-ch", deviceId: approverId },
+      [`/api/devices/${pending2Id}/reject`]: { ok: true },
+      "/api/devices": [pending1],
+    }),
+  );
   await page.getByRole("button", { name: "拒否", exact: true }).click();
   await expect.element(page.getByText("端末の承認を拒否しました", { exact: true })).toBeVisible();
   expect(fetch.mock.calls.some(([u]) => u === `/api/devices/${pending2Id}/reject`)).toBe(true);
@@ -448,12 +454,11 @@ it("keeps pending device unchanged when Passkey reauthentication is cancelled", 
     bundle: synced.bundle,
     session: { ...testSession(true, approverId), userId: synced.bundle.id },
   });
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/auth/reauth/options") {
-      return Response.json({ challenge: "reauth-ch", deviceId: approverId });
-    }
-    return Response.json({ ok: true });
-  });
+  fetch.mockImplementation(
+    createRouteJsonFetch({
+      "/api/auth/reauth/options": { challenge: "reauth-ch", deviceId: approverId },
+    }),
+  );
   vi.mocked(browserAuth.startAuthentication).mockRejectedValueOnce(
     new DOMException("User cancelled", "NotAllowedError"),
   );
@@ -560,7 +565,7 @@ it("keeps pending approval screen without rejection notice on valid manual check
 it("reloads unfinished recovery after remount and distinguishes owners from participants", async () => {
   const { bundle } = await setupSyncedVault(generateRecoveryKey());
   const session = { ...testSession(true), userId: bundle.id };
-  if (!bundle.passkeyAccess) throw new Error("Missing access");
+  assert(bundle.passkeyAccess);
   useVault.setState({
     session,
     bundle: { ...bundle, passkeyAccess: { ...bundle.passkeyAccess, recoveryVersion: 2 } },

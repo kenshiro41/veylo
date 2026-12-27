@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   editPage,
   readPage,
@@ -82,7 +82,7 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     expect(decryptSpy).toHaveBeenCalledTimes(6);
 
     decryptSpy.mockClear();
-    const page2 = await history(item.id, { limit: 3, cursor: page1.nextCursor ?? undefined });
+    const page2 = await history(item.id, { limit: 3, cursor: requireValue(page1.nextCursor) });
     expect(page2.hasMore).toBe(true);
     expect(page2.reset).toBe(false);
     expect(page2.items.map((entry) => entry.item.title)).toEqual([
@@ -93,7 +93,7 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     expect(decryptSpy).toHaveBeenCalledTimes(6);
 
     decryptSpy.mockClear();
-    const page3 = await history(item.id, { limit: 3, cursor: page2.nextCursor ?? undefined });
+    const page3 = await history(item.id, { limit: 3, cursor: requireValue(page2.nextCursor) });
     expect(page3.hasMore).toBe(false);
     expect(page3.reset).toBe(false);
     expect(page3.nextCursor).toBeNull();
@@ -131,23 +131,7 @@ it("maintains paged history order across offline edits, restart, ACK with in-fli
   await save({ ...item, title: "offline-3" });
 
   // Synchronize with an in-flight local edit occurring during push.
-  let pushes = 0;
-  const events: SyncEvent[] = [];
-  const transport = {
-    async push(mutation: Mutation) {
-      if (++pushes === 1) {
-        clock.mockReturnValue(50);
-        await save({ ...item, title: "in-flight-4" });
-      }
-      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
-      events.push(event);
-      return event;
-    },
-    async pull(cursor: number) {
-      const page = events.filter((e) => e.cursor > cursor);
-      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
-    },
-  };
+  const transport = createInFlightSaveTransport(item, clock);
   await synchronize(currentDb(), transport);
   await synchronize(currentDb(), transport);
 
@@ -156,7 +140,7 @@ it("maintains paged history order across offline edits, restart, ACK with in-fli
   expect(firstPage.items.map((entry) => entry.item.title)).toEqual(["in-flight-4", "offline-3"]);
   const secondPage = await history(item.id, {
     limit: 2,
-    cursor: firstPage.nextCursor ?? undefined,
+    cursor: requireValue(firstPage.nextCursor),
   });
   expect(secondPage.hasMore).toBe(false);
   expect(secondPage.items.map((entry) => entry.item.title)).toEqual(["offline-2", "offline-1"]);
@@ -193,20 +177,7 @@ it("detects stale cursor and resets pagination without losing revisions when an 
     releaseAck = resolveGate;
   });
 
-  const events: SyncEvent[] = [];
-  const transport = {
-    async push(mutation: Mutation) {
-      pushStarted();
-      await ackGate;
-      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
-      events.push(event);
-      return event;
-    },
-    async pull(cursor: number) {
-      const page = events.filter((e) => e.cursor > cursor);
-      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
-    },
-  };
+  const transport = createGatedAckTransport(pushStarted, ackGate);
 
   // Hold push of rev-A in flight while saving rev-B and rev-C.
   const syncing = synchronize(currentDb(), transport);
@@ -290,26 +261,17 @@ it("discards in-flight paginated history results when locked during IDB read or 
   const decryptGate = new Promise<void>((resolveGate) => {
     releaseDecrypt = resolveGate;
   });
-  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-  let stopped = false;
-  const decryptMidSpy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
-    const bytes = await origDecrypt(...args);
-    if (!stopped) {
-      stopped = true;
-      await decryptGate;
-    }
-    return bytes;
-  });
+  const midGate = pauseFirstDecrypt(decryptGate);
   const pendingDecrypt = history(item.id, { limit: 2, cursor }).then(
     () => null,
     (error: unknown) => error,
   );
   try {
-    await expect.poll(() => stopped).toBe(true);
+    await expect.poll(midGate.isStopped).toBe(true);
     await lockVault();
   } finally {
     releaseDecrypt();
-    decryptMidSpy.mockRestore();
+    midGate.restore();
   }
   expect(await pendingDecrypt).toBeInstanceOf(Error);
 });
@@ -370,30 +332,15 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   // Fail the retry push (baseVersion=1) with 503 so acknowledge() never runs and epoch bump comes strictly from saveMergedConflict.
   const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   useVault.setState({ session: testSession() });
-  let pushCalls = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/sync") {
-        pushCalls++;
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        if (mutation.baseVersion === 0) {
-          return Response.json({ item: revA, version: 1 }, { status: 409 });
-        }
-        return Response.json({ error: "temporary" }, { status: 503 });
-      }
-      return syncPullResponse(path, []);
-    }),
-  );
+  const pushState = { count: 0 };
+  vi.stubGlobal("fetch", createConflictThen503Fetch(revA, pushState));
   try {
     await expect(syncNow()).rejects.toThrow();
   } finally {
     onlineSpy.mockRestore();
   }
 
-  expect(pushCalls).toBe(2);
+  expect(pushState.count).toBe(2);
   expect(await currentDb().conflicts.count()).toBe(0);
   expect(await currentDb().revisions.get(revA.revisionId)).toMatchObject({
     version: 1,
@@ -445,35 +392,21 @@ it.for(["storage failure", "changed conflict"] as const)(
     await db.conflicts.put(conflict);
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     useVault.setState({ session: testSession() });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (path: string) => {
-        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-        if (path === "/api/workspaces") return Response.json([]);
-        return syncPullResponse(path, []);
-      }),
-    );
+    vi.stubGlobal("fetch", createEmptyHistoryFetch());
     const newerConflict = { ...conflict, version: 2 };
-    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-    if (failure === "storage failure") {
-      db.queue.hook("creating", failAutomaticMerge);
-    } else {
-      vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
-        await db.conflicts.put(newerConflict);
-        return encrypt(...args);
-      });
-    }
+    const { expectedError, expectedConflict } = setupAutoMergeFailure(
+      failure,
+      db,
+      conflict,
+      newerConflict,
+    );
     try {
-      await expect(syncNow()).rejects.toThrow(
-        failure === "storage failure" ? "disk full" : "巻き戻し",
-      );
+      await expect(syncNow()).rejects.toThrow(expectedError);
     } finally {
       db.queue.hook("creating").unsubscribe(failAutomaticMerge);
       online.mockReturnValue(false);
     }
-    expect(await db.conflicts.get(item.id)).toEqual(
-      failure === "storage failure" ? conflict : newerConflict,
-    );
+    expect(await db.conflicts.get(item.id)).toEqual(expectedConflict);
     expect(await db.items.get(item.id)).toEqual(row);
     expect(await db.queue.toArray()).toEqual(queue);
     expect(await db.revisions.toArray()).toEqual(revisions);
@@ -488,88 +421,31 @@ it.for(["storage failure", "changed conflict"] as const)(
   },
 );
 
-it.for(["pending autosave", "diverged document"] as const)(
-  "restores the selected revision into the live CRDT and encrypted storage with %s",
-  async (scenario) => {
-    const parent = createItem();
-    await save(parent);
-    const item = {
-      ...createItem(parent.id),
-      title: "Selected version",
-      tags: ["仕事、個人"],
-      favorite: true,
-      order: 3,
-      blocks: [{ id: "paragraph", type: "paragraph", content: "Selected body" }],
-    };
-    await save(item);
-    const document = await ensurePageDocument(item.id);
-    prepareBody(document);
-    await updatePage(item.id, { blocks: readPage(document).blocks });
-    const selected = requireValue((await history(item.id)).items[0]).item;
-    // An editor changes the shared Y.Doc before its debounced submission updates useVault.
-    const changed = {
-      ...selected,
-      ...(scenario === "diverged document"
-        ? {
-            title: "Different title",
-            icon: "X",
-            tags: [],
-            favorite: false,
-            parentId: null,
-            order: 1,
-          }
-        : {}),
-      blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
-    };
-    editPage(document, changed);
-    if (scenario === "pending autosave") markPageDirty(item.id);
-    expect(readPage(document).blocks).not.toEqual(selected.blocks);
-    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+it("restores the selected revision into the live CRDT and encrypted storage with pending autosave", async () => {
+  const { item, document, selected } = await setupRevisionRestoreCase("pending autosave");
+  const autosave = startPendingAutosaveFlush(item.id, document);
+  onTestFinished(autosave.cleanup);
+  const restored = restoreRevision(selected);
+  vi.advanceTimersByTime(450);
+  vi.useRealTimers();
+  await restored;
+  const submitted = autosave.getSubmitted();
+  assert(submitted, "Expected pending autosave to submit on flush");
+  await submitted;
+  expect(
+    (await history(item.id)).items.some((entry) =>
+      JSON.stringify(entry.item.blocks).includes("Unsubmitted body"),
+    ),
+  ).toBe(true);
+  await expectRestoredRevisionPersisted(item.id, document, selected);
+});
 
-    let submitted: Promise<void> | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
-      if (timer === undefined) return;
-      clearTimeout(timer);
-      timer = undefined;
-      submitted = updatePage(item.id, { blocks: readPage(document).blocks });
-    };
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      if (scenario === "pending autosave") {
-        timer = setTimeout(flush, 450);
-        window.addEventListener("veylo:flush", flush);
-      }
-      const restored = restoreRevision(selected);
-      vi.advanceTimersByTime(450);
-      vi.useRealTimers();
-      await restored;
-      if (scenario === "pending autosave") {
-        expect(submitted).toBeDefined();
-        await submitted;
-        expect(
-          (await history(item.id)).items.some((entry) =>
-            JSON.stringify(entry.item.blocks).includes("Unsubmitted body"),
-          ),
-        ).toBe(true);
-      }
-      expect(readPage(document)).toEqual(selected);
-      expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
-      const encrypted = requireValue(await currentDb().items.get(item.id)).item;
-      const key = requireValue(initial.keys.get(encrypted.vaultId));
-      expect(v.parse(itemSchema, await decryptItem(key, encrypted))).toEqual(selected);
-      expect(useVault.getState().unsaved).toBe(0);
-      await lockVault();
-      await openVault(initial.recoveryKey);
-      expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
-      expect(readPage(await ensurePageDocument(item.id))).toEqual(selected);
-    } finally {
-      window.removeEventListener("veylo:flush", flush);
-      if (timer !== undefined) clearTimeout(timer);
-      vi.useRealTimers();
-    }
-  },
-);
+it("restores the selected revision into the live CRDT and encrypted storage with diverged document", async () => {
+  const { item, document, selected } = await setupRevisionRestoreCase("diverged document");
+  await restoreRevision(selected);
+  expect(readPage(document)).toEqual(selected);
+  await expectRestoredRevisionPersisted(item.id, document, selected);
+});
 
 it("rejects restoration after a failed preceding autosave and preserves the edit through retry", async () => {
   const item = {
@@ -645,20 +521,12 @@ it.for(["page", "permission", "lock", "dirty"] as const)(
     const restore = restoreRevision(selected);
     const rejected = expect(restore).rejects.toThrow();
     const before = useVault.getState();
-    let locking: Promise<void> | undefined;
     try {
-      if (change === "page") useVault.setState({ selected: null });
-      if (change === "permission") {
-        useVault.setState({
-          workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
-        });
-      }
-      if (change === "lock") locking = lockVault();
-      if (change === "dirty") markPageDirty(item.id);
+      const locking = applyRestoreInterruption(change, before, item.id);
       release.resolve();
       await write;
       await rejected;
-      if (locking) await locking;
+      await locking;
       expect(spy).toHaveBeenCalledOnce();
       const row = requireValue(await db.items.get(item.id)).item;
       expect(
@@ -667,8 +535,209 @@ it.for(["page", "permission", "lock", "dirty"] as const)(
       ).toBe("Pending save");
     } finally {
       release.resolve();
-      if (change === "permission") useVault.setState({ workspaces: before.workspaces });
+      restoreWorkspacesAfterInterruption(change, before);
       spy.mockRestore();
     }
   },
 );
+
+function createInFlightSaveTransport(
+  item: ReturnType<typeof createItem>,
+  clock: { mockReturnValue(value: number): unknown },
+) {
+  let pushes = 0;
+  const events: SyncEvent[] = [];
+  return {
+    async push(mutation: Mutation) {
+      if (++pushes === 1) {
+        clock.mockReturnValue(50);
+        await save({ ...item, title: "in-flight-4" });
+      }
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+}
+
+function createGatedAckTransport(pushStarted: () => void, ackGate: Promise<void>) {
+  const events: SyncEvent[] = [];
+  return {
+    async push(mutation: Mutation) {
+      pushStarted();
+      await ackGate;
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+}
+
+function pauseFirstDecrypt(decryptGate: Promise<void>) {
+  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let stopped = false;
+  const spy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const bytes = await origDecrypt(...args);
+    if (!stopped) {
+      stopped = true;
+      await decryptGate;
+    }
+    return bytes;
+  });
+  return {
+    isStopped: () => stopped,
+    restore: () => spy.mockRestore(),
+  };
+}
+
+function createConflictThen503Fetch(revA: SyncEvent["item"], pushState: { count: number }) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/sync") {
+      pushState.count++;
+      const mutation = v.parse(mutationSchema, jsonBody(init));
+      if (mutation.baseVersion === 0) {
+        return Response.json({ item: revA, version: 1 }, { status: 409 });
+      }
+      return Response.json({ error: "temporary" }, { status: 503 });
+    }
+    return syncPullResponse(path, []);
+  });
+}
+
+function createEmptyHistoryFetch() {
+  return vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return syncPullResponse(path, []);
+  });
+}
+
+function setupAutoMergeFailure(
+  failure: string,
+  db: ReturnType<typeof currentDb>,
+  conflict: Parameters<ReturnType<typeof currentDb>["conflicts"]["put"]>[0],
+  newerConflict: Parameters<ReturnType<typeof currentDb>["conflicts"]["put"]>[0],
+) {
+  if (failure === "storage failure") {
+    db.queue.hook("creating", failAutomaticMerge);
+    return { expectedError: "disk full", expectedConflict: conflict };
+  }
+  const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
+    await db.conflicts.put(newerConflict);
+    return encrypt(...args);
+  });
+  return { expectedError: "巻き戻し", expectedConflict: newerConflict };
+}
+
+async function setupRevisionRestoreCase(scenario: "pending autosave" | "diverged document") {
+  const parent = createItem();
+  await save(parent);
+  const item = {
+    ...createItem(parent.id),
+    title: "Selected version",
+    tags: ["仕事、個人"],
+    favorite: true,
+    order: 3,
+    blocks: [{ id: "paragraph", type: "paragraph", content: "Selected body" }],
+  };
+  await save(item);
+  const document = await ensurePageDocument(item.id);
+  prepareBody(document);
+  await updatePage(item.id, { blocks: readPage(document).blocks });
+  const selected = requireValue((await history(item.id)).items[0]).item;
+  const changed = {
+    ...selected,
+    ...(scenario === "diverged document"
+      ? {
+          title: "Different title",
+          icon: "X",
+          tags: [],
+          favorite: false,
+          parentId: null,
+          order: 1,
+        }
+      : {}),
+    blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
+  };
+  editPage(document, changed);
+  if (scenario === "pending autosave") markPageDirty(item.id);
+  expect(readPage(document).blocks).not.toEqual(selected.blocks);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+  return { item, document, selected };
+}
+
+function startPendingAutosaveFlush(
+  itemId: string,
+  document: Awaited<ReturnType<typeof ensurePageDocument>>,
+) {
+  let submitted: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    submitted = updatePage(itemId, { blocks: readPage(document).blocks });
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  timer = setTimeout(flush, 450);
+  window.addEventListener("veylo:flush", flush);
+  return {
+    getSubmitted: () => submitted,
+    cleanup: () => {
+      window.removeEventListener("veylo:flush", flush);
+      if (timer !== undefined) clearTimeout(timer);
+      vi.useRealTimers();
+    },
+  };
+}
+
+async function expectRestoredRevisionPersisted(
+  itemId: string,
+  document: Awaited<ReturnType<typeof ensurePageDocument>>,
+  selected: ReturnType<typeof createItem>,
+) {
+  expect(readPage(document)).toEqual(selected);
+  expect(useVault.getState().items.find((entry) => entry.id === itemId)).toEqual(selected);
+  const encrypted = requireValue(await currentDb().items.get(itemId)).item;
+  const key = requireValue(initial.keys.get(encrypted.vaultId));
+  expect(v.parse(itemSchema, await decryptItem(key, encrypted))).toEqual(selected);
+  expect(useVault.getState().unsaved).toBe(0);
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().items.find((entry) => entry.id === itemId)).toEqual(selected);
+  expect(readPage(await ensurePageDocument(itemId))).toEqual(selected);
+}
+
+function applyRestoreInterruption(
+  change: string,
+  before: ReturnType<typeof useVault.getState>,
+  itemId: string,
+): Promise<void> {
+  if (change === "page") useVault.setState({ selected: null });
+  if (change === "permission") {
+    useVault.setState({
+      workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
+    });
+  }
+  if (change === "lock") return lockVault();
+  if (change === "dirty") markPageDirty(itemId);
+  return Promise.resolve();
+}
+
+function restoreWorkspacesAfterInterruption(
+  change: string,
+  before: ReturnType<typeof useVault.getState>,
+) {
+  if (change === "permission") useVault.setState({ workspaces: before.workspaces });
+}

@@ -5,7 +5,7 @@ import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
 import { createElement, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
@@ -132,7 +132,7 @@ describe("non-mutating insert menu contract", () => {
     await Promise.resolve();
 
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
-    const initialUndoLen = undoManager?.undoStack.length ?? 0;
+    const initialUndoLen = undoStackLength(undoManager);
     const docUpdateSpy = vi.fn();
     doc.on("update", docUpdateSpy);
 
@@ -164,7 +164,7 @@ describe("non-mutating insert menu contract", () => {
     flushSync(() => closeEditorInsertMenu(editor));
     expect(docUpdateSpy).not.toHaveBeenCalled();
     expect(JSON.stringify(editor.document)).toBe(beforeSnapshot);
-    expect(undoManager?.undoStack.length ?? 0).toBe(initialUndoLen);
+    expect(undoStackLength(undoManager)).toBe(initialUndoLen);
 
     doc.off("update", docUpdateSpy);
     doc.destroy();
@@ -201,7 +201,7 @@ describe("EditorSlashMenuView and portal theme boundaries", () => {
   it("exposes listbox, groups, options, key shortcuts, and empty status without stealing focus", () => {
     flushSync(() => root.render(createElement(SlashMenuA11yHarness)));
     const input = container.querySelector("input");
-    if (!input) throw new Error("Missing input");
+    assert(input, "Missing input");
     input.focus();
 
     const listbox = container.querySelector('[role="listbox"]');
@@ -231,14 +231,14 @@ describe("EditorSlashMenuView and portal theme boundaries", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     const menu = container.querySelector(".bn-suggestion-menu");
-    if (!menu) throw new Error("Missing slash menu");
+    assert(menu, "Missing slash menu");
     const themedRoot = menu.closest('.veylo-editor[data-color-scheme="dark"]');
     expect(themedRoot).not.toBeNull();
     expect(getComputedStyle(menu).backgroundColor).toBe("rgb(0, 0, 0)");
     expect(getComputedStyle(menu).color).toBe("rgb(237, 237, 237)");
 
     const floatingWrapper = menu.parentElement;
-    if (!floatingWrapper) throw new Error("Missing floating wrapper");
+    assert(floatingWrapper, "Missing floating wrapper");
     expect(Number(getComputedStyle(floatingWrapper).zIndex)).toBeLessThanOrEqual(70);
     doc.destroy();
   });
@@ -262,9 +262,8 @@ describe("EditorSlashMenuView and portal theme boundaries", () => {
     });
     const outer = container.firstElementChild;
     const list = container.querySelector(".bn-suggestion-menu-list");
-    if (!(outer instanceof HTMLElement) || !(list instanceof HTMLElement)) {
-      throw new Error("Missing containers");
-    }
+    assert(outer instanceof HTMLElement, "Missing outer container");
+    assert(list instanceof HTMLElement, "Missing list container");
     outer.scrollTop = 900;
     list.style.maxHeight = "120px";
     list.style.overflowY = "auto";
@@ -282,3 +281,7 @@ describe("EditorSlashMenuView and portal theme boundaries", () => {
     expect(list.scrollTop).toBeGreaterThan(0);
   });
 });
+
+function undoStackLength(undoManager: { undoStack: unknown[] } | undefined) {
+  return undoManager?.undoStack.length ?? 0;
+}

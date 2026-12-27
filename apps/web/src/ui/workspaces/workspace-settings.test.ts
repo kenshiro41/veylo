@@ -26,7 +26,7 @@ import {
   workspaceKeyBytes,
   wrapWorkspaceKey,
 } from "@veylo/crypto";
-import { keyBundleSchema, requireValue, type Workspace } from "@veylo/shared";
+import { keyBundleSchema, requireValue, type KeyBundle, type Workspace } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
@@ -84,12 +84,57 @@ const mount = () =>
     ),
   );
 
+function createPathMatchFetch(path: string, matchBody: unknown, fallbackBody: unknown) {
+  return vi.fn(async (url: string, _init?: RequestInit) =>
+    Response.json(url === path ? matchBody : fallbackBody),
+  );
+}
+
+function createInvitationsFetch(
+  invitationsPath: string,
+  invitation: { id: string; role: string; expiresAt: number },
+) {
+  let pending = [invitation];
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === invitationsPath) return Response.json(pending);
+    if (url === `${invitationsPath}/${invitation.id}` && init?.method === "DELETE") {
+      pending = [];
+      return Response.json({ ok: true });
+    }
+    return Response.json([]);
+  });
+}
+
+function createRetryMembersFetch(
+  pendingApproval: ReturnType<typeof Promise.withResolvers<Response>>,
+  member: { id: string; userId: string; role: string },
+) {
+  let memberAttempt = 0;
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === "/api/me") return pendingApproval.promise;
+    memberAttempt++;
+    if (memberAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
+    return Response.json([member]);
+  });
+  return { fetchMock, getMemberAttempt: () => memberAttempt };
+}
+
+function createHeldDraftFetch(setupBundle: KeyBundle, getRemoteWorkspaces: () => Workspace[]) {
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/sync" && init?.method === "POST") {
+      return Response.json({ error: "WORKSPACE_READ_ONLY" }, { status: 403 });
+    }
+    if (url === "/api/keys") return Response.json({ bundle: setupBundle, version: 1 });
+    if (url === "/api/workspaces") return Response.json(getRemoteWorkspaces());
+    if (url.startsWith("/api/sync?")) return Response.json({ events: [], cursor: 0, more: false });
+    return Response.json([]);
+  });
+}
+
 it("allows only the owner to set member permissions in the workspace settings", async () => {
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
   const path = `/api/workspaces/${workspaceId}/members`;
-  const fetch = vi.fn(async (url: string, _init?: RequestInit) =>
-    Response.json(url === path ? [member] : { ok: true }),
-  );
+  const fetch = createPathMatchFetch(path, [member], { ok: true });
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ workspaces: [workspace] });
   mount();
@@ -105,9 +150,12 @@ it("allows only the owner to set member permissions in the workspace settings", 
   expect(jsonBody(fetch.mock.calls[1][1])).toEqual({ role: "editor" });
 });
 
-it.for(["viewer", "editor"] as const)(
-  "lists the owner and members without exposing owner controls to a %s",
-  async (role) => {
+it.for([
+  { role: "viewer" as const, roleLabel: "閲覧のみ" },
+  { role: "editor" as const, roleLabel: "編集可" },
+])(
+  "lists the owner and members without exposing owner controls to a $role",
+  async ({ role, roleLabel }) => {
     const ownerId = crypto.randomUUID();
     const member = { id: crypto.randomUUID(), userId: bundle.id, role };
     const path = `/api/workspaces/${workspaceId}/members`;
@@ -119,11 +167,7 @@ it.for(["viewer", "editor"] as const)(
     mount();
     await expect.element(page.getByText(`アカウント ${ownerId} · 所有者`)).toBeVisible();
     await expect
-      .element(
-        page.getByText(
-          `アカウント ${bundle.id}（自分） · ${role === "viewer" ? "閲覧のみ" : "編集可"}`,
-        ),
-      )
+      .element(page.getByText(`アカウント ${bundle.id}（自分） · ${roleLabel}`))
       .toBeVisible();
     await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
     await expect
@@ -148,15 +192,7 @@ it("lists and cancels a specific pending invitation as the owner", async () => {
     expiresAt: Date.now() + 86_400_000,
   };
   const invitations = `/api/workspaces/${workspaceId}/invitations`;
-  let pending = [invitation];
-  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === invitations) return Response.json(pending);
-    if (url === `${invitations}/${invitation.id}` && init?.method === "DELETE") {
-      pending = [];
-      return Response.json({ ok: true });
-    }
-    return Response.json([]);
-  });
+  const fetch = createInvitationsFetch(invitations, invitation);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ workspaces: [workspace] });
   mount();
@@ -201,9 +237,15 @@ it("keeps the workspace name entered while checking server-side device approval"
   await expect.element(page.getByRole("button", { name: "ワークスペースを作成" })).toBeDisabled();
 });
 
-it.for(["unmount", "unapproved"])(
-  "cancels pending member requests after %s without reporting an error",
-  async (reason) => {
+it.for([
+  { reason: "unmount", trigger: () => flushSync(() => root.render(null)) },
+  {
+    reason: "unapproved",
+    trigger: () => flushSync(() => useVault.setState({ session: testSession(false) })),
+  },
+])(
+  "cancels pending member requests after $reason without reporting an error",
+  async ({ trigger }) => {
     let signal: AbortSignal | null | undefined;
     let cancelled = false;
     const fetch = vi.fn((_url: string, options?: RequestInit) => {
@@ -222,8 +264,7 @@ it.for(["unmount", "unapproved"])(
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ workspaces: [workspace] });
     mount();
-    if (reason === "unmount") flushSync(() => root.render(null));
-    else flushSync(() => useVault.setState({ session: testSession(false) }));
+    trigger();
     expect(signal?.aborted).toBe(true);
     expect(cancelled).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -236,13 +277,7 @@ it("reports a failed member list request and allows refetching members", async (
   const pendingSession = { ...testSession(false), userId: bundle.id };
   const pendingApproval = Promise.withResolvers<Response>();
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
-  let memberAttempt = 0;
-  const fetch = vi.fn(async (url: string) => {
-    if (url === "/api/me") return pendingApproval.promise;
-    memberAttempt++;
-    if (memberAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
-    return Response.json([member]);
-  });
+  const { fetchMock: fetch, getMemberAttempt } = createRetryMembersFetch(pendingApproval, member);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: pendingSession });
   mount();
@@ -265,12 +300,23 @@ it("reports a failed member list request and allows refetching members", async (
   await expect
     .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
     .toHaveValue("viewer");
-  expect(memberAttempt).toBe(2);
+  expect(getMemberAttempt()).toBe(2);
 });
 
-it.for(["forbidden", "network"] as const)(
-  "distinguishes loading, %s failure and an empty successful member list",
-  async (failure) => {
+it.for([
+  {
+    failure: "forbidden" as const,
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<Response>>) =>
+      deferred.resolve(Response.json({ error: "forbidden" }, { status: 403 })),
+  },
+  {
+    failure: "network" as const,
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<Response>>) =>
+      deferred.reject(new TypeError("Network error")),
+  },
+])(
+  "distinguishes loading, $failure failure and an empty successful member list",
+  async ({ settle }) => {
     const first = Promise.withResolvers<Response>();
     const fetch = vi.fn(async () => Response.json([]));
     fetch.mockImplementationOnce(() => first.promise);
@@ -280,11 +326,7 @@ it.for(["forbidden", "network"] as const)(
     const owner = page.getByText(`アカウント ${workspace.ownerId} · 所有者（自分）`);
     await expect.element(page.getByText("メンバー一覧を取得しています…")).toBeVisible();
     await expect.element(owner).not.toBeInTheDocument();
-    if (failure === "forbidden") {
-      first.resolve(Response.json({ error: "forbidden" }, { status: 403 }));
-    } else {
-      first.reject(new TypeError("Network error"));
-    }
+    settle(first);
     await expect.element(page.getByText("メンバー一覧を取得できませんでした。")).toBeVisible();
     await expect.element(owner).not.toBeInTheDocument();
     await page.getByRole("button", { name: "メンバー一覧を更新" }).click();
@@ -299,9 +341,7 @@ it.for(["forbidden", "network"] as const)(
 it("preserves members query and invitation link across workspace renames without duplicate fetches", async () => {
   const member = { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" };
   const membersPath = `/api/workspaces/${workspaceId}/members`;
-  const fetch = vi.fn(async (url: string) =>
-    Response.json(url === membersPath ? [member] : { ok: true }),
-  );
+  const fetch = createPathMatchFetch(membersPath, [member], { ok: true });
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ workspaces: [workspace] });
   mount();
@@ -362,15 +402,7 @@ it("reports held drafts queued for sync without an acknowledgement and keeps ori
   await lockVault();
   await openVault(recoveryKey);
   let remoteWorkspaces = [rejoined];
-  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/api/sync" && init?.method === "POST") {
-      return Response.json({ error: "WORKSPACE_READ_ONLY" }, { status: 403 });
-    }
-    if (url === "/api/keys") return Response.json({ bundle: setup.bundle, version: 1 });
-    if (url === "/api/workspaces") return Response.json(remoteWorkspaces);
-    if (url.startsWith("/api/sync?")) return Response.json({ events: [], cursor: 0, more: false });
-    return Response.json([]);
-  });
+  const fetch = createHeldDraftFetch(setup.bundle, () => remoteWorkspaces);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({
     session: { ...testSession(), userId: setup.bundle.id },

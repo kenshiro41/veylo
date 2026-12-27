@@ -173,11 +173,7 @@ it("closing setup preserves verification already in flight for another status ca
 it("does not reopen a challenge for a status response received after closing setup", async () => {
   installWidget();
   const response = Promise.withResolvers<Response>();
-  const fetch = vi.fn(async (path: string) =>
-    path === "/api/turnstile/status"
-      ? response.promise
-      : Response.json({ error: "AUTH_REQUIRED" }, { status: 401 }),
-  );
+  const fetch = createPendingTurnstileStatusFetch(response.promise);
   vi.stubGlobal("fetch", fetch);
   await chooseSync();
   await expect
@@ -256,16 +252,7 @@ it("returns to clearance verification when the register options widget fails", a
   installWidget();
   const fetch = installServer(true);
   const normal = fetch.getMockImplementation();
-  let expired = false;
-  fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/options") {
-      expired = true;
-      return challengeResponse();
-    }
-    if (path === "/api/turnstile/status" && expired) return challengeResponse();
-    if (path === "/api/turnstile/verify") expired = false;
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  fetch.mockImplementation(createExpiredClearanceFetch(normal));
   await chooseSync();
   await expect.element(setupButton()).toBeEnabled();
   await setupButton().click();
@@ -291,10 +278,7 @@ it("retries a cancelled WebAuthn ceremony using the existing clearance", async (
     deviceId: crypto.randomUUID(),
     expiresInMs: 300000,
   };
-  fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/options") return Response.json(options);
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  });
+  fetch.mockImplementation(createRegisterOptionsFallbackFetch(options, normal));
   const cancelled = new DOMException("User cancelled", "NotAllowedError");
   const pendingRetry = Promise.withResolvers<never>();
   passkey.registration
@@ -326,3 +310,36 @@ it("retries a cancelled WebAuthn ceremony using the existing clearance", async (
     2,
   );
 });
+
+function createPendingTurnstileStatusFetch(pending: Promise<Response>) {
+  return vi.fn(async (path: string) =>
+    path === "/api/turnstile/status"
+      ? pending
+      : Response.json({ error: "AUTH_REQUIRED" }, { status: 401 }),
+  );
+}
+
+function createExpiredClearanceFetch(
+  normal: ((path: string, init?: RequestInit) => Promise<Response>) | undefined,
+) {
+  let expired = false;
+  return async (path: string, init?: RequestInit) => {
+    if (path === "/api/auth/register/options") {
+      expired = true;
+      return challengeResponse();
+    }
+    if (path === "/api/turnstile/status" && expired) return challengeResponse();
+    if (path === "/api/turnstile/verify") expired = false;
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  };
+}
+
+function createRegisterOptionsFallbackFetch(
+  options: unknown,
+  normal: ((path: string, init?: RequestInit) => Promise<Response>) | undefined,
+) {
+  return async (path: string, init?: RequestInit) => {
+    if (path === "/api/auth/register/options") return Response.json(options);
+    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  };
+}

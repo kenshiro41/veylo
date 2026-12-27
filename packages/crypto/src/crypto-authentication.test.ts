@@ -31,7 +31,7 @@ it.for([
       ...a,
       content: {
         ...a.content,
-        data: `${a.content.data[0] === "A" ? "B" : "A"}${a.content.data.slice(1)}`,
+        data: flipFirstChar(a.content.data),
       },
     }),
   ],
@@ -250,3 +250,7 @@ it("preserves existing two-vault encrypted backups and recovery migration to pas
     );
   }
 });
+
+function flipFirstChar(data: string) {
+  return `${data[0] === "A" ? "B" : "A"}${data.slice(1)}`;
+}

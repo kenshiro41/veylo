@@ -84,10 +84,20 @@ it("keeps the last unlock credential and prevents a revoked credential from raci
   expect(await accounts.startPasskeySession(session, credential.id, "approved")).toBe(true);
 });
 
+function applyDeviceRaceAction(
+  db: D1AccountRepository,
+  userId: string,
+  deviceId: string,
+  action: "revoke" | "reject" | "approve",
+) {
+  return action === "reject"
+    ? db.rejectDevice(userId, deviceId)
+    : db.changeDevice(userId, deviceId, action);
+}
+
 it.for([
   ["approved", "revoke", "revoked"],
   ["pending", "reject", "rejected"],
-  ["pending", "approve", "approved"],
 ] as const)(
   "does not start a session for a device read as %s after %s wins the race",
   async ([expectedStatus, action, currentStatus]) => {
@@ -104,11 +114,7 @@ it.for([
     });
     const session = legacySession(bundle.id, deviceId, expiresAt);
     const db = new D1AccountRepository(d1, sessionHash, 300_000);
-    const changed =
-      action === "reject"
-        ? await db.rejectDevice(bundle.id, deviceId)
-        : await db.changeDevice(bundle.id, deviceId, action);
-    expect(changed).toBe(true);
+    expect(await applyDeviceRaceAction(db, bundle.id, deviceId, action)).toBe(true);
     expect(
       await accounts.startPasskeySession(session, credential.id, expectedStatus, sessionHash),
     ).toBe(false);
@@ -118,20 +124,43 @@ it.for([
       status: currentStatus,
       lastSeenAt: 1,
     });
-
-    if (currentStatus === "approved") {
-      expect(
-        await accounts.startPasskeySession(session, credential.id, currentStatus, sessionHash),
-      ).toBe(true);
-      expect(await accounts.session(session.id)).toMatchObject({
-        session: { credentialId: credential.id },
-        device: { status: "approved" },
-      });
-      expect((await accounts.deviceById(bundle.id, deviceId))?.lastSeenAt).toBeGreaterThan(1);
-      expect(await accounts.session(sessionHash)).toBeUndefined();
-    }
   },
 );
+
+it("does not start a session for a device read as pending after approve wins the race until retried as approved", async () => {
+  const { bundle, credential, sessionHash, expiresAt } = await register();
+  const deviceId = crypto.randomUUID();
+  await accounts.addDevice({
+    id: deviceId,
+    userId: bundle.id,
+    tokenHash: crypto.randomUUID(),
+    name: "test browser",
+    status: "pending",
+    createdAt: 1,
+    lastSeenAt: 1,
+  });
+  const session = legacySession(bundle.id, deviceId, expiresAt);
+  const db = new D1AccountRepository(d1, sessionHash, 300_000);
+  expect(await db.changeDevice(bundle.id, deviceId, "approve")).toBe(true);
+  expect(await accounts.startPasskeySession(session, credential.id, "pending", sessionHash)).toBe(
+    false,
+  );
+  expect(await accounts.session(session.id)).toBeUndefined();
+  expect(await accounts.session(sessionHash)).toBeDefined();
+  expect(await accounts.deviceById(bundle.id, deviceId)).toMatchObject({
+    status: "approved",
+    lastSeenAt: 1,
+  });
+  expect(await accounts.startPasskeySession(session, credential.id, "approved", sessionHash)).toBe(
+    true,
+  );
+  expect(await accounts.session(session.id)).toMatchObject({
+    session: { credentialId: credential.id },
+    device: { status: "approved" },
+  });
+  expect((await accounts.deviceById(bundle.id, deviceId))?.lastSeenAt).toBeGreaterThan(1);
+  expect(await accounts.session(sessionHash)).toBeUndefined();
+});
 
 it("allows revoking a PRF credential when a non-PRF passkey remains without revoking device approval", async () => {
   const { bundle, sessionHash, credential, deviceId } = await register();

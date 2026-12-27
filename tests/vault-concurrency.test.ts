@@ -30,11 +30,7 @@ registerFixtureHooks();
 it("keeps pages created while a synchronization refresh reads older stored rows", async () => {
   const original = createItem();
   await save(original);
-  mockApi((path, body) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-    return { events: [], cursor: 0, more: false };
-  });
+  mockApi(createSimpleSyncHandler(1, { events: [], cursor: 0, more: false }));
   let release!: () => void;
   const candidateBlocked6 = new Promise<void>((candidateResolve8) => {
     release = candidateResolve8;
@@ -118,25 +114,13 @@ it("syncs each imported revision and attachment once after a failed pending coun
   const db = currentDb();
   vi.spyOn(db, "pendingCount").mockRejectedValueOnce(new Error("count failed"));
   await importNotion(data);
-  let uploads = 0;
-  let pushes = 0;
-  mockApi((path, body) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/files/")) {
-      uploads++;
-      return { id: path.slice("/api/files/".length) };
-    }
-    if (path === "/api/sync" && body) {
-      pushes++;
-      return { item: body.item, mutationId: body.id, version: 1, cursor: pushes };
-    }
-    return { events: [], cursor: 0, more: false };
-  });
+  const counts = { uploads: 0, pushes: 0 };
+  mockApi(createImportSyncHandler(counts));
   useVault.setState({ session: testSession() });
   await syncNow();
   await syncNow();
-  expect(pushes).toBe(data.pages.length);
-  expect(uploads).toBe(data.attachments.length);
+  expect(counts.pushes).toBe(data.pages.length);
+  expect(counts.uploads).toBe(data.attachments.length);
   expect(await db.items.count()).toBe(data.pages.length);
   expect(await db.revisions.count()).toBe(data.pages.length);
   expect(await db.attachments.count()).toBe(data.attachments.length);
@@ -330,15 +314,13 @@ it("presents a deterministic editable tree after concurrent moves create a CRDT 
   await currentDb().items.update(a.id, { version: 1 });
   await currentDb().items.update(b.id, { version: 1 });
   await updatePage(a.id, { parentId: b.id });
-  mockApi((path, body) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) return { item: body.item, mutationId: body.id, version: 2, cursor: 1 };
-    return {
+  mockApi(
+    createSimpleSyncHandler(2, {
       events: [{ item: remote, mutationId: remote.revisionId, version: 2, cursor: 2 }],
       cursor: 2,
       more: false,
-    };
-  });
+    }),
+  );
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items.find((item) => item.id === a.id)?.parentId).toBeNull();
@@ -404,3 +386,26 @@ it("orders remote history by acknowledged version despite a backwards clock", as
     item.title,
   ]);
 });
+
+function createSimpleSyncHandler(version: number, pullResponse: unknown) {
+  return (path: string, body?: Record<string, unknown>) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) return { item: body.item, mutationId: body.id, version, cursor: 1 };
+    return pullResponse;
+  };
+}
+
+function createImportSyncHandler(counts: { uploads: number; pushes: number }) {
+  return (path: string, body?: Record<string, unknown>) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (path.startsWith("/api/files/")) {
+      counts.uploads++;
+      return { id: path.slice("/api/files/".length) };
+    }
+    if (path === "/api/sync" && body) {
+      counts.pushes++;
+      return { item: body.item, mutationId: body.id, version: 1, cursor: counts.pushes };
+    }
+    return { events: [], cursor: 0, more: false };
+  };
+}

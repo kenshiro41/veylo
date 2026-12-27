@@ -1,7 +1,7 @@
 import { StrictMode, createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
 import Panels from "@/ui/panels.client";
@@ -499,7 +499,7 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
     '[data-background-color="blue"] [data-background-color="yellow"][data-text-color="red"]',
   );
   expect(highlight?.textContent).toBe("highlight");
-  if (!highlight) throw new Error("Highlight is missing");
+  assert(highlight, "Highlight is missing");
   expect(getComputedStyle(highlight).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   const first = region?.querySelector("ol > li");
   expect(first?.getAttribute("value")).toBe("3");
@@ -507,33 +507,46 @@ it("retains block and inline colors, toggle contents, divider and list hierarchy
   expect(region?.querySelectorAll("ol > li")).toHaveLength(2);
 });
 
-it.for(["success", "missing", "late"] as const)(
-  "handles %s attachment resolution and releases owned URLs",
-  async (outcome) => {
-    const pending = Promise.withResolvers<string>();
-    mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
-    await previewRevision([
-      { type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } },
-    ]);
-    await page.getByRole("button", { name: "添付を確認" }).click();
-    if (outcome === "missing") {
-      pending.reject(new Error("missing"));
-      await expect.element(page.getByText("添付を取得できませんでした。")).toBeVisible();
-      expect(mocks.releaseAttachmentUrl).not.toHaveBeenCalled();
-      return;
-    }
-    const url = URL.createObjectURL(new Blob(["private"]));
-    if (outcome === "late") flushSync(() => root.render(null));
-    pending.resolve(url);
-    if (outcome === "success") {
-      await expect
-        .element(page.getByRole("link", { name: "添付をダウンロード" }))
-        .toHaveAttribute("href", url);
-      useVault.setState({ phase: "locked" });
-    }
-    await vi.waitFor(() => expect(mocks.releaseAttachmentUrl).toHaveBeenCalledExactlyOnceWith(url));
-  },
-);
+it("handles success attachment resolution and releases owned URLs", async () => {
+  const pending = Promise.withResolvers<string>();
+  mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
+  await previewRevision([
+    { type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } },
+  ]);
+  await page.getByRole("button", { name: "添付を確認" }).click();
+  const url = URL.createObjectURL(new Blob(["private"]));
+  pending.resolve(url);
+  await expect
+    .element(page.getByRole("link", { name: "添付をダウンロード" }))
+    .toHaveAttribute("href", url);
+  useVault.setState({ phase: "locked" });
+  await vi.waitFor(() => expect(mocks.releaseAttachmentUrl).toHaveBeenCalledExactlyOnceWith(url));
+});
+
+it("handles missing attachment resolution without releasing URLs", async () => {
+  const pending = Promise.withResolvers<string>();
+  mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
+  await previewRevision([
+    { type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } },
+  ]);
+  await page.getByRole("button", { name: "添付を確認" }).click();
+  pending.reject(new Error("missing"));
+  await expect.element(page.getByText("添付を取得できませんでした。")).toBeVisible();
+  expect(mocks.releaseAttachmentUrl).not.toHaveBeenCalled();
+});
+
+it("handles late attachment resolution after unmount and releases owned URLs", async () => {
+  const pending = Promise.withResolvers<string>();
+  mocks.attachmentUrl.mockReturnValueOnce(pending.promise);
+  await previewRevision([
+    { type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "private.txt" } },
+  ]);
+  await page.getByRole("button", { name: "添付を確認" }).click();
+  const url = URL.createObjectURL(new Blob(["private"]));
+  flushSync(() => root.render(null));
+  pending.resolve(url);
+  await vi.waitFor(() => expect(mocks.releaseAttachmentUrl).toHaveBeenCalledExactlyOnceWith(url));
+});
 
 it("prevents duplicate restoration and permits retry after failure", async () => {
   const pending = Promise.withResolvers<void>();
@@ -558,8 +571,7 @@ it("prevents duplicate restoration and permits retry after failure", async () =>
 it.for(["page", "account"] as const)("discards selected history on %s change", async (scope) => {
   await previewRevision([{ type: "paragraph", content: "Previous private content" }]);
   mocks.history.mockResolvedValue({ items: [], nextCursor: null, hasMore: false, reset: false });
-  if (scope === "page") useVault.setState({ selected: crypto.randomUUID() });
-  else useVault.setState({ accountId: crypto.randomUUID() });
+  switchHistoryScope(scope);
   await expect.element(page.getByText("Previous private content")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "この版を復元" })).not.toBeInTheDocument();
 });
@@ -731,3 +743,8 @@ it("renders pageBreak and table headerCols in PagePreview", async () => {
   expect(table.querySelector('th[scope="row"]')?.textContent).toBe("RowHead");
   expect(table.querySelector("td")?.textContent).toBe("BodyCell");
 });
+
+function switchHistoryScope(scope: "page" | "account") {
+  if (scope === "page") useVault.setState({ selected: crypto.randomUUID() });
+  else useVault.setState({ accountId: crypto.randomUUID() });
+}

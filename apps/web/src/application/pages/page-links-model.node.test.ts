@@ -418,7 +418,7 @@ describe("buildPageMentionCandidates and large page list performance", () => {
     const pages: Item[] = Array.from({ length: 1500 }, (_, index) =>
       makePage({
         id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-        title: index % 10 === 0 ? `重要プロジェクト設計 ${index}` : `通常メモ ${index}`,
+        title: samplePageTitle(index),
         favorite: index === 500,
         order: index,
       }),
@@ -463,3 +463,7 @@ describe("buildPageMentionCandidates and large page list performance", () => {
     expect(backlinks.entries.map((entry) => entry.item.id)).toEqual([pages[1200].id]);
   });
 });
+
+function samplePageTitle(index: number) {
+  return index % 10 === 0 ? `重要プロジェクト設計 ${index}` : `通常メモ ${index}`;
+}

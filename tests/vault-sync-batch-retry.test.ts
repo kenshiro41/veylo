@@ -1,10 +1,11 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { lockVault, openVault, syncNow, useVault } from "@/application/vault.client";
 import { createItem, pageMetadata, type Item } from "../packages/core/src/index";
 import { encryptItem, encryptPageMetadata } from "../packages/crypto/src/index";
+import { type SyncEvent } from "../packages/shared/src/index";
 import { navigationEvent } from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { requireValue } from "./fixtures/required";
@@ -14,7 +15,7 @@ import { currentDb, initial, mockApi, registerFixtureHooks } from "./vault.fixtu
 
 registerFixtureHooks();
 
-it.for(["HTTP", "WebSocket"])(
+it.for(["HTTP", "WebSocket"] as const)(
   "projects interrupted %s batches before publishing sync completion",
   async (transport) => {
     const vaultId = requireValue(useVault.getState().workspaceId);
@@ -49,55 +50,74 @@ it.for(["HTTP", "WebSocket"])(
     ];
     const last = await event({ ...createItem(), title: "B" }, 1, 6);
     const cursors: number[] = [];
-    function pull(cursor: number) {
-      cursors.push(cursor);
-      if (cursor === 6) return { events: [], cursor, more: false };
-      if (cursor === 2) return { events: first, cursor: 5, more: true };
-      if (cursors.length === 2) throw new TypeError("interrupted");
-      return { events: [last], cursor: 6, more: false };
-    }
+    const pull = createInterruptedPull(cursors, first, last);
     const session = testSession();
-    mockApi((path) => {
-      if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-      return pull(Number(new URL(path, location.origin).searchParams.get("cursor")));
-    });
-    if (transport === "WebSocket") {
-      vi.stubGlobal("WebSocket", FakeSocket);
-      const socket = new VaultSocket(
-        { session, changed: vi.fn(), status: vi.fn(), failed: vi.fn(), accessChanged: vi.fn() },
-        vaultId,
-      );
-      socket.selective = true;
-      socket.read = async (cursor, pageId) => {
-        if (pageId) return { events: [], cursor, more: false };
-        const batch = pull(cursor);
-        return { ...batch, events: batch.events.map((e) => navigationEvent(e)) };
-      };
-      runtime.socket = socket;
-    }
+    mockApi(createCursorPullHandler(pull));
+    configureTransport(transport, session, vaultId, pull);
     useVault.setState({ session });
     const completed: string[][] = [];
-    const unsubscribe = useVault.subscribe((state) => {
-      if (state.syncStatus === "同期済み") {
-        completed.push(state.items.map((item) => item.title).toSorted());
-      }
-    });
-    try {
-      await expect(syncNow()).rejects.toThrow("interrupted");
-      expect(completed).toEqual([]);
-      await syncNow();
-      expect(cursors).toEqual([2, 5, 5]);
-      expect(completed[0]).toEqual(["A", "B", "Updated"]);
-      expect(useVault.getState().syncStatus).toBe("同期済み");
-
-      const fullRead = vi.spyOn(db, "itemsByVault");
-      await syncNow();
-      expect(cursors).toEqual([2, 5, 5, 6]);
-      expect(fullRead).not.toHaveBeenCalled();
-    } finally {
+    const unsubscribe = subscribeSyncedTitles(completed);
+    onTestFinished(() => {
       unsubscribe();
       runtime.socket?.close();
       runtime.socket = undefined;
-    }
+    });
+    await expect(syncNow()).rejects.toThrow("interrupted");
+    expect(completed).toEqual([]);
+    await syncNow();
+    expect(cursors).toEqual([2, 5, 5]);
+    expect(completed[0]).toEqual(["A", "B", "Updated"]);
+    expect(useVault.getState().syncStatus).toBe("同期済み");
+
+    const fullRead = vi.spyOn(db, "itemsByVault");
+    await syncNow();
+    expect(cursors).toEqual([2, 5, 5, 6]);
+    expect(fullRead).not.toHaveBeenCalled();
   },
 );
+
+function createInterruptedPull(cursors: number[], first: SyncEvent[], last: SyncEvent) {
+  return (cursor: number) => {
+    cursors.push(cursor);
+    if (cursor === 6) return { events: [], cursor, more: false };
+    if (cursor === 2) return { events: first, cursor: 5, more: true };
+    if (cursors.length === 2) throw new TypeError("interrupted");
+    return { events: [last], cursor: 6, more: false };
+  };
+}
+
+function createCursorPullHandler(pull: ReturnType<typeof createInterruptedPull>) {
+  return (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    return pull(Number(new URL(path, location.origin).searchParams.get("cursor")));
+  };
+}
+
+function configureTransport(
+  transport: "HTTP" | "WebSocket",
+  session: ReturnType<typeof testSession>,
+  vaultId: string,
+  pull: ReturnType<typeof createInterruptedPull>,
+) {
+  if (transport !== "WebSocket") return;
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const socket = new VaultSocket(
+    { session, changed: vi.fn(), status: vi.fn(), failed: vi.fn(), accessChanged: vi.fn() },
+    vaultId,
+  );
+  socket.selective = true;
+  socket.read = async (cursor, pageId) => {
+    if (pageId) return { events: [], cursor, more: false };
+    const batch = pull(cursor);
+    return { ...batch, events: batch.events.map((e) => navigationEvent(e)) };
+  };
+  runtime.socket = socket;
+}
+
+function subscribeSyncedTitles(completed: string[][]) {
+  return useVault.subscribe((state) => {
+    if (state.syncStatus === "同期済み") {
+      completed.push(state.items.map((item) => item.title).toSorted());
+    }
+  });
+}

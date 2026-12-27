@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   applyAppUpdate,
   checkForAppUpdate,
@@ -426,28 +426,41 @@ it("handles activation timeout safely and cancels reload if user edits before co
   expect(reload).not.toHaveBeenCalled();
 });
 
-it("safely ignores an undefined navigator.serviceWorker property (e.g., blocked service workers)", () => {
+function stubUndefinedServiceWorker() {
   const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "serviceWorker");
   const ownOriginal = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
     value: undefined,
   });
-  const reportError = vi.fn();
-  const onRegisterError = vi.fn();
-  try {
-    expect("serviceWorker" in navigator).toBe(true);
-    stop = startServiceWorkerUpdates({ reportError, onRegisterError });
-    expect(reportError).not.toHaveBeenCalled();
-    expect(onRegisterError).not.toHaveBeenCalled();
-    expect(useAppUpdate.getState()).toEqual({ status: "idle" });
-  } finally {
+  return () => {
     if (ownOriginal) {
       Object.defineProperty(navigator, "serviceWorker", ownOriginal);
     } else if (original) {
       Reflect.deleteProperty(navigator, "serviceWorker");
     }
+  };
+}
+
+function dispatchRecoveryTrigger(trigger: "online" | "visibilitychange" | "vite:preloadError") {
+  if (trigger === "visibilitychange") {
+    withDocumentHidden(false, () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    return;
   }
+  window.dispatchEvent(new Event(trigger));
+}
+
+it("safely ignores an undefined navigator.serviceWorker property (e.g., blocked service workers)", () => {
+  onTestFinished(stubUndefinedServiceWorker());
+  const reportError = vi.fn();
+  const onRegisterError = vi.fn();
+  expect("serviceWorker" in navigator).toBe(true);
+  stop = startServiceWorkerUpdates({ reportError, onRegisterError });
+  expect(reportError).not.toHaveBeenCalled();
+  expect(onRegisterError).not.toHaveBeenCalled();
+  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
 });
 
 function createDeferred<T>() {
@@ -534,13 +547,7 @@ it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
     expect(sw.register).toHaveBeenCalledTimes(1);
     expect(useAppUpdate.getState()).toEqual({ status: "idle" });
 
-    if (trigger === "visibilitychange") {
-      withDocumentHidden(false, () => {
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-    } else {
-      window.dispatchEvent(new Event(trigger));
-    }
+    dispatchRecoveryTrigger(trigger);
 
     await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(2));
     expect(onRegisterError).toHaveBeenCalledOnce();

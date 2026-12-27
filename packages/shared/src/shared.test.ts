@@ -513,9 +513,13 @@ it("computes an order-independent workspaceFingerprint while ignoring revoked wo
   );
   const changedMetadata = {
     ...metadata,
-    data: `${metadata.data[0] === "A" ? "B" : "A"}${metadata.data.slice(1)}`,
+    data: flipFirstChar(metadata.data),
   };
   expect(await workspaceFingerprint([first, { ...second, metadata: changedMetadata }])).not.toBe(
     expected,
   );
 });
+
+function flipFirstChar(data: string) {
+  return `${data[0] === "A" ? "B" : "A"}${data.slice(1)}`;
+}

@@ -1,5 +1,5 @@
 import { getTableConfig } from "drizzle-orm/sqlite-core";
-import { expect, it } from "vite-plus/test";
+import { assert, expect, it } from "vite-plus/test";
 import { type Workspace } from "@veylo/shared";
 import { d1 } from "../../../tests/fixtures/d1";
 import {
@@ -221,7 +221,8 @@ it("checks the live session and keeps the latest cursor scoped to personal notes
   expect(await items.head(bundle.id)).toBe(0);
   const personal = await items.push(bundle.id, mutation(vault.id));
   const shared = await items.push(bundle.id, mutation(work.id));
-  if (!personal.ok || !shared.ok) throw new Error("Fixture save failed");
+  assert(personal.ok, "Fixture save failed");
+  assert(shared.ok, "Fixture save failed");
   expect(await items.head(bundle.id)).toBe(personal.event.cursor);
   expect(await items.head(bundle.id, work.id)).toBe(shared.event.cursor);
   expect(await accounts.roomAccount(sessionHash, bundle.id, work.id)).toMatchObject({

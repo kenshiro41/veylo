@@ -220,24 +220,25 @@ it("verifies verification code and signed ECDH grant when approving a pending de
   expect(formatVerificationCode(pending.fingerprint)).toMatch(
     /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/,
   );
-  accounts.deviceById.mockImplementation(async (_u: string, id: string) =>
-    id === pendingId
-      ? {
-          id: pendingId,
-          userId,
-          status: "pending",
-          signPublicKey: pending.signPublicKey,
-          encryptPublicKey: pending.encryptPublicKey,
-          keyFingerprint: pending.fingerprint,
-        }
-      : {
-          id: deviceId,
-          userId,
-          status: "approved",
-          signPublicKey: approver.signPublicKey,
-          encryptPublicKey: approver.encryptPublicKey,
-          keyFingerprint: approver.fingerprint,
-        },
+  accounts.deviceById.mockImplementation(
+    mockDevicesById([
+      {
+        id: pendingId,
+        userId,
+        status: "pending",
+        signPublicKey: pending.signPublicKey,
+        encryptPublicKey: pending.encryptPublicKey,
+        keyFingerprint: pending.fingerprint,
+      },
+      {
+        id: deviceId,
+        userId,
+        status: "approved",
+        signPublicKey: approver.signPublicKey,
+        encryptPublicKey: approver.encryptPublicKey,
+        keyFingerprint: approver.fingerprint,
+      },
+    ]),
   );
   const grant = await wrapVaultAccessKeyForDevice({
     vakBytes: vak,
@@ -715,29 +716,26 @@ it("rejects forged, replayed, cross-device/user, and unauthorized device key gra
   const other = await generateDeviceKeyPair(otherId);
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
 
-  accounts.deviceById.mockImplementation(async (_u: string, id: string) => {
-    if (id === pendingId) {
-      return {
+  accounts.deviceById.mockImplementation(
+    mockDevicesById([
+      {
         id: pendingId,
         userId,
         status: "pending",
         signPublicKey: pending.signPublicKey,
         encryptPublicKey: pending.encryptPublicKey,
         keyFingerprint: pending.fingerprint,
-      };
-    }
-    if (id === deviceId) {
-      return {
+      },
+      {
         id: deviceId,
         userId,
         status: "approved",
         signPublicKey: approver.signPublicKey,
         encryptPublicKey: approver.encryptPublicKey,
         keyFingerprint: approver.fingerprint,
-      };
-    }
-    return undefined;
-  });
+      },
+    ]),
+  );
 
   const validApproveGrant = await wrapVaultAccessKeyForDevice({
     vakBytes: vak,
@@ -1367,7 +1365,7 @@ it.for([
   async ({ status, responseStatus, error }) => {
     authentication();
     const { deviceProof } = await makeDeviceProof("reauth", "challenge");
-    accounts.deviceById.mockResolvedValueOnce(status ? { id: deviceId, userId, status } : null);
+    accounts.deviceById.mockResolvedValueOnce(deviceRecordForStatus(status));
     expect(
       await result(
         await call(
@@ -1878,3 +1876,12 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
   expect(accounts.devicesByTokenHashes).toHaveBeenLastCalledWith(expect.any(Array));
   expect(accounts.devicesByTokenHashes.mock.calls.at(-1)?.[0]).toHaveLength(16);
 });
+
+function mockDevicesById<T extends { id: string }>(records: readonly T[]) {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  return async (_u: string, id: string) => byId.get(id);
+}
+
+function deviceRecordForStatus(status: string | null) {
+  return status ? { id: deviceId, userId, status } : null;
+}

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { vi, expect, it } from "vite-plus/test";
+import { vi, expect, it, onTestFinished } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -45,81 +45,144 @@ async function seedCloudDevice(deviceId: string) {
     keyFingerprint: pair.fingerprint,
   };
 }
-it.for(["rotation", "sync"] as const)(
-  "rolls back both local key records after a failed %s save and recovers through sync",
-  async (operation) => {
-    const session = testSession();
-    useVault.setState({ session });
-    await currentDb().meta.put({ key: "keyVersion", value: 7 });
-    const device = await seedCloudDevice(session.deviceId);
-    let published: KeyBundle =
-      operation === "sync"
-        ? (
-            await rotateVaultWithNewAccessKey(
-              initial.bundle,
-              initial.bundle.vaults[0].id,
-              initial.recoveryKey,
-            )
-          ).bundle
-        : initial.bundle;
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) {
-        return Response.json({
-          challenge: "challenge",
-          rp: { name: "Veylo" },
-          user: { id: "user", name: "user", displayName: "user" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          deviceId: session.deviceId,
-        });
-      }
-      if (path.endsWith("/verify")) return Response.json({ ok: true });
-      if (path === "/api/devices") return Response.json([device]);
-      if (path === "/api/keys" && init?.method === "POST") {
-        const payload = jsonBody(init);
-        expect(payload.baseVersion).toBe(7);
-        published = v.parse(keyBundleSchema, payload.bundle);
-        return Response.json({ version: 8 });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
-      if (path === "/api/workspaces") return Response.json([]);
-      return Response.json({ events: [], cursor: 0, more: false });
-    });
-    vi.stubGlobal("fetch", fetch);
-    if (operation === "sync") await syncNow();
-    const confirmation = operation === "rotation" ? await rotationRecipients() : undefined;
-    const fail = (_changes: unknown, key: unknown) => {
-      if (key === (operation === "sync" ? "keyVersion" : "bundle")) {
-        throw new DOMException("disk full", "QuotaExceededError");
-      }
-    };
-    currentDb().meta.hook("updating", fail);
-    try {
-      const change =
-        operation === "sync"
-          ? openVault(initial.recoveryKey)
-          : rotate(initial.bundle.vaults[0].id, initial.recoveryKey, confirmation);
-      await expect(change).rejects.toThrow("disk full");
-    } finally {
-      currentDb().meta.hook("updating").unsubscribe(fail);
+
+function createRotationFetch(
+  deviceId: string,
+  device: Awaited<ReturnType<typeof seedCloudDevice>>,
+  initialPublished: KeyBundle,
+  onSync?: () => Promise<Response>,
+) {
+  let published = initialPublished;
+  let lastBaseVersion: unknown;
+  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/options")) {
+      return Response.json({
+        challenge: "challenge",
+        rp: { name: "Veylo" },
+        user: { id: "user", name: "user", displayName: "user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId,
+      });
     }
-    currentDb().close();
-    await currentDb().open();
-    expect(await currentDb().bundle()).toEqual(initial.bundle);
-    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
-    expect(useVault.getState().bundle).toEqual(initial.bundle);
-    await syncNow();
-    expect(await currentDb().bundle()).toEqual(initial.bundle);
-    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
-    expect(useVault.getState()).toMatchObject({
-      phase: "locked",
-      pendingKeys: { bundle: published, version: 8 },
-    });
-    await openVault(initial.recoveryKey);
-    expect(useVault.getState().phase).toBe("open");
-    expect(await currentDb().bundle()).toEqual(published);
-    expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
-  },
-);
+    if (path.endsWith("/verify")) return Response.json({ ok: true });
+    if (path === "/api/devices") return Response.json([device]);
+    if (path === "/api/keys" && init?.method === "POST") {
+      const payload = jsonBody(init);
+      lastBaseVersion = payload.baseVersion;
+      published = v.parse(keyBundleSchema, payload.bundle);
+      return Response.json({ version: 8 });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (onSync && path.startsWith("/api/sync")) return onSync();
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+  return {
+    fetchMock,
+    getPublished: () => published,
+    getLastBaseVersion: () => lastBaseVersion,
+  };
+}
+
+function failUpdatingMetaKey(targetKey: string) {
+  return (_changes: unknown, key: unknown) => {
+    if (key === targetKey) {
+      throw new DOMException("disk full", "QuotaExceededError");
+    }
+  };
+}
+
+function createInitSessionFetch() {
+  return vi.fn(async (path: string) => {
+    if (path === "/api/me") {
+      return Response.json({
+        userId: initial.bundle.id,
+        approved: true,
+        deviceId: crypto.randomUUID(),
+      });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+it("rolls back both local key records after a failed rotation save and recovers through sync", async () => {
+  const session = testSession();
+  useVault.setState({ session });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
+  const device = await seedCloudDevice(session.deviceId);
+  const server = createRotationFetch(session.deviceId, device, initial.bundle);
+  vi.stubGlobal("fetch", server.fetchMock);
+  const confirmation = await rotationRecipients();
+  const fail = failUpdatingMetaKey("bundle");
+  const db = currentDb();
+  db.meta.hook("updating", fail);
+  onTestFinished(() => db.meta.hook("updating").unsubscribe(fail));
+  await expect(
+    rotate(initial.bundle.vaults[0].id, initial.recoveryKey, confirmation),
+  ).rejects.toThrow("disk full");
+  db.meta.hook("updating").unsubscribe(fail);
+  expect(server.getLastBaseVersion()).toBe(7);
+
+  currentDb().close();
+  await currentDb().open();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
+  expect(useVault.getState().bundle).toEqual(initial.bundle);
+  await syncNow();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    pendingKeys: { bundle: server.getPublished(), version: 8 },
+  });
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().phase).toBe("open");
+  expect(await currentDb().bundle()).toEqual(server.getPublished());
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
+});
+
+it("rolls back both local key records after a failed sync save and recovers through sync", async () => {
+  const session = testSession();
+  useVault.setState({ session });
+  await currentDb().meta.put({ key: "keyVersion", value: 7 });
+  const device = await seedCloudDevice(session.deviceId);
+  const rotated = (
+    await rotateVaultWithNewAccessKey(
+      initial.bundle,
+      initial.bundle.vaults[0].id,
+      initial.recoveryKey,
+    )
+  ).bundle;
+  const server = createRotationFetch(session.deviceId, device, rotated);
+  vi.stubGlobal("fetch", server.fetchMock);
+  await syncNow();
+  const fail = failUpdatingMetaKey("keyVersion");
+  const db = currentDb();
+  db.meta.hook("updating", fail);
+  onTestFinished(() => db.meta.hook("updating").unsubscribe(fail));
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow("disk full");
+  db.meta.hook("updating").unsubscribe(fail);
+
+  currentDb().close();
+  await currentDb().open();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
+  expect(useVault.getState().bundle).toEqual(initial.bundle);
+  await syncNow();
+  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
+  expect(useVault.getState()).toMatchObject({
+    phase: "locked",
+    pendingKeys: { bundle: server.getPublished(), version: 8 },
+  });
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().phase).toBe("open");
+  expect(await currentDb().bundle()).toEqual(server.getPublished());
+  expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
+});
+
 it("keeps the local vault usable if a new recovery wrap opens to a different vault key", async () => {
   const item = createItem();
   await save(item);
@@ -160,31 +223,10 @@ it("reauthenticates cloud rotation before publishing keys and synchronizing", as
   useVault.setState({ session });
   await currentDb().meta.put({ key: "keyVersion", value: 7 });
   const device = await seedCloudDevice(session.deviceId);
-  let published: KeyBundle = initial.bundle;
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.endsWith("/options")) {
-      return Response.json({
-        challenge: "challenge",
-        rp: { name: "Veylo" },
-        user: { id: "user", name: "user", displayName: "user" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        deviceId: session.deviceId,
-      });
-    }
-    if (path.endsWith("/verify")) return Response.json({ ok: true });
-    if (path === "/api/devices") return Response.json([device]);
-    if (path === "/api/keys" && init?.method === "POST") {
-      const payload = jsonBody(init);
-      expect(payload.baseVersion).toBe(7);
-      published = v.parse(keyBundleSchema, payload.bundle);
-      return Response.json({ version: 8 });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
-  vi.stubGlobal("fetch", fetch);
+  const server = createRotationFetch(session.deviceId, device, initial.bundle);
+  vi.stubGlobal("fetch", server.fetchMock);
   await rotate(initial.bundle.vaults[0].id, initial.recoveryKey, await rotationRecipients());
+  expect(server.getLastBaseVersion()).toBe(7);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(2);
   expect(useVault.getState()).toMatchObject({ phase: "open", syncStatus: "同期済み" });
@@ -204,43 +246,25 @@ it("clears reopened page state when synchronization fails after key rotation", a
     },
   );
   vi.stubGlobal("WebSocket", Socket);
-  let published: KeyBundle = initial.bundle;
   let page: ReturnType<typeof pageDocument> | undefined;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) {
-        return Response.json({
-          challenge: "challenge",
-          rp: { name: "Veylo" },
-          user: { id: "user", name: "user", displayName: "user" },
-          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          deviceId: session.deviceId,
-        });
-      }
-      if (path === "/api/devices") return Response.json([device]);
-      if (path === "/api/keys" && init?.method === "POST") {
-        published = v.parse(keyBundleSchema, jsonBody(init).bundle);
-        return Response.json({ version: 8 });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path.startsWith("/api/sync")) {
-        expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
-        page = pageDocument(item.id);
-        expect(readPage(page)).toEqual(item);
-        markPageDirty(item.id);
-        useVault.setState({ saveFailed: true });
-        watchVault();
-        await vi.waitFor(() => expect(Socket).toHaveBeenCalledOnce());
-        throw new TypeError("sync unavailable");
-      }
-      return Response.json({ ok: true });
-    }),
-  );
+  let stateBeforeFailure: ReturnType<typeof useVault.getState> | undefined;
+  let pageBeforeFailure: ReturnType<typeof readPage> | undefined;
+  const server = createRotationFetch(session.deviceId, device, initial.bundle, async () => {
+    stateBeforeFailure = useVault.getState();
+    page = pageDocument(item.id);
+    pageBeforeFailure = readPage(page);
+    markPageDirty(item.id);
+    useVault.setState({ saveFailed: true });
+    watchVault();
+    await vi.waitFor(() => expect(Socket).toHaveBeenCalledOnce());
+    throw new TypeError("sync unavailable");
+  });
+  vi.stubGlobal("fetch", server.fetchMock);
   await expect(
     rotate(initial.bundle.vaults[0].id, initial.recoveryKey, await rotationRecipients()),
   ).rejects.toThrow("sync unavailable");
+  expect(stateBeforeFailure).toMatchObject({ phase: "open", items: [item] });
+  expect(pageBeforeFailure).toEqual(item);
   expect(() => pageDocument(item.id)).toThrow("ページが見つかりません");
   expect(page?.doc.isDestroyed).toBe(true);
   expect(close).toHaveBeenCalledOnce();
@@ -260,19 +284,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
 });
 it("initializes an authenticated session and synchronizes only after approval", async () => {
   await lockVault();
-  const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/me") {
-      return Response.json({
-        userId: initial.bundle.id,
-        approved: true,
-        deviceId: crypto.randomUUID(),
-      });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
-  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("fetch", createInitSessionFetch());
   await initialize();
   expect(useVault.getState()).toMatchObject({
     phase: "locked",

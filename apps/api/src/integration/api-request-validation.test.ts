@@ -269,16 +269,19 @@ it("logs out over HTTPS and expires the Secure host session cookie", async () =>
     expect(cookies()).toContain(attribute);
   }
 });
-it.for(["", "veylo_session=expired-session"])(
+it.for([
+  ["", 0],
+  ["veylo_session=expired-session", 1],
+] as const)(
   "logs out without human verification even when the session is missing or expired (%s)",
-  async (cookie) => {
+  async ([cookie, expectedRemovals]) => {
     accounts.session.mockImplementation(async () => {});
     expect(await result(await call("/logout", {}, "POST", { Cookie: cookie }, false))).toEqual({
       status: 200,
       body: { ok: true },
     });
     expect(accounts.session).not.toHaveBeenCalled();
-    expect(accounts.removeSession).toHaveBeenCalledTimes(cookie ? 1 : 0);
+    expect(accounts.removeSession).toHaveBeenCalledTimes(expectedRemovals);
     for (const name of ["session", "human", "challenge"]) {
       expect(cookies()).toContain(`veylo_${name}=;`);
     }

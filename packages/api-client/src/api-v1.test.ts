@@ -581,13 +581,7 @@ it("preserves client wire payloads without applying server defaults or transform
   await api.v1.devices.approval.read(f.approvalRequestId);
   await api.v1.devices.approval.receipt(f.approvalRequestId);
 
-  expect(
-    fetch.mock.calls.map(([url, init]) => ({
-      url,
-      method: init?.method ?? "GET",
-      body: init?.body,
-    })),
-  ).toEqual([
+  expect(fetch.mock.calls.map(summarizeRequest)).toEqual([
     {
       url: "/api/auth/login/options",
       method: "POST",
@@ -699,3 +693,11 @@ it("binds incident progress to its account and distinguishes incident revocation
     expect.objectContaining({ method: "POST" }),
   );
 });
+
+function summarizeRequest([url, init]: [unknown, RequestInit?]) {
+  return {
+    url,
+    method: init?.method ?? "GET",
+    body: init?.body,
+  };
+}

@@ -1,7 +1,7 @@
 import { type ComponentProps, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, assert, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { runtime } from "@/application/vault-runtime.client";
 import {
@@ -61,6 +61,34 @@ function makeHierarchy(groupCount: number): Item[] {
     items.push(rootPage, child, grand);
   }
   return items;
+}
+
+function makeDeepJapaneseItems(longTitle: string): Item[] {
+  const deepItems: Item[] = [];
+  let parentId: string | null = null;
+  for (let depth = 0; depth < 6; depth++) {
+    const item: Item = {
+      ...createItem(parentId),
+      title: depth === 5 ? longTitle : `階層ページ ${depth + 1} ${"詳細".repeat(8)}`,
+      order: 0,
+      tags: depth === 0 ? ["とても長い日本語のタグ名でも折り返して収まる確認用タグ"] : [],
+    };
+    deepItems.push(item);
+    parentId = item.id;
+  }
+  return deepItems;
+}
+
+function isOrderedBefore(firstId: string, secondId: string) {
+  const moved = useVault.getState().items.find((item) => item.id === firstId);
+  const prev = useVault.getState().items.find((item) => item.id === secondId);
+  return Boolean(moved && prev && moved.order < prev.order);
+}
+
+function hydrateItemBody(items: Item[], targetId: string, content: string): Item[] {
+  return items.map((item) =>
+    item.id === targetId ? { ...item, blocks: [{ type: "paragraph", content }] } : item,
+  );
 }
 
 const sidebarSlot: Pick<ComponentProps<typeof Sidebar>, "children"> = { children: null };
@@ -168,7 +196,7 @@ it("virtualizes large trees, scrolls rows, reveals off-screen selection, and res
 
   const links = () => container.querySelectorAll<HTMLButtonElement>('[data-testid="page-link"]');
   const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
-  if (!scrollEl) throw new Error("sidebar-scroll missing");
+  assert(scrollEl);
 
   expect(links().length).toBeGreaterThan(20);
   expect(links().length).toBeLessThan(VIRTUALIZE_THRESHOLD);
@@ -245,7 +273,7 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
   await flushFrames();
 
   const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
-  if (!scrollEl) throw new Error("sidebar-scroll missing");
+  assert(scrollEl);
 
   // Scroll selected first row off-screen; #157 controls stay mounted & functional
   scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -264,7 +292,9 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
   await flushFrames();
   const afterClick = useVault.getState().items.find((item) => item.id === roots[0].id);
   const displaced = useVault.getState().items.find((item) => item.id === roots[1].id);
-  expect(afterClick && displaced && afterClick.order > displaced.order).toBe(true);
+  assert(afterClick);
+  assert(displaced);
+  expect(afterClick.order).toBeGreaterThan(displaced.order);
 
   // Scroll back to bottom so the bottom virtualized row mounts, then test Alt+ArrowUp reorder
   scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -273,20 +303,14 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
   const bottomLink = container.querySelector<HTMLButtonElement>(
     `button[data-testid="page-link"][value="${roots[119].id}"]`,
   );
-  if (!bottomLink) throw new Error("bottom link missing");
+  assert(bottomLink);
   bottomLink.focus();
   await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
-  await expect
-    .poll(() => {
-      const moved = useVault.getState().items.find((item) => item.id === roots[119].id);
-      const prev = useVault.getState().items.find((item) => item.id === roots[118].id);
-      return Boolean(moved && prev && moved.order < prev.order);
-    })
-    .toBe(true);
+  await expect.poll(() => isOrderedBefore(roots[119].id, roots[118].id)).toBe(true);
 
   // Window dragend clears dragging state even if drop does not fire on row
   const dragLink = container.querySelector<HTMLButtonElement>('[data-testid="page-link"]');
-  if (!dragLink) throw new Error("drag link missing");
+  assert(dragLink);
   const transfer = new DataTransfer();
   flushSync(() =>
     dragLink.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer })),
@@ -296,7 +320,8 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
   expect(dragLink.dataset.dragging).toBeUndefined();
 
   // Viewer permission (readOnly) hides order controls, disables dragging and Alt+Arrow
-  const workspaceId = useVault.getState().workspaceId ?? "viewer-ws";
+  const workspaceId = useVault.getState().workspaceId;
+  assert(workspaceId);
   flushSync(() =>
     useVault.setState({
       workspaceId,
@@ -316,7 +341,7 @@ it("preserves #157 order controls, Alt+Arrow reorder, readOnly guard, and dragen
   const readOnlyLink = container.querySelector<HTMLButtonElement>(
     `button[data-testid="page-link"][value="${roots[119].id}"]`,
   );
-  if (!readOnlyLink) throw new Error("readonly link missing");
+  assert(readOnlyLink);
   expect(readOnlyLink.draggable).toBe(false);
   const orderBefore = useVault.getState().items.find((item) => item.id === roots[119].id)?.order;
   readOnlyLink.focus();
@@ -370,13 +395,7 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
   await expect.element(status).toHaveTextContent("見つかりませんでした");
   flushSync(() =>
     useVault.setState({
-      items: useVault
-        .getState()
-        .items.map((item) =>
-          item.id === uncached.id
-            ? { ...item, blocks: [{ type: "paragraph", content: "Contains hydrated-sync-body" }] }
-            : item,
-        ),
+      items: hydrateItemBody(useVault.getState().items, uncached.id, "Contains hydrated-sync-body"),
       uncachedPages: new Set(),
     }),
   );
@@ -387,7 +406,7 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
 
   // Removing a page drops it from search results and evicts it from PageSearchIndex
   const hydratedUncached = useVault.getState().items.find((item) => item.id === uncached.id);
-  if (!hydratedUncached) throw new Error("uncached page missing");
+  assert(hydratedUncached);
   await remove(hydratedUncached);
   await expect.element(status).toHaveTextContent("見つかりませんでした");
   expect(runtime.pageSearchIndex.size).toBe(1);
@@ -399,7 +418,7 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
 
   // Repopulate then account switch clears PageSearchIndex
   const edited = useVault.getState().items.find((item) => item.id === first.id);
-  if (!edited) throw new Error("edited page missing");
+  assert(edited);
   expect(matchesVaultPageSearch(edited, "edited alpha")).toBe(true);
   expect(runtime.pageSearchIndex.size).toBe(1);
   flushSync(() => useVault.setState({ accountId: "another-account" }));
@@ -415,22 +434,11 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
 });
 
 it("keeps consistent control heights and avoids horizontal overflow on narrow sidebars with deep Japanese pages", async () => {
-  const deepItems: Item[] = [];
-  let parentId: string | null = null;
   const longTitle =
     "とても長い日本語のページタイトルで狭幅サイドバーでも横溢れせず全文へアクセスできること".repeat(
       2,
     );
-  for (let depth = 0; depth < 6; depth++) {
-    const item: Item = {
-      ...createItem(parentId),
-      title: depth === 5 ? longTitle : `階層ページ ${depth + 1} ${"詳細".repeat(8)}`,
-      order: 0,
-      tags: depth === 0 ? ["とても長い日本語のタグ名でも折り返して収まる確認用タグ"] : [],
-    };
-    deepItems.push(item);
-    parentId = item.id;
-  }
+  const deepItems = makeDeepJapaneseItems(longTitle);
   await seedUnlockedVault(deepItems);
   flushSync(() =>
     root.render(
@@ -457,7 +465,7 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
   await flushFrames();
 
   const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
-  if (!scrollEl) throw new Error("sidebar-scroll missing");
+  assert(scrollEl);
   expect(scrollEl.scrollWidth).toBeLessThanOrEqual(scrollEl.clientWidth + 1);
 
   const sectionLock = page.getByRole("button", { name: "プライベート", exact: true });
@@ -550,9 +558,9 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
   const pageTitleText = container
     .querySelector<HTMLElement>('[data-testid="page-link-title"]')
     ?.getBoundingClientRect();
-  expect(allNotesText && pageTitleText && Math.abs(allNotesText.x - pageTitleText.x) <= 1).toBe(
-    true,
-  );
+  assert(allNotesText);
+  assert(pageTitleText);
+  expect(Math.abs(allNotesText.x - pageTitleText.x)).toBeLessThanOrEqual(1);
 
   // Search toggle -> div container (no nested interactive label) -> keyboard clear keeps focus -> IME/Escape closes search
   const searchToggle = page.getByRole("button", { name: "検索", exact: true });
@@ -666,7 +674,7 @@ it("keeps tag selection, switching, and clearing reachable without pushing down 
   await flushFrames();
 
   const scrollEl = container.querySelector<HTMLElement>('[data-testid="sidebar-scroll"]');
-  if (!scrollEl) throw new Error("sidebar-scroll missing");
+  assert(scrollEl);
   expect(scrollEl.scrollTop).toBe(0);
   expect(scrollEl.scrollHeight).toBeGreaterThan(30000);
   expect(container.querySelectorAll('[data-testid="page-link"]').length).toBeLessThan(

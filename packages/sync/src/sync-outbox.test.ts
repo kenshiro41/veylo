@@ -63,17 +63,14 @@ it("keeps the outbox entry until ACK completes and resends the exact same mutati
   const transport = server();
   const seenIds: string[] = [];
   let inFlightOutbox = -1;
-  let attempts = 0;
-
-  for (let i = 0; i < 2; i++) {
+  for (const failure of [new TypeError("network offline"), new Error("timeout")]) {
     await expect(
       synchronize(db, {
         ...transport,
         async push(mutation) {
           seenIds.push(mutation.id);
           inFlightOutbox = await db.queue.count();
-          if (++attempts === 1) throw new TypeError("network offline");
-          throw new Error("timeout");
+          throw failure;
         },
       }),
     ).rejects.toThrow();
@@ -117,10 +114,19 @@ it("never rewinds a newer item version or rebased queue entry on a delayed ACK",
   expect((await db.revisions.get(later.revisionId))?.historyOrder[1]).toBe(3);
 });
 
+async function updateQueueBase(
+  db: ReturnType<typeof store>,
+  mutationId: string,
+  currentBase: number | undefined,
+) {
+  if (currentBase === undefined) await db.queue.delete(mutationId);
+  else await db.queue.update(mutationId, { baseVersion: currentBase });
+}
+
 it.for([
   { sentBase: 3, currentBase: 3 },
   { sentBase: 1, currentBase: 3 },
-  { sentBase: 3, currentBase: null },
+  { sentBase: 3, currentBase: undefined },
 ])(
   "rejects a rolled-back conflict against sent base $sentBase and current base $currentBase",
   async ({ sentBase, currentBase }) => {
@@ -135,8 +141,7 @@ it.for([
       synchronize(db, {
         async push(mutation) {
           expect(mutation.baseVersion).toBe(sentBase);
-          if (currentBase === null) await db.queue.delete(mutation.id);
-          else await db.queue.update(mutation.id, { baseVersion: currentBase });
+          await updateQueueBase(db, mutation.id, currentBase);
           throw new ApiError(409, { item: remote, version: 2 });
         },
       }),
@@ -145,42 +150,65 @@ it.for([
     expect((await db.items.get(item.id))?.item).toEqual(queued.item);
     expect((await db.items.get(item.id))?.version).toBe(0);
     expect(await db.revisions.count()).toBe(1);
-    expect((await db.queue.get(queued.id))?.baseVersion).toBe(currentBase ?? undefined);
+    expect((await db.queue.get(queued.id))?.baseVersion).toBe(currentBase);
   },
 );
 
 it.for([
-  { version: 3, sameRevision: true, accepted: true },
-  { version: 3, sameRevision: false, accepted: false },
-  { version: 4, sameRevision: false, accepted: true },
+  {
+    version: 3,
+    sameRevision: true,
+    makeRemote: (confirmed: ReturnType<typeof encrypted>) => confirmed,
+  },
+  {
+    version: 4,
+    sameRevision: false,
+    makeRemote: (confirmed: ReturnType<typeof encrypted>) => encrypted(confirmed.id),
+  },
 ])(
-  "validates a conflict at version $version (same revision: $sameRevision)",
-  async ({ version, sameRevision, accepted }) => {
+  "accepts a valid conflict at version $version (same revision: $sameRevision)",
+  async ({ version, makeRemote }) => {
     const db = store();
     const confirmed = encrypted();
     await db.apply(syncEvent(confirmed, 3));
     await db.save(encrypted(confirmed.id));
-    const remote = sameRevision ? confirmed : encrypted(confirmed.id);
+    const remote = makeRemote(confirmed);
     const queue = await db.queue.toArray();
     const items = await db.items.toArray();
     const revisions = await db.revisions.toArray();
-    const sync = synchronize(db, {
+    await synchronize(db, {
       async push() {
         throw new ApiError(409, { item: remote, version });
       },
     });
-    if (accepted) {
-      await sync;
-      expect(await db.conflicts.get(confirmed.id)).toMatchObject({ remote, version });
-    } else {
-      await expect(sync).rejects.toThrow("差し替え");
-      expect(await db.conflicts.count()).toBe(0);
-    }
+    expect(await db.conflicts.get(confirmed.id)).toMatchObject({ remote, version });
     expect(await db.queue.toArray()).toEqual(queue);
     expect(await db.items.toArray()).toEqual(items);
     expect(await db.revisions.toArray()).toEqual(revisions);
   },
 );
+
+it("rejects a replaced conflict at already-confirmed version 3 with a different revision", async () => {
+  const db = store();
+  const confirmed = encrypted();
+  await db.apply(syncEvent(confirmed, 3));
+  await db.save(encrypted(confirmed.id));
+  const remote = encrypted(confirmed.id);
+  const queue = await db.queue.toArray();
+  const items = await db.items.toArray();
+  const revisions = await db.revisions.toArray();
+  await expect(
+    synchronize(db, {
+      async push() {
+        throw new ApiError(409, { item: remote, version: 3 });
+      },
+    }),
+  ).rejects.toThrow("差し替え");
+  expect(await db.conflicts.count()).toBe(0);
+  expect(await db.queue.toArray()).toEqual(queue);
+  expect(await db.items.toArray()).toEqual(items);
+  expect(await db.revisions.toArray()).toEqual(revisions);
+});
 
 it("rejects an ACK for a version already confirmed with a different revision", async () => {
   const db = store();

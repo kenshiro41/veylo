@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { recoverRegisteredAttachment } from "@/application/attachments/registered-attachment.client";
 import { commitDeviceIdentity } from "@/application/devices/device-identity.client";
 import {
@@ -75,6 +75,8 @@ import {
   syncStatusSchema,
   workspaceFingerprint,
   workspaceSchema,
+  type EncryptedItem,
+  type KeyBundle,
   type SyncEvent,
   type Workspace,
   type WorkspaceCheckpoint,
@@ -117,16 +119,609 @@ function workspaceSyncResponse(
   return syncPullResponse(path, path.includes(workspace.id) ? events : []);
 }
 
-it.for(["rotation pending", "rejoined"] as const)(
-  "keeps queued pages and attachments local while %s",
-  async (phase) => {
+async function resolveHeldPhaseWorkspace(
+  phase: "rotation pending" | "rejoined",
+  workspace: Workspace,
+) {
+  if (phase === "rejoined") return rotateWorkspace(initial.bundle, initial.keys, workspace);
+  return { ...workspace, rotationPending: true };
+}
+
+function workspaceKeyVersion(workspace: Workspace) {
+  return workspace.keyVersion ?? 1;
+}
+
+function isGetRequest(init?: RequestInit) {
+  return (init?.method ?? "GET") === "GET";
+}
+
+type EncryptedAttachment = Awaited<ReturnType<typeof encryptAttachment>>;
+
+function isWorkspacePostCall([path, init]: [unknown, RequestInit?]) {
+  return path === "/api/workspaces" && init?.method === "POST";
+}
+
+function isSyncOrFileCall([path]: [unknown]) {
+  return typeof path === "string" && (path === "/api/sync" || path.startsWith("/api/files/"));
+}
+
+function isWorkspacePutCall(workspaceId: string, [path, init]: [unknown, RequestInit?]) {
+  return path === `/api/workspaces/${workspaceId}` && init?.method === "PUT";
+}
+
+function createRotationHoldFetchMock(options: {
+  current: Workspace;
+  assetId: string;
+  workspaceId: string;
+  incoming: EncryptedItem;
+}) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([options.current]);
+    if (path === `/api/files/${options.assetId}` && init?.method !== "PUT") {
+      return Response.json({}, { status: 404 });
+    }
+    return syncPullResponse(
+      path,
+      path.includes(options.workspaceId) ? [syncEvent(options.incoming)] : [],
+    );
+  });
+}
+
+function createRejoinedSyncFetchMock(oldAssetId: string, current: Workspace, events: SyncEvent[]) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === `/api/files/${oldAssetId}` && init?.method !== "PUT") {
+      return Response.json({}, { status: 404 });
+    }
+    if (path.startsWith("/api/files/") && init?.method === "PUT") {
+      return Response.json({ ok: true });
+    }
+    return workspaceSyncResponse(path, init, current, events);
+  });
+}
+
+function createAttachmentRecoveryFetchMock(options: {
+  rowId: string;
+  replacement: EncryptedAttachment;
+  current: Workspace;
+  getRegistered: () => EncryptedAttachment;
+  shouldChangeDuringFetch: () => boolean;
+}) {
+  return async (path: string, init?: RequestInit) => {
+    if (path === `/api/files/${options.rowId}`) {
+      if (init?.method === "PUT") {
+        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
+      }
+      if (options.shouldChangeDuringFetch()) {
+        await currentDb().attachments.update(options.rowId, { asset: options.replacement });
+      }
+      return Response.json(options.getRegistered());
+    }
+    return workspaceSyncResponse(path, init, options.current, []);
+  };
+}
+
+type HistoricalSource =
+  | "lost acknowledgement"
+  | "restored backup"
+  | "another device re-encrypted the file";
+
+async function prepareHistoricalAttachmentSource(options: {
+  source: HistoricalSource;
+  workspaceId: string;
+  registered: EncryptedAttachment;
+  unregistered: EncryptedAttachment;
+  current: Workspace;
+}) {
+  const { source, workspaceId, registered, unregistered, current } = options;
+  await currentDb().attachments.bulkPut([
+    { id: registered.id, asset: registered, uploaded: source === "restored backup" ? 1 : 0 },
+    { id: unregistered.id, asset: unregistered, uploaded: 0 },
+  ]);
+  await switchWorkspace(workspaceId);
+  if (source !== "lost acknowledgement") {
+    const { text } = await backup(initial.recoveryKey);
+    await lockVault();
+    closeAccountStore();
+    await deleteAllAccountStores();
+    useVault.reset({ phase: "setup" });
+    await restore(text, initial.recoveryKey);
+    await switchWorkspace(workspaceId);
+  }
+  await unlockWorkspaces(initial.keys, initial.bundle, [current]);
+  if (source === "another device re-encrypted the file") {
+    return encryptAttachment(
+      requireValue(initial.keys.get(workspaceId)),
+      workspaceId,
+      2,
+      new Uint8Array([1]),
+      registered.id,
+    );
+  }
+  return registered;
+}
+
+function createHistoricalAttachmentFetchMock(options: {
+  registeredId: string;
+  serverAsset: EncryptedAttachment;
+  current: Workspace;
+  events: SyncEvent[];
+  uploaded: string[];
+}) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/api/files/")) {
+      if (init?.method === "PUT") {
+        options.uploaded.push(path);
+        return Response.json({ ok: true });
+      }
+      return path === `/api/files/${options.registeredId}`
+        ? Response.json(options.serverAsset)
+        : Response.json({}, { status: 404 });
+    }
+    return workspaceSyncResponse(path, init, options.current, options.events);
+  });
+}
+
+function createIntermediateAttachmentFetchMock(options: {
+  assetId: string;
+  current: Workspace;
+  events: SyncEvent[];
+  uploaded: string[];
+  getServerAsset: () => EncryptedAttachment;
+}) {
+  return async (path: string, init?: RequestInit) => {
+    if (path === `/api/files/${options.assetId}`) {
+      if (init?.method === "PUT") {
+        options.uploaded.push(path);
+        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
+      }
+      return Response.json(options.getServerAsset());
+    }
+    return workspaceSyncResponse(path, init, options.current, options.events);
+  };
+}
+
+async function setupIntermediateAttachmentScenario() {
+  const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
+  await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
+  const oldKey = requireValue(initial.keys.get(workspace.id));
+  const bytes = new Uint8Array([1, 2]);
+  const asset = await encryptAttachment(oldKey, workspace.id, 1, bytes);
+  const row = { id: asset.id, asset, uploaded: 0 };
+  const page = {
+    ...createItem(),
+    blocks: [{ type: "paragraph", content: `veylo-file:${asset.id}` }],
+  };
+  const intermediate = await rotateWorkspace(initial.bundle, initial.keys, workspace);
+  await unlockWorkspaces(initial.keys, initial.bundle, [intermediate]);
+  const intermediateKey = requireValue(initial.keys.get(workspace.id));
+  const registered = await encryptAttachment(intermediateKey, workspace.id, 2, bytes, asset.id);
+  const current = await rotateWorkspace(initial.bundle, initial.keys, intermediate);
+  await unlockWorkspaces(initial.keys, initial.bundle, [current]);
+  const currentKey = requireValue(initial.keys.get(workspace.id));
+  await currentDb().meta.put({ key: "workspaces", value: [current] });
+  await currentDb().save(await encryptItem(oldKey, workspace.id, 1, page.id, page));
+  await currentDb().attachments.put(row);
+  await switchWorkspace(workspace.id);
+
+  const { text } = await backup(initial.recoveryKey);
+  await lockVault();
+  closeAccountStore();
+  await deleteAllAccountStores();
+  useVault.reset({ phase: "setup" });
+  await restore(text, initial.recoveryKey);
+  await switchWorkspace(workspace.id);
+  expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+
+  const fresh = createItem();
+  await save(fresh);
+  const events: SyncEvent[] = [];
+  const uploaded: string[] = [];
+  let serverAsset = registered;
+  vi.stubGlobal(
+    "fetch",
+    createIntermediateAttachmentFetchMock({
+      assetId: asset.id,
+      current,
+      events,
+      uploaded,
+      getServerAsset: () => serverAsset,
+    }),
+  );
+  useVault.setState({ session: testSession() });
+  const invalidAssets = [
+    await encryptAttachment(intermediateKey, workspace.id, 2, new Uint8Array([1, 3]), asset.id),
+    await encryptAttachment(intermediateKey, workspace.id, 2, bytes),
+    { ...registered, vaultId: crypto.randomUUID() },
+    await encryptAttachment(currentKey, workspace.id, 4, bytes, asset.id),
+  ];
+  return {
+    workspace,
+    asset,
+    row,
+    page,
+    fresh,
+    registered,
+    events,
+    uploaded,
+    invalidAssets,
+    setServerAsset: (next: EncryptedAttachment) => {
+      serverAsset = next;
+    },
+  };
+}
+
+function createLostWorkspaceCreationFetchMock(
+  outcome: "committed" | "uncommitted" | "disconnected",
+  onAttempted: (attempted: v.InferOutput<typeof workspaceSchema>) => void,
+) {
+  let attempted: v.InferOutput<typeof workspaceSchema> | undefined;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/workspaces" && init?.method === "POST") {
+      attempted = v.parse(workspaceSchema, jsonBody(init));
+      onAttempted(attempted);
+      if (outcome === "disconnected") await disconnect();
+      if (outcome === "committed") throw new DOMException("response timed out", "TimeoutError");
+      throw new TypeError("response lost");
+    }
+    if (path === "/api/workspaces") {
+      return Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []);
+    }
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+function createDowngradedViewerFetchMock(workspace: Workspace, event: SyncEvent) {
+  return vi.fn(async (input: string) => {
+    if (input === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (input === "/api/workspaces") return Response.json([{ ...workspace, role: "viewer" }]);
+    return Response.json({ events: [event], cursor: 2, more: false });
+  });
+}
+
+function createWorkspaceMetadataFetchMock(getRemote: () => Workspace[]) {
+  return vi.fn(async (path: string) =>
+    Response.json(
+      path === "/api/keys"
+        ? { bundle: initial.bundle, version: 1 }
+        : path === "/api/workspaces"
+          ? getRemote()
+          : { events: [], cursor: 0, more: false },
+    ),
+  );
+}
+
+function createSegmentedInviteFetchMock(options: {
+  preview: unknown;
+  predecessor: KeyHistorySegment;
+  isInterrupted: () => boolean;
+  onJoin: (body: unknown) => void;
+}) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/workspaces/invitations/preview") return Response.json(options.preview);
+    if (path === "/api/workspaces/invitations/history") {
+      if (options.isInterrupted()) throw new TypeError("history transfer interrupted");
+      return Response.json([options.predecessor]);
+    }
+    if (path === "/api/workspaces/join") {
+      options.onJoin(jsonBody(init));
+      return Response.json({ ok: true });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") {
+      return Response.json((await currentDb().meta.get("workspaces"))?.value ?? []);
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+function createPersonalRenameFetchMock(personalId: string, putMetadata: unknown[]) {
+  let serverMetadata: unknown = null;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === `/api/workspaces/${personalId}` && init?.method === "PUT") {
+      if (typeof init.body !== "string") throw new Error("expected string body");
+      const body = v.parse(v.object({ metadata: v.unknown() }), JSON.parse(init.body));
+      serverMetadata = body.metadata;
+      putMetadata.push(body.metadata);
+      return Response.json({ ok: true });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") {
+      return Response.json([
+        { id: personalId, ownerId: initial.bundle.id, metadata: serverMetadata },
+      ]);
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+function spyFailWorkspaceCachePut(db: ReturnType<typeof currentDb>) {
+  const originalPut = db.meta.put.bind(db.meta);
+  return vi.spyOn(db.meta, "put").mockImplementation((entry) => {
+    if (entry.key === "workspaces") throw new Error("cached workspace write failed");
+    return originalPut(entry);
+  });
+}
+
+function mockRollbackRenameApi(
+  notesId: string,
+  workspaceRef: { current: Workspace },
+  sent: string[],
+) {
+  return mockApi((path, body, method) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (path === "/api/workspaces") return [workspaceRef.current];
+    if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
+    if (path === `/api/workspaces/${notesId}` && method === "PUT") {
+      workspaceRef.current = v.parse(workspaceSchema, {
+        ...workspaceRef.current,
+        metadata: body?.metadata,
+      });
+      sent.push(path);
+    }
+    return {};
+  });
+}
+
+function mockRotatedRenameApi(options: {
+  notesId: string;
+  bundle: KeyBundle;
+  workspaceRef: { current: Workspace };
+  keyVersions: unknown[];
+}) {
+  return mockApi((path, body, method) => {
+    if (path === "/api/keys") return { bundle: options.bundle, version: 1 };
+    if (path === "/api/workspaces") return [options.workspaceRef.current];
+    if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
+    if (path === `/api/workspaces/${options.notesId}` && method === "PUT") {
+      options.keyVersions.push(body?.keyVersion);
+      options.workspaceRef.current = v.parse(workspaceSchema, {
+        ...options.workspaceRef.current,
+        metadata: body?.metadata,
+      });
+    }
+    return {};
+  });
+}
+
+function createHeldDraftsFetchMock(options: {
+  rejoined: Workspace;
+  registeredFiles: Map<string, EncryptedAttachment>;
+  concurrentAsset: EncryptedAttachment;
+  newer: EncryptedItem;
+  publishedEvents: SyncEvent[];
+  uploadedFiles: string[];
+  isRevoked: () => boolean;
+}) {
+  let editDuringRecovery = true;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/api/files/") && init?.method === "PUT") {
+      options.uploadedFiles.push(path);
+      return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
+    }
+    if (path.startsWith("/api/files/")) {
+      const registered = options.registeredFiles.get(path);
+      if (registered) return Response.json(registered);
+      if (options.uploadedFiles.includes(path)) return Response.json(options.concurrentAsset);
+      if (editDuringRecovery) {
+        editDuringRecovery = false;
+        await currentDb().save(options.newer);
+      }
+      return Response.json({}, { status: 404 });
+    }
+    if (options.isRevoked() && path === "/api/workspaces") return Response.json([]);
+    return workspaceSyncResponse(path, init, options.rejoined, options.publishedEvents);
+  });
+}
+
+interface DistributedRotationState {
+  created: Workspace;
+  ownerDeviceId: string;
+  ownerMembershipId: string;
+  memberUserId: string;
+  membershipB: string;
+  membershipC: string;
+  ownRecipient: Record<string, unknown>;
+  recipientB: Record<string, unknown>;
+  secondMemberDevice: Awaited<ReturnType<typeof generateDeviceKeyPair>>;
+  postedRotations: v.InferOutput<typeof workspaceRotateSchema>[];
+  failOnce: boolean;
+  loseAck: boolean;
+  removed: boolean;
+  memberBActive: boolean;
+  secondDeviceActive: boolean;
+  memberRole: WorkspaceRole;
+  conflictOnce: boolean;
+  presentedMembershipB: string;
+  ownerGrant: unknown;
+  substituteGrant: unknown;
+  segments: Map<number, unknown>;
+  remoteList: Workspace[];
+}
+
+function createDistributedRotationFetchMock(state: DistributedRotationState) {
+  const markRemoved = (ids: string[]) => {
+    state.removed = true;
+    if (ids.includes(state.membershipB)) state.memberBActive = false;
+  };
+  const grantResponse = () => Response.json({ grant: state.substituteGrant ?? state.ownerGrant });
+  const routeResponses = new Map<string, () => Response>([
+    ["GET /api/workspaces", () => Response.json(state.remoteList)],
+    ["GET /api/keys", () => Response.json({ bundle: initial.bundle, version: 1 })],
+    [
+      `GET /api/workspaces/${state.created.id}/members`,
+      () =>
+        Response.json([
+          ...(state.memberBActive
+            ? [
+                {
+                  id: state.presentedMembershipB,
+                  userId: state.memberUserId,
+                  role: state.memberRole,
+                },
+              ]
+            : []),
+          ...(state.removed
+            ? []
+            : [{ id: state.membershipC, userId: crypto.randomUUID(), role: "viewer" }]),
+        ]),
+    ],
+    [
+      `GET /api/workspaces/${state.created.id}/recipients`,
+      () =>
+        Response.json([
+          state.ownRecipient,
+          ...(state.memberBActive
+            ? [
+                {
+                  ...state.recipientB,
+                  membershipId: state.presentedMembershipB,
+                  role: state.memberRole,
+                },
+              ]
+            : []),
+          ...(state.memberBActive && state.secondDeviceActive
+            ? [
+                {
+                  ...state.recipientB,
+                  membershipId: state.presentedMembershipB,
+                  role: state.memberRole,
+                  deviceId: state.secondMemberDevice.deviceId,
+                  keyFingerprint: state.secondMemberDevice.fingerprint,
+                  signPublicKey: state.secondMemberDevice.signPublicKey,
+                  encryptPublicKey: state.secondMemberDevice.encryptPublicKey,
+                },
+              ]
+            : []),
+        ]),
+    ],
+    [
+      `POST /api/workspaces/${state.created.id}/grant/options`,
+      () => Response.json({ challenge: "wg", deviceId: state.ownerDeviceId }),
+    ],
+    [`POST /api/workspaces/${state.created.id}/grant`, grantResponse],
+    [
+      "POST /api/auth/reauth/options",
+      () =>
+        Response.json({
+          challenge: encode(crypto.getRandomValues(new Uint8Array(16))),
+          deviceId: state.ownerDeviceId,
+        }),
+    ],
+    ["POST /api/auth/reauth/verify", () => Response.json({ ok: true })],
+  ]);
+
+  const rotateResponse = (init?: RequestInit) => {
+    const body = v.parse(workspaceRotateSchema, jsonBody(init));
+    state.postedRotations.push(body);
+    if (state.failOnce) {
+      state.failOnce = false;
+      return Response.json({ error: "TIMEOUT" }, { status: 500 });
+    }
+    if (state.conflictOnce) {
+      state.conflictOnce = false;
+      return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+    }
+    markRemoved(body.removedMembershipIds);
+    const signedMember = body.checkpoint.members.find(
+      ({ membershipId }) => membershipId === state.membershipB,
+    );
+    if (signedMember) state.memberRole = signedMember.role;
+    state.segments.set(body.history.head.keyVersion, body.history);
+    state.ownerGrant = {
+      ...body.grants.find((g) => g.targetDeviceId === state.ownerDeviceId),
+      checkpoint: body.checkpoint,
+    };
+    state.remoteList = [
+      {
+        ...state.created,
+        keyVersion: body.baseVersion + 1,
+        rotationPending: false,
+        access: undefined,
+        grantRequired: true,
+        membershipId: state.ownerMembershipId,
+        role: "editor",
+        metadata: body.metadata,
+        history: body.history,
+      },
+    ];
+    if (state.loseAck) return Response.json({ error: "TIMEOUT" }, { status: 500 });
+    return Response.json({ ok: true, replayed: false });
+  };
+
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (url === `/api/workspaces/${state.created.id}/rotate`) return rotateResponse(init);
+    if (url.startsWith("/api/sync")) return Response.json({ events: [], cursor: 0, more: false });
+    if (url.startsWith(`/api/workspaces/${state.created.id}/history/`)) {
+      return Response.json([state.segments.get(Number(url.split("/").at(-1)))]);
+    }
+    return routeResponses.get(`${method} ${url}`)?.() ?? Response.json({ ok: true });
+  });
+}
+
+interface MemberGrantFetchState {
+  workspaceId: string;
+  memberDeviceId: string;
+  memberEntry: Workspace;
+  grant: Awaited<ReturnType<typeof createWorkspaceKeyGrants>>[number];
+  returnBadGrant: boolean;
+  publishHistory: boolean;
+  missedHistory: Map<number, KeyHistorySegment>;
+  checkpoints: Map<number, WorkspaceCheckpoint>;
+  sharedPulls: string[];
+}
+
+function createMemberGrantFetchMock(state: MemberGrantFetchState) {
+  const syncResponse = (url: string) => {
+    if (new URL(url, location.origin).searchParams.get("workspace") === state.workspaceId) {
+      state.sharedPulls.push(url);
+    }
+    return Response.json({ events: [], cursor: 0, more: false });
+  };
+  return vi.fn(async (url: string) => {
+    if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (url === "/api/workspaces") return Response.json([state.memberEntry]);
+    if (url === `/api/workspaces/${state.workspaceId}/grant/options`) {
+      return Response.json({ challenge: "wg", deviceId: state.memberDeviceId });
+    }
+    if (url === `/api/workspaces/${state.workspaceId}/grant`) {
+      return Response.json({
+        grant: state.returnBadGrant ? { ...state.grant, signature: "A".repeat(86) } : state.grant,
+      });
+    }
+    if (url.startsWith(`/api/workspaces/${state.workspaceId}/history/`)) {
+      return Response.json(state.publishHistory ? [...state.missedHistory.values()] : []);
+    }
+    if (url.startsWith(`/api/workspaces/${state.workspaceId}/checkpoints/`)) {
+      return Response.json(state.checkpoints.get(Number(url.split("/").at(-1))));
+    }
+    if (url.startsWith("/api/sync")) return syncResponse(url);
+    return Response.json({ ok: true });
+  });
+}
+
+async function createGrantAndZeroKey(input: Parameters<typeof createWorkspaceKeyGrants>[0]) {
+  try {
+    const [grant] = await createWorkspaceKeyGrants(input);
+    return grant;
+  } finally {
+    input.workspaceKeyBytes.fill(0);
+  }
+}
+
+it.for([
+  { phase: "rotation pending" as const, expectsAttachmentCheck: false },
+  { phase: "rejoined" as const, expectsAttachmentCheck: true },
+])(
+  "keeps queued pages and attachments local while $phase",
+  async ({ phase, expectsAttachmentCheck }) => {
     const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
     const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
     await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
-    const current =
-      phase === "rejoined"
-        ? await rotateWorkspace(initial.bundle, initial.keys, workspace)
-        : { ...workspace, rotationPending: true };
+    const current = await resolveHeldPhaseWorkspace(phase, workspace);
     await currentDb().meta.put({ key: "workspaces", value: [workspace] });
     await switchWorkspace(workspace.id);
     const key = requireValue(initial.keys.get(workspace.id));
@@ -141,7 +736,7 @@ it.for(["rotation pending", "rejoined"] as const)(
     const incoming = await encryptItem(
       requireValue(currentKeys.get(workspace.id)),
       workspace.id,
-      current.keyVersion ?? 1,
+      workspaceKeyVersion(current),
       page.id,
       snapshotPage(remote),
     );
@@ -149,13 +744,11 @@ it.for(["rotation pending", "rejoined"] as const)(
     const asset = await encryptAttachment(key, workspace.id, 1, new Uint8Array([41, 42]));
     const row = { id: asset.id, asset, uploaded: 0 };
     await currentDb().attachments.put(row);
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([current]);
-      if (path === `/api/files/${asset.id}` && init?.method !== "PUT") {
-        return Response.json({}, { status: 404 });
-      }
-      return syncPullResponse(path, path.includes(workspace.id) ? [syncEvent(incoming)] : []);
+    const fetch = createRotationHoldFetchMock({
+      current,
+      assetId: asset.id,
+      workspaceId: workspace.id,
+      incoming,
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
@@ -171,8 +764,8 @@ it.for(["rotation pending", "rejoined"] as const)(
     expect(await currentDb().attachments.get(asset.id)).toEqual(row);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/sync");
     const attachmentCalls = fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`);
-    expect(attachmentCalls.length > 0).toBe(phase === "rejoined");
-    expect(attachmentCalls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+    expect(attachmentCalls.length > 0).toBe(expectsAttachmentCheck);
+    expect(attachmentCalls.every(([, init]) => isGetRequest(init))).toBe(true);
   },
 );
 it("syncs unrelated current drafts while preserving a rejoined member's old drafts", async () => {
@@ -192,15 +785,7 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   );
   await currentDb().attachments.put({ id: oldAsset.id, asset: oldAsset, uploaded: 0 });
   const events: SyncEvent[] = [];
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === `/api/files/${oldAsset.id}` && init?.method !== "PUT") {
-      return Response.json({}, { status: 404 });
-    }
-    if (path.startsWith("/api/files/") && init?.method === "PUT") {
-      return Response.json({ ok: true });
-    }
-    return workspaceSyncResponse(path, init, current, events);
-  });
+  const fetch = createRejoinedSyncFetchMock(oldAsset.id, current, events);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   await syncNow();
@@ -243,16 +828,16 @@ it("keeps pending attachments when the registered contents differ or the local r
   const different = await encryptAttachment(key, workspace.id, 2, new Uint8Array([1, 3]), row.id);
   let registered = different;
   let changeDuringFetch = false;
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-    if (path === `/api/files/${row.id}`) {
-      if (init?.method === "PUT") {
-        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
-      }
-      if (changeDuringFetch) await currentDb().attachments.update(row.id, { asset: replacement });
-      return Response.json(registered);
-    }
-    return workspaceSyncResponse(path, init, current, []);
-  });
+  vi.stubGlobal(
+    "fetch",
+    createAttachmentRecoveryFetchMock({
+      rowId: row.id,
+      replacement,
+      current,
+      getRegistered: () => registered,
+      shouldChangeDuringFetch: () => changeDuringFetch,
+    }),
+  );
   useVault.setState({ session: testSession() });
   await expect(publishHeldWorkspaceDrafts(workspace.id)).rejects.toThrow("添付データの差し替え");
   expect(await currentDb().attachments.get(row.id)).toEqual(row);
@@ -300,33 +885,15 @@ it.for([
     const current = await rotateWorkspace(initial.bundle, initial.keys, workspace);
     await currentDb().meta.put({ key: "workspaces", value: [current] });
     await currentDb().apply(syncEvent(confirmed));
-    await currentDb().attachments.bulkPut([
-      { id: registered.id, asset: registered, uploaded: source === "restored backup" ? 1 : 0 },
-      { id: unregistered.id, asset: unregistered, uploaded: 0 },
-    ]);
-    await switchWorkspace(workspace.id);
-    if (source !== "lost acknowledgement") {
-      const { text } = await backup(initial.recoveryKey);
-      await lockVault();
-      closeAccountStore();
-      await deleteAllAccountStores();
-      useVault.reset({ phase: "setup" });
-      await restore(text, initial.recoveryKey);
-      await switchWorkspace(workspace.id);
-    }
+    const serverAsset = await prepareHistoricalAttachmentSource({
+      source,
+      workspaceId: workspace.id,
+      registered,
+      unregistered,
+      current,
+    });
     expect((await currentDb().attachments.get(registered.id))?.uploaded).toBe(0);
 
-    await unlockWorkspaces(initial.keys, initial.bundle, [current]);
-    const serverAsset =
-      source === "another device re-encrypted the file"
-        ? await encryptAttachment(
-            requireValue(initial.keys.get(workspace.id)),
-            workspace.id,
-            2,
-            new Uint8Array([1]),
-            registered.id,
-          )
-        : registered;
     await updatePage(page.id, { title: "Current edit" });
     const held = {
       ...createItem(),
@@ -337,17 +904,12 @@ it.for([
     await save(fresh);
     const events = [syncEvent(confirmed)];
     const uploaded: string[] = [];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith("/api/files/")) {
-        if (init?.method === "PUT") {
-          uploaded.push(path);
-          return Response.json({ ok: true });
-        }
-        return path === `/api/files/${registered.id}`
-          ? Response.json(serverAsset)
-          : Response.json({}, { status: 404 });
-      }
-      return workspaceSyncResponse(path, init, current, events);
+    const fetch = createHistoricalAttachmentFetchMock({
+      registeredId: registered.id,
+      serverAsset,
+      current,
+      events,
+      uploaded,
     });
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
@@ -375,99 +937,87 @@ it.for([
   },
 );
 
-it.for(["automatic", "manual"] as const)(
-  "recovers intermediate-generation attachments from a restored backup via %s recovery",
-  async (mode) => {
-    const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
-    const workspace = { ...created, role: "editor" as const, ownerId: crypto.randomUUID() };
-    await unlockWorkspaces(initial.keys, initial.bundle, [workspace]);
-    const oldKey = requireValue(initial.keys.get(workspace.id));
-    const bytes = new Uint8Array([1, 2]);
-    const asset = await encryptAttachment(oldKey, workspace.id, 1, bytes);
-    const row = { id: asset.id, asset, uploaded: 0 };
-    const page = {
-      ...createItem(),
-      blocks: [{ type: "paragraph", content: `veylo-file:${asset.id}` }],
-    };
-    const intermediate = await rotateWorkspace(initial.bundle, initial.keys, workspace);
-    await unlockWorkspaces(initial.keys, initial.bundle, [intermediate]);
-    const intermediateKey = requireValue(initial.keys.get(workspace.id));
-    const registered = await encryptAttachment(intermediateKey, workspace.id, 2, bytes, asset.id);
-    const current = await rotateWorkspace(initial.bundle, initial.keys, intermediate);
-    await unlockWorkspaces(initial.keys, initial.bundle, [current]);
-    const currentKey = requireValue(initial.keys.get(workspace.id));
-    await currentDb().meta.put({ key: "workspaces", value: [current] });
-    await currentDb().save(await encryptItem(oldKey, workspace.id, 1, page.id, page));
-    await currentDb().attachments.put(row);
-    await switchWorkspace(workspace.id);
+it("recovers intermediate-generation attachments from a restored backup via automatic recovery", async () => {
+  const {
+    workspace,
+    asset,
+    row,
+    page,
+    fresh,
+    registered,
+    events,
+    uploaded,
+    invalidAssets,
+    setServerAsset,
+  } = await setupIntermediateAttachmentScenario();
 
-    const { text } = await backup(initial.recoveryKey);
-    await lockVault();
-    closeAccountStore();
-    await deleteAllAccountStores();
-    useVault.reset({ phase: "setup" });
-    await restore(text, initial.recoveryKey);
-    await switchWorkspace(workspace.id);
+  for (const invalid of invalidAssets) {
+    setServerAsset(invalid);
+    await expect(syncNow()).rejects.toThrow("添付データの差し替え");
     expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+  }
+  setServerAsset(registered);
+  const missingKey = new Map(initial.keys);
+  missingKey.delete(`${workspace.id}:2`);
+  await expect(recoverRegisteredAttachment(missingKey, row, 3)).rejects.toThrow(
+    "鍵の更新が必要です",
+  );
+  expect(await currentDb().attachments.get(asset.id)).toEqual(row);
 
-    const fresh = createItem();
-    await save(fresh);
-    const events: SyncEvent[] = [];
-    const uploaded: string[] = [];
-    let serverAsset = registered;
-    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-      if (path === `/api/files/${asset.id}`) {
-        if (init?.method === "PUT") {
-          uploaded.push(path);
-          return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
-        }
-        return Response.json(serverAsset);
-      }
-      return workspaceSyncResponse(path, init, current, events);
-    });
-    useVault.setState({ session: testSession() });
-    const recover = () =>
-      mode === "manual" ? publishHeldWorkspaceDrafts(workspace.id) : syncNow();
+  await syncNow();
+  expect(await currentDb().attachments.get(asset.id)).toEqual({
+    id: asset.id,
+    asset: registered,
+    uploaded: 1,
+  });
+  expect(uploaded).toEqual([]);
+  expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+    page.id,
+  ]);
+});
 
-    for (const invalid of [
-      await encryptAttachment(intermediateKey, workspace.id, 2, new Uint8Array([1, 3]), asset.id),
-      await encryptAttachment(intermediateKey, workspace.id, 2, bytes),
-      { ...registered, vaultId: crypto.randomUUID() },
-      await encryptAttachment(currentKey, workspace.id, 4, bytes, asset.id),
-    ]) {
-      serverAsset = invalid;
-      await expect(recover()).rejects.toThrow("添付データの差し替え");
-      expect(await currentDb().attachments.get(asset.id)).toEqual(row);
-    }
-    serverAsset = registered;
-    const missingKey = new Map(initial.keys);
-    missingKey.delete(`${workspace.id}:2`);
-    await expect(recoverRegisteredAttachment(missingKey, row, 3)).rejects.toThrow(
-      "鍵の更新が必要です",
-    );
+it("recovers intermediate-generation attachments from a restored backup via manual recovery", async () => {
+  const {
+    workspace,
+    asset,
+    row,
+    page,
+    fresh,
+    registered,
+    events,
+    uploaded,
+    invalidAssets,
+    setServerAsset,
+  } = await setupIntermediateAttachmentScenario();
+
+  for (const invalid of invalidAssets) {
+    setServerAsset(invalid);
+    await expect(publishHeldWorkspaceDrafts(workspace.id)).rejects.toThrow("添付データの差し替え");
     expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+  }
+  setServerAsset(registered);
+  const missingKey = new Map(initial.keys);
+  missingKey.delete(`${workspace.id}:2`);
+  await expect(recoverRegisteredAttachment(missingKey, row, 3)).rejects.toThrow(
+    "鍵の更新が必要です",
+  );
+  expect(await currentDb().attachments.get(asset.id)).toEqual(row);
 
-    if (mode === "manual") {
-      expect(await publishHeldWorkspaceDrafts(workspace.id)).toEqual({
-        publishedPages: 1,
-        publishedAttachments: 1,
-      });
-    }
-    await syncNow();
-    expect(await currentDb().attachments.get(asset.id)).toEqual({
-      id: asset.id,
-      asset: registered,
-      uploaded: 1,
-    });
-    expect(uploaded).toEqual([]);
-    expect(events.map(({ item }) => item.id).toSorted()).toEqual(
-      (mode === "manual" ? [page.id, fresh.id] : [fresh.id]).toSorted(),
-    );
-    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual(
-      mode === "manual" ? [] : [page.id],
-    );
-  },
-);
+  expect(await publishHeldWorkspaceDrafts(workspace.id)).toEqual({
+    publishedPages: 1,
+    publishedAttachments: 1,
+  });
+  await syncNow();
+  expect(await currentDb().attachments.get(asset.id)).toEqual({
+    id: asset.id,
+    asset: registered,
+    uploaded: 1,
+  });
+  expect(uploaded).toEqual([]);
+  expect(events.map(({ item }) => item.id).toSorted()).toEqual([page.id, fresh.id].toSorted());
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([]);
+});
 
 it("preserves rejoined draft provenance across an authenticated backup and clean restore", async () => {
   const created = await newWorkspace(initial.bundle, initial.keys, "Shared");
@@ -512,41 +1062,32 @@ it("preserves rejoined draft provenance across an authenticated backup and clean
   ]);
 });
 
-it.for(["committed", "uncommitted", "disconnected"] as const)(
-  "only opens a workspace confirmed after a lost creation response: %s",
-  async (outcome) => {
+it("only opens a workspace confirmed after a lost creation response: committed", async () => {
+  let attempted: v.InferOutput<typeof workspaceSchema> | undefined;
+  const fetch = createLostWorkspaceCreationFetchMock("committed", (next) => {
+    attempted = next;
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  await createWorkspace("Confirmed team");
+  expect(useVault.getState().workspaceId).toBe(requireValue(attempted).id);
+  expect(fetch.mock.calls.filter(isWorkspacePostCall)).toHaveLength(1);
+});
+
+it.for([
+  { outcome: "uncommitted" as const, expectedError: "response lost" },
+  { outcome: "disconnected" as const, expectedError: "クラウドセッションが切り替わりました" },
+])(
+  "only opens a workspace confirmed after a lost creation response: $outcome",
+  async ({ outcome, expectedError }) => {
     const personal = useVault.getState().workspaceId;
-    let attempted: v.InferOutput<typeof workspaceSchema> | undefined;
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/workspaces" && init?.method === "POST") {
-        attempted = v.parse(workspaceSchema, jsonBody(init));
-        if (outcome === "disconnected") await disconnect();
-        if (outcome === "committed") throw new DOMException("response timed out", "TimeoutError");
-        throw new TypeError("response lost");
-      }
-      if (path === "/api/workspaces") {
-        return Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []);
-      }
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      return Response.json({ events: [], cursor: 0, more: false });
-    });
+    const fetch = createLostWorkspaceCreationFetchMock(outcome, () => undefined);
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
-    if (outcome === "committed") {
-      await createWorkspace("Confirmed team");
-      expect(useVault.getState().workspaceId).toBe(requireValue(attempted).id);
-    } else {
-      await expect(createWorkspace("Unconfirmed team")).rejects.toThrow(
-        outcome === "disconnected" ? "クラウドセッションが切り替わりました" : "response lost",
-      );
-      expect(useVault.getState().workspaceId).toBe(personal);
-      expect(useVault.getState().workspaces.map((w) => w.id)).toEqual([personal]);
-    }
-    expect(
-      fetch.mock.calls.filter(
-        ([path, init]) => path === "/api/workspaces" && init?.method === "POST",
-      ),
-    ).toHaveLength(1);
+    await expect(createWorkspace("Unconfirmed team")).rejects.toThrow(expectedError);
+    expect(useVault.getState().workspaceId).toBe(personal);
+    expect(useVault.getState().workspaces.map((w) => w.id)).toEqual([personal]);
+    expect(fetch.mock.calls.filter(isWorkspacePostCall)).toHaveLength(1);
   },
 );
 it("downloads the confirmed version after a downgrade while preserving the unsent edit", async () => {
@@ -571,19 +1112,13 @@ it("downloads the confirmed version after a downgrade while preserving the unsen
     title: "Latest remote",
   });
   const event = { item: latest, mutationId: latest.revisionId, version: 2, cursor: 2 };
-  const fetch = vi.fn(async (input: string) => {
-    if (input === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (input === "/api/workspaces") return Response.json([{ ...workspace, role: "viewer" }]);
-    return Response.json({ events: [event], cursor: 2, more: false });
-  });
+  const fetch = createDowngradedViewerFetchMock(workspace, event);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items[0]?.title).toBe("Latest remote");
   expect(await currentDb().queue.toArray()).toEqual(queued);
-  expect(
-    fetch.mock.calls.some(([path]) => path === "/api/sync" || path.startsWith("/api/files/")),
-  ).toBe(false);
+  expect(fetch.mock.calls.some(isSyncOrFileCall)).toBe(false);
   await expect(async () => updatePage(page.id, { title: "Another edit" })).rejects.toThrow(
     "閲覧のみ",
   );
@@ -737,15 +1272,7 @@ it("keeps authenticated cached names through bad cloud metadata and accepts repa
   ];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) =>
-      Response.json(
-        path === "/api/keys"
-          ? { bundle: initial.bundle, version: 1 }
-          : path === "/api/workspaces"
-            ? remote
-            : { events: [], cursor: 0, more: false },
-      ),
-    ),
+    createWorkspaceMetadataFetchMock(() => remote),
   );
   useVault.setState({ session: testSession() });
   await syncNow();
@@ -795,15 +1322,7 @@ it("does not replace cached workspace names with unverified cloud metadata while
   );
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) =>
-      Response.json(
-        path === "/api/keys"
-          ? { bundle: initial.bundle, version: 1 }
-          : path === "/api/workspaces"
-            ? [{ ...workspace, metadata: badMetadata }]
-            : { events: [], cursor: 0, more: false },
-      ),
-    ),
+    createWorkspaceMetadataFetchMock(() => [{ ...workspace, metadata: badMetadata }]),
   );
   useVault.setState({ session: testSession() });
   await syncNow();
@@ -889,47 +1408,35 @@ it("retries an interrupted segmented invitation and opens its old draft after lo
   const preview = { ...current, role: "editor", encryptedKey };
   const code = `${location.origin}/#invite=${id}.${token}.${secret}`;
   let interrupted = true;
-  let published = false;
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/workspaces/invitations/preview") return Response.json(preview);
-    if (path === "/api/workspaces/invitations/history") {
-      if (interrupted) throw new TypeError("history transfer interrupted");
-      return Response.json([predecessor]);
-    }
-    if (path === "/api/workspaces/join") {
-      expect(jsonBody(init)).toMatchObject({
-        id,
-        token,
-        keyVersion: 103,
-        historyDigest: current.history?.head.digest,
-      });
-      published = true;
-      return Response.json({ ok: true });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") {
-      return Response.json((await currentDb().meta.get("workspaces"))?.value ?? []);
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
+  let joinBody: unknown;
+  const fetch = createSegmentedInviteFetchMock({
+    preview,
+    predecessor,
+    isInterrupted: () => interrupted,
+    onJoin: (body) => {
+      joinBody = body;
+    },
   });
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   await expect(joinWorkspace(code)).rejects.toThrow("history transfer interrupted");
-  expect(published).toBe(false);
+  expect(joinBody).toBeUndefined();
   expect(await currentDb().queue.toArray()).toEqual(outbox);
   interrupted = false;
   await joinWorkspace(code);
-  expect(published).toBe(true);
+  expect(joinBody).toMatchObject({
+    id,
+    token,
+    keyVersion: 103,
+    historyDigest: current.history?.head.digest,
+  });
   expect(useVault.getState().workspaceId).toBe(vaultId);
   expect(useVault.getState().items.map(({ title }) => title)).toContain(page.title);
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  try {
-    await lockVault();
-    await openVault(initial.recoveryKey);
-    expect(useVault.getState().items.map(({ title }) => title)).toContain(page.title);
-  } finally {
-    online.mockRestore();
-  }
+  onTestFinished(() => online.mockRestore());
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().items.map(({ title }) => title)).toContain(page.title);
 });
 it("creates ordered siblings and children, selects new pages, and preserves edits across locking", async () => {
   await add();
@@ -972,101 +1479,88 @@ it("refuses writes and moves while locked without changing persisted content", a
 it("clears workspaceNamePending on online personal workspace rename so fetchWorkspaces keeps the latest name", async () => {
   const personalId = requireValue(useVault.getState().workspaceId);
   const onlineSpy = vi.spyOn(navigator, "onLine", "get");
-  try {
-    onlineSpy.mockReturnValue(false);
-    await renameWorkspace("Offline Name");
-    expect(await currentDb().meta.get("workspaceNamePending")).toBeDefined();
+  onTestFinished(() => onlineSpy.mockRestore());
+  onlineSpy.mockReturnValue(false);
+  await renameWorkspace("Offline Name");
+  expect(await currentDb().meta.get("workspaceNamePending")).toBeDefined();
 
-    onlineSpy.mockReturnValue(true);
-    let serverMetadata: unknown = null;
-    const putMetadata: unknown[] = [];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === `/api/workspaces/${personalId}` && init?.method === "PUT") {
-        if (typeof init.body !== "string") throw new Error("expected string body");
-        const body = v.parse(v.object({ metadata: v.unknown() }), JSON.parse(init.body));
-        serverMetadata = body.metadata;
-        putMetadata.push(body.metadata);
-        return Response.json({ ok: true });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") {
-        return Response.json([
-          { id: personalId, ownerId: initial.bundle.id, metadata: serverMetadata },
-        ]);
-      }
-      return Response.json({ events: [], cursor: 0, more: false });
-    });
-    vi.stubGlobal("fetch", fetch);
-    useVault.setState({ session: testSession() });
+  onlineSpy.mockReturnValue(true);
+  const putMetadata: unknown[] = [];
+  vi.stubGlobal("fetch", createPersonalRenameFetchMock(personalId, putMetadata));
+  useVault.setState({ session: testSession() });
 
-    await renameWorkspace("Online Name");
-    expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
-    expect(putMetadata).toHaveLength(1);
+  await renameWorkspace("Online Name");
+  expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
+  expect(putMetadata).toHaveLength(1);
 
-    await syncNow();
-    expect(putMetadata).toHaveLength(1);
-    expect(useVault.getState().workspaces.find((w) => w.id === personalId)?.name).toBe(
-      "Online Name",
-    );
-  } finally {
-    onlineSpy.mockRestore();
-  }
+  await syncNow();
+  expect(putMetadata).toHaveLength(1);
+  expect(useVault.getState().workspaces.find((w) => w.id === personalId)?.name).toBe("Online Name");
 });
 
-it.for([false, true])(
-  "rolls back failed offline renames on reconnect (prior pending name: %s)",
-  async (prior) => {
-    const db = currentDb();
-    const [notes] = initial.bundle.vaults;
-    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    try {
-      if (prior) await renameWorkspace("Stable offline name");
-      const beforePending = await db.meta.get("workspaceNamePending");
-      const beforeList = await db.meta.get("workspaces");
-      const originalPut = db.meta.put.bind(db.meta);
-      const put = vi.spyOn(db.meta, "put").mockImplementation((entry) => {
-        if (entry.key === "workspaces") throw new Error("cached workspace write failed");
-        return originalPut(entry);
-      });
-      try {
-        await expect(renameWorkspace("Failed offline name")).rejects.toThrow(
-          "cached workspace write failed",
-        );
-      } finally {
-        put.mockRestore();
-      }
-      expect(await db.meta.get("workspaceNamePending")).toEqual(beforePending);
-      expect(await db.meta.get("workspaces")).toEqual(beforeList);
-      online.mockReturnValue(true);
-      let workspace = v.parse(workspaceSchema, {
-        id: notes.id,
-        ownerId: initial.bundle.id,
-        metadata: null,
-      });
-      const sent: string[] = [];
-      mockApi((path, body, method) => {
-        if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-        if (path === "/api/workspaces") return [workspace];
-        if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
-        if (path === `/api/workspaces/${notes.id}` && method === "PUT") {
-          workspace = v.parse(workspaceSchema, { ...workspace, metadata: body?.metadata });
-          sent.push(path);
-        }
-        return {};
-      });
-      useVault.setState({ session: testSession() });
-      await syncNow();
-      expect(sent).toHaveLength(prior ? 1 : 0);
-      if (prior) {
-        expect(
-          await decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspace),
-        ).toBe("Stable offline name");
-      }
-    } finally {
-      online.mockRestore();
-    }
-  },
-);
+it("rolls back failed offline renames on reconnect (prior pending name: false)", async () => {
+  const db = currentDb();
+  const [notes] = initial.bundle.vaults;
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  const beforePending = await db.meta.get("workspaceNamePending");
+  const beforeList = await db.meta.get("workspaces");
+  const put = spyFailWorkspaceCachePut(db);
+  onTestFinished(() => put.mockRestore());
+  await expect(renameWorkspace("Failed offline name")).rejects.toThrow(
+    "cached workspace write failed",
+  );
+  put.mockRestore();
+  expect(await db.meta.get("workspaceNamePending")).toEqual(beforePending);
+  expect(await db.meta.get("workspaces")).toEqual(beforeList);
+  online.mockReturnValue(true);
+  const workspaceRef = {
+    current: v.parse(workspaceSchema, {
+      id: notes.id,
+      ownerId: initial.bundle.id,
+      metadata: null,
+    }),
+  };
+  const sent: string[] = [];
+  mockRollbackRenameApi(notes.id, workspaceRef, sent);
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  expect(sent).toHaveLength(0);
+});
+
+it("rolls back failed offline renames on reconnect (prior pending name: true)", async () => {
+  const db = currentDb();
+  const [notes] = initial.bundle.vaults;
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  await renameWorkspace("Stable offline name");
+  const beforePending = await db.meta.get("workspaceNamePending");
+  const beforeList = await db.meta.get("workspaces");
+  const put = spyFailWorkspaceCachePut(db);
+  onTestFinished(() => put.mockRestore());
+  await expect(renameWorkspace("Failed offline name")).rejects.toThrow(
+    "cached workspace write failed",
+  );
+  put.mockRestore();
+  expect(await db.meta.get("workspaceNamePending")).toEqual(beforePending);
+  expect(await db.meta.get("workspaces")).toEqual(beforeList);
+  online.mockReturnValue(true);
+  const workspaceRef = {
+    current: v.parse(workspaceSchema, {
+      id: notes.id,
+      ownerId: initial.bundle.id,
+      metadata: null,
+    }),
+  };
+  const sent: string[] = [];
+  mockRollbackRenameApi(notes.id, workspaceRef, sent);
+  useVault.setState({ session: testSession() });
+  await syncNow();
+  expect(sent).toHaveLength(1);
+  expect(
+    await decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspaceRef.current),
+  ).toBe("Stable offline name");
+});
 
 it("publishes a personal name saved offline under the current generation after rotation", async () => {
   await renameWorkspace("Offline name before rotation");
@@ -1077,33 +1571,29 @@ it("publishes a personal name saved offline under the current generation after r
   await currentDb().meta.put({ key: "bundle", value: rotated.bundle });
   await openVault(initial.recoveryKey);
   const currentKeys = await unlock(rotated.bundle, initial.recoveryKey);
-  let workspace = {
-    id: notes.id,
-    ownerId: rotated.bundle.id,
-    metadata: null as v.InferOutput<typeof workspaceSchema>["metadata"],
+  const workspaceRef = {
+    current: v.parse(workspaceSchema, {
+      id: notes.id,
+      ownerId: rotated.bundle.id,
+      metadata: null,
+    }),
   };
-  const fetch = mockApi((path, body, method) => {
-    if (path === "/api/keys") return { bundle: rotated.bundle, version: 1 };
-    if (path === "/api/workspaces") return [workspace];
-    if (path.startsWith("/api/sync?")) return { events: [], cursor: 0, more: false };
-    if (path === `/api/workspaces/${notes.id}` && method === "PUT") {
-      expect(body?.keyVersion).toBe(2);
-      workspace = v.parse(workspaceSchema, { ...workspace, metadata: body?.metadata });
-    }
-    return {};
+  const keyVersions: unknown[] = [];
+  const fetch = mockRotatedRenameApi({
+    notesId: notes.id,
+    bundle: rotated.bundle,
+    workspaceRef,
+    keyVersions,
   });
   useVault.setState({ session: testSession() });
   await syncNow();
+  expect(keyVersions).toEqual([2]);
+  expect(fetch.mock.calls.some((call) => isWorkspacePutCall(notes.id, call))).toBe(true);
   expect(
-    fetch.mock.calls.some(
-      ([path, init]) => path === `/api/workspaces/${notes.id}` && init?.method === "PUT",
-    ),
-  ).toBe(true);
-  expect(await decryptWorkspaceName(requireValue(currentKeys.get(notes.id)), workspace)).toBe(
-    "Offline name before rotation",
-  );
+    await decryptWorkspaceName(requireValue(currentKeys.get(notes.id)), workspaceRef.current),
+  ).toBe("Offline name before rotation");
   await expect(
-    decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspace),
+    decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspaceRef.current),
   ).rejects.toThrow();
   expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
 });
@@ -1206,27 +1696,17 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const registeredFiles = new Map(
     [ackLostAsset, registeredAsset].map((file) => [`/api/files/${file.id}`, file]),
   );
-  let editDuringRecovery = true;
   let revoked = false;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith("/api/files/") && init?.method === "PUT") {
-        uploadedFiles.push(path);
-        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
-      }
-      if (path.startsWith("/api/files/")) {
-        const registered = registeredFiles.get(path);
-        if (registered) return Response.json(registered);
-        if (uploadedFiles.includes(path)) return Response.json(concurrentAsset);
-        if (editDuringRecovery) {
-          editDuringRecovery = false;
-          await currentDb().save(newer);
-        }
-        return Response.json({}, { status: 404 });
-      }
-      if (revoked && path === "/api/workspaces") return Response.json([]);
-      return workspaceSyncResponse(path, init, rejoined, publishedEvents);
+    createHeldDraftsFetchMock({
+      rejoined,
+      registeredFiles,
+      concurrentAsset,
+      newer,
+      publishedEvents,
+      uploadedFiles,
+      isRevoked: () => revoked,
     }),
   );
   useVault.setState({ session: testSession() });
@@ -1372,128 +1852,34 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await openVault(initial.recoveryKey);
   await switchWorkspace(created.id);
 
-  const postedRotations: v.InferOutput<typeof workspaceRotateSchema>[] = [];
-  let failOnce = true;
-  let loseAck = false;
-  let removed = false;
-  let memberBActive = true;
-  let secondDeviceActive = true;
-  let memberRole: WorkspaceRole = "editor";
-  let conflictOnce = false;
-  const markRemoved = (ids: string[]) => {
-    removed = true;
-    if (ids.includes(membershipB)) memberBActive = false;
+  const state: DistributedRotationState = {
+    created,
+    ownerDeviceId,
+    ownerMembershipId,
+    memberUserId: member.bundle.id,
+    membershipB,
+    membershipC,
+    ownRecipient,
+    recipientB,
+    secondMemberDevice,
+    postedRotations: [],
+    failOnce: true,
+    loseAck: false,
+    removed: false,
+    memberBActive: true,
+    secondDeviceActive: true,
+    memberRole: "editor",
+    conflictOnce: false,
+    presentedMembershipB: membershipB,
+    ownerGrant: undefined,
+    substituteGrant: undefined,
+    segments: new Map<number, unknown>(),
+    remoteList: [{ ...created, rotationPending: true }],
   };
-  let presentedMembershipB = membershipB;
-  let ownerGrant: unknown;
-  let substituteGrant: unknown;
-  const segments = new Map<number, unknown>();
-  const grantResponse = () => Response.json({ grant: substituteGrant ?? ownerGrant });
-  let remoteList: Workspace[] = [{ ...created, rotationPending: true }];
-  const routeResponses = new Map<string, () => Response>([
-    [`GET /api/workspaces`, () => Response.json(remoteList)],
-    ["GET /api/keys", () => Response.json({ bundle: initial.bundle, version: 1 })],
-    [
-      `GET /api/workspaces/${created.id}/members`,
-      () =>
-        Response.json([
-          ...(memberBActive
-            ? [{ id: presentedMembershipB, userId: member.bundle.id, role: memberRole }]
-            : []),
-          ...(removed ? [] : [{ id: membershipC, userId: crypto.randomUUID(), role: "viewer" }]),
-        ]),
-    ],
-    [
-      `GET /api/workspaces/${created.id}/recipients`,
-      () =>
-        Response.json([
-          ownRecipient,
-          ...(memberBActive
-            ? [{ ...recipientB, membershipId: presentedMembershipB, role: memberRole }]
-            : []),
-          ...(memberBActive && secondDeviceActive
-            ? [
-                {
-                  ...recipientB,
-                  membershipId: presentedMembershipB,
-                  role: memberRole,
-                  deviceId: secondMemberDevice.deviceId,
-                  keyFingerprint: secondMemberDevice.fingerprint,
-                  signPublicKey: secondMemberDevice.signPublicKey,
-                  encryptPublicKey: secondMemberDevice.encryptPublicKey,
-                },
-              ]
-            : []),
-        ]),
-    ],
-    [
-      `POST /api/workspaces/${created.id}/grant/options`,
-      () => Response.json({ challenge: "wg", deviceId: ownerDeviceId }),
-    ],
-    [`POST /api/workspaces/${created.id}/grant`, grantResponse],
-    [
-      `POST /api/auth/reauth/options`,
-      () =>
-        Response.json({
-          challenge: encode(crypto.getRandomValues(new Uint8Array(16))),
-          deviceId: ownerDeviceId,
-        }),
-    ],
-    [`POST /api/auth/reauth/verify`, () => Response.json({ ok: true })],
-  ]);
-
-  const rotateResponse = (init?: RequestInit) => {
-    const body = v.parse(workspaceRotateSchema, jsonBody(init));
-    postedRotations.push(body);
-    if (failOnce) {
-      failOnce = false;
-      return Response.json({ error: "TIMEOUT" }, { status: 500 });
-    }
-    if (conflictOnce) {
-      conflictOnce = false;
-      return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
-    }
-    markRemoved(body.removedMembershipIds);
-    const signedMember = body.checkpoint.members.find(
-      ({ membershipId }) => membershipId === membershipB,
-    );
-    if (signedMember) memberRole = signedMember.role;
-    segments.set(body.history.head.keyVersion, body.history);
-    ownerGrant = {
-      ...body.grants.find((g) => g.targetDeviceId === ownerDeviceId),
-      checkpoint: body.checkpoint,
-    };
-    remoteList = [
-      {
-        ...created,
-        keyVersion: body.baseVersion + 1,
-        rotationPending: false,
-        access: undefined,
-        grantRequired: true,
-        membershipId: ownerMembershipId,
-        role: "editor",
-        metadata: body.metadata,
-        history: body.history,
-      },
-    ];
-    if (loseAck) return Response.json({ error: "TIMEOUT" }, { status: 500 });
-    return Response.json({ ok: true, replayed: false });
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      if (url === `/api/workspaces/${created.id}/rotate`) return rotateResponse(init);
-      if (url.startsWith("/api/sync")) return Response.json({ events: [], cursor: 0, more: false });
-      if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
-        return Response.json([segments.get(Number(url.split("/").at(-1)))]);
-      }
-      return routeResponses.get(`${method} ${url}`)?.() ?? Response.json({ ok: true });
-    }),
-  );
+  vi.stubGlobal("fetch", createDistributedRotationFetchMock(state));
   useVault.setState({ session: testSession(true, ownerDeviceId) });
   await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow("端末を照合");
-  expect(postedRotations).toHaveLength(0);
+  expect(state.postedRotations).toHaveLength(0);
   const memberCode = formatWorkspaceVerificationCode({
     workspaceId: created.id,
     userId: member.bundle.id,
@@ -1514,32 +1900,32 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
 
   // Verified device pins alone cannot establish initial membership eligibility.
   await expect(removeWorkspaceMembers(created.id, [membershipC])).rejects.toThrow("変更を確認");
-  expect(postedRotations).toHaveLength(0);
+  expect(state.postedRotations).toHaveLength(0);
   const initialApproval = await previewWorkspaceRosterChange(created.id, undefined, [membershipC]);
-  presentedMembershipB = crypto.randomUUID();
+  state.presentedMembershipB = crypto.randomUUID();
   await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow(
     "変更を確認",
   );
-  expect(postedRotations).toHaveLength(0);
-  presentedMembershipB = membershipB;
+  expect(state.postedRotations).toHaveLength(0);
+  state.presentedMembershipB = membershipB;
   await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow();
   await rotateWorkspaceKeys(created.id, initialApproval.approval);
-  expect(postedRotations).toHaveLength(2);
-  expect(postedRotations[0].rotationId).toBe(postedRotations[1].rotationId);
+  expect(state.postedRotations).toHaveLength(2);
+  expect(state.postedRotations[0].rotationId).toBe(state.postedRotations[1].rotationId);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
 
-  conflictOnce = true;
+  state.conflictOnce = true;
   await expect(rotateWorkspaceKeys(created.id)).rejects.toMatchObject({ status: 409 });
-  const rejectedRotation = requireValue(postedRotations.at(-1)).rotationId;
-  loseAck = true;
-  substituteGrant = ownerGrant;
+  const rejectedRotation = requireValue(state.postedRotations.at(-1)).rotationId;
+  state.loseAck = true;
+  state.substituteGrant = state.ownerGrant;
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
-  expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRotation);
-  substituteGrant = undefined;
+  expect(requireValue(state.postedRotations.at(-1)).rotationId).not.toBe(rejectedRotation);
+  state.substituteGrant = undefined;
   await rotateWorkspaceKeys(created.id);
-  expect(requireValue(postedRotations.at(-1)).rotationId).toBe(
-    requireValue(postedRotations.at(-2)).rotationId,
+  expect(requireValue(state.postedRotations.at(-1)).rotationId).toBe(
+    requireValue(state.postedRotations.at(-2)).rotationId,
   );
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
     name: "Distributed Vault",
@@ -1555,7 +1941,7 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     membershipId: membershipB,
     role: "viewer",
   });
-  expect(memberRole).toBe("editor");
+  expect(state.memberRole).toBe("editor");
   expect(approval.approval.roster.members).toContainEqual({
     membershipId: membershipB,
     userId: member.bundle.id,
@@ -1568,27 +1954,27 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
     }),
   ).rejects.toThrow("変更を確認");
   await rotateWorkspaceKeys(created.id, approval.approval);
-  expect(memberRole).toBe("viewer");
+  expect(state.memberRole).toBe("viewer");
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(4);
 
   // An approved device exclusion survives a forged conflict and an old signed grant.
-  secondDeviceActive = false;
+  state.secondDeviceActive = false;
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("変更を確認");
   const deviceApproval = await previewWorkspaceRosterChange(created.id);
-  conflictOnce = true;
+  state.conflictOnce = true;
   await expect(rotateWorkspaceKeys(created.id, deviceApproval.approval)).rejects.toMatchObject({
     status: 409,
   });
-  const rejectedDeviceRotation = requireValue(postedRotations.at(-1));
+  const rejectedDeviceRotation = requireValue(state.postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
   expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
     membershipIds: [],
     deviceIds: [secondMemberDevice.deviceId],
   });
-  secondDeviceActive = true;
+  state.secondDeviceActive = true;
   await syncNow();
   await rotateWorkspaceKeys(created.id);
-  const deviceRotation = requireValue(postedRotations.at(-1));
+  const deviceRotation = requireValue(state.postedRotations.at(-1));
   expect(deviceRotation.rotationId).not.toBe(rejectedDeviceRotation.rotationId);
   expect(deviceRotation.removedMembershipIds).toEqual([]);
   expect(deviceRotation.grants.map((grant) => grant.targetDeviceId).toSorted()).toEqual(
@@ -1597,18 +1983,21 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   expect(deviceRotation.checkpoint.retiredDeviceIds).toContain(secondMemberDevice.deviceId);
   expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(5);
-  secondDeviceActive = false;
+  state.secondDeviceActive = false;
 
   // A member can depart independently before the owner explicitly excludes that membership.
-  memberBActive = false;
-  remoteList = remoteList.map((workspace) => ({ ...workspace, rotationPending: true }));
+  state.memberBActive = false;
+  state.remoteList = state.remoteList.map((workspace) => ({
+    ...workspace,
+    rotationPending: true,
+  }));
   await syncNow();
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
-  conflictOnce = true;
+  state.conflictOnce = true;
   await expect(removeWorkspaceMembers(created.id, [membershipB])).rejects.toMatchObject({
     status: 409,
   });
-  const rejectedRemoval = requireValue(postedRotations.at(-1));
+  const rejectedRemoval = requireValue(state.postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
   expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
     membershipIds: [membershipB],
@@ -1616,22 +2005,24 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   });
 
   // Replaying the old valid grant and presenting B again must not undo the approved removal.
-  memberBActive = true;
+  state.memberBActive = true;
   await rotateWorkspaceKeys(created.id);
-  expect(requireValue(postedRotations.at(-1))).toMatchObject({
+  expect(requireValue(state.postedRotations.at(-1))).toMatchObject({
     removedMembershipIds: [membershipB],
     grants: [{ targetDeviceId: ownerDeviceId }],
   });
-  expect(requireValue(postedRotations.at(-1)).rotationId).not.toBe(rejectedRemoval.rotationId);
+  expect(requireValue(state.postedRotations.at(-1)).rotationId).not.toBe(
+    rejectedRemoval.rotationId,
+  );
   expect(await currentDb().meta.get(`workspace-rotation-removals:${created.id}`)).toBeUndefined();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(6);
-  const authorizedCount = postedRotations.length;
-  memberBActive = true;
-  presentedMembershipB = crypto.randomUUID();
+  const authorizedCount = state.postedRotations.length;
+  state.memberBActive = true;
+  state.presentedMembershipB = crypto.randomUUID();
   // Re-verifying the same device cannot authorize a new membership.
   await verifyWorkspaceDeviceCode(created.id, member.bundle.id, memberCode);
   await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow("参加資格");
-  expect(postedRotations).toHaveLength(authorizedCount);
+  expect(state.postedRotations).toHaveLength(authorizedCount);
 });
 
 function expectWorkspaceKeyPending(id: string, pending: true | undefined) {
@@ -1691,19 +2082,12 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     recipients: [recipientB, ownerRecipient],
     rotatedAt: Date.now(),
   });
-  let [grant] = await createWorkspaceKeyGrants({
+  const initialGrant = await createGrantAndZeroKey({
     workspaceKeyBytes: rotatedSource.currentKeyBytes,
     checkpoint,
     approverDevice: ownerDevice,
     recipients: [recipientB],
   });
-  rotatedSource.currentKeyBytes.fill(0);
-
-  let returnBadGrant = false;
-  let publishHistory = false;
-  const missedHistory = new Map<number, KeyHistorySegment>();
-  const checkpoints = new Map<number, WorkspaceCheckpoint>([[2, checkpoint]]);
-  const sharedPulls: string[] = [];
   const memberEntry: Workspace = {
     ...created,
     keyVersion: 2,
@@ -1715,36 +2099,18 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     metadata: rotatedSource.nextWorkspace.metadata,
     history: rotatedSource.nextWorkspace.history,
   };
-
-  const syncResponse = (url: string) => {
-    if (new URL(url, location.origin).searchParams.get("workspace") === created.id) {
-      sharedPulls.push(url);
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
+  const grantState: MemberGrantFetchState = {
+    workspaceId: created.id,
+    memberDeviceId: memberDevice.deviceId,
+    memberEntry,
+    grant: initialGrant,
+    returnBadGrant: false,
+    publishHistory: false,
+    missedHistory: new Map<number, KeyHistorySegment>(),
+    checkpoints: new Map<number, WorkspaceCheckpoint>([[2, checkpoint]]),
+    sharedPulls: [],
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (url === "/api/workspaces") return Response.json([memberEntry]);
-      if (url === `/api/workspaces/${created.id}/grant/options`) {
-        return Response.json({ challenge: "wg", deviceId: memberDevice.deviceId });
-      }
-      if (url === `/api/workspaces/${created.id}/grant`) {
-        return Response.json({
-          grant: returnBadGrant ? { ...grant, signature: "A".repeat(86) } : grant,
-        });
-      }
-      if (url.startsWith(`/api/workspaces/${created.id}/history/`)) {
-        return Response.json(publishHistory ? [...missedHistory.values()] : []);
-      }
-      if (url.startsWith(`/api/workspaces/${created.id}/checkpoints/`)) {
-        return Response.json(checkpoints.get(Number(url.split("/").at(-1))));
-      }
-      if (url.startsWith("/api/sync")) return syncResponse(url);
-      return Response.json({ ok: true });
-    }),
-  );
+  vi.stubGlobal("fetch", createMemberGrantFetchMock(grantState));
   useVault.setState({ session: testSession(true, memberDeviceId) });
 
   // A valid grant without an independently verified owner is held.
@@ -1762,11 +2128,11 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   expect(useVault.getState().items.map(({ id }) => id)).toContain(personalPage.id);
 
   await switchWorkspace(created.id);
-  sharedPulls.length = 0;
+  grantState.sharedPulls.length = 0;
   await syncNow();
   expect(useVault.getState().workspaceId).toBe(created.id);
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
-  expect(sharedPulls).toEqual([]);
+  expect(grantState.sharedPulls).toEqual([]);
   expect(useVault.getState().items.map(({ id }) => id)).not.toContain(personalPage.id);
   const ownerCode = formatWorkspaceVerificationCode({
     workspaceId: created.id,
@@ -1774,21 +2140,21 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     deviceId: ownerDevice.deviceId,
     keyFingerprint: ownerDevice.fingerprint,
   });
-  returnBadGrant = true;
+  grantState.returnBadGrant = true;
   await verifyWorkspaceDeviceCode(created.id, owner.bundle.id, ownerCode);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
     keyPending: true,
   });
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
-  expect(sharedPulls).toEqual([]);
-  returnBadGrant = false;
+  expect(grantState.sharedPulls).toEqual([]);
+  grantState.returnBadGrant = false;
   await syncNow();
   const recoveredEntry = requireValue(
     useVault.getState().workspaces.find((w) => w.id === created.id),
   );
   expect(recoveredEntry.keyPending).toBeUndefined();
   expect(recoveredEntry.name).toBe("Member Distributed");
-  expect(sharedPulls.length).toBeGreaterThan(0);
+  expect(grantState.sharedPulls.length).toBeGreaterThan(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 
   // A cached verified grant must not suppress retries when the remote fingerprint returns
@@ -1821,9 +2187,9 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   for (let version = 3; version <= 4; version++) {
     const currentHistory = requireValue(latest.history);
     await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
-      missedHistory.get(head.keyVersion),
+      grantState.missedHistory.get(head.keyVersion),
     );
-    missedHistory.set(currentHistory.head.keyVersion, currentHistory);
+    grantState.missedHistory.set(currentHistory.head.keyVersion, currentHistory);
     const next = await rotateWorkspaceForMembers(owner.bundle, owner.keys, latest);
     latest = next.nextWorkspace;
     const history = requireValue(latest.history);
@@ -1831,30 +2197,26 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
       ...checkpoint,
       previousCheckpointDigest: await workspaceCheckpointDigest(
-        requireValue(checkpoints.get(version - 1)),
+        requireValue(grantState.checkpoints.get(version - 1)),
       ),
       rotationId: crypto.randomUUID(),
       keyVersion: version,
       metadata,
       historyDigest: history.head.digest,
     });
-    checkpoints.set(version, nextCheckpoint);
-    try {
-      [grant] = await createWorkspaceKeyGrants({
-        workspaceKeyBytes: next.currentKeyBytes,
-        checkpoint: nextCheckpoint,
-        approverDevice: ownerDevice,
-        recipients: [recipientB],
-      });
-    } finally {
-      next.currentKeyBytes.fill(0);
-    }
+    grantState.checkpoints.set(version, nextCheckpoint);
+    grantState.grant = await createGrantAndZeroKey({
+      workspaceKeyBytes: next.currentKeyBytes,
+      checkpoint: nextCheckpoint,
+      approverDevice: ownerDevice,
+      recipients: [recipientB],
+    });
     Object.assign(memberEntry, { keyVersion: version, history, metadata });
   }
 
-  sharedPulls.length = 0;
+  grantState.sharedPulls.length = 0;
   await syncNow();
-  expect(sharedPulls).toEqual([]);
+  expect(grantState.sharedPulls).toEqual([]);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
   const cached = v.parse(
@@ -1863,14 +2225,14 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   );
   expect(cached.find((w) => w.id === created.id)?.keyVersion).toBe(2);
 
-  publishHistory = true;
+  grantState.publishHistory = true;
   await syncNow();
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
     keyVersion: 4,
     name: "Member Distributed",
     grantDeviceId: memberDeviceId,
   });
-  expect(sharedPulls.length).toBeGreaterThan(0);
+  expect(grantState.sharedPulls.length).toBeGreaterThan(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 
   for (const [version, role] of [
@@ -1879,9 +2241,9 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   ] as const) {
     const currentHistory = requireValue(latest.history);
     await unlockWorkspaces(owner.keys, owner.bundle, [latest], async (_id, head) =>
-      missedHistory.get(head.keyVersion),
+      grantState.missedHistory.get(head.keyVersion),
     );
-    missedHistory.set(currentHistory.head.keyVersion, currentHistory);
+    grantState.missedHistory.set(currentHistory.head.keyVersion, currentHistory);
     const next = await rotateWorkspaceForMembers(owner.bundle, owner.keys, latest);
     latest = next.nextWorkspace;
     const history = requireValue(latest.history);
@@ -1890,7 +2252,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     const nextCheckpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
       ...checkpoint,
       previousCheckpointDigest: await workspaceCheckpointDigest(
-        requireValue(checkpoints.get(version - 1)),
+        requireValue(grantState.checkpoints.get(version - 1)),
       ),
       rotationId: crypto.randomUUID(),
       keyVersion: version,
@@ -1902,19 +2264,15 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
       ],
       recipients: [nextRecipient, ownerRecipient],
     });
-    checkpoints.set(version, nextCheckpoint);
-    try {
-      [grant] = await createWorkspaceKeyGrants({
-        workspaceKeyBytes: next.currentKeyBytes,
-        checkpoint: nextCheckpoint,
-        approverDevice: ownerDevice,
-        recipients: [nextRecipient],
-      });
-    } finally {
-      next.currentKeyBytes.fill(0);
-    }
+    grantState.checkpoints.set(version, nextCheckpoint);
+    grantState.grant = await createGrantAndZeroKey({
+      workspaceKeyBytes: next.currentKeyBytes,
+      checkpoint: nextCheckpoint,
+      approverDevice: ownerDevice,
+      recipients: [nextRecipient],
+    });
     Object.assign(memberEntry, { keyVersion: version, history, metadata, role });
-    sharedPulls.length = 0;
+    grantState.sharedPulls.length = 0;
     await syncNow();
     expectWorkspaceKeyPending(created.id, undefined);
     expect(useVault.getState().workspaces.find((w) => w.id === created.id)).toMatchObject({
@@ -1923,6 +2281,6 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
       role,
       grantDeviceId: memberDeviceId,
     });
-    expect(sharedPulls.length).toBeGreaterThan(0);
+    expect(grantState.sharedPulls.length).toBeGreaterThan(0);
   }
 });

@@ -141,7 +141,7 @@ it("defers Enter, Escape, and empty announcement during IME composition", async 
 
 it("clears dialog and search state on lock, account change, and workspace switch without cross-scope leaks", async () => {
   const { a, b } = await workspace();
-  const ws1Id = useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
+  const ws1Id = activeWorkspaceId();
   const ws2Id = crypto.randomUUID();
   const ws1Pages = [a, b];
   const ws2Page = {
@@ -215,7 +215,7 @@ it("handles viewer workspaces, deleted pages, uncached page bodies, and overlay 
       tags: ["remote-tag"],
       blocks: [],
     };
-    const wsId = useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
+    const wsId = activeWorkspaceId();
     const fetchSpy = vi.mocked(fetch);
     fetchSpy.mockClear();
 
@@ -300,7 +300,7 @@ it("handles viewer workspaces, deleted pages, uncached page bodies, and overlay 
 
 it("preserves non-favorite MRU page order across dialog toggles and AppShell re-renders, and clears it on session invalidation", async () => {
   await workspace();
-  const wsId = useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
+  const wsId = activeWorkspaceId();
   const pages = [
     {
       ...createItem(),
@@ -416,3 +416,7 @@ it("preserves non-favorite MRU page order across dialog toggles and AppShell re-
   await expect.element(options.nth(2)).toMatchTextContent(/Page Three/);
   await expect.element(options.nth(3)).toMatchTextContent(/Page Four/);
 });
+
+function activeWorkspaceId() {
+  return useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
+}

@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { registerFixtureHooks, accounts, register, mutation } from "./db.fixture";
 import { D1ItemRepository } from "./index";
@@ -61,7 +61,7 @@ it("retains the original navigation predecessor when replaying an older save", a
   const first = mutation(vaultId);
   first.item.navigation = first.item.content;
   const created = await repository.push(userId, first);
-  if (!created.ok) throw new Error("Expected page creation");
+  assert(created.ok, "Expected page creation");
   expect(created.navigationPrevious).toBe(0);
 
   const body = mutation(vaultId, first.item.id, 1);
@@ -102,24 +102,21 @@ it("updates a page without reading through its previous revisions", async () => 
     Array.from({ length: 21 }, (_, index) => index + 1),
   );
   const queries = vi.spyOn(d1, "prepare");
-  try {
-    await repository.push(owner.bundle.id, mutation(vaultId, page.item.id, 21));
-    const statements = queries.mock.results.slice();
-    const plans: string[] = [];
-    for (const statement of statements) {
-      if (statement.type !== "return") throw new Error("Query preparation failed");
-      const { sql, params } = statement.value;
-      const plan = await d1
-        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-        .bind(...params)
-        .all<{ detail: string }>();
-      plans.push(...plan.results.map((row) => row.detail));
-    }
-    const details = plans.join("\n");
-    expect(details).toContain("INDEX events_item_version (item_id=?)");
-    expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
-    expect(details).not.toMatch(/\bSCAN (previous|sync_events|prev|write_budgets)\b/);
-  } finally {
-    queries.mockRestore();
+  onTestFinished(() => queries.mockRestore());
+  await repository.push(owner.bundle.id, mutation(vaultId, page.item.id, 21));
+  const statements = queries.mock.results.slice();
+  const plans: string[] = [];
+  for (const statement of statements) {
+    assert(statement.type === "return", "Query preparation failed");
+    const { sql, params } = statement.value;
+    const plan = await d1
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .bind(...params)
+      .all<{ detail: string }>();
+    plans.push(...plan.results.map((row) => row.detail));
   }
+  const details = plans.join("\n");
+  expect(details).toContain("INDEX events_item_version (item_id=?)");
+  expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
+  expect(details).not.toMatch(/\bSCAN (previous|sync_events|prev|write_budgets)\b/);
 });

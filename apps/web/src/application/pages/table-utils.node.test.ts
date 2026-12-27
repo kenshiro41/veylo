@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   canMergeRect,
   canMergeWithNeighbor,
@@ -102,14 +102,12 @@ describe("table utilities", () => {
     expect(movedCol?.columnWidths).toEqual([200, 100]);
 
     const mergedRow = mergeTableRectData(basic, { top: 0, left: 0, bottom: 2, right: 1 });
-    expect(mergedRow).not.toBeNull();
-    if (!mergedRow) return;
+    assert(mergedRow);
     expect(canMoveRow(mergedRow, 0, "down")).toBe(false);
     expect(canMoveRow(mergedRow, 1, "up")).toBe(false);
 
     const mergedCol = mergeTableRectData(basic, { top: 0, left: 0, bottom: 1, right: 2 });
-    expect(mergedCol).not.toBeNull();
-    if (!mergedCol) return;
+    assert(mergedCol);
     expect(canMoveColumn(mergedCol, 0, "right")).toBe(false);
     expect(canMoveColumn(mergedCol, 1, "left")).toBe(false);
   });
@@ -123,11 +121,10 @@ describe("table utilities", () => {
 
     const rightRect = getNeighborMergeRect(table, { row: 0, col: 0 }, "right");
     expect(rightRect).toEqual({ top: 0, left: 0, bottom: 1, right: 2 });
-    if (!rightRect) return;
+    assert(rightRect);
 
     const merged = mergeTableRectData(table, rightRect);
-    expect(merged).not.toBeNull();
-    if (!merged) return;
+    assert(merged);
     expect(merged.rows[0].cells).toHaveLength(1);
     expect(merged.rows[0].cells[0].props.colspan).toBe(2);
     expect(extractInlineText(merged.rows[0].cells[0].content)).toBe("A1\nB1");
@@ -152,16 +149,14 @@ describe("table utilities", () => {
       rows: [{ cells: ["A1", "B1", "C1"] }, { cells: ["A2", "B2", "C2"] }],
     });
     const spanned = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 1 });
-    expect(spanned).not.toBeNull();
-    if (!spanned) return;
+    assert(spanned);
 
     const withRow = addTableRowData(spanned, 0, "below");
     expect(getTableDimensions(withRow)).toEqual({ rows: 3, cols: 3 });
     expect(buildOccupancyGrid(withRow)[0][0]?.rowspan).toBe(3);
 
     const afterDeleteRow = deleteTableRowData(withRow, 0);
-    expect(afterDeleteRow).not.toBeNull();
-    if (!afterDeleteRow) return;
+    assert(afterDeleteRow);
     expect(getTableDimensions(afterDeleteRow)).toEqual({ rows: 2, cols: 3 });
     expect(afterDeleteRow.headerRows).toBeUndefined();
     expect(extractInlineText(afterDeleteRow.rows[0].cells[0].content)).toBe("A1\nA2");
@@ -169,8 +164,7 @@ describe("table utilities", () => {
     const withCol = addTableColumnData(spanned, 1, "right");
     expect(getTableDimensions(withCol)).toEqual({ rows: 2, cols: 4 });
     const afterDeleteCol = deleteTableColumnData(withCol, 0);
-    expect(afterDeleteCol).not.toBeNull();
-    if (!afterDeleteCol) return;
+    assert(afterDeleteCol);
     expect(getTableDimensions(afterDeleteCol)).toEqual({ rows: 2, cols: 3 });
     expect(afterDeleteCol.headerCols).toBeUndefined();
   });
@@ -214,7 +208,7 @@ describe("table utilities", () => {
         ["3", "4"],
       ],
     );
-    if (!expanded) throw new Error("Expected TSV paste to succeed");
+    assert(expanded);
     expect(getTableDimensions(expanded)).toEqual({ rows: 2, cols: 2 });
     expect(gridText(expanded)).toEqual([
       ["1", "2"],
@@ -258,8 +252,7 @@ describe("table utilities", () => {
     expect(insertedAboveHeader.headerRows).toBe(3);
 
     const merged = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 2 });
-    expect(merged).not.toBeNull();
-    if (!merged) return;
+    assert(merged);
     expect(extractTableTextGrid(merged)).toEqual([
       ["A1\nB1\nA2\nB2", ""],
       ["", ""],
@@ -287,7 +280,7 @@ describe("table utilities", () => {
       { row: 1, col: 1 },
       [["p", "q"]],
     );
-    if (!offsetApplied) throw new Error("Expected TSV paste to succeed");
+    assert(offsetApplied);
     expect(getTableDimensions(offsetApplied)).toEqual({ rows: 2, cols: 3 });
     expect(gridText(offsetApplied)[1]).toEqual(["", "p", "q"]);
 
@@ -303,12 +296,10 @@ describe("table utilities", () => {
       rows: [{ cells: ["A1", "B1", "C1"] }, { cells: ["A2", "B2", "C2"] }],
     });
     const spanned = mergeTableRectData(base, { top: 0, left: 2, bottom: 2, right: 3 });
-    expect(spanned).not.toBeNull();
-    if (!spanned) return;
+    assert(spanned);
 
     const movedLeft = moveTableColumnData(spanned, 2, "left");
-    expect(movedLeft).not.toBeNull();
-    if (!movedLeft) return;
+    assert(movedLeft);
     expect(movedLeft.rows[0]?.cells).toHaveLength(3);
     expect(movedLeft.rows[1]?.cells).toHaveLength(2);
     for (const row of movedLeft.rows) {
@@ -328,8 +319,7 @@ describe("table utilities", () => {
     });
 
     const movedBack = moveTableColumnData(movedLeft, 1, "right");
-    expect(movedBack).not.toBeNull();
-    if (!movedBack) return;
+    assert(movedBack);
     expect(gridText(movedBack)).toEqual([
       ["A1", "B1", "C1\nC2"],
       ["A2", "B2", ""],
@@ -342,7 +332,7 @@ describe("table utilities", () => {
       rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
     });
     const updated = applyTsvGridToTable(original, { row: 0, col: 0 }, [["X1", "Y1"]]);
-    if (!updated) throw new Error("Expected TSV paste to succeed");
+    assert(updated);
     expect(gridText(updated)).toEqual([
       ["X1", "Y1"],
       ["A2", "B2"],
@@ -358,9 +348,9 @@ describe("table utilities", () => {
       rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
     });
     const spanCol0 = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 1 });
-    if (!spanCol0) throw new Error("Failed to merge col 0");
+    assert(spanCol0);
     const fullySpanned = mergeTableRectData(spanCol0, { top: 0, left: 1, bottom: 2, right: 2 });
-    if (!fullySpanned) throw new Error("Failed to merge col 1");
+    assert(fullySpanned);
     expect(fullySpanned.rows[1]?.cells).toHaveLength(0);
 
     const inserted = addTableRowData(fullySpanned, 1, "above");

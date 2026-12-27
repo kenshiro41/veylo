@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { vi, expect, it } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
@@ -64,11 +64,7 @@ it("fences segmented stop-sharing, invitation publication, join and paged reads"
     { kind: "workspace", vaultId: id, keyVersion: 102, previous: null },
     new Map(Array.from({ length: 101 }, (_, i) => [i + 1, new Uint8Array(32)])),
   );
-  accounts.vault.mockImplementation(async (_actor, vaultId) =>
-    vaultId === id
-      ? { id, userId, kind: "workspace", deleted: false, keyVersion: 101 }
-      : { ...personal, userId, deleted: false },
-  );
+  accounts.vault.mockImplementation(mockWorkspaceOrPersonalVault(id, personal));
   accounts.stopSharing.mockResolvedValue(true);
   const stop = { access, metadata: personal.recovery, baseVersion: 101, history };
   expect(
@@ -141,18 +137,19 @@ it("fences segmented stop-sharing, invitation publication, join and paged reads"
     { membershipId, access: memberAccess, keyVersion: 102, historyDigest: history.head.digest },
   );
 });
-it.for(["notes", "workspace"])(
+it.for([
+  ["notes", (_id: string) => `personal:${userId}`],
+  ["workspace", (id: string) => `workspace:${id}`],
+] as const)(
   "publishes a saved %s rename and tolerates notification failure",
-  async (kind) => {
+  async ([kind, roomName]) => {
     const id = crypto.randomUUID();
     const metadata = bundle.vaults[0].master;
     accounts.vault.mockResolvedValue({ id, kind, userId, deleted: false, keyVersion: 1 });
     notifyRoom.mockResolvedValueOnce(new Response(null, { status: 503 }));
     expect((await call(`/workspaces/${id}`, { metadata, keyVersion: 1 }, "PUT")).status).toBe(200);
     expect(accounts.renameWorkspace).toHaveBeenCalledWith(userId, id, { metadata, keyVersion: 1 });
-    expect(pages.idFromName).toHaveBeenCalledWith(
-      kind === "notes" ? `personal:${userId}` : `workspace:${id}`,
-    );
+    expect(pages.idFromName).toHaveBeenCalledWith(roomName(id));
     expect(await notifyRoom.mock.calls[0][0].json()).toMatchObject({
       type: "workspace",
       pageId: "scope",
@@ -466,12 +463,36 @@ it("acknowledges a durable sync event when notification delivery fails", async (
   });
   expect(items.push).toHaveBeenCalledExactlyOnceWith(userId, mutation, userId);
 });
-it.for(["workspace", "notes", undefined])(
-  "checks workspace membership and rejects legacy per-page shared sockets: %s",
+it("routes workspace sync sockets for workspace members and rejects legacy per-page shared sockets", async () => {
+  const id = crypto.randomUUID();
+  const workspaceId = crypto.randomUUID();
+  accounts.vault.mockResolvedValue({ id: workspaceId, kind: "workspace" });
+  const forward = vi
+    .fn<(request: WorkerRequest) => Promise<Response>>()
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  pages.get.mockReturnValue({ fetch: forward });
+  const legacy = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
+  expect(await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" }))).toEqual({
+    status: 409,
+    body: { error: "CLIENT_UPDATE_REQUIRED" },
+  });
+  const path = `/sync/socket?workspace=${workspaceId}&notify=selective`;
+  const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
+  expect(response.status).toBe(204);
+  expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`workspace:${workspaceId}`);
+  expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe("selective");
+  const request = forward.mock.calls[0][0];
+  expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
+  expect(request.headers.get("X-Veylo-User")).toBe(userId);
+  expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
+});
+
+it.for(["notes", undefined] as const)(
+  "rejects workspace sync sockets and legacy per-page shared sockets when vault kind is %s",
   async (kind) => {
     const id = crypto.randomUUID();
     const workspaceId = crypto.randomUUID();
-    accounts.vault.mockResolvedValue(kind ? { id: workspaceId, kind } : undefined);
+    accounts.vault.mockResolvedValue(vaultEntryForKind(workspaceId, kind));
     const forward = vi
       .fn<(request: WorkerRequest) => Promise<Response>>()
       .mockResolvedValue(new Response(null, { status: 204 }));
@@ -483,19 +504,8 @@ it.for(["workspace", "notes", undefined])(
     });
     const path = `/sync/socket?workspace=${workspaceId}&notify=selective`;
     const response = await call(path, undefined, "GET", { Upgrade: "websocket" });
-    expect(response.status).toBe(kind === "workspace" ? 204 : 404);
-    if (kind === "workspace") {
-      expect(pages.idFromName).toHaveBeenCalledExactlyOnceWith(`workspace:${workspaceId}`);
-      expect(requireValue(forward.mock.calls[0])[0].headers.get("X-Veylo-Notify")).toBe(
-        "selective",
-      );
-      const request = forward.mock.calls[0][0];
-      expect(request.headers.get("X-Veylo-Workspace")).toBe(workspaceId);
-      expect(request.headers.get("X-Veylo-User")).toBe(userId);
-      expect(request.headers.get("X-Veylo-Session")).toBe(session.id);
-    } else {
-      expect(pages.get).not.toHaveBeenCalled();
-    }
+    expect(response.status).toBe(404);
+    expect(pages.get).not.toHaveBeenCalled();
   },
 );
 it("serves public health with security headers and no storage access", async () => {
@@ -537,7 +547,7 @@ it("guards page sockets by exact origin, session, approval and page identity", a
   });
   expect(pages.idFromName).toHaveBeenLastCalledWith(`${userId}:${id}`);
   const outcome = requireValue(pages.get.mock.results.at(-1));
-  if (outcome.type !== "return") throw new Error("Expected a Durable Object stub");
+  assert(outcome.type === "return", "Expected a Durable Object stub");
   const stub = outcome.value;
   const forwarded = stub.fetch.mock.calls[0][0];
   expect(forwarded.headers.get("X-Veylo-User")).toBe(userId);
@@ -545,3 +555,14 @@ it("guards page sockets by exact origin, session, approval and page identity", a
   expect(forwarded.headers.get("X-Veylo-Session-Expires")).toBe(String(session.expiresAt));
   expect(forwarded.headers.get("X-Veylo-Workspace")).toBeNull();
 });
+
+function mockWorkspaceOrPersonalVault<T extends object>(workspaceId: string, personal: T) {
+  return async (_actor: string, vaultId: string) =>
+    vaultId === workspaceId
+      ? { id: workspaceId, userId, kind: "workspace", deleted: false, keyVersion: 101 }
+      : { ...personal, userId, deleted: false };
+}
+
+function vaultEntryForKind(workspaceId: string, kind: "notes" | undefined) {
+  return kind ? { id: workspaceId, kind } : undefined;
+}

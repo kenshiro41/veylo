@@ -180,7 +180,8 @@
         "vitest/hoisted-apis-on-top": "error",
         "vitest/expect-expect": "error",
         "vitest/valid-expect": "off",
-        "vitest/no-conditional-expect": "off",
+        "vitest/no-conditional-expect": "error",
+        "vitest/no-conditional-in-test": "error",
         "vitest/require-mock-type-parameters": "off",
         "vitest/require-to-throw-message": "off"
       }

@@ -38,12 +38,7 @@ it.for([
     const key = requireValue(initial.keys.get(vault.id));
     const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([5, 6, 7]));
     const remoteValid = await encryptAttachment(key, vault.id, 1, new Uint8Array([8, 9]));
-    const poisoned =
-      kind === "gcm"
-        ? { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } }
-        : kind === "foreign-vault"
-          ? await encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id)
-          : remoteValid;
+    const poisoned = await buildPoisonedAttachment(kind, key, good, remoteValid);
     const localRef = await uploadAttachment(new File(["local"], "local.txt"), createItem());
     await currentDb().attachments.put({ id: remoteValid.id, asset: remoteValid, uploaded: 1 });
     await currentDb().attachments.put({ id: good.id, asset: poisoned, uploaded: 1 });
@@ -196,3 +191,18 @@ it("SA-05: isolates attachments across workspaces and accounts without poisoning
   await expect(attachmentUrl(`veylo-file:${foreignAsset.id}`)).rejects.toThrow("保管庫");
   expect(await currentDb().attachments.get(foreignAsset.id)).toBeUndefined();
 });
+
+async function buildPoisonedAttachment(
+  kind: "gcm" | "foreign-vault" | "corrupt",
+  key: CryptoKey,
+  good: Awaited<ReturnType<typeof encryptAttachment>>,
+  remoteValid: Awaited<ReturnType<typeof encryptAttachment>>,
+) {
+  if (kind === "gcm") {
+    return { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } };
+  }
+  if (kind === "foreign-vault") {
+    return encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id);
+  }
+  return remoteValid;
+}

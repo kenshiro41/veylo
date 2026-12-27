@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { vi, expect, it } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
@@ -210,7 +210,9 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   const optionsRes = await call(`/workspaces/${workspaceId}/grant/options`, {});
   expect(optionsRes.status).toBe(200);
   const optionsBody = v.parse(deviceChallengeSchema, await optionsRes.json());
-  const challengeCookie = optionsRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const setCookie = optionsRes.headers.get("set-cookie");
+  assert(setCookie);
+  const challengeCookie = setCookie.split(";")[0];
   const proof = {
     deviceId: ownerDevice.deviceId,
     signPublicKey: ownerDevice.signPublicKey,

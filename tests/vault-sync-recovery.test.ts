@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import {
   report,
@@ -55,24 +55,7 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
   const key = requireValue(sharedKeys.get(workspace.id));
   const later = await encryptItem(key, workspace.id, 2, other.id, other);
   const events = [syncEvent(first, 1, 1), syncEvent(forged, 2, 2), syncEvent(later, 1, 3)];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([rotated]);
-      if (init?.method === "POST") {
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        const head = requireValue(events.filter((event) => event.item.id === page.id).at(-1));
-        if (mutation.baseVersion !== head.version) {
-          return Response.json({ item: head.item, version: head.version }, { status: 409 });
-        }
-        const event = syncEvent(mutation.item, head.version + 1, events.length + 1);
-        events.push(event);
-        return Response.json(event);
-      }
-      return syncPullResponse(path, events);
-    }),
-  );
+  vi.stubGlobal("fetch", createSharedWorkspaceCasFetch(rotated, page.id, events));
   useVault.setState({ session: testSession() });
   try {
     await syncNow();
@@ -117,14 +100,7 @@ it("SA-02: does not isolate an update or advance receipt when locking during GCM
   );
   const forged = { ...first, revisionId: crypto.randomUUID() };
   const events = [syncEvent(forged)];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      return syncPullResponse(path, events);
-    }),
-  );
+  vi.stubGlobal("fetch", createPullOnlyFetch(events));
   const gate = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
@@ -172,11 +148,7 @@ it("rejects an authenticated shared page colliding with a personal page ID", asy
     sharedKeys.clear();
   }
   const event = syncEvent(remote, 2);
-  mockApi((path) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [event], cursor: event.cursor, more: false },
-  );
+  mockApi(createSingleEventRecoveryHandler(() => event));
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("保管庫が一致しません");
   expect(await currentDb().items.toArray()).toEqual(before);
@@ -208,11 +180,7 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
     page.doc.destroy();
   }
   let event = syncEvent(remote);
-  mockApi((path) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [event], cursor: event.cursor, more: false },
-  );
+  mockApi(createSingleEventRecoveryHandler(() => event));
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
@@ -233,36 +201,20 @@ it("does not advance local history based on a realtime hint", async () => {
   const before = await currentDb().items.toArray();
   const remote = structuredClone(before[0].item);
   remote.revisionId = crypto.randomUUID();
-  let receive!: (event: { data: string }) => void;
-  vi.stubGlobal(
-    "WebSocket",
-    class {
-      addEventListener(type: string, handler: typeof receive) {
-        if (type === "message") receive = handler;
-      }
-      close() {}
-    },
-  );
-  mockApi((path) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [], cursor: 0, more: false },
-  );
+  const receive = stubMessageSocket();
+  mockApi(createEmptySyncRecoveryHandler());
   useVault.setState({ session: testSession() });
   const stop = requireValue(watchVault());
-  try {
-    await expect.poll(() => typeof receive).toBe("function");
-    receive({ data: JSON.stringify({ type: "sync", pageId: remote.id, cursor: 1 }) });
-    await syncNow();
-    expect(await currentDb().items.toArray()).toEqual(before);
-    expect(await currentDb().revisions.count()).toBe(1);
-    expect((await currentDb().meta.get("cursor"))?.value).toBe(0);
-    expect(await currentDb().meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
-    expect(await currentDb().meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
-    expect(useVault.getState().items).toEqual([item]);
-  } finally {
-    stop();
-  }
+  onTestFinished(stop);
+  await expect.poll(() => typeof receive()).toBe("function");
+  requireValue(receive())({ data: JSON.stringify({ type: "sync", pageId: remote.id, cursor: 1 }) });
+  await syncNow();
+  expect(await currentDb().items.toArray()).toEqual(before);
+  expect(await currentDb().revisions.count()).toBe(1);
+  expect((await currentDb().meta.get("cursor"))?.value).toBe(0);
+  expect(await currentDb().meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
+  expect(await currentDb().meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
+  expect(useVault.getState().items).toEqual([item]);
 });
 it("exports a complete encrypted backup and never overwrites newer edits when restoring", async () => {
   const item = createItem();
@@ -280,31 +232,22 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   expect(useVault.getState().items[0].title).toBe("newer edit");
   expect(await currentDb().items.count()).toBe(1);
 });
-it.for(["backup", "delete"])("flushes pending editor changes before %s", async (operation) => {
-  const item = createItem();
-  await save(item);
-  const flush = () => {
-    updatePage(item.id, { title: "Pending editor change" }).catch(report);
-  };
-  window.addEventListener("veylo:flush", flush, { once: true });
-  try {
-    if (operation === "backup") {
-      const { text } = await backup(initial.recoveryKey);
-      const { backup: data, keys } = await verifyBackup(JSON.parse(text), initial.recoveryKey);
-      expect(await decryptItem(itemKey(keys, data.items[0]), data.items[0])).toMatchObject({
-        title: "Pending editor change",
-      });
-    } else {
-      await remove(item);
-      const row = requireValue(await currentDb().items.get(item.id));
-      expect(row.item.deleted).toBe(true);
-      expect(await decryptItem(itemKey(initial.keys, row.item), row.item)).toMatchObject({
-        title: "Pending editor change",
-      });
-    }
-  } finally {
-    window.removeEventListener("veylo:flush", flush);
-  }
+it("flushes pending editor changes before backup", async () => {
+  await registerPendingEditorFlush();
+  const { text } = await backup(initial.recoveryKey);
+  const { backup: data, keys } = await verifyBackup(JSON.parse(text), initial.recoveryKey);
+  expect(await decryptItem(itemKey(keys, data.items[0]), data.items[0])).toMatchObject({
+    title: "Pending editor change",
+  });
+});
+it("flushes pending editor changes before delete", async () => {
+  const item = await registerPendingEditorFlush();
+  await remove(item);
+  const row = requireValue(await currentDb().items.get(item.id));
+  expect(row.item.deleted).toBe(true);
+  expect(await decryptItem(itemKey(initial.keys, row.item), row.item)).toMatchObject({
+    title: "Pending editor change",
+  });
 });
 it("downloads linked remote files before creating a complete offline backup", async () => {
   const vault = initial.bundle.vaults[0];
@@ -353,27 +296,105 @@ it("retains the encrypted outbox and retries its original ID after the hourly bu
   const queued = await currentDb().queue.toArray();
   expect(queued).toHaveLength(1);
   const history: ReturnType<typeof syncEvent>[] = [];
-  let limited = true;
+  const limitState = { limited: true };
   const ids: string[] = [];
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+  vi.stubGlobal("fetch", createRateLimitedFetch(limitState, ids, history));
+  useVault.setState({ session: testSession() });
+  await syncNow().catch(report);
+  expect(useVault.getState().error).toContain("未送信");
+  expect(await currentDb().queue.toArray()).toEqual(queued);
+  limitState.limited = false;
+  await syncNow();
+  expect(ids).toEqual([queued[0].id, queued[0].id]);
+  expect(await currentDb().queue.count()).toBe(0);
+});
+
+function createSharedWorkspaceCasFetch(
+  rotated: Awaited<ReturnType<typeof rotateWorkspace>>,
+  pageId: string,
+  events: ReturnType<typeof syncEvent>[],
+) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([rotated]);
+    if (init?.method === "POST") {
+      const mutation = v.parse(mutationSchema, jsonBody(init));
+      const head = requireValue(events.filter((event) => event.item.id === pageId).at(-1));
+      if (mutation.baseVersion !== head.version) {
+        return Response.json({ item: head.item, version: head.version }, { status: 409 });
+      }
+      const event = syncEvent(mutation.item, head.version + 1, events.length + 1);
+      events.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, events);
+  });
+}
+
+function createPullOnlyFetch(events: ReturnType<typeof syncEvent>[]) {
+  return vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return syncPullResponse(path, events);
+  });
+}
+
+function createSingleEventRecoveryHandler(getEvent: () => ReturnType<typeof syncEvent>) {
+  return (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    const event = getEvent();
+    return { events: [event], cursor: event.cursor, more: false };
+  };
+}
+
+function createEmptySyncRecoveryHandler() {
+  return (path: string) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [], cursor: 0, more: false };
+}
+
+function stubMessageSocket() {
+  let receive: ((event: { data: string }) => void) | undefined;
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      addEventListener(type: string, handler: (event: { data: string }) => void) {
+        if (type === "message") receive = handler;
+      }
+      close() {}
+    },
+  );
+  return () => receive;
+}
+
+async function registerPendingEditorFlush() {
+  const item = createItem();
+  await save(item);
+  const flush = () => {
+    updatePage(item.id, { title: "Pending editor change" }).catch(report);
+  };
+  window.addEventListener("veylo:flush", flush, { once: true });
+  onTestFinished(() => window.removeEventListener("veylo:flush", flush));
+  return item;
+}
+
+function createRateLimitedFetch(
+  state: { limited: boolean },
+  ids: string[],
+  history: ReturnType<typeof syncEvent>[],
+) {
+  return async (path: string, init?: RequestInit) => {
     if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
     if (path === "/api/workspaces") return Response.json([]);
     if (init?.method === "POST") {
       const change = v.parse(mutationSchema, jsonBody(init));
       ids.push(change.id);
-      if (limited) return Response.json({ error: "WRITE_BUDGET_EXCEEDED" }, { status: 429 });
+      if (state.limited) return Response.json({ error: "WRITE_BUDGET_EXCEEDED" }, { status: 429 });
       const event = { ...syncEvent(change.item), mutationId: change.id };
       history.push(event);
       return Response.json(event);
     }
     return syncPullResponse(path, history);
-  });
-  useVault.setState({ session: testSession() });
-  await syncNow().catch(report);
-  expect(useVault.getState().error).toContain("未送信");
-  expect(await currentDb().queue.toArray()).toEqual(queued);
-  limited = false;
-  await syncNow();
-  expect(ids).toEqual([queued[0].id, queued[0].id]);
-  expect(await currentDb().queue.count()).toBe(0);
-});
+  };
+}

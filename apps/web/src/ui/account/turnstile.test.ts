@@ -38,23 +38,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 it("shares one verification between concurrent cloud requests and removes the widget", async () => {
-  let verified = false;
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/turnstile/verify") {
-      expect(jsonBody(init)).toEqual({ token: "token" });
-      verified = true;
-      return Response.json({ ok: true });
-    }
-    return verified
-      ? Response.json({ ok: true })
-      : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
-  });
+  const verifyBodies: unknown[] = [];
+  const fetch = createTurnstileVerifyFetch(verifyBodies);
   vi.stubGlobal("fetch", fetch);
   const pending = Promise.all([api.v1.turnstile.status(), api.v1.turnstile.status()]);
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
   expect(callbacks).toMatchObject({ sitekey: "sitekey", action: "api", language: "ja" });
   callbacks.callback("token");
   await expect(pending).resolves.toEqual([undefined, undefined]);
+  expect(verifyBodies).toEqual([{ token: "token" }]);
   await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("widget"));
   expect(fetch).toHaveBeenCalledTimes(5);
 });
@@ -104,8 +96,7 @@ it.for(["click", "Escape"] as const)(
     expect(challenge.element().contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     expect(challenge.element().contains(document.activeElement)).toBe(true);
-    if (dismiss === "click") await cancel.click();
-    else await userEvent.keyboard("{Escape}");
+    await dismissChallenge(dismiss, cancel);
     await rejected;
     await expect.element(challenge).not.toBeInTheDocument();
     expect(close).not.toHaveBeenCalled();
@@ -126,14 +117,7 @@ it("rejects a widget initialization failure without running the protected operat
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("rejects widget errors and unsuccessful server validation", async () => {
-  const fetch = vi.fn(async (path: string) =>
-    Response.json(
-      path === "/api/turnstile/verify"
-        ? { error: "TURNSTILE_INVALID" }
-        : { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" },
-      { status: 403 },
-    ),
-  );
+  const fetch = createTurnstileInvalidFetch();
   vi.stubGlobal("fetch", fetch);
   const first = expect(api.v1.turnstile.status()).rejects.toThrow("失敗");
   await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
@@ -151,6 +135,52 @@ it("fails immediately without hanging when the Turnstile script loads without wi
     Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 }),
   );
   vi.stubGlobal("fetch", fetch);
+  const { appendSpy, getAttempts } = spyTurnstileScriptRetry();
+  await expect(api.v1.turnstile.status()).rejects.toThrow("安全確認に失敗");
+  expect(getAttempts()).toBe(1);
+  expect(document.head.querySelector('script[src*="turnstile"]')).toBeNull();
+  const second = expect(api.v1.turnstile.status()).rejects.toThrow("中止");
+  await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+  expect(getAttempts()).toBe(2);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await second;
+  appendSpy.mockRestore();
+});
+
+function createTurnstileVerifyFetch(verifyBodies: unknown[]) {
+  let verified = false;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/turnstile/verify") {
+      verifyBodies.push(jsonBody(init));
+      verified = true;
+      return Response.json({ ok: true });
+    }
+    return verified
+      ? Response.json({ ok: true })
+      : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
+  });
+}
+
+async function dismissChallenge(
+  dismiss: "click" | "Escape",
+  cancel: ReturnType<typeof page.getByRole>,
+) {
+  if (dismiss === "click") await cancel.click();
+  else await userEvent.keyboard("{Escape}");
+}
+
+function createTurnstileInvalidFetch() {
+  return vi.fn(async (path: string) =>
+    Response.json(
+      path === "/api/turnstile/verify"
+        ? { error: "TURNSTILE_INVALID" }
+        : { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" },
+      { status: 403 },
+    ),
+  );
+}
+
+function spyTurnstileScriptRetry() {
   let attempts = 0;
   const origAppend = document.head.appendChild.bind(document.head);
   const appendSpy = vi.spyOn(document.head, "appendChild").mockImplementation((node) => {
@@ -164,13 +194,5 @@ it("fails immediately without hanging when the Turnstile script loads without wi
     }
     return origAppend(node);
   });
-  await expect(api.v1.turnstile.status()).rejects.toThrow("安全確認に失敗");
-  expect(attempts).toBe(1);
-  expect(document.head.querySelector('script[src*="turnstile"]')).toBeNull();
-  const second = expect(api.v1.turnstile.status()).rejects.toThrow("中止");
-  await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
-  expect(attempts).toBe(2);
-  await page.getByRole("button", { name: "閉じる", exact: true }).click();
-  await second;
-  appendSpy.mockRestore();
-});
+  return { appendSpy, getAttempts: () => attempts };
+}

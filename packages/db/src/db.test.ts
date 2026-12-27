@@ -25,11 +25,7 @@ it("indexes body versions separately from workspace navigation and preserves leg
     expect(await items.push(bundle.id, entry)).toMatchObject({ ok: true });
   }
   const list = await items.pullStream(bundle.id, 0);
-  expect(list.events.map((event) => ("page" in event ? event.page.id : event.item.id))).toEqual([
-    legacy.item.id,
-    first.item.id,
-    first.item.id,
-  ]);
+  expect(list.events.map(streamEventId)).toEqual([legacy.item.id, first.item.id, first.item.id]);
   expect(list.events[0]).toMatchObject({ item: legacy.item });
   expect(list.events[1]).not.toHaveProperty("item");
   expect(await items.head(bundle.id, undefined, "navigation")).toBe(list.cursor);
@@ -702,3 +698,7 @@ it("charges the full encrypted payload and propagates unrelated batch failures w
     (await d1.prepare("select used from write_budgets where scope = ?").bind(scope).all()).results,
   ).toEqual([{ used: JSON.stringify(page.item).length }]);
 });
+
+function streamEventId(event: { page: { id: string } } | { item: { id: string } }) {
+  return "page" in event ? event.page.id : event.item.id;
+}

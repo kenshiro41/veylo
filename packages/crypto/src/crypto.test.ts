@@ -1,5 +1,5 @@
 import { parse } from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { keyBundleSchema } from "@veylo/shared";
 import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { requireValue } from "../../../tests/fixtures/required";
@@ -18,86 +18,133 @@ import {
   open,
 } from "./index";
 registerFixtureHooks();
-it.for(["success", "setup", "unlock", "item", "wrapping", "rotation"] as const)(
-  "clears temporary key buffers after %s, including Web Crypto inputs",
-  async (operation) => {
-    const buffers: Uint8Array[] = [];
-    const generated: string[] = [];
-    const getRandomValues = crypto.getRandomValues.bind(crypto);
-    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
-    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-    let imports = 0;
-    const failAt =
-      operation === "setup" || operation === "unlock" ? 2 : operation === "item" ? 1 : 0;
-    const failure = new Error("key import failed");
-    vi.spyOn(crypto, "getRandomValues").mockImplementation((array) => {
-      const result = getRandomValues(array);
-      if (result instanceof Uint8Array && result.length === 32) {
-        buffers.push(result);
-        generated.push(encode(result));
-      }
-      return result;
-    });
-    vi.spyOn(crypto.subtle, "importKey").mockImplementation(async (...args) => {
-      if (args[1] instanceof Uint8Array) buffers.push(args[1]);
-      imports++;
-      if (imports === failAt) throw failure;
-      return importKey(...args);
-    });
-    vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
-      if (args[2] instanceof Uint8Array) buffers.push(args[2]);
-      if (operation === "wrapping") throw failure;
-      return encrypt(...args);
-    });
-    vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
-      const result = await decrypt(...args); // Only key unwrapping runs here; these are the caller's original buffers.
-      buffers.push(new Uint8Array(result));
-      return result;
-    });
-    try {
-      const vault = initial.bundle.vaults[0];
-      if (operation === "success") {
-        const created = await setupVault(generateRecoveryKey());
-        const keys = await unlock(created.bundle, created.recoveryKey);
-        const key = requireValue(keys.get(created.bundle.vaults[0].id));
-        expect(key.extractable).toBe(false);
-        await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
-        const item = await encryptItem(
-          key,
-          created.bundle.vaults[0].id,
-          1,
-          crypto.randomUUID(),
-          "secret",
-        );
-        const serialized = JSON.stringify({ bundle: created.bundle, item });
-        expect(generated.every((raw) => !serialized.includes(raw))).toBe(true);
-      } else if (operation === "setup") {
-        await expect(setupVault(generateRecoveryKey())).rejects.toBe(failure);
-      } else if (operation === "unlock") {
-        await expect(unlock(initial.bundle, initial.recoveryKey)).rejects.toBe(failure);
-      } else if (operation === "item" || operation === "wrapping") {
-        await expect(
-          encryptItem(
-            requireValue(initial.keys.get(vault.id)),
-            vault.id,
-            1,
-            crypto.randomUUID(),
-            "secret",
-          ),
-        ).rejects.toBe(failure);
-      } else {
-        await expect(
-          rotateVaultWithNewAccessKey(initial.bundle, vault.id, encode(new Uint8Array(32))),
-        ).rejects.toThrow();
-      }
-    } finally {
-      vi.restoreAllMocks();
+function spyKeyBuffers(options: { failImportAt?: number; failEncrypt?: boolean; failure?: Error }) {
+  const buffers: Uint8Array[] = [];
+  const generated: string[] = [];
+  const getRandomValues = crypto.getRandomValues.bind(crypto);
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let imports = 0;
+  vi.spyOn(crypto, "getRandomValues").mockImplementation((array) => {
+    const result = getRandomValues(array);
+    if (result instanceof Uint8Array && result.length === 32) {
+      buffers.push(result);
+      generated.push(encode(result));
     }
+    return result;
+  });
+  vi.spyOn(crypto.subtle, "importKey").mockImplementation(async (...args) => {
+    if (args[1] instanceof Uint8Array) buffers.push(args[1]);
+    imports++;
+    if (imports === options.failImportAt && options.failure) throw options.failure;
+    return importKey(...args);
+  });
+  vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+    if (args[2] instanceof Uint8Array) buffers.push(args[2]);
+    if (options.failEncrypt && options.failure) throw options.failure;
+    return encrypt(...args);
+  });
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const result = await decrypt(...args); // Only key unwrapping runs here; these are the caller's original buffers.
+    buffers.push(new Uint8Array(result));
+    return result;
+  });
+  return { buffers, generated };
+}
+
+it("clears temporary key buffers after success, including Web Crypto inputs", async () => {
+  const { buffers, generated } = spyKeyBuffers({});
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const created = await setupVault(generateRecoveryKey());
+  const keys = await unlock(created.bundle, created.recoveryKey);
+  const key = requireValue(keys.get(created.bundle.vaults[0].id));
+  expect(key.extractable).toBe(false);
+  await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
+  const item = await encryptItem(
+    key,
+    created.bundle.vaults[0].id,
+    1,
+    crypto.randomUUID(),
+    "secret",
+  );
+  const serialized = JSON.stringify({ bundle: created.bundle, item });
+  expect(generated.every((raw) => !serialized.includes(raw))).toBe(true);
+  expect(buffers.length).toBeGreaterThan(0);
+  expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
+});
+
+it.for([
+  {
+    name: "setup",
+    failImportAt: 2,
+    failEncrypt: false,
+    run: () => setupVault(generateRecoveryKey()),
+  },
+  {
+    name: "unlock",
+    failImportAt: 2,
+    failEncrypt: false,
+    run: () => unlock(initial.bundle, initial.recoveryKey),
+  },
+  {
+    name: "item",
+    failImportAt: 1,
+    failEncrypt: false,
+    run: () => {
+      const vault = initial.bundle.vaults[0];
+      return encryptItem(
+        requireValue(initial.keys.get(vault.id)),
+        vault.id,
+        1,
+        crypto.randomUUID(),
+        "secret",
+      );
+    },
+  },
+  {
+    name: "wrapping",
+    failImportAt: 0,
+    failEncrypt: true,
+    run: () => {
+      const vault = initial.bundle.vaults[0];
+      return encryptItem(
+        requireValue(initial.keys.get(vault.id)),
+        vault.id,
+        1,
+        crypto.randomUUID(),
+        "secret",
+      );
+    },
+  },
+])(
+  "clears temporary key buffers after $name failure, including Web Crypto inputs",
+  async ({ failImportAt, failEncrypt, run }) => {
+    const failure = new Error("key import failed");
+    const { buffers } = spyKeyBuffers({ failImportAt, failEncrypt, failure });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    await expect(run()).rejects.toBe(failure);
     expect(buffers.length).toBeGreaterThan(0);
     expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
   },
 );
+
+it("clears temporary key buffers after rotation failure, including Web Crypto inputs", async () => {
+  const { buffers } = spyKeyBuffers({});
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const vault = initial.bundle.vaults[0];
+  await expect(
+    rotateVaultWithNewAccessKey(initial.bundle, vault.id, encode(new Uint8Array(32))),
+  ).rejects.toThrow();
+  expect(buffers.length).toBeGreaterThan(0);
+  expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
+});
 it("rejects alternate encodings of authenticated envelopes", async () => {
   const key = requireValue(initial.keys.get(initial.bundle.vaults[0].id));
   const envelope = await seal(key, new Uint8Array(), "canonical encoding");
@@ -112,21 +159,22 @@ it("rejects alternate encodings of authenticated envelopes", async () => {
     await expect(open(key, changed, "canonical encoding")).rejects.toThrow();
   }
 });
-it.for(["unlock", "rotateVault"] as const)(
+it.for([
+  ["unlock", (bundle: typeof initial.bundle) => unlock(bundle, initial.recoveryKey)],
+  [
+    "rotateVault",
+    (bundle: typeof initial.bundle) =>
+      rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, initial.recoveryKey),
+  ],
+] as const)(
   "rejects an unsupported bundle version before cryptographic work in %s",
-  async (operation) => {
-    const bundle = { ...initial.bundle, v: 2 };
+  async ([_operation, run]) => {
+    const bundle = structuredClone(initial.bundle);
+    Reflect.set(bundle, "v", 2);
     const spy = vi.spyOn(crypto.subtle, "importKey");
-    try {
-      const result =
-        operation === "unlock"
-          ? unlock(bundle, initial.recoveryKey)
-          : rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, initial.recoveryKey);
-      await expect(result).rejects.toThrow();
-      expect(spy).not.toHaveBeenCalled();
-    } finally {
-      spy.mockRestore();
-    }
+    onTestFinished(() => spy.mockRestore());
+    await expect(run(bundle)).rejects.toThrow();
+    expect(spy).not.toHaveBeenCalled();
   },
 );
 it("preserves fixed v1 ciphertext when unlock reads a bundle without key history", async () => {

@@ -147,23 +147,31 @@ it("binds challenges and limits reauth allowCredentials to the current user with
     expect.objectContaining({ purpose: "login", userId, sessionId: null }) as unknown,
   );
 });
+function invalidUserHandleResponses(purpose: "login" | "reauth") {
+  return [
+    undefined,
+    null,
+    ...(purpose === "login" ? [{}] : []),
+    { userHandle: null },
+    { userHandle: 123 },
+    { userHandle: "" },
+    { userHandle: userId },
+    { userHandle: btoa(crypto.randomUUID()) },
+    { userHandle: `${btoa(userId)}=` },
+    { userHandle: ` ${btoa(userId)}` },
+  ];
+}
+
+function challengeSessionId(purpose: "login" | "reauth") {
+  return purpose === "reauth" ? session.id : null;
+}
+
 it.for(["login", "reauth"] as const)(
   "rejects invalid user handles during %s without side effects",
   async (purpose) => {
     authentication();
     const { deviceProof } = await makeDeviceProof(purpose, "challenge");
-    const invalidResponses = [
-      undefined,
-      null,
-      ...(purpose === "login" ? [{}] : []),
-      { userHandle: null },
-      { userHandle: 123 },
-      { userHandle: "" },
-      { userHandle: userId },
-      { userHandle: btoa(crypto.randomUUID()) },
-      { userHandle: `${btoa(userId)}=` },
-      { userHandle: ` ${btoa(userId)}` },
-    ];
+    const invalidResponses = invalidUserHandleResponses(purpose);
     for (const response of invalidResponses) {
       expect(
         await result(
@@ -254,7 +262,7 @@ it.for(["login", "reauth"] as const)(
     // 2. Registered credential belonging to another account + invalid signature -> PASSKEY_INVALID (not ACCOUNT_MISMATCH)
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: purpose === "reauth" ? session.id : null,
+      sessionId: challengeSessionId(purpose),
       deviceId,
       challenge: "challenge",
     });
@@ -273,7 +281,7 @@ it.for(["login", "reauth"] as const)(
     // 3. Registered credential belonging to another account + verified: false -> PASSKEY_INVALID
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: purpose === "reauth" ? session.id : null,
+      sessionId: challengeSessionId(purpose),
       deviceId,
       challenge: "challenge",
     });
@@ -292,7 +300,7 @@ it.for(["login", "reauth"] as const)(
     // 4. Registered credential belonging to another account + valid signature -> ACCOUNT_MISMATCH
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: purpose === "reauth" ? session.id : null,
+      sessionId: challengeSessionId(purpose),
       deviceId,
       challenge: "challenge",
     });
@@ -627,9 +635,12 @@ it("creates pending devices when no cookie is present and fails if persistence c
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }) as unknown,
   );
 });
-it.for(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
+it.for([
+  ["SESSION_EXPIRED", 401],
+  ["REAUTH_REQUIRED", 403],
+] as const)(
   "reports %s when authorization expires before attachment storage",
-  async (error) => {
+  async ([error, status]) => {
     const item = encryptedItem({ vaultId: bundle.vaults[0].id });
     const asset = {
       id: item.id,
@@ -640,7 +651,7 @@ it.for(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
     };
     accounts.assertAuthorized.mockRejectedValueOnce(new Error(error));
     expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
-      status: error === "SESSION_EXPIRED" ? 401 : 403,
+      status,
       body: { error },
     });
     expect(files.put).not.toHaveBeenCalled();

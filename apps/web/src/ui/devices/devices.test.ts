@@ -2,7 +2,7 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { formatApprovalRequest } from "@/application/devices/device-trust.client";
 import {
@@ -111,6 +111,87 @@ function approvalRequest(
   return { userId: session.userId, deviceId: session.deviceId, fingerprint, nonce: "B".repeat(43) };
 }
 
+function restoreLocationOnFinish() {
+  const originalUrl = location.href;
+  onTestFinished(() => window.history.replaceState(window.history.state, "", originalUrl));
+}
+
+function createRouteJsonFetch(routes: Record<string, unknown>, fallback: unknown = { ok: true }) {
+  return async (url: string | URL | Request) => {
+    const key = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+    return Response.json(key in routes ? routes[key] : fallback);
+  };
+}
+
+function createApproveSecondDeviceFetch(
+  current: Awaited<ReturnType<typeof enrolledDevice>>,
+  first: Awaited<ReturnType<typeof enrolledDevice>>,
+  second: Awaited<ReturnType<typeof enrolledDevice>>,
+) {
+  return async (url: string | URL | Request) => {
+    if (url === "/api/devices") return Response.json([current, first, second]);
+    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
+    if (url === `/api/devices/${second.id}/approve`) second.status = "approved";
+    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
+  };
+}
+
+function createLogoutPendingFetch(
+  current: ReturnType<typeof device>,
+  logoutResponse: ReturnType<typeof Promise.withResolvers<Response>>,
+) {
+  return async (url: string | URL | Request) => {
+    if (url === "/api/devices") return Response.json([current]);
+    if (url === "/api/sessions") return Response.json([managedSession(current.id)]);
+    if (url === "/api/sessions/events") return Response.json([]);
+    if (url === "/api/logout") return logoutResponse.promise;
+    throw new Error("Unexpected request");
+  };
+}
+
+function createPasskeyRetryFetch(current: ReturnType<typeof device>) {
+  let passkeyAttempt = 0;
+  return async (url: string | URL | Request) => {
+    if (url === "/api/devices") return Response.json([current]);
+    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
+    if (url === "/api/auth/passkeys") {
+      passkeyAttempt++;
+      if (passkeyAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
+      return Response.json([
+        { id: "passkey-primary-1", unlocks: true },
+        { id: "passkey-spare-2", unlocks: false },
+      ]);
+    }
+    return Response.json({ ok: true });
+  };
+}
+
+function createSecurityHistoryFetch(
+  current: Awaited<ReturnType<typeof enrolledDevice>>,
+  own: ReturnType<typeof managedSession>,
+  target: ReturnType<typeof managedSession>,
+) {
+  let revoked = false;
+  let offline = true;
+  const handler = async (url: string | URL | Request) => {
+    if (url === "/api/devices") return Response.json([current]);
+    if (url === "/api/sessions") return Response.json(revoked ? [own] : [own, target]);
+    if (url === "/api/sessions/events") {
+      return offline
+        ? new Response(null, { status: 503 })
+        : Response.json([{ id: 1, kind: "recovery", createdAt: 1 }]);
+    }
+    if (url === `/api/sessions/${target.managementId}/revoke`) revoked = true;
+    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
+  };
+  return {
+    handler,
+    setOnline: () => {
+      offline = false;
+    },
+  };
+}
+
 it("requests no device data before login and device approval", async () => {
   mount();
   await expect.element(page.getByRole("button", { name: "パスキーを設定して同期" })).toBeVisible();
@@ -119,19 +200,21 @@ it("requests no device data before login and device approval", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.for(["gate", "settings"])(
-  "shows and copies the pending browser's full approval request in %s",
-  async (screen) => {
+it.for([
+  {
+    screen: "gate",
+    createView: () => createElement(Gate, { onRestore: vi.fn(), showError: true }),
+  },
+  { screen: "settings", createView: () => createElement(DeviceSettings, { close: vi.fn() }) },
+])(
+  "shows and copies the pending browser's full approval request in $screen",
+  async ({ createView }) => {
     const session = testSession(false);
     const request = approvalRequest(session);
     const token = formatApprovalRequest(request);
     useVault.setState({ session, approvalRequest: request });
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    renderWithQuery(
-      screen === "gate"
-        ? createElement(Gate, { onRestore: vi.fn(), showError: true })
-        : createElement(DeviceSettings, { close: vi.fn() }),
-    );
+    renderWithQuery(createView());
     await expect
       .element(page.getByRole("button", { name: "承認QRコードを表示", exact: true }))
       .toBeVisible();
@@ -157,30 +240,38 @@ it.for(["gate", "settings"])(
   },
 );
 
-it.for(["revoked", "unmatched"] as const)(
-  "offers no approval for a link to an %s device",
-  async (status) => {
-    const row = device(status === "unmatched" ? "pending" : status);
-    const session = testSession();
-    await openAccountStore(session.userId);
-    useVault.setState({ session });
-    fetch.mockResolvedValueOnce(Response.json([row]));
-    renderWithQuery(
-      createElement(DeviceApprovalDialog, {
-        id: status === "unmatched" ? crypto.randomUUID() : row.id,
-        close: vi.fn(),
-        devices: vi.fn(),
-      }),
-    );
-    await expect
-      .element(page.getByText("このアカウントに該当する端末が見つかりません。"))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "この端末を承認" }))
-      .not.toBeInTheDocument();
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+it.for([
+  {
+    status: "revoked" as const,
+    rowStatus: "revoked" as const,
+    targetId: (rowId: string) => rowId,
   },
-);
+  {
+    status: "unmatched" as const,
+    rowStatus: "pending" as const,
+    targetId: () => crypto.randomUUID(),
+  },
+])("offers no approval for a link to an $status device", async ({ rowStatus, targetId }) => {
+  const row = device(rowStatus);
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
+  fetch.mockResolvedValueOnce(Response.json([row]));
+  renderWithQuery(
+    createElement(DeviceApprovalDialog, {
+      id: targetId(row.id),
+      close: vi.fn(),
+      devices: vi.fn(),
+    }),
+  );
+  await expect
+    .element(page.getByText("このアカウントに該当する端末が見つかりません。"))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "この端末を承認" }))
+    .not.toBeInTheDocument();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+});
 
 function DialogFromLocation() {
   const { link, dismiss } = useAppLink();
@@ -210,82 +301,69 @@ it("uses an approval link only to select the exact pending device before confirm
   const request = formatApprovalRequest(
     approvalRequest({ userId: session.userId, deviceId: target.id }, target.keyFingerprint),
   );
-  const originalUrl = location.href;
+  restoreLocationOnFinish();
   window.history.replaceState(window.history.state, "", "/#page=unrelated");
-  fetch.mockImplementation(async (url) =>
-    Response.json(
-      url === "/api/devices" ? [decoy, target] : { challenge: "challenge", deviceId: approverId },
+  fetch.mockImplementation(
+    createRouteJsonFetch(
+      { "/api/devices": [decoy, target] },
+      { challenge: "challenge", deviceId: approverId },
     ),
   );
-  try {
-    renderWithQuery(createElement(DialogFromLocation));
-    expect(location.hash).toBe("#page=unrelated");
-    window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
-    flushSync(() => window.dispatchEvent(new PopStateEvent("popstate")));
-    expect(location.hash).toBe("");
-    await expect
-      .element(page.getByText("このアカウントの承認済み端末でログインしてください。"))
-      .toBeVisible();
-    expect(fetch).not.toHaveBeenCalled();
-    flushSync(() => useVault.setState({ session }));
-    await expect
-      .element(page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"))
-      .toBeVisible();
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
-    await page.getByRole("button", { name: "この端末を承認" }).click();
-    const confirmation = page.getByRole("textbox", { name: "承認確認情報", exact: true });
-    await expect.element(confirmation).toBeVisible();
-    expect(textareaValue(confirmation.element())).toMatch(/^.+\..+\..+\..+$/);
-    await expect
-      .poll(() => fetch.mock.calls.map(([url]) => url))
-      .toEqual([
-        "/api/devices",
-        "/api/auth/reauth/options",
-        "/api/auth/reauth/verify",
-        `/api/devices/${target.id}/approve`,
-        "/api/devices",
-      ]);
-    await page.getByRole("button", { name: "閉じる", exact: true }).click();
-    await expect
-      .element(page.getByRole("dialog", { name: "新しい端末の承認" }))
-      .not.toBeInTheDocument();
-  } finally {
-    window.history.replaceState(window.history.state, "", originalUrl);
-  }
+  renderWithQuery(createElement(DialogFromLocation));
+  expect(location.hash).toBe("#page=unrelated");
+  window.history.replaceState(window.history.state, "", `/#approve-device=${request}`);
+  flushSync(() => window.dispatchEvent(new PopStateEvent("popstate")));
+  expect(location.hash).toBe("");
+  await expect
+    .element(page.getByText("このアカウントの承認済み端末でログインしてください。"))
+    .toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+  flushSync(() => useVault.setState({ session }));
+  await expect
+    .element(page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"))
+    .toBeVisible();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+  await page.getByRole("button", { name: "この端末を承認" }).click();
+  const confirmation = page.getByRole("textbox", { name: "承認確認情報", exact: true });
+  await expect.element(confirmation).toBeVisible();
+  expect(textareaValue(confirmation.element())).toMatch(/^.+\..+\..+\..+$/);
+  await expect
+    .poll(() => fetch.mock.calls.map(([url]) => url))
+    .toEqual([
+      "/api/devices",
+      "/api/auth/reauth/options",
+      "/api/auth/reauth/verify",
+      `/api/devices/${target.id}/approve`,
+      "/api/devices",
+    ]);
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog", { name: "新しい端末の承認" }))
+    .not.toBeInTheDocument();
 });
 
 it.for(["/#approve-device=invalid", "/?device=invalid#approve-device=invalid"])(
   "discards a malformed approval link without contacting the API: %s",
   (path) => {
-    const originalUrl = location.href;
+    restoreLocationOnFinish();
     useVault.setState({ session: testSession() });
     window.history.replaceState(window.history.state, "", path);
-    try {
-      renderWithQuery(createElement(DialogFromLocation));
-      expect(location.hash).toBe("");
-      expect(useVault.getState().error).toBe("端末の承認リンクが不正です");
-      expect(fetch).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(window.history.state, "", originalUrl);
-    }
+    renderWithQuery(createElement(DialogFromLocation));
+    expect(location.hash).toBe("");
+    expect(useVault.getState().error).toBe("端末の承認リンクが不正です");
+    expect(fetch).not.toHaveBeenCalled();
   },
 );
 
 it("still opens workspace invitations in the workspace confirmation dialog", async () => {
-  const originalUrl = location.href;
+  restoreLocationOnFinish();
   const invitation = `${crypto.randomUUID()}.${"a".repeat(43)}.${"b".repeat(43)}`;
   window.history.replaceState(window.history.state, "", `/#invite=${invitation}`);
   useVault.setState({ session: testSession() });
-  try {
-    renderWithQuery(createElement(DialogFromLocation));
-    expect(location.hash).toBe("");
-    await expect
-      .element(page.getByRole("dialog", { name: "ワークスペースへの招待" }))
-      .toBeVisible();
-    expect(fetch).not.toHaveBeenCalled();
-  } finally {
-    window.history.replaceState(window.history.state, "", originalUrl);
-  }
+  renderWithQuery(createElement(DialogFromLocation));
+  expect(location.hash).toBe("");
+  await expect.element(page.getByRole("dialog", { name: "ワークスペースへの招待" })).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("approves only the pending browser whose full request was entered, even when names and prefixes match", async () => {
@@ -293,12 +371,7 @@ it("approves only the pending browser whose full request was entered, even when 
   const second = await enrolledDevice("pending", "aaaaaaaa-aaaa-4aaa-8aaa-000000000002");
   const current = await enrolledDevice("approved");
   const session = await openSyncedApprover(current.id);
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([current, first, second]);
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    if (url === `/api/devices/${second.id}/approve`) second.status = "approved";
-    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
-  });
+  fetch.mockImplementation(createApproveSecondDeviceFetch(current, first, second));
   mount();
   const approveFirst = page.getByRole("button", { name: "承認", exact: true }).nth(0);
   const approveSecond = page.getByRole("button", { name: "承認", exact: true }).nth(1);
@@ -371,13 +444,8 @@ it("disables conflicting sync actions until the current session action finishes"
   registerAccount(session.userId, "cloud", true);
   useVault.setState({ session, accountKind: "cloud" });
   const logoutResponse = Promise.withResolvers<Response>();
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions") return Response.json([managedSession(current.id)]);
-    if (url === "/api/sessions/events") return Response.json([]);
-    if (url === "/api/logout") return logoutResponse.promise;
-    throw new Error("Unexpected request");
-  });
+  onTestFinished(() => logoutResponse.resolve(Response.json({ ok: true })));
+  fetch.mockImplementation(createLogoutPendingFetch(current, logoutResponse));
   const close = vi.fn();
   renderWithQuery(createElement(DeviceSettings, { close }));
   await expect.element(page.getByText("有効なセッション 1件")).toBeVisible();
@@ -386,16 +454,13 @@ it("disables conflicting sync actions until the current session action finishes"
   await expect.element(stop).toBeEnabled();
   await expect.element(sync).toBeEnabled();
   await stop.click();
-  try {
-    await vi.waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/logout"));
-    await expect.element(stop).toBeDisabled();
-    await expect.element(sync).toBeDisabled();
-    expect(useVault.getState().session).toEqual(session);
-    expect(close).not.toHaveBeenCalled();
-  } finally {
-    logoutResponse.resolve(Response.json({ ok: true }));
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-  }
+  await vi.waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/logout"));
+  await expect.element(stop).toBeDisabled();
+  await expect.element(sync).toBeDisabled();
+  expect(useVault.getState().session).toEqual(session);
+  expect(close).not.toHaveBeenCalled();
+  logoutResponse.resolve(Response.json({ ok: true }));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(useVault.getState().session).toBeNull();
   await expect
     .element(page.getByRole("button", { name: "クラウド同期に再接続", exact: true }))
@@ -426,11 +491,16 @@ it("ends the current browser's revoked session without refetching protected data
   await openAccountStore(session.userId);
   registerAccount(session.userId, "cloud", true);
   useVault.setState({ session, accountKind: "cloud" });
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([current, device("approved")]);
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
-  });
+  fetch.mockImplementation(
+    createRouteJsonFetch(
+      {
+        "/api/devices": [current, device("approved")],
+        "/api/sessions": [],
+        "/api/sessions/events": [],
+      },
+      { challenge: "challenge", deviceId: current.id, ok: true },
+    ),
+  );
   const close = vi.fn();
   renderWithQuery(createElement(DeviceSettings, { close }));
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
@@ -454,38 +524,40 @@ it("ends the current browser's revoked session without refetching protected data
   ]);
 });
 
-it.for(["unmount", "unapproved"])(
-  "cancels pending requests after %s without showing an error",
-  async (reason) => {
-    let signal: AbortSignal | null | undefined;
-    let cancelled = false;
-    fetch.mockImplementationOnce((_url, options) => {
-      signal = options?.signal;
-      return new Promise((_resolve, reject) => {
-        signal?.addEventListener(
-          "abort",
-          () => {
-            cancelled = true;
-            reject(signal?.reason);
-          },
-          { once: true },
-        );
-      });
-    });
-    const session = testSession();
-    await openAccountStore(session.userId);
-    useVault.setState({ session });
-    mount();
-    if (reason === "unmount") flushSync(() => root.render(null));
-    else flushSync(() => useVault.setState({ session: testSession(false) }));
-    expect(signal?.aborted).toBe(true);
-    expect(cancelled).toBe(true);
-    // Let the rejected request and its error handler finish before inspecting shared state.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(useVault.getState().error).toBe("");
-    expect(fetch).toHaveBeenCalledTimes(1);
+it.for([
+  { reason: "unmount", trigger: () => flushSync(() => root.render(null)) },
+  {
+    reason: "unapproved",
+    trigger: () => flushSync(() => useVault.setState({ session: testSession(false) })),
   },
-);
+])("cancels pending requests after $reason without showing an error", async ({ trigger }) => {
+  let signal: AbortSignal | null | undefined;
+  let cancelled = false;
+  fetch.mockImplementationOnce((_url, options) => {
+    signal = options?.signal;
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener(
+        "abort",
+        () => {
+          cancelled = true;
+          reject(signal?.reason);
+        },
+        { once: true },
+      );
+    });
+  });
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
+  mount();
+  trigger();
+  expect(signal?.aborted).toBe(true);
+  expect(cancelled).toBe(true);
+  // Let the rejected request and its error handler finish before inspecting shared state.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(useVault.getState().error).toBe("");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
 
 it("reports a failed device request without requesting sessions or showing partial data", async () => {
   fetch.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 500 }));
@@ -514,20 +586,7 @@ it("does not report synchronization success while offline", async () => {
 it("loads registered passkeys on demand and retries after a failure", async () => {
   const current = device("approved");
   useVault.setState({ session: testSession(true, current.id) });
-  let passkeyAttempt = 0;
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    if (url === "/api/auth/passkeys") {
-      passkeyAttempt++;
-      if (passkeyAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
-      return Response.json([
-        { id: "passkey-primary-1", unlocks: true },
-        { id: "passkey-spare-2", unlocks: false },
-      ]);
-    }
-    return Response.json({ ok: true });
-  });
+  fetch.mockImplementation(createPasskeyRetryFetch(current));
   mount();
   await page.getByText("パスキーを管理", { exact: true }).click();
   await page.getByRole("button", { name: "登録済みパスキーを表示", exact: true }).click();
@@ -563,17 +622,14 @@ it("locks an open vault and clears plaintext UI when revoking the current device
   });
   const current = await enrolledDevice("approved", currentId);
   const peer = await enrolledDevice("approved");
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([current, peer]);
-    if (url === "/api/sessions/events") return Response.json([]);
-    if (url === "/api/sessions") {
-      return Response.json([managedSession(), managedSession(undefined, false)]);
-    }
-    if (url === "/api/auth/reauth/options") {
-      return Response.json({ challenge: "challenge", deviceId: currentId });
-    }
-    return Response.json({ ok: true });
-  });
+  fetch.mockImplementation(
+    createRouteJsonFetch({
+      "/api/devices": [current, peer],
+      "/api/sessions/events": [],
+      "/api/sessions": [managedSession(), managedSession(undefined, false)],
+      "/api/auth/reauth/options": { challenge: "challenge", deviceId: currentId },
+    }),
+  );
   const close = vi.fn();
   renderWithQuery(createElement(DeviceSettings, { close }));
   await expect.element(page.getByText(/この端末 ·/)).toBeVisible();
@@ -650,23 +706,12 @@ it("retries security history and ends only the selected session on the same devi
   const session = await openSyncedApprover(current.id);
   const own = managedSession(current.id);
   const target = managedSession(current.id, false);
-  let revoked = false;
-  let offline = true;
-  fetch.mockImplementation(async (url) => {
-    if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions") return Response.json(revoked ? [own] : [own, target]);
-    if (url === "/api/sessions/events") {
-      return offline
-        ? new Response(null, { status: 503 })
-        : Response.json([{ id: 1, kind: "recovery", createdAt: 1 }]);
-    }
-    if (url === `/api/sessions/${target.managementId}/revoke`) revoked = true;
-    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
-  });
+  const securityFetch = createSecurityHistoryFetch(current, own, target);
+  fetch.mockImplementation(securityFetch.handler);
   mount();
   const retry = page.getByRole("button", { name: "再試行", exact: true });
   await expect.element(retry).toBeVisible();
-  offline = false;
+  securityFetch.setOnline();
   await retry.click();
   await expect.element(page.getByText("復旧操作", { exact: true })).toBeVisible();
   await page.getByText("全端末のセッション", { exact: true }).click();

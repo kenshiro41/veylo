@@ -49,37 +49,15 @@ it.for(["coalesced", "in-flight", "legacy in-flight"])(
     const item = createItem();
     const clock = vi.spyOn(Date, "now").mockReturnValue(300);
     await save(item);
-    if (mode === "legacy in-flight") {
-      const encrypted = requireValue(await currentDb().items.get(item.id)).item;
-      await currentDb().revisions.put(
-        withHistoryOrder({
-          id: encrypted.revisionId,
-          itemId: item.id,
-          item: encrypted,
-        }),
-      );
-    }
+    await maybeSeedLegacyRevision(mode, item.id);
     const edit = async () => {
       clock.mockReturnValue(200);
       await save({ ...item, title: "second save" });
       clock.mockReturnValue(100);
       await save({ ...item, title: "third save" });
     };
-    if (!inFlight) await edit();
-    let pushes = 0;
-    const events: SyncEvent[] = [];
-    const transport = {
-      async push(mutation: Mutation) {
-        if (++pushes === 1 && inFlight) await edit();
-        const event = syncEvent(mutation.item, mutation.baseVersion + 1);
-        events.push(event);
-        return event;
-      },
-      async pull(cursor: number) {
-        const page = events.filter((e) => e.cursor > cursor);
-        return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
-      },
-    };
+    await maybeRunBeforeSync(inFlight, edit);
+    const transport = createCoalescedTransport(inFlight, edit);
     const expected = ["third save", "second save", item.title];
     await synchronize(currentDb(), transport);
     expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
@@ -124,21 +102,22 @@ it("rejects an incorrect recovery key and clears decrypted state after encounter
   await expect(openVault(initial.recoveryKey)).rejects.toThrow();
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
 });
-it.for(["unknown-vault", "payload-id"])("refuses %s stored items when unlocking", async (kind) => {
+it.for([
+  { kind: "unknown-vault" as const, expectedError: "不正な保管庫" },
+  { kind: "payload-id" as const, expectedError: "識別情報" },
+])("refuses $kind stored items when unlocking", async ({ kind, expectedError }) => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
   const encrypted = await encryptItem(
     requireValue(initial.keys.get(vault.id)),
-    kind === "unknown-vault" ? crypto.randomUUID() : vault.id,
+    targetVaultIdForCorruptCase(kind, vault.id),
     1,
     item.id,
     { ...item, id: crypto.randomUUID() },
   );
   await currentDb().items.put({ id: item.id, item: encrypted, version: 0, localOrder: 0 });
   await lockVault();
-  await expect(openVault(initial.recoveryKey)).rejects.toThrow(
-    kind === "unknown-vault" ? "不正な保管庫" : "識別情報",
-  );
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow(expectedError);
   expect(useVault.getState().items).toEqual([]);
 });
 it("keeps an existing vault when creation is requested again", async () => {
@@ -316,19 +295,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   await save(item);
   const attachment = await uploadAttachment(new File(["file bytes"], "secret.txt"), item);
   useVault.setState({ session: testSession() });
-  const fetch = mockApi((path, body) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/files/")) return { id: attachment.slice(11) };
-    if (body) {
-      return {
-        item: body.item,
-        mutationId: body.id,
-        version: v.parse(mutationSchema, body).baseVersion + 1,
-        cursor: 1,
-      };
-    }
-    return { events: [], cursor: 0, more: false };
-  });
+  const fetch = mockApi(createAttachmentUploadSyncHandler(attachment.slice(11)));
   await syncNow();
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     "/api/keys",
@@ -377,15 +344,7 @@ it("rolls back a late ACK abort and retries the same mutation", async () => {
   const before = await db.meta.get(head);
   const sent: string[] = [];
   useVault.setState({ session: testSession() });
-  mockApi((path, body) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) {
-      const mutation = v.parse(mutationSchema, body);
-      sent.push(mutation.id);
-      return { item: mutation.item, mutationId: mutation.id, version: 1, cursor: 1 };
-    }
-    return { events: [], cursor: 1, more: false };
-  });
+  mockApi(createRecordingSyncHandler(sent));
   vi.spyOn(db, "acknowledgeRevision").mockRejectedValueOnce(
     new DOMException("abort", "AbortError"),
   );
@@ -400,3 +359,68 @@ it("rolls back a late ACK abort and retries the same mutation", async () => {
   expect(await db.queue.count()).toBe(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 });
+
+async function maybeSeedLegacyRevision(mode: string, itemId: string) {
+  if (mode !== "legacy in-flight") return;
+  const encrypted = requireValue(await currentDb().items.get(itemId)).item;
+  await currentDb().revisions.put(
+    withHistoryOrder({
+      id: encrypted.revisionId,
+      itemId,
+      item: encrypted,
+    }),
+  );
+}
+
+async function maybeRunBeforeSync(inFlight: boolean, edit: () => Promise<void>) {
+  if (!inFlight) await edit();
+}
+
+function createCoalescedTransport(inFlight: boolean, edit: () => Promise<void>) {
+  let pushes = 0;
+  const events: SyncEvent[] = [];
+  return {
+    async push(mutation: Mutation) {
+      if (++pushes === 1 && inFlight) await edit();
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1);
+      events.push(event);
+      return event;
+    },
+    async pull(cursor: number) {
+      const page = events.filter((e) => e.cursor > cursor);
+      return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+    },
+  };
+}
+
+function targetVaultIdForCorruptCase(kind: "unknown-vault" | "payload-id", vaultId: string) {
+  return kind === "unknown-vault" ? crypto.randomUUID() : vaultId;
+}
+
+function createAttachmentUploadSyncHandler(attachmentId: string) {
+  return (path: string, body?: Record<string, unknown>) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (path.startsWith("/api/files/")) return { id: attachmentId };
+    if (body) {
+      return {
+        item: body.item,
+        mutationId: body.id,
+        version: v.parse(mutationSchema, body).baseVersion + 1,
+        cursor: 1,
+      };
+    }
+    return { events: [], cursor: 0, more: false };
+  };
+}
+
+function createRecordingSyncHandler(sent: string[]) {
+  return (path: string, body?: unknown) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) {
+      const mutation = v.parse(mutationSchema, body);
+      sent.push(mutation.id);
+      return { item: mutation.item, mutationId: mutation.id, version: 1, cursor: 1 };
+    }
+    return { events: [], cursor: 1, more: false };
+  };
+}

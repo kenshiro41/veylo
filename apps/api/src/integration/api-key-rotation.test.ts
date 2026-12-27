@@ -243,10 +243,9 @@ it.for([
       },
     });
     const { pair, body } = await makeRegisterBody("challenge");
+    const registrationExpectation = await buildRegisterExpectation(userAgent, transports);
     const response = await call("/auth/register/verify", body, "POST", {
-      Cookie: userAgent
-        ? "veylo_challenge=x; veylo_session=older-registration-session"
-        : "veylo_challenge=x",
+      Cookie: registrationExpectation.cookie,
       "User-Agent": userAgent,
     });
     expect(await result(response.clone())).toEqual({
@@ -259,7 +258,7 @@ it.for([
         deviceId,
         recoveryPublicKey,
         deviceGrant: body.deviceGrant,
-        name: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
+        name: registrationExpectation.deviceName,
         signPublicKey: pair.signPublicKey,
         encryptPublicKey: pair.encryptPublicKey,
         keyFingerprint: pair.fingerprint,
@@ -267,16 +266,14 @@ it.for([
           id: "credential-id",
           publicKey: "-_8",
           counter: 0,
-          transports: transports ?? [],
+          transports: registrationExpectation.transports,
           deviceType: null,
           backedUp: false,
           name: "",
         },
         deviceHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
         sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,
-        ...(userAgent
-          ? { previousSessionHash: await tokenHash("older-registration-session") }
-          : {}),
+        ...registrationExpectation.previousSession,
       }) as unknown,
     );
     expect(webauthn.verifyRegistrationResponse).toHaveBeenCalledWith(
@@ -291,3 +288,19 @@ it.for([
     expect(cookies()).toContain("veylo_device=");
   },
 );
+
+async function buildRegisterExpectation(
+  userAgent: string,
+  transports: readonly string[] | undefined,
+) {
+  return {
+    cookie: userAgent
+      ? "veylo_challenge=x; veylo_session=older-registration-session"
+      : "veylo_challenge=x",
+    deviceName: userAgent ? "Windows · Chrome 142.0.0.0" : "OS不明 · ブラウザ不明",
+    transports: transports ?? [],
+    previousSession: userAgent
+      ? { previousSessionHash: await tokenHash("older-registration-session") }
+      : {},
+  };
+}

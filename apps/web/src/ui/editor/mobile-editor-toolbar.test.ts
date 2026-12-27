@@ -10,7 +10,7 @@ import {
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, assert, beforeEach, expect, it, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
@@ -107,6 +107,56 @@ async function withCompactViewport(run: (editor: VeyloEditor) => Promise<void>) 
     doc.destroy();
     await page.viewport(prevW, prevH);
   }
+}
+
+function selectFirstParagraphText() {
+  const firstParagraph = container.querySelector(".bn-editor .bn-block-content p");
+  const textNode = firstParagraph?.firstChild;
+  if (!textNode) throw new Error("Missing paragraph text node");
+  const range = document.createRange();
+  range.setStart(textNode, 0);
+  range.setEnd(textNode, Math.min(2, textNode.textContent?.length ?? 0));
+  const selection = window.getSelection();
+  if (!selection) throw new Error("Missing window selection");
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+}
+
+function getEditorContainerWidth(editor: VeyloEditor) {
+  return editor.domElement?.firstElementChild?.clientWidth ?? 640;
+}
+
+function getImagePreviewWidth(editor: VeyloEditor, blockId: string) {
+  const current = editor.getBlock(blockId);
+  return current?.type === "image" ? current.props.previewWidth : undefined;
+}
+
+function getCalloutVariant(editor: VeyloEditor, blockId: string) {
+  const current = editor.getBlock(blockId);
+  return current?.type === "callout" ? current.props.variant : undefined;
+}
+
+function getFirstTableCellColor(editor: VeyloEditor, key: "textColor" | "backgroundColor") {
+  const cell = getTableBlock(editor).content.rows[0]?.cells[0];
+  return typeof cell === "object" && "props" in cell ? cell.props[key] : undefined;
+}
+
+function stubClipboardWriteText(writeText: (text: string) => Promise<void>) {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(navigator.clipboard, "writeText");
+  Object.defineProperty(navigator.clipboard, "writeText", {
+    configurable: true,
+    value: writeText,
+  });
+  onTestFinished(() => {
+    if (originalDescriptor) {
+      Object.defineProperty(navigator.clipboard, "writeText", originalDescriptor);
+    }
+  });
+}
+
+function hasMovedFocusInsideMenu(menuEl: Element, previousFocused: Element | null) {
+  return menuEl.contains(document.activeElement) && document.activeElement !== previousFocused;
 }
 
 it("drives dock controls, inline formatting, alignment, and text colors on compact viewports", async () => {
@@ -247,17 +297,7 @@ it("drives block turn-into, colors, indent, reorder, duplicate, delete, and sele
     await userEvent.click(page.getByRole("menuitem", { name: ja.drag_handle.delete_menuitem }));
     await expect.poll(() => editor.document).toHaveLength(2);
 
-    const firstParagraph = container.querySelector(".bn-editor .bn-block-content p");
-    const textNode = firstParagraph?.firstChild;
-    if (!textNode) throw new Error("Missing paragraph text node");
-    const range = document.createRange();
-    range.setStart(textNode, 0);
-    range.setEnd(textNode, Math.min(2, textNode.textContent?.length ?? 0));
-    const selection = window.getSelection();
-    if (!selection) throw new Error("Missing window selection");
-    selection.removeAllRanges();
-    selection.addRange(range);
-    document.dispatchEvent(new Event("selectionchange"));
+    selectFirstParagraphText();
     editor.focus();
     await expect.poll(() => container.querySelector(".bn-formatting-toolbar") !== null).toBe(true);
   });
@@ -279,29 +319,19 @@ it("resizes image blocks via the compact media width submenu", async () => {
     editor.setTextCursorPosition(image);
     editor.focus();
 
-    const containerWidth = editor.domElement?.firstElementChild?.clientWidth ?? 640;
+    const containerWidth = getEditorContainerWidth(editor);
     const expectedHalf = Math.max(64, Math.round(containerWidth * 0.5));
     const expectedFull = Math.max(64, Math.round(containerWidth * 1));
 
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
     await userEvent.click(page.getByRole("menuitem", { name: "小 (50%)" }));
-    await expect
-      .poll(() => {
-        const current = editor.getBlock(image.id);
-        return current?.type === "image" ? current.props.previewWidth : undefined;
-      })
-      .toBe(expectedHalf);
+    await expect.poll(() => getImagePreviewWidth(editor, image.id)).toBe(expectedHalf);
 
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
     await userEvent.click(page.getByRole("menuitem", { name: "全幅 (100%)" }));
-    await expect
-      .poll(() => {
-        const current = editor.getBlock(image.id);
-        return current?.type === "image" ? current.props.previewWidth : undefined;
-      })
-      .toBe(expectedFull);
+    await expect.poll(() => getImagePreviewWidth(editor, image.id)).toBe(expectedFull);
   });
 });
 
@@ -319,12 +349,7 @@ it("switches callout variants via the compact callout submenu", async () => {
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "コールアウトの種類" }));
     await userEvent.click(page.getByRole("menuitem", { name: CALLOUT_VARIANT_META.warning.label }));
-    await expect
-      .poll(() => {
-        const current = editor.getBlock(callout.id);
-        return current?.type === "callout" ? current.props.variant : undefined;
-      })
-      .toBe("warning");
+    await expect.poll(() => getCalloutVariant(editor, callout.id)).toBe("warning");
   });
 });
 
@@ -409,140 +434,117 @@ it("drives compact table dock quick actions and row/column menu operations", asy
 
 it("drives mobile table header, merge/split, color, width reset, and TSV copy actions", async () => {
   const copied: string[] = [];
-  const originalDescriptor = Object.getOwnPropertyDescriptor(navigator.clipboard, "writeText");
-  Object.defineProperty(navigator.clipboard, "writeText", {
-    configurable: true,
-    value: async (text: string) => {
-      copied.push(text);
-    },
+  stubClipboardWriteText(async (text: string) => {
+    copied.push(text);
   });
-  try {
-    await withCompactViewport(async (editor) => {
-      editor.replaceBlocks(editor.document, [
-        {
-          id: "tbl-meta",
-          type: "table",
-          content: {
-            type: "tableContent",
-            columnWidths: [140, 140],
-            rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
-          },
+  await withCompactViewport(async (editor) => {
+    editor.replaceBlocks(editor.document, [
+      {
+        id: "tbl-meta",
+        type: "table",
+        content: {
+          type: "tableContent",
+          columnWidths: [140, 140],
+          rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
         },
-      ]);
-      focusFirstTableCell(editor);
+      },
+    ]);
+    focusFirstTableCell(editor);
 
-      await openOverflowMenu();
-      await userEvent.click(
-        page.getByRole("menuitem", { name: ja.drag_handle.header_row_menuitem }),
-      );
-      await expect.poll(() => getTableBlock(editor).content.headerRows).toBe(1);
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: ja.drag_handle.header_row_menuitem }));
+    await expect.poll(() => getTableBlock(editor).content.headerRows).toBe(1);
 
-      await openOverflowMenu();
-      await userEvent.click(
-        page.getByRole("menuitem", { name: ja.drag_handle.header_column_menuitem }),
-      );
-      await expect.poll(() => getTableBlock(editor).content.headerCols).toBe(1);
+    await openOverflowMenu();
+    await userEvent.click(
+      page.getByRole("menuitem", { name: ja.drag_handle.header_column_menuitem }),
+    );
+    await expect.poll(() => getTableBlock(editor).content.headerCols).toBe(1);
 
-      await openOverflowMenu();
-      await userEvent.click(page.getByRole("menuitem", { name: "右のセルと結合" }));
-      await expect
-        .poll(() => container.querySelector('th[colspan="2"], td[colspan="2"]'))
-        .not.toBeNull();
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "右のセルと結合" }));
+    await expect
+      .poll(() => container.querySelector('th[colspan="2"], td[colspan="2"]'))
+      .not.toBeNull();
 
-      await openOverflowMenu();
-      await userEvent.click(
-        page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
-      );
-      await expect.poll(() => container.querySelector('[colspan="2"]')).toBeNull();
+    await openOverflowMenu();
+    await userEvent.click(
+      page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
+    );
+    await expect.poll(() => container.querySelector('[colspan="2"]')).toBeNull();
 
-      await openOverflowMenu();
-      await userEvent.click(page.getByRole("menuitem", { name: "下のセルと結合" }));
-      await expect.poll(() => container.querySelector('[rowspan="2"]')).not.toBeNull();
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "下のセルと結合" }));
+    await expect.poll(() => container.querySelector('[rowspan="2"]')).not.toBeNull();
 
-      await openOverflowMenu();
-      await userEvent.click(
-        page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
-      );
-      await expect.poll(() => container.querySelector('[rowspan="2"]')).toBeNull();
+    await openOverflowMenu();
+    await userEvent.click(
+      page.getByRole("menuitem", { name: ja.table_handle.split_cell_menuitem }),
+    );
+    await expect.poll(() => container.querySelector('[rowspan="2"]')).toBeNull();
 
-      await openOverflowMenu();
-      await userEvent.click(page.getByRole("menuitem", { name: "セルの色" }));
-      await userEvent.click(
-        page
-          .getByRole("menuitem", {
-            name: `${ja.color_picker.text_title}: ${ja.color_picker.colors.blue}`,
-          })
-          .first(),
-      );
-      await expect
-        .poll(() => {
-          const cell = getTableBlock(editor).content.rows[0]?.cells[0];
-          return typeof cell === "object" && "props" in cell ? cell.props.textColor : undefined;
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "セルの色" }));
+    await userEvent.click(
+      page
+        .getByRole("menuitem", {
+          name: `${ja.color_picker.text_title}: ${ja.color_picker.colors.blue}`,
         })
-        .toBe("blue");
+        .first(),
+    );
+    await expect.poll(() => getFirstTableCellColor(editor, "textColor")).toBe("blue");
 
-      await openOverflowMenu();
-      await userEvent.click(page.getByRole("menuitem", { name: "列幅を均等化" }));
-      await expect
-        .poll(() => getTableBlock(editor).content.columnWidths.every((w) => w === undefined))
-        .toBe(true);
-      await openOverflowMenu();
-      await expect
-        .element(page.getByRole("menuitem", { name: "列幅を均等化" }))
-        .not.toBeInTheDocument();
-      await userEvent.click(page.getByRole("menuitem", { name: "セルの色" }));
-      await userEvent.click(
-        page
-          .getByRole("menuitem", {
-            name: `${ja.color_picker.background_title}: ${ja.color_picker.colors.yellow}`,
-          })
-          .first(),
-      );
-      await expect
-        .poll(() => {
-          const cell = getTableBlock(editor).content.rows[0]?.cells[0];
-          return typeof cell === "object" && "props" in cell
-            ? cell.props.backgroundColor
-            : undefined;
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "列幅を均等化" }));
+    await expect
+      .poll(() => getTableBlock(editor).content.columnWidths.every((w) => w === undefined))
+      .toBe(true);
+    await openOverflowMenu();
+    await expect
+      .element(page.getByRole("menuitem", { name: "列幅を均等化" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("menuitem", { name: "セルの色" }));
+    await userEvent.click(
+      page
+        .getByRole("menuitem", {
+          name: `${ja.color_picker.background_title}: ${ja.color_picker.colors.yellow}`,
         })
-        .toBe("yellow");
+        .first(),
+    );
+    await expect.poll(() => getFirstTableCellColor(editor, "backgroundColor")).toBe("yellow");
 
-      await openOverflowMenu();
-      await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
-      await expect.poll(() => copied.length).toBe(1);
-      expect(copied[0]).toBe('"A1\nB1\nA2"\t\n\tB2');
-      await expect
-        .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
-        .toBe("表をTSV形式でコピーしました");
-      const copyOutput = container.querySelector<HTMLElement>("[data-table-copy-status]");
-      expect(copyOutput?.className).toBe(styles.copyStatusToast);
-      if (copyOutput) expect(getComputedStyle(copyOutput).position).toBe("fixed");
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
+    await expect.poll(() => copied.length).toBe(1);
+    expect(copied[0]).toBe('"A1\nB1\nA2"\t\n\tB2');
+    await expect
+      .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
+      .toBe("表をTSV形式でコピーしました");
+    const copyOutput = container.querySelector<HTMLElement>("[data-table-copy-status]");
+    assert(copyOutput);
+    expect(copyOutput.className).toBe(styles.copyStatusToast);
+    expect(getComputedStyle(copyOutput).position).toBe("fixed");
 
-      Object.defineProperty(navigator.clipboard, "writeText", {
-        configurable: true,
-        value: async () => {
-          throw new Error("clipboard denied");
-        },
-      });
-      await openOverflowMenu();
-      await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
-      await expect
-        .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
-        .toBe("表をコピーできませんでした");
-      expect(copyOutput?.className).toBe(styles.copyStatusToast);
-      if (copyOutput) expect(getComputedStyle(copyOutput).position).toBe("fixed");
-      await expect
-        .poll(() => container.querySelector("[data-table-copy-status]")?.textContent, {
-          timeout: 3000,
-        })
-        .toBe("");
-      expect(copyOutput?.className).toBe(styles.srOnly);
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async () => {
+        throw new Error("clipboard denied");
+      },
     });
-  } finally {
-    if (originalDescriptor) {
-      Object.defineProperty(navigator.clipboard, "writeText", originalDescriptor);
-    }
-  }
+    await openOverflowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
+    await expect
+      .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
+      .toBe("表をコピーできませんでした");
+    expect(copyOutput.className).toBe(styles.copyStatusToast);
+    expect(getComputedStyle(copyOutput).position).toBe("fixed");
+    await expect
+      .poll(() => container.querySelector("[data-table-copy-status]")?.textContent, {
+        timeout: 3000,
+      })
+      .toBe("");
+    expect(copyOutput.className).toBe(styles.srOnly);
+  });
 });
 
 it("moves focus into MobileBlockActionsMenu on keyboard activation and preserves editor focus on mobile pointer tap", async () => {
@@ -561,75 +563,66 @@ it("moves focus into MobileBlockActionsMenu on keyboard activation and preserves
     await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
     const firstFocused = document.activeElement;
     await userEvent.keyboard("{ArrowDown}");
-    await expect
-      .poll(
-        () =>
-          menu.element().contains(document.activeElement) &&
-          document.activeElement !== firstFocused,
-      )
-      .toBe(true);
+    await expect.poll(() => hasMovedFocusInsideMenu(menu.element(), firstFocused)).toBe(true);
     await userEvent.keyboard("{Escape}");
     await expect.element(menu).not.toBeInTheDocument();
   });
 
   // In soft-keyboard mobile UIMode, pointer tap keeps focus in editor while Enter focuses the menu.
   const doc = new Y.Doc();
+  onTestFinished(() => doc.destroy());
   const editor = createCollaborativeEditor(doc);
-  try {
-    flushSync(() => {
-      root.render(
+  flushSync(() => {
+    root.render(
+      createElement(
+        ComponentsContext.Provider,
+        { value: editorComponents },
         createElement(
-          ComponentsContext.Provider,
-          { value: editorComponents },
+          UIModeContext.Provider,
+          { value: "mobile" },
           createElement(
-            UIModeContext.Provider,
-            { value: "mobile" },
+            BlockNoteViewRaw<
+              typeof editorSchema.blockSchema,
+              typeof editorSchema.inlineContentSchema,
+              typeof editorSchema.styleSchema
+            >,
+            {
+              className: `veylo-editor ${styles.root}`,
+              editor,
+              theme: "light",
+              sideMenu: false,
+              formattingToolbar: false,
+              slashMenu: false,
+              linkToolbar: false,
+              filePanel: false,
+              tableHandles: false,
+              emojiPicker: false,
+            },
             createElement(
-              BlockNoteViewRaw<
-                typeof editorSchema.blockSchema,
-                typeof editorSchema.inlineContentSchema,
-                typeof editorSchema.styleSchema
-              >,
-              {
-                className: `veylo-editor ${styles.root}`,
-                editor,
-                theme: "light",
-                sideMenu: false,
-                formattingToolbar: false,
-                slashMenu: false,
-                linkToolbar: false,
-                filePanel: false,
-                tableHandles: false,
-                emojiPicker: false,
-              },
-              createElement(
-                FormattingToolbar,
-                null,
-                createElement(MobileBlockActionsMenu, { showFormatting: true }),
-              ),
+              FormattingToolbar,
+              null,
+              createElement(MobileBlockActionsMenu, { showFormatting: true }),
             ),
           ),
         ),
-      );
-    });
-    editor.updateBlock(editor.document[0], { content: "タッチ操作" });
-    editor.setTextCursorPosition(editor.document[0]);
-    editor.focus();
+      ),
+    );
+  });
+  editor.updateBlock(editor.document[0], { content: "タッチ操作" });
+  editor.setTextCursorPosition(editor.document[0]);
+  editor.focus();
 
-    const trigger = page.getByRole("button", { name: "ブロック操作・その他の装飾" });
-    await userEvent.click(trigger);
-    const menu = page.getByRole("menu");
-    await expect.element(menu).toBeVisible();
-    expect(menu.element().contains(document.activeElement)).toBe(false);
-    await userEvent.click(trigger);
-    await expect.element(menu).not.toBeInTheDocument();
+  const trigger = page.getByRole("button", { name: "ブロック操作・その他の装飾" });
+  await userEvent.click(trigger);
+  const menu = page.getByRole("menu");
+  await expect.element(menu).toBeVisible();
+  expect(menu.element().contains(document.activeElement)).toBe(false);
+  await userEvent.click(trigger);
+  await expect.element(menu).not.toBeInTheDocument();
 
-    trigger.element().focus();
-    await expect.element(trigger).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(menu).toBeVisible();
-    await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
-  } finally {
-    doc.destroy();
-  }
+  trigger.element().focus();
+  await expect.element(trigger).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(menu).toBeVisible();
+  await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
 });

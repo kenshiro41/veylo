@@ -28,16 +28,14 @@ afterEach(() => {
   container.remove();
 });
 
-it.for(["success", "failure"])(
-  "does not close another dialog after a closed import's %s",
-  async (outcome) => {
-    let finish!: () => void;
-    const error = new Error("Import storage failed");
-    actions.save.mockReturnValue(
-      new Promise<void>((resolve, reject) => {
-        finish = () => (outcome === "success" ? resolve() : reject(error));
-      }),
-    );
+it.for([
+  { outcome: "success" as const, reportError: null as Error | null },
+  { outcome: "failure" as const, reportError: new Error("Import storage failed") },
+])(
+  "does not close another dialog after a closed import's $outcome",
+  async ({ outcome, reportError }) => {
+    const { pending, finish } = createImportOutcome(outcome, reportError);
+    actions.save.mockReturnValue(pending);
     const close = vi.fn();
     flushSync(() => root.render(createElement(NotionImportForm, { close })));
     await page
@@ -52,8 +50,7 @@ it.for(["success", "failure"])(
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(close).not.toHaveBeenCalled();
     expect(container.textContent).toBe("Another dialog");
-    if (outcome === "failure") expect(actions.report).toHaveBeenCalledExactlyOnceWith(error);
-    else expect(actions.report).not.toHaveBeenCalled();
+    expect(actions.report.mock.calls).toEqual(expectedReportCalls(reportError));
   },
 );
 
@@ -72,3 +69,15 @@ it("clears a previous preview and prevents saving when parsing the next file fai
   expect(actions.save).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 });
+
+function createImportOutcome(outcome: "success" | "failure", error: Error | null) {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve, reject) => {
+    finish = () => (outcome === "success" ? resolve() : reject(error));
+  });
+  return { pending, finish };
+}
+
+function expectedReportCalls(error: Error | null) {
+  return error ? [[error]] : [];
+}

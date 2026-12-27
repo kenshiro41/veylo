@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   report,
   attachmentUrl,
@@ -72,41 +72,14 @@ async function prepareInterruptTarget(
   return () => rotate(vaultId, recovery);
 }
 
-it.for(["unlock", "restore", "create", "rotate"] as const)(
-  "does not reopen when locking interrupts %s",
+it.for(["unlock", "restore"] as const)(
+  "does not reopen when locking interrupts %s and preserves items on later unlock",
   async (operation) => {
     const item = createItem();
-    const start = await prepareInterruptTarget(operation, item);
-    let release!: () => void;
-    const candidateBlocked = new Promise<void>((candidateResolve) => {
-      release = candidateResolve;
-    });
-    const importKey = crypto.subtle.importKey.bind(crypto.subtle);
-    const importing = vi
-      .spyOn(crypto.subtle, "importKey")
-      .mockImplementationOnce(async (...args) => {
-        const key = await importKey(...args);
-        await candidateBlocked;
-        return key;
-      });
-    const pending = start();
-    const outcome = pending.then(
-      () => {
-        return;
-      },
-      (error: unknown) => error,
-    );
-    try {
-      await expect.poll(() => importing.mock.calls.length).toBe(1);
-      await lockVault();
-    } finally {
-      release();
-      await outcome;
-      importing.mockRestore();
-    }
-    expect(await outcome).toBeInstanceOf(Error);
+    const outcome = await interruptDuringKeyImport(operation, item);
+    expect(outcome).toBeInstanceOf(Error);
     expect(useVault.getState()).toMatchObject({
-      phase: operation === "create" ? "setup" : "locked",
+      phase: "locked",
       items: [],
       workspaces: [],
     });
@@ -114,15 +87,33 @@ it.for(["unlock", "restore", "create", "rotate"] as const)(
     await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
       expect(lock).not.toBeNull();
     });
-    if (operation === "unlock" || operation === "restore") {
-      await openVault(initial.recoveryKey);
-      expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
-    }
+    await openVault(initial.recoveryKey);
+    expect(useVault.getState().items.some((entry) => entry.id === item.id)).toBe(true);
   },
 );
-it.for(["history", "conflicts"] as const)(
-  "does not return decrypted %s after locking during decryption",
-  async (operation) => {
+it.for([
+  { operation: "create" as const, expectedPhase: "setup" as const },
+  { operation: "rotate" as const, expectedPhase: "locked" as const },
+])("does not reopen when locking interrupts $operation", async ({ operation, expectedPhase }) => {
+  const item = createItem();
+  const outcome = await interruptDuringKeyImport(operation, item);
+  expect(outcome).toBeInstanceOf(Error);
+  expect(useVault.getState()).toMatchObject({
+    phase: expectedPhase,
+    items: [],
+    workspaces: [],
+  });
+  await expect(save(item)).rejects.toThrow("ロック");
+  await navigator.locks.request("veylo-editor", { ifAvailable: true }, (lock) => {
+    expect(lock).not.toBeNull();
+  });
+});
+it.for([
+  { operation: "history" as const, stopAt: 2 },
+  { operation: "conflicts" as const, stopAt: 4 },
+])(
+  "does not return decrypted $operation after locking during decryption",
+  async ({ operation, stopAt }) => {
     const item = createItem();
     await save(item);
     const encrypted = requireValue(await currentDb().items.get(item.id)).item;
@@ -132,34 +123,18 @@ it.for(["history", "conflicts"] as const)(
       remote: encrypted,
       version: 1,
     });
-    let release!: () => void;
-    const candidateBlocked2 = new Promise<void>((candidateResolve2) => {
-      release = candidateResolve2;
-    });
-    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-    let stopped = false;
-    let decryptions = 0;
-    const decrypting = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
-      const bytes = await decrypt(...args);
-      if (++decryptions === (operation === "history" ? 2 : 4)) {
-        stopped = true;
-        await candidateBlocked2;
-      }
-      return bytes;
-    });
-    const result = (operation === "history" ? history(item.id) : conflicts()).then(
-      () => {
-        return;
-      },
+    const gate = blockOnNthDecrypt(stopAt);
+    const result = startDecryptOperation(operation, item.id).then(
+      () => undefined,
       (error: unknown) => error,
     );
     try {
-      await expect.poll(() => stopped).toBe(true);
+      await expect.poll(gate.isStopped).toBe(true);
       await lockVault();
     } finally {
-      release();
+      gate.release();
       await result;
-      decrypting.mockRestore();
+      gate.restore();
     }
     expect(await result).toBeInstanceOf(Error);
     await openVault(initial.recoveryKey);
@@ -281,11 +256,7 @@ it("does not retain shared keys when locking during a background key import", as
   await switchWorkspace(shared.id);
   const item = createItem();
   await save(item);
-  mockApi((path, body) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-    return { events: [], cursor: 0, more: false };
-  });
+  mockApi(createPushPullHandler());
   useVault.setState({ session: testSession() });
   let release!: () => void;
   const candidateBlocked4 = new Promise<void>((candidateResolve5) => {
@@ -316,16 +287,11 @@ it("joins overlapping syncs and waits for changes requested during the first pas
   const candidateBlocked5 = new Promise<void>((candidateResolve6) => {
     release = candidateResolve6;
   });
-  let pulls = 0;
-  const fetch = mockApi(async (path) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    pulls++;
-    await candidateBlocked5;
-    return { events: [], cursor: 0, more: false };
-  });
+  const pullState = { pulls: 0 };
+  const fetch = mockApi(createBlockedEmptyPullHandler(pullState, candidateBlocked5));
   useVault.setState({ session: testSession() });
   const first = syncNow();
-  await expect.poll(() => pulls).toBe(1);
+  await expect.poll(() => pullState.pulls).toBe(1);
   let finished = false;
   const second = syncNow().then(() => {
     return (finished = true);
@@ -334,7 +300,7 @@ it("joins overlapping syncs and waits for changes requested during the first pas
   expect(finished).toBe(false);
   release();
   await Promise.all([first, second]);
-  expect(pulls).toBe(2);
+  expect(pullState.pulls).toBe(2);
   expect(fetch.mock.calls.filter(([path]) => path === "/api/keys")).toHaveLength(2);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 });
@@ -353,33 +319,115 @@ it("propagates a shared sync failure to every caller and allows the next retry",
   reject(new TypeError("offline"));
   expect((await results).map((result) => result.status)).toEqual(["rejected", "rejected"]);
   expect(useVault.getState().syncStatus).toBe("同期を再試行します");
-  mockApi((path) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [], cursor: 0, more: false },
-  );
+  mockApi(createEmptyPullHandler());
   await syncNow();
   expect(useVault.getState().syncStatus).toBe("同期済み");
 });
 it("waits for synchronization requested while the previous result is being published", async () => {
-  let pulls = 0;
-  mockApi((path) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    pulls++;
-    return { events: [], cursor: 0, more: false };
-  });
+  const pullState = { pulls: 0 };
+  mockApi(createCountingEmptyPullHandler(pullState));
   useVault.setState({ session: testSession() });
+  const unsubscribe = subscribeTriggerSecondSync();
+  onTestFinished(unsubscribe);
+  await syncNow();
+  expect(pullState.pulls).toBe(2);
+});
+
+async function interruptDuringKeyImport(
+  operation: "unlock" | "restore" | "create" | "rotate",
+  item: ReturnType<typeof createItem>,
+) {
+  const start = await prepareInterruptTarget(operation, item);
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const importKey = crypto.subtle.importKey.bind(crypto.subtle);
+  const importing = vi.spyOn(crypto.subtle, "importKey").mockImplementationOnce(async (...args) => {
+    const key = await importKey(...args);
+    await blocked;
+    return key;
+  });
+  const outcome = start().then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  try {
+    await expect.poll(() => importing.mock.calls.length).toBe(1);
+    await lockVault();
+  } finally {
+    release();
+    await outcome;
+    importing.mockRestore();
+  }
+  return outcome;
+}
+
+function blockOnNthDecrypt(stopAt: number) {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let stopped = false;
+  let decryptions = 0;
+  const spy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const bytes = await decrypt(...args);
+    if (++decryptions === stopAt) {
+      stopped = true;
+      await blocked;
+    }
+    return bytes;
+  });
+  return {
+    isStopped: () => stopped,
+    release,
+    restore: () => spy.mockRestore(),
+  };
+}
+
+function startDecryptOperation(operation: "history" | "conflicts", itemId: string) {
+  return operation === "history" ? history(itemId) : conflicts();
+}
+
+function createPushPullHandler() {
+  return (path: string, body?: Record<string, unknown>) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+    return { events: [], cursor: 0, more: false };
+  };
+}
+
+function createEmptyPullHandler() {
+  return (path: string) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [], cursor: 0, more: false };
+}
+
+function createBlockedEmptyPullHandler(state: { pulls: number }, blocked: Promise<void>) {
+  return async (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    state.pulls++;
+    await blocked;
+    return { events: [], cursor: 0, more: false };
+  };
+}
+
+function createCountingEmptyPullHandler(state: { pulls: number }) {
+  return (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    state.pulls++;
+    return { events: [], cursor: 0, more: false };
+  };
+}
+
+function subscribeTriggerSecondSync() {
   let requested = false;
-  const unsubscribe = useVault.subscribe((state) => {
+  return useVault.subscribe((state) => {
     if (!requested && state.syncStatus === "同期済み") {
       requested = true;
       syncNow().catch(report);
     }
   });
-  try {
-    await syncNow();
-    expect(pulls).toBe(2);
-  } finally {
-    unsubscribe();
-  }
-});
+}

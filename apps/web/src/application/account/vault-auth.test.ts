@@ -28,6 +28,7 @@ import { newWorkspace, decryptItem, itemKey, unlockWorkspaces } from "@veylo/cry
 import {
   type KeyBundle,
   type SyncEvent,
+  type Workspace,
   keyBundleSchema,
   mutationSchema,
   workspaceAccessSchema,
@@ -47,11 +48,92 @@ const authOpts = () => ({
   deviceId: optionDeviceId,
 });
 
+function createStopSharingFetch(workspace: Workspace, lostResponse: boolean, events: SyncEvent[]) {
+  let remote = workspace;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/options")) return Response.json(authOpts());
+    if (path.endsWith("/verify")) return Response.json({ ok: true });
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([remote]);
+    if (path.endsWith("/stop-sharing")) {
+      const body = jsonBody(init);
+      remote = {
+        ...workspace,
+        keyVersion: Number(body.baseVersion) + 1,
+        access: v.parse(workspaceAccessSchema, body.access),
+        metadata: v.parse(envelopeSchema, body.metadata),
+      };
+      if (lostResponse) throw new TypeError("response lost");
+      return Response.json({ ok: true });
+    }
+    if (init?.method === "POST") {
+      const body = v.parse(mutationSchema, jsonBody(init));
+      const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+      events.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, events);
+  });
+}
+
+function createLeaveWorkspaceFetch(workspace: Workspace, deletePath: string) {
+  let left = false;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/auth/reauth/options") return Response.json(authOpts());
+    if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json(left ? [] : [workspace]);
+    if (path === deletePath && init?.method === "DELETE") {
+      left = true;
+      throw new TypeError("response lost");
+    }
+    return syncPullResponse(path, []);
+  });
+}
+
+function createConnectFetch() {
+  let remoteBundle: KeyBundle = initial.bundle;
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/options")) return Response.json(authOpts());
+    if (path === "/api/auth/register/verify") {
+      remoteBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+    }
+    if (path.endsWith("/verify")) {
+      return Response.json({
+        userId: initial.bundle.id,
+        approved: true,
+        deviceId: crypto.randomUUID(),
+      });
+    }
+    if (path === "/api/keys") return Response.json({ bundle: remoteBundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return Response.json({ events: [], cursor: 0, more: false });
+  });
+}
+
+function createRevokedSessionFetch() {
+  return vi
+    .fn(async (path: string) => {
+      if (path === "/api/me") return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+      if (path.endsWith("/options")) return Response.json(authOpts());
+      if (path.endsWith("/verify")) {
+        return Response.json({
+          userId: initial.bundle.id,
+          approved: true,
+          deviceId: crypto.randomUUID(),
+        });
+      }
+      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+      if (path === "/api/workspaces") return Response.json([]);
+      return Response.json({ events: [], cursor: 0, more: false });
+    })
+    .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+}
+
 it.for([false, true])(
   "recovers sharing-key publication after a lost response: %s",
   async (lostResponse) => {
     const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared notes");
-    let remote = workspace;
     await currentDb().meta.put({ key: "workspaces", value: [workspace] });
     await switchWorkspace(workspace.id);
     const item = { ...createItem(), title: "preserved" };
@@ -61,30 +143,7 @@ it.for([false, true])(
     const before = requireValue(await currentDb().items.get(item.id)).item;
     expect(await decryptItem(itemKey(previousKeys, before), before)).toMatchObject(item);
     const events: SyncEvent[] = [];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(authOpts());
-      if (path.endsWith("/verify")) return Response.json({ ok: true });
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([remote]);
-      if (path.endsWith("/stop-sharing")) {
-        const body = jsonBody(init);
-        remote = {
-          ...workspace,
-          keyVersion: Number(body.baseVersion) + 1,
-          access: v.parse(workspaceAccessSchema, body.access),
-          metadata: v.parse(envelopeSchema, body.metadata),
-        };
-        if (lostResponse) throw new TypeError("response lost");
-        return Response.json({ ok: true });
-      }
-      if (init?.method === "POST") {
-        const body = v.parse(mutationSchema, jsonBody(init));
-        const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-        events.push(event);
-        return Response.json(event);
-      }
-      return syncPullResponse(path, events);
-    });
+    const fetch = createStopSharingFetch(workspace, lostResponse, events);
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ session: testSession() });
     await stopSharing();
@@ -123,18 +182,7 @@ it("keeps local edits through cancelled reauthentication and a committed leave w
   expect(queued).toHaveLength(1);
 
   const deletePath = `/api/workspaces/${workspace.id}/members/${workspace.membershipId}`;
-  let left = false;
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/auth/reauth/options") return Response.json(authOpts());
-    if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json(left ? [] : [workspace]);
-    if (path === deletePath && init?.method === "DELETE") {
-      left = true;
-      throw new TypeError("response lost");
-    }
-    return syncPullResponse(path, []);
-  });
+  const fetch = createLeaveWorkspaceFetch(workspace, deletePath);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   passkey.authentication.mockRejectedValueOnce(new DOMException("Cancelled", "NotAllowedError"));
@@ -154,28 +202,18 @@ it("keeps local edits through cancelled reauthentication and a committed leave w
     expect.objectContaining({ id: workspace.id, revoked: true }),
   );
 });
-it.for(["register", "login"] as const)(
-  "connects an approved %s session and validates the local account before syncing",
-  async (mode) => {
-    let remoteBundle: KeyBundle = initial.bundle;
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(authOpts());
-      if (path === "/api/auth/register/verify") {
-        remoteBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-      }
-      if (path.endsWith("/verify")) {
-        return Response.json({
-          userId: initial.bundle.id,
-          approved: true,
-          deviceId: crypto.randomUUID(),
-        });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: remoteBundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      return Response.json({ events: [], cursor: 0, more: false });
-    });
+function connectRecoveryKey(withRecovery: boolean) {
+  return withRecovery ? initial.recoveryKey : undefined;
+}
+it.for([
+  { mode: "register" as const, withRecovery: true, ceremony: "registration" as const },
+  { mode: "login" as const, withRecovery: false, ceremony: "authentication" as const },
+])(
+  "connects an approved $mode session and validates the local account before syncing",
+  async ({ mode, withRecovery, ceremony }) => {
+    const fetch = createConnectFetch();
     vi.stubGlobal("fetch", fetch);
-    await connect(mode, mode === "register" ? initial.recoveryKey : undefined);
+    await connect(mode, connectRecoveryKey(withRecovery));
     expect(useVault.getState()).toMatchObject({
       session: { approved: true },
       phase: "open",
@@ -189,8 +227,7 @@ it.for(["register", "login"] as const)(
       "/api/workspaces",
       "/api/sync?cursor=0",
     ]);
-    const ceremony = mode === "register" ? passkey.registration : passkey.authentication;
-    expect(ceremony).toHaveBeenCalledExactlyOnceWith({
+    expect(passkey[ceremony]).toHaveBeenCalledExactlyOnceWith({
       optionsJSON: expect.objectContaining({ challenge: "challenge" }) as unknown,
     });
   },
@@ -210,22 +247,7 @@ it("keeps a new pending device from reading keys or synchronizing", async () => 
 it("returns to login after a revoked session is detected, preserves local keys, and reconnects", async () => {
   useVault.setState({ session: testSession() });
   await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
-  const fetch = vi
-    .fn(async (path: string) => {
-      if (path === "/api/me") return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
-      if (path.endsWith("/options")) return Response.json(authOpts());
-      if (path.endsWith("/verify")) {
-        return Response.json({
-          userId: initial.bundle.id,
-          approved: true,
-          deviceId: crypto.randomUUID(),
-        });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      return Response.json({ events: [], cursor: 0, more: false });
-    })
-    .mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
+  const fetch = createRevokedSessionFetch();
   vi.stubGlobal("fetch", fetch);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });

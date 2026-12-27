@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
 import * as Y from "yjs";
 import {
   type PageDocument,
@@ -143,15 +143,23 @@ it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state"
   expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
   expect(() => load({ ...before, crdt: { ...before.crdt, v: 3 } }, a.base)).toThrow("形式");
 });
-it.for(["operations", "deletions"])("rejects hidden pending CRDT %s in a full snapshot", (kind) => {
-  const [page] = forks();
-  const before = snapshotPage(page);
-  const hidden = new Y.Doc();
-  try {
+function mutateHiddenDoc(hidden: Y.Doc, kind: "operations" | "deletions") {
+  if (kind === "operations") hidden.getText("hidden").insert(4, "later");
+  else hidden.getText("hidden").delete(0, 4);
+}
+function withCrdtState(before: ReturnType<typeof snapshotPage>, state: string | null) {
+  return { ...before, crdt: state === null ? null : { ...before.crdt, state } };
+}
+it.for(["operations", "deletions"] as const)(
+  "rejects hidden pending CRDT %s in a full snapshot",
+  (kind) => {
+    const [page] = forks();
+    const before = snapshotPage(page);
+    const hidden = new Y.Doc();
+    onTestFinished(() => hidden.destroy());
     hidden.getText("hidden").insert(0, "seed");
     const vector = Y.encodeStateVector(hidden);
-    if (kind === "operations") hidden.getText("hidden").insert(4, "later");
-    else hidden.getText("hidden").delete(0, 4);
+    mutateHiddenDoc(hidden, kind);
     const mergedV2 = Y.mergeUpdatesV2([
       decompressBytes(decode(before.crdt.state)),
       Y.encodeStateAsUpdateV2(hidden, vector),
@@ -168,18 +176,14 @@ it.for(["operations", "deletions"])("rejects hidden pending CRDT %s in a full sn
       load({ ...before, crdt: { ...before.crdt, v: 1, state: v1State } }, page.base),
     ).toThrow();
     expect(snapshotPage(page)).toEqual(before);
-  } finally {
-    hidden.destroy();
-  }
-});
+  },
+);
 it.for([null, "AA", "AAAA", "A".repeat(1_000_001)])(
   "rejects malformed, truncated and oversized CRDT states (%j) without changing the open page",
   (state) => {
     const [page] = forks();
     const before = snapshotPage(page);
-    expect(() =>
-      load({ ...before, crdt: state === null ? null : { ...before.crdt, state } }, page.base),
-    ).toThrow();
+    expect(() => load(withCrdtState(before, state), page.base)).toThrow();
     expect(snapshotPage(page)).toEqual(before);
   },
 );

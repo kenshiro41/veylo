@@ -1,4 +1,4 @@
-import { vi, expect, it } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -13,6 +13,13 @@ import { encryptItem } from "@veylo/crypto";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
+function createCrdtConflictFetch() {
+  return vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    return syncPullResponse(path, []);
+  });
+}
 it("releases temporary CRDT documents when unrelated conflict histories cannot merge", async () => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
@@ -30,14 +37,7 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
     remote: remoteItem,
     version: 1,
   });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      return syncPullResponse(path, []);
-    }),
-  );
+  vi.stubGlobal("fetch", createCrdtConflictFetch());
   const getMap = vi.spyOn(Y.Doc.prototype, "getMap");
   useVault.setState({ session: testSession() });
   await syncNow();
@@ -45,7 +45,7 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
   const documents = new Set(getMap.mock.contexts);
   expect(documents.size).toBeGreaterThan(1);
   for (const document of documents) {
-    if (!(document instanceof Y.Doc)) throw new Error("Expected a Y.Doc receiver");
+    assert(document instanceof Y.Doc);
     expect(document.isDestroyed).toBe(document !== live);
   }
   expect(await currentDb().conflicts.count()).toBe(1);
