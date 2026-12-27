@@ -9,6 +9,7 @@ import {
   generateDeviceKeyPair,
   deriveLegacyRecoveryAuthKeyPair,
   signLegacyMigration,
+  signMigrationPeer,
   encode,
   signLegacyAuthentication,
   verifyLegacyAuthentication,
@@ -64,7 +65,12 @@ it("rejects legacy writes without a suite but still permits logout", async () =>
   expect((await legacyPost("/logout")).status).toBe(200);
 });
 
-it("binds a one-way device upgrade to both recovery roots, the original device and the new self grant", async () => {
+it.for([true, false])(
+  "binds a one-way upgrade to both recovery roots and all device grants (multi=%s)",
+  verifyMigration,
+);
+
+async function verifyMigration(multi: boolean) {
   expect(PQ_REVIEW).toBe(true);
   env.RECOVERY_MANAGEMENT = "review";
   env.DB = d1;
@@ -83,34 +89,7 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   const recoveryPublicKey = await deriveRecoveryPublicKey(nextRecoveryKey, userId);
   const base = { bundle: next.bundle, baseVersion: 1 };
   const pair = await generateDeviceKeyPair(deviceId);
-  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
-    "sign",
-    "verify",
-  ]);
-  const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
-    "deriveBits",
-  ]);
-  const old = {
-    deviceId,
-    signPrivateKey: signing.privateKey,
-    encryptPrivateKey: encryption.privateKey,
-    signPublicKey: encode(new Uint8Array(await crypto.subtle.exportKey("spki", signing.publicKey))),
-    encryptPublicKey: encode(
-      new Uint8Array(await crypto.subtle.exportKey("spki", encryption.publicKey)),
-    ),
-    fingerprint: "",
-  };
-  const binding = JSON.stringify([
-    "veylo",
-    1,
-    "device-binding",
-    deviceId,
-    old.signPublicKey,
-    old.encryptPublicKey,
-  ]);
-  old.fingerprint = Buffer.from(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding)),
-  ).toString("base64url");
+  const old = await legacyDevice(deviceId);
   const proof = await signLegacyAuthentication(old, "reauth", "reauth");
   expect(await verifyLegacyAuthentication(proof, "reauth", "reauth")).toBe(true);
   expect(await verifyLegacyAuthentication(proof, "different", "reauth")).toBe(false);
@@ -165,7 +144,7 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   const recoveryChange = {
     recoveryPublicKey,
     ...(await signLegacyMigration({
-      devicePrivateKey: signing.privateKey,
+      devicePrivateKey: old.signPrivateKey,
       recoveryKey,
       userId,
       transcript,
@@ -282,8 +261,92 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
     expect(await stale.json()).toEqual({ error: "CLIENT_UPDATE_REQUIRED" });
   }
   expect((await db.account(userId))?.minDeviceSuite).toBe(1);
-  const response = await result(await update(body));
-  expect(response).toMatchObject({ status: 200 });
+  if (multi) {
+    const id = crypto.randomUUID();
+    const peerOld = await legacyDevice(id);
+    const peerNext = await generateDeviceKeyPair(id);
+    const context = {
+      userId,
+      baseVersion: 1,
+      coordinatorId: deviceId,
+      coordinatorFingerprint: pair.fingerprint,
+    };
+    const card = await signMigrationPeer(context, peerOld, peerNext);
+    const peerGrant = await wrapVaultAccessKeyForDevice({
+      vakBytes: next.vakBytes,
+      userId,
+      approverDeviceId: deviceId,
+      targetDeviceId: id,
+      approverSignKey: pair.signPrivateKey,
+      approverSignPublicKey: pair.signPublicKey,
+      targetSignPublicKey: peerNext.signPublicKey,
+      targetEncryptPublicKey: peerNext.encryptPublicKey,
+      accessKeyVersion: next.accessKeyVersion,
+    });
+    const signed = async (receipt: typeof card) => {
+      const migrationPeers = [receipt];
+      const message = recoveryChangeTranscript({
+        ...base,
+        userId,
+        deviceId,
+        recoveryPublicKey,
+        migration: pair,
+        migrationPeers,
+      });
+      return {
+        ...rotation,
+        grants: [grant, peerGrant],
+        recoveryChange: {
+          migrationPeers,
+          recoveryPublicKey,
+          ...(await signLegacyMigration({
+            devicePrivateKey: old.signPrivateKey,
+            recoveryKey,
+            userId,
+            transcript: message,
+          })),
+          recoverySignature: await signRecoveryChallenge(nextRecoveryKey, userId, message),
+          deviceProof: (await makeDeviceProof("change-recovery", message, deviceId, pair))
+            .deviceProof,
+        },
+      };
+    };
+    const request = await signed(card);
+    expect((await update(request)).status).toBe(409);
+    await db.addDevice({
+      ...pending,
+      id,
+      tokenHash: crypto.randomUUID(),
+      status: "approved",
+      signPublicKey: peerOld.signPublicKey,
+      encryptPublicKey: old.encryptPublicKey,
+      keyFingerprint: peerOld.fingerprint,
+    });
+    expect((await update(request)).status).toBe(409);
+    expect((await db.account(userId))?.minDeviceSuite).toBe(1);
+    expect(await db.session(successor)).toBeDefined();
+    await d1
+      .prepare("update devices set encrypt_public_key=? where id=?")
+      .bind(peerOld.encryptPublicKey, id)
+      .run();
+    expect((await update(await signed({ ...card, expiresAt: Date.now() - 1 }))).status).toBe(400);
+    expect((await update(await signed({ ...card, signature: grant.signature }))).status).toBe(400);
+    expect(
+      (
+        await update(
+          await signed(await signMigrationPeer({ ...context, baseVersion: 2 }, peerOld, peerNext)),
+        )
+      ).status,
+    ).toBe(400);
+    expect((await update({ ...request, grants: [grant] })).status).toBe(409);
+    expect(await result(await update(request))).toMatchObject({ status: 200 });
+    expect((await db.deviceById(userId, id))?.keyFingerprint).toBe(peerNext.fingerprint);
+    expect((await db.getDeviceGrant(userId, id))?.grant).toEqual(peerGrant);
+    expect((await update(request)).status).toBe(409);
+  } else {
+    const response = await result(await update(body));
+    expect(response).toMatchObject({ status: 200 });
+  }
   expect(await db.session(successor)).toBeUndefined();
   expect(await db.deviceById(userId, deviceId)).toMatchObject({
     signPublicKey: pair.signPublicKey,
@@ -399,4 +462,36 @@ it("binds a one-way device upgrade to both recovery roots, the original device a
   expect(await renew(pair)).toBe(true);
   expect(await db.session(sessionHash)).toBeUndefined();
   expect(await db.session(nextId)).toBeDefined();
-});
+}
+
+async function legacyDevice(deviceId: string) {
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+    "sign",
+    "verify",
+  ]);
+  const encryption = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+    "deriveBits",
+  ]);
+  const old = {
+    deviceId,
+    signPrivateKey: signing.privateKey,
+    encryptPrivateKey: encryption.privateKey,
+    signPublicKey: encode(new Uint8Array(await crypto.subtle.exportKey("spki", signing.publicKey))),
+    encryptPublicKey: encode(
+      new Uint8Array(await crypto.subtle.exportKey("spki", encryption.publicKey)),
+    ),
+    fingerprint: "",
+  };
+  const binding = JSON.stringify([
+    "veylo",
+    1,
+    "device-binding",
+    deviceId,
+    old.signPublicKey,
+    old.encryptPublicKey,
+  ]);
+  old.fingerprint = Buffer.from(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding)),
+  ).toString("base64url");
+  return old;
+}

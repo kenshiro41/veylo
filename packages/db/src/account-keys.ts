@@ -1,19 +1,21 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { type DeviceKeyGrant, type KeyBundle, type OwnerRecoveryWrap } from "@veylo/shared";
+import { databaseNow } from "./authorization";
 import { users, devices, sessions } from "./schema";
 
+interface Replacement {
+  deviceId: string;
+  previousKeys: { signPublicKey: string; encryptPublicKey: string };
+  keys: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
+}
 export interface KeyUpdateOptions {
   nextAccessKeyVersion?: number;
   recoveryChange?: {
     workspaceRecovery?: OwnerRecoveryWrap[];
     previous: string;
     next: string;
-    migration?: {
-      deviceId: string;
-      previousKeys: { signPublicKey: string; encryptPublicKey: string };
-      keys: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
-    };
+    migration?: Replacement & { peers?: (Replacement & { expiresAt: number })[] };
   };
   grants?: DeviceKeyGrant[];
 }
@@ -99,7 +101,20 @@ function migrationConditions(userId: string, options: KeyUpdateOptions) {
   const conditions = [];
   const migration = options.recoveryChange?.migration;
   if (migration) {
+    const peers = (migration.peers ?? []).map(({ deviceId, previousKeys, expiresAt }) => ({
+      deviceId,
+      ...previousKeys,
+      expiresAt,
+    }));
     conditions.push(
+      eq(users.minDeviceSuite, 1),
+      sql`(select count(*) from devices where user_id=${userId} and status='approved')=${peers.length + 1}
+    and not exists (select 1 from json_each(${JSON.stringify(peers)}) e
+      where json_extract(e.value,'$.expiresAt') <= ${databaseNow} or not exists (
+       select 1 from devices d where d.user_id=${userId} and d.status='approved'
+       and d.id=json_extract(e.value,'$.deviceId')
+       and d.sign_public_key=json_extract(e.value,'$.signPublicKey')
+       and d.encrypt_public_key=json_extract(e.value,'$.encryptPublicKey')))`,
       sql`exists (select 1 from devices d where d.user_id = ${userId} and d.id = ${migration.deviceId}
         and d.status='approved' and d.sign_public_key = ${migration.previousKeys.signPublicKey}
         and d.encrypt_public_key = ${migration.previousKeys.encryptPublicKey})`,
@@ -133,5 +148,11 @@ export function migrateDevice(
       .where(
         and(eq(devices.id, migration.deviceId), eq(devices.userId, userId), sql`changes() > 0`),
       ),
+    ...(migration.peers ?? []).map((peer) =>
+      db
+        .update(devices)
+        .set(peer.keys)
+        .where(and(eq(devices.id, peer.deviceId), eq(devices.userId, userId), sql`changes() = 1`)),
+    ),
   ];
 }

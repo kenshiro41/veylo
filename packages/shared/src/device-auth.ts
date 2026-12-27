@@ -354,3 +354,15 @@ export function recoveryRegistrationTranscript(input: {
     input.recoveryPublicKey,
   ]);
 }
+
+export const migrationPeerSchema = checkedObject({
+  deviceId: idSchema,
+  previousSignPublicKey: legacySpki,
+  previousEncryptPublicKey: legacySpki,
+  signPublicKey: devicePublicKeySchema,
+  encryptPublicKey: deviceEncryptionKeySchema,
+  expiresAt: v.pipe(v.number(), v.safeInteger()),
+  legacySignature,
+  signature: signatureSchema,
+});
+export type MigrationPeer = v.InferOutput<typeof migrationPeerSchema>;

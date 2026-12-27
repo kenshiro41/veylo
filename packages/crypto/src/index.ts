@@ -291,3 +291,4 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
   for (const asset of backup.attachments) (await decryptAttachment(keys, asset)).fill(0);
   return { backup, keys };
 }
+export * from "./device-migration";

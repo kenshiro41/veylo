@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { PQ_REVIEW, PQ_SUITE } from "./device-auth";
+import { PQ_REVIEW, PQ_SUITE, type MigrationPeer, migrationPeerSchema } from "./device-auth";
 import {
   keyHistoryDigestSchema,
   keyHistorySegmentSchema,
@@ -148,6 +148,7 @@ export function recoveryChangeTranscript(input: {
   bundle: KeyBundle;
   recoveryPublicKey: string;
   workspaceRecovery?: OwnerRecoveryWrap[];
+  migrationPeers?: MigrationPeer[];
   migration?: { signPublicKey: string; encryptPublicKey: string };
 }): string {
   return JSON.stringify([
@@ -161,6 +162,9 @@ export function recoveryChangeTranscript(input: {
     input.recoveryPublicKey,
     ...(input.workspaceRecovery?.length
       ? ["workspace-recovery", v.parse(v.array(ownerRecoverySchema), input.workspaceRecovery)]
+      : []),
+    ...(input.migrationPeers?.length
+      ? ["migration-peers", v.parse(v.array(migrationPeerSchema), input.migrationPeers)]
       : []),
     ...(input.migration
       ? ["migrate-device-v2", input.migration.signPublicKey, input.migration.encryptPublicKey]
