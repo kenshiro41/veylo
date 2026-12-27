@@ -1,7 +1,7 @@
 .toast {
   position: fixed;
   inset: auto;
-  top: var(--space-4);
+  top: calc(var(--space-4) + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
@@ -19,6 +19,11 @@
   font-size: var(--text-sm);
 }
 
+.toast span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .toast:not(:popover-open) {
   display: none;
 }
@@ -34,6 +39,6 @@
 
 @media (max-width: 600px) {
   .toast {
-    top: var(--space-3);
+    top: calc(var(--space-3) + env(safe-area-inset-top));
   }
 }
