@@ -2,7 +2,6 @@ import { BlockNoteEditor } from "@blocknote/core";
 import { withCollaboration } from "@blocknote/core/yjs";
 import type * as BlockNoteReact from "@blocknote/react";
 import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
-import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -38,16 +37,10 @@ vi.mock("@blocknote/react", async (importOriginal) => {
   const actual = await importOriginal<typeof BlockNoteReact>();
   return {
     ...actual,
-    EditLinkButton: () => createElement("button", { type: "button" }, "Edit"),
-    DeleteLinkButton: () => createElement("button", { type: "button" }, "Delete"),
+    EditLinkButton: () => <button type="button">Edit</button>,
+    DeleteLinkButton: () => <button type="button">Delete</button>,
   };
 });
-
-const EditorView = BlockNoteViewRaw<
-  typeof editorSchema.blockSchema,
-  typeof editorSchema.inlineContentSchema,
-  typeof editorSchema.styleSchema
->;
 
 let container: HTMLDivElement;
 let root: Root;
@@ -77,59 +70,54 @@ function MountedEditorHost({
   choose: (item: Item) => void;
 }) {
   const followLink = usePageLinks(choose);
-  return createElement(
-    "main",
-    { onClickCapture: followLink },
-    createElement(
-      ComponentsContext.Provider,
-      { value: editorComponents },
-      createElement(
-        EditorView,
-        {
-          editor: instance,
-          editable: !readOnly,
-          sideMenu: false,
-          formattingToolbar: false,
-          slashMenu: false,
-          linkToolbar: false,
-          filePanel: false,
-          tableHandles: false,
-          emojiPicker: false,
-        },
-        readOnly ? createElement(ReadOnlyLinkToolbarController) : null,
-      ),
-    ),
+  return (
+    <main onClickCapture={followLink}>
+      <ComponentsContext.Provider value={editorComponents}>
+        <BlockNoteViewRaw
+          editor={instance}
+          editable={!readOnly}
+          sideMenu={false}
+          formattingToolbar={false}
+          slashMenu={false}
+          linkToolbar={false}
+          filePanel={false}
+          tableHandles={false}
+          emojiPicker={false}
+        >
+          {readOnly && <ReadOnlyLinkToolbarController />}
+        </BlockNoteViewRaw>
+      </ComponentsContext.Provider>
+    </main>
   );
 }
+
+const range = { from: 0, to: 3 };
+const noop = () => {};
 
 function renderStandaloneToolbar(instance: ReturnType<typeof createTestEditor>, url: string) {
   flushSync(() =>
     root.render(
-      createElement(
-        ComponentsContext.Provider,
-        { value: editorComponents },
-        createElement(
-          EditorView,
-          {
-            editor: instance,
-            editable: true,
-            sideMenu: false,
-            formattingToolbar: false,
-            slashMenu: false,
-            linkToolbar: false,
-            filePanel: false,
-            tableHandles: false,
-            emojiPicker: false,
-          },
-          createElement(EditorLinkToolbar, {
-            url,
-            text: "リンク",
-            range: { from: 0, to: 3 },
-            setToolbarOpen: () => {},
-            setToolbarPositionFrozen: () => {},
-          }),
-        ),
-      ),
+      <ComponentsContext.Provider value={editorComponents}>
+        <BlockNoteViewRaw
+          editor={instance}
+          editable
+          sideMenu={false}
+          formattingToolbar={false}
+          slashMenu={false}
+          linkToolbar={false}
+          filePanel={false}
+          tableHandles={false}
+          emojiPicker={false}
+        >
+          <EditorLinkToolbar
+            url={url}
+            text="リンク"
+            range={range}
+            setToolbarOpen={noop}
+            setToolbarPositionFrozen={noop}
+          />
+        </BlockNoteViewRaw>
+      </ComponentsContext.Provider>,
     ),
   );
 }
@@ -164,7 +152,7 @@ it("integrates usePageLinks capture and editable BlockNote for external, interna
   mocks.attachment.mockResolvedValue(blobUrl);
 
   flushSync(() =>
-    root.render(createElement(MountedEditorHost, { instance, readOnly: false, choose })),
+    root.render(<MountedEditorHost instance={instance} readOnly={false} choose={choose} />),
   );
   instance.replaceBlocks(instance.document, [
     {
@@ -234,7 +222,7 @@ it("preserves new-tab navigation for absolute and relative workspace page links 
   const absoluteUrl = `${window.location.origin}${relativePath}`;
 
   flushSync(() =>
-    root.render(createElement(MountedEditorHost, { instance, readOnly: false, choose })),
+    root.render(<MountedEditorHost instance={instance} readOnly={false} choose={choose} />),
   );
   instance.replaceBlocks(instance.document, [
     {
@@ -305,7 +293,7 @@ it("lets native anchor navigation run in read-only mode and exposes read-only op
   editor = instance;
   const choose = vi.fn();
   flushSync(() =>
-    root.render(createElement(MountedEditorHost, { instance, readOnly: true, choose })),
+    root.render(<MountedEditorHost instance={instance} readOnly={true} choose={choose} />),
   );
   instance.replaceBlocks(instance.document, [
     {
@@ -463,7 +451,7 @@ it("invalidates read-only toolbar when moving to an unsafe link or when remote s
   editor = instance;
   const choose = vi.fn();
   flushSync(() =>
-    root.render(createElement(MountedEditorHost, { instance, readOnly: true, choose })),
+    root.render(<MountedEditorHost instance={instance} readOnly={true} choose={choose} />),
   );
   instance.replaceBlocks(instance.document, [
     {

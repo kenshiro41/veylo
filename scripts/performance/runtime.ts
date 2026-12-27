@@ -23,7 +23,6 @@ import { humanCookie } from "../../tests/fixtures/human";
 
 export const origin = "http://localhost:4318";
 const secret = "local-performance-test-only";
-export const password = "Synthetic benchmark vault password";
 const metricSchema = v.union([
   v.object({
     performance: v.picklist([
