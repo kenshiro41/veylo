@@ -22,8 +22,8 @@ it("waits for the current writes before reading counts", async () => {
   expect(conflictCount).not.toHaveBeenCalled();
   deferred.resolve();
   await expect(result).resolves.toEqual({ pending: 2, conflicts: 1 });
-  expect(pendingCount).toHaveBeenCalledOnce();
-  expect(conflictCount).toHaveBeenCalledOnce();
+  expect(pendingCount).toHaveBeenCalledTimes(1);
+  expect(conflictCount).toHaveBeenCalledTimes(1);
 });
 
 it("retries both counts when a new write is queued during counting", async () => {

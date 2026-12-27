@@ -108,8 +108,8 @@ it("keeps one periodic sync after Strict Mode remounting and handles reconnectio
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.poll).toHaveBeenCalledTimes(1);
   window.dispatchEvent(new Event("online"));
-  expect(vault.poll).toHaveBeenCalledOnce();
-  expect(vault.resume).toHaveBeenCalledOnce();
+  expect(vault.poll).toHaveBeenCalledTimes(1);
+  expect(vault.resume).toHaveBeenCalledTimes(1);
 });
 it("pauses the fallback in hidden tabs and restarts its interval on return", async () => {
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
@@ -120,11 +120,11 @@ it("pauses the fallback in hidden tabs and restarts its interval on return", asy
     expect(vault.poll).not.toHaveBeenCalled();
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(vault.resume).toHaveBeenCalledOnce();
+    expect(vault.resume).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(25000);
     expect(vault.poll).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(vault.poll).toHaveBeenCalledOnce();
+    expect(vault.poll).toHaveBeenCalledTimes(1);
   } finally {
     hidden.mockRestore();
   }
@@ -137,7 +137,7 @@ it("skips polling a locked vault that already has keys and resumes polling after
   expect(vault.poll).not.toHaveBeenCalled();
   vault.state.phase = "open";
   await vi.advanceTimersByTimeAsync(30000);
-  expect(vault.poll).toHaveBeenCalledOnce();
+  expect(vault.poll).toHaveBeenCalledTimes(1);
 });
 it.for(["pointerdown", "keydown"])(
   "resets the idle deadline on %s and locks only an open vault",
@@ -209,7 +209,7 @@ it.for(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
     const target = event === "visibilitychange" ? document : window;
     target.dispatchEvent(new Event(event));
     await Promise.resolve();
-    expect(vault.lock).toHaveBeenCalledOnce();
+    expect(vault.lock).toHaveBeenCalledTimes(1);
   },
 );
 it.for(["pagehide", "pageshow"])(
@@ -262,7 +262,7 @@ it("starts a fresh idle deadline after an explicit unlock", async () => {
   await Promise.resolve();
   expect(vault.lock).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(300000);
-  expect(vault.lock).toHaveBeenCalledOnce();
+  expect(vault.lock).toHaveBeenCalledTimes(1);
 });
 
 it("does not poll pending devices periodically and uses resumeSync on visibility/online", async () => {
@@ -292,7 +292,7 @@ it("keeps lifecycle subscriptions and the original idle deadline while screens c
   await vi.advanceTimersByTimeAsync(30000);
   expect(vault.poll).toHaveBeenCalled();
   renderScreen(true);
-  expect(vault.initialize).toHaveBeenCalledOnce();
+  expect(vault.initialize).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(30000);
-  expect(vault.lock).toHaveBeenCalledOnce();
+  expect(vault.lock).toHaveBeenCalledTimes(1);
 });

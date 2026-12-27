@@ -159,9 +159,9 @@ it("prepares the document once across Strict Mode effects and theme renders", ()
   page.doc.on("update", updated);
   render(false);
   expect(page.doc.getMap("page").get("richText")).toBe(true);
-  expect(updated).toHaveBeenCalledOnce();
+  expect(updated).toHaveBeenCalledTimes(1);
   render(true);
-  expect(updated).toHaveBeenCalledOnce();
+  expect(updated).toHaveBeenCalledTimes(1);
   flushSync(() => root.render(null));
 });
 it("renders a viewer's document without installing an edit listener", () => {

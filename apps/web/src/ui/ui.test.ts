@@ -142,7 +142,7 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
 it("renders untrusted page fields and rich text without executing HTML or unsafe links", async () => {
   const attack = '<img src=x onerror="alert(1)"><svg onload="alert(2)"></svg>';
   const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
-  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
   const store = await openAccountStore(initial.bundle.id);
   registerAccount(initial.bundle.id, "local", true);
   await store.meta.put({ key: "bundle", value: initial.bundle });

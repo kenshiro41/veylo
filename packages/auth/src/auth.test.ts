@@ -6,7 +6,7 @@ it("generates independent 256-bit tokens safe for cookies and URLs", () => {
   expect(new Set(tokens).size).toBe(100);
   for (const token of tokens) {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(atob(token.replaceAll("-", "+").replaceAll("_", "/")).length).toBe(32);
+    expect(atob(token.replaceAll("-", "+").replaceAll("_", "/"))).toHaveLength(32);
   }
 });
 
