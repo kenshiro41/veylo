@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { afterEach, assert, expect, it, vi } from "vite-plus/test";
 import { passkey } from "@/application/account/passkey-mock";
+import { routeFetch, type FetchRouteHandler } from "../../../../../tests/fixtures/http";
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
   return {
@@ -1215,11 +1216,6 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
   }
 });
 
-function requestPath(input: RequestInfo | URL): string {
-  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return new URL(raw, window.location.origin).pathname;
-}
-
 function parseBody<T>(body: BodyInit | null | undefined, schema: v.GenericSchema<unknown, T>): T {
   return v.parse(schema, JSON.parse(typeof body === "string" ? body : "{}"));
 }
@@ -1872,29 +1868,41 @@ function spyDelayedSecondBundle(
   return { started, gate };
 }
 
+function stubRoutedKeysFetch(
+  overrides: Record<string, FetchRouteHandler>,
+  routes?: Map<string, () => Response>,
+  originalFetch = globalThis.fetch,
+) {
+  vi.stubGlobal(
+    "fetch",
+    routeFetch(overrides, (path, init) => routes?.get(path)?.() ?? originalFetch(path, init)),
+  );
+}
+
+function abortOnSignal(signal?: AbortSignal | null) {
+  return new Promise<Response>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+      once: true,
+    });
+  });
+}
+
 function stubAbortingKeysPostFetch(
   routes: Map<string, () => Response>,
   originalFetch: typeof fetch,
   uploadStarted: ReturnType<typeof createDeferred>,
   onSignal: (signal: AbortSignal | undefined) => void,
 ) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys" && init?.method === "POST") {
-        onSignal(init.signal ?? undefined);
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        onSignal(init?.signal ?? undefined);
         uploadStarted.resolve();
-        return new Promise<Response>((_, reject) => {
-          init.signal?.addEventListener(
-            "abort",
-            () => reject(new DOMException("Aborted", "AbortError")),
-            { once: true },
-          );
-        });
-      }
-      return routes.get(path)?.() ?? originalFetch(input, init);
-    }),
+        return abortOnSignal(init?.signal);
+      },
+    },
+    routes,
+    originalFetch,
   );
 }
 
@@ -1904,26 +1912,18 @@ function stubCommitThenAbortKeysFetch(
   uploadCommitted: ReturnType<typeof createDeferred>,
 ) {
   let serverState = { bundle, version: 1 };
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys" && init?.method === "POST") {
-        const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
         serverState = { bundle: parsed.bundle, version: 2 };
         uploadCommitted.resolve();
-        return new Promise<Response>((_, reject) => {
-          init.signal?.addEventListener(
-            "abort",
-            () => reject(new DOMException("Aborted", "AbortError")),
-            { once: true },
-          );
-        });
-      }
-      if (path === "/api/keys" || path === "/api/keys/fence") return Response.json(serverState);
-      return routes.get(path)?.() ?? originalFetch(input, init);
-    }),
+        return abortOnSignal(init?.signal);
+      },
+      "GET /api/keys": () => Response.json(serverState),
+      "/api/keys/fence": () => Response.json(serverState),
+    },
+    routes,
   );
 }
 
@@ -1932,19 +1932,17 @@ function stubCommitThenDropKeysFetch(
   routes: Map<string, () => Response>,
 ) {
   let serverState = { bundle, version: 1 };
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys" && init?.method === "POST") {
-        const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
         serverState = { bundle: parsed.bundle, version: 2 };
         throw new TypeError("Failed to fetch");
-      }
-      if (path === "/api/keys" || path === "/api/keys/fence") return Response.json(serverState);
-      return routes.get(path)?.() ?? originalFetch(input, init);
-    }),
+      },
+      "GET /api/keys": () => Response.json(serverState),
+      "/api/keys/fence": () => Response.json(serverState),
+    },
+    routes,
   );
 }
 
@@ -1955,35 +1953,26 @@ function stubFenceRaceKeysFetch(
 ) {
   let serverState = { bundle, version: 1 };
   let pendingServerCommit: (() => void) | undefined;
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys" && init?.method === "POST") {
-        const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
         pendingServerCommit = () => {
           if (serverState.version === 1) serverState = { bundle: parsed.bundle, version: 2 };
         };
         postDispatched.resolve();
-        return new Promise<Response>((_, reject) => {
-          init.signal?.addEventListener(
-            "abort",
-            () => reject(new DOMException("Aborted", "AbortError")),
-            { once: true },
-          );
-        });
-      }
-      if (path === "/api/keys/fence") {
+        return abortOnSignal(init?.signal);
+      },
+      "/api/keys/fence": (_path, init) => {
         const parsed = parseBody(init?.body, v.object({ baseVersion: v.number() }));
         if (serverState.version === parsed.baseVersion) {
           serverState = { bundle: serverState.bundle, version: serverState.version + 1 };
         }
         return Response.json(serverState);
-      }
-      if (path === "/api/keys") return Response.json(serverState);
-      return routes.get(path)?.() ?? originalFetch(input, init);
-    }),
+      },
+      "GET /api/keys": () => Response.json(serverState),
+    },
+    routes,
   );
   return {
     runPendingCommit: () => {
@@ -1997,44 +1986,35 @@ function stubDelayed403KeysPostFetch(
   postDispatched: ReturnType<typeof createDeferred>,
   delayedReject: ReturnType<typeof createDeferred>,
 ) {
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys" && init?.method === "POST") {
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": async () => {
         postDispatched.resolve();
         await delayedReject.promise;
         return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
-      }
-      return routes.get(path)?.() ?? originalFetch(input, init);
-    }),
+      },
+    },
+    routes,
   );
 }
 
 function stubVersionedFenceFetch(bundle: v.InferOutput<typeof keyBundleSchema>) {
   let fenceCalls = 0;
   let serverVersion = 1;
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys/fence" && init?.method === "POST") {
-        fenceCalls++;
-        serverVersion++;
-        return Response.json({ bundle, version: serverVersion });
+  stubRoutedKeysFetch({
+    "POST /api/keys/fence": () => {
+      fenceCalls++;
+      serverVersion++;
+      return Response.json({ bundle, version: serverVersion });
+    },
+    "POST /api/keys": (_path, init) => {
+      if (parseBaseVersion(init?.body) !== serverVersion) {
+        return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
       }
-      if (path === "/api/keys" && init?.method === "POST") {
-        if (parseBaseVersion(init.body) !== serverVersion) {
-          return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
-        }
-        serverVersion++;
-        return Response.json({ version: serverVersion });
-      }
-      return originalFetch(input, init);
-    }),
-  );
+      serverVersion++;
+      return Response.json({ version: serverVersion });
+    },
+  });
   return {
     getFenceCalls: () => fenceCalls,
     getServerVersion: () => serverVersion,
@@ -2046,18 +2026,13 @@ function stubDelayedKeysGetFetch(
   started: ReturnType<typeof createDeferred>,
   gate: ReturnType<typeof createDeferred>,
 ) {
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestPath(input) === "/api/keys") {
-        started.resolve();
-        await gate.promise;
-        return Response.json({ bundle, version: 1 });
-      }
-      return originalFetch(input, init);
-    }),
-  );
+  stubRoutedKeysFetch({
+    "/api/keys": async () => {
+      started.resolve();
+      await gate.promise;
+      return Response.json({ bundle, version: 1 });
+    },
+  });
 }
 
 function stubDelayedV2WithV3GetFetch(
@@ -2066,31 +2041,21 @@ function stubDelayedV2WithV3GetFetch(
   postStarted: ReturnType<typeof createDeferred>,
   delayedV2Response: ReturnType<typeof createDeferred>,
 ) {
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys" && init?.method === "POST") {
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": async () => {
         postStarted.resolve();
         await delayedV2Response.promise;
         return Response.json({ version: 2 });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: v3Bundle, version: 3 });
-      return routes.get(path)?.() ?? originalFetch(input, init);
-    }),
+      },
+      "GET /api/keys": () => Response.json({ bundle: v3Bundle, version: 3 }),
+    },
+    routes,
   );
 }
 
 function stubStaticKeysGetFetch(bundle: v.InferOutput<typeof keyBundleSchema>, version: number) {
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestPath(input) === "/api/keys") {
-        return Response.json({ bundle, version });
-      }
-      return originalFetch(input, init);
-    }),
-  );
+  stubRoutedKeysFetch({
+    "/api/keys": () => Response.json({ bundle, version }),
+  });
 }

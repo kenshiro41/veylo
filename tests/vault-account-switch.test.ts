@@ -54,7 +54,7 @@ import {
   setPendingLogout,
 } from "../packages/storage/src/index";
 import { syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody, requestPath } from "./fixtures/http";
+import { jsonBody, requestPath, routeFetch } from "./fixtures/http";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 
@@ -562,12 +562,13 @@ function createDelayedMeFetch(
   delayedPromise: Promise<Response>,
   accB: string,
 ) {
-  return vi.fn(async (input: string | URL | Request) => {
-    const path = requestPath(input);
-    if (path === "/api/me") {
-      if (getStage() === "slow-a") return delayedPromise;
-      return Response.json({ userId: accB, deviceId: crypto.randomUUID(), approved: true });
-    }
-    return Response.json({ ok: true });
-  });
+  return routeFetch(
+    {
+      "/api/me": () =>
+        getStage() === "slow-a"
+          ? delayedPromise
+          : Response.json({ userId: accB, deviceId: crypto.randomUUID(), approved: true }),
+    },
+    () => Response.json({ ok: true }),
+  );
 }

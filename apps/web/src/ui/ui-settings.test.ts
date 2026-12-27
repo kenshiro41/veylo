@@ -13,6 +13,7 @@ import { currentDb, registerFixtureHooks, initial, mount, workspace } from "@/ui
 import { setupSyncedVault } from "@veylo/crypto";
 import { registerAccount } from "@veylo/storage";
 import { version as appVersion } from "../../../../package.json";
+import { routeFetch } from "../../../../tests/fixtures/http";
 import { managedSession, testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
 it("finishes an outstanding backup size estimate before locking the vault", async () => {
@@ -367,12 +368,14 @@ it("warns about unsynced changes even when the persistence check fails", async (
 });
 
 function createSettingsDevicesFetch() {
-  return vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
-    if (path === "/api/sessions") return Response.json([managedSession()]);
-    return Response.json([]);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/sync?cursor=0": () => Response.json({ events: [], cursor: 0, more: false }),
+      "/api/sessions": () => Response.json([managedSession()]),
+    },
+    () => Response.json([]),
+  );
 }
 
 function isDeviceOrSessionEndpoint(path: unknown) {

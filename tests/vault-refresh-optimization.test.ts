@@ -27,6 +27,7 @@ import {
 } from "../packages/crypto/src/index";
 import { navigationEvent, type SyncEvent } from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
+import { routeApi } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, mockApi, registerFixtureHooks } from "./vault.fixture";
@@ -251,11 +252,13 @@ it("bounds live Y.Doc instances, pins dirty/selected/conflicted docs, and preser
 });
 
 function createSingleEventSyncHandler(remoteEvent: SyncEvent, cursor: number) {
-  return (path: string) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/sync?")) return { events: [remoteEvent], cursor, more: false };
-    return { events: [], cursor, more: false };
-  };
+  return routeApi(
+    {
+      "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+      "GET /api/sync": () => ({ events: [remoteEvent], cursor, more: false }),
+    },
+    () => ({ events: [], cursor, more: false }),
+  );
 }
 
 function findUntouchedPage(pages: readonly Item[], targetId: string, selectedId: string | null) {

@@ -21,6 +21,7 @@ import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
 import { type Session } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
+import { routeFetch } from "../../../../../tests/fixtures/http";
 import { managedSession, testSession } from "../../../../../tests/fixtures/session";
 
 vi.mock("@simplewebauthn/browser", () => ({
@@ -128,66 +129,85 @@ function createApproveSecondDeviceFetch(
   first: Awaited<ReturnType<typeof enrolledDevice>>,
   second: Awaited<ReturnType<typeof enrolledDevice>>,
 ) {
-  return async (url: string | URL | Request) => {
-    if (url === "/api/devices") return Response.json([current, first, second]);
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    if (url === `/api/devices/${second.id}/approve`) second.status = "approved";
-    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
-  };
+  const ok = () => Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
+  return routeFetch(
+    {
+      "/api/devices": () => Response.json([current, first, second]),
+      "/api/sessions": () => Response.json([]),
+      "/api/sessions/events": () => Response.json([]),
+      [`/api/devices/${second.id}/approve`]: () => {
+        second.status = "approved";
+        return ok();
+      },
+    },
+    ok,
+  );
 }
 
 function createLogoutPendingFetch(
   current: ReturnType<typeof device>,
   logoutResponse: ReturnType<typeof Promise.withResolvers<Response>>,
 ) {
-  return async (url: string | URL | Request) => {
-    if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions") return Response.json([managedSession(current.id)]);
-    if (url === "/api/sessions/events") return Response.json([]);
-    if (url === "/api/logout") return logoutResponse.promise;
-    throw new Error("Unexpected request");
-  };
+  return routeFetch(
+    {
+      "/api/devices": () => Response.json([current]),
+      "/api/sessions": () => Response.json([managedSession(current.id)]),
+      "/api/sessions/events": () => Response.json([]),
+      "/api/logout": () => logoutResponse.promise,
+    },
+    () => {
+      throw new Error("Unexpected request");
+    },
+  );
 }
 
 function createPasskeyRetryFetch(current: ReturnType<typeof device>) {
-  let passkeyAttempt = 0;
-  return async (url: string | URL | Request) => {
-    if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    if (url === "/api/auth/passkeys") {
-      passkeyAttempt++;
-      if (passkeyAttempt === 1) return Response.json({ error: "unavailable" }, { status: 500 });
-      return Response.json([
+  const passkeys = vi
+    .fn<() => Response>()
+    .mockReturnValueOnce(Response.json({ error: "unavailable" }, { status: 500 }))
+    .mockImplementation(() =>
+      Response.json([
         { id: "passkey-primary-1", unlocks: true },
         { id: "passkey-spare-2", unlocks: false },
-      ]);
-    }
-    return Response.json({ ok: true });
-  };
+      ]),
+    );
+  return routeFetch(
+    {
+      "/api/devices": () => Response.json([current]),
+      "/api/sessions": () => Response.json([]),
+      "/api/sessions/events": () => Response.json([]),
+      "/api/auth/passkeys": () => passkeys(),
+    },
+    () => Response.json({ ok: true }),
+  );
 }
+
+const unavailableEventsResponse = () => new Response(null, { status: 503 });
 
 function createSecurityHistoryFetch(
   current: Awaited<ReturnType<typeof enrolledDevice>>,
   own: ReturnType<typeof managedSession>,
   target: ReturnType<typeof managedSession>,
 ) {
-  let revoked = false;
-  let offline = true;
-  const handler = async (url: string | URL | Request) => {
-    if (url === "/api/devices") return Response.json([current]);
-    if (url === "/api/sessions") return Response.json(revoked ? [own] : [own, target]);
-    if (url === "/api/sessions/events") {
-      return offline
-        ? new Response(null, { status: 503 })
-        : Response.json([{ id: 1, kind: "recovery", createdAt: 1 }]);
-    }
-    if (url === `/api/sessions/${target.managementId}/revoke`) revoked = true;
-    return Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
-  };
+  let sessions = [own, target];
+  let eventsResponse = unavailableEventsResponse;
+  const ok = () => Response.json({ challenge: "challenge", deviceId: current.id, ok: true });
+  const handler = routeFetch(
+    {
+      "/api/devices": () => Response.json([current]),
+      "/api/sessions": () => Response.json(sessions),
+      "/api/sessions/events": () => eventsResponse(),
+      [`/api/sessions/${target.managementId}/revoke`]: () => {
+        sessions = [own];
+        return ok();
+      },
+    },
+    ok,
+  );
   return {
     handler,
     setOnline: () => {
-      offline = false;
+      eventsResponse = () => Response.json([{ id: 1, kind: "recovery", createdAt: 1 }]);
     },
   };
 }

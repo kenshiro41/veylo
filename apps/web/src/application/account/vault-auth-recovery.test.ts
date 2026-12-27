@@ -28,7 +28,7 @@ import {
   seal,
 } from "@veylo/crypto";
 import { keyBundleSchema, type KeyBundle } from "@veylo/shared";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch, type FetchRouteHandler } from "../../../../../tests/fixtures/http";
 registerFixtureHooks();
 
 async function seedCloudDevice(deviceId: string) {
@@ -50,32 +50,30 @@ function createRotationFetch(
   deviceId: string,
   device: Awaited<ReturnType<typeof seedCloudDevice>>,
   initialPublished: KeyBundle,
-  onSync?: () => Promise<Response>,
+  onSync: FetchRouteHandler = () => Response.json({ events: [], cursor: 0, more: false }),
 ) {
   let published = initialPublished;
   let lastBaseVersion: unknown;
-  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.endsWith("/options")) {
-      return Response.json({
+  const fetchMock = routeFetch({
+    "/api/auth/reauth/options": () =>
+      Response.json({
         challenge: "challenge",
         rp: { name: "Veylo" },
         user: { id: "user", name: "user", displayName: "user" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         deviceId,
-      });
-    }
-    if (path.endsWith("/verify")) return Response.json({ ok: true });
-    if (path === "/api/devices") return Response.json([device]);
-    if (path === "/api/keys" && init?.method === "POST") {
+      }),
+    "/api/auth/reauth/verify": () => Response.json({ ok: true }),
+    "/api/devices": () => Response.json([device]),
+    "POST /api/keys": (_path, init) => {
       const payload = jsonBody(init);
       lastBaseVersion = payload.baseVersion;
       published = v.parse(keyBundleSchema, payload.bundle);
       return Response.json({ version: 8 });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: published, version: 8 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (onSync && path.startsWith("/api/sync")) return onSync();
-    return Response.json({ events: [], cursor: 0, more: false });
+    },
+    "GET /api/keys": () => Response.json({ bundle: published, version: 8 }),
+    "/api/workspaces": () => Response.json([]),
+    "/api/sync": onSync,
   });
   return {
     fetchMock,
@@ -90,21 +88,6 @@ function failUpdatingMetaKey(targetKey: string) {
       throw new DOMException("disk full", "QuotaExceededError");
     }
   };
-}
-
-function createInitSessionFetch() {
-  return vi.fn(async (path: string) => {
-    if (path === "/api/me") {
-      return Response.json({
-        userId: initial.bundle.id,
-        approved: true,
-        deviceId: crypto.randomUUID(),
-      });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
 }
 
 it("rolls back both local key records after a failed rotation save and recovers through sync", async () => {
@@ -284,7 +267,19 @@ it("clears reopened page state when synchronization fails after key rotation", a
 });
 it("initializes an authenticated session and synchronizes only after approval", async () => {
   await lockVault();
-  vi.stubGlobal("fetch", createInitSessionFetch());
+  vi.stubGlobal(
+    "fetch",
+    routeFetch({
+      "/api/me": () =>
+        Response.json({
+          userId: initial.bundle.id,
+          approved: true,
+          deviceId: crypto.randomUUID(),
+        }),
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+    }),
+  );
   await initialize();
   expect(useVault.getState()).toMatchObject({
     phase: "locked",

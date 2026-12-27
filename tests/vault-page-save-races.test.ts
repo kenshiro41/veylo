@@ -30,7 +30,7 @@ import {
 } from "../packages/crypto/src/index";
 import { type SyncEvent, mutationSchema, recordSchema } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -463,16 +463,20 @@ function createDowngradedWorkspaceFetch(
   pushed: unknown[],
   events: SyncEvent[],
 ) {
-  return vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (url === "/api/workspaces") return Response.json([remoteWorkspace]);
-    if (url.includes("/grant")) return Response.json({ error: "NOT_READY" }, { status: 404 });
-    if (url === "/api/sync" && init?.method === "POST") {
-      pushed.push(jsonBody(init));
-      return Response.json({}, { status: 403 });
-    }
-    return syncPullResponse(url, events);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([remoteWorkspace]),
+      "POST /api/sync": (_path, init) => {
+        pushed.push(jsonBody(init));
+        return Response.json({}, { status: 403 });
+      },
+    },
+    (url) =>
+      url.includes("/grant")
+        ? Response.json({ error: "NOT_READY" }, { status: 404 })
+        : syncPullResponse(url, events),
+  );
 }
 
 function createFailOnItemHook(failId: string) {

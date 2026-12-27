@@ -22,7 +22,7 @@ import {
   type Workspace,
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { requestPath } from "./fixtures/http";
+import { requestPath, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { FakeSocket, parseWsFrame, personalWorkspace, statusFrame } from "./fixtures/socket";
@@ -427,12 +427,16 @@ function createRecordingTransitionFetch(
   workspaces: ReturnType<typeof personalWorkspace>[],
   events: SyncEvent[],
 ) {
-  return vi.fn(async (input: string | URL | Request) => {
-    const path = requestPath(input);
-    httpPaths.push(path);
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json(workspaces);
-    return syncPullResponse(path, events);
+  const routed = routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json(workspaces),
+    },
+    (path) => syncPullResponse(path, events),
+  );
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    httpPaths.push(requestPath(input));
+    return routed(input, init);
   });
 }
 

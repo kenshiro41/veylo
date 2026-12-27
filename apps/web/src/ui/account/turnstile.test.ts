@@ -6,7 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { api } from "@veylo/api-client";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch } from "../../../../../tests/fixtures/http";
 import css from "@/styles.css?inline";
 let root: Root;
 let stylesheet: HTMLStyleElement;
@@ -156,18 +156,21 @@ it("fails immediately without hanging when the Turnstile script loads without wi
   appendSpy.mockRestore();
 });
 
+const turnstileRequiredResponse = () =>
+  Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
+
 function createTurnstileVerifyFetch(verifyBodies: unknown[]) {
-  let verified = false;
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/turnstile/verify") {
-      verifyBodies.push(jsonBody(init));
-      verified = true;
-      return Response.json({ ok: true });
-    }
-    return verified
-      ? Response.json({ ok: true })
-      : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
-  });
+  let fallback = turnstileRequiredResponse;
+  return routeFetch(
+    {
+      "/api/turnstile/verify": (_path, init) => {
+        verifyBodies.push(jsonBody(init));
+        fallback = () => Response.json({ ok: true });
+        return Response.json({ ok: true });
+      },
+    },
+    () => fallback(),
+  );
 }
 
 function createTurnstileInvalidFetch() {

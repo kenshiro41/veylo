@@ -49,7 +49,7 @@ import {
 } from "../packages/shared/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
@@ -99,19 +99,17 @@ function createAttachmentUploadFetchMock(
   attachmentId: string,
   uploaded: string[],
 ) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") {
-      return Response.json([
+  return routeFetch({
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () =>
+      Response.json([
         { id: initial.bundle.vaults[0].id, ownerId: initial.bundle.id, metadata: null },
         { ...shared, role: "editor" },
-      ]);
-    }
-    if (path === `/api/files/${attachmentId}` && init?.method === "PUT") {
+      ]),
+    [`PUT /api/files/${attachmentId}`]: (path) => {
       uploaded.push(path);
       return Response.json({ id: attachmentId });
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
+    },
   });
 }
 
@@ -121,23 +119,27 @@ function createDowngradeSyncFetchMock(options: {
   events: SyncEvent[];
   uploaded: Mutation[];
 }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json(options.getRemoteWorkspaces());
-    if (path === "/api/sync" && init?.method === "POST") {
-      const mutation = parse(mutationSchema, jsonBody(init));
-      options.uploaded.push(mutation);
-      const current = requireValue(options.events.at(-1));
-      if (mutation.baseVersion !== current.version) {
-        return Response.json({ item: current.item, version: current.version }, { status: 409 });
-      }
-      const ack = syncEvent(mutation.item, current.version + 1);
-      options.events.push(ack);
-      return Response.json(ack);
-    }
-    const workspace = new URL(path, location.origin).searchParams.get("workspace");
-    return syncPullResponse(path, workspace === options.sharedId ? options.events : []);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json(options.getRemoteWorkspaces()),
+      "POST /api/sync": (_path, init) => {
+        const mutation = parse(mutationSchema, jsonBody(init));
+        options.uploaded.push(mutation);
+        const current = requireValue(options.events.at(-1));
+        if (mutation.baseVersion !== current.version) {
+          return Response.json({ item: current.item, version: current.version }, { status: 409 });
+        }
+        const ack = syncEvent(mutation.item, current.version + 1);
+        options.events.push(ack);
+        return Response.json(ack);
+      },
+    },
+    (path) => {
+      const workspace = new URL(path, location.origin).searchParams.get("workspace");
+      return syncPullResponse(path, workspace === options.sharedId ? options.events : []);
+    },
+  );
 }
 
 async function setupDowngradeQuarantineScenario(options: {
@@ -250,26 +252,25 @@ function createCasSyncFetchMock(options: {
   events: SyncEvent[];
   sent: Mutation[];
 }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") {
-      return Response.json({ bundle: options.bundle, version: options.keyVersion });
-    }
-    if (path === "/api/workspaces") {
-      return Response.json([{ id: options.vaultId, ownerId: options.bundle.id, metadata: null }]);
-    }
-    if (path === "/api/sync" && init?.method === "POST") {
-      const mutation = parse(mutationSchema, jsonBody(init));
-      options.sent.push(mutation);
-      const current = requireValue(options.events.at(-1));
-      if (mutation.baseVersion !== current.version) {
-        return Response.json({ item: current.item, version: current.version }, { status: 409 });
-      }
-      const ack = syncEvent(mutation.item, current.version + 1);
-      options.events.push(ack);
-      return Response.json(ack);
-    }
-    return syncPullResponse(path, options.events);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: options.bundle, version: options.keyVersion }),
+      "/api/workspaces": () =>
+        Response.json([{ id: options.vaultId, ownerId: options.bundle.id, metadata: null }]),
+      "POST /api/sync": (_path, init) => {
+        const mutation = parse(mutationSchema, jsonBody(init));
+        options.sent.push(mutation);
+        const current = requireValue(options.events.at(-1));
+        if (mutation.baseVersion !== current.version) {
+          return Response.json({ item: current.item, version: current.version }, { status: 409 });
+        }
+        const ack = syncEvent(mutation.item, current.version + 1);
+        options.events.push(ack);
+        return Response.json(ack);
+      },
+    },
+    (path) => syncPullResponse(path, options.events),
+  );
 }
 
 async function setupRestoredPendingPage() {
@@ -302,14 +303,15 @@ function createInconsistentHeadFetchMock(options: {
   events: SyncEvent[];
   push: () => Response;
 }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") {
-      return Response.json([{ id: options.vaultId, ownerId: initial.bundle.id, metadata: null }]);
-    }
-    if (path === "/api/sync" && init?.method === "POST") return options.push();
-    return syncPullResponse(path, options.events);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () =>
+        Response.json([{ id: options.vaultId, ownerId: initial.bundle.id, metadata: null }]),
+      "POST /api/sync": () => options.push(),
+    },
+    (path) => syncPullResponse(path, options.events),
+  );
 }
 
 async function setupInconsistentHeadScenario(options: {
@@ -364,17 +366,18 @@ async function setupInconsistentHeadScenario(options: {
 }
 
 function createSimpleSyncFetchMock(vaultId: string, event: SyncEvent, pushes: Mutation[]) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") {
-      return Response.json([{ id: vaultId, ownerId: initial.bundle.id, metadata: null }]);
-    }
-    if (path === "/api/sync" && init?.method === "POST") {
-      pushes.push(parse(mutationSchema, jsonBody(init)));
-      return Response.json(event);
-    }
-    return syncPullResponse(path, [event]);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () =>
+        Response.json([{ id: vaultId, ownerId: initial.bundle.id, metadata: null }]),
+      "POST /api/sync": (_path, init) => {
+        pushes.push(parse(mutationSchema, jsonBody(init)));
+        return Response.json(event);
+      },
+    },
+    (path) => syncPullResponse(path, [event]),
+  );
 }
 it("restores missing pages and attachments into an empty store and queues them for sync", async () => {
   const item = createItem();

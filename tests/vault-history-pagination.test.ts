@@ -28,7 +28,7 @@ import { mutationSchema, type Mutation, type SyncEvent } from "../packages/share
 import { withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -638,27 +638,31 @@ function pauseFirstDecrypt(decryptGate: Promise<void>) {
 }
 
 function createConflictThen503Fetch(revA: SyncEvent["item"], pushState: { count: number }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path === "/api/sync") {
-      pushState.count++;
-      const mutation = v.parse(mutationSchema, jsonBody(init));
-      if (mutation.baseVersion === 0) {
-        return Response.json({ item: revA, version: 1 }, { status: 409 });
-      }
-      return Response.json({ error: "temporary" }, { status: 503 });
-    }
-    return syncPullResponse(path, []);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+      "POST /api/sync": (_path, init) => {
+        pushState.count++;
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        if (mutation.baseVersion === 0) {
+          return Response.json({ item: revA, version: 1 }, { status: 409 });
+        }
+        return Response.json({ error: "temporary" }, { status: 503 });
+      },
+    },
+    (path) => syncPullResponse(path, []),
+  );
 }
 
 function createEmptyHistoryFetch() {
-  return vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return syncPullResponse(path, []);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+    },
+    (path) => syncPullResponse(path, []),
+  );
 }
 
 function setupAutoMergeFailure(

@@ -35,7 +35,7 @@ import { api, ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { encryptItem, newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
 import { registerAccount } from "../packages/storage/src/index";
-import { requestPath } from "./fixtures/http";
+import { routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -922,15 +922,12 @@ function captureSecondDecryptAndLock() {
 }
 
 function createActiveUserSessionFetch(getUser: () => string) {
-  return vi.fn(async (input: string | URL | Request) => {
-    const path = requestPath(input);
-    if (path === "/api/me") {
-      return Response.json({ userId: getUser(), deviceId: crypto.randomUUID(), approved: true });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path === "/api/logout") return Response.json({ ok: true });
-    return Response.json({ events: [], cursor: 0, more: false });
+  return routeFetch({
+    "/api/me": () =>
+      Response.json({ userId: getUser(), deviceId: crypto.randomUUID(), approved: true }),
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () => Response.json([]),
+    "/api/logout": () => Response.json({ ok: true }),
   });
 }
 

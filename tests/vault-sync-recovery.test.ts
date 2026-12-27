@@ -28,7 +28,7 @@ import {
 } from "../packages/crypto/src/index";
 import { type EncryptedItem, mutationSchema } from "../packages/shared/src/index";
 import { syncPullResponse, syncEvent } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeApi, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
@@ -314,44 +314,46 @@ function createSharedWorkspaceCasFetch(
   pageId: string,
   events: ReturnType<typeof syncEvent>[],
 ) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([rotated]);
-    if (init?.method === "POST") {
-      const mutation = v.parse(mutationSchema, jsonBody(init));
-      const head = requireValue(events.filter((event) => event.item.id === pageId).at(-1));
-      if (mutation.baseVersion !== head.version) {
-        return Response.json({ item: head.item, version: head.version }, { status: 409 });
-      }
-      const event = syncEvent(mutation.item, head.version + 1, events.length + 1);
-      events.push(event);
-      return Response.json(event);
-    }
-    return syncPullResponse(path, events);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([rotated]),
+      "POST /api/sync": (_path, init) => {
+        const mutation = v.parse(mutationSchema, jsonBody(init));
+        const head = requireValue(events.filter((event) => event.item.id === pageId).at(-1));
+        if (mutation.baseVersion !== head.version) {
+          return Response.json({ item: head.item, version: head.version }, { status: 409 });
+        }
+        const event = syncEvent(mutation.item, head.version + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      },
+    },
+    (path) => syncPullResponse(path, events),
+  );
 }
 
 function createPullOnlyFetch(events: ReturnType<typeof syncEvent>[]) {
-  return vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return syncPullResponse(path, events);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+    },
+    (path) => syncPullResponse(path, events),
+  );
 }
 
 function createSingleEventRecoveryHandler(getEvent: () => ReturnType<typeof syncEvent>) {
-  return (path: string) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+  return routeApi({ "/api/keys": () => ({ bundle: initial.bundle, version: 1 }) }, () => {
     const event = getEvent();
     return { events: [event], cursor: event.cursor, more: false };
-  };
+  });
 }
 
 function createEmptySyncRecoveryHandler() {
-  return (path: string) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [], cursor: 0, more: false };
+  return routeApi({
+    "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+  });
 }
 
 function stubMessageSocket() {

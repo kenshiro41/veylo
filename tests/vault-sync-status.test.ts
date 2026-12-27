@@ -39,7 +39,7 @@ import {
   type Workspace,
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -491,11 +491,13 @@ async function setupEmptySelectionHistoryCase(received: boolean) {
 }
 
 function createKeyVersionedFetch(getVersion: () => number) {
-  return vi.fn(async (path: string) => {
-    if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
-    if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
-    return Response.json({ bundle: initial.bundle, version: getVersion() });
-  });
+  return routeFetch(
+    {
+      "/api/workspaces": () => Response.json([personalWorkspace()]),
+      "GET /api/sync": (path) => syncPullResponse(path, []),
+    },
+    () => Response.json({ bundle: initial.bundle, version: getVersion() }),
+  );
 }
 
 async function setupRevocationFlushCase(failed: boolean) {
@@ -507,11 +509,13 @@ async function setupRevocationFlushCase(failed: boolean) {
   const previous = await currentDb().queue.toArray();
   const key = requireValue(runtime.keys.get(workspace.id));
   await cloud([personalWorkspace(), workspace]);
-  const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
-    return syncPullResponse(path, []);
-  });
+  const fetch = routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([personalWorkspace()]),
+    },
+    (path) => syncPullResponse(path, []),
+  );
   vi.stubGlobal("fetch", fetch);
   const { send, stop } = watch();
   const flush = () => {
@@ -542,14 +546,16 @@ function withSelectiveFlag<T extends Record<string, unknown>>(frame: T, selectiv
 }
 
 function createAttachmentPutFetch(assetId: string, uploaded: string[]) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === `/api/files/${assetId}` && init?.method === "PUT") {
-      uploaded.push(path);
-      return Response.json({ ok: true });
-    }
-    if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
-    return Response.json({}, { status: 404 });
-  });
+  return routeFetch(
+    {
+      [`PUT /api/files/${assetId}`]: (path) => {
+        uploaded.push(path);
+        return Response.json({ ok: true });
+      },
+      "GET /api/sync": (path) => syncPullResponse(path, []),
+    },
+    () => Response.json({}, { status: 404 }),
+  );
 }
 
 function createRoleRestoredAttachmentFetch(
@@ -557,28 +563,32 @@ function createRoleRestoredAttachmentFetch(
   viewerAssetId: string,
   uploaded: string[],
 ) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/workspaces") return Response.json(getWorkspaces());
-    if (path === `/api/files/${viewerAssetId}` && init?.method === "PUT") {
-      uploaded.push(path);
-      return Response.json({ id: viewerAssetId });
-    }
-    if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
-    return Response.json({}, { status: 404 });
-  });
+  return routeFetch(
+    {
+      "/api/workspaces": () => Response.json(getWorkspaces()),
+      [`PUT /api/files/${viewerAssetId}`]: (path) => {
+        uploaded.push(path);
+        return Response.json({ id: viewerAssetId });
+      },
+      "GET /api/sync": (path) => syncPullResponse(path, []),
+    },
+    () => Response.json({}, { status: 404 }),
+  );
 }
 
 function createHeldDraftStatusFetch(list: Workspace[], assetId: string, events: SyncEvent[]) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json(list);
-    if (path === `/api/files/${assetId}`) return Response.json({}, { status: 404 });
-    if (path === "/api/sync" && init?.method === "POST") {
-      const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
-      const event = syncEvent(item, baseVersion + 1, events.length + 1);
-      events.push(event);
-      return Response.json(event);
-    }
-    return syncPullResponse(path, events);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json(list),
+      [`/api/files/${assetId}`]: () => Response.json({}, { status: 404 }),
+      "POST /api/sync": (_path, init) => {
+        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+        const event = syncEvent(item, baseVersion + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      },
+    },
+    (path) => syncPullResponse(path, events),
+  );
 }

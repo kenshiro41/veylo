@@ -30,7 +30,7 @@ import {
 import { recoveryChangeTranscript } from "@veylo/shared";
 import { keysUpdateSchema } from "@veylo/shared/requests";
 import { deleteAllAccountStores } from "@veylo/storage";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch } from "../../../../../tests/fixtures/http";
 import { VirtualPasskeyAuthenticator } from "../../../../../tests/fixtures/local-passkey";
 import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
@@ -76,7 +76,24 @@ it("rejects a registered vault's rotation after logout and can still reconnect",
   useVault.setState({ session: testSession() });
   await currentDb().meta.put({ key: "userId", value: initial.bundle.id });
   await currentDb().meta.put({ key: "keyVersion", value: 7 });
-  const fetch = createReconnectFetch();
+  const fetch = routeFetch({
+    "/api/auth/login/options": () =>
+      Response.json({
+        challenge: "challenge",
+        rp: { name: "Veylo" },
+        user: { id: "user", name: "user", displayName: "user" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        deviceId: crypto.randomUUID(),
+      }),
+    "/api/auth/login/verify": () =>
+      Response.json({
+        userId: initial.bundle.id,
+        approved: true,
+        deviceId: crypto.randomUUID(),
+      }),
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 7 }),
+    "/api/workspaces": () => Response.json([]),
+  });
   vi.stubGlobal("fetch", fetch);
   await disconnect();
   fetch.mockClear();
@@ -179,30 +196,6 @@ it("preserves the old keys and local key version after a failed cloud key CAS", 
   expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: initial.bundle });
   expect(jsonBody(fetch.mock.calls[3][1]).baseVersion).toBe(7);
 });
-function createReconnectFetch() {
-  return vi.fn(async (path: string) => {
-    if (path.endsWith("/options")) {
-      return Response.json({
-        challenge: "challenge",
-        rp: { name: "Veylo" },
-        user: { id: "user", name: "user", displayName: "user" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-        deviceId: crypto.randomUUID(),
-      });
-    }
-    if (path.endsWith("/verify")) {
-      return Response.json({
-        userId: initial.bundle.id,
-        approved: true,
-        deviceId: crypto.randomUUID(),
-      });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 7 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
-}
-
 function createCloudRotationFetch(
   deviceId: string,
   device: Awaited<ReturnType<typeof seedCloudDevice>>,
@@ -210,28 +203,26 @@ function createCloudRotationFetch(
   let storedBundle = initial.bundle;
   let lastKeysUpdate: v.InferOutput<typeof keysUpdateSchema> | undefined;
   let lastKeysRawBody = "";
-  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.endsWith("/options")) {
-      return Response.json({
+  const fetchMock = routeFetch({
+    "/api/auth/reauth/options": () =>
+      Response.json({
         challenge: "challenge",
         rp: { name: "Veylo" },
         user: { id: "user", name: "user", displayName: "user" },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         deviceId,
-      });
-    }
-    if (path.endsWith("/verify")) return Response.json({ ok: true });
-    if (path === "/api/devices") return Response.json([device]);
-    if (path === "/api/keys" && init?.method === "POST") {
+      }),
+    "/api/auth/reauth/verify": () => Response.json({ ok: true }),
+    "/api/devices": () => Response.json([device]),
+    "POST /api/keys": (_path, init) => {
       const body = jsonBody(init);
       lastKeysRawBody = JSON.stringify(body);
       lastKeysUpdate = v.parse(keysUpdateSchema, body);
       storedBundle = lastKeysUpdate.bundle;
       return Response.json({ version: 8 });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: storedBundle, version: 8 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return Response.json({ events: [], cursor: 0, more: false });
+    },
+    "GET /api/keys": () => Response.json({ bundle: storedBundle, version: 8 }),
+    "/api/workspaces": () => Response.json([]),
   });
   return {
     fetchMock,

@@ -37,7 +37,7 @@ import {
 } from "../packages/shared/src/index";
 import { checkedObject } from "../packages/shared/src/validation";
 import { deleteAllAccountStores, registerAccount } from "../packages/storage/src/index";
-import { requestPath } from "./fixtures/http";
+import { requestPath, routeApi, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
@@ -331,23 +331,32 @@ it.for([
 });
 
 function createAttachmentSyncHandler(attachmentId: string) {
-  return (path: string, body?: Record<string, unknown>) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/files/")) return { id: attachmentId };
-    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-    return { events: [], cursor: 0, more: false };
-  };
+  return routeApi(
+    {
+      "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+      [`/api/files/${attachmentId}`]: () => ({ id: attachmentId }),
+      "POST /api/sync": (_path, body) => ({
+        item: body?.item,
+        mutationId: body?.id,
+        version: 1,
+        cursor: 1,
+      }),
+    },
+    (path) =>
+      path.startsWith("/api/files/")
+        ? { id: attachmentId }
+        : { events: [], cursor: 0, more: false },
+  );
 }
 
 function createFailingPushHandler(failState: { fail: boolean }) {
-  return (path: string, body?: Record<string, unknown>) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) {
+  return routeApi({
+    "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+    "POST /api/sync": (_path, body) => {
       if (failState.fail) throw new TypeError("offline");
-      return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-    }
-    return { events: [], cursor: 0, more: false };
-  };
+      return { item: body?.item, mutationId: body?.id, version: 1, cursor: 1 };
+    },
+  });
 }
 
 async function syncInactiveWorkspaceCase(condition: "removed" | "conflicted") {
@@ -359,13 +368,10 @@ async function syncInactiveWorkspaceCase(condition: "removed" | "conflicted") {
   await save(item);
   const queued = (await currentDb().queue.toArray())[0];
   await switchWorkspace(personal);
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json(condition === "removed" ? [] : [shared]);
-    if (init?.method === "POST") {
-      return Response.json({ item: queued.item, version: 1 }, { status: 409 });
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
+  const fetch = routeFetch({
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () => Response.json(condition === "removed" ? [] : [shared]),
+    "POST /api/sync": () => Response.json({ item: queued.item, version: 1 }, { status: 409 }),
   });
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });

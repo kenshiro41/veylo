@@ -8,6 +8,7 @@ import { encryptItem, encryptPageMetadata } from "../packages/crypto/src/index";
 import { type SyncEvent } from "../packages/shared/src/index";
 import { navigationEvent } from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
+import { routeApi } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { FakeSocket } from "./fixtures/socket";
@@ -87,10 +88,9 @@ function createInterruptedPull(cursors: number[], first: SyncEvent[], last: Sync
 }
 
 function createCursorPullHandler(pull: ReturnType<typeof createInterruptedPull>) {
-  return (path: string) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    return pull(Number(new URL(path, location.origin).searchParams.get("cursor")));
-  };
+  return routeApi({ "/api/keys": () => ({ bundle: initial.bundle, version: 1 }) }, (path) =>
+    pull(Number(new URL(path, location.origin).searchParams.get("cursor"))),
+  );
 }
 
 function configureTransport(

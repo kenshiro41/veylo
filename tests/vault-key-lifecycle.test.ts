@@ -23,6 +23,7 @@ import {
 import { createItem } from "../packages/core/src/index";
 import { newWorkspace } from "../packages/crypto/src/index";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
+import { routeApi } from "./fixtures/http";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
@@ -387,35 +388,36 @@ function blockOnNthDecrypt(stopAt: number) {
 }
 
 function createPushPullHandler() {
-  return (path: string, body?: Record<string, unknown>) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) return { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-    return { events: [], cursor: 0, more: false };
-  };
+  return routeApi({
+    "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+    "POST /api/sync": (_path, body) => ({
+      item: body?.item,
+      mutationId: body?.id,
+      version: 1,
+      cursor: 1,
+    }),
+  });
 }
 
 function createEmptyPullHandler() {
-  return (path: string) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [], cursor: 0, more: false };
+  return routeApi({
+    "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+  });
 }
 
 function createBlockedEmptyPullHandler(state: { pulls: number }, blocked: Promise<void>) {
-  return async (path: string) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+  return routeApi({ "/api/keys": () => ({ bundle: initial.bundle, version: 1 }) }, async () => {
     state.pulls++;
     await blocked;
     return { events: [], cursor: 0, more: false };
-  };
+  });
 }
 
 function createCountingEmptyPullHandler(state: { pulls: number }) {
-  return (path: string) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+  return routeApi({ "/api/keys": () => ({ bundle: initial.bundle, version: 1 }) }, () => {
     state.pulls++;
     return { events: [], cursor: 0, more: false };
-  };
+  });
 }
 
 function subscribeTriggerSecondSync() {

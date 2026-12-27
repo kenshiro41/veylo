@@ -28,7 +28,7 @@ import {
 } from "@veylo/crypto";
 import { keyBundleSchema, requireValue, type KeyBundle, type Workspace } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
 
@@ -120,15 +120,15 @@ function createRetryMembersFetch(
 }
 
 function createHeldDraftFetch(setupBundle: KeyBundle, getRemoteWorkspaces: () => Workspace[]) {
-  return vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/api/sync" && init?.method === "POST") {
-      return Response.json({ error: "WORKSPACE_READ_ONLY" }, { status: 403 });
-    }
-    if (url === "/api/keys") return Response.json({ bundle: setupBundle, version: 1 });
-    if (url === "/api/workspaces") return Response.json(getRemoteWorkspaces());
-    if (url.startsWith("/api/sync?")) return Response.json({ events: [], cursor: 0, more: false });
-    return Response.json([]);
-  });
+  return routeFetch(
+    {
+      "POST /api/sync": () => Response.json({ error: "WORKSPACE_READ_ONLY" }, { status: 403 }),
+      "GET /api/sync": () => Response.json({ events: [], cursor: 0, more: false }),
+      "/api/keys": () => Response.json({ bundle: setupBundle, version: 1 }),
+      "/api/workspaces": () => Response.json(getRemoteWorkspaces()),
+    },
+    () => Response.json([]),
+  );
 }
 
 it("allows only the owner to set member permissions in the workspace settings", async () => {

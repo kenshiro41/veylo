@@ -11,15 +11,9 @@ import { pageDocument, syncNow, useVault } from "@/application/vault.client";
 import { createItem } from "@veylo/core";
 import { encryptItem } from "@veylo/crypto";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { routeFetch } from "../../../../../tests/fixtures/http";
 import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
-function createCrdtConflictFetch() {
-  return vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    return syncPullResponse(path, []);
-  });
-}
 it("releases temporary CRDT documents when unrelated conflict histories cannot merge", async () => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
@@ -37,7 +31,16 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
     remote: remoteItem,
     version: 1,
   });
-  vi.stubGlobal("fetch", createCrdtConflictFetch());
+  vi.stubGlobal(
+    "fetch",
+    routeFetch(
+      {
+        "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+        "/api/workspaces": () => Response.json([]),
+      },
+      (path) => syncPullResponse(path, []),
+    ),
+  );
   const getMap = vi.spyOn(Y.Doc.prototype, "getMap");
   useVault.setState({ session: testSession() });
   await syncNow();

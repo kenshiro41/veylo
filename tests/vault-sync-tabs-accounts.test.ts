@@ -13,7 +13,7 @@ import {
 import { createItem } from "../packages/core/src/index";
 import { mutationSchema, type SyncEvent } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody, requestPath } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial } from "./vault.fixture";
 
@@ -150,23 +150,24 @@ function createAccountSwitchFetch(options: {
   devices: Record<string, string>;
   eventsA: SyncEvent[];
 }) {
-  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const path = requestPath(input);
-    if (path === "/api/me") return meResponse(options.getUser(), options.devices);
-    if (path === "/api/logout") {
-      options.clearUser();
-      return Response.json({ ok: true });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path === "/api/sync" && init?.method === "POST") {
-      const m = v.parse(mutationSchema, jsonBody(init));
-      const ev = syncEvent(m.item, m.baseVersion + 1, options.eventsA.length + 1);
-      options.eventsA.push(ev);
-      return Response.json(ev);
-    }
-    return syncPullResponse(path, options.eventsA);
-  });
+  return routeFetch(
+    {
+      "/api/me": () => meResponse(options.getUser(), options.devices),
+      "/api/logout": () => {
+        options.clearUser();
+        return Response.json({ ok: true });
+      },
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+      "POST /api/sync": (_path, init) => {
+        const m = v.parse(mutationSchema, jsonBody(init));
+        const ev = syncEvent(m.item, m.baseVersion + 1, options.eventsA.length + 1);
+        options.eventsA.push(ev);
+        return Response.json(ev);
+      },
+    },
+    (path) => syncPullResponse(path, options.eventsA),
+  );
 }
 
 function meResponse(userId: string | null, devices: Record<string, string>) {
@@ -179,31 +180,38 @@ function createBlockedPullFetch(
   blocked: Promise<void>,
   item: SyncEvent["item"],
 ) {
-  return vi.fn(async (input: string | URL | Request) => {
-    const path = requestPath(input);
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([]);
-    state.entered = true;
-    await blocked;
-    return syncPullResponse(path, [syncEvent(item, 1, 1)]);
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+    },
+    async (path) => {
+      state.entered = true;
+      await blocked;
+      return syncPullResponse(path, [syncEvent(item, 1, 1)]);
+    },
+  );
 }
 
+const unbundledOptionsResponse = () =>
+  Response.json({ challenge: "c", deviceId: crypto.randomUUID() });
+
 function createUnbundledSessionFetch(getUser: () => string | null) {
-  return vi.fn(async (input: string | URL | Request) => {
-    const path = requestPath(input);
-    if (path === "/api/me") {
-      const user = getUser();
-      if (!user) return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
-      return Response.json({
-        userId: user,
-        deviceId: crypto.randomUUID(),
-        approved: false,
-      });
-    }
-    if (path.endsWith("/options")) {
-      return Response.json({ challenge: "c", deviceId: crypto.randomUUID() });
-    }
-    return Response.json({ ok: true });
-  });
+  return routeFetch(
+    {
+      "/api/me": () => {
+        const user = getUser();
+        if (!user) return Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
+        return Response.json({
+          userId: user,
+          deviceId: crypto.randomUUID(),
+          approved: false,
+        });
+      },
+      "/api/auth/login/options": unbundledOptionsResponse,
+      "/api/auth/register/options": unbundledOptionsResponse,
+      "/api/devices/approval/options": unbundledOptionsResponse,
+    },
+    () => Response.json({ ok: true }),
+  );
 }

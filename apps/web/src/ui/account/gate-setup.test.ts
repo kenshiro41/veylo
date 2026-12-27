@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { passkey } from "@/application/account/passkey-mock";
+import { routeFetch } from "../../../../../tests/fixtures/http";
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
   return {
@@ -322,24 +323,33 @@ function createPendingTurnstileStatusFetch(pending: Promise<Response>) {
 function createExpiredClearanceFetch(
   normal: ((path: string, init?: RequestInit) => Promise<Response>) | undefined,
 ) {
-  let expired = false;
-  return async (path: string, init?: RequestInit) => {
-    if (path === "/api/auth/register/options") {
-      expired = true;
-      return challengeResponse();
-    }
-    if (path === "/api/turnstile/status" && expired) return challengeResponse();
-    if (path === "/api/turnstile/verify") expired = false;
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  };
+  const forward = (path: string, init?: RequestInit) =>
+    normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
+  let statusHandler = forward;
+  return routeFetch(
+    {
+      "/api/auth/register/options": () => {
+        statusHandler = () => Promise.resolve(challengeResponse());
+        return challengeResponse();
+      },
+      "/api/turnstile/status": (path, init) => statusHandler(path, init),
+      "/api/turnstile/verify": (path, init) => {
+        statusHandler = forward;
+        return forward(path, init);
+      },
+    },
+    forward,
+  );
 }
 
 function createRegisterOptionsFallbackFetch(
   options: unknown,
   normal: ((path: string, init?: RequestInit) => Promise<Response>) | undefined,
 ) {
-  return async (path: string, init?: RequestInit) => {
-    if (path === "/api/auth/register/options") return Response.json(options);
-    return normal?.(path, init) ?? Promise.reject(new Error("unexpected request"));
-  };
+  return routeFetch(
+    {
+      "/api/auth/register/options": () => Response.json(options),
+    },
+    (path, init) => normal?.(path, init) ?? Promise.reject(new Error("unexpected request")),
+  );
 }

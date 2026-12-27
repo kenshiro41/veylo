@@ -107,7 +107,7 @@ import {
 import { keysFenceSchema } from "@veylo/shared/requests";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch, type FetchRouteHandler } from "../../../../../tests/fixtures/http";
 
 registerFixtureHooks({ seedVault: false });
 const nativeFetch = globalThis.fetch.bind(globalThis);
@@ -1761,7 +1761,7 @@ it("automatically issues only one QR request when registration succeeds", async 
     { key: "userId", value: session.userId },
   ]);
   const registrations: unknown[] = [];
-  stubOobRegistrationFetch(target.deviceId, session, registrations, false);
+  stubOobRegistrationFetch(target.deviceId, session, registrations);
 
   await connect("login");
   const original = requireValue(await loadApprovalRequest(store, session));
@@ -1799,7 +1799,9 @@ it("automatically issues only one QR request when the first registration respons
     { key: "userId", value: session.userId },
   ]);
   const registrations: unknown[] = [];
-  stubOobRegistrationFetch(target.deviceId, session, registrations, true);
+  stubOobRegistrationFetch(target.deviceId, session, registrations, () =>
+    Response.json({ error: "SERVER_BUSY" }, { status: 503 }),
+  );
 
   await connect("login");
   const original = requireValue(await loadApprovalRequest(store, session));
@@ -2082,12 +2084,20 @@ function stubOptionsAndHandlersFetch(
   handlers: Map<string, (init?: RequestInit) => Response>,
   getOptions: () => Record<string, unknown>,
 ) {
+  const options = () => Response.json(getOptions());
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(getOptions());
-      return handlers.get(path)?.(init) ?? Response.json({ events: [], cursor: 0, more: false });
-    }),
+    routeFetch(
+      {
+        "/api/auth/register/options": options,
+        "/api/auth/login/options": options,
+        "/api/auth/reauth/options": options,
+        "/api/devices/grant/options": options,
+        "/api/devices/recover/options": options,
+      },
+      (path, init) =>
+        handlers.get(path)?.(init) ?? Response.json({ events: [], cursor: 0, more: false }),
+    ),
   );
 }
 
@@ -2105,49 +2115,60 @@ function stubRotateVakFetch(config: {
   bumpVersion: () => number;
   onRotatePayload: (payload: Record<string, unknown>) => void;
 }) {
+  const options = () => Response.json(regOptions(config.dev1));
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(config.dev1));
-      if (path === "/api/keys" && init?.method === "POST") {
-        const payload = jsonBody(init);
-        config.onRotatePayload(payload);
-        config.setBundle(v.parse(keyBundleSchema, payload.bundle));
-        return Response.json({ version: config.bumpVersion() });
-      }
-      if (path === "/api/keys") {
-        return Response.json({ bundle: config.getBundle(), version: config.getVersion() });
-      }
-      if (path === "/api/sync" && init?.method === "POST") {
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        const event = {
-          item: mutation.item,
-          mutationId: mutation.id,
-          version: mutation.baseVersion + 1,
-          cursor: config.events.length + 1,
-        };
-        config.events.push(event);
-        return Response.json(event);
-      }
-      const handler = config.routes.get(path);
-      return handler ? handler(init) : syncPullResponse(path, config.events);
-    }),
+    routeFetch(
+      {
+        "/api/auth/register/options": options,
+        "/api/auth/login/options": options,
+        "/api/auth/reauth/options": options,
+        "/api/account/recovery-key/options": options,
+        "/api/auth/passkeys/options": options,
+        "POST /api/keys": (_path, init) => {
+          const payload = jsonBody(init);
+          config.onRotatePayload(payload);
+          config.setBundle(v.parse(keyBundleSchema, payload.bundle));
+          return Response.json({ version: config.bumpVersion() });
+        },
+        "GET /api/keys": () =>
+          Response.json({ bundle: config.getBundle(), version: config.getVersion() }),
+        "POST /api/sync": (_path, init) => {
+          const mutation = v.parse(mutationSchema, jsonBody(init));
+          const event = {
+            item: mutation.item,
+            mutationId: mutation.id,
+            version: mutation.baseVersion + 1,
+            cursor: config.events.length + 1,
+          };
+          config.events.push(event);
+          return Response.json(event);
+        },
+      },
+      (path, init) => config.routes.get(path)?.(init) ?? syncPullResponse(path, config.events),
+    ),
   );
 }
 
 function stubRegisterAndRecordApproveFetch(approverId: string, approveCalls: string[]) {
+  const options = () => Response.json(regOptions(approverId));
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(approverId));
-      if (path === "/api/auth/register/verify") {
-        const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
-        return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
-      }
-      if (path === "/api/auth/reauth/verify") return Response.json({ ok: true });
-      if (path.endsWith("/approve")) approveCalls.push(path);
-      return Response.json({ events: [], cursor: 0, more: false });
-    }),
+    routeFetch(
+      {
+        "/api/auth/register/options": options,
+        "/api/auth/reauth/options": options,
+        "/api/auth/register/verify": (_path, init) => {
+          const regBundle = v.parse(keyBundleSchema, jsonBody(init).bundle);
+          return Response.json({ userId: regBundle.id, deviceId: approverId, approved: true });
+        },
+        "/api/auth/reauth/verify": () => Response.json({ ok: true }),
+      },
+      (path) => {
+        if (path.endsWith("/approve")) approveCalls.push(path);
+        return Response.json({ events: [], cursor: 0, more: false });
+      },
+    ),
   );
 }
 
@@ -2167,13 +2188,16 @@ function stubGrantClaimFetch(
 ) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/devices/grant/options") {
-        return Response.json({ challenge: "ch-claim", deviceId: getDeviceId() });
-      }
-      if (path === "/api/devices/grant/claim") return Response.json(getClaimResponse());
-      throw new Error(`Unexpected path: ${path}`);
-    }),
+    routeFetch(
+      {
+        "/api/devices/grant/options": () =>
+          Response.json({ challenge: "ch-claim", deviceId: getDeviceId() }),
+        "/api/devices/grant/claim": () => Response.json(getClaimResponse()),
+      },
+      (path) => {
+        throw new Error(`Unexpected path: ${path}`);
+      },
+    ),
   );
 }
 
@@ -2206,19 +2230,20 @@ function stubApproveConflictRejectFetch(
 ) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === `/api/devices/${dev2}/approve`) {
-        return Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 });
-      }
-      if (path === `/api/devices/${dev2}/reject`) {
-        onReject();
-        state.devices = state.devices.map((device) =>
-          device.id === dev2 ? { ...device, status: "rejected" } : device,
-        );
-        return Response.json({ ok: true });
-      }
-      return cloud(path, init);
-    }),
+    routeFetch(
+      {
+        [`/api/devices/${dev2}/approve`]: () =>
+          Response.json({ error: "DEVICE_APPROVAL_CONFLICT" }, { status: 409 }),
+        [`/api/devices/${dev2}/reject`]: () => {
+          onReject();
+          state.devices = state.devices.map((device) =>
+            device.id === dev2 ? { ...device, status: "rejected" } : device,
+          );
+          return Response.json({ ok: true });
+        },
+      },
+      (path, init) => cloud(path, init),
+    ),
   );
 }
 
@@ -2227,21 +2252,30 @@ function stubBlockedSyncBeforeRotateFetch(
   blockedSync: Promise<void>,
 ) {
   let pullStarted = false;
-  let syncReleased = false;
   let rotateCallsBeforeSyncEnds = 0;
+  let onRotateBeforeSync = () => {
+    rotateCallsBeforeSyncEnds++;
+  };
+  const syncPull = vi
+    .fn<FetchRouteHandler>((path, init) => baseFetch(path, init))
+    .mockImplementationOnce(async (path, init) => {
+      pullStarted = true;
+      await blockedSync;
+      onRotateBeforeSync = () => {};
+      return baseFetch(path, init);
+    });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.startsWith("/api/sync?") && !pullStarted) {
-        pullStarted = true;
-        await blockedSync;
-        syncReleased = true;
-      }
-      if (path === "/api/keys" && init?.method === "POST" && !syncReleased) {
-        rotateCallsBeforeSyncEnds++;
-      }
-      return baseFetch(path, init);
-    }),
+    routeFetch(
+      {
+        "GET /api/sync": (path, init) => syncPull(path, init),
+        "POST /api/keys": (path, init) => {
+          onRotateBeforeSync();
+          return baseFetch(path, init);
+        },
+      },
+      (path, init) => baseFetch(path, init),
+    ),
   );
   return {
     hasPullStarted: () => pullStarted,
@@ -2262,26 +2296,29 @@ function stubStaleGrantLoginFetch({
   v1Grant: DeviceKeyGrant;
   pair1: Awaited<ReturnType<typeof generateDeviceKeyPair>>;
 }) {
+  const options = () => Response.json(regOptions(dev1));
+  const session = () => Response.json({ userId, deviceId: dev1, approved: true });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) => {
-      if (path.endsWith("/options")) return Response.json(regOptions(dev1));
-      if (path === "/api/auth/login/verify" || path === "/api/me") {
-        return Response.json({ userId, deviceId: dev1, approved: true });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: v2Bundle, version: 2 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/devices/grant/claim") {
-        return Response.json({
-          grant: v1Grant,
-          approverSignPublicKey: pair1.signPublicKey,
-          recoveryPublicKey: null,
-          targetSignPublicKey: pair1.signPublicKey,
-          targetEncryptPublicKey: pair1.encryptPublicKey,
-        });
-      }
-      return syncPullResponse(path, []);
-    }),
+    routeFetch(
+      {
+        "/api/auth/login/options": options,
+        "/api/devices/grant/options": options,
+        "/api/auth/login/verify": session,
+        "/api/me": session,
+        "/api/keys": () => Response.json({ bundle: v2Bundle, version: 2 }),
+        "/api/workspaces": () => Response.json([]),
+        "/api/devices/grant/claim": () =>
+          Response.json({
+            grant: v1Grant,
+            approverSignPublicKey: pair1.signPublicKey,
+            recoveryPublicKey: null,
+            targetSignPublicKey: pair1.signPublicKey,
+            targetEncryptPublicKey: pair1.encryptPublicKey,
+          }),
+      },
+      (path) => syncPullResponse(path, []),
+    ),
   );
 }
 
@@ -2289,27 +2326,21 @@ function createOnce403RecoverOptionsHandler(
   getActiveDevId: () => string,
   onFirstRequireReauth: () => void,
 ) {
-  let requireReauthOnce = true;
-  return () => {
-    if (requireReauthOnce) {
-      requireReauthOnce = false;
+  return vi
+    .fn<() => Response>(() => Response.json({ challenge: "rec-ch-2", deviceId: getActiveDevId() }))
+    .mockImplementationOnce(() => {
       onFirstRequireReauth();
       return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
-    }
-    return Response.json({ challenge: "rec-ch-2", deviceId: getActiveDevId() });
-  };
+    });
 }
 
 function createOnce503SelfGrantHandler(onGrant: (grant: DeviceKeyGrant) => void) {
-  let failSelfGrantOnce = true;
-  return (init?: RequestInit) => {
-    if (failSelfGrantOnce) {
-      failSelfGrantOnce = false;
-      return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
-    }
-    onGrant(v.parse(deviceKeyGrantSchema, jsonBody(init).grant));
-    return Response.json({ ok: true });
-  };
+  return vi
+    .fn<(init?: RequestInit) => Response>((init) => {
+      onGrant(v.parse(deviceKeyGrantSchema, jsonBody(init).grant));
+      return Response.json({ ok: true });
+    })
+    .mockReturnValueOnce(Response.json({ error: "SERVER_BUSY" }, { status: 503 }));
 }
 
 function stubLoginOptionsAndHandlersFetch(
@@ -2319,12 +2350,13 @@ function stubLoginOptionsAndHandlersFetch(
 ) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/login/options")) {
-        return Response.json({ challenge: "login-ch", deviceId: getActiveDevId() });
-      }
-      return handlers.get(path)?.(init) ?? syncPullResponse(path, events);
-    }),
+    routeFetch(
+      {
+        "/api/auth/login/options": () =>
+          Response.json({ challenge: "login-ch", deviceId: getActiveDevId() }),
+      },
+      (path, init) => handlers.get(path)?.(init) ?? syncPullResponse(path, events),
+    ),
   );
 }
 
@@ -2333,27 +2365,27 @@ function stubUnconfirmedApprovedLoginFetch(
   bundle: KeyBundle,
   isApproved: () => boolean,
 ) {
+  const session = () =>
+    Response.json({
+      userId: bundle.id,
+      deviceId: devId,
+      approved: isApproved(),
+      hasGrant: true,
+    });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) => {
-      if (path.endsWith("/login/options")) {
-        return Response.json({ challenge: "login-ch", deviceId: devId });
-      }
-      if (path === "/api/auth/login/verify" || path === "/api/me") {
-        return Response.json({
-          userId: bundle.id,
-          deviceId: devId,
-          approved: isApproved(),
-          hasGrant: true,
-        });
-      }
-      if (path === "/api/keys") return Response.json({ bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/devices/grant/options") {
-        return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
-      }
-      return syncPullResponse(path, []);
-    }),
+    routeFetch(
+      {
+        "/api/auth/login/options": () => Response.json({ challenge: "login-ch", deviceId: devId }),
+        "/api/auth/login/verify": session,
+        "/api/me": session,
+        "/api/keys": () => Response.json({ bundle, version: 1 }),
+        "/api/workspaces": () => Response.json([]),
+        "/api/devices/grant/options": () =>
+          Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 }),
+      },
+      (path) => syncPullResponse(path, []),
+    ),
   );
 }
 
@@ -2382,16 +2414,16 @@ function stubOobApprovalFetch({
 }) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === `/api/devices/approval/${requestId}`) {
-        return Response.json(getApproval());
-      }
-      if (path === `/api/devices/${peerDeviceId}/approve`) {
-        onApprove();
-        return Response.json({ ok: true });
-      }
-      return cloud(path, init);
-    }),
+    routeFetch(
+      {
+        [`/api/devices/approval/${requestId}`]: () => Response.json(getApproval()),
+        [`/api/devices/${peerDeviceId}/approve`]: () => {
+          onApprove();
+          return Response.json({ ok: true });
+        },
+      },
+      (path, init) => cloud(path, init),
+    ),
   );
 }
 
@@ -2399,31 +2431,31 @@ function stubOobRegistrationFetch(
   deviceId: string,
   session: { userId: string; deviceId: string; approved: boolean },
   registrations: unknown[],
-  loseFirstResponse: boolean,
+  firstRegisterResponse?: () => Response,
 ) {
+  const registerResponse = vi.fn<() => Response>(() => Response.json({ ok: true }));
+  if (firstRegisterResponse) registerResponse.mockImplementationOnce(firstRegisterResponse);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/auth/login/options") {
-        return Response.json({ challenge: "login-ch", deviceId });
-      }
-      if (path === "/api/auth/login/verify") return Response.json(session);
-      if (path === "/api/devices/approval/options") {
-        return Response.json({
-          challenge: "approval-ch",
-          deviceId,
-          previousRequestId: null,
-        });
-      }
-      if (path === "/api/devices/approval/register") {
-        registrations.push(await new Response(init?.body).text());
-        if (loseFirstResponse && registrations.length === 1) {
-          return Response.json({ error: "SERVER_BUSY" }, { status: 503 });
-        }
-        return Response.json({ ok: true });
-      }
-      throw new Error(`Unexpected request ${path}`);
-    }),
+    routeFetch(
+      {
+        "/api/auth/login/options": () => Response.json({ challenge: "login-ch", deviceId }),
+        "/api/auth/login/verify": () => Response.json(session),
+        "/api/devices/approval/options": () =>
+          Response.json({
+            challenge: "approval-ch",
+            deviceId,
+            previousRequestId: null,
+          }),
+        "/api/devices/approval/register": async (_path, init) => {
+          registrations.push(await new Response(init?.body).text());
+          return registerResponse();
+        },
+      },
+      (path) => {
+        throw new Error(`Unexpected request ${path}`);
+      },
+    ),
   );
 }
 

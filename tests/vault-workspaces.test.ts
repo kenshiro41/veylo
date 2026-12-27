@@ -86,7 +86,7 @@ import { type KeyHistorySegment } from "../packages/shared/src/key-history";
 import { workspaceRotateSchema } from "../packages/shared/src/requests";
 import { deleteAllAccountStores } from "../packages/storage/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch, type FetchRouteHandler } from "./fixtures/http";
 import { VirtualPasskeyAuthenticator } from "./fixtures/local-passkey";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
@@ -102,21 +102,24 @@ vi.mock("@simplewebauthn/browser", () => ({
 }));
 registerFixtureHooks();
 
-function workspaceSyncResponse(
-  path: string,
-  init: RequestInit | undefined,
+function createWorkspaceSyncRoutes(
   workspace: Workspace,
   events: SyncEvent[],
-) {
-  if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-  if (path === "/api/workspaces") return Response.json([workspace]);
-  if (path === "/api/sync" && init?.method === "POST") {
-    const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
-    const event = syncEvent(item, baseVersion + 1, events.length + 1);
-    events.push(event);
-    return Response.json(event);
-  }
-  return syncPullResponse(path, path.includes(workspace.id) ? events : []);
+): Record<string, FetchRouteHandler> {
+  return {
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () => Response.json([workspace]),
+    "POST /api/sync": (_path, init) => {
+      const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+      const event = syncEvent(item, baseVersion + 1, events.length + 1);
+      events.push(event);
+      return Response.json(event);
+    },
+  };
+}
+
+function workspacePullFallback(workspace: Workspace, events: SyncEvent[]): FetchRouteHandler {
+  return (path) => syncPullResponse(path, path.includes(workspace.id) ? events : []);
 }
 
 function workspaceKeyVersion(workspace: Workspace) {
@@ -133,7 +136,7 @@ function isWorkspacePostCall([path, init]: [unknown, RequestInit?]) {
   return path === "/api/workspaces" && init?.method === "POST";
 }
 
-function isSyncOrFileCall([path]: [unknown]) {
+function isSyncOrFileCall([path]: [unknown, ...unknown[]]) {
   return typeof path === "string" && (path === "/api/sync" || path.startsWith("/api/files/"));
 }
 
@@ -147,29 +150,33 @@ function createRotationHoldFetchMock(options: {
   workspaceId: string;
   incoming: EncryptedItem;
 }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") return Response.json([options.current]);
-    if (path === `/api/files/${options.assetId}` && init?.method !== "PUT") {
-      return Response.json({}, { status: 404 });
-    }
-    return syncPullResponse(
-      path,
-      path.includes(options.workspaceId) ? [syncEvent(options.incoming)] : [],
-    );
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([options.current]),
+      [`GET /api/files/${options.assetId}`]: () => Response.json({}, { status: 404 }),
+    },
+    (path) =>
+      syncPullResponse(
+        path,
+        path.includes(options.workspaceId) ? [syncEvent(options.incoming)] : [],
+      ),
+  );
 }
 
 function createRejoinedSyncFetchMock(oldAssetId: string, current: Workspace, events: SyncEvent[]) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === `/api/files/${oldAssetId}` && init?.method !== "PUT") {
-      return Response.json({}, { status: 404 });
-    }
-    if (path.startsWith("/api/files/") && init?.method === "PUT") {
-      return Response.json({ ok: true });
-    }
-    return workspaceSyncResponse(path, init, current, events);
-  });
+  return routeFetch(
+    {
+      ...createWorkspaceSyncRoutes(current, events),
+      [`GET /api/files/${oldAssetId}`]: () => Response.json({}, { status: 404 }),
+    },
+    (path, init) => {
+      if (path.startsWith("/api/files/") && init?.method === "PUT") {
+        return Response.json({ ok: true });
+      }
+      return workspacePullFallback(current, events)(path, init);
+    },
+  );
 }
 
 function createAttachmentRecoveryFetchMock(options: {
@@ -179,18 +186,20 @@ function createAttachmentRecoveryFetchMock(options: {
   getRegistered: () => EncryptedAttachment;
   shouldChangeDuringFetch: () => boolean;
 }) {
-  return async (path: string, init?: RequestInit) => {
-    if (path === `/api/files/${options.rowId}`) {
-      if (init?.method === "PUT") {
-        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
-      }
-      if (options.shouldChangeDuringFetch()) {
-        await currentDb().attachments.update(options.rowId, { asset: options.replacement });
-      }
-      return Response.json(options.getRegistered());
-    }
-    return workspaceSyncResponse(path, init, options.current, []);
-  };
+  return routeFetch(
+    {
+      ...createWorkspaceSyncRoutes(options.current, []),
+      [`PUT /api/files/${options.rowId}`]: () =>
+        Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 }),
+      [`GET /api/files/${options.rowId}`]: async () => {
+        if (options.shouldChangeDuringFetch()) {
+          await currentDb().attachments.update(options.rowId, { asset: options.replacement });
+        }
+        return Response.json(options.getRegistered());
+      },
+    },
+    workspacePullFallback(options.current, []),
+  );
 }
 
 async function roundTripBackupAndRestore(workspaceId: string) {
@@ -210,18 +219,22 @@ function createHistoricalAttachmentFetchMock(options: {
   events: SyncEvent[];
   uploaded: string[];
 }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.startsWith("/api/files/")) {
-      if (init?.method === "PUT") {
-        options.uploaded.push(path);
-        return Response.json({ ok: true });
+  return routeFetch(
+    {
+      ...createWorkspaceSyncRoutes(options.current, options.events),
+      [`GET /api/files/${options.registeredId}`]: () => Response.json(options.serverAsset),
+    },
+    (path, init) => {
+      if (path.startsWith("/api/files/")) {
+        if (init?.method === "PUT") {
+          options.uploaded.push(path);
+          return Response.json({ ok: true });
+        }
+        return Response.json({}, { status: 404 });
       }
-      return path === `/api/files/${options.registeredId}`
-        ? Response.json(options.serverAsset)
-        : Response.json({}, { status: 404 });
-    }
-    return workspaceSyncResponse(path, init, options.current, options.events);
-  });
+      return workspacePullFallback(options.current, options.events)(path, init);
+    },
+  );
 }
 
 function createIntermediateAttachmentFetchMock(options: {
@@ -231,16 +244,17 @@ function createIntermediateAttachmentFetchMock(options: {
   uploaded: string[];
   getServerAsset: () => EncryptedAttachment;
 }) {
-  return async (path: string, init?: RequestInit) => {
-    if (path === `/api/files/${options.assetId}`) {
-      if (init?.method === "PUT") {
+  return routeFetch(
+    {
+      ...createWorkspaceSyncRoutes(options.current, options.events),
+      [`PUT /api/files/${options.assetId}`]: (path) => {
         options.uploaded.push(path);
         return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
-      }
-      return Response.json(options.getServerAsset());
-    }
-    return workspaceSyncResponse(path, init, options.current, options.events);
-  };
+      },
+      [`GET /api/files/${options.assetId}`]: () => Response.json(options.getServerAsset()),
+    },
+    workspacePullFallback(options.current, options.events),
+  );
 }
 
 async function setupIntermediateAttachmentScenario() {
@@ -319,40 +333,35 @@ function createLostWorkspaceCreationFetchMock(
   onAttempted: (attempted: v.InferOutput<typeof workspaceSchema>) => void,
 ) {
   let attempted: v.InferOutput<typeof workspaceSchema> | undefined;
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/workspaces" && init?.method === "POST") {
+  return routeFetch({
+    "POST /api/workspaces": async (_path, init) => {
       attempted = v.parse(workspaceSchema, jsonBody(init));
       onAttempted(attempted);
       if (outcome === "disconnected") await disconnect();
       if (outcome === "committed") throw new DOMException("response timed out", "TimeoutError");
       throw new TypeError("response lost");
-    }
-    if (path === "/api/workspaces") {
-      return Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []);
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    return Response.json({ events: [], cursor: 0, more: false });
+    },
+    "GET /api/workspaces": () =>
+      Response.json(outcome !== "uncommitted" && attempted ? [attempted] : []),
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
   });
 }
 
 function createDowngradedViewerFetchMock(workspace: Workspace, event: SyncEvent) {
-  return vi.fn(async (input: string) => {
-    if (input === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (input === "/api/workspaces") return Response.json([{ ...workspace, role: "viewer" }]);
-    return Response.json({ events: [event], cursor: 2, more: false });
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([{ ...workspace, role: "viewer" }]),
+    },
+    () => Response.json({ events: [event], cursor: 2, more: false }),
+  );
 }
 
 function createWorkspaceMetadataFetchMock(getRemote: () => Workspace[]) {
-  return vi.fn(async (path: string) =>
-    Response.json(
-      path === "/api/keys"
-        ? { bundle: initial.bundle, version: 1 }
-        : path === "/api/workspaces"
-          ? getRemote()
-          : { events: [], cursor: 0, more: false },
-    ),
-  );
+  return routeFetch({
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () => Response.json(getRemote()),
+  });
 }
 
 function createSegmentedInviteFetchMock(options: {
@@ -361,41 +370,34 @@ function createSegmentedInviteFetchMock(options: {
   isInterrupted: () => boolean;
   onJoin: (body: unknown) => void;
 }) {
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/workspaces/invitations/preview") return Response.json(options.preview);
-    if (path === "/api/workspaces/invitations/history") {
+  return routeFetch({
+    "/api/workspaces/invitations/preview": () => Response.json(options.preview),
+    "/api/workspaces/invitations/history": () => {
       if (options.isInterrupted()) throw new TypeError("history transfer interrupted");
       return Response.json([options.predecessor]);
-    }
-    if (path === "/api/workspaces/join") {
+    },
+    "/api/workspaces/join": (_path, init) => {
       options.onJoin(jsonBody(init));
       return Response.json({ ok: true });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") {
-      return Response.json((await currentDb().meta.get("workspaces"))?.value ?? []);
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
+    },
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": async () =>
+      Response.json((await currentDb().meta.get("workspaces"))?.value ?? []),
   });
 }
 
 function createPersonalRenameFetchMock(personalId: string, putMetadata: unknown[]) {
   let serverMetadata: unknown = null;
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === `/api/workspaces/${personalId}` && init?.method === "PUT") {
-      if (typeof init.body !== "string") throw new Error("expected string body");
-      const body = v.parse(v.object({ metadata: v.unknown() }), JSON.parse(init.body));
+  return routeFetch({
+    [`PUT /api/workspaces/${personalId}`]: (_path, init) => {
+      const body = v.parse(v.object({ metadata: v.unknown() }), jsonBody(init));
       serverMetadata = body.metadata;
       putMetadata.push(body.metadata);
       return Response.json({ ok: true });
-    }
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/workspaces") {
-      return Response.json([
-        { id: personalId, ownerId: initial.bundle.id, metadata: serverMetadata },
-      ]);
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
+    },
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () =>
+      Response.json([{ id: personalId, ownerId: initial.bundle.id, metadata: serverMetadata }]),
   });
 }
 
@@ -458,24 +460,29 @@ function createHeldDraftsFetchMock(options: {
   isRevoked: () => boolean;
 }) {
   let editDuringRecovery = true;
-  return vi.fn(async (path: string, init?: RequestInit) => {
-    if (path.startsWith("/api/files/") && init?.method === "PUT") {
-      options.uploadedFiles.push(path);
-      return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
-    }
-    if (path.startsWith("/api/files/")) {
-      const registered = options.registeredFiles.get(path);
-      if (registered) return Response.json(registered);
-      if (options.uploadedFiles.includes(path)) return Response.json(options.concurrentAsset);
-      if (editDuringRecovery) {
-        editDuringRecovery = false;
-        await currentDb().save(options.newer);
+  return routeFetch(
+    {
+      ...createWorkspaceSyncRoutes(options.rejoined, options.publishedEvents),
+      "/api/workspaces": () => Response.json(options.isRevoked() ? [] : [options.rejoined]),
+    },
+    async (path, init) => {
+      if (path.startsWith("/api/files/") && init?.method === "PUT") {
+        options.uploadedFiles.push(path);
+        return Response.json({ error: "IMMUTABLE_FILE" }, { status: 409 });
       }
-      return Response.json({}, { status: 404 });
-    }
-    if (options.isRevoked() && path === "/api/workspaces") return Response.json([]);
-    return workspaceSyncResponse(path, init, options.rejoined, options.publishedEvents);
-  });
+      if (path.startsWith("/api/files/")) {
+        const registered = options.registeredFiles.get(path);
+        if (registered) return Response.json(registered);
+        if (options.uploadedFiles.includes(path)) return Response.json(options.concurrentAsset);
+        if (editDuringRecovery) {
+          editDuringRecovery = false;
+          await currentDb().save(options.newer);
+        }
+        return Response.json({}, { status: 404 });
+      }
+      return workspacePullFallback(options.rejoined, options.publishedEvents)(path, init);
+    },
+  );
 }
 
 interface DistributedRotationState {
@@ -637,32 +644,33 @@ interface MemberGrantFetchState {
 }
 
 function createMemberGrantFetchMock(state: MemberGrantFetchState) {
-  const syncResponse = (url: string) => {
-    if (new URL(url, location.origin).searchParams.get("workspace") === state.workspaceId) {
-      state.sharedPulls.push(url);
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
-  };
-  return vi.fn(async (url: string) => {
-    if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (url === "/api/workspaces") return Response.json([state.memberEntry]);
-    if (url === `/api/workspaces/${state.workspaceId}/grant/options`) {
-      return Response.json({ challenge: "wg", deviceId: state.memberDeviceId });
-    }
-    if (url === `/api/workspaces/${state.workspaceId}/grant`) {
-      return Response.json({
-        grant: state.returnBadGrant ? { ...state.grant, signature: "A".repeat(86) } : state.grant,
-      });
-    }
-    if (url.startsWith(`/api/workspaces/${state.workspaceId}/history/`)) {
-      return Response.json(state.publishHistory ? [...state.missedHistory.values()] : []);
-    }
-    if (url.startsWith(`/api/workspaces/${state.workspaceId}/checkpoints/`)) {
-      return Response.json(state.checkpoints.get(Number(url.split("/").at(-1))));
-    }
-    if (url.startsWith("/api/sync")) return syncResponse(url);
-    return Response.json({ ok: true });
-  });
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([state.memberEntry]),
+      [`/api/workspaces/${state.workspaceId}/grant/options`]: () =>
+        Response.json({ challenge: "wg", deviceId: state.memberDeviceId }),
+      [`/api/workspaces/${state.workspaceId}/grant`]: () =>
+        Response.json({
+          grant: state.returnBadGrant ? { ...state.grant, signature: "A".repeat(86) } : state.grant,
+        }),
+      "/api/sync": (url) => {
+        if (new URL(url, location.origin).searchParams.get("workspace") === state.workspaceId) {
+          state.sharedPulls.push(url);
+        }
+        return Response.json({ events: [], cursor: 0, more: false });
+      },
+    },
+    (url) => {
+      if (url.startsWith(`/api/workspaces/${state.workspaceId}/history/`)) {
+        return Response.json(state.publishHistory ? [...state.missedHistory.values()] : []);
+      }
+      if (url.startsWith(`/api/workspaces/${state.workspaceId}/checkpoints/`)) {
+        return Response.json(state.checkpoints.get(Number(url.split("/").at(-1))));
+      }
+      return Response.json({ ok: true });
+    },
+  );
 }
 
 async function createGrantAndZeroKey(input: Parameters<typeof createWorkspaceKeyGrants>[0]) {
@@ -1023,8 +1031,9 @@ it("preserves rejoined draft provenance across an authenticated backup and clean
   const old = { ...createItem(), title: "Old offline draft" };
   await save(old);
   const events: SyncEvent[] = [];
-  const fetch = vi.fn(async (path: string, init?: RequestInit) =>
-    workspaceSyncResponse(path, init, current, events),
+  const fetch = routeFetch(
+    createWorkspaceSyncRoutes(current, events),
+    workspacePullFallback(current, events),
   );
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });

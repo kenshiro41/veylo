@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { requireValue } from "../../../../../tests/fixtures/required";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
@@ -45,7 +46,7 @@ import {
 } from "@veylo/shared";
 import { LocalStore } from "@veylo/storage";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch, type FetchRouteHandler } from "../../../../../tests/fixtures/http";
 import { testSession } from "../../../../../tests/fixtures/session";
 
 registerFixtureHooks();
@@ -165,6 +166,17 @@ function interruptThirdRequest(cloud: CloudServer, error: Error) {
   cloud.fetch.mockRejectedValueOnce(error);
 }
 
+function interceptCloudRoutes(
+  cloud: CloudServer,
+  buildRoutes: (
+    normal: NonNullable<ReturnType<CloudServer["fetch"]["getMockImplementation"]>>,
+  ) => Record<string, FetchRouteHandler>,
+) {
+  const normal = requireValue(cloud.fetch.getMockImplementation());
+  const routed = routeFetch(buildRoutes(normal), (path, init) => normal(path, init));
+  cloud.fetch.mockImplementation((path, init) => routed(path, init));
+}
+
 function interceptRegisterVerify(
   cloud: CloudServer,
   onRegisterVerify: (
@@ -173,73 +185,64 @@ function interceptRegisterVerify(
     init?: RequestInit,
   ) => Promise<Response>,
 ) {
-  const normal = cloud.fetch.getMockImplementation();
-  if (!normal) throw new Error("expected cloud fetch implementation");
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/auth/register/verify") return onRegisterVerify(normal, path, init);
-    return normal(path, init);
-  });
+  interceptCloudRoutes(cloud, (normal) => ({
+    "/api/auth/register/verify": (path, init) => onRegisterVerify(normal, path, init),
+  }));
 }
 
 function interceptTurnstileRegistration(cloud: CloudServer, isClearancePreserved: () => boolean) {
-  const normal = cloud.fetch.getMockImplementation();
-  if (!normal) throw new Error("expected cloud fetch implementation");
   let verifyAttempts = 0;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/turnstile/verify") return Response.json({ ok: true });
-    if (path === "/api/auth/register/verify") {
+  interceptCloudRoutes(cloud, (normal) => ({
+    "/api/turnstile/verify": () => Response.json({ ok: true }),
+    "/api/auth/register/verify": (path, init) => {
       verifyAttempts++;
-      if (!isClearancePreserved()) {
-        return Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
-      }
-    }
-    return normal(path, init);
-  });
+      return isClearancePreserved()
+        ? normal(path, init)
+        : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "test" }, { status: 403 });
+    },
+  }));
   return () => verifyAttempts;
 }
 
 function interceptRecoveryVerifyFailure(cloud: CloudServer, shouldFail: () => boolean) {
-  const normal = cloud.fetch.getMockImplementation();
-  if (!normal) throw new Error("expected cloud fetch implementation");
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/account/recovery-key/verify" && shouldFail()) {
-      throw new TypeError("recovery network failure");
-    }
-    return normal(path, init);
-  });
+  interceptCloudRoutes(cloud, (normal) => ({
+    "/api/account/recovery-key/verify": (path, init) => {
+      if (shouldFail()) throw new TypeError("recovery network failure");
+      return normal(path, init);
+    },
+  }));
 }
 
 function interceptLostRecoveryCommit(cloud: CloudServer) {
-  const normal = cloud.fetch.getMockImplementation();
-  if (!normal) throw new Error("expected cloud fetch implementation");
-  let loseResponse = true;
-  let loseRefresh = false;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/account/recovery-key/verify" && loseResponse) {
-      loseResponse = false;
-      await normal(path, init);
-      loseRefresh = true;
-      throw new TypeError("response lost after commit");
-    }
-    if (path === "/api/me" && loseRefresh) {
-      loseRefresh = false;
-      throw new TypeError("session refresh lost");
-    }
-    return normal(path, init);
+  interceptCloudRoutes(cloud, (normal) => {
+    let meHandler: FetchRouteHandler = (path, init) => normal(path, init);
+    const verify = vi
+      .fn<FetchRouteHandler>((path, init) => normal(path, init))
+      .mockImplementationOnce(async (path, init) => {
+        await normal(path, init);
+        meHandler = vi
+          .fn<FetchRouteHandler>((mePath, meInit) => normal(mePath, meInit))
+          .mockRejectedValueOnce(new TypeError("session refresh lost"));
+        throw new TypeError("response lost after commit");
+      });
+    return {
+      "/api/account/recovery-key/verify": (path, init) => verify(path, init),
+      "/api/me": (path, init) => meHandler(path, init),
+    };
   });
 }
 
 function interceptSessionExpiryAfterRecoveryVerify(cloud: CloudServer) {
-  const normal = cloud.fetch.getMockImplementation();
-  if (!normal) throw new Error("expected cloud fetch implementation");
-  let verified = false;
-  cloud.fetch.mockImplementation(async (path, init) => {
-    if (path === "/api/me" && verified) {
-      return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
-    }
-    const result = await normal(path, init);
-    if (path === "/api/account/recovery-key/verify") verified = true;
-    return result;
+  interceptCloudRoutes(cloud, (normal) => {
+    let meHandler: FetchRouteHandler = (path, init) => normal(path, init);
+    return {
+      "/api/me": (path, init) => meHandler(path, init),
+      "/api/account/recovery-key/verify": async (path, init) => {
+        const result = await normal(path, init);
+        meHandler = () => Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+        return result;
+      },
+    };
   });
 }
 

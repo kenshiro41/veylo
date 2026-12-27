@@ -1,4 +1,5 @@
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
+import { routeApi } from "./fixtures/http";
 import { notionZip } from "./fixtures/notion-export";
 import { testSession } from "./fixtures/session";
 const failure = () => {
@@ -388,24 +389,35 @@ it("orders remote history by acknowledged version despite a backwards clock", as
 });
 
 function createSimpleSyncHandler(version: number, pullResponse: unknown) {
-  return (path: string, body?: Record<string, unknown>) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) return { item: body.item, mutationId: body.id, version, cursor: 1 };
-    return pullResponse;
-  };
+  return routeApi(
+    {
+      "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+      "POST /api/sync": (_path, body) => ({
+        item: body?.item,
+        mutationId: body?.id,
+        version,
+        cursor: 1,
+      }),
+    },
+    () => pullResponse,
+  );
 }
 
 function createImportSyncHandler(counts: { uploads: number; pushes: number }) {
-  return (path: string, body?: Record<string, unknown>) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/files/")) {
-      counts.uploads++;
-      return { id: path.slice("/api/files/".length) };
-    }
-    if (path === "/api/sync" && body) {
-      counts.pushes++;
-      return { item: body.item, mutationId: body.id, version: 1, cursor: counts.pushes };
-    }
-    return { events: [], cursor: 0, more: false };
-  };
+  return routeApi(
+    {
+      "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+      "POST /api/sync": (_path, body) => {
+        counts.pushes++;
+        return { item: body?.item, mutationId: body?.id, version: 1, cursor: counts.pushes };
+      },
+    },
+    (path) => {
+      if (path.startsWith("/api/files/")) {
+        counts.uploads++;
+        return { id: path.slice("/api/files/".length) };
+      }
+      return { events: [], cursor: 0, more: false };
+    },
+  );
 }

@@ -28,6 +28,7 @@ import {
 } from "@veylo/crypto";
 import type { KeyBundle } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
+import { routeFetch } from "../../../../../tests/fixtures/http";
 import { testSession } from "../../../../../tests/fixtures/session";
 import { disposeTestVault } from "../../../../../tests/fixtures/vault-runtime";
 
@@ -108,25 +109,23 @@ function DialogFromLocation() {
 
 function createRecoveryFetch(syncedBundle: KeyBundle, deviceId: string) {
   let approved = false;
-  return async (url: string | URL | Request) => {
-    if (url === "/api/devices/recover/options") return Response.json({ challenge: "c", deviceId });
-    if (url === "/api/devices/recover/verify") {
+  return routeFetch({
+    "/api/devices/recover/options": () => Response.json({ challenge: "c", deviceId }),
+    "/api/devices/recover/verify": () => {
       approved = true;
       return Response.json({ approved: true, revokedOtherDevices: true });
-    }
-    if (url === "/api/me") {
-      return Response.json({
+    },
+    "/api/me": () =>
+      Response.json({
         userId: syncedBundle.id,
         deviceId,
         approved,
         hasRecoveryKey: true,
-      });
-    }
-    if (url === "/api/keys") return Response.json({ bundle: syncedBundle, version: 1 });
-    if (url === "/api/workspaces") return Response.json([]);
-    if (url === "/api/devices/grant/self") return Response.json({ ok: true });
-    return Response.json({ events: [], cursor: 0, more: false });
-  };
+      }),
+    "/api/keys": () => Response.json({ bundle: syncedBundle, version: 1 }),
+    "/api/workspaces": () => Response.json([]),
+    "/api/devices/grant/self": () => Response.json({ ok: true }),
+  });
 }
 
 function createRouteJsonFetch(routes: Record<string, unknown>, fallback: unknown = { ok: true }) {

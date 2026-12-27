@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { routeApi } from "./fixtures/http";
 import { testSession } from "./fixtures/session";
 const fail = () => {
   throw new DOMException("disk full", "QuotaExceededError");
@@ -414,29 +415,33 @@ function createCoalescedTransport(onPush: () => Promise<void>) {
 }
 
 function createAttachmentUploadSyncHandler(attachmentId: string) {
-  return (path: string, body?: Record<string, unknown>) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (path.startsWith("/api/files/")) return { id: attachmentId };
-    if (body) {
-      return {
-        item: body.item,
-        mutationId: body.id,
+  return routeApi(
+    {
+      "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+      "POST /api/sync": (_path, body) => ({
+        item: body?.item,
+        mutationId: body?.id,
         version: v.parse(mutationSchema, body).baseVersion + 1,
         cursor: 1,
-      };
-    }
-    return { events: [], cursor: 0, more: false };
-  };
+      }),
+    },
+    (path) =>
+      path.startsWith("/api/files/")
+        ? { id: attachmentId }
+        : { events: [], cursor: 0, more: false },
+  );
 }
 
 function createRecordingSyncHandler(sent: string[]) {
-  return (path: string, body?: unknown) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (body) {
-      const mutation = v.parse(mutationSchema, body);
-      sent.push(mutation.id);
-      return { item: mutation.item, mutationId: mutation.id, version: 1, cursor: 1 };
-    }
-    return { events: [], cursor: 1, more: false };
-  };
+  return routeApi(
+    {
+      "/api/keys": () => ({ bundle: initial.bundle, version: 1 }),
+      "POST /api/sync": (_path, body) => {
+        const mutation = v.parse(mutationSchema, body);
+        sent.push(mutation.id);
+        return { item: mutation.item, mutationId: mutation.id, version: 1, cursor: 1 };
+      },
+    },
+    () => ({ events: [], cursor: 1, more: false }),
+  );
 }

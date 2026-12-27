@@ -25,7 +25,7 @@ import WorkspaceSettings from "@/ui/workspaces/workspace-settings.client";
 import { createItem } from "@veylo/core";
 import { keyBundleSchema } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
-import { requestPath } from "../../../../tests/fixtures/http";
+import { routeFetch } from "../../../../tests/fixtures/http";
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../tests/fixtures/session";
 import { FakeSocket } from "../../../../tests/fixtures/socket";
@@ -99,31 +99,36 @@ const renderWithQuery = (element: ReactElement) =>
   );
 
 function stubAppFetch() {
-  return vi.fn(async (input: string | URL | Request) => {
-    const path = requestPath(input);
-    if (path === "/api/me") throw new TypeError("offline");
-    if (path === "/api/devices") {
-      return Response.json([
-        {
-          id: crypto.randomUUID(),
-          name: "Secret Device Name",
-          status: "approved",
-          createdAt: 1,
-          lastSeenAt: 1,
-        },
-      ]);
-    }
-    if (path === "/api/sessions" || path === "/api/sessions/events") return Response.json([]);
-    if (path === "/api/workspaces") return Response.json([]);
-    if (path.endsWith("/invitations")) return Response.json([]);
-    if (path === "/api/keys") return Response.json({ bundle, version: 1 });
-    if (path.includes("/members")) {
-      return Response.json([
-        { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" },
-      ]);
-    }
-    return Response.json({ events: [], cursor: 0, more: false });
-  });
+  return routeFetch(
+    {
+      "/api/me": () => {
+        throw new TypeError("offline");
+      },
+      "/api/devices": () =>
+        Response.json([
+          {
+            id: crypto.randomUUID(),
+            name: "Secret Device Name",
+            status: "approved",
+            createdAt: 1,
+            lastSeenAt: 1,
+          },
+        ]),
+      "/api/sessions": () => Response.json([]),
+      "/api/sessions/events": () => Response.json([]),
+      "/api/workspaces": () => Response.json([]),
+      "/api/keys": () => Response.json({ bundle, version: 1 }),
+    },
+    (path) => {
+      if (path.endsWith("/invitations")) return Response.json([]);
+      if (path.includes("/members")) {
+        return Response.json([
+          { id: crypto.randomUUID(), userId: crypto.randomUUID(), role: "viewer" },
+        ]);
+      }
+      return Response.json({ events: [], cursor: 0, more: false });
+    },
+  );
 }
 
 function getWorkspaceQueries(workspaceId: string) {
@@ -133,41 +138,40 @@ function getWorkspaceQueries(workspaceId: string) {
 function createSparePasskeyFetch(deviceId: string) {
   let passkeyListCalls = 0;
   let passkeyVerifyCalls = 0;
-  const fetchMock = vi.fn(async (input: string | URL | Request) => {
-    const url = requestPath(input);
-    if (url === "/api/devices") {
-      return Response.json([
-        { id: deviceId, name: "D1", status: "approved", createdAt: 1, lastSeenAt: 1 },
-      ]);
-    }
-    if (url === "/api/sessions" || url === "/api/sessions/events") return Response.json([]);
-    if (url === "/api/me") {
-      return Response.json({
-        approved: true,
-        userId: bundle.id,
-        deviceId,
-        encryptedDisplayName: null,
-      });
-    }
-    if (url === "/api/auth/passkeys") {
-      passkeyListCalls++;
-      return Response.json([{ id: "pk-1", unlocks: false }]);
-    }
-    if (url === "/api/auth/reauth/options") return Response.json({ challenge: "c", deviceId });
-    if (url === "/api/auth/passkeys/options") {
-      return Response.json({
-        challenge: "c",
-        rp: { name: "Veylo", id: "localhost" },
-        user: { id: "u", name: "u", displayName: "u" },
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-      });
-    }
-    if (url === "/api/auth/passkeys/verify") {
-      passkeyVerifyCalls++;
-      return Response.json({ ok: true });
-    }
-    return Response.json({ ok: true });
-  });
+  const fetchMock = routeFetch(
+    {
+      "/api/devices": () =>
+        Response.json([
+          { id: deviceId, name: "D1", status: "approved", createdAt: 1, lastSeenAt: 1 },
+        ]),
+      "/api/sessions": () => Response.json([]),
+      "/api/sessions/events": () => Response.json([]),
+      "/api/me": () =>
+        Response.json({
+          approved: true,
+          userId: bundle.id,
+          deviceId,
+          encryptedDisplayName: null,
+        }),
+      "/api/auth/passkeys": () => {
+        passkeyListCalls++;
+        return Response.json([{ id: "pk-1", unlocks: false }]);
+      },
+      "/api/auth/reauth/options": () => Response.json({ challenge: "c", deviceId }),
+      "/api/auth/passkeys/options": () =>
+        Response.json({
+          challenge: "c",
+          rp: { name: "Veylo", id: "localhost" },
+          user: { id: "u", name: "u", displayName: "u" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        }),
+      "/api/auth/passkeys/verify": () => {
+        passkeyVerifyCalls++;
+        return Response.json({ ok: true });
+      },
+    },
+    () => Response.json({ ok: true }),
+  );
   return {
     fetchMock,
     getPasskeyListCalls: () => passkeyListCalls,
