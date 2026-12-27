@@ -1,12 +1,12 @@
 .toast {
   position: fixed;
   inset: auto;
-  bottom: var(--space-5);
+  top: var(--space-4);
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
   width: max-content;
-  max-width: calc(100vw - 32px);
+  max-width: min(560px, calc(100vw - 32px));
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -34,6 +34,6 @@
 
 @media (max-width: 600px) {
   .toast {
-    bottom: var(--space-4);
+    top: var(--space-3);
   }
 }
