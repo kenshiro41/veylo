@@ -284,7 +284,7 @@ it("preserves new-tab navigation for absolute and relative workspace page links 
     // When target="_blank" is absent, plain click routes in-app without duplicate window.open,
     // while modifier click still opens in a new tab.
     openSpy.mockClear();
-    relAnchor.removeAttribute("target");
+    vi.spyOn(relAnchor, "target", "get").mockReturnValue("");
     await userEvent.click(relAnchor);
     expect(mocks.push).toHaveBeenCalledExactlyOnceWith(relativePath);
     expect(openSpy).not.toHaveBeenCalled();
@@ -479,6 +479,7 @@ it("invalidates read-only toolbar when moving to an unsafe link or when remote s
   ]);
 
   const safeAnchor = requireValue(container.querySelector<HTMLAnchorElement>("a[href]"));
+  await userEvent.unhover(safeAnchor);
   await userEvent.hover(safeAnchor);
   await vi.waitFor(() =>
     expect(

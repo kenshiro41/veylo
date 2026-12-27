@@ -6,7 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@simplewebauthn/server": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
     "@veylo/auth": "workspace:*",
     "@veylo/crypto": "workspace:*",
     "@veylo/db": "workspace:*",

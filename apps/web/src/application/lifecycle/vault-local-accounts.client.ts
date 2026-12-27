@@ -1,6 +1,5 @@
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { loadDeviceTrust } from "@/application/devices/device-trust.client";
-import { type VaultActions } from "@/application/vault-actions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type KeyResponse } from "@veylo/shared";
@@ -79,7 +78,6 @@ const set = useVault.setState;
 export class VaultLocalAccounts {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
     private loadStoredVault: (store: LocalStore, pendingLogout: boolean) => Promise<void>,
     private lockVault: (keepEditor?: boolean, broadcast?: boolean) => Promise<void>,
   ) {}

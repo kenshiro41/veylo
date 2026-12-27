@@ -60,12 +60,7 @@ export class VaultLifecycle {
   ) {
     const creation = new VaultCreation(runtime, actions);
     const rotation = new VaultRotation(runtime, actions, this.lockVault);
-    this.localAccounts = new VaultLocalAccounts(
-      runtime,
-      actions,
-      this.loadStoredVault,
-      this.lockVault,
-    );
+    this.localAccounts = new VaultLocalAccounts(runtime, this.loadStoredVault, this.lockVault);
     this.createLocalVault = creation.createLocalVault;
     this.createSyncedVault = creation.createSyncedVault;
     this.rotate = rotation.rotate;
