@@ -13,7 +13,7 @@ if (location.pathname.startsWith("/s/")) {
   history.replaceState(null, "", location.pathname);
   document.body.replaceChildren();
   window.addEventListener("hashchange", () => location.reload());
-  const { showShare } = await import("./ui/editor/share-viewer.client");
+  const { showShare } = await import("./ui/editor/editor-entry.client");
   await showShare(id, fragment);
 } else if (!isBlocked()) {
   const { bootstrap } = await import("./client-bootstrap.client");

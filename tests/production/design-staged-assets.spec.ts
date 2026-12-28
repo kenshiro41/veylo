@@ -24,7 +24,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
       page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
     ).toBeVisible();
     const lockedGate = await waitForSettledAssets(page, tracker);
-    expect(lockedGate.some((asset) => asset.includes("editor.client-"))).toBe(false);
+    expect(lockedGate.some((asset) => asset.includes("editor-entry.client-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("emoji-data-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("notion-import.client-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("revision-panel.client-"))).toBe(false);
@@ -33,7 +33,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     await expect(page.locator(".bn-editor")).toBeVisible();
     const afterUnlockEditor = await waitForSettledAssets(page, tracker);
     const editorDelta = afterUnlockEditor.filter((asset) => !lockedGate.includes(asset));
-    expect(editorDelta.some((asset) => asset.includes("editor.client-"))).toBe(true);
+    expect(editorDelta.some((asset) => asset.includes("editor-entry.client-"))).toBe(true);
     expect(editorDelta.some((asset) => /\/assets\/editor-[^/]+\.css$/u.test(asset))).toBe(true);
     expect(afterUnlockEditor.some((asset) => asset.includes("emoji-data-"))).toBe(false);
     expect(afterUnlockEditor.some((asset) => asset.includes("notion-import.client-"))).toBe(false);
