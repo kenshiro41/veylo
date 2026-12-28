@@ -2,6 +2,7 @@ import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
+    authorizeErasure: vi.fn(),
     D1AccountRepository: function () {
       return accounts;
     },
@@ -11,9 +12,11 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { authorizeErasure } from "@veylo/db";
 import { DEFAULT_ACCOUNT_DISPLAY_NAME } from "@veylo/shared";
 import { encryptedItem } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
+  env,
   registerFixtureHooks,
   accounts,
   webauthn,
@@ -1081,3 +1084,34 @@ it("falls back to safe non-empty error codes when routes throw HTTPException wit
     body: { error: "NOT_FOUND" },
   });
 });
+it.for([
+  { accepted: true, expectedStatus: 200 },
+  { accepted: false, expectedStatus: 409 },
+])(
+  "binds only the erasure challenge to the rotated session (accepted $accepted)",
+  async ({ accepted, expectedStatus }) => {
+    env.ACCOUNT_ERASURE = "review";
+    env.ERASURE_LEDGER = { ...files };
+    authentication();
+    const requestId = crypto.randomUUID();
+    webauthn.generateAuthenticationOptions.mockResolvedValue({ challenge: "challenge" });
+    expect((await call("/auth/erasure/options", { requestId })).status).toBe(200);
+    const challenge: unknown = accounts.addChallenge.mock.calls[0][0];
+    expect(challenge).toMatchObject({ purpose: "erasure", sessionId: session.id });
+    accounts.consumeChallenge.mockResolvedValueOnce(challenge);
+    vi.mocked(authorizeErasure).mockResolvedValueOnce(accepted);
+    const { deviceProof } = await makeDeviceProof("reauth", "challenge");
+    const response = await call(
+      "/auth/erasure/verify",
+      { response: authResponse, deviceProof },
+      "POST",
+      authHeaders,
+    );
+    expect(response.status).toBe(expectedStatus);
+    expect(vi.mocked(authorizeErasure).mock.lastCall?.[1]).toMatchObject({
+      requestId,
+      userId,
+      oldSessionId: session.id,
+    });
+  },
+);

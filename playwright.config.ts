@@ -1,5 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
+export const verificationServer = {
+  command: "bun run dev:verification",
+  url: "http://127.0.0.1:4318",
+  reuseExistingServer: false,
+};
+
 export default defineConfig({
   testDir: "./tests",
   testMatch: "**/*.spec.ts",
@@ -19,13 +25,16 @@ export default defineConfig({
     { name: "e2e", testDir: "./tests/e2e" },
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
-  webServer: {
-    command:
-      process.env.MODE === "pq-review" && process.env.DEV === "true"
-        ? "bun run db:migrate && bun run dev --mode pq-review"
-        : "bun run db:migrate && bun run dev",
-    url: "http://localhost:4317",
-    reuseExistingServer: false,
-    timeout: 60000,
-  },
+  webServer: [
+    verificationServer,
+    {
+      command:
+        process.env.MODE === "pq-review" && process.env.DEV === "true"
+          ? "bun run db:migrate && bun run dev --mode pq-review"
+          : "bun run db:migrate && bun run dev",
+      url: "http://localhost:4317",
+      reuseExistingServer: false,
+      timeout: 60000,
+    },
+  ],
 });

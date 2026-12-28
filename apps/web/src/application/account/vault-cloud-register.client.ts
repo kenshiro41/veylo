@@ -5,7 +5,7 @@ import {
   createSelfDeviceGrant,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type SealedVak, type VaultRuntime } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
@@ -25,6 +25,8 @@ import {
   REGISTER_HISTORY_SEGMENT_LIMIT,
 } from "@veylo/shared/key-history";
 import { type LocalStore } from "@veylo/storage";
+
+type Dependencies = { transition: Pick<VaultTransitions, "assertNotLocked"> };
 
 export type RegisteredCloudAccount = {
   session: Session;
@@ -51,7 +53,7 @@ async function registrationArchive(store: LocalStore, bundle: KeyBundle) {
 
 export async function registerExistingVaultAccount(params: {
   runtime: VaultRuntime;
-  actions: VaultActions;
+  actions: Dependencies;
   existingStore: LocalStore | null;
   recoveryKey: string | undefined;
   passkeyName: string | undefined;
@@ -63,7 +65,7 @@ export async function registerExistingVaultAccount(params: {
   if (!existingStore || !local) throw new Error("先にこの端末で保管庫を作成してください");
   if (!recoveryKey) throw new Error("同期を設定するには復旧キーを入力してください");
   const archive = await registrationArchive(existingStore, local);
-  actions.assertNotLocked(epoch);
+  actions.transition.assertNotLocked(epoch);
   let nextSealedVak: SealedVak | undefined;
   let encryptedDisplayName: Envelope | undefined;
   const prfState = { enabled: false };
@@ -80,13 +82,13 @@ export async function registerExistingVaultAccount(params: {
         replaceCredentials: true,
       });
       try {
-        actions.assertNotLocked(epoch);
+        actions.transition.assertNotLocked(epoch);
         for (let start = 0; start < archive.length; start += KEY_HISTORY_PAGE_SIZE) {
           await api.v1.auth.register.history(
             local.id,
             archive.slice(start, start + KEY_HISTORY_PAGE_SIZE),
           );
-          actions.assertNotLocked(epoch);
+          actions.transition.assertNotLocked(epoch);
         }
         const accessKeyVersion = next.passkeyAccess?.keyVersion ?? 1;
         const deviceGrant = await createSelfDeviceGrant(

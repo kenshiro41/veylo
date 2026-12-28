@@ -2,6 +2,8 @@ import { vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
+    reserveAttachment: vi.fn(async () => crypto.randomUUID()),
+    finishAttachment: vi.fn(),
     D1AccountRepository: function () {
       return accounts;
     },
@@ -11,6 +13,7 @@ vi.mock("@veylo/db", async () => {
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
+import { finishAttachment } from "@veylo/db";
 import { REAUTH_LIFETIME } from "../../../../packages/auth/src/index";
 import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
@@ -346,6 +349,21 @@ it("allows restoration of an already registered missing object without new stora
   expect((await call(`/files/${id}`, asset, "PUT")).status).toBe(200);
   expect(files.put.mock.calls[0][0]).toBe(objectKey);
   expect(files.delete).not.toHaveBeenCalled();
+});
+it("tracks both PUT attempts when a concurrent registration needs repair", async () => {
+  env.ACCOUNT_ERASURE = "review";
+  env.ERASURE_LEDGER = { ...files, get: async () => null };
+  const { id, vaultId, wrappedKey, content } = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const asset = { id, vaultId, keyVersion: 1, wrappedKey, content };
+  const objectKey = userId + "/" + id;
+  accounts.attachment
+    .mockResolvedValue({ id, vaultId, objectKey })
+    .mockResolvedValueOnce(undefined);
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect((await call("/files/" + id, asset, "PUT")).status).toBe(200);
+  expect(files.put).toHaveBeenCalledTimes(2);
+  expect(finishAttachment).toHaveBeenCalledTimes(2);
+  expect(files.delete).not.toHaveBeenCalledWith(objectKey);
 });
 
 function secondVaultAccess<T extends object>(vault: T, outcome: "read-only" | "departed") {

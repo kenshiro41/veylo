@@ -197,6 +197,20 @@
       "when": 1798322413173,
       "tag": "0027_workspace_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1798401606278,
+      "tag": "0028_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1798456718978,
+      "tag": "0029_account_erasure",
+      "breakpoints": true
     }
   ]
 }

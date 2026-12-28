@@ -2,6 +2,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { passkey } from "@/application/account/passkey-mock";
 import { routeFetch } from "../../../../../tests/fixtures/http";
+import { type Challenge, failed } from "./turnstile-coordinator.client";
+import { mountChallenge } from "./turnstile-frame.client";
+vi.mock("./turnstile-frame.client", () => ({ mountChallenge: vi.fn() }));
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
   return {
@@ -14,17 +17,13 @@ import { api } from "@veylo/api-client";
 
 registerFixtureHooks({ seedVault: false });
 
-type WidgetOptions = Parameters<NonNullable<Window["turnstile"]>["render"]>[1];
-
 function installWidget() {
-  const instances: WidgetOptions[] = [];
-  const render = (container: HTMLElement, options: WidgetOptions) => {
-    instances.push(options);
+  const instances: Challenge[] = [];
+  vi.mocked(mountChallenge).mockImplementation((container, challenge) => {
+    instances.push(challenge);
     for (const [label, callback] of [
-      ["確認を完了", () => options.callback("test-token")],
-      ["確認に失敗", options["error-callback"]],
-      ["確認が期限切れ", options["expired-callback"]],
-      ["確認がタイムアウト", options["timeout-callback"]],
+      ["確認を完了", () => challenge.submit("test-token")],
+      ["確認に失敗", () => challenge.reject(failed())],
     ] as const) {
       const button = document.createElement("button");
       button.type = "button";
@@ -32,9 +31,8 @@ function installWidget() {
       button.addEventListener("click", callback);
       container.appendChild(button);
     }
-    return String(instances.length);
-  };
-  vi.stubGlobal("turnstile", { render, remove: vi.fn() });
+    return () => container.replaceChildren();
+  });
   return instances;
 }
 
@@ -83,7 +81,7 @@ it("requires server clearance in the recovery dialog and keeps the setup input d
     .element(page.getByRole("dialog", { name: "安全確認", exact: true }))
     .not.toBeInTheDocument();
 
-  for (const failure of ["確認に失敗", "確認が期限切れ", "確認がタイムアウト", "安全確認を中止"]) {
+  for (const failure of ["確認に失敗", "安全確認を中止"]) {
     await dialog.getByRole("button", { name: failure, exact: true }).click();
     await expect.element(setupButton()).toBeDisabled();
     await expect.element(labelField()).toHaveValue("テストPC");
@@ -116,7 +114,7 @@ it("discards a closed setup and ignores callbacks from its obsolete widget", asy
   await expect.element(setupDialog()).not.toBeInTheDocument();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
   await expect.element(setupDialog().getByRole("button", { name: "確認を完了" })).toBeVisible();
-  instances[0].callback("obsolete-token");
+  instances[0].submit("obsolete-token");
   await expect.element(setupButton()).toBeDisabled();
   await expect.element(labelField()).toHaveValue("");
   expect(document.querySelector('[data-testid="recovery-key"]')?.textContent).not.toBe(oldKey);

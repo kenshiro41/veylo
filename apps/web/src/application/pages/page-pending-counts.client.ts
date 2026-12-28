@@ -1,9 +1,17 @@
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultErrors } from "@/application/account/session-failure.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
+import { type VaultScope } from "@/application/vault-scope.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+
+type Dependencies = {
+  errors: Pick<VaultErrors, "report">;
+  scope: Pick<VaultScope, "pendingCount">;
+  transition: Pick<VaultTransitions, "isOpenGeneration">;
+};
 
 export async function awaitPendingCounts(
   runtime: VaultRuntime,
-  actions: Pick<VaultActions, "pendingCount" | "conflictCount">,
+  actions: Pick<VaultScope, "pendingCount" | "conflictCount">,
 ) {
   let currentWrites: Promise<void>;
   let pending: number;
@@ -19,19 +27,19 @@ export async function awaitPendingCounts(
 
 export async function refreshPendingCount(
   runtime: VaultRuntime,
-  actions: Pick<VaultActions, "isOpenGeneration" | "pendingCount" | "report">,
+  actions: Dependencies,
   epoch: number,
   accountEpoch: number,
 ) {
   const current = () =>
-    actions.isOpenGeneration(epoch) && accountEpoch === runtime.accountGeneration;
+    actions.transition.isOpenGeneration(epoch) && accountEpoch === runtime.accountGeneration;
   try {
-    const pending = await actions.pendingCount();
+    const pending = await actions.scope.pendingCount();
     if (current()) useVault.setState({ pending });
   } catch (error) {
     if (!current()) return;
     // A failed count must not retry a transaction that has already committed.
     useVault.setState((state) => ({ pending: Math.max(1, state.pending) }));
-    actions.report(error);
+    actions.errors.report(error);
   }
 }

@@ -7,7 +7,7 @@
   "triggers": { "crons": ["0 * * * *"] },
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*"],
+    "run_worker_first": ["/api", "/api/*", "/s/*"],
   },
   "upload_source_maps": true,
   "observability": {
@@ -22,6 +22,7 @@
     "WORKSPACE_DEPARTURE_REVIEW": "1",
     "WORKSPACE_KEY_DISTRIBUTION": "review",
     "RECOVERY_MANAGEMENT": "review",
+    "ACCOUNT_ERASURE": "review",
     "RP_ID": "localhost",
     // Cloudflare が公開している開発専用キー。本番では使用しない。
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
@@ -35,7 +36,10 @@
       "migrations_dir": "../../packages/db/migrations",
     },
   ],
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "veylo-files-dev" }],
+  "r2_buckets": [
+    { "binding": "ERASURE_LEDGER", "bucket_name": "veylo-erasure-ledger-dev" },
+    { "binding": "FILES", "bucket_name": "veylo-files-dev" },
+  ],
   "durable_objects": {
     "bindings": [{ "name": "PAGES", "class_name": "PageRoom" }],
   },

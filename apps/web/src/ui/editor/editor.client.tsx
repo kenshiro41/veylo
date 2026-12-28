@@ -268,6 +268,18 @@ export default function Editor({
   const { editor, doc } = usePageEditor(item);
   useEditorSave(editor, doc, item.id, readOnly);
   useEditorSearchTarget(editor, doc, onSearchTargetChange);
+  return <EditorView editor={editor} dark={dark} readOnly={readOnly} />;
+}
+
+export function EditorView({
+  editor,
+  dark,
+  readOnly,
+}: {
+  editor: typeof editorSchema.BlockNoteEditor;
+  dark: boolean;
+  readOnly: boolean;
+}) {
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <ComponentsContext.Provider value={editorComponents}>

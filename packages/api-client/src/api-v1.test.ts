@@ -282,6 +282,11 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/auth/register/options", f.regOptions],
     ["POST /api/auth/register/verify", f.session],
     ["POST /api/auth/reauth/options", f.authOptions],
+    ["POST /api/auth/erasure/options", f.authOptions],
+    ["POST /api/auth/erasure/verify", { ok: true }],
+    ["POST /api/account/erasure/prepare", { requestId: f.userId, workspaceIds: [] }],
+    ["POST /api/account/erasure/commit", { status: "pending" }],
+    ["POST /api/account/erasure/status", { status: "complete" }],
     ["POST /api/auth/reauth/verify", { ok: true }],
     [
       "GET /api/auth/passkeys",
@@ -694,6 +699,28 @@ it("binds incident progress to its account and distinguishes incident revocation
     `/api/devices/${deviceId}/revoke?compromise=1`,
     expect.objectContaining({ method: "POST" }),
   );
+});
+
+it("uses a dedicated challenge and a session-independent receipt for account erasure", async () => {
+  const f = createEndpointFixtures();
+  stubApiRoutes(f);
+  const { requestId, workspaceIds } = await api.v1.account.erasure.prepare(f.userId);
+  expect(await api.v1.auth.reauth.options(requestId)).toEqual(f.authOptions);
+  await api.v1.auth.reauth.verify(
+    { response: f.passkeyResponse, deviceProof: f.deviceProof },
+    requestId,
+  );
+  const secret = "a".repeat(64);
+  expect(
+    await api.v1.account.erasure.commit({
+      expectedUserId: f.userId,
+      requestId,
+      workspaceIds,
+      confirmation: "DELETE",
+      secret,
+    }),
+  ).toEqual({ status: "pending" });
+  expect(await api.v1.account.erasure.status(requestId, secret)).toEqual({ status: "complete" });
 });
 
 function summarizeRequest([url, init]: [unknown, RequestInit?]) {

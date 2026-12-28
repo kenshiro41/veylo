@@ -1,9 +1,11 @@
 import * as v from "valibot";
 import { readKeyHistory } from "@/application/key-history.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { loadPage, pageDeleted, snapshotPage } from "@/application/pages/page-crdt.client";
 import { parseInternalPageTarget } from "@/application/pages/page-links-model";
+import { type VaultReading } from "@/application/pages/vault-reading.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultSync } from "@/application/sync/vault-sync.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { itemSchema, type Item } from "@veylo/core";
 import {
@@ -30,6 +32,12 @@ import {
   type HeldAttachmentRow,
 } from "./workspace-held-attachments.client";
 import { cachedWorkspaceList } from "./workspace-publication.client";
+
+type Dependencies = {
+  reading: Pick<VaultReading, "refresh">;
+  sync: Pick<VaultSync, "syncInBackground">;
+  transition: Pick<VaultTransitions, "assertOpenGeneration">;
+};
 
 export interface HeldWorkspaceDraftSummary {
   workspaceId: string;
@@ -347,7 +355,7 @@ export async function publishHeldWorkspaceDrafts(params: RecoveryContext) {
 
 export async function recoverHeldWorkspaceDrafts<T>(
   runtime: VaultRuntime,
-  actions: Pick<VaultActions, "assertOpenGeneration" | "refresh" | "syncInBackground">,
+  actions: Dependencies,
   workspaceId: string,
   recover: (context: RecoveryContext) => Promise<T>,
 ) {
@@ -357,7 +365,7 @@ export async function recoverHeldWorkspaceDrafts<T>(
   const sessionEpoch = runtime.sessionGeneration;
   const bundle = requireValue(useVault.getState().bundle);
   const assertOpen = () => {
-    actions.assertOpenGeneration(epoch);
+    actions.transition.assertOpenGeneration(epoch);
     if (runtime.accountGeneration !== accountEpoch || runtime.sessionGeneration !== sessionEpoch) {
       throw new Error("クラウドセッションが切り替わりました");
     }
@@ -377,7 +385,7 @@ export async function recoverHeldWorkspaceDrafts<T>(
   );
   const result = await write;
   assertOpen();
-  await actions.refresh();
-  actions.syncInBackground();
+  await actions.reading.refresh();
+  actions.sync.syncInBackground();
   return result;
 }

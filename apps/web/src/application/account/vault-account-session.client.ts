@@ -5,8 +5,6 @@ import {
   type PasskeyKey,
 } from "@/application/account/passkeys.client";
 import { deviceScopeChanged, sessionChanged } from "@/application/account/session-changes.client";
-import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
-import { VaultAccountLogout } from "@/application/account/vault-account-logout.client";
 import { incomingApproval } from "@/application/devices/approval-secret.client";
 import { loadDeviceIdentity } from "@/application/devices/device-identity.client";
 import { reconcilePqIdentity } from "@/application/devices/device-migration.client";
@@ -16,8 +14,8 @@ import {
   prepareApprovalRequest,
   rememberRevokedDevices,
 } from "@/application/devices/device-trust.client";
-import { type VaultActions } from "@/application/vault-actions.client";
-import { DEVICE_REVOKED_NOTICE, isDeviceRevokedError } from "@/application/vault-core.client";
+import { type VaultAccountSessionDependencies } from "@/application/vault-dependencies.client";
+import { DEVICE_REVOKED_NOTICE, isDeviceRevokedError } from "@/application/vault-error.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type DeviceKeyPair } from "@veylo/crypto";
@@ -42,24 +40,10 @@ function identityChanged(
 }
 
 export class VaultAccountSession {
-  logout: VaultAccountLogout["logout"];
-  handleRemoteLogoutStart: VaultAccountLogout["handleRemoteLogoutStart"];
-  handleRemoteLogout: VaultAccountLogout["handleRemoteLogout"];
-  deleteLocalData: VaultAccountLogout["deleteLocalData"];
-  handleRemoteDeleteLocal: VaultAccountLogout["handleRemoteDeleteLocal"];
-
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
-    private related: () => { keys: VaultAccountKeys },
-  ) {
-    const logoutActions = new VaultAccountLogout(runtime, actions, this.clearPendingPasskey);
-    this.logout = logoutActions.logout;
-    this.handleRemoteLogoutStart = logoutActions.handleRemoteLogoutStart;
-    this.handleRemoteLogout = logoutActions.handleRemoteLogout;
-    this.deleteLocalData = logoutActions.deleteLocalData;
-    this.handleRemoteDeleteLocal = logoutActions.handleRemoteDeleteLocal;
-  }
+    private actions: VaultAccountSessionDependencies,
+  ) {}
 
   applyConnectedSession(
     session: Session,
@@ -72,7 +56,7 @@ export class VaultAccountSession {
     this.runtime.approvalCheck = undefined;
     if (deviceScopeChanged(previous, session)) {
       incomingApproval.clear();
-      this.actions().resetSyncQueue();
+      this.actions.sync.resetSyncQueue();
     }
     set({
       session,
@@ -139,7 +123,7 @@ export class VaultAccountSession {
       this.runtime.clearOobApproval();
       incomingApproval.clear();
       this.clearPendingPasskey();
-      this.actions().resetSyncQueue();
+      this.actions.sync.resetSyncQueue();
     }
     const requestChanged = previousRequest?.nonce !== approvalRequest?.nonce;
     if (requestChanged) this.runtime.clearOobApproval();
@@ -188,7 +172,7 @@ export class VaultAccountSession {
     registerAccount(session.userId, "cloud", true);
     const [bundle, pendingKeys] = await Promise.all([
       store.bundle(),
-      this.related().keys.pendingKeys(store),
+      this.actions.keys.pendingKeys(store),
     ]);
     if (useVault.getState().phase !== "open") {
       set({
@@ -322,7 +306,7 @@ export class VaultAccountSession {
   private async cleanupUnboundAccountId(store: LocalStore | null) {
     if (!store) return;
     await store.transaction("rw", store.meta, async () => {
-      if (!(await store.bundle()) && !(await this.related().keys.pendingKeys(store))) {
+      if (!(await store.bundle()) && !(await this.actions.keys.pendingKeys(store))) {
         await store.meta.delete("userId");
         set({ accountId: undefined });
       }
@@ -348,7 +332,7 @@ export class VaultAccountSession {
     const { session, accountId } = useVault.getState();
     if (broadcast) this.runtime.lockChannel?.postMessage("device-revoked");
     this.clearCloudSession();
-    const locking = this.actions().lockVault(false, false);
+    const locking = this.actions.lifecycle.lockVault(false, false);
     const epoch = this.runtime.lockGeneration;
     await Promise.all([
       locking,
@@ -375,7 +359,7 @@ export class VaultAccountSession {
 
   disconnect = async (all = false) => {
     await this.runtime.initializing;
-    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    await this.runtime.syncDone?.catch(this.actions.sync.reportSyncFailure);
     const store = this.runtime.store;
     if (all) await reauthenticate(store);
     await withSessionChange(async () => {
@@ -393,7 +377,7 @@ export class VaultAccountSession {
     this.runtime.clearOobApproval();
     this.runtime.approvalCheck = undefined;
     this.clearPendingPasskey();
-    this.actions().resetSyncQueue();
+    this.actions.sync.resetSyncQueue();
     this.runtime.stopWatching?.();
     this.runtime.stopWatching = undefined;
     this.runtime.socket?.close();

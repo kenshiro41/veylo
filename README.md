@@ -1,6 +1,6 @@
 # Veylo
 
-メモのための、ブラウザ内エンドツーエンド暗号化（E2EE）を備えたローカルファーストのワークスペースです。TanStack Start / React 19 / Ariakit / CSS Modules / BlockNote と Hono を単一の Cloudflare Worker として動作させます。
+メモのための、ブラウザ内エンドツーエンド暗号化（E2EE）を備えたローカルファーストのワークスペースです。TanStack Start / React 19 / Ariakit / CSS Modules / BlockNote と Hono を同じ Cloudflare Worker で動かし、Turnstile の表示だけを別オリジンの Worker に分離します。
 
 - **開発・検証ランタイム**: **Bun 1.5.0 以上**（Node.js 不要）。型チェックは Bun 内蔵の `bun check` を使用するため `typescript` パッケージの導入は不要です（エディタはエディタ側の TypeScript を使用）。
 - **本番実行環境**: サーバーは Cloudflare `workerd`、暗号処理・復号・Notion 解析はブラウザ内で実行します。
@@ -12,6 +12,8 @@ bun install --frozen-lockfile
 bun run db:migrate
 bun run dev
 ```
+
+同期登録・ログインの安全確認を使う場合は、別の端末で `bun run dev:verification`（`http://127.0.0.1:4318`）も起動します。
 
 <http://localhost:4317> を開いて「新しく始める」を選択します。
 
@@ -34,7 +36,9 @@ bun run dev
 | 端末の失効             | 承認も取り消すため再ログイン時は新しい承認待ち端末になります。復帰不能を防ぐため最後の承認済み端末は失効できません（先に別端末を承認してください）。                                                                                                                       |
 | この端末のデータを削除 | 対象アカウントを開いた状態で「設定とセキュリティ → データとバックアップ → この端末のデータを削除」を実行します。当該アカウントの暗号化データのみ削除し、他アカウントのデータは保持します。                                                                                 |
 
-**クラウドアカウントの削除は未提供です。** ログアウトや「この端末のデータを削除」を実行しても、クラウド上のデータは残ります。端末を消去する前に保存・同期を確認し、必要なデータは暗号化バックアップに書き出してください。未同期の変更はクラウドから復元できません。バックアップは同じ保管庫への復元用で、変更履歴の全世代は含みません。
+**本番ではクラウドアカウントの削除を提供していません。** ログアウトや「この端末のデータを削除」を実行しても、クラウド上のデータは残ります。端末を消去する前に保存・同期を確認し、必要なデータは暗号化バックアップに書き出してください。未同期の変更はクラウドから復元できません。バックアップは同じ保管庫への復元用で、変更履歴の全世代は含みません。
+
+ローカル検証環境の「設定とセキュリティ → データとバックアップ → クラウドアカウントの退会」は合成アカウント専用です。参加先から先に脱退し、所有先の他の参加者と有効な招待がなくなってから、全端末の保存・同期を確認します。所有先の共同編集履歴も消えるため、各共有先を確認して `DELETE` と入力し、パスキーで再認証します。確定すると取り消せず、全端末からのアクセスと閲覧専用リンクが失効します。ログアウト後は同じブラウザで処理状況を確認できます。他端末の未送信編集、端末内のデータ、受領済みのコピー、書き出したバックアップは遠隔消去できません。
 
 承認待ち端末でもクラウド同期の停止やログアウトでログインをやり直せます。セッション失効時もローカル保管庫や未同期データを保持して再ログインを案内します。詳細な認証・復旧手順は [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) を参照してください。
 
@@ -128,7 +132,7 @@ bun run deploy
 ```
 
 - **デプロイ処理**: 既存の D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します（`wrangler.prod.jsonc` に D1 ID が指定済みなら優先）。続いて本番ビルド → 未適用 D1 マイグレーション → Worker / 静的ファイル / Durable Objects 公開を順に実行し、途中失敗時は停止します（DB 移行後に公開が失敗した場合、適用済み移行は残存）。
-- **Turnstile 設定**: `bun run deploy` は公開ホスト用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `wrangler.deploy.jsonc` へ出力、秘密キーは権限を制限した一時ファイルから `wrangler deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。ブラウザ CSP は Turnstile スクリプトと iframe オリジンのみ追加許可します。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+- **Turnstile 設定**: `bun run deploy` は専用ホスト `verify-veylo.ken41.com` 用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `wrangler.deploy.jsonc` へ出力、秘密キーは権限を制限した一時ファイルから `wrangler deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。保管庫の公開前に [専用 Worker](apps/verification/wrangler.jsonc) をデプロイします。専用ホストのカスタムドメイン・証明書と Widget の枠が必要です。ホスト変更時は専用 Worker の routes と APP_ORIGIN を合わせ、保管庫ホストの先頭に `verify-` を付けた別ホストを使います。旧 Widget の署名 Cookie はキー切替時に再確認が必要です。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
 - **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`routes` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/wrangler.deploy.jsonc` へ出力し（元の dev / prod ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
   - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check`。
   - 公開時は Cloudflare Vite plugin が生成するアセット付き設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。DB 移行のみの再実行は `bun run db:migrate:remote` を使用します。
@@ -195,7 +199,7 @@ D1 の現在状態・変更履歴・同期イベントは追記専用の `sync_e
 
 ## 設計・検証ドキュメント
 
-- [アーキテクチャ](docs/ARCHITECTURE.md) / [認証・保管庫・復旧](docs/AUTHENTICATION.md) / [セキュリティ設計](docs/SECURITY.md) / [退会の設計案（未実装）](docs/ACCOUNT_ERASURE_DESIGN.md) / [コーディング規約](docs/CODING_STANDARDS.md)
+- [アーキテクチャ](docs/ARCHITECTURE.md) / [認証・保管庫・復旧](docs/AUTHENTICATION.md) / [セキュリティ設計](docs/SECURITY.md) / [退会の設計と隔離検証](docs/ACCOUNT_ERASURE_DESIGN.md) / [コーディング規約](docs/CODING_STANDARDS.md)
 - [同期状態遷移と責務設計](docs/SYNC_STATE_MACHINE.md) / [フロントエンド状態所有とキャッシュ境界設計](docs/STATE_OWNERSHIP.md)
 - [デザインシステム](docs/DESIGN_SYSTEM.md) / [監視と障害追跡](docs/OBSERVABILITY.md) / [品質検証と実行記録](docs/VERIFICATION.md)
 

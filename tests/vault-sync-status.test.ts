@@ -166,7 +166,10 @@ it("keeps page availability after empty selection history when backup misses bod
 
 it("stops backup when the vault locks during the last pull", async () => {
   await cloud();
+  const previous = watch();
   const socket = watch();
+  previous.stop();
+  expect(runtime.stopWatching).toBe(socket.stop);
   vi.stubGlobal("fetch", async (path: string) => {
     await lockVault();
     return syncPullResponse(path, []);
@@ -174,6 +177,8 @@ it("stops backup when the vault locks during the last pull", async () => {
   try {
     await expect(backup(initial.recoveryKey)).rejects.toThrow("保管庫はロックされています");
     expect(useVault.getState().items).toEqual([]);
+    expect(runtime.socket).toBeUndefined();
+    expect(runtime.stopWatching).toBeUndefined();
   } finally {
     socket.stop();
   }

@@ -2,13 +2,14 @@ import { getSignedCookie, setSignedCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { turnstileVerifySchema } from "@veylo/shared/requests";
+import { turnstileOrigin } from "@veylo/shared/turnstile";
 import { checkedObject } from "@veylo/shared/validation";
 import { type Ctx, secure, cookieName, turnstileConfigured } from "../context";
 import { logOperation, operationForPath } from "../observability/log-failure";
 
 export async function verifyTurnstile(c: Ctx) {
   const { token } = v.parse(turnstileVerifySchema, await c.req.json());
-  const origin = new URL(c.env.APP_ORIGIN);
+  const turnstileHostname = new URL(turnstileOrigin(c.env.APP_ORIGIN)).hostname;
   const testKey = c.env.TURNSTILE_SECRET_KEY === "1x0000000000000000000000000000000AA";
   if (!turnstileConfigured(c)) {
     throw new HTTPException(503, { message: "TURNSTILE_NOT_CONFIGURED" });
@@ -41,7 +42,7 @@ export async function verifyTurnstile(c: Ctx) {
   }
   if (
     verification?.success !== true ||
-    (!testKey && (verification.hostname !== origin.hostname || verification.action !== "api"))
+    (!testKey && (verification.hostname !== turnstileHostname || verification.action !== "api"))
   ) {
     throw new HTTPException(403, { message: "TURNSTILE_INVALID" });
   }

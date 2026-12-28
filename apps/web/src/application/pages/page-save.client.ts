@@ -1,6 +1,8 @@
 import { type PageDocument, type snapshotPage } from "@/application/pages/page-crdt.client";
+import { type PageSession } from "@/application/pages/page-session.client";
+import { type VaultReading } from "@/application/pages/vault-reading.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultScope } from "@/application/vault-scope.client";
 import {
   assertWorkspaceWritable,
   type VaultRuntime,
@@ -15,6 +17,12 @@ import {
   saveConflictDraft,
   StaleLocalRevisionError,
 } from "@veylo/storage";
+
+type Dependencies = {
+  documents: Pick<PageSession, "clearPages">;
+  reading: Pick<VaultReading, "refresh">;
+  scope: Pick<VaultScope, "notesVault">;
+};
 
 export type VaultTarget = {
   id: string;
@@ -362,18 +370,15 @@ export async function awaitSettledWrites(runtime: VaultRuntime) {
   } while (pendingWrites !== runtime.writes);
 }
 
-export async function finishReadOnlyRetry(
-  runtime: VaultRuntime,
-  actions: Pick<VaultActions, "clearPages" | "notesVault" | "refresh">,
-) {
+export async function finishReadOnlyRetry(runtime: VaultRuntime, actions: Dependencies) {
   if (runtime.dirtyPages.size > 0) assertWorkspaceWritable();
-  const vaultId = actions.notesVault()?.id;
+  const vaultId = actions.scope.notesVault()?.id;
   const hasKey = Boolean(vaultId && runtime.keys.has(vaultId));
   runtime.generation++;
-  actions.clearPages(false);
+  actions.documents.clearPages(false);
   useVault.setState({ items: [], ...(hasKey ? {} : { selected: null }) });
   if (!hasKey) return;
-  await actions.refresh();
+  await actions.reading.refresh();
   const after = useVault.getState();
   if (after.selected && !after.items.some((item) => item.id === after.selected)) {
     useVault.setState({ selected: after.items.at(0)?.id ?? null });

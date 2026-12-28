@@ -1,7 +1,9 @@
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
+import { authorizeErasure } from "@veylo/db";
 import { type DeviceProof } from "@veylo/shared";
+import { rejectRestoredAccount } from "../account/erasure";
 import { currentSession, type Ctx, accounts, cookieName, cookie } from "../context";
 import { assertDeviceProof, expectedDeviceKeys } from "../devices/device-proof";
 import { notifyDeviceRoom } from "../devices/device-room";
@@ -28,6 +30,7 @@ async function ensureReauthDevice(
 export async function finishReauth(params: {
   c: Ctx;
   ch: { challenge: string };
+  requestId?: string;
   deviceProof: DeviceProof;
   credential: { id: string; publicKey: string; counter: number };
   newCounter: number;
@@ -57,6 +60,17 @@ export async function finishReauth(params: {
   });
   if (!rotated) throw new HTTPException(409, { message: "AUTH_RETRY" });
   cookie(c, "session", raw, SESSION_LIFETIME / 1000);
+  if (
+    params.requestId &&
+    !(await authorizeErasure(c.env.DB, {
+      oldSessionId: id,
+      newSessionId: await tokenHash(raw),
+      userId,
+      requestId: params.requestId,
+    }))
+  ) {
+    throw new HTTPException(409, { message: "ERASURE_CONFLICT" });
+  }
   return c.json({ ok: true });
 }
 
@@ -88,6 +102,7 @@ export async function loginSession(params: {
 }) {
   const { c, ch, deviceProof, credential, newCounter } = params;
   const db = accounts(c);
+  await rejectRestoredAccount(c, credential.userId);
   const { reusable, entries, verifiedKeys } = await prepareLoginDevice({
     c,
     userId: credential.userId,

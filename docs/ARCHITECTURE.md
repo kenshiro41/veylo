@@ -64,9 +64,10 @@ flowchart TB
     POSTHOG["PostHog<br/>本番限定・許可リスト方式サニタイズ例外監視"]
   end
 
-  subgraph EDGE["Cloudflare Edge（単一 Worker + 非信頼永続層）"]
+  subgraph EDGE["Cloudflare Edge（保管庫・安全確認 Worker + 非信頼永続層）"]
     direction TB
-    subgraph WORKER["単一 Cloudflare Worker (apps/web/src/server.ts)"]
+    FRAME["安全確認専用 Worker (apps/verification/worker.ts)"]
+    subgraph WORKER["保管庫 Cloudflare Worker (apps/web/src/server.ts)"]
       ENTRY["Worker Entry (fetch / scheduled)<br/>公開シェル・静的アセット配信 / CSP nonce・ヘッダー / Cron 掃除"]
       HONO["@veylo/api (Hono)<br/>/api/* 認証・端末認可・Rate Limit・WS Upgrade 検証"]
       ENTRY -- "/api/*" --> HONO
@@ -91,7 +92,9 @@ flowchart TB
   SYNC -- "HTTP JSON (Valibot / SameSite=Strict Cookie)" --> HONO
   SYNC <-->|"選択購読 WebSocket (Origin・セッション検証後に Upgrade)"| HONO
   VAULT -- "暗号化添付 PUT/GET" --> HONO
-  UI -. チャレンジ検証 .-> TURNSTILE
+  UI -. 別オリジン iframe .-> FRAME
+  FRAME -. ローダー .-> TURNSTILE
+  ENTRY -. Siteverify .-> TURNSTILE
   VAULT -. 固定コード例外のみ .-> POSTHOG
 ```
 
@@ -130,8 +133,10 @@ flowchart TD
 ### レイヤー責務とディレクトリ配置
 
 - **Presentation (`apps/web/src/ui`)**: フォームと BlockNote のイベントをユースケースへ渡します。鍵や Dexie を直接操作しません。機能別サブディレクトリ（`account`・`devices`・`editor`・`pages`・`settings`・`workspaces`・`hooks`）に関連実装を配置し、アプリ全体の組み立て・パネル型（`ui/panel`）・機能横断テストは直下に置き、共通 UI は `ui/primitives` に配置します。機能からアプリ本体への逆向き import を避けます。
-- **Application (`apps/web/src/application`, `packages/sync`)**: 機能別サブディレクトリ（`account`・`attachments`・`backup`・`devices`・`lifecycle`・`notion-import`・`observability`・`pages`・`sync`・`workspaces`）にユースケースを配置します。公開窓口の `application/vault.client.ts` と共通基盤の `vault-state`・`vault-core`・`vault-actions` は直下に維持します。
-  - サーバー接続とログアウト協調: `VaultAccount`（`vault-account-logout.client`）
+- **Application (`apps/web/src/application`, `packages/sync`)**: 機能別サブディレクトリ（`account`・`attachments`・`backup`・`devices`・`lifecycle`・`notion-import`・`observability`・`pages`・`sync`・`workspaces`）にユースケースを配置します。UI は `application/vault.client.ts` から公開操作を個別に利用します。
+  - `vault-features.client.ts` の `createVaultFeatures(runtime)` が本番・隔離テスト・ローカル計測で同じ依存関係を組み立てます。`vault-dependencies.client.ts` で各機能が使う操作を所有者ごとの `Pick` で指定し、補助処理は必要な部分だけを受け取ります。同期からのセッション再確認とセッション切替時の同期停止など、循環する参照だけを getter で遅延し、コンストラクタでは読みません。
+  - `VaultTransitions` が世代検査・排他・書き込み待機、`PageSession` が保存連番・ドキュメント参照と破棄、`VaultConnections` が同期・端末購読を担当します。`VaultScope` は現在の保管庫と件数を導出し、`VaultErrors` はセッション確認と通知を調整します。
+  - 認証・セッション確立・ログアウトはそれぞれ `VaultAccountAuth`・`VaultAccountSession`・`VaultAccountLogout` が担当します。
   - ローカル保管庫の解除・鍵寿命・ローカルアカウント切り替え: `VaultLifecycle`（`vault-local-accounts.client`）
   - 受信した鍵束は候補（`pendingKeys`）として保存し、ブラウザで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。
 - **Domain (`packages/core`)**: アイテムおよびページ階層のドメイン規則を所有します。
@@ -325,6 +330,7 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 | `devices`                  | 端末トークンのハッシュ、承認/失効状態、表示名、ECDSA / ECDH 公開鍵、フィンガープリント                            |
 | `passkeys`                 | credential ID、公開鍵、counter、transports、表示名、種別、バックアップ状態                                        |
 | `sessions`                 | 現行のハッシュ・ログアウト用の系列 ID、認証・操作時刻、絶対期限、端末 ID、credential ID                           |
+| `shares`                   | 外部閲覧用の暗号文、発行者・個人保管庫・ページの ID、発行・失効時刻。停止後は暗号文を消去し ID の再登録を防ぐ     |
 | `vaults`                   | 所有者、`notes` / `workspace` 種別、暗号/鍵バージョン、更新日時、削除状態                                         |
 | `vault_keys`               | 各世代の KEK / 復旧鍵でラップした VMK                                                                             |
 | `key_history_segments`     | 個人・共有 VMK の認証付き履歴セグメント。保管庫 ID と世代で特定し、追加後は履歴を保持する                         |
@@ -342,12 +348,12 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 - ページの最新状態・履歴・同期イベントは、追記専用の `sync_events` の同一行を参照します。
 - ページ ID と版の索引で最新行を参照し、セッション・保管庫・鍵世代の認可と CAS を`INSERT … SELECT … RETURNING` で検査します。直後の `changes() = 1` で新規行だけを計上し、同じ D1 batch で操作者と保管庫のどちらかが上限を超えると CHECK 制約で全体を取り消します。競合・認可拒否・冪等再送は加算しません。時間枠は同じ行を再利用し、既存履歴は遡及計上しません。
 - 新規添付は R2 PUT 前に予算を確認し、D1 登録時に同じ方式で確定します。事前予約は行わず、並行 PUT の一時消費を許容して中断時の予約残留を避けます。敗者は自分が作成した未登録オブジェクトだけを回収します。強制終了や回収失敗時は既存の棚卸し対象です。
-- 保管庫別の差分取得は `(user_id, workspace_id, cursor)`、一覧変更はその部分索引を使用します。`cursor` は全保管庫共通の SQLite `rowid` であり、確定済み行を保持するため単調増加します。
+- 保管庫別の差分取得は `(user_id, workspace_id, cursor)`、一覧変更はその部分索引を使用します。`cursor` は全保管庫共通の SQLite `INTEGER PRIMARY KEY AUTOINCREMENT` です。移行 0029 で既存カーソルを保存し、最大行を削除しても確定済みの番号を再利用しません。
 - 鍵束 CAS と `vaults` / `vault_keys` への投影は SQLite トリガーで確定します。
 
 ### 保存と回収の方針
 
-同期イベント、削除を示す tombstone、復号に必要な過去鍵、登録済みの R2 添付は期限を設けず保持します。R2 の即時回収は、登録処理自身が作成して登録されなかったオブジェクトに限ります。事後棚卸しは D1 の登録キーと R2 のキー・サイズを読み取り専用で照合し、未登録候補・登録済みで実体が欠落したもの・追加バイト数を把握します。添付を参照する本文は暗号化されており、過去版・未送信編集・端末バックアップにも参照が残ります。運用の判断基準は [OBSERVABILITY.md](OBSERVABILITY.md#保存容量と接続の予算) を参照してください。
+[隔離環境で確定した退会](ACCOUNT_ERASURE_DESIGN.md)の所有範囲を除き、同期イベント、削除を示す tombstone、復号に必要な過去鍵、登録済みの R2 添付は期限を設けず保持します。R2 の即時回収は、登録処理自身が作成して登録されなかったオブジェクトに限ります。事後棚卸しは D1 の登録キーと R2 のキー・サイズを読み取り専用で照合し、未登録候補・登録済みで実体が欠落したもの・追加バイト数を把握します。添付を参照する本文は暗号化されており、過去版・未送信編集・端末バックアップにも参照が残ります。運用の判断基準は [OBSERVABILITY.md](OBSERVABILITY.md#保存容量と接続の予算) を参照してください。
 
 将来的に回収機能を実装する場合は、次の条件を満たす設計と検証が必要です（現時点では未実装）。
 

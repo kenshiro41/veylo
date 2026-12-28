@@ -3,7 +3,7 @@ import {
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultAttachmentsDependencies } from "@/application/vault-dependencies.client";
 import {
   type VaultRuntime,
   useVault,
@@ -11,14 +11,14 @@ import {
 } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
-import { encryptAttachment } from "@veylo/crypto";
+import { encode, encryptAttachment } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 export class VaultAttachments {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultAttachmentsDependencies,
   ) {}
   uploadAttachment = async (file: File, target?: Pick<Item, "id"> | PageDocument) => {
     assertWorkspaceWritable();
@@ -26,7 +26,7 @@ export class VaultAttachments {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const lockEpoch = this.runtime.lockGeneration;
-    const vault = requireValue(this.actions().notesVault());
+    const vault = requireValue(this.actions.scope.notesVault());
     const key = requireValue(this.runtime.keys.get(vault.id));
     const bytes = new Uint8Array(await file.arrayBuffer());
     let asset;
@@ -36,9 +36,9 @@ export class VaultAttachments {
       bytes.fill(0);
     }
     const assertCurrent = () => {
-      this.actions().assertNotLocked(lockEpoch);
-      this.actions().assertOpenGeneration(epoch);
-      const current = this.actions().notesVault();
+      this.actions.transition.assertNotLocked(lockEpoch);
+      this.actions.transition.assertOpenGeneration(epoch);
+      const current = this.actions.scope.notesVault();
       if (
         accountEpoch !== this.runtime.accountGeneration ||
         current?.id !== vault.id ||
@@ -57,8 +57,11 @@ export class VaultAttachments {
     };
     assertCurrent();
     await store.attachments.put({ id: asset.id, asset, uploaded: 0 });
-    if (this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration) {
-      useVault.setState({ pending: await this.actions().pendingCount() });
+    if (
+      this.actions.transition.isOpenGeneration(epoch) &&
+      accountEpoch === this.runtime.accountGeneration
+    ) {
+      useVault.setState({ pending: await this.actions.scope.pendingCount() });
     }
     assertCurrent();
     return `veylo-file:${asset.id}`;
@@ -82,7 +85,7 @@ export class VaultAttachments {
   };
   private knownVaults = async () => {
     const state = useVault.getState();
-    const cached = await this.actions().cachedWorkspaces();
+    const cached = await this.actions.workspaces.cachedWorkspaces();
     return new Set([
       ...(state.bundle?.vaults.map((v) => v.id) ?? []),
       ...state.workspaces.map((w) => w.id),
@@ -100,17 +103,17 @@ export class VaultAttachments {
     epoch: number,
   ) => {
     const cached = await context.store.attachments.get(id);
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     if (!cached) return;
     const checked = await verifyAttachment(id, cached.asset, context);
-    if (!this.actions().isOpenGeneration(epoch)) {
+    if (!this.actions.transition.isOpenGeneration(epoch)) {
       if (checked.ok) checked.bytes.fill(0);
       throw new Error("保管庫はロックされています");
     }
     if (checked.ok) return checked;
     if (cached.uploaded === 1 && isQuarantinableAttachmentFailure(checked.kind)) {
       await context.store.quarantineAttachment(id, cached.asset, checked.kind);
-      this.actions().assertOpenGeneration(epoch);
+      this.actions.transition.assertOpenGeneration(epoch);
       return;
     }
     throw checked.error;
@@ -126,16 +129,16 @@ export class VaultAttachments {
     epoch: number,
   ) => {
     const asset = await api.v1.files.get(id);
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     const verified = await verifyAttachment(id, asset, context);
-    if (!this.actions().isOpenGeneration(epoch)) {
+    if (!this.actions.transition.isOpenGeneration(epoch)) {
       if (verified.ok) verified.bytes.fill(0);
       throw new Error("保管庫はロックされています");
     }
     if (!verified.ok) throw verified.error;
     try {
       await context.store.cacheAttachment(verified.asset);
-      this.actions().assertOpenGeneration(epoch);
+      this.actions.transition.assertOpenGeneration(epoch);
       return verified;
     } catch (error) {
       verified.bytes.fill(0);
@@ -150,51 +153,59 @@ export class VaultAttachments {
     const store = this.runtime.requireStore();
     const keys = this.runtime.keys;
     const knownVaults = await this.knownVaults();
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     const context = { store, keys, knownVaults, expectedVaultId };
     const cached = await this.verifyCachedAttachment(id, context, epoch);
     if (cached) return cached;
     return this.fetchVerifiedAttachment(id, context, epoch);
   };
-  attachmentUrl = async (value: string) => {
+  private async readAttachment<T>(
+    value: string,
+    expectedVaultId: string | undefined,
+    consume: (bytes: Uint8Array<ArrayBuffer>, type: string) => T,
+  ): Promise<T> {
     const epoch = this.runtime.generation;
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     if (!/^veylo-file:[0-9a-f-]{36}$/.test(value)) {
       throw new Error("外部ファイルの自動読み込みは無効です");
     }
-    const expectedVaultId = this.actions().notesVault()?.id;
     const { bytes } = await this.loadVerifiedAttachment(
       value.slice("veylo-file:".length),
       expectedVaultId,
       epoch,
     );
     try {
-      this.actions().assertOpenGeneration(epoch);
-      const type = this.attachmentMimeType(bytes);
-      const url = URL.createObjectURL(new Blob([bytes], { type }));
-      this.runtime.attachmentUrls.add(url);
-      return url;
+      this.actions.transition.assertOpenGeneration(epoch);
+      return consume(bytes, this.attachmentMimeType(bytes));
     } finally {
       bytes.fill(0);
     }
-  };
+  }
+  snapshotAttachment = (value: string, vaultId: string) =>
+    this.readAttachment(value, vaultId, (bytes, type) => ({ type, data: encode(bytes) }));
+  attachmentUrl = (value: string) =>
+    this.readAttachment(value, this.actions.scope.notesVault()?.id, (bytes, type) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      this.runtime.attachmentUrls.add(url);
+      return url;
+    });
   loadAttachment = async (id: string, expectedVaultId?: string) => {
     const epoch = this.runtime.generation;
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     const { asset, bytes } = await this.loadVerifiedAttachment(id, expectedVaultId, epoch);
     bytes.fill(0);
     return asset;
   };
   quarantinedAttachments = async () => {
     const store = this.runtime.requireStore();
-    this.actions().assertOpenGeneration(this.runtime.generation);
+    this.actions.transition.assertOpenGeneration(this.runtime.generation);
     return store.quarantinedAttachments();
   };
   recoverQuarantinedAttachment = async (id: string, expectedVaultId?: string) =>
     this.loadAttachment(id, expectedVaultId);
   discardQuarantinedAttachment = async (id: string) => {
     const store = this.runtime.requireStore();
-    this.actions().assertOpenGeneration(this.runtime.generation);
+    this.actions.transition.assertOpenGeneration(this.runtime.generation);
     await store.clearQuarantinedAttachment(id);
   };
 }

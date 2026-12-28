@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { reauthenticate } from "@/application/account/passkeys.client";
 import { fetchKeyHistory } from "@/application/key-history.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultWorkspacesDependencies } from "@/application/vault-dependencies.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { parseWorkspaceInvitation } from "@/application/workspaces/workspace-invitation.client";
 import {
@@ -45,6 +45,7 @@ import {
   resetPagesForWorkspace,
 } from "./workspace-state.client";
 import { type VerifiedWorkspaceCheckpoint } from "./workspace-trust.client";
+
 function assertWorkspaceCommit(expected: WorkspaceCheckpoint | undefined, committed: boolean) {
   if (expected && !committed) throw new Error("共有鍵の確定応答を検証できません");
 }
@@ -53,7 +54,7 @@ const set = useVault.setState;
 export class VaultWorkspaces {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultWorkspacesDependencies,
   ) {}
   cachedWorkspaces = async (store = this.runtime.requireStore()) => cachedWorkspaceList(store);
   fetchWorkspaces = async () => {
@@ -68,7 +69,7 @@ export class VaultWorkspaces {
   }
   private isOpenWorkspaceScope(epoch: number, accountEpoch: number, sessionEpoch: number) {
     return (
-      this.actions().isOpenGeneration(epoch) &&
+      this.actions.transition.isOpenGeneration(epoch) &&
       accountEpoch === this.runtime.accountGeneration &&
       sessionEpoch === this.runtime.sessionGeneration
     );
@@ -99,10 +100,10 @@ export class VaultWorkspaces {
     if (!isCurrent()) return false;
     await flushBeforeAccessChange(this.runtime, state);
     if (!isCurrent()) return false;
-    const pagesReset = resetPagesForWorkspace(this.runtime, this.actions(), state);
+    const pagesReset = resetPagesForWorkspace(this.runtime, this.actions, state);
     this.runtime.keys = currentKeys;
     set(state);
-    if (pagesReset) await refreshResetWorkspacePages(this.runtime, this.actions());
+    if (pagesReset) await refreshResetWorkspacePages(this.runtime, this.actions);
     return true;
   }
 
@@ -177,9 +178,9 @@ export class VaultWorkspaces {
       throw new Error("ワークスペースが見つかりません");
     }
     const switched = id !== useVault.getState().workspaceId;
-    if (switched) this.actions().resetSyncQueue();
+    if (switched) this.actions.sync.resetSyncQueue();
     this.runtime.generation++;
-    this.actions().clearPages(switched);
+    this.actions.documents.clearPages(switched);
     set({
       workspaceId: id,
       items: [],
@@ -188,13 +189,13 @@ export class VaultWorkspaces {
       syncStatus: "この端末に保存",
     });
     await store.meta.put({ key: "workspaceId", value: id });
-    if (this.runtime.keys.has(id)) await this.actions().refresh();
+    if (this.runtime.keys.has(id)) await this.actions.reading.refresh();
     return switched;
   }
   private syncAfterWorkspaceUpdate(switched: boolean, returnedId: string | undefined) {
-    if (!this.runtime.socket) this.actions().syncInBackground();
-    else if (this.actions().hasPendingSync()) this.actions().syncInBackground({ work: {} });
-    else if (returnedId && !switched) this.actions().syncInBackground({ work: { push: true } });
+    if (!this.runtime.socket) this.actions.sync.syncInBackground();
+    else if (this.actions.sync.hasPendingSync()) this.actions.sync.syncInBackground({ work: {} });
+    else if (returnedId && !switched) this.actions.sync.syncInBackground({ work: { push: true } });
   }
   updateWorkspaces = async (action: () => Promise<string | void>) => {
     if (this.runtime.changingWorkspace || useVault.getState().phase !== "open") {
@@ -207,14 +208,14 @@ export class VaultWorkspaces {
     let returnedId: string | undefined;
     try {
       await this.runtime.flushWrites();
-      await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+      await this.runtime.syncDone?.catch(this.actions.sync.reportSyncFailure);
       if (useVault.getState().phase !== "open" || accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
       }
       const id = await action();
       await this.loadWorkspaces();
       await this.runtime.flushWrites();
-      this.actions().assertSaved();
+      this.actions.documents.assertSaved();
       if (id) {
         returnedId = id;
         switched = await this.activateWorkspace(store, id);
@@ -238,7 +239,7 @@ export class VaultWorkspaces {
   workspaceScope(store: LocalStore) {
     const { lockGeneration, sessionGeneration } = this.runtime;
     return () => {
-      this.actions().assertNotLocked(lockGeneration);
+      this.actions.transition.assertNotLocked(lockGeneration);
       if (this.runtime.store !== store || this.runtime.sessionGeneration !== sessionGeneration) {
         throw new Error("クラウドセッションが切り替わりました");
       }
@@ -369,13 +370,13 @@ export class VaultWorkspaces {
         workspace: state.workspaces.find((w) => w.id === workspaceId),
         workspaceId,
         membershipId,
-        assertSaved: this.actions().assertSaved,
+        assertSaved: this.actions.documents.assertSaved,
         reauthenticate,
         assertScope,
       });
       await this.loadWorkspaces(true, list);
       assertScope();
-      return requireValue(this.actions().personalVault()).id;
+      return requireValue(this.actions.scope.personalVault()).id;
     });
   };
   joinWorkspace = async (code: string) => {

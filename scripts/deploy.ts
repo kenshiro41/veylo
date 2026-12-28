@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as v from "valibot";
+import { turnstileOrigin } from "../packages/shared/src/turnstile";
 import { deploymentConfigSchema } from "./deploy-config";
 const widgetSchema = v.object({
   name: v.string(),
@@ -132,7 +133,8 @@ export async function deploy(root: string) {
   const origin = productionOrigin(config.vars.APP_ORIGIN);
   const appOrigin = origin.origin;
   config.vars = { ...config.vars, APP_ORIGIN: appOrigin, RP_ID: origin.hostname };
-  const widget = await turnstileWidget(api, origin.hostname);
+  const turnstileHost = new URL(turnstileOrigin(appOrigin)).hostname;
+  const widget = await turnstileWidget(api, turnstileHost);
   config.vars.TURNSTILE_SITE_KEY = widget.sitekey;
   for (const binding of config.d1_databases) {
     binding.database_id = await provisionDatabase(api, binding);
@@ -162,6 +164,7 @@ export async function deploy(root: string) {
     });
     await run("build");
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
+    await run("deploy:verification");
     await run("cf", "deploy", "--secrets-file", secretPath);
   } finally {
     await rm(secretDir, { recursive: true, force: true });

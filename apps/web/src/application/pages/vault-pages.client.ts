@@ -17,7 +17,7 @@ import {
   resolveStagedWriteTarget,
   type SaveMode,
 } from "@/application/pages/page-save.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultPagesDependencies } from "@/application/vault-dependencies.client";
 import {
   type VaultRuntime,
   useVault,
@@ -26,6 +26,7 @@ import {
 } from "@/application/vault-state.client";
 import { createItem, reorderPages, type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
+
 const set = useVault.setState;
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
 type StagedWrite = Pick<ReturnType<PageEditStaging["stage"]>, "ready" | "release" | "removal"> & {
@@ -40,12 +41,12 @@ export class VaultPages {
 
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultPagesDependencies,
   ) {
     this.staging = new PageEditStaging(runtime);
   }
   private assertWriteGeneration(epoch: number, accountEpoch: number, mode: SaveMode = "edit") {
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
     }
@@ -55,12 +56,12 @@ export class VaultPages {
   }
   private handleWriteFailure(epoch: number, accountEpoch: number, error: unknown) {
     if (
-      !this.actions().isOpenGeneration(epoch) ||
+      !this.actions.transition.isOpenGeneration(epoch) ||
       accountEpoch !== this.runtime.accountGeneration
     ) {
       return;
     }
-    this.actions().failedSave(error);
+    this.actions.documents.failedSave(error);
   }
   private rejectBeforeWrite(id: string, error: unknown) {
     // Editor edits are dirty before submission; preflight failures must be visible too.
@@ -71,14 +72,14 @@ export class VaultPages {
   }
 
   private async afterLocalWrite(vaultId: string, epoch: number, accountEpoch: number) {
-    await this.actions().evictIdlePageDocuments(vaultId, { epoch, accountEpoch });
+    await this.actions.reading.evictIdlePageDocuments(vaultId, { epoch, accountEpoch });
     if (
       !this.runtime.locking &&
       !isWorkspaceReadOnly(useVault.getState()) &&
       this.runtime.socket &&
       navigator.onLine
     ) {
-      this.actions().syncInBackground({ work: { push: true } });
+      this.actions.sync.syncInBackground({ work: { push: true } });
     }
   }
 
@@ -99,15 +100,15 @@ export class VaultPages {
         const persisted = await persistEditedPages(scope, sources);
         persisted.forEach(({ item, encrypted, deleted }, index) => {
           const { sequence } = entries[index];
-          this.actions().recordLocalSave(item, encrypted, deleted, sequence);
+          this.actions.reading.recordLocalSave(item, encrypted, deleted, sequence);
           if (this.runtime.dirtyPages.get(item.id) === sequence) {
             set({ items: nextItemsList(useVault.getState().items, item, deleted) });
           }
         });
         entries.forEach((entry) => entry.release());
-        await refreshPendingCount(this.runtime, this.actions(), epoch, accountEpoch);
+        await refreshPendingCount(this.runtime, this.actions, epoch, accountEpoch);
         persisted.forEach(({ item }, index) =>
-          this.actions().savedPage(item.id, entries[index].sequence),
+          this.actions.documents.savedPage(item.id, entries[index].sequence),
         );
         return this.afterLocalWrite(vault.id, epoch, accountEpoch);
       });
@@ -126,7 +127,7 @@ export class VaultPages {
         new Error("ページ本文を読み込んでから編集してください"),
       );
     }
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
     if (!key || state.phase !== "open") {
@@ -134,9 +135,9 @@ export class VaultPages {
     }
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
-    const currentItem = prepareSaveItem(this.actions(), item, deleted, state.items);
+    const currentItem = prepareSaveItem(item, deleted, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
-    const sequence = this.actions().markPageDirty(currentItem.id);
+    const sequence = this.actions.documents.markPageDirty(currentItem.id);
     // add() owns a fresh UUID; publish its document before the selection changes.
     if (select) {
       const page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
@@ -147,7 +148,7 @@ export class VaultPages {
       { item: currentItem, previous, deleted, mode },
       vault,
       () =>
-        this.actions().ensurePageDocument(currentItem.id, {
+        this.actions.reading.ensurePageDocument(currentItem.id, {
           createFrom: currentItem,
           allowMissing: true,
           deleted,
@@ -195,7 +196,7 @@ export class VaultPages {
     // A destructive replacement must not erase an edit whose snapshot failed to persist.
     await this.runtime.flushWrites();
     this.assertWriteGeneration(generation, accountGeneration);
-    this.actions().assertNotLocked(lockGeneration);
+    this.actions.transition.assertNotLocked(lockGeneration);
     if (this.runtime.changingWorkspace) throw new Error("ワークスペースの処理中です");
     assertWorkspaceWritable();
     const current = useVault.getState();
@@ -207,7 +208,7 @@ export class VaultPages {
     ) {
       throw new Error("対象のページが変更されました");
     }
-    this.actions().assertSaved();
+    this.actions.documents.assertSaved();
     return this.saveItem(item, false, false, "restore");
   };
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
@@ -237,7 +238,7 @@ export class VaultPages {
     const store = this.runtime.requireStore();
     const { vault, key } = resolveStagedWriteTarget(
       this.runtime,
-      this.actions().notesVault(),
+      this.actions.scope.notesVault(),
       entries,
     );
     return this.enqueueStagedWrites(
@@ -254,11 +255,11 @@ export class VaultPages {
     await this.retryStagedSaves();
     this.assertWriteGeneration(epoch, accountEpoch);
     if (isWorkspaceReadOnly(useVault.getState())) {
-      return finishReadOnlyRetry(this.runtime, this.actions());
+      return finishReadOnlyRetry(this.runtime, this.actions);
     }
     for (const id of this.runtime.dirtyPages.keys()) {
       if (this.runtime.pendingPageEdits.has(id)) continue;
-      const page = await this.actions().ensurePageDocument(id);
+      const page = await this.actions.reading.ensurePageDocument(id);
       this.assertWriteGeneration(epoch, accountEpoch);
       const crdt = requireValue(this.runtime.crdt);
       await this.saveItem(crdt.readPage(page), crdt.pageDeleted(page), false, page);
@@ -282,7 +283,7 @@ export class VaultPages {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const state = useVault.getState();
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const epoch = this.runtime.generation;
     if (!vault || !key || state.phase !== "open") {
@@ -291,7 +292,7 @@ export class VaultPages {
     const changes = reorderPages(state.items, id, targetId, placement);
     if (!changes.length) return Promise.resolve();
     if (changes.some((page) => state.uncachedPages.has(page.id))) {
-      return this.actions()
+      return this.actions.sync
         .hydratePages(changes.map((page) => page.id))
         .then(() => this.movePage(id, targetId, placement));
     }
@@ -303,7 +304,7 @@ export class VaultPages {
   };
 
   private saveHierarchy(scope: WriteScope, changes: Item[], deletedId?: string) {
-    const entries = stageHierarchy(this.actions(), this.staging, scope, { changes, deletedId });
+    const entries = stageHierarchy(this.actions, this.staging, scope, { changes, deletedId });
     return this.enqueueStagedWrites(scope, entries, { pageSave: !!deletedId });
   }
   importNotion = (data: NotionImport) => {
@@ -312,10 +313,11 @@ export class VaultPages {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     const current = () =>
-      this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration;
+      this.actions.transition.isOpenGeneration(epoch) &&
+      accountEpoch === this.runtime.accountGeneration;
     const assertOpen = () => {
       assertWorkspaceWritable();
       if (!key || !current()) {
@@ -336,7 +338,7 @@ export class VaultPages {
         committed = true;
         if (current()) {
           set((state) => ({ pending: Math.max(1, state.pending) }));
-          this.actions().recordImportedPages(requireValue(vault).id, pages, encrypted);
+          this.actions.reading.recordImportedPages(requireValue(vault).id, pages, encrypted);
           const first = pages.at(0);
           if (first && !this.runtime.pageDocuments.has(first.id)) {
             const firstDoc = requireValue(this.runtime.crdt).loadPage(first, first.id);
@@ -347,9 +349,9 @@ export class VaultPages {
             items: [...useVault.getState().items, ...pages],
             selected: first?.id ?? null,
           });
-          await refreshPendingCount(this.runtime, this.actions(), epoch, accountEpoch);
+          await refreshPendingCount(this.runtime, this.actions, epoch, accountEpoch);
           if (!current()) return;
-          await this.actions().evictIdlePageDocuments(requireValue(vault).id, {
+          await this.actions.reading.evictIdlePageDocuments(requireValue(vault).id, {
             epoch,
             accountEpoch,
           });
@@ -360,31 +362,31 @@ export class VaultPages {
     return write.catch(async (error: unknown) => {
       if (!committed) throw error;
       if (!current()) return;
-      this.actions().report(error);
+      this.actions.errors.report(error);
       // refresh waits for runtime.writes. Recover outside the write queue.
       try {
-        await this.actions().refresh();
+        await this.actions.reading.refresh();
       } catch (failure) {
-        if (current()) this.actions().report(failure);
+        if (current()) this.actions.errors.report(failure);
       }
     });
   };
   remove = async ({ id }: Item) => {
     assertWorkspaceWritable();
     const { generation: epoch, accountGeneration: accountEpoch, lockGeneration } = this.runtime;
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const state = useVault.getState();
     if (!vault || state.phase !== "open") throw new Error("保管庫はロックされています");
     await this.runtime.flushWrites();
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
     const assertTarget = () => {
       assertScope();
-      this.actions().assertNotLocked(lockGeneration);
+      this.actions.transition.assertNotLocked(lockGeneration);
       assertWorkspaceWritable();
       if (
         this.runtime.changingWorkspace ||
         useVault.getState().workspaceId !== state.workspaceId ||
-        this.actions().notesVault()?.id !== vault.id
+        this.actions.scope.notesVault()?.id !== vault.id
       ) {
         throw new Error("保管庫が変更されました");
       }
@@ -393,10 +395,10 @@ export class VaultPages {
     const targets = useVault
       .getState()
       .items.filter((page) => page.id === id || page.parentId === id);
-    await this.actions().hydratePages(targets.map((page) => page.id));
+    await this.actions.sync.hydratePages(targets.map((page) => page.id));
     assertTarget();
-    this.actions().assertSaved();
-    const changes = removalChanges(this.actions(), id);
+    this.actions.documents.assertSaved();
+    const changes = removalChanges(id);
     const store = this.runtime.requireStore();
     const key = requireValue(this.runtime.keys.get(vault.id));
     return this.saveHierarchy(

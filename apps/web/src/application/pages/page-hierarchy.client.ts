@@ -4,9 +4,16 @@ import {
   type PendingPageEdit,
   type VaultTarget,
 } from "@/application/pages/page-save.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type PageSession } from "@/application/pages/page-session.client";
+import { type VaultReading } from "@/application/pages/vault-reading.client";
+import { errorMessage } from "@/application/vault-error.client";
 import { useVault } from "@/application/vault-state.client";
 import { assertParent, itemSchema, type Item } from "@veylo/core";
+
+type Dependencies = {
+  documents: Pick<PageSession, "markPageDirty">;
+  reading: Pick<VaultReading, "ensurePageDocument">;
+};
 
 export function nextItemsList(items: Item[], item: Item, deleted: boolean) {
   if (deleted) return items.filter((entry) => entry.id !== item.id);
@@ -14,21 +21,16 @@ export function nextItemsList(items: Item[], item: Item, deleted: boolean) {
   return exists ? items.map((entry) => (entry.id === item.id ? item : entry)) : [...items, item];
 }
 
-export function prepareSaveItem(
-  actions: VaultActions,
-  item: Item,
-  deleted: boolean,
-  items: Item[],
-) {
+export function prepareSaveItem(item: Item, deleted: boolean, items: Item[]) {
   const parsed = v.safeParse(itemSchema, structuredClone(item));
   if (!parsed.success) {
-    throw new Error(actions.errorMessage(new v.ValiError(parsed.issues)));
+    throw new Error(errorMessage(new v.ValiError(parsed.issues)));
   }
   if (!deleted) assertParent(parsed.output, items);
   return parsed.output;
 }
 
-export function removalChanges(actions: VaultActions, id: string) {
+export function removalChanges(id: string) {
   const { items, uncachedPages } = useVault.getState();
   const parent = items.find((page) => page.id === id);
   if (!parent) throw new Error("ページが見つかりません");
@@ -37,14 +39,14 @@ export function removalChanges(actions: VaultActions, id: string) {
     throw new Error("ページ本文を読み込んでから操作してください");
   }
   const changes = children.map((child) =>
-    prepareSaveItem(actions, { ...child, parentId: parent.parentId }, false, items),
+    prepareSaveItem({ ...child, parentId: parent.parentId }, false, items),
   );
-  changes.push(prepareSaveItem(actions, parent, true, items));
+  changes.push(prepareSaveItem(parent, true, items));
   return changes;
 }
 
 export function stageHierarchy(
-  actions: VaultActions,
+  actions: Dependencies,
   staging: PageEditStaging,
   scope: { vault: VaultTarget; assertScope: () => void },
   { changes, deletedId }: { changes: Item[]; deletedId?: string },
@@ -54,7 +56,7 @@ export function stageHierarchy(
   const replacements = new Map(changes.map((page) => [page.id, page]));
   const removal = deletedId && changes.length > 1 ? new Set(replacements.keys()) : undefined;
   const entries = changes.map((item) => {
-    const sequence = actions.markPageDirty(item.id);
+    const sequence = actions.documents.markPageDirty(item.id);
     const staged = staging.stage(
       {
         item,
@@ -64,7 +66,7 @@ export function stageHierarchy(
         mode: "edit",
       },
       scope.vault,
-      () => actions.ensurePageDocument(item.id),
+      () => actions.reading.ensurePageDocument(item.id),
       scope.assertScope,
     );
     return { ...staged, sequence };

@@ -1,0 +1,163 @@
+import { type ChangeEvent, type FocusEvent, type MouseEvent, useEffect, useState } from "react";
+import { publishShare, ExternalFileError } from "@/application/pages/share-snapshot.client";
+import { useVault } from "@/application/vault.client";
+import { Button } from "@/ui/primitives/button.client";
+import { Dialog } from "@/ui/primitives/dialog.client";
+import { IconButton } from "@/ui/primitives/icon-button.client";
+import { api } from "@veylo/api-client";
+import styles from "./document.module.css";
+
+function useShareAction() {
+  const vaultId = useVault(
+    (state) =>
+      state.session?.approved &&
+      state.session.userId === state.bundle?.id &&
+      !state.pendingKeys &&
+      state.bundle.vaults.find((vault) => vault.kind === "notes" && vault.id === state.workspaceId)
+        ?.id,
+  );
+  const [open, setOpen] = useState(false);
+  return { vaultId, open, show: () => setOpen(true), hide: () => setOpen(false) };
+}
+
+export function ShareAction({ pageId }: { pageId: string }) {
+  const { vaultId, open, show, hide } = useShareAction();
+  if (!vaultId) return null;
+  return (
+    <>
+      <IconButton name="link" size="row" label="閲覧リンクを管理" onClick={show} />
+      {open && <ShareDialog vaultId={vaultId} pageId={pageId} close={hide} />}
+    </>
+  );
+}
+
+type Share = Awaited<ReturnType<typeof api.v1.shares.list>>[number];
+function useShares(vaultId: string, pageId: string) {
+  const [shares, setShares] = useState<Share[]>([]);
+  const [link, setLink] = useState<{ id: string; url: string }>();
+  const [days, setDays] = useState("7");
+  const [busy, setBusy] = useState(true);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let active = true;
+    api.v1.shares
+      .list(vaultId, pageId)
+      .then((rows) => {
+        if (active) setShares(rows);
+        return;
+      })
+      .catch(() => {
+        if (active) setMessage("リンク一覧を取得できません。再度開いてください。");
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [vaultId, pageId]);
+  const change = async (remove?: string) => {
+    setBusy(true);
+    setMessage("");
+    try {
+      if (remove) {
+        await api.v1.shares.revoke(remove);
+        setShares((rows) => rows.filter((row) => row.id !== remove));
+        if (link?.id === remove) setLink(undefined);
+      } else {
+        const createdAt = Date.now();
+        const expiresAt = days ? createdAt + Number(days) * 86_400_000 : null;
+        const result = await publishShare(vaultId, pageId, expiresAt);
+        setLink(result);
+        setShares((rows) => [{ id: result.id, createdAt, expiresAt }, ...rows]);
+      }
+    } catch (error) {
+      setMessage(
+        error instanceof ExternalFileError
+          ? "外部ファイルは共有できません。メモに直接添付してください。"
+          : error instanceof RangeError
+            ? "添付を含むメモの容量が上限を超えています。"
+            : "リンクを更新できません。同期状態とリンク一覧を確認してください。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const publish = () => change();
+  const revoke = (event: MouseEvent<HTMLButtonElement>) => change(event.currentTarget.value);
+  const expiry = (event: ChangeEvent<HTMLSelectElement>) => setDays(event.target.value);
+  const copy = async () => {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setMessage("コピーしました");
+    } catch {
+      setMessage("リンクを選択してコピーしてください。");
+    }
+  };
+  return { shares, link, days, busy, message, publish, revoke, expiry, copy };
+}
+
+const selectLink = (event: FocusEvent<HTMLInputElement>) => event.target.select();
+function ShareDialog({
+  vaultId,
+  pageId,
+  close,
+}: {
+  vaultId: string;
+  pageId: string;
+  close: () => void;
+}) {
+  const { shares, link, days, busy, message, publish, revoke, expiry, copy } = useShares(
+    vaultId,
+    pageId,
+  );
+  return (
+    <Dialog title="閲覧リンクを管理" close={close}>
+      <div className={styles.sharing}>
+        <p>
+          リンクを知る全員が、発行時のタイトル・本文・添付を閲覧できます。編集や削除は反映されません。削除前に共有を停止してください。SNS
+          のプレビューは固定テキストです。
+        </p>
+        <div>
+          <label>
+            有効期限{" "}
+            <select disabled={busy} value={days} onChange={expiry}>
+              <option value="1">1日</option>
+              <option value="7">7日</option>
+              <option value="30">30日</option>
+              <option value="">無期限</option>
+            </select>
+          </label>
+          <Button label="リンクを発行" variant="primary" disabled={busy} onClick={publish} />
+        </div>
+        {link && (
+          <>
+            <span>鍵を含むリンクはここでのみコピーできます。</span>
+            <div>
+              <input aria-label="閲覧リンク" readOnly value={link.url} onFocus={selectLink} />
+              <Button label="コピー" onClick={copy} />
+            </div>
+          </>
+        )}
+        {message && <output>{message}</output>}
+        {shares.map((row) => (
+          <div key={row.id}>
+            <span>
+              {new Date(row.createdAt).toLocaleString()} 発行 · {row.id.slice(0, 8)}
+              <br />
+              {row.expiresAt ? new Date(row.expiresAt).toLocaleString() + " まで" : "無期限"}
+            </span>
+            <Button
+              label="共有を停止"
+              variant="destructive"
+              disabled={busy}
+              value={row.id}
+              onClick={revoke}
+            />
+          </div>
+        ))}
+      </div>
+    </Dialog>
+  );
+}

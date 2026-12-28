@@ -11,8 +11,6 @@ import {
   type PasskeyKey,
 } from "@/application/account/passkeys.client";
 import { APPROVAL_CONFIRMATION_REQUIRED } from "@/application/account/vault-account-approval.client";
-import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
-import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   type RegisteredCloudAccount,
   registerExistingVaultAccount,
@@ -31,8 +29,8 @@ import {
   peekAccountDeviceIdentity,
 } from "@/application/devices/device-identity.client";
 import { loadApprovalRequest } from "@/application/devices/device-trust.client";
-import { type VaultActions } from "@/application/vault-actions.client";
-import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault-core.client";
+import { type VaultAccountAuthDependencies } from "@/application/vault-dependencies.client";
+import { isDeviceRevokedError, isReauthRequiredError } from "@/application/vault-error.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import { type DeviceKeyPair } from "@veylo/crypto";
@@ -66,11 +64,7 @@ type ConnectedAccountPayload = ConnectedAccountResult & {
 export class VaultAccountAuth {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
-    private related: () => {
-      session: VaultAccountSession;
-      keys: VaultAccountKeys;
-    },
+    private actions: VaultAccountAuthDependencies,
   ) {}
 
   connect = async (
@@ -80,7 +74,7 @@ export class VaultAccountAuth {
     displayName?: string,
   ) => {
     await this.runtime.initializing;
-    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    await this.runtime.syncDone?.catch(this.actions.sync.reportSyncFailure);
     if (!navigator.onLine) throw new Error("パスキーで開くにはインターネット接続が必要です");
     if (mode === "login" && this.runtime.pendingPasskey && useVault.getState().session?.approved) {
       await this.finishLogin();
@@ -99,13 +93,13 @@ export class VaultAccountAuth {
     );
     if (!connected.approved) return;
     if (mode === "login") await this.finishLogin();
-    else await this.actions().syncNow();
+    else await this.actions.sync.syncNow();
   };
 
   private async reauthenticateAndSyncKeys(store: LocalStore, epoch: number) {
     const credential = await assertPasskey(true, store);
-    this.actions().assertNotLocked(epoch);
-    await this.actions().connectKeys();
+    this.actions.transition.assertNotLocked(epoch);
+    await this.actions.keys.connectKeys();
     return credential;
   }
 
@@ -118,7 +112,7 @@ export class VaultAccountAuth {
       throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
     }
     const credential = await this.reauthenticateAndSyncKeys(store, epoch);
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     if (accountEpoch !== this.runtime.accountGeneration) {
       throw new Error("保管庫はロックされています");
     }
@@ -134,8 +128,8 @@ export class VaultAccountAuth {
     });
     if (!vakBytes) throw new Error(MISSING_GRANT_MESSAGE);
     try {
-      this.actions().assertNotLocked(epoch);
-      await this.actions().openWithAccessKey(vakBytes, epoch, pendingKeys);
+      this.actions.transition.assertNotLocked(epoch);
+      await this.actions.lifecycle.openWithAccessKey(vakBytes, epoch, pendingKeys);
       await maybeUploadSelfGrant(store, session, vakBytes, {
         accessKeyVersion: target.passkeyAccess.keyVersion,
       });
@@ -146,14 +140,14 @@ export class VaultAccountAuth {
 
   unlockWithPasskey = async () => {
     await this.runtime.initializing;
-    await this.runtime.syncDone?.catch(this.actions().reportSyncFailure);
+    await this.runtime.syncDone?.catch(this.actions.sync.reportSyncFailure);
     const store = this.runtime.requireStore();
     const epoch = this.runtime.lockGeneration;
     const isCloud =
-      (await this.related().keys.isRegisteredVault(store)) || Boolean(useVault.getState().session);
+      (await this.actions.keys.isRegisteredVault(store)) || Boolean(useVault.getState().session);
     if (!isCloud) {
       await withSessionChange(() =>
-        unlockLocalPasskeyVault({ runtime: this.runtime, store, epoch, actions: this.actions() }),
+        unlockLocalPasskeyVault({ runtime: this.runtime, store, epoch, actions: this.actions }),
       );
       return;
     }
@@ -163,8 +157,8 @@ export class VaultAccountAuth {
           runtime: this.runtime,
           store,
           epoch,
-          actions: this.actions(),
-          loadPending: this.related().keys.pendingKeys,
+          actions: this.actions,
+          loadPending: this.actions.keys.pendingKeys,
         }),
       );
       return;
@@ -174,13 +168,13 @@ export class VaultAccountAuth {
       await withSessionChange(() => this.unlockApprovedSession(epoch));
     } catch (error) {
       if (isDeviceRevokedError(error)) {
-        await this.related().session.lockRevokedDevice(true);
+        await this.actions.session.lockRevokedDevice(true);
       } else if (error instanceof ApiError && error.status === 401) {
-        this.related().session.clearCloudSession();
+        this.actions.session.clearCloudSession();
       }
       throw error;
     }
-    this.actions().syncInBackground();
+    this.actions.sync.syncInBackground();
   };
 
   private async resumePendingUnlock() {
@@ -211,7 +205,7 @@ export class VaultAccountAuth {
   private async syncBoundAccountState(store: LocalStore, session: Session) {
     const [storedBundle, storedPendingKeys] = await Promise.all([
       store.bundle(),
-      this.related().keys.pendingKeys(store),
+      this.actions.keys.pendingKeys(store),
     ]);
     set({
       bundle: storedBundle,
@@ -225,7 +219,7 @@ export class VaultAccountAuth {
   }
 
   private async persistConnectedBundle(p: ConnectedAccountPayload, bundle: KeyBundle) {
-    await this.related().keys.saveKeyBundle(p.store, bundle, {
+    await this.actions.keys.saveKeyBundle(p.store, bundle, {
       version: 1,
       epoch: p.epoch,
       accountEpoch: p.accountEpoch,
@@ -252,11 +246,11 @@ export class VaultAccountAuth {
     if (p.bundle?.passkeyAccess) await this.persistConnectedBundle(p, p.bundle);
     const approval =
       p.mode === "login"
-        ? await this.related().session.sessionApproval(p.store, p.session, p.priorIdentity)
+        ? await this.actions.session.sessionApproval(p.store, p.session, p.priorIdentity)
         : { fingerprint: p.devicePair.fingerprint, request: undefined };
-    this.related().session.applyConnectedSession(p.session, approval.fingerprint, approval.request);
+    this.actions.session.applyConnectedSession(p.session, approval.fingerprint, approval.request);
     if (p.mode === "login" && p.epoch === this.runtime.lockGeneration) {
-      this.related().session.rememberPendingUnlock(p.session, p.epoch, p.key);
+      this.actions.session.rememberPendingUnlock(p.session, p.epoch, p.key);
     }
     this.runtime.lockChannel?.postMessage("session");
     return p.session;
@@ -270,7 +264,7 @@ export class VaultAccountAuth {
     epoch: number;
   }) {
     const { mode, epoch } = params;
-    this.related().session.clearPendingPasskey();
+    this.actions.session.clearPendingPasskey();
     const existingStore = this.runtime.store;
     const {
       session,
@@ -285,9 +279,9 @@ export class VaultAccountAuth {
     const store = existingStore ?? (await this.runtime.openStore(session.userId));
     const accountEpoch = this.runtime.accountGeneration;
     const priorIdentity = mode === "login" ? await loadDeviceIdentity(store) : undefined;
-    if (!(await this.related().session.acceptSession(store, session))) {
+    if (!(await this.actions.session.acceptSession(store, session))) {
       if (!existingStore) this.runtime.closeStore();
-      this.related().session.clearCloudSession();
+      this.actions.session.clearCloudSession();
       await api.v1.logout();
       this.runtime.lockChannel?.postMessage("session");
       throw new Error("このローカル保管庫は別のアカウントに接続されています");
@@ -335,7 +329,7 @@ export class VaultAccountAuth {
     if (params.mode === "login") return this.loginCloudPasskey(params.existingStore);
     return registerExistingVaultAccount({
       runtime: this.runtime,
-      actions: this.actions(),
+      actions: this.actions,
       existingStore: params.existingStore,
       recoveryKey: params.recoveryKey,
       passkeyName: params.passkeyName,
@@ -345,7 +339,7 @@ export class VaultAccountAuth {
   }
 
   private async finishLogin() {
-    await this.actions().syncNow();
+    await this.actions.sync.syncNow();
     await this.continuePasskeyOpen(true);
   }
 
@@ -378,26 +372,30 @@ export class VaultAccountAuth {
     const { session } = useVault.getState();
     if (!store || !session || (await this.requiresApproval(store, session))) return;
     const proof = this.runtime.pendingPasskey;
-    this.related().session.clearPendingPasskey();
+    this.actions.session.clearPendingPasskey();
     const state = useVault.getState();
     const ready = this.canAutoOpen(state, proof);
     if (!ready) return;
-    this.actions().assertNotLocked(ready.proof.epoch);
+    this.actions.transition.assertNotLocked(ready.proof.epoch);
     const vakBytes = await this.unwrapForAutoOpen(store, ready, explicit, state.bundle);
     if (!vakBytes) {
       if (explicit) throw new Error(MISSING_GRANT_MESSAGE);
       return;
     }
     try {
-      this.actions().assertNotLocked(ready.proof.epoch);
-      await this.actions().openWithAccessKey(vakBytes, ready.proof.epoch, state.pendingKeys);
+      this.actions.transition.assertNotLocked(ready.proof.epoch);
+      await this.actions.lifecycle.openWithAccessKey(
+        vakBytes,
+        ready.proof.epoch,
+        state.pendingKeys,
+      );
       await maybeUploadSelfGrant(store, ready.session, vakBytes, {
         accessKeyVersion: ready.target.passkeyAccess?.keyVersion,
       });
     } finally {
       vakBytes.fill(0);
     }
-    this.actions().syncInBackground();
+    this.actions.sync.syncInBackground();
   }
 
   private canAutoOpen(

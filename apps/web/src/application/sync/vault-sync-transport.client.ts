@@ -2,10 +2,13 @@ import {
   recoverRegisteredAttachment,
   putPendingAttachment,
 } from "@/application/attachments/registered-attachment.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
+import { type VaultReading } from "@/application/pages/vault-reading.client";
 import { resumePqNotes } from "@/application/sync/pq-notes.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultScope } from "@/application/vault-scope.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { type VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import {
   canPublishWorkspaceItem,
   holdWorkspaceAttachment,
@@ -27,6 +30,13 @@ import {
 import { type LocalStore, pendingDraftKeyVersion } from "@veylo/storage";
 import { synchronize } from "@veylo/sync";
 
+type Dependencies = {
+  reading: Pick<VaultReading, "refresh" | "validateIncomingItem">;
+  scope: Pick<VaultScope, "notesVault" | "personalVault">;
+  transition: Pick<VaultTransitions, "assertOpenGeneration">;
+  workspaces: Pick<VaultWorkspaces, "cachedWorkspaces">;
+};
+
 type PendingAttachment = { id: string; asset: Attachment; uploaded: number };
 type AttachmentTarget = {
   vaultId: string;
@@ -39,7 +49,7 @@ type AttachmentTarget = {
 export class VaultSyncTransport {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: Dependencies,
   ) {}
 
   syncForBackup = async () => {
@@ -47,7 +57,7 @@ export class VaultSyncTransport {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const assertCurrent = () => {
-      this.actions().assertOpenGeneration(epoch);
+      this.actions.transition.assertOpenGeneration(epoch);
       if (accountEpoch !== this.runtime.accountGeneration) {
         throw new Error("保管庫はロックされています");
       }
@@ -55,8 +65,8 @@ export class VaultSyncTransport {
     await this.runtime.syncDone?.catch(() => {});
     assertCurrent();
     const store = this.runtime.requireStore();
-    const currentVaultId = requireValue(this.actions().notesVault()).id;
-    const cached = await this.actions().cachedWorkspaces(store);
+    const currentVaultId = requireValue(this.actions.scope.notesVault()).id;
+    const cached = await this.actions.workspaces.cachedWorkspaces(store);
     assertCurrent();
     const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
     for (const { id, access, revoked, keyPending } of workspaces) {
@@ -71,7 +81,7 @@ export class VaultSyncTransport {
       if (id === currentVaultId && changedIds.length) {
         await this.runtime.writes.catch(() => {});
         assertCurrent();
-        await this.actions().refresh({ ids: changedIds });
+        await this.actions.reading.refresh({ ids: changedIds });
         assertCurrent();
       }
     }
@@ -97,14 +107,14 @@ export class VaultSyncTransport {
           if (floor > 1 && (await pendingDraftKeyVersion(store.revisions, queued.item)) < floor) {
             continue;
           }
-          await this.actions().validateIncomingItem(queued.item);
+          await this.actions.reading.validateIncomingItem(queued.item);
           const value = await decryptItem(itemKey(this.runtime.keys, queued.item), queued.item);
           const item = await encryptPage(
             requireValue(this.runtime.keys.get(vaultId)),
             { vaultId, keyVersion: version, id: queued.item.id, deleted: queued.item.deleted },
             value,
           );
-          this.actions().assertOpenGeneration(epoch);
+          this.actions.transition.assertOpenGeneration(epoch);
           if (accountEpoch !== this.runtime.accountGeneration) {
             throw new Error("保管庫はロックされています");
           }
@@ -164,7 +174,7 @@ export class VaultSyncTransport {
     } finally {
       bytes.fill(0);
     }
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     await this.updatePendingAttachment(store, row, { asset, uploaded: 0 }, accountEpoch);
     return asset;
   }
@@ -201,7 +211,7 @@ export class VaultSyncTransport {
 
   private resolveSyncTarget(vaultId: string, workspaces: Workspace[]) {
     const shared = workspaces.find((w) => w.id === vaultId && w.access && !w.revoked);
-    const personal = requireValue(this.actions().personalVault());
+    const personal = requireValue(this.actions.scope.personalVault());
     if ((vaultId !== personal.id && !shared) || shared?.keyPending) return null;
     return {
       shared,
@@ -262,7 +272,7 @@ export class VaultSyncTransport {
           vaultId,
           version,
           runtime: this.runtime,
-          validate: (item) => this.actions().validateIncomingItem(item),
+          validate: (item) => this.actions.reading.validateIncomingItem(item),
           assertCurrent,
         },
         () => sync(true),
@@ -312,6 +322,6 @@ export class VaultSyncTransport {
     if (version !== undefined && item.keyVersion > version) {
       throw new ApiError(422, { error: "KEY_REFRESH_REQUIRED" });
     }
-    return this.actions().validateIncomingItem(item, true);
+    return this.actions.reading.validateIncomingItem(item, true);
   };
 }

@@ -172,7 +172,8 @@ self.addEventListener("fetch", (event) => {
   ) {
     return;
   }
-  // An approval URL must never boot the generic cached application shell.
+  // An approval or share URL must never boot the generic cached application shell.
+  if (url.pathname.startsWith("/s/")) return;
   if (url.pathname === "/device-approval" || url.pathname.startsWith("/device-approval/")) return;
   if (url.pathname === "/sw.js") return;
   if (event.request.mode === "navigate") {

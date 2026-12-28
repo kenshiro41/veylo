@@ -11,7 +11,9 @@ import { D1AccountRepository } from "@veylo/db";
 import { requireValue } from "@veylo/shared";
 export interface Env {
   DB: D1Database;
+  ERASURE_LEDGER?: Env["FILES"];
   FILES: {
+    list?(options: { prefix: string; limit: number }): Promise<{ objects: unknown[] }>;
     get(key: string): Promise<{ text(): Promise<string> } | null>;
     put(
       key: string,
@@ -34,6 +36,7 @@ export interface Env {
   WORKSPACE_DEPARTURE_REVIEW?: "1";
   WORKSPACE_KEY_DISTRIBUTION?: "review";
   RECOVERY_MANAGEMENT?: "review";
+  ACCOUNT_ERASURE?: "review";
   RP_ID: string;
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY: string;
