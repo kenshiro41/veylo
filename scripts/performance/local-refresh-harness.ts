@@ -281,19 +281,19 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
   // 1. unlockFullRefresh
   operations.push(
     await measureOp("unlockFullRefresh", async () => {
-      await actions.openVault(initial.recoveryKey);
+      await actions.lifecycle.openVault(initial.recoveryKey);
     }),
   );
 
   // 2. switchToSmallVault
   operations.push(
     await measureOp("switchToSmallVault", async () => {
-      await actions.switchWorkspace(shared.id);
+      await actions.workspaces.switchWorkspace(shared.id);
     }),
   );
 
   // Switch back to personal vault before single-page sync test
-  await actions.switchWorkspace(personalVaultId);
+  await actions.workspaces.switchWorkspace(personalVaultId);
 
   // 3. singlePageSyncRefresh: 1 local update + 1 remote sync event pull
   const targetPage = requireValue(personalSeed.plain[1]);
@@ -331,7 +331,7 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
 
   operations.push(
     await measureOp("singlePageSyncRefresh", async () => {
-      await actions.syncNow();
+      await actions.sync.syncNow();
     }),
   );
   Reflect.deleteProperty(navigator, "onLine");
@@ -349,7 +349,7 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
         if (ensure) {
           await ensure(id);
         } else {
-          actions.pageDocument(id);
+          actions.documents.pageDocument(id);
         }
       }
     }),
@@ -393,7 +393,7 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
     await store.meta.bulkPut(navEntries.slice(i, i + 500));
   }
   // Warm initial refresh so navigation cache (if any) is populated
-  await actions.refresh();
+  await actions.reading.refresh();
 
   // Now update 1 navigation entry and refresh
   const updatedNavId = requireValue(personalSeed.plain[2]).id;
@@ -429,12 +429,12 @@ window.runLocalRefreshBench = async (personalPages: number, sharedPages: number)
 
   operations.push(
     await measureOp("selectiveNavSingleUpdate", async () => {
-      const refreshFn = actions.refresh as (opts?: { ids?: Iterable<string> }) => Promise<void>;
+      const refreshFn = actions.reading.refresh as (opts?: { ids?: Iterable<string> }) => Promise<void>;
       await refreshFn({ ids: [updatedNavId] });
     }),
   );
 
-  await actions.lockVault();
+  await actions.lifecycle.lockVault();
   runtime.closeStore();
   runtime.lockChannel?.close();
   await deleteAllAccountStores();

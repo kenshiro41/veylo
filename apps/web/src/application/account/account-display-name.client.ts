@@ -4,7 +4,8 @@ import {
   signalPasskeyUserDetails,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { decryptAccountDisplayName, encryptAccountDisplayName, type Unlocked } from "@veylo/crypto";
@@ -16,6 +17,11 @@ import {
   type Session,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
+
+type Dependencies = {
+  keys: Pick<VaultAccountKeys, "requireKeyChangeCloud">;
+  transition: Pick<VaultTransitions, "assertNotLocked">;
+};
 
 const set = useVault.setState;
 
@@ -107,8 +113,11 @@ export function isActiveApprovedCloudVault(guard: ActiveVaultGuard) {
   );
 }
 
-export function assertActiveApprovedCloudVault(guard: ActiveVaultGuard, actions: VaultActions) {
-  actions.assertNotLocked(guard.lockEpoch);
+export function assertActiveApprovedCloudVault(
+  guard: ActiveVaultGuard,
+  actions: Pick<Dependencies, "transition">,
+) {
+  actions.transition.assertNotLocked(guard.lockEpoch);
   if (!isActiveApprovedCloudVault(guard)) {
     throw new Error("承認済みのクラウドアカウントで保管庫を開いてください");
   }
@@ -265,12 +274,12 @@ export async function reconcileSessionDisplayName(
 
 export async function updateCloudAccountDisplayName(
   runtime: VaultRuntime,
-  actions: VaultActions,
+  actions: Dependencies,
   displayName: string,
 ): Promise<PasskeySignalResult> {
   const normalized = v.parse(accountDisplayNameSchema, displayName);
   const applied = await withSessionChange(async () => {
-    await actions.requireKeyChangeCloud();
+    await actions.keys.requireKeyChangeCloud();
     const store = runtime.requireStore();
     const { bundle, session } = useVault.getState();
     if (!bundle || !session?.approved || session.userId !== bundle.id) {

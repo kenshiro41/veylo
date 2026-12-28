@@ -52,6 +52,7 @@ test("未ログインで発行時のメモだけを閲覧でき、停止後は�
   const requests: string[] = [];
   guest.on("request", (request) => requests.push(request.url()));
   const response = await guest.goto(link);
+  expect(response?.headers()["cache-control"]).toContain("no-store");
   expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
   expect(response?.headers()["x-robots-tag"]).toContain("noindex");
   await expect(guest.getByRole("heading", { name: title })).toBeVisible();

@@ -1,8 +1,10 @@
 import * as v from "valibot";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
+import { type VaultReading } from "@/application/pages/vault-reading.client";
 import { type SyncWork } from "@/application/sync/sync-work.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultScope } from "@/application/vault-scope.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import {
   canPublishWorkspaceItem,
@@ -19,10 +21,16 @@ import {
   type Conflict,
 } from "@veylo/storage";
 
+type Dependencies = {
+  reading: Pick<VaultReading, "assertPageIdentity">;
+  scope: Pick<VaultScope, "notesVault">;
+  transition: Pick<VaultTransitions, "isOpenGeneration">;
+};
+
 export class VaultSyncConflicts {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: Dependencies,
     private request: (work: SyncWork) => void,
   ) {}
 
@@ -121,7 +129,7 @@ export class VaultSyncConflicts {
       conflict.remote,
     );
     if (
-      !this.actions().isOpenGeneration(epoch) ||
+      !this.actions.transition.isOpenGeneration(epoch) ||
       accountEpoch !== this.runtime.accountGeneration
     ) {
       return;
@@ -165,7 +173,7 @@ export class VaultSyncConflicts {
     const remote = crdt.loadPage(remoteValue, conflict.remote.revisionId, conflict.remote.deleted);
     let candidate: PageDocument | undefined;
     try {
-      this.actions().assertPageIdentity(
+      this.actions.reading.assertPageIdentity(
         remote,
         row.id,
         conflict.remote.deleted,
@@ -203,7 +211,7 @@ export class VaultSyncConflicts {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const currentKeys = this.runtime.keys;
-    const vault = requireValue(this.actions().notesVault());
+    const vault = requireValue(this.actions.scope.notesVault());
     const key = requireValue(currentKeys.get(vault.id));
     const merge = this.runtime.writes
       .catch(() => {})

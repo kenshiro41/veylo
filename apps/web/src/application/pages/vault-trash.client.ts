@@ -6,7 +6,7 @@ import {
   navigationPrefix,
   openNavigation,
 } from "@/application/sync/vault-stream.client";
-import type { VaultActions } from "@/application/vault-actions.client";
+import { type VaultTrashDependencies } from "@/application/vault-dependencies.client";
 import {
   assertWorkspaceWritable,
   useVault,
@@ -30,19 +30,19 @@ const changed = () => new Error("削除したページが変更されました�
 export class VaultTrash {
   constructor(
     private runtime: VaultRuntime,
-    private actions: VaultActions,
+    private actions: VaultTrashDependencies,
   ) {}
 
   private scope() {
     const { runtime, actions } = this;
     const { generation, accountGeneration, lockGeneration } = runtime;
     const { accountId, workspaceId } = useVault.getState();
-    const vault = requireValue(actions.notesVault());
+    const vault = requireValue(actions.scope.notesVault());
     const assertCurrent = () => {
-      actions.assertOpenGeneration(generation);
-      actions.assertNotLocked(lockGeneration);
+      actions.transition.assertOpenGeneration(generation);
+      actions.transition.assertNotLocked(lockGeneration);
       const state = useVault.getState();
-      const current = actions.notesVault();
+      const current = actions.scope.notesVault();
       if (
         runtime.changingWorkspace ||
         runtime.accountGeneration !== accountGeneration ||
@@ -51,7 +51,7 @@ export class VaultTrash {
         current?.id !== vault.id ||
         current.keyVersion !== vault.keyVersion ||
         (workspaceId && workspaceId !== vault.id) ||
-        (vault.id !== actions.personalVault()?.id &&
+        (vault.id !== actions.scope.personalVault()?.id &&
           !state.workspaces.some(
             (w) => w.id === vault.id && !w.revoked && (w.access || w.grantRequired),
           ))
@@ -68,7 +68,7 @@ export class VaultTrash {
     assertCurrent();
     const page = requireValue(this.runtime.crdt).loadPage(value, item.revisionId, true);
     try {
-      this.actions.assertPageIdentity(page, id, true, "削除情報が一致しません");
+      this.actions.reading.assertPageIdentity(page, id, true, "削除情報が一致しません");
       return page;
     } catch (error) {
       page.doc.destroy();
@@ -130,9 +130,9 @@ export class VaultTrash {
     check();
     await runtime.flushWrites();
     check();
-    actions.assertSaved();
+    actions.documents.assertSaved();
     if (revisionId.startsWith("nav:")) {
-      await actions.hydratePages([id], "trash");
+      await actions.sync.hydratePages([id], "trash");
       check();
     }
     const write = runtime.writes.then(async () => {
@@ -176,9 +176,9 @@ export class VaultTrash {
     runtime.writes = write.catch(() => {});
     await write;
     assertCurrent();
-    await actions.refresh({ ids: [id] });
+    await actions.reading.refresh({ ids: [id] });
     assertCurrent();
-    if (runtime.socket && navigator.onLine) actions.syncInBackground({ work: { push: true } });
+    if (runtime.socket && navigator.onLine) actions.sync.syncInBackground({ work: { push: true } });
   };
 }
 

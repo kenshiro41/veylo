@@ -10,7 +10,7 @@ import { VaultStream } from "@/application/sync/vault-stream.client";
 import { VaultSyncConflicts } from "@/application/sync/vault-sync-conflicts.client";
 import { VaultSyncStatus, selectedPageId } from "@/application/sync/vault-sync-status.client";
 import { VaultSyncTransport } from "@/application/sync/vault-sync-transport.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultSyncDependencies } from "@/application/vault-dependencies.client";
 import { type VaultRuntime, useVault, isWorkspaceReadOnly } from "@/application/vault-state.client";
 import { preservePendingWorkspaces } from "@/application/workspaces/workspace-list.client";
 import { ApiError, isApiErrorCode } from "@veylo/api-client";
@@ -32,50 +32,39 @@ export class VaultSync {
   private requested: SyncWork = {};
   private stream: VaultStream;
   private status: VaultSyncStatus;
-  mergeConflictPage: VaultSyncConflicts["mergeConflictPage"];
-  mergeConflict: VaultSyncConflicts["mergeConflict"];
-  mergeConflicts: VaultSyncConflicts["mergeConflicts"];
+  private conflicts: VaultSyncConflicts;
+  private transport: VaultSyncTransport;
   syncHint: VaultSyncStatus["syncHint"];
   syncStatus: VaultSyncStatus["syncStatus"];
   syncSelection: VaultSyncStatus["syncSelection"];
   syncUpdate: VaultSyncStatus["syncUpdate"];
   syncForBackup: VaultSyncTransport["syncForBackup"];
-  upgradeQueuedItems: VaultSyncTransport["upgradeQueuedItems"];
-  uploadPendingAttachment: VaultSyncTransport["uploadPendingAttachment"];
-  syncVault: VaultSyncTransport["syncVault"];
-
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultSyncDependencies,
   ) {
-    const conflicts = new VaultSyncConflicts(runtime, actions, (work) => this.request(work));
+    this.conflicts = new VaultSyncConflicts(runtime, actions, (work) => this.request(work));
     this.status = new VaultSyncStatus(runtime, actions, this.syncInBackground);
-    const transport = new VaultSyncTransport(runtime, actions);
+    this.transport = new VaultSyncTransport(runtime, actions);
     this.stream = new VaultStream(
       runtime,
-      (item) => transport.validateSyncItem(item),
-      (error) => this.actions().report(error),
+      (item) => this.transport.validateSyncItem(item),
+      (error) => this.actions.errors.report(error),
       (vaultId, event, metadata) =>
-        this.actions().cacheVerifiedNavigation(vaultId, event, metadata),
+        this.actions.reading.cacheVerifiedNavigation(vaultId, event, metadata),
     );
-    this.mergeConflictPage = conflicts.mergeConflictPage;
-    this.mergeConflict = conflicts.mergeConflict;
-    this.mergeConflicts = conflicts.mergeConflicts;
     this.syncHint = this.status.syncHint;
     this.syncStatus = this.status.syncStatus;
     this.syncSelection = this.status.syncSelection;
     this.syncUpdate = this.status.syncUpdate;
-    this.syncForBackup = transport.syncForBackup;
-    this.upgradeQueuedItems = transport.upgradeQueuedItems;
-    this.uploadPendingAttachment = transport.uploadPendingAttachment;
-    this.syncVault = transport.syncVault;
+    this.syncForBackup = this.transport.syncForBackup;
   }
 
   reportSyncFailure = (error: unknown) => {
     if (useVault.getState().session) set({ syncStatus: "同期を再試行します" }); // Network failures keep the outbox and use the retry indicator; other failures need a notice.
     if (!(error instanceof TypeError)) {
       reportFrontendException(error, { category: "sync", operation: "sync_pull" });
-      this.actions().report(error);
+      this.actions.errors.report(error);
     }
   };
 
@@ -117,14 +106,14 @@ export class VaultSync {
 
   private retryInitialization() {
     if (!this.runtime.retryInitialization || useVault.getState().session) return false;
-    this.actions().initialize().catch(this.reportSyncFailure);
+    this.actions.lifecycle.initialize().catch(this.reportSyncFailure);
     return true;
   }
 
   private checkPendingApproval() {
     const { session } = useVault.getState();
     if (!session || session.approved) return false;
-    this.actions().checkApproval().catch(this.reportSyncFailure);
+    this.actions.approval.checkApproval().catch(this.reportSyncFailure);
     return true;
   }
 
@@ -209,7 +198,7 @@ export class VaultSync {
       await this.status.verifySession(work, session);
       if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
     }
-    if (work.keys) await this.actions().connectKeys();
+    if (work.keys) await this.actions.keys.connectKeys();
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
     if (!this.status.isVaultOpenForSync()) {
       if (lockEpoch !== this.runtime.lockGeneration && !useVault.getState().pendingKeys) {
@@ -228,7 +217,7 @@ export class VaultSync {
     accountEpoch = this.runtime.accountGeneration,
   ) => {
     if (!(await this.prepareSyncSession(work, lockEpoch, session, accountEpoch))) return false;
-    if (work.workspaces) await this.actions().loadWorkspaces(true, work.workspaceList);
+    if (work.workspaces) await this.actions.workspaces.loadWorkspaces(true, work.workspaceList);
     if (!this.status.isSameApprovedSession(session, accountEpoch)) return false;
     this.status.assertOpenSyncScope(lockEpoch);
     const epoch = this.runtime.generation;
@@ -248,7 +237,7 @@ export class VaultSync {
     const pendingAttachmentVaultIds = (
       await store.attachments.where("uploaded").equals(0).toArray()
     ).map((r) => r.asset.vaultId);
-    const personal = PQ_REVIEW && this.actions().personalVault()?.id;
+    const personal = PQ_REVIEW && this.actions.scope.personalVault()?.id;
     if (personal && (await store.meta.get(pqNotesKey(personal)))) pendingVaultIds.push(personal);
     return new Set([currentVaultId, ...pendingVaultIds, ...pendingAttachmentVaultIds]);
   }
@@ -285,8 +274,8 @@ export class VaultSync {
   ) {
     const store = this.runtime.requireStore(session?.userId);
     const scope = { lockEpoch, epoch: this.runtime.generation, accountEpoch, session };
-    const currentVaultId = requireValue(this.actions().notesVault()).id;
-    const cached = await this.actions().cachedWorkspaces(store);
+    const currentVaultId = requireValue(this.actions.scope.notesVault()).id;
+    const cached = await this.actions.workspaces.cachedWorkspaces(store);
     const workspaces = preservePendingWorkspaces(cached, useVault.getState().workspaces);
     const socket = this.runtime.socket?.selective ? this.runtime.socket : undefined;
     const pull = await this.shouldPullWorkspace(work, workspaces, currentVaultId, Boolean(socket));
@@ -316,7 +305,7 @@ export class VaultSync {
     for (const vaultId of await this.pendingSyncVaultIds(target.store, target.currentVaultId)) {
       if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) return changedIds;
       this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
-      const ids = await this.syncVault(vaultId, target, () => {
+      const ids = await this.transport.syncVault(vaultId, target, () => {
         this.status.assertOpenSyncScope(scope.lockEpoch, scope.epoch);
         if (!this.status.isSameApprovedSession(scope.session, scope.accountEpoch)) {
           throw new Error("アカウントが変更されました");
@@ -354,7 +343,8 @@ export class VaultSync {
 
   private isActiveOpenScope(epoch: number, accountEpoch: number) {
     return (
-      this.actions().isOpenGeneration(epoch) && accountEpoch === this.runtime.accountGeneration
+      this.actions.transition.isOpenGeneration(epoch) &&
+      accountEpoch === this.runtime.accountGeneration
     );
   }
 
@@ -380,11 +370,11 @@ export class VaultSync {
     changedIds: Set<string>,
   ) {
     if (!isWorkspaceReadOnly(useVault.getState())) {
-      for (const id of await this.mergeConflicts()) changedIds.add(id);
+      for (const id of await this.conflicts.mergeConflicts()) changedIds.add(id);
     }
     await this.runtime.writes.catch(() => {});
     if (!this.isActiveOpenScope(scope.epoch, scope.accountEpoch)) return;
-    await this.actions().refresh({ ids: changedIds });
+    await this.actions.reading.refresh({ ids: changedIds });
   }
 
   private throwIfLockedMidSync(error: unknown, lockEpoch: number, accountEpoch: number) {

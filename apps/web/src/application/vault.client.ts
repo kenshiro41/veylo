@@ -3,26 +3,11 @@ import {
   listDevicesAndRememberRevocations as listAccountDevices,
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
+import { handleLockChannelEvent } from "@/application/lifecycle/lock-channel.client";
 import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
-import { handleLockChannelEvent, type VaultActions } from "@/application/vault-actions.client";
+import { createVaultFeatures } from "@/application/vault-features.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { useVault } from "@/application/vault-state.client";
-import { createAdmissionActions } from "./workspaces/workspace-admission.client";
-import { createOwnerRecoveryActions } from "./workspaces/workspace-owner-reset.client";
-export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
-export { reauthenticate } from "@/application/account/passkeys.client";
-export { generateRecoveryKey } from "@veylo/crypto";
-import { VaultAccount } from "@/application/account/vault-account.client";
-import { VaultAttachments } from "@/application/attachments/vault-attachments.client";
-import { VaultDevices } from "@/application/devices/vault-devices.client";
-import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
-import { VaultHistory } from "@/application/pages/vault-history.client";
-import { VaultPages } from "@/application/pages/vault-pages.client";
-import { VaultReading } from "@/application/pages/vault-reading.client";
-import { VaultTrash } from "@/application/pages/vault-trash.client";
-import { VaultSync } from "@/application/sync/vault-sync.client";
-import { VaultCore } from "@/application/vault-core.client";
-import { VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import {
   copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
   listHeldWorkspaceDrafts as listHeldDrafts,
@@ -37,170 +22,98 @@ import {
 import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
-const lifecycleActions = new VaultLifecycle(runtime, () => actions);
-const workspacesActions = new VaultWorkspaces(runtime, () => actions);
+import { createAdmissionActions } from "./workspaces/workspace-admission.client";
+import { createOwnerRecoveryActions } from "./workspaces/workspace-owner-reset.client";
+
+export { errorMessage } from "@/application/vault-error.client";
+export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
+export { reauthenticate } from "@/application/account/passkeys.client";
+export { generateRecoveryKey } from "@veylo/crypto";
+
+const features = createVaultFeatures(runtime);
+const {
+  workspaces: workspacesActions,
+  transition,
+  reading,
+  sync,
+  approval,
+  errors,
+  keys,
+  lifecycle,
+  session,
+  logout: logoutActions,
+} = features;
+const draftActions = { transition, reading, sync };
+const channelActions = { approval, errors, keys, lifecycle, session, logout: logoutActions };
 const workspaceRosterActions = createWorkspaceRosterActions(runtime, workspacesActions);
 export const ownerRecoveryActions = createOwnerRecoveryActions(runtime, workspacesActions);
 export const workspaceAdmissionActions = createAdmissionActions(runtime, workspacesActions);
-const readingActions = new VaultReading(runtime, () => actions);
-const pagesActions = new VaultPages(runtime, () => actions);
-const syncActions = new VaultSync(runtime, () => actions);
-const accountActions = new VaultAccount(runtime, () => actions);
-const devicesActions = new VaultDevices(runtime, () => actions);
-const historyActions = new VaultHistory(runtime, () => actions);
-const attachmentsActions = new VaultAttachments(runtime, () => actions);
-const coreActions = new VaultCore(runtime, () => actions);
-const actions: VaultActions = {
-  initialize: lifecycleActions.initialize,
-  isOfflineOrUnauthenticated: lifecycleActions.isOfflineOrUnauthenticated,
-  initializeVault: lifecycleActions.initializeVault,
-  openLocalAccount: lifecycleActions.openLocalAccount,
-  closeLocalAccount: lifecycleActions.closeLocalAccount,
-  createLocalVault: lifecycleActions.createLocalVault,
-  createSyncedVault: lifecycleActions.createSyncedVault,
-  openVault: lifecycleActions.openVault,
-  openWithAccessKey: lifecycleActions.openWithAccessKey,
-  lockVault: lifecycleActions.lockVault,
-  rotate: lifecycleActions.rotate,
-  cachedWorkspaces: workspacesActions.cachedWorkspaces,
-  fetchWorkspaces: workspacesActions.fetchWorkspaces,
-  loadWorkspaces: workspacesActions.loadWorkspaces,
-  workspaceState: workspacesActions.workspaceState,
-  updateWorkspaces: workspacesActions.updateWorkspaces,
-  switchWorkspace: workspacesActions.switchWorkspace,
-  requireWorkspaceCloud: workspacesActions.requireWorkspaceCloud,
-  createWorkspace: workspacesActions.createWorkspace,
-  renameWorkspace: workspacesActions.renameWorkspace,
-  inviteToWorkspace: workspacesActions.inviteToWorkspace,
-  stopSharing: workspacesActions.stopSharing,
-  rotateWorkspaceKeys: workspacesActions.rotateWorkspaceKeys,
-  removeWorkspaceMembers: workspacesActions.removeWorkspaceMembers,
-  leaveWorkspace: workspacesActions.leaveWorkspace,
-  joinWorkspace: workspacesActions.joinWorkspace,
-  incomingCandidate: readingActions.incomingCandidate,
-  assertPageIdentity: readingActions.assertPageIdentity,
-  validateCandidatePage: readingActions.validateCandidatePage,
-  validateIncomingItem: readingActions.validateIncomingItem,
-  assertKnownVaultId: readingActions.assertKnownVaultId,
-  assertKnownVault: readingActions.assertKnownVault,
-  refreshPage: readingActions.refreshPage,
-  evictIdlePageDocuments: readingActions.evictIdlePageDocuments,
-  ensurePageDocument: readingActions.ensurePageDocument,
-  recordLocalSave: readingActions.recordLocalSave,
-  recordLoadedVault: readingActions.recordLoadedVault,
-  recordImportedPages: readingActions.recordImportedPages,
-  cacheVerifiedNavigation: readingActions.cacheVerifiedNavigation,
-  refresh: readingActions.refresh,
-  save: pagesActions.save,
-  restoreRevision: pagesActions.restoreRevision,
-  updatePage: pagesActions.updatePage,
-  saveEditorBody: pagesActions.saveEditorBody,
-  retryLocalSaves: pagesActions.retryLocalSaves,
-  add: pagesActions.add,
-  movePage: pagesActions.movePage,
-  importNotion: pagesActions.importNotion,
-  remove: pagesActions.remove,
-  mergeConflictPage: syncActions.mergeConflictPage,
-  mergeConflict: syncActions.mergeConflict,
-  mergeConflicts: syncActions.mergeConflicts,
-  reportSyncFailure: syncActions.reportSyncFailure,
-  syncInBackground: syncActions.syncInBackground,
-  syncNow: syncActions.syncNow,
-  syncHint: syncActions.syncHint,
-  syncStatus: syncActions.syncStatus,
-  syncSelection: syncActions.syncSelection,
-  syncUpdate: syncActions.syncUpdate,
-  hydratePages: syncActions.hydratePages,
-  syncForBackup: syncActions.syncForBackup,
-  hasPendingSync: syncActions.hasPendingSync,
-  resetSyncQueue: syncActions.resetSyncQueue,
-  pollSync: syncActions.pollSync,
-  resumeSync: syncActions.resumeSync,
-  shouldSyncAgain: syncActions.shouldSyncAgain,
-  syncIteration: syncActions.syncIteration,
-  upgradeQueuedItems: syncActions.upgradeQueuedItems,
-  uploadPendingAttachment: syncActions.uploadPendingAttachment,
-  syncVault: syncActions.syncVault,
-  runSync: syncActions.runSync,
-  connect: accountActions.connect,
-  unlockWithPasskey: accountActions.unlockWithPasskey,
-  approveDevice: devicesActions.approveDevice,
-  confirmDeviceApproval: accountActions.confirmDeviceApproval,
-  renewDeviceApproval: accountActions.renewDeviceApproval,
-  startOobApproval: accountActions.startOobApproval,
-  devicePairingCode: devicesActions.devicePairingCode,
-  pinPeerDevice: devicesActions.pinPeerDevice,
-  rejectDevice: devicesActions.rejectDevice,
-  revokeDevice: devicesActions.revokeDevice,
-  recoverDevice: devicesActions.recoverDevice,
-  registerRecoveryKey: devicesActions.registerRecoveryKey,
-  migrateToPasskey: accountActions.migrateToPasskey,
-  migrateLegacyLocalVault: accountActions.migrateLegacyLocalVault,
-  addPasskey: accountActions.addPasskey,
-  updateAccountDisplayName: accountActions.updateAccountDisplayName,
-  listLocalPasskeys: accountActions.listLocalPasskeys,
-  revokePasskey: accountActions.revokePasskey,
-  clearPendingPasskey: accountActions.clearPendingPasskey,
-  refreshSession: accountActions.refreshSession,
-  saveKeyBundle: accountActions.saveKeyBundle,
-  pendingKeys: accountActions.pendingKeys,
-  connectKeys: accountActions.connectKeys,
-  handleRemoteKeysUpdated: accountActions.handleRemoteKeysUpdated,
-  checkApproval: accountActions.checkApproval,
-  handlePendingApprovalOutcome: accountActions.handlePendingApprovalOutcome,
-  verifyMaster: accountActions.verifyMaster,
-  requireKeyChangeCloud: accountActions.requireKeyChangeCloud,
-  backup: accountActions.backup,
-  restore: accountActions.restore,
-  disconnect: accountActions.disconnect,
-  logout: accountActions.logout,
-  handleRemoteLogoutStart: accountActions.handleRemoteLogoutStart,
-  handleRemoteLogout: accountActions.handleRemoteLogout,
-  deleteLocalData: accountActions.deleteLocalData,
-  handleRemoteDeleteLocal: accountActions.handleRemoteDeleteLocal,
-  lockRevokedDevice: accountActions.lockRevokedDevice,
-  clearCloudSession: accountActions.clearCloudSession,
-  history: historyActions.history,
-  conflicts: historyActions.conflicts,
-  encryptConflictChoice: historyActions.encryptConflictChoice,
-  commitConflict: historyActions.commitConflict,
-  resolveStoredConflict: historyActions.resolveStoredConflict,
-  resolve: historyActions.resolve,
-  uploadAttachment: attachmentsActions.uploadAttachment,
-  attachmentMimeType: attachmentsActions.attachmentMimeType,
-  attachmentUrl: attachmentsActions.attachmentUrl,
-  snapshotAttachment: attachmentsActions.snapshotAttachment,
-  loadAttachment: attachmentsActions.loadAttachment,
-  quarantinedAttachments: attachmentsActions.quarantinedAttachments,
-  recoverQuarantinedAttachment: attachmentsActions.recoverQuarantinedAttachment,
-  discardQuarantinedAttachment: attachmentsActions.discardQuarantinedAttachment,
-  assertNotLocked: coreActions.assertNotLocked,
-  isOpenGeneration: coreActions.isOpenGeneration,
-  assertOpenGeneration: coreActions.assertOpenGeneration,
-  markPageDirty: coreActions.markPageDirty,
-  savedPage: coreActions.savedPage,
-  failedSave: coreActions.failedSave,
-  assertSaved: coreActions.assertSaved,
-  hasPageDocument: coreActions.hasPageDocument,
-  pageDocument: coreActions.pageDocument,
-  watchVault: coreActions.watchVault,
-  watchDevices: coreActions.watchDevices,
-  clearPages: coreActions.clearPages,
-  runLifecycleTransition: coreActions.runLifecycleTransition,
-  runTeardown: coreActions.runTeardown,
-  acquireEditor: coreActions.acquireEditor,
-  holdsEditorLock: coreActions.holdsEditorLock,
-  retainEditor: coreActions.retainEditor,
-  releaseEditor: coreActions.releaseEditor,
-  personalVault: coreActions.personalVault,
-  notesVault: coreActions.notesVault,
-  pendingCount: coreActions.pendingCount,
-  conflictCount: coreActions.conflictCount,
-  report: coreActions.report,
-  errorMessage: coreActions.errorMessage,
-};
-export const { listTrash, restoreTrash } = new VaultTrash(runtime, actions);
-
+export const { report } = features.errors;
+export const { markPageDirty, hasPageDocument, pageDocument } = features.documents;
+export const { ensurePageDocument } = features.reading;
+export const {
+  switchWorkspace,
+  createWorkspace,
+  renameWorkspace,
+  inviteToWorkspace,
+  stopSharing,
+  rotateWorkspaceKeys,
+  removeWorkspaceMembers,
+  leaveWorkspace,
+  joinWorkspace,
+} = features.workspaces;
+export const { syncInBackground, syncStatus, pollSync, resumeSync, syncNow } = features.sync;
+export const { refreshSession, disconnect } = features.session;
+export const { logout, deleteLocalData } = features.logout;
+export const {
+  migrateToPasskey,
+  migrateLegacyLocalVault,
+  addPasskey,
+  updateAccountDisplayName,
+  listLocalPasskeys,
+  revokePasskey,
+  connectKeys,
+  verifyMaster,
+} = features.keys;
+export const { initialize, openVault, lockVault } = features.lifecycle;
+export const { openLocalAccount, closeLocalAccount } = features.lifecycle.localAccounts;
+export const { createLocalVault, createSyncedVault } = features.creation;
+export const { rotate } = features.rotation;
+export const { connect, unlockWithPasskey } = features.auth;
+export const { confirmDeviceApproval, renewDeviceApproval, startOobApproval, checkApproval } =
+  features.approval;
+export const { backup, restore } = features.backup;
+export const {
+  approveDevice,
+  devicePairingCode,
+  pinPeerDevice,
+  rejectDevice,
+  revokeDevice,
+  recoverDevice,
+  registerRecoveryKey,
+} = features.devices;
+export const {
+  save,
+  restoreRevision,
+  updatePage,
+  saveEditorBody,
+  retryLocalSaves,
+  add,
+  movePage,
+  importNotion,
+  remove,
+} = features.pages;
+export const { history, conflicts, resolve } = features.history;
+export const {
+  uploadAttachment,
+  attachmentUrl,
+  snapshotAttachment,
+  quarantinedAttachments,
+  recoverQuarantinedAttachment,
+  discardQuarantinedAttachment,
+} = features.attachments;
+export const { watchVault, watchDevices } = features.connections;
+export const { listTrash, restoreTrash } = features.trash;
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();
   if (state.phase !== "open" || !state.bundle || !runtime.store) return Promise.resolve([]);
@@ -212,90 +125,12 @@ export function listHeldWorkspaceDrafts() {
 }
 
 export const copyHeldWorkspaceDraftsToPersonal = (workspaceId: string) =>
-  recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, copyHeldDrafts);
+  recoverHeldWorkspaceDrafts(runtime, draftActions, workspaceId, copyHeldDrafts);
 
 export function publishHeldWorkspaceDrafts(workspaceId: string) {
   workspacesActions.requireWorkspaceCloud();
-  return recoverHeldWorkspaceDrafts(runtime, actions, workspaceId, publishHeldDrafts);
+  return recoverHeldWorkspaceDrafts(runtime, draftActions, workspaceId, publishHeldDrafts);
 }
-
-export const {
-  refreshSession,
-  markPageDirty,
-  hasPageDocument,
-  ensurePageDocument,
-  pageDocument,
-  watchVault,
-  watchDevices,
-  switchWorkspace,
-  createWorkspace,
-  renameWorkspace,
-  inviteToWorkspace,
-  stopSharing,
-  rotateWorkspaceKeys,
-  removeWorkspaceMembers,
-  leaveWorkspace,
-  joinWorkspace,
-  report,
-  errorMessage,
-  initialize,
-  createLocalVault,
-  createSyncedVault,
-  openVault,
-  lockVault,
-  save,
-  restoreRevision,
-  updatePage,
-  saveEditorBody,
-  retryLocalSaves,
-  add,
-  movePage,
-  importNotion,
-  remove,
-  syncInBackground,
-  syncStatus,
-  pollSync,
-  resumeSync,
-  syncNow,
-  connect,
-  unlockWithPasskey,
-  approveDevice,
-  confirmDeviceApproval,
-  renewDeviceApproval,
-  startOobApproval,
-  devicePairingCode,
-  pinPeerDevice,
-  rejectDevice,
-  revokeDevice,
-  recoverDevice,
-  registerRecoveryKey,
-  migrateToPasskey,
-  migrateLegacyLocalVault,
-  addPasskey,
-  updateAccountDisplayName,
-  listLocalPasskeys,
-  revokePasskey,
-  connectKeys,
-  checkApproval,
-  verifyMaster,
-  backup,
-  restore,
-  history,
-  conflicts,
-  resolve,
-  uploadAttachment,
-  attachmentUrl,
-  snapshotAttachment,
-  quarantinedAttachments,
-  recoverQuarantinedAttachment,
-  discardQuarantinedAttachment,
-  rotate,
-  disconnect,
-  logout,
-  deleteLocalData,
-  openLocalAccount,
-  closeLocalAccount,
-} = actions;
 
 export const previewWorkspaceRosterChange = (
   workspaceId: string,
@@ -391,5 +226,5 @@ export const openAccountStore = (accountId: string) => runtime.openStore(account
 export const closeAccountStore = () => runtime.closeStore();
 
 runtime.lockChannel?.addEventListener("message", (event) => {
-  handleLockChannelEvent(actions, event.data);
+  handleLockChannelEvent(channelActions, event.data);
 });

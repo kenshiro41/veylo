@@ -1,9 +1,8 @@
 import { lockedStateFromSnapshot, readKeyState } from "@/application/account/key-state.client";
-import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
 import { writeBackup, readBackup, restoreMissing } from "@/application/backup/backup.client";
 import { sealRuntimeVak } from "@/application/devices/device-identity.client";
 import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultAccountBackupDependencies } from "@/application/vault-dependencies.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { type Unlocked, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
@@ -21,23 +20,22 @@ const set = useVault.setState;
 export class VaultAccountBackup {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
-    private related: () => { keys: VaultAccountKeys },
+    private actions: VaultAccountBackupDependencies,
   ) {}
 
   backup = async (recoveryKey: string) => {
     const store = this.runtime.requireStore();
     window.dispatchEvent(new Event("veylo:flush"));
-    await this.related().keys.verifyMaster(recoveryKey);
+    await this.actions.keys.verifyMaster(recoveryKey);
     await this.runtime.flushWrites();
-    this.actions().assertSaved();
-    await this.actions().syncForBackup();
+    this.actions.documents.assertSaved();
+    await this.actions.sync.syncForBackup();
     const bundle = await store.bundle();
     return writeBackup(
       store,
       requireValue(bundle),
       this.runtime.keys,
-      this.actions().loadAttachment,
+      this.actions.attachments.loadAttachment,
     );
   };
 
@@ -49,7 +47,7 @@ export class VaultAccountBackup {
   }) {
     const { openedNewStore, createdNewDbId, registeredNewAccountId, lockLease } = params;
     if (openedNewStore && this.runtime.store === openedNewStore) this.runtime.closeStore();
-    if (createdNewDbId && this.actions().holdsEditorLock(lockLease)) {
+    if (createdNewDbId && this.actions.transition.holdsEditorLock(lockLease)) {
       await deleteAccountStore(createdNewDbId).catch(() => {});
       if (registeredNewAccountId) removeAccountRecord(registeredNewAccountId);
     }
@@ -111,9 +109,9 @@ export class VaultAccountBackup {
     if (!startedOpen && !lockLease && !openedNewStore) return;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
-    this.actions().clearPages();
+    this.actions.documents.clearPages();
     this.runtime.generation++;
-    if (lockLease) await this.actions().releaseEditor(lockLease.owner);
+    if (lockLease) await this.actions.transition.releaseEditor(lockLease.owner);
     await this.publishFailedRestoreState(epoch, accountEpoch, openedNewStore, existingStore);
   }
 
@@ -156,7 +154,7 @@ export class VaultAccountBackup {
         openedNewStore = target.openedNewStore;
         createdNewDbId = target.createdNewDbId;
         await restoreMissing(target.store, data, restoredKeys);
-        this.actions().assertNotLocked(epoch);
+        this.actions.transition.assertNotLocked(epoch);
         if (openedNew) {
           const hadRegistry = readAccountRegistry().accounts.some((e) => e.id === data.bundle.id);
           registerAccount(data.bundle.id, "local", true);
@@ -192,7 +190,7 @@ export class VaultAccountBackup {
 
   restore = async (text: string, recoveryKey: string) => {
     const epoch = this.runtime.lockGeneration;
-    await this.actions().runLifecycleTransition(
+    await this.actions.transition.runLifecycleTransition(
       epoch,
       async () => {
         const accountEpoch = this.runtime.accountGeneration;
@@ -205,12 +203,12 @@ export class VaultAccountBackup {
         let lockLease: EditorLockLease | null = null;
         let sealedVak: Awaited<ReturnType<VaultAccountBackup["sealRestoredVak"]>>;
         try {
-          this.actions().assertNotLocked(epoch);
-          lockLease = await this.actions().acquireEditor(epoch);
-          this.actions().assertNotLocked(epoch);
+          this.actions.transition.assertNotLocked(epoch);
+          lockLease = await this.actions.transition.acquireEditor(epoch);
+          this.actions.transition.assertNotLocked(epoch);
           sealedVak = await this.sealRestoredVak(targetBundle, recoveryKey);
           this.runtime.crdt = await import("@/application/pages/page-crdt.client"); // Import only missing items: restoring an old backup must never overwrite newer edits.
-          this.actions().assertNotLocked(epoch);
+          this.actions.transition.assertNotLocked(epoch);
         } catch (error) {
           await this.resetFailedRestore({
             epoch,
@@ -235,9 +233,9 @@ export class VaultAccountBackup {
           sealedVak,
         });
         try {
-          await this.actions().loadWorkspaces();
-          await this.actions().refresh();
-          this.actions().assertNotLocked(epoch);
+          await this.actions.workspaces.loadWorkspaces();
+          await this.actions.reading.refresh();
+          this.actions.transition.assertNotLocked(epoch);
         } catch (error) {
           await this.resetFailedRestore({
             epoch,

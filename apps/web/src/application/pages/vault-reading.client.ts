@@ -17,7 +17,7 @@ import {
   runIncrementalRefresh,
 } from "@/application/pages/page-refresh.client";
 import { openNavigation } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultReadingDependencies } from "@/application/vault-dependencies.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { itemSchema, pageMetadata, type Item } from "@veylo/core";
 import { type Unlocked, decryptItem, itemKey } from "@veylo/crypto";
@@ -27,7 +27,7 @@ import { type LocalItem } from "@veylo/storage";
 export class VaultReading {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultReadingDependencies,
   ) {}
 
   incomingCandidate = async (id: string) => {
@@ -72,10 +72,10 @@ export class VaultReading {
       const value = await decryptItem(key, item);
       return { authenticated: true, value } as const;
     } catch (error) {
-      this.actions().assertOpenGeneration(epoch);
+      this.actions.transition.assertOpenGeneration(epoch);
       if (!isolate) throw error;
       if (error instanceof DOMException && error.name === "OperationError") {
-        this.actions().report(
+        this.actions.errors.report(
           new Error(
             "認証できない更新を隔離しました。正常な内容と未送信の編集は保持しています。所有者に確認してください",
           ),
@@ -90,7 +90,7 @@ export class VaultReading {
   validateIncomingItem = async (item: EncryptedItem, isolate = false) => {
     const epoch = this.runtime.generation;
     const decrypted = await this.decryptIncoming(item, epoch, isolate);
-    this.actions().assertOpenGeneration(epoch);
+    this.actions.transition.assertOpenGeneration(epoch);
     if (!decrypted.authenticated) return "unauthenticated" as const;
     if (
       useVault.getState().bundle?.vaults.find((vault) => vault.id === item.vaultId)?.kind ===
@@ -101,11 +101,11 @@ export class VaultReading {
     const candidate = await this.incomingCandidate(item.id);
     try {
       await this.validateNavigation(item, decrypted.value);
-      this.actions().assertOpenGeneration(epoch);
+      this.actions.transition.assertOpenGeneration(epoch);
       this.validateCandidatePage(decrypted.value, item, candidate);
     } catch (error) {
-      if (!isolate || !this.actions().isOpenGeneration(epoch)) throw error;
-      this.actions().report(
+      if (!isolate || !this.actions.transition.isOpenGeneration(epoch)) throw error;
+      this.actions.errors.report(
         new Error(
           "不正なページ更新を隔離しました。正常な内容は保持しています。ページ履歴から復元するか、所有者に確認してください",
         ),
@@ -160,7 +160,7 @@ export class VaultReading {
     readSeq = Number.MAX_SAFE_INTEGER,
   ) => {
     this.assertKnownVault(row.item, currentKeys);
-    if (row.item.vaultId !== this.actions().notesVault()?.id) return;
+    if (row.item.vaultId !== this.actions.scope.notesVault()?.id) return;
     if (hasNewerLocalEdit(this.runtime, row.id, readSeq) || this.reuseLoadedRevision(row)) return;
     const value = await decryptItem(itemKey(currentKeys, row.item), row.item);
     if (epoch !== this.runtime.generation || hasNewerLocalEdit(this.runtime, row.id, readSeq)) {
@@ -226,7 +226,7 @@ export class VaultReading {
     },
   ) => {
     const store = this.runtime.store;
-    const targetVaultId = vaultId ?? this.actions().notesVault()?.id;
+    const targetVaultId = vaultId ?? this.actions.scope.notesVault()?.id;
     if (!store || !targetVaultId) return;
     await evictIdleDocuments(this.runtime, store, targetVaultId, scope);
   };
@@ -244,7 +244,7 @@ export class VaultReading {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const currentKeys = this.runtime.keys;
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const state = useVault.getState();
     const rawRow = await store.items.get(id);
     const row =
@@ -394,7 +394,7 @@ export class VaultReading {
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const currentKeys = this.runtime.keys;
-    const vault = this.actions().notesVault();
+    const vault = this.actions.scope.notesVault();
     const scope: ReadScope = {
       epoch,
       accountEpoch,
@@ -407,7 +407,7 @@ export class VaultReading {
       assertKnownVaultId: this.assertKnownVaultId,
       refreshPage: this.refreshPage,
       ensurePageDocument: this.ensurePageDocument,
-      awaitPendingCounts: () => awaitPendingCounts(this.runtime, this.actions()),
+      awaitPendingCounts: () => awaitPendingCounts(this.runtime, this.actions.scope),
     };
     const ids = options?.ids ? [...new Set(options.ids)] : undefined;
     if (ids && vault && isLoadedVaultScope(this.runtime, vault.id, epoch, accountEpoch)) {

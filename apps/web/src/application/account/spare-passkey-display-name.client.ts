@@ -16,12 +16,16 @@ import {
   registerSpare,
   withSessionChange,
 } from "@/application/account/passkeys.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api, isApiErrorCode } from "@veylo/api-client";
 import { decryptAccountDisplayName } from "@veylo/crypto";
 import { type Envelope, type KeyBundle, type Session } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
+
+type Dependencies = {
+  transition: Pick<VaultTransitions, "assertNotLocked">;
+};
 
 type PostSpareParams = {
   runtime: VaultRuntime;
@@ -44,7 +48,7 @@ async function decryptStrictDisplayName(
 
 async function fetchApprovedSessionForSpare(
   guard: ActiveVaultGuard,
-  actions: VaultActions,
+  actions: Dependencies,
 ): Promise<Session> {
   assertActiveApprovedCloudVault(guard, actions);
   const latestSession = await api.v1.me();
@@ -76,7 +80,7 @@ function maybeSignalChangedSpareName(params: {
 
 async function resolveDisplayNameForSparePasskey(params: {
   runtime: VaultRuntime;
-  actions: VaultActions;
+  actions: Dependencies;
   store: LocalStore;
   bundle: KeyBundle;
   lockEpoch: number;
@@ -179,7 +183,7 @@ function isDisplayNameConflict(error: unknown): boolean {
 
 export async function registerSpareWithFreshDisplayName(params: {
   runtime: VaultRuntime;
-  actions: VaultActions;
+  actions: Dependencies;
   store: LocalStore;
   bundle: KeyBundle;
   lockEpoch: number;

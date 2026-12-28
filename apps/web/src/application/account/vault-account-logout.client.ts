@@ -1,5 +1,7 @@
 import { withSessionChange } from "@/application/account/passkeys.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
+import { type PageSession } from "@/application/pages/page-session.client";
+import { type VaultSync } from "@/application/sync/vault-sync.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import {
@@ -9,6 +11,15 @@ import {
   setActiveAccount,
   setPendingLogout,
 } from "@veylo/storage";
+
+type Dependencies = {
+  documents: Pick<PageSession, "clearPages">;
+  sync: Pick<VaultSync, "resetSyncQueue">;
+  transition: Pick<
+    VaultTransitions,
+    "acquireEditor" | "releaseEditor" | "retainEditor" | "runLifecycleTransition" | "runTeardown"
+  >;
+};
 
 const set = useVault.setState;
 const LOGOUT_OFFLINE_ERROR =
@@ -53,7 +64,7 @@ function emptyVaultState(hasLocalVault: boolean) {
 export class VaultAccountLogout {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: Dependencies,
     private clearPendingPasskey: () => void,
   ) {}
 
@@ -73,7 +84,7 @@ export class VaultAccountLogout {
     this.runtime.generation++;
     this.runtime.sessionGeneration++;
     this.clearPendingPasskey();
-    this.actions().resetSyncQueue();
+    this.actions.sync.resetSyncQueue();
     this.runtime.approvalCheck = undefined;
     this.runtime.stopWatching?.();
     this.runtime.stopWatching = undefined;
@@ -87,7 +98,7 @@ export class VaultAccountLogout {
     this.runtime.selfRevokedPending = false;
     this.runtime.keys.clear();
     this.runtime.sealedVak = undefined;
-    this.actions().clearPages();
+    this.actions.documents.clearPages();
   }
 
   private setLockedState(pendingLogout: boolean) {
@@ -115,14 +126,14 @@ export class VaultAccountLogout {
     this.runtime.lockGeneration++;
     const epoch = this.runtime.lockGeneration;
     if (useVault.getState().phase === "open") window.dispatchEvent(new Event("veylo:flush"));
-    return this.actions().runTeardown(() => {
+    return this.actions.transition.runTeardown(() => {
       this.clearSocketsAndKeys();
       applyState();
       if (keepEditor) {
-        this.actions().retainEditor(epoch);
+        this.actions.transition.retainEditor(epoch);
         return;
       }
-      return this.actions().releaseEditor();
+      return this.actions.transition.releaseEditor();
     });
   }
 
@@ -267,8 +278,8 @@ export class VaultAccountLogout {
       const alreadyHeld = this.runtime.editorLock.status === "held";
       if (alreadyHeld) await this.teardown(true, () => this.setLockedState(false));
       const epoch = this.runtime.lockGeneration;
-      await this.actions().runLifecycleTransition(epoch, async ({ advanceEpoch }) => {
-        const lockLease = await this.actions().acquireEditor(epoch);
+      await this.actions.transition.runLifecycleTransition(epoch, async ({ advanceEpoch }) => {
+        const lockLease = await this.actions.transition.acquireEditor(epoch);
         try {
           if (!alreadyHeld) {
             await this.teardown(true, () => this.setLockedState(false));
@@ -276,7 +287,7 @@ export class VaultAccountLogout {
           }
           await this.executeDeleteLocalData(accountId, needsServerLogout);
         } finally {
-          await this.actions().releaseEditor(lockLease?.owner);
+          await this.actions.transition.releaseEditor(lockLease?.owner);
         }
       });
     });

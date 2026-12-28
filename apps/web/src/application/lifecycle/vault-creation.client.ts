@@ -21,8 +21,9 @@ import { type EditorLockLease } from "@/application/lifecycle/editor-lock.client
 import { createWelcomePage } from "@/application/lifecycle/welcome-page.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultCreationDependencies } from "@/application/vault-dependencies.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { type VaultWorkspaces } from "@/application/workspaces/vault-workspaces.client";
 import {
   addPasskeyWrapWithAccessKey,
   type DeviceKeyPair,
@@ -53,7 +54,7 @@ const set = useVault.setState;
 export class VaultCreation {
   constructor(
     private runtime: VaultRuntime,
-    private actions: () => VaultActions,
+    private actions: VaultCreationDependencies,
   ) {}
 
   createLocalVault = async (
@@ -97,7 +98,7 @@ export class VaultCreation {
       throw error;
     }
     this.runtime.lockChannel?.postMessage("session");
-    this.actions().syncInBackground();
+    this.actions.sync.syncInBackground();
   };
 
   private async registerNewLocalVault(
@@ -208,14 +209,14 @@ export class VaultCreation {
     const existingStore = this.runtime.store;
     if (!existingStore) return;
     const existing = await existingStore.bundle();
-    this.actions().assertNotLocked(epoch);
+    this.actions.transition.assertNotLocked(epoch);
     if (existing) {
       set({ bundle: existing, phase: "locked" });
       throw new Error("保管庫は既に作成されています。パスキーまたは復旧キーで解除してください");
     }
     if (
       (await existingStore.meta.get("userId")) ||
-      (await this.actions().pendingKeys(existingStore))
+      (await this.actions.keys.pendingKeys(existingStore))
     ) {
       throw new Error("端末の承認と保管庫の解除を完了してください");
     }
@@ -236,7 +237,7 @@ export class VaultCreation {
       "rw",
       [store.meta, store.items, store.queue, store.revisions],
       async () => {
-        if ((await store.meta.get("userId")) || (await this.actions().pendingKeys(store))) {
+        if ((await store.meta.get("userId")) || (await this.actions.keys.pendingKeys(store))) {
           throw new Error("この端末はログイン済みです。端末の承認と保管庫の解除を完了してください");
         }
         await store.meta.put({ key: "bundle", value: bundle });
@@ -261,7 +262,7 @@ export class VaultCreation {
       deviceFingerprint?: string;
       accountDisplayName?: string;
     };
-    workspaces: Awaited<ReturnType<VaultActions["workspaceState"]>>;
+    workspaces: Awaited<ReturnType<VaultWorkspaces["workspaceState"]>>;
     welcome: ReturnType<typeof createWelcomePage>;
     page: PageDocument;
     encrypted: EncryptedItem;
@@ -275,7 +276,7 @@ export class VaultCreation {
     this.runtime.generation++;
     page.storedRevision = encrypted.revisionId;
     this.runtime.pageDocuments.set(welcome.id, page);
-    this.actions().recordLoadedVault(encrypted.vaultId, [
+    this.actions.reading.recordLoadedVault(encrypted.vaultId, [
       { item: welcome, storedRevision: encrypted.revisionId, version: 0, deleted: false },
     ]);
     set({
@@ -325,11 +326,11 @@ export class VaultCreation {
     if (state.openedNewStore && this.runtime.store === state.openedNewStore) {
       this.runtime.closeStore();
     }
-    if (state.createdNewDbId && this.actions().holdsEditorLock(lockLease)) {
+    if (state.createdNewDbId && this.actions.transition.holdsEditorLock(lockLease)) {
       await deleteAccountStore(state.createdNewDbId).catch(() => {});
     }
     if (epoch === this.runtime.lockGeneration && lockLease) {
-      await this.actions().releaseEditor(lockLease.owner);
+      await this.actions.transition.releaseEditor(lockLease.owner);
     }
   }
 
@@ -349,8 +350,8 @@ export class VaultCreation {
     }>,
   ) {
     const epoch = this.runtime.lockGeneration;
-    return this.actions().runLifecycleTransition(epoch, async () => {
-      const lockLease = await this.actions().acquireEditor(epoch);
+    return this.actions.transition.runLifecycleTransition(epoch, async () => {
+      const lockLease = await this.actions.transition.acquireEditor(epoch);
       const state: {
         createdKeys?: Unlocked;
         page?: PageDocument;
@@ -362,7 +363,7 @@ export class VaultCreation {
         await this.ensureNoExistingVault(epoch);
         const result = await prepare();
         state.createdKeys = result.keys;
-        this.actions().assertNotLocked(epoch);
+        this.actions.transition.assertNotLocked(epoch);
         enteredStorage = true;
         return await this.runtime.trackStorageWork(async () => {
           try {
@@ -370,10 +371,10 @@ export class VaultCreation {
             state.openedNewStore = target.openedNewStore;
             state.createdNewDbId = target.createdNewDbId;
             this.runtime.crdt = await import("@/application/pages/page-crdt.client");
-            const workspaces = await this.actions().workspaceState(
+            const workspaces = await this.actions.workspaces.workspaceState(
               result.bundle,
               result.keys,
-              await this.actions().cachedWorkspaces(target.store),
+              await this.actions.workspaces.cachedWorkspaces(target.store),
               { store: target.store },
             );
             const welcome = createWelcomePage();
@@ -386,12 +387,12 @@ export class VaultCreation {
               { vaultId: vault.id, keyVersion: vault.keyVersion, id: welcome.id, deleted: false },
               crdt.snapshotPage(page),
             );
-            this.actions().assertNotLocked(epoch);
+            this.actions.transition.assertNotLocked(epoch);
             await this.persistCreatedVault({ store: target.store, encrypted, ...result });
-            this.actions().assertNotLocked(epoch);
+            this.actions.transition.assertNotLocked(epoch);
             if (result.session && result.encryptedDisplayName) {
               await persistRegisteredDisplayName(target.store, result.encryptedDisplayName);
-              this.actions().assertNotLocked(epoch);
+              this.actions.transition.assertNotLocked(epoch);
             }
             return this.activateCreatedVault({ result, workspaces, welcome, page, encrypted });
           } catch (error) {

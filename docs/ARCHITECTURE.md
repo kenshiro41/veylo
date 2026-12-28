@@ -133,8 +133,10 @@ flowchart TD
 ### レイヤー責務とディレクトリ配置
 
 - **Presentation (`apps/web/src/ui`)**: フォームと BlockNote のイベントをユースケースへ渡します。鍵や Dexie を直接操作しません。機能別サブディレクトリ（`account`・`devices`・`editor`・`pages`・`settings`・`workspaces`・`hooks`）に関連実装を配置し、アプリ全体の組み立て・パネル型（`ui/panel`）・機能横断テストは直下に置き、共通 UI は `ui/primitives` に配置します。機能からアプリ本体への逆向き import を避けます。
-- **Application (`apps/web/src/application`, `packages/sync`)**: 機能別サブディレクトリ（`account`・`attachments`・`backup`・`devices`・`lifecycle`・`notion-import`・`observability`・`pages`・`sync`・`workspaces`）にユースケースを配置します。公開窓口の `application/vault.client.ts` と共通基盤の `vault-state`・`vault-core`・`vault-actions` は直下に維持します。
-  - サーバー接続とログアウト協調: `VaultAccount`（`vault-account-logout.client`）
+- **Application (`apps/web/src/application`, `packages/sync`)**: 機能別サブディレクトリ（`account`・`attachments`・`backup`・`devices`・`lifecycle`・`notion-import`・`observability`・`pages`・`sync`・`workspaces`）にユースケースを配置します。UI は `application/vault.client.ts` から公開操作を個別に利用します。
+  - `vault-features.client.ts` の `createVaultFeatures(runtime)` が本番・隔離テスト・ローカル計測で同じ依存関係を組み立てます。`vault-dependencies.client.ts` で各機能が使う操作を所有者ごとの `Pick` で指定し、補助処理は必要な部分だけを受け取ります。同期からのセッション再確認とセッション切替時の同期停止など、循環する参照だけを getter で遅延し、コンストラクタでは読みません。
+  - `VaultTransitions` が世代検査・排他・書き込み待機、`PageSession` が保存連番・ドキュメント参照と破棄、`VaultConnections` が同期・端末購読を担当します。`VaultScope` は現在の保管庫と件数を導出し、`VaultErrors` はセッション確認と通知を調整します。
+  - 認証・セッション確立・ログアウトはそれぞれ `VaultAccountAuth`・`VaultAccountSession`・`VaultAccountLogout` が担当します。
   - ローカル保管庫の解除・鍵寿命・ローカルアカウント切り替え: `VaultLifecycle`（`vault-local-accounts.client`）
   - 受信した鍵束は候補（`pendingKeys`）として保存し、ブラウザで既存の暗号文に使えることを確認してから鍵束と版番号を確定します。
 - **Domain (`packages/core`)**: アイテムおよびページ階層のドメイン規則を所有します。

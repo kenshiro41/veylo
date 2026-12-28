@@ -1,20 +1,28 @@
 import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
+import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
+import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import {
   createSelfDeviceGrant,
   loadDeviceIdentity,
   registerVerifiedRecoveryPublicKey,
   sealRuntimeVak,
 } from "@/application/devices/device-identity.client";
-import { type VaultActions } from "@/application/vault-actions.client";
+import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { enableDeviceKeyAccess, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
 import { type DeviceKeyGrant, type KeyBundle, type Session, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
+type Dependencies = {
+  keys: Pick<VaultAccountKeys, "requireKeyChangeCloud">;
+  session: Pick<VaultAccountSession, "refreshSession">;
+  transition: Pick<VaultTransitions, "assertNotLocked">;
+};
+
 type Migration = {
   runtime: VaultRuntime;
-  actions: Pick<VaultActions, "requireKeyChangeCloud" | "assertNotLocked" | "refreshSession">;
+  actions: Dependencies;
   recoveryKey: string;
   keyBaseVersion: (store: LocalStore, bundle: KeyBundle) => Promise<number>;
   commitBundle: (
@@ -42,7 +50,7 @@ function sameApprovedSession(current: Session | null | undefined, expected: Sess
 }
 
 function assertMigrationScope(migration: Migration, scope: MigrationScope) {
-  migration.actions.assertNotLocked(scope.epoch);
+  migration.actions.transition.assertNotLocked(scope.epoch);
   if (
     migration.runtime.accountGeneration !== scope.accountEpoch ||
     migration.runtime.store !== scope.store ||
@@ -128,7 +136,7 @@ async function reconcileRecoveryRegistration(
   }
   let session: Session | null;
   try {
-    session = await migration.actions.refreshSession();
+    session = await migration.actions.session.refreshSession();
   } catch (error) {
     throw new Error("復旧用認証鍵の登録結果を確認できません。再接続して確認してください", {
       cause: error,
@@ -156,7 +164,7 @@ async function reconcileRecoveryRegistration(
 }
 
 export async function migrateCloudPasskey(migration: Migration) {
-  await migration.actions.requireKeyChangeCloud();
+  await migration.actions.keys.requireKeyChangeCloud();
   const { runtime } = migration;
   const scope: MigrationScope = {
     store: runtime.requireStore(),
