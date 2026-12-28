@@ -23,6 +23,7 @@ import {
   encode,
   encryptItem,
 } from "@veylo/crypto";
+import { isRecord } from "@veylo/shared";
 import { requireValue } from "../../../../../tests/fixtures/required";
 const documents: PageDocument[] = [];
 const load = (...args: Parameters<typeof loadPage>) => {
@@ -78,6 +79,42 @@ it("converges concurrent character edits and independent page fields in either d
   mergePage(a, b);
   expect(text(a).toString()).toBe("AbaseB");
 });
+it.for(["image", "video", "audio"])(
+  "opens legacy %s previews without relaxing snapshot integrity",
+  (type) => {
+    const page = load(
+      {
+        ...createItem(),
+        blocks: [{ type, props: { url: "veylo-file:original" } }],
+      },
+      crypto.randomUUID(),
+    );
+    prepareBody(page);
+    for (const node of page.doc.getXmlFragment("body").createTreeWalker(() => true)) {
+      if (node instanceof Y.XmlElement && node.nodeName === type) {
+        node.setAttribute("showPreview", "true");
+      }
+    }
+    const snapshot = snapshotPage(page);
+    const [block] = snapshot.blocks;
+    if (!isRecord(block) || !isRecord(block.props)) throw new Error("Missing media block");
+    const props: Record<string, unknown> = { ...block.props, showPreview: true };
+    const legacy = { ...snapshot, blocks: [{ ...block, props }] };
+    expect(snapshotPage(load(legacy, page.base))).toEqual(snapshot);
+    const { caption, ...withoutDefault } = props;
+    expect(caption).toBe("");
+    expect(
+      readPage(load({ ...legacy, blocks: [{ ...block, props: withoutDefault }] }, page.base)),
+    ).toEqual(readPage(page));
+    for (const forged of [
+      { ...legacy, locked: true },
+      { ...legacy, blocks: [{ ...block, props: { ...props, url: "veylo-file:changed" } }] },
+      { ...legacy, blocks: [{ ...block, props, content: "injected" }] },
+    ]) {
+      expect(() => load(forged, page.base)).toThrow("CRDT とページ本文が一致しません");
+    }
+  },
+);
 it("retains CRDT history across encrypted snapshot reloads and later offline edits", async () => {
   const [a, b] = forks();
   const vaultId = crypto.randomUUID();

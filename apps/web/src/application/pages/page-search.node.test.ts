@@ -58,11 +58,17 @@ it("matches visible phrases across formatting, links, nested blocks and table ce
     "添付資料.pdf",
     "説明文",
     "画像の説明",
-    "動画.mp4",
+    "動画の説明",
   ]) {
     expect(matchesPageSearch(item, query)).toBe(true);
   }
-  for (const query of ["sentencelegacy", "celladjacent", "cellanother", "hidden-image-name"]) {
+  for (const query of [
+    "sentencelegacy",
+    "celladjacent",
+    "cellanother",
+    "hidden-image-name",
+    "動画.mp4",
+  ]) {
     expect(matchesPageSearch(item, query)).toBe(false);
   }
 });
@@ -124,7 +130,10 @@ const searchSample = [
     type: "image",
     props: { url: "veylo-file:image", name: "hidden-image-name", caption: "画像の説明" },
   },
-  { type: "video", props: { url: "veylo-file:video", name: "動画.mp4", showPreview: false } },
+  {
+    type: "video",
+    props: { url: "veylo-file:video", name: "動画.mp4", caption: "動画の説明", showPreview: false },
+  },
 ];
 
 it("caches search text by Item identity and invalidates on update, delete, prune, and clear", () => {

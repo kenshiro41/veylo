@@ -94,6 +94,26 @@ function applySnapshotState(doc: Y.Doc, state: { v: 1 | 2; state: string }) {
     raw.fill(0);
   }
 }
+// Only block props evolve with the editor schema. Keep IDs, content and page fields exact.
+const blockProps = new Map(
+  Object.entries(editorSchema.blockSchema).map(([type, config]) => [
+    type,
+    Object.entries<{ default: unknown }>(config.propSchema),
+  ]),
+);
+function normalizeBlockProps(block: unknown): unknown {
+  if (!isRecord(block) || typeof block.type !== "string") return block;
+  const schema = blockProps.get(block.type);
+  const props = block.props;
+  if (!schema || !isRecord(props)) return block;
+  return {
+    ...block,
+    props: Object.fromEntries(
+      schema.map(([key, spec]) => [key, Object.hasOwn(props, key) ? props[key] : spec.default]),
+    ),
+    ...(Array.isArray(block.children) ? { children: block.children.map(normalizeBlockProps) } : {}),
+  };
+}
 export function loadPage(value: unknown, revisionId: string, deleted = false): PageDocument {
   const item = v.parse(itemSchema, value);
   const state: unknown = v.parse(recordSchema, value).crdt;
@@ -122,7 +142,14 @@ export function loadPage(value: unknown, revisionId: string, deleted = false): P
       doc.clientID = clientId;
     }
     const page = { doc, id: item.id, base };
-    if (!equal(readPage(page), item)) throw new Error("CRDT とページ本文が一致しません");
+    const current = readPage(page);
+    if (
+      !equal(current, item) &&
+      (!doc.getMap("page").get("richText") ||
+        !equal(current, { ...item, blocks: item.blocks.map(normalizeBlockProps) }))
+    ) {
+      throw new Error("CRDT とページ本文が一致しません");
+    }
     return page;
   } catch (error) {
     doc.destroy();

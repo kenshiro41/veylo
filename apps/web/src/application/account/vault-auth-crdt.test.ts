@@ -6,13 +6,43 @@ vi.mock("@simplewebauthn/browser", async () => {
 });
 import * as Y from "yjs";
 import { currentDb, registerFixtureHooks, initial } from "@/application/account/vault-auth.fixture";
-import { loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
-import { pageDocument, syncNow, useVault } from "@/application/vault.client";
+import {
+  loadPage,
+  prepareBody,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
+import { lockVault, openVault, pageDocument, syncNow, useVault } from "@/application/vault.client";
 import { createItem } from "@veylo/core";
 import { encryptItem } from "@veylo/crypto";
+import { isRecord } from "@veylo/shared";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
+it("unlocks a vault whose first page contains legacy media previews", async () => {
+  const item = createItem();
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const blocks = ["image", "video", "audio"].map((type) => ({
+    type,
+    props: { url: "veylo-file:" + type },
+  }));
+  const page = loadPage({ ...item, blocks }, item.id);
+  prepareBody(page);
+  const snapshot = snapshotPage(page);
+  page.doc.destroy();
+  const legacy = snapshot.blocks.map((block) => {
+    if (!isRecord(block) || !isRecord(block.props)) throw new Error("Missing media block");
+    return { ...block, props: { ...block.props, showPreview: true } };
+  });
+  await currentDb().save(
+    await encryptItem(key, vault.id, 1, item.id, { ...snapshot, blocks: legacy }),
+  );
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().phase).toBe("open");
+  expect(readPage(pageDocument(item.id)).blocks).toEqual(snapshot.blocks);
+});
 it("releases temporary CRDT documents when unrelated conflict histories cannot merge", async () => {
   const item = createItem();
   const vault = initial.bundle.vaults[0];
