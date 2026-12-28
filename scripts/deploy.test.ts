@@ -23,7 +23,7 @@ const widget = {
   name: "Veylo",
   sitekey: "0x4production-sitekey",
   secret: "test-turnstile-secret",
-  domains: ["veylo.ken41.com"],
+  domains: ["verify-veylo.ken41.com"],
 };
 const preconnect = globalThis.fetch.preconnect;
 const fetchMock = spyOn(globalThis, "fetch");
@@ -51,6 +51,7 @@ beforeEach(async () => {
       scripts: {
         build: "bun record.ts build",
         "db:migrate:remote": "bun record.ts migrate",
+        "deploy:verification": "bun record.ts verification",
         cf: "bun record.ts cf",
       },
     }),
@@ -120,7 +121,7 @@ async function commands() {
     .map((line) => v.parse(commandSchema, JSON.parse(line)));
 }
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
-  responses.set(widgetSearch, { result: [] });
+  responses.set(widgetSearch, { result: [{ ...widget, domains: ["veylo.ken41.com"] }] });
   responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
@@ -160,7 +161,7 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   ).toEqual([
     {
       name: "Veylo",
-      domains: ["veylo.ken41.com"],
+      domains: ["verify-veylo.ken41.com"],
       mode: "managed",
       clearance_level: "no_clearance",
     },
@@ -170,6 +171,7 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect((await commands()).map(({ task, args }): unknown => [task, args])).toEqual([
     ["build", []],
     ["migrate", []],
+    ["verification", []],
     ["cf", ["deploy", "--secrets-file", expect.any(String) as unknown]],
   ]);
   for (const command of await commands()) expect(command.config).toEqual(generated);
@@ -337,11 +339,12 @@ test("an unavailable configured database ID never falls back to a new empty data
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
-test.each(["build", "migrate"])("a failed %s stops before Worker deployment", async (task) => {
+const deploymentSteps = ["build", "migrate", "verification"];
+test.each(deploymentSteps)("a failed %s stops before vault deployment", async (task) => {
   await Bun.write(`${root}/fail-task`, task);
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("failed (1)"));
   expect((await commands()).map(({ task: candidateTask }) => candidateTask)).toEqual(
-    task === "build" ? ["build"] : ["build", "migrate"],
+    deploymentSteps.slice(0, deploymentSteps.indexOf(task) + 1),
   );
   expect(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()).toBe(source);
   expect(await Bun.file(`${root}/apps/web/wrangler.dev.jsonc`).text()).toBe(devSource);

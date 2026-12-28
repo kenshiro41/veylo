@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./key-history": "./src/key-history.ts",
     "./requests": "./src/requests.ts",
+    "./turnstile": "./src/turnstile.ts",
     "./validation": "./src/validation.ts"
   },
   "dependencies": {

@@ -107,6 +107,7 @@ export const { history, conflicts, resolve } = features.history;
 export const {
   uploadAttachment,
   attachmentUrl,
+  snapshotAttachment,
   quarantinedAttachments,
   recoverQuarantinedAttachment,
   discardQuarantinedAttachment,

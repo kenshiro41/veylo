@@ -163,8 +163,8 @@ test("production assets preserve CSP and API navigation reaches the Worker", asy
     untrustedPath: false,
     blobScript: false,
     injectedRan: false,
-    loader: true,
-    loaderRan: "yes",
+    loader: false,
+    loaderRan: undefined,
   });
   const health = await page.goto("/api/health");
   expect(requireValue(health).headers()["content-type"]).toContain("application/json");
@@ -218,7 +218,12 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   expect(cacheURLs.some((url) => /\/assets\/(?:ar|fa|he)-[^/]+\.js$/u.test(url))).toBe(false);
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await context.setOffline(true);
-  await page.reload();
+  const offline = requireValue(await page.reload());
+  expect(offline.fromServiceWorker()).toBe(true);
+  expect(offline.headers()["content-security-policy"]).toContain(
+    "frame-src http://127.0.0.1:4318;",
+  );
+  expect(offline.headers()["content-security-policy"]).not.toContain("challenges.cloudflare.com");
   await expect(
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();

@@ -64,9 +64,10 @@ flowchart TB
     POSTHOG["PostHog<br/>本番限定・許可リスト方式サニタイズ例外監視"]
   end
 
-  subgraph EDGE["Cloudflare Edge（単一 Worker + 非信頼永続層）"]
+  subgraph EDGE["Cloudflare Edge（保管庫・安全確認 Worker + 非信頼永続層）"]
     direction TB
-    subgraph WORKER["単一 Cloudflare Worker (apps/web/src/server.ts)"]
+    FRAME["安全確認専用 Worker (apps/verification/worker.ts)"]
+    subgraph WORKER["保管庫 Cloudflare Worker (apps/web/src/server.ts)"]
       ENTRY["Worker Entry (fetch / scheduled)<br/>公開シェル・静的アセット配信 / CSP nonce・ヘッダー / Cron 掃除"]
       HONO["@veylo/api (Hono)<br/>/api/* 認証・端末認可・Rate Limit・WS Upgrade 検証"]
       ENTRY -- "/api/*" --> HONO
@@ -91,7 +92,9 @@ flowchart TB
   SYNC -- "HTTP JSON (Valibot / SameSite=Strict Cookie)" --> HONO
   SYNC <-->|"選択購読 WebSocket (Origin・セッション検証後に Upgrade)"| HONO
   VAULT -- "暗号化添付 PUT/GET" --> HONO
-  UI -. チャレンジ検証 .-> TURNSTILE
+  UI -. 別オリジン iframe .-> FRAME
+  FRAME -. ローダー .-> TURNSTILE
+  ENTRY -. Siteverify .-> TURNSTILE
   VAULT -. 固定コード例外のみ .-> POSTHOG
 ```
 
@@ -327,6 +330,7 @@ IndexedDB はアカウントおよびローカル専用保管庫ごとに `veylo
 | `devices`                  | 端末トークンのハッシュ、承認/失効状態、表示名、ECDSA / ECDH 公開鍵、フィンガープリント                            |
 | `passkeys`                 | credential ID、公開鍵、counter、transports、表示名、種別、バックアップ状態                                        |
 | `sessions`                 | 現行のハッシュ・ログアウト用の系列 ID、認証・操作時刻、絶対期限、端末 ID、credential ID                           |
+| `shares`                   | 外部閲覧用の暗号文、発行者・個人保管庫・ページの ID、発行・失効時刻。停止後は暗号文を消去し ID の再登録を防ぐ     |
 | `vaults`                   | 所有者、`notes` / `workspace` 種別、暗号/鍵バージョン、更新日時、削除状態                                         |
 | `vault_keys`               | 各世代の KEK / 復旧鍵でラップした VMK                                                                             |
 | `key_history_segments`     | 個人・共有 VMK の認証付き履歴セグメント。保管庫 ID と世代で特定し、追加後は履歴を保持する                         |

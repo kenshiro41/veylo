@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.137",
+  "version": "0.1.139",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -8,6 +8,7 @@
   ],
   "type": "module",
   "scripts": {
+    "dev:verification": "bun apps/verification/dev.ts",
     "dev": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web vp dev",
     "build": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web vp build",
     "preview": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web vp preview",
@@ -43,7 +44,8 @@
     "db:generate": "bun run --bun drizzle-kit generate",
     "db:migrate": "bun run cf d1 migrations apply DB --local --config wrangler.dev.jsonc",
     "db:migrate:remote": "bun run cf d1 migrations apply DB --remote --config wrangler.deploy.jsonc",
-    "deploy:check": "bun run build && bun run cf deploy --dry-run",
+    "deploy:check": "bun run build && bun run cf deploy --dry-run && bun run deploy:verification --dry-run",
+    "deploy:verification": "bun run --bun wrangler deploy --config apps/verification/wrangler.jsonc",
     "deploy": "bun scripts/deploy.ts",
     "test:deploy": "bun test scripts/deploy.test.ts",
     "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/worker-runtime*.test.ts",

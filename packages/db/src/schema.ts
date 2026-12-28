@@ -1,3 +1,5 @@
+import { users, vaults } from "./vault-schema";
+export { users, vaults, shares } from "./vault-schema";
 import { sql } from "drizzle-orm";
 import {
   sqliteTable,
@@ -13,23 +15,12 @@ import type {
   WorkspaceCheckpoint,
   WorkspaceKeyGrant,
   Envelope,
-  KeyBundle,
   EncryptedItem,
   OobApprovalRequest,
   OobApprovalReceipt,
 } from "@veylo/shared";
 import type { KeyHistorySegment } from "@veylo/shared/key-history";
 
-export const users = sqliteTable("users", {
-  id: text().primaryKey(),
-  bundle: text({ mode: "json" }).$type<KeyBundle>().notNull(),
-  bundleVersion: integer().notNull().default(1),
-  createdAt: integer().notNull(),
-  recoveryPublicKey: text(),
-  accessKeyVersion: integer().notNull().default(1),
-  encryptedDisplayName: text({ mode: "json" }).$type<Envelope>(),
-  minDeviceSuite: integer().notNull().default(1),
-});
 export const devices = sqliteTable(
   "devices",
   {
@@ -89,21 +80,6 @@ export const sessions = sqliteTable(
     uniqueIndex("sessions_management_id").on(t.managementId),
     index("sessions_family").on(t.familyId),
   ],
-);
-export const vaults = sqliteTable(
-  "vaults",
-  {
-    id: text().primaryKey(),
-    userId: text()
-      .notNull()
-      .references(() => users.id),
-    kind: text().notNull(),
-    cryptoVersion: integer().notNull().default(1),
-    keyVersion: integer().notNull(),
-    updatedAt: integer().notNull(),
-    deleted: integer({ mode: "boolean" }).notNull().default(false),
-  },
-  (t) => [index("vaults_user_kind").on(t.userId, t.kind)],
 );
 export const vaultKeys = sqliteTable(
   "vault_keys",
@@ -239,7 +215,6 @@ export const attachments = sqliteTable("attachments", {
   objectKey: text().notNull(),
   createdAt: integer().notNull(),
 });
-
 export const workspaces = sqliteTable("workspaces", {
   id: text()
     .primaryKey()

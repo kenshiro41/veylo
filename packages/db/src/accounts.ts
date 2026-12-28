@@ -26,6 +26,7 @@ import {
   sessions,
   passkeys,
   challenges,
+  shares,
   deviceKeyGrants,
   deviceApprovalRequests,
   workspaceInvitations,
@@ -141,6 +142,10 @@ export class D1AccountRepository extends D1SessionRepository {
   removeExpiredAuthData() {
     const now = Date.now();
     return this.db.batch([
+      this.db
+        .update(shares)
+        .set({ envelope: null, expiresAt: null })
+        .where(lte(shares.expiresAt, now)),
       this.db.delete(challenges).where(lte(challenges.expiresAt, now)),
       this.db.delete(registrationKeyHistory).where(lte(registrationKeyHistory.expiresAt, now)),
       this.db.delete(deviceApprovalRequests).where(lte(deviceApprovalRequests.expiresAt, now)),

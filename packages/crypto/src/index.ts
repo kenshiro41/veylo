@@ -292,3 +292,4 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
   return { backup, keys };
 }
 export * from "./device-migration";
+export { encryptShare, decryptShare } from "./share";
