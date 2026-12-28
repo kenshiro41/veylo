@@ -24,6 +24,7 @@ import {
 import { deviceRoutes } from "./devices/device-routes";
 import { handleError } from "./http/error-handler";
 import { requestMiddleware } from "./http/request-middleware";
+import { getPublicShare, shareRoutes } from "./shares/share-routes";
 import { syncRoutes } from "./sync/sync-routes";
 import { workspacesRoutes } from "./workspaces/workspaces-routes";
 export type { Env } from "./context";
@@ -39,6 +40,7 @@ app.onError(handleError);
 app.get("/api/health", (c) => c.json({ ok: true }));
 
 app.post("/api/turnstile/verify", verifyTurnstile);
+app.get("/api/shares/:id", getPublicShare);
 
 app.post("/api/logout", async (c) => {
   const raw = getCookie(c, cookieName(c, "session"));
@@ -99,4 +101,5 @@ app.route("/", workspacesRoutes);
 app.route("/", accountRoutes);
 app.route("/", deviceRoutes);
 app.route("/", syncRoutes);
+app.route("/", shareRoutes);
 export default { fetch: app.fetch };

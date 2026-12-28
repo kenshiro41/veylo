@@ -144,6 +144,7 @@ export function buildActions() {
     uploadAttachment: attachments.uploadAttachment,
     attachmentMimeType: attachments.attachmentMimeType,
     attachmentUrl: attachments.attachmentUrl,
+    snapshotAttachment: attachments.snapshotAttachment,
     loadAttachment: attachments.loadAttachment,
     quarantinedAttachments: attachments.quarantinedAttachments,
     recoverQuarantinedAttachment: attachments.recoverQuarantinedAttachment,

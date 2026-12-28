@@ -68,6 +68,7 @@ import type {
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
+import { shares } from "./shares";
 import {
   ApiError,
   get,
@@ -92,6 +93,7 @@ export {
 
 export const api = {
   v1: {
+    shares,
     me: async (signal?: AbortSignal) => v.parse(sessionSchema, await get("/me", signal)),
     recordActivity: async (userId: string, deviceId: string) => {
       await request("/session/activity", { userId, deviceId });

@@ -458,6 +458,7 @@ test("service worker validates integrity, stages commits, rejects corrupt instal
     for (const [url, method, mode] of [
       ["https://vault.example.org/api/health", "GET", "cors"],
       ["https://vault.example.org/device-approval/extra", "GET", "navigate"],
+      ["https://vault.example.org/s/share-id", "GET", "navigate"],
       ["https://vault.example.org/sw.js", "GET", "same-origin"],
       ["https://vault.example.org/assets/app.js", "POST", "cors"],
       ["https://other.example.org/assets/app.js", "GET", "cors"],

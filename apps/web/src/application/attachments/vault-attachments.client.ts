@@ -11,7 +11,7 @@ import {
 } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
-import { encryptAttachment } from "@veylo/crypto";
+import { encode, encryptAttachment } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
@@ -156,13 +156,16 @@ export class VaultAttachments {
     if (cached) return cached;
     return this.fetchVerifiedAttachment(id, context, epoch);
   };
-  attachmentUrl = async (value: string) => {
+  private async readAttachment<T>(
+    value: string,
+    expectedVaultId: string | undefined,
+    consume: (bytes: Uint8Array<ArrayBuffer>, type: string) => T,
+  ): Promise<T> {
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);
     if (!/^veylo-file:[0-9a-f-]{36}$/.test(value)) {
       throw new Error("外部ファイルの自動読み込みは無効です");
     }
-    const expectedVaultId = this.actions().notesVault()?.id;
     const { bytes } = await this.loadVerifiedAttachment(
       value.slice("veylo-file:".length),
       expectedVaultId,
@@ -170,14 +173,19 @@ export class VaultAttachments {
     );
     try {
       this.actions().assertOpenGeneration(epoch);
-      const type = this.attachmentMimeType(bytes);
-      const url = URL.createObjectURL(new Blob([bytes], { type }));
-      this.runtime.attachmentUrls.add(url);
-      return url;
+      return consume(bytes, this.attachmentMimeType(bytes));
     } finally {
       bytes.fill(0);
     }
-  };
+  }
+  snapshotAttachment = (value: string, vaultId: string) =>
+    this.readAttachment(value, vaultId, (bytes, type) => ({ type, data: encode(bytes) }));
+  attachmentUrl = (value: string) =>
+    this.readAttachment(value, this.actions().notesVault()?.id, (bytes, type) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      this.runtime.attachmentUrls.add(url);
+      return url;
+    });
   loadAttachment = async (id: string, expectedVaultId?: string) => {
     const epoch = this.runtime.generation;
     this.actions().assertOpenGeneration(epoch);

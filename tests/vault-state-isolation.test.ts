@@ -180,6 +180,7 @@ function buildContentGroup(runtime: VaultRuntime, getActions: () => VaultActions
     uploadAttachment: attachments.uploadAttachment,
     attachmentMimeType: attachments.attachmentMimeType,
     attachmentUrl: attachments.attachmentUrl,
+    snapshotAttachment: attachments.snapshotAttachment,
     loadAttachment: attachments.loadAttachment,
     quarantinedAttachments: attachments.quarantinedAttachments,
     recoverQuarantinedAttachment: attachments.recoverQuarantinedAttachment,

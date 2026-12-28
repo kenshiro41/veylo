@@ -8,6 +8,7 @@ import {
   vaults,
   keyHistorySegments,
   attachments,
+  shares,
   workspaces,
   workspaceMembers,
   workspaceInvitations,
@@ -156,6 +157,57 @@ export class D1VaultRepository {
   }
   attachment(id: string) {
     return this.db.select().from(attachments).where(eq(attachments.id, id)).get();
+  }
+  async createShare(input: typeof shares.$inferInsert) {
+    const actorId = input.userId;
+    const serialized = JSON.stringify(requireValue(input.envelope));
+    const insert = this.db
+      .insert(shares)
+      .select(sql`select
+      ${input.id}, ${input.userId}, ${input.vaultId}, ${input.pageId}, ${serialized}, ${input.createdAt}, ${input.expiresAt ?? null}
+      where exists (select 1 from vaults v where v.id=${input.vaultId} and v.user_id=${actorId} and v.kind='notes' and v.deleted=0)
+      and ${this.authorized(actorId)}
+      and (select count(*) from shares s where s.user_id=${actorId} and s.envelope is not null and (s.expires_at is null or s.expires_at > ${input.createdAt})) < 100`)
+      .onConflictDoNothing();
+    const [result] = await this.db
+      .batch([
+        insert,
+        chargeWrite(this.db, writeCost("event", actorId, input.vaultId, serialized.length)),
+      ])
+      .catch(handleBudgetError);
+    return result.meta.changes > 0;
+  }
+  listShares(userId: string, vaultId: string, pageId: string) {
+    return this.db
+      .select({ id: shares.id, createdAt: shares.createdAt, expiresAt: shares.expiresAt })
+      .from(shares)
+      .where(
+        and(
+          eq(shares.userId, userId),
+          eq(shares.vaultId, vaultId),
+          eq(shares.pageId, pageId),
+          this.authorized(userId),
+          sql`${shares.envelope} is not null`,
+          sql`(${shares.expiresAt} is null or ${shares.expiresAt} > ${Date.now()})`,
+        ),
+      );
+  }
+  share(id: string) {
+    return this.db.select().from(shares).where(eq(shares.id, id)).get();
+  }
+  async deleteShare(id: string, userId: string) {
+    const result = await this.db
+      .update(shares)
+      .set({ envelope: null })
+      .where(
+        and(
+          eq(shares.id, id),
+          sql`${shares.envelope} is not null`,
+          eq(shares.userId, userId),
+          this.authorized(userId),
+        ),
+      );
+    return result.meta.changes > 0;
   }
   async listWorkspaces(
     userId: string,
