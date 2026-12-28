@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { envelopeSchema, idSchema } from "@veylo/shared";
+import { rejectRestoredAccount } from "../account/erasure";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 
 const createSchema = v.strictObject({
@@ -48,6 +49,7 @@ export async function getPublicShare(c: Ctx) {
   if (!row || row.envelope === null || (row.expiresAt !== null && row.expiresAt <= Date.now())) {
     throw new HTTPException(404);
   }
+  await rejectRestoredAccount(c, row.userId);
   return c.json({ envelope: row.envelope }, 200, {
     "Cache-Control": "no-store",
     "X-Robots-Tag": "noindex, nofollow",

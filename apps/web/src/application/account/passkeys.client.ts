@@ -360,15 +360,19 @@ export function reauthenticate(store?: LocalStore | null) {
   return withSessionChange(() => assertPasskey(false, store));
 }
 
-export async function assertPasskey(withPRF: boolean, store?: LocalStore | null) {
-  const options = await api.v1.auth.reauth.options();
+export async function assertPasskey(
+  withPRF: boolean,
+  store?: LocalStore | null,
+  requestId?: string,
+) {
+  const options = await api.v1.auth.reauth.options(requestId);
   const pair = await prepareDeviceIdentity(store, options.deviceId);
   const assertion = await startAuthentication({
     optionsJSON: withPRF ? { ...options, extensions: { prf } } : options,
   });
   const key = withPRF ? await readPasskeyKey(assertion) : undefined;
   const deviceProof = await buildReauthProof(pair, options.challenge);
-  await api.v1.auth.reauth.verify({ response: serverResponse(assertion), deviceProof });
+  await api.v1.auth.reauth.verify({ response: serverResponse(assertion), deviceProof }, requestId);
   // Stop using old sockets before a follow-up operation can dispatch sync.
   window.dispatchEvent(new Event(SESSION_ROTATED));
   if (store) await commitDeviceIdentity(store, pair);

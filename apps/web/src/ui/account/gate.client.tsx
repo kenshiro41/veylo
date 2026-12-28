@@ -26,6 +26,7 @@ import { useOnlineStatus } from "@/ui/hooks/use-online-status";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import { Notice } from "@/ui/primitives/notice.client";
+import { ErasureReceipts } from "@/ui/settings/account-erasure.client";
 import styles from "@/ui/account/gate.module.css";
 
 type GateStep = "approval" | "new" | "passkey" | "migrate" | "pending-logout";
@@ -188,6 +189,7 @@ export default function Gate({
     <div className={styles.gate}>
       <main className={styles.panel}>
         <GateHeader />
+        <ErasureReceipts />
         <section className={styles.card} aria-label="保管庫へのアクセス">
           {approvalNotice && <Notice>{approvalNotice}</Notice>}
           {linkNotice && <Notice>{linkNotice}</Notice>}

@@ -129,10 +129,15 @@ export const api = {
         },
       },
       reauth: {
-        options: async () =>
-          v.parse(reauthOptionsResponseSchema, await request("/auth/reauth/options", {})),
-        verify: async (body: AuthVerifyBody) => {
-          await request("/auth/reauth/verify", body);
+        options: async (requestId?: string) =>
+          v.parse(
+            reauthOptionsResponseSchema,
+            requestId
+              ? await request("/auth/erasure/options", { requestId })
+              : await request("/auth/reauth/options", {}),
+          ),
+        verify: async (body: AuthVerifyBody, requestId?: string) => {
+          await request(requestId ? "/auth/erasure/verify" : "/auth/reauth/verify", body);
         },
       },
       passkeys: {
@@ -153,6 +158,29 @@ export const api = {
       },
     },
     account: {
+      erasure: {
+        prepare: async (expectedUserId: string) =>
+          v.parse(
+            v.object({ requestId: v.string(), workspaceIds: v.array(v.string()) }),
+            await request("/account/erasure/prepare", { expectedUserId }),
+          ),
+        commit: async (body: {
+          expectedUserId: string;
+          requestId: string;
+          workspaceIds: string[];
+          confirmation: "DELETE";
+          secret: string;
+        }) =>
+          v.parse(
+            v.object({ status: v.picklist(["pending", "complete"]) }),
+            await request("/account/erasure/commit", body),
+          ),
+        status: async (requestId: string, secret: string) =>
+          v.parse(
+            v.object({ status: v.picklist(["pending", "complete"]) }),
+            await request("/account/erasure/status", { requestId, secret }),
+          ),
+      },
       compromise: {
         status: async (userId: string, signal?: AbortSignal) => {
           const status = v.parse(compromiseStatusSchema, await get("/account/compromise", signal));

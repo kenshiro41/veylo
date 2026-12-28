@@ -635,3 +635,15 @@ it("returns a retryable budget rejection only to the sender", async () => {
   });
   expect(peer.send).not.toHaveBeenCalled();
 });
+it("closes only sockets for the erased account on an internal revocation", async () => {
+  const target = scopedRoom([sender, peer]);
+  const revoke = (id: string) =>
+    target.fetch(
+      new Request("https://page.internal/erasure", { method: "POST", body: JSON.stringify(id) }),
+    );
+  expect((await revoke(crypto.randomUUID())).status).toBe(204);
+  expect(sender.close).not.toHaveBeenCalled();
+  expect((await revoke(userId)).status).toBe(204);
+  expect(sender.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+  expect(peer.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+});
