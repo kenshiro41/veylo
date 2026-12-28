@@ -29,7 +29,7 @@ import { IconButton } from "@/ui/primitives/icon-button.client";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/document.module.css";
 
-const Editor = lazy(() => import("@/ui/editor/editor-entry.client"));
+const Editor = lazy(() => import("@/ui/editor/editor.client"));
 export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "locked" | "parentId">;
 const createPage = () => run(() => add());
 

@@ -64,10 +64,6 @@ export function prerenderHeaders(html: string, origin: string, posthogHost?: str
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cache-Control: no-cache
-/s/*
-  ! Cache-Control
-  Cache-Control: no-store
-  X-Robots-Tag: noindex, nofollow, noarchive
 /assets/*
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
