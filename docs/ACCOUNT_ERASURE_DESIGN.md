@@ -33,7 +33,7 @@
 
 ## 隔離環境での運用
 
-[開発用設定](../apps/web/wrangler.dev.jsonc) の `ACCOUNT_ERASURE=review` とローカル HTTP オリジンを併用し、UI も開発ビルドに限定する。実データを持ち込まない。新しいローカル環境で `bun run db:migrate` を実行し、`bun run test:e2e tests/e2e/veylo-multi-device.spec.ts -g "cloud erasure"` で専用パスキー認証から失効、ログアウト後の照会まで検証する。
+[開発用設定](../apps/web/wrangler.dev.jsonc) の `ACCOUNT_ERASURE=review` とローカル HTTP オリジンを併用し、UI はループバック上の開発ビルドと機能テスト用ビルド（`VITE_ACCOUNT_ERASURE_REVIEW=1`）に限定する。実データを持ち込まない。新しいローカル環境で `bun run db:migrate` を実行し、`bun run test:e2e tests/e2e/veylo-multi-device.spec.ts -g "cloud erasure"` で専用パスキー認証から失効、ログアウト後の照会まで検証する。
 
 [移行 0029](../packages/db/migrations/0029_account_erasure.sql) は既存の同期イベントを再構築する。移行前に書き込みを停止し、容量と既存最大カーソルを確認する。通常の保持契約は維持する。退会では所有先の `workspace_recovery` を消去し、本人の閲覧専用リンク（`shares`）はアクセス停止と同じトランザクションで失効させる。参加先の編集履歴は書き手にかかわらず所有者に属する。
 

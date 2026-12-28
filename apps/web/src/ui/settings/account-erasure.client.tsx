@@ -13,14 +13,16 @@ import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 
-const isDevLocalhost =
+const isErasureReviewLocalhost =
   typeof window !== "undefined" &&
-  import.meta.env.DEV &&
+  (import.meta.env.DEV || import.meta.env.VITE_ACCOUNT_ERASURE_REVIEW === "1") &&
   (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
 export function AccountErasureSettings() {
   const accountId = useVault((state) => (isCloudAccount(state) ? state.accountId : undefined));
-  return isDevLocalhost && accountId ? <ErasureForm key={accountId} accountId={accountId} /> : null;
+  return isErasureReviewLocalhost && accountId ? (
+    <ErasureForm key={accountId} accountId={accountId} />
+  ) : null;
 }
 function useErasureForm(accountId: string) {
   const [receipt, setReceipt] = useState(() => readErasureReceipt(accountId));
@@ -174,7 +176,7 @@ function ErasureForm({ accountId }: { accountId: string }) {
 }
 
 export function ErasureReceipts() {
-  if (!isDevLocalhost) return null;
+  if (!isErasureReviewLocalhost) return null;
   return submittedAccounts().map((id) => <ReceiptStatus key={id} id={id} />);
 }
 function useReceiptStatus(id: string) {
