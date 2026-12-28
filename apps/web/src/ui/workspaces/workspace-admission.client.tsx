@@ -109,6 +109,8 @@ export function WorkspaceAdmissionPanel(props: PanelProps) {
       </summary>
       <p>
         コードは対面など本人を確認できる経路で交換してください。再参加を含め、参加後は過去の履歴と添付も読めます。
+        {!workspaceId &&
+          "設定中のアカウント表示名とアバターは参加先ワークスペースのメンバーに表示されます。"}
       </p>
       {workspaceId && rotationPending && !retry && (
         <Button label="未確定の参加承認を確認" busy={busy} onClick={invite} />

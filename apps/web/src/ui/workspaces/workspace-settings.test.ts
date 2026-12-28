@@ -144,7 +144,7 @@ it("allows only the owner to set member permissions in the workspace settings", 
   await expect.element(invitation).toHaveValue("viewer");
   await invitation.selectOptions("editor");
   await expect.element(invitation).toHaveValue("editor");
-  const permission = page.getByRole("combobox", { name: `アカウント ${member.userId}` });
+  const permission = page.getByRole("combobox", { name: "名称未設定 の権限" });
   await expect.element(permission).toHaveValue("viewer");
   await permission.selectOptions("editor");
   await expect.element(permission).toHaveValue("editor");
@@ -167,10 +167,10 @@ it.for([
       workspaces: [{ ...workspace, ownerId, role, membershipId: member.id }],
     });
     mount();
-    await expect.element(page.getByText(`アカウント ${ownerId} · 所有者`)).toBeVisible();
-    await expect
-      .element(page.getByText(`アカウント ${bundle.id}（自分） · ${roleLabel}`))
-      .toBeVisible();
+    await expect.element(page.getByText("名称未設定", { exact: true }).first()).toBeVisible();
+    await expect.element(page.getByText("· 所有者", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("名称未設定（自分）", { exact: true })).toBeVisible();
+    await expect.element(page.getByText(`· ${roleLabel}`, { exact: true })).toBeVisible();
     await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
     await expect
       .element(page.getByRole("button", { name: "招待リンクを発行" }))
@@ -300,7 +300,7 @@ it("reports a failed member list request and allows refetching members", async (
   await expect.element(reloadButton).toBeEnabled();
   await reloadButton.click();
   await expect
-    .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
+    .element(page.getByRole("combobox", { name: "名称未設定 の権限" }))
     .toHaveValue("viewer");
   expect(getMemberAttempt()).toBe(2);
 });
@@ -325,7 +325,7 @@ it.for([
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ workspaces: [workspace] });
     mount();
-    const owner = page.getByText(`アカウント ${workspace.ownerId} · 所有者（自分）`);
+    const owner = page.getByText("名称未設定（自分）", { exact: true });
     await expect.element(page.getByText("メンバー一覧を取得しています…")).toBeVisible();
     await expect.element(owner).not.toBeInTheDocument();
     settle(first);
@@ -348,7 +348,7 @@ it("preserves members query and invitation link across workspace renames without
   useVault.setState({ workspaces: [workspace] });
   mount();
   await expect
-    .element(page.getByRole("combobox", { name: `アカウント ${member.userId}` }))
+    .element(page.getByRole("combobox", { name: "名称未設定 の権限" }))
     .toHaveValue("viewer");
   flushSync(() => useVault.setState({ workspaces: [{ ...workspace, name: "Renamed Team" }] }));
   await expect.element(page.getByLabelText("ワークスペース名")).toHaveValue("Renamed Team");
@@ -500,8 +500,9 @@ it("requires a selection and offers a keyboard-cancellable confirmation for batc
 
   const remove = page.getByRole("button", { name: "選択したメンバーを削除" });
   await expect.element(remove).toBeDisabled();
-  for (const member of members) {
-    await page.getByRole("checkbox", { name: `アカウント ${member.userId} を選択` }).click();
+  const checkboxes = page.getByRole("checkbox", { name: "名称未設定 を選択" });
+  for (let index = 0; index < members.length; index++) {
+    await checkboxes.nth(index).click();
   }
   await remove.click();
   await expect

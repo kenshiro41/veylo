@@ -3,7 +3,8 @@ import * as v from "valibot";
 import { type Envelope, type KeyBundle, keyBundleSchema } from "@veylo/shared";
 import { ownedVaultsCondition } from "./account-keys";
 import { D1DeviceRepository } from "./device-accounts";
-import { users, sessions, passkeys } from "./schema";
+import { attachments, passkeys, sessions, users } from "./schema";
+import { chargeWrite, handleBudgetError, writeCost } from "./write-budget";
 
 export type Credential = Pick<
   typeof passkeys.$inferInsert,
@@ -23,6 +24,115 @@ export class D1PasskeyRepository extends D1DeviceRepository {
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result.meta.changes === 1;
+  }
+  async updateAccountAvatar(
+    userId: string,
+    input: {
+      encryptedAvatar: Envelope;
+      avatarId: string;
+      vaultId: string;
+      keyVersion: number;
+      objectKey: string;
+      bytes: number;
+    },
+  ): Promise<{ updated: boolean; previousObjectKey?: string }> {
+    const previous = await this.db
+      .select({ avatarId: users.avatarId, objectKey: attachments.objectKey })
+      .from(users)
+      .leftJoin(
+        attachments,
+        and(eq(attachments.id, users.avatarId), eq(attachments.userId, userId)),
+      )
+      .where(and(eq(users.id, userId), this.authorized(userId)))
+      .get();
+    const validVault = sql`exists (select 1 from vaults v where v.id = ${input.vaultId}
+      and v.user_id = ${userId} and v.kind = 'notes' and v.deleted = 0
+      and v.key_version = ${input.keyVersion})`;
+    const [updated] = await this.db
+      .batch([
+        this.db
+          .update(users)
+          .set({ encryptedAvatar: input.encryptedAvatar, avatarId: input.avatarId })
+          .where(and(eq(users.id, userId), this.authorized(userId), validVault)),
+        this.db
+          .insert(attachments)
+          .select(sql`select ${input.avatarId}, ${userId}, ${input.vaultId},
+            ${input.objectKey}, ${Date.now()} where changes() = 1`)
+          .onConflictDoNothing(),
+        chargeWrite(this.db, writeCost("file", userId, input.vaultId, input.bytes)),
+        ...(previous?.avatarId && previous.avatarId !== input.avatarId
+          ? [
+              this.db
+                .delete(attachments)
+                .where(
+                  and(
+                    eq(attachments.id, previous.avatarId),
+                    eq(attachments.userId, userId),
+                    sql`exists (select 1 from users where id = ${userId} and avatar_id = ${input.avatarId})`,
+                  ),
+                ),
+            ]
+          : []),
+      ])
+      .catch(handleBudgetError);
+    if (updated.meta.changes === 0) await this.assertAuthorized(userId);
+    return {
+      updated: updated.meta.changes === 1,
+      previousObjectKey:
+        updated.meta.changes === 1 && previous?.avatarId !== input.avatarId
+          ? (previous?.objectKey ?? undefined)
+          : undefined,
+    };
+  }
+  async deleteAccountAvatar(userId: string): Promise<{ previousObjectKey?: string }> {
+    const previous = await this.db
+      .select({ avatarId: users.avatarId, objectKey: attachments.objectKey })
+      .from(users)
+      .leftJoin(
+        attachments,
+        and(eq(attachments.id, users.avatarId), eq(attachments.userId, userId)),
+      )
+      .where(and(eq(users.id, userId), this.authorized(userId)))
+      .get();
+    const [updated] = await this.db.batch([
+      this.db
+        .update(users)
+        .set({ encryptedAvatar: null, avatarId: null })
+        .where(and(eq(users.id, userId), this.authorized(userId))),
+      ...(previous?.avatarId
+        ? [
+            this.db
+              .delete(attachments)
+              .where(
+                and(
+                  eq(attachments.id, previous.avatarId),
+                  eq(attachments.userId, userId),
+                  sql`changes() = 1`,
+                ),
+              ),
+          ]
+        : []),
+    ]);
+    if (updated.meta.changes === 0) await this.assertAuthorized(userId);
+    return {
+      previousObjectKey:
+        updated.meta.changes === 1 ? (previous?.objectKey ?? undefined) : undefined,
+    };
+  }
+  accountAvatarAttachment(userId: string, avatarId: string) {
+    return this.db
+      .select({ objectKey: attachments.objectKey, vaultId: attachments.vaultId })
+      .from(users)
+      .innerJoin(attachments, eq(attachments.id, users.avatarId))
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.avatarId, avatarId),
+          eq(attachments.userId, userId),
+          this.authorized(userId),
+        ),
+      )
+      .get();
   }
   passkey(id: string) {
     return this.db.select().from(passkeys).where(eq(passkeys.id, id)).get();

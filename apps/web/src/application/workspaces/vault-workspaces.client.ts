@@ -27,6 +27,7 @@ import {
   joinInvitedWorkspace,
   publishWorkspaceInvitation,
 } from "./workspace-invitation-publish.client";
+import { syncWorkspaceProfiles } from "./workspace-profile-sync.client";
 import {
   cachedWorkspaceList,
   departSharedWorkspace,
@@ -158,6 +159,7 @@ export class VaultWorkspaces {
         expected,
       });
       assertWorkspaceCommit(expected, committed);
+      if (remote && committed) syncWorkspaceProfiles(this.runtime).catch(() => {});
     } finally {
       if (!committed) currentKeys.clear();
     }
@@ -167,12 +169,11 @@ export class VaultWorkspaces {
     currentKeys: Unlocked,
     list: Workspace[],
     options: { cached?: Workspace[]; store?: LocalStore; load?: WorkspaceHistoryReader } = {},
-  ) => {
-    return loadWorkspaceState(bundle, currentKeys, list, {
+  ) =>
+    loadWorkspaceState(bundle, currentKeys, list, {
       ...options,
       store: options.store ?? this.runtime.requireStore(),
     });
-  };
   private async activateWorkspace(store: LocalStore, id: string) {
     if (!useVault.getState().workspaces.some((w) => w.id === id)) {
       throw new Error("ワークスペースが見つかりません");

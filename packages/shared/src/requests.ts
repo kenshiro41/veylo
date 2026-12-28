@@ -23,10 +23,14 @@ import {
 } from "./index";
 import { keyHistoryDigestSchema, keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import {
+  accountAvatarRefEnvelopeSchema,
   accountDisplayNameEnvelopeSchema,
   accountDisplayNameSchema,
+  avatarContentEnvelopeSchema,
   envelopeSchema,
   idSchema,
+  workspaceProfileEnvelopeSchema,
+  wrappedKeyEnvelopeSchema,
 } from "./primitives";
 import { checkedObject, checkedStrictObject } from "./validation";
 import {
@@ -118,6 +122,40 @@ export const accountDisplayNameUpdateSchema = checkedObject({
   encryptedDisplayName: accountDisplayNameEnvelopeSchema,
 });
 export type AccountDisplayNameUpdateBody = v.InferInput<typeof accountDisplayNameUpdateSchema>;
+
+export const avatarAttachmentSchema = checkedObject({
+  id: idSchema,
+  vaultId: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  wrappedKey: wrappedKeyEnvelopeSchema,
+  content: avatarContentEnvelopeSchema,
+});
+export type AvatarAttachment = v.InferOutput<typeof avatarAttachmentSchema>;
+
+export const accountAvatarUpdateSchema = checkedObject({
+  expectedUserId: idSchema,
+  encryptedAvatar: accountAvatarRefEnvelopeSchema,
+  asset: avatarAttachmentSchema,
+});
+export type AccountAvatarUpdateBody = v.InferInput<typeof accountAvatarUpdateSchema>;
+
+export const accountAvatarDeleteSchema = checkedObject({
+  expectedUserId: idSchema,
+});
+export type AccountAvatarDeleteBody = v.InferInput<typeof accountAvatarDeleteSchema>;
+
+export const workspaceProfileUpdateSchema = v.pipe(
+  checkedObject({
+    keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    baseRevision: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+    revision: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    ciphertext: workspaceProfileEnvelopeSchema,
+    avatar: v.optional(v.nullable(avatarAttachmentSchema)),
+  }),
+  v.check((input) => input.revision === input.baseRevision + 1),
+  v.check((input) => !input.avatar || input.avatar.keyVersion === input.keyVersion),
+);
+export type WorkspaceProfileUpdateBody = v.InferInput<typeof workspaceProfileUpdateSchema>;
 
 export const passkeyAddBodySchema = <T>() =>
   checkedObject({

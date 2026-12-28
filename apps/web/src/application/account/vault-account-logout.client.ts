@@ -38,6 +38,8 @@ function emptyVaultState(hasLocalVault: boolean) {
     pendingKeys: undefined,
     accountId: undefined,
     accountDisplayName: undefined,
+    accountAvatarUrl: undefined,
+    profileSyncStatus: undefined,
     accountKind: undefined,
     deviceFingerprint: undefined,
     deviceRevoked: false,
@@ -106,6 +108,9 @@ export class VaultAccountLogout {
     set({
       phase: state.bundle || state.pendingKeys ? "locked" : "setup",
       session: null,
+      accountDisplayName: undefined,
+      accountAvatarUrl: undefined,
+      profileSyncStatus: undefined,
       items: [],
       uncachedPages: new Set(),
       selected: null,

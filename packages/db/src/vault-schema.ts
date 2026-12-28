@@ -9,6 +9,8 @@ export const users = sqliteTable("users", {
   accessKeyVersion: integer().notNull().default(1),
   encryptedDisplayName: text({ mode: "json" }).$type<Envelope>(),
   minDeviceSuite: integer().notNull().default(1),
+  encryptedAvatar: text({ mode: "json" }).$type<Envelope>(),
+  avatarId: text(),
 });
 export const vaults = sqliteTable(
   "vaults",

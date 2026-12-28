@@ -27,6 +27,9 @@ export function WorkspaceInvitationDialog({
           <p>
             別のユーザーが共有したワークスペースに参加します。編集権限は所有者の設定に従います。ご自身の別端末で開く場合は、このリンクではなく「パスキーで開く」からログインしてください。
           </p>
+          <p>
+            設定中のアカウント表示名とアバターは、参加先ワークスペースのメンバーに表示されます。
+          </p>
           <Button label="ワークスペースに参加" variant="primary" busy={busy} onClick={accept} />
         </>
       ) : (

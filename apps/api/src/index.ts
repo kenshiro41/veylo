@@ -92,6 +92,7 @@ app.get("/api/me", async (c) => {
     hasRecoveryKey: Boolean(account?.recoveryPublicKey),
     keyFingerprint: device?.keyFingerprint ?? null,
     encryptedDisplayName: account?.encryptedDisplayName ?? null,
+    ...(account?.encryptedAvatar ? { encryptedAvatar: account.encryptedAvatar } : {}),
     rpId: c.env.RP_ID,
   });
 });

@@ -8,7 +8,14 @@ import {
 } from "./device-auth";
 import { keyBundleSchema } from "./key-bundle";
 import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
-import { accountDisplayNameEnvelopeSchema, b64, envelopeSchema, idSchema } from "./primitives";
+import {
+  accountAvatarRefEnvelopeSchema,
+  accountDisplayNameEnvelopeSchema,
+  b64,
+  envelopeSchema,
+  idSchema,
+  workspaceProfileEnvelopeSchema,
+} from "./primitives";
 import { checkedObject, checkedVariant } from "./validation";
 import { workspaceRoleSchema } from "./workspace-grants";
 export * from "./primitives";
@@ -162,10 +169,19 @@ export const workspaceAccessSchema = checkedObject({
   wrappedKey: envelopeSchema,
 });
 export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
+export const workspaceMemberProfileSchema = checkedObject({
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  revision: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  ciphertext: workspaceProfileEnvelopeSchema,
+  avatarId: v.optional(v.nullable(idSchema)),
+  updatedAt: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+});
+export type WorkspaceMemberProfile = v.InferOutput<typeof workspaceMemberProfileSchema>;
 export const workspaceMemberSchema = checkedObject({
   id: v.optional(idSchema),
   userId: idSchema,
   role: workspaceRoleSchema,
+  profile: v.optional(v.nullable(workspaceMemberProfileSchema)),
 });
 export type WorkspaceMember = v.InferOutput<typeof workspaceMemberSchema>;
 export const pendingWorkspaceInvitationSchema = checkedObject({
@@ -187,6 +203,7 @@ const workspaceFields = checkedObject({
   grantRequired: v.optional(v.boolean()),
   grantDeviceId: v.optional(idSchema),
   metadata: v.nullable(envelopeSchema),
+  ownerProfile: v.optional(v.nullable(workspaceMemberProfileSchema)),
   access: v.optional(workspaceAccessSchema),
   role: v.optional(workspaceRoleSchema),
 });
@@ -210,6 +227,7 @@ export function withoutWorkspaceMembership({
   keyPending: _keyPending,
   grantRequired: _grant,
   grantDeviceId: _grantDevice,
+  ownerProfile: _ownerProfile,
   ...workspace
 }: Workspace) {
   return workspace;
@@ -298,7 +316,7 @@ export function workspaceFingerprint(workspaces: Workspace[]) {
   return syncFingerprint(
     workspaces
       .filter((entry) => !entry.revoked)
-      .map((entry) => v.parse(workspaceSchema, entry))
+      .map(({ ownerProfile: _ownerProfile, ...entry }) => v.parse(workspaceSchema, entry))
       .toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 }
@@ -359,6 +377,7 @@ export const sessionSchema = checkedObject({
   hasRecoveryKey: v.optional(v.boolean()),
   keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
   encryptedDisplayName: v.optional(v.nullable(accountDisplayNameEnvelopeSchema)),
+  encryptedAvatar: v.optional(v.nullable(accountAvatarRefEnvelopeSchema)),
   rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
 });
 export type Session = v.InferOutput<typeof sessionSchema>;

@@ -1,12 +1,30 @@
 import * as v from "valibot";
 import {
+  resolveAccountAvatar,
+  sameAvatarEnvelope,
+} from "@/application/account/account-avatar.client";
+import {
   type PasskeySignalResult,
   signalPasskeyUserDetails,
   withSessionChange,
 } from "@/application/account/passkeys.client";
 import { type VaultAccountKeys } from "@/application/account/vault-account-keys.client";
+import {
+  type ActiveVaultGuard,
+  assertActiveApprovedCloudVault,
+  captureActiveGuard,
+  isActiveApprovedCloudVault,
+  makeVaultGuard,
+} from "@/application/account/vault-guard.client";
 import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
+export {
+  type ActiveVaultGuard,
+  assertActiveApprovedCloudVault,
+  captureActiveGuard,
+  isActiveApprovedCloudVault,
+  makeVaultGuard,
+};
 import { api } from "@veylo/api-client";
 import { decryptAccountDisplayName, encryptAccountDisplayName, type Unlocked } from "@veylo/crypto";
 import {
@@ -24,15 +42,6 @@ type Dependencies = {
 };
 
 const set = useVault.setState;
-
-export type ActiveVaultGuard = {
-  runtime: VaultRuntime;
-  store: LocalStore;
-  bundleId: string;
-  lockEpoch: number;
-  accountEpoch: number;
-  sessionEpoch: number;
-};
 
 export type PendingPasskeySignal = {
   rpId: string | undefined;
@@ -96,57 +105,6 @@ export async function cacheDisplayNameSafely(store: LocalStore, envelope: Envelo
   } catch {
     // Caching the optional encrypted profile must not break unlock, refresh, or sync.
   }
-}
-
-export function isActiveApprovedCloudVault(guard: ActiveVaultGuard) {
-  const { runtime, store, bundleId, lockEpoch, accountEpoch, sessionEpoch } = guard;
-  const state = useVault.getState();
-  return (
-    runtime.lockGeneration === lockEpoch &&
-    runtime.accountGeneration === accountEpoch &&
-    runtime.sessionGeneration === sessionEpoch &&
-    runtime.store === store &&
-    state.phase === "open" &&
-    state.bundle?.id === bundleId &&
-    state.session?.approved === true &&
-    state.session.userId === bundleId
-  );
-}
-
-export function assertActiveApprovedCloudVault(
-  guard: ActiveVaultGuard,
-  actions: Pick<Dependencies, "transition">,
-) {
-  actions.transition.assertNotLocked(guard.lockEpoch);
-  if (!isActiveApprovedCloudVault(guard)) {
-    throw new Error("承認済みのクラウドアカウントで保管庫を開いてください");
-  }
-}
-
-export function makeVaultGuard(
-  runtime: VaultRuntime,
-  store: LocalStore,
-  bundleId: string,
-  lockEpoch = runtime.lockGeneration,
-): ActiveVaultGuard {
-  return {
-    runtime,
-    store,
-    bundleId,
-    lockEpoch,
-    accountEpoch: runtime.accountGeneration,
-    sessionEpoch: runtime.sessionGeneration,
-  };
-}
-
-export function captureActiveGuard(
-  runtime: VaultRuntime,
-  store: LocalStore,
-  userId: string,
-): { bundle: KeyBundle; guard: ActiveVaultGuard } | undefined {
-  const { phase, bundle } = useVault.getState();
-  if (phase !== "open" || !bundle || bundle.id !== userId || runtime.store !== store) return;
-  return { bundle, guard: makeVaultGuard(runtime, store, bundle.id) };
 }
 
 export async function tryDecryptDisplayName(
@@ -240,12 +198,25 @@ function resolveSessionEnvelope(runtime: VaultRuntime, store: LocalStore, sessio
   return active ? { ...active, envelope: session.encryptedDisplayName } : undefined;
 }
 
+async function syncSessionAvatarIfChanged(
+  runtime: VaultRuntime,
+  store: LocalStore,
+  session: Session,
+  previousSession?: Session | null,
+) {
+  if (!session.approved) return;
+  if (sameAvatarEnvelope(previousSession?.encryptedAvatar, session.encryptedAvatar)) return;
+  const active = captureActiveGuard(runtime, store, session.userId);
+  if (active) await resolveAccountAvatar(runtime, store, active.bundle, runtime.keys);
+}
+
 export async function reconcileSessionDisplayName(
   runtime: VaultRuntime,
   store: LocalStore,
   session: Session,
   previousSession?: Session | null,
 ): Promise<void> {
+  await syncSessionAvatarIfChanged(runtime, store, session, previousSession);
   const target = resolveSessionEnvelope(runtime, store, session);
   if (!target) return;
   const envelopeChanged = !sameDisplayNameEnvelope(

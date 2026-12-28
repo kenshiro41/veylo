@@ -10,6 +10,11 @@ import {
   keysUpdateSchema,
 } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, cookie, recent } from "../context";
+import {
+  deleteAccountAvatarHandler,
+  getAccountAvatarHandler,
+  updateAccountAvatarHandler,
+} from "./account-avatar";
 import * as erasure from "./erasure";
 import { updateAccountKeys } from "./key-update";
 
@@ -79,6 +84,10 @@ accountRoutes.post("/api/account/display-name", async (c) => {
   await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
   return c.json({ ok: true });
 });
+
+accountRoutes.put("/api/account/avatar", updateAccountAvatarHandler);
+accountRoutes.delete("/api/account/avatar", deleteAccountAvatarHandler);
+accountRoutes.get("/api/account/avatar/:id", getAccountAvatarHandler);
 
 accountRoutes.post("/api/keys/fence", async (c) => {
   const input = v.parse(keysFenceSchema, await c.req.json());

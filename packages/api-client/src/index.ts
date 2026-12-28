@@ -68,6 +68,7 @@ import type {
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
+import { createAccountAvatarApi, createWorkspaceProfileApi } from "./profile-api";
 import { shares } from "./shares";
 import {
   ApiError,
@@ -196,6 +197,7 @@ export const api = {
           await request("/account/display-name", body);
         },
       },
+      avatar: createAccountAvatarApi({ get, request }),
       recoveryKey: {
         options: async () =>
           v.parse(deviceChallengeSchema, await request("/account/recovery-key/options", {})),
@@ -344,12 +346,16 @@ export const api = {
       join: async (body: WorkspaceJoinBody) => {
         await request("/workspaces/join", body);
       },
+      profile: {
+        update: createWorkspaceProfileApi({ get, request }).update,
+      },
       members: {
         list: async (workspaceId: string, signal?: AbortSignal) =>
           v.parse(
             v.array(workspaceMemberSchema),
             await get(`/workspaces/${workspaceId}/members`, signal),
           ),
+        avatar: createWorkspaceProfileApi({ get, request }).avatar,
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },

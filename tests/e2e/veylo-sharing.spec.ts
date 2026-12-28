@@ -212,7 +212,7 @@ async function joinAndEditSharedWorkspace({
 
 async function grantEditing(owner: Page, member: Page) {
   await openWorkspaceSettings(owner);
-  await owner.getByRole("combobox", { name: /^アカウント / }).selectOption("editor");
+  await owner.getByRole("combobox", { name: / の権限$/ }).selectOption("editor");
   await expect(owner.getByText("メンバーの権限を変更しました", { exact: true })).toBeVisible();
   await owner.getByRole("button", { name: "閉じる", exact: true }).click();
   await runSyncStatusAction(member);

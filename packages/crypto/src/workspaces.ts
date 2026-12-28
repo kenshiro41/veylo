@@ -11,6 +11,7 @@ import {
   type KeyHistoryHead,
   type KeyHistorySegment,
 } from "@veylo/shared/key-history";
+import { deriveWorkspaceProfileKey, workspaceProfileKeySlot } from "./account-profile";
 import { openKeyHistory, sealKeyHistorySegment } from "./key-history";
 import {
   encoder,
@@ -106,6 +107,7 @@ async function importWorkspaceKeys(
   const { id, history } = workspace;
   if (history) {
     const current = await aes(raw);
+    const profileKey = await deriveWorkspaceProfileKey(raw, id, history.head.keyVersion);
     const scope = { kind: "workspace" as const, vaultId: id };
     const retired = await openKeyHistory(current, scope, history.head, async (head) => {
       if (head.keyVersion === history.head.keyVersion) return history;
@@ -114,13 +116,22 @@ async function importWorkspaceKeys(
     });
     for (const [version, key] of retired) keys.set(`${id}:${version}`, key);
     keys.set(`${id}:${history.head.keyVersion}`, current);
+    keys.set(workspaceProfileKeySlot(id, history.head.keyVersion), profileKey);
     keys.set(id, current);
     return;
   }
   for (let offset = 0; offset < raw.length; offset += 32) {
-    const key = await aes(raw.subarray(offset, offset + 32));
-    keys.set(`${id}:${offset / 32 + 1}`, key);
-    if (offset + 32 === raw.length) keys.set(id, key);
+    const slice = raw.subarray(offset, offset + 32);
+    const version = offset / 32 + 1;
+    const key = await aes(slice);
+    keys.set(`${id}:${version}`, key);
+    if (offset + 32 === raw.length) {
+      keys.set(id, key);
+      keys.set(
+        workspaceProfileKeySlot(id, version),
+        await deriveWorkspaceProfileKey(slice, id, version),
+      );
+    }
   }
 }
 export async function unlockWorkspaces(

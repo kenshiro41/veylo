@@ -2,14 +2,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ChangeEvent, useState } from "react";
 import * as v from "valibot";
 import {
-  useVault,
-  stopSharing,
   previewWorkspaceRosterChange,
+  refreshWorkspaces,
   rotateWorkspaceKeys,
+  stopSharing,
+  useVault,
 } from "@/application/vault.client";
+import {
+  hasDuplicateDisplayNames,
+  memberDisplayLabel,
+} from "@/application/workspaces/workspace-member-profiles.client";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
-import { Field } from "@/ui/primitives/field.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
@@ -29,10 +33,15 @@ import {
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
+import {
+  type MemberRowView,
+  useMemberProfiles,
+  WorkspaceMemberList,
+} from "./workspace-member-list.client";
 import { WorkspaceOwnerReset } from "./workspace-owner-reset.client";
-import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
 import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
-import styles from "./workspace.module.css";
+
+const EMPTY_MEMBERS: WorkspaceMember[] = [];
 
 type WorkspaceSharingProps = {
   workspace: Workspace;
@@ -40,13 +49,40 @@ type WorkspaceSharingProps = {
   connected: boolean;
 } & Pick<ReturnType<typeof useAsyncAction>, "busy" | "perform">;
 
-function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharingProps) {
+function buildMemberRows(params: {
+  memberList: WorkspaceMember[];
+  profiles: ReturnType<typeof useMemberProfiles>["profiles"];
+  avatarUrls: ReturnType<typeof useMemberProfiles>["avatarUrls"];
+  selectedIds: string[];
+  toggleId: (id: string) => void;
+  changeRole: (
+    memberId: string,
+    event: ChangeEvent<HTMLSelectElement>,
+  ) => Promise<void> | undefined;
+}): MemberRowView[] {
+  const { memberList, profiles, avatarUrls, selectedIds, toggleId, changeRole } = params;
+  return memberList.map((member) => {
+    const displayName = profiles.get(member.userId)?.displayName;
+    return {
+      ...member,
+      displayName,
+      label: memberDisplayLabel(displayName),
+      avatarUrl: avatarUrls.get(member.userId),
+      selected: member.id ? selectedIds.includes(member.id) : false,
+      toggleSelected: () => {
+        if (member.id) toggleId(member.id);
+      },
+      changeRole: (event) => {
+        if (member.id) changeRole(member.id, event)?.catch(() => {});
+      },
+    };
+  });
+}
+
+function useWorkspaceMembersQuery(workspace: Workspace, connected: boolean) {
   const userId = useVault((state) => state.session?.userId);
   const deviceId = useVault((state) => state.session?.deviceId);
   const queryClient = useQueryClient();
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [rolePreview, setRolePreview] =
-    useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const queryKey = queryKeys.workspaceMembers(userId, deviceId, workspace.id);
   const membersQuery = useQuery({
     queryKey: connected ? queryKey : queryKeys.disabledWorkspaceMembers(workspace.id),
@@ -62,55 +98,103 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
       );
     },
   });
-  const reload = () =>
-    perform(async () => {
-      await membersQuery.refetch({ throwOnError: true });
-    });
-  const changeRole = (memberId: string, event: ChangeEvent<HTMLSelectElement>) => {
-    const role = v.parse(workspaceRoleSchema, event.target.value);
-    if (workspace.grantRequired) {
-      if (!import.meta.env.DEV) return;
-      return perform(
-        () => previewWorkspaceRosterChange(workspace.id, { membershipId: memberId, role }),
-        "",
-        setRolePreview,
-      );
-    }
-    return perform(
-      () => updateRoleMutation.mutateAsync({ memberId, role }),
-      "メンバーの権限を変更しました",
-    );
-  };
   const clearMembers = () => queryClient.setQueryData<WorkspaceMember[]>(queryKey, []);
-  const refresh = () => membersQuery.refetch({ throwOnError: true });
-  const rows = (connected ? (membersQuery.data ?? []) : []).map((member) => ({
-    ...member,
-    selected: member.id ? selectedIds.includes(member.id) : false,
-    toggleSelected: () => {
-      const id = member.id;
-      if (!id) return;
-      setSelectedIds((current) =>
-        current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-      );
-    },
-    changeRole: (event: ChangeEvent<HTMLSelectElement>) =>
-      member.id && changeRole(member.id, event),
-  }));
-  const revoke = () => perform(() => stopSharing(), "共有を停止して鍵を更新しました", clearMembers);
+  return { userId, membersQuery, updateRoleMutation, clearMembers };
+}
+
+function useRoleChangePreview(
+  workspaceId: string,
+  refresh: () => Promise<unknown>,
+  perform: WorkspaceSharingProps["perform"],
+) {
+  const [rolePreview, setRolePreview] =
+    useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const cancelRoleChange = () => setRolePreview(undefined);
+  const previewRole = (memberId: string, role: WorkspaceRole) =>
+    import.meta.env.DEV
+      ? perform(
+          () => previewWorkspaceRosterChange(workspaceId, { membershipId: memberId, role }),
+          "",
+          setRolePreview,
+        )
+      : undefined;
   const applyRoleChange = (recoveryKey?: string) =>
     perform(
       async () => {
         if (!rolePreview) throw new Error("権限変更を確認してください");
-        await rotateWorkspaceKeys(workspace.id, rolePreview.approval, recoveryKey);
+        await rotateWorkspaceKeys(workspaceId, rolePreview.approval, recoveryKey);
         await refresh();
       },
       "メンバーの権限を変更しました",
       cancelRoleChange,
     );
+  return { rolePreview, previewRole, cancelRoleChange, applyRoleChange };
+}
+
+function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharingProps) {
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const { userId, membersQuery, updateRoleMutation, clearMembers } = useWorkspaceMembersQuery(
+    workspace,
+    connected,
+  );
+  const memberList = connected ? (membersQuery.data ?? EMPTY_MEMBERS) : EMPTY_MEMBERS;
+  const { profiles, avatarUrls } = useMemberProfiles(workspace, memberList, connected);
+  const refresh = () => membersQuery.refetch({ throwOnError: true });
+  const { rolePreview, previewRole, cancelRoleChange, applyRoleChange } = useRoleChangePreview(
+    workspace.id,
+    refresh,
+    perform,
+  );
+  const handleSearchChange = (event: ChangeEvent<HTMLInputElement>) =>
+    setSearchQuery(event.target.value);
+  const reload = () =>
+    perform(async () => {
+      await Promise.all([
+        membersQuery.refetch({ throwOnError: true }),
+        refreshWorkspaces().catch(() => {}),
+      ]);
+    });
+  const changeRole = (memberId: string, event: ChangeEvent<HTMLSelectElement>) => {
+    const role = v.parse(workspaceRoleSchema, event.target.value);
+    if (!workspace.grantRequired) {
+      return perform(
+        () => updateRoleMutation.mutateAsync({ memberId, role }),
+        "メンバーの権限を変更しました",
+      );
+    }
+    return previewRole(memberId, role);
+  };
+  const toggleId = (id: string) =>
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  const rows = buildMemberRows({
+    memberList,
+    profiles,
+    avatarUrls,
+    selectedIds,
+    toggleId,
+    changeRole,
+  });
+  const ownerDisplayName = profiles.get(workspace.ownerId)?.displayName;
+  const ownerDisplay = {
+    displayName: ownerDisplayName,
+    label: memberDisplayLabel(ownerDisplayName),
+    avatarUrl: avatarUrls.get(workspace.ownerId),
+  };
+  const hasDuplicates = hasDuplicateDisplayNames([
+    ownerDisplayName,
+    ...rows.map((row) => row.displayName),
+  ]);
+  const revoke = () => perform(() => stopSharing(), "共有を停止して鍵を更新しました", clearMembers);
   return {
     userId,
+    ownerDisplay,
     rows,
+    searchQuery,
+    handleSearchChange,
+    hasDuplicates,
     reload,
     refresh,
     revoke,
@@ -122,64 +206,6 @@ function useWorkspaceMembers({ workspace, connected, perform }: WorkspaceSharing
 }
 
 type MembersModel = ReturnType<typeof useWorkspaceMembers>;
-
-function WorkspaceMemberList({
-  workspace,
-  owner,
-  connected,
-  busy,
-  model,
-  reviewKeys,
-}: WorkspaceSharingProps & { model: MembersModel; reviewKeys: boolean }) {
-  const { userId, rows, membersQuery } = model;
-  if (!connected) return <Notice>接続するとメンバー一覧を取得できます。</Notice>;
-  if (membersQuery.isError) {
-    return <Notice variant="error">メンバー一覧を取得できませんでした。</Notice>;
-  }
-  if (membersQuery.isPending) return <output>メンバー一覧を取得しています…</output>;
-  return (
-    <ul className={styles.managementList}>
-      <li>
-        アカウント {workspace.ownerId} · 所有者{owner && "（自分）"}
-      </li>
-      {rows.map((member) => (
-        <li key={member.userId}>
-          {owner ? (
-            <>
-              {reviewKeys && member.id && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={member.selected}
-                    onChange={member.toggleSelected}
-                    disabled={busy}
-                  />
-                  <span>アカウント {member.userId} を選択</span>
-                </label>
-              )}
-              <Field label={`アカウント ${member.userId}`}>
-                <select
-                  value={member.role}
-                  onChange={member.changeRole}
-                  disabled={
-                    !member.id || !connected || busy || (workspace.grantRequired && !reviewKeys)
-                  }
-                >
-                  <WorkspaceRoleOptions />
-                </select>
-              </Field>
-            </>
-          ) : (
-            <>
-              アカウント {member.userId}
-              {member.userId === userId && "（自分）"} · {roleLabels[member.role]}
-            </>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 export function WorkspaceSharing(props: WorkspaceSharingProps) {
   const { workspace, owner, connected, busy, perform } = props;
@@ -195,7 +221,21 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
         <Notice>共有鍵を受け取るには所有者の端末を照合してください。</Notice>
       )}
       <SectionHeading>メンバー</SectionHeading>
-      <WorkspaceMemberList {...props} model={model} reviewKeys={reviewKeys} />
+      <WorkspaceMemberList
+        workspace={workspace}
+        owner={owner}
+        connected={connected}
+        busy={busy}
+        userId={model.userId}
+        ownerDisplay={model.ownerDisplay}
+        rows={rows}
+        searchQuery={model.searchQuery}
+        onSearchChange={model.handleSearchChange}
+        hasDuplicates={model.hasDuplicates}
+        isError={membersQuery.isError}
+        isPending={membersQuery.isPending}
+        reviewKeys={reviewKeys}
+      />
       <Button
         label="メンバー一覧を更新"
         disabled={!connected || busy || membersQuery.isFetching}

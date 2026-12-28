@@ -292,6 +292,26 @@ export const workspaceMembers = sqliteTable(
     index("workspace_members_by_user").on(t.userId),
   ],
 );
+export const workspaceMemberProfiles = sqliteTable(
+  "workspace_member_profiles",
+  {
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    keyVersion: integer().notNull(),
+    revision: integer().notNull(),
+    ciphertext: text({ mode: "json" }).$type<Envelope>().notNull(),
+    avatarId: text(),
+    updatedAt: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.userId] }),
+    index("workspace_member_profiles_user").on(t.userId),
+  ],
+);
 export const workspaceInvitations = sqliteTable("workspace_invitations", {
   id: text().primaryKey(),
   workspaceId: text()

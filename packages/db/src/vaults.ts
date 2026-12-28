@@ -1,7 +1,7 @@
 import { type D1Database } from "@cloudflare/workers-types";
 import { type SQL, and, eq, exists, getTableColumns, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { type Workspace, type WorkspaceRole, type Envelope, requireValue } from "@veylo/shared";
+import { type Envelope, requireValue, type Workspace, type WorkspaceRole } from "@veylo/shared";
 import { sessionCondition, vaultAccessCondition, workspaceRotationReady } from "./authorization";
 import {
   users,
@@ -11,15 +11,24 @@ import {
   shares,
   workspaces,
   workspaceMembers,
+  workspaceMemberProfiles,
   workspaceInvitations,
 } from "./schema";
 import {
-  currentWorkspaceHistory,
   currentWorkspaceWrappingKey,
   keyHistoryPage,
   stopWorkspaceSharing,
   workspaceHistoryScope,
 } from "./workspace-key-history";
+import {
+  listSharedWorkspacesWithProfiles,
+  listWorkspaceMembersWithProfiles,
+  removeOrphanedProfileAttachmentRows,
+  type UpsertWorkspaceProfileInput,
+  upsertWorkspaceMemberProfileRow,
+  workspaceMemberAvatarAttachmentRow,
+  workspaceProfileAvatarKeyRows,
+} from "./workspace-profiles";
 import { chargeWrite, handleBudgetError, checkUpload, writeCost } from "./write-budget";
 
 export class D1VaultRepository {
@@ -223,55 +232,10 @@ export class D1VaultRepository {
       .from(workspaces)
       .where(eq(workspaces.id, personal.id))
       .get();
-    const shared = await this.db
-      .select({
-        id: workspaces.id,
-        ownerId: workspaces.ownerId,
-        keyVersion: vaults.keyVersion,
-        metadata: workspaces.metadata,
-        access: workspaceMembers.access,
-        role: workspaceMembers.role,
-        membershipId: workspaceMembers.id,
-        joinedKeyVersion: workspaceMembers.joinedKeyVersion,
-        rotationPending: workspaces.rotationPending,
-        grantRequired: sql<boolean>`${workspaces.lastRotationCheckpoint} is not null`,
-        history: keyHistorySegments.segment,
-      })
-      .from(workspaceMembers)
-      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-      .innerJoin(vaults, eq(vaults.id, workspaces.id))
-      .leftJoin(keyHistorySegments, currentWorkspaceHistory)
-      .where(
-        and(
-          eq(workspaceMembers.userId, userId),
-          eq(vaults.deleted, false),
-          this.authorized(userId),
-        ),
-      );
+    const shared = await listSharedWorkspacesWithProfiles(this.db, userId, this.authorized(userId));
     // An empty shared list revokes cached memberships. Rule out a rotated session first.
     if (!shared.length && this.sessionId) await this.assertAuthorized(userId);
-    return [
-      { id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null },
-      ...shared.map(
-        ({
-          history,
-          membershipId,
-          joinedKeyVersion,
-          rotationPending,
-          grantRequired,
-          access,
-          ...workspace
-        }) => ({
-          ...workspace,
-          ...(history ? { history } : {}),
-          ...(workspace.ownerId !== userId || grantRequired
-            ? { membershipId, joinedKeyVersion }
-            : {}),
-          ...(grantRequired ? { grantRequired: true } : { access }),
-          ...(rotationPending ? { rotationPending } : {}),
-        }),
-      ),
-    ];
+    return [{ id: personal.id, ownerId: userId, metadata: metadata?.metadata ?? null }, ...shared];
   }
   async createWorkspace(userId: string, workspace: Workspace) {
     const access = requireValue(workspace.access);
@@ -307,24 +271,40 @@ export class D1VaultRepository {
     );
   }
   listWorkspaceMembers(userId: string, id: string) {
-    return this.db
-      .select({
-        id: workspaceMembers.id,
-        userId: workspaceMembers.userId,
-        role: workspaceMembers.role,
-      })
-      .from(workspaceMembers)
-      .innerJoin(vaults, eq(vaults.id, workspaceMembers.workspaceId))
-      .where(
-        and(
-          eq(workspaceMembers.workspaceId, id),
-          ne(workspaceMembers.userId, vaults.userId),
-          eq(vaults.kind, "workspace"),
-          eq(vaults.deleted, false),
-          vaultAccessCondition(sql`${vaults.userId}`, id, userId),
-          this.authorized(userId),
-        ),
-      );
+    return listWorkspaceMembersWithProfiles(this.db, userId, id, this.authorized(userId));
+  }
+  upsertWorkspaceMemberProfile(
+    userId: string,
+    workspaceId: string,
+    input: UpsertWorkspaceProfileInput,
+  ) {
+    return upsertWorkspaceMemberProfileRow(this.db, {
+      userId,
+      workspaceId,
+      authorized: this.authorized(userId),
+      assertAuthorized: () => this.assertAuthorized(userId),
+      input,
+    });
+  }
+  workspaceMemberAvatarAttachment(
+    actorId: string,
+    workspaceId: string,
+    targetUserId: string,
+    avatarId: string,
+  ) {
+    return workspaceMemberAvatarAttachmentRow(this.db, {
+      actorId,
+      workspaceId,
+      targetUserId,
+      avatarId,
+      authorized: this.authorized(actorId),
+    });
+  }
+  workspaceProfileAvatarKeys(workspaceId: string, userId?: string) {
+    return workspaceProfileAvatarKeyRows(this.db, workspaceId, userId);
+  }
+  removeOrphanedProfileAttachments(workspaceId: string, attachmentIds: string[]) {
+    return removeOrphanedProfileAttachmentRows(this.db, workspaceId, attachmentIds);
   }
   async changeWorkspaceRole(userId: string, id: string, memberId: string, role: WorkspaceRole) {
     const result = await this.db
@@ -364,6 +344,14 @@ export class D1VaultRepository {
       this.db
         .delete(workspaceInvitations)
         .where(and(eq(workspaceInvitations.workspaceId, id), sql`changes() = 1`)),
+      this.db.delete(workspaceMemberProfiles).where(
+        and(
+          eq(workspaceMemberProfiles.workspaceId, id),
+          eq(workspaceMemberProfiles.userId, userId),
+          sql`not exists (select 1 from workspace_members m
+              where m.workspace_id = ${id} and m.user_id = ${userId})`,
+        ),
+      ),
     ]);
     if (result[0].meta.changes === 0) await this.assertAuthorized(userId);
     // D1 metadata can include grants deleted by the membership trigger.

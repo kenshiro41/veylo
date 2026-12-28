@@ -47,7 +47,7 @@
 
 アカウント・認証手段・端末・セッション・鍵共有を分離し、1 ユーザーに複数の Passkey・端末・セッション・鍵共有を紐付けます。
 
-- **User (`users`)**: 永続的な `id`、暗号化鍵束 `bundle` / `bundleVersion`、復旧用 Ed25519 公開鍵 `recoveryPublicKey`、アクセス鍵世代 `accessKeyVersion`、個人 `notes` VMK で暗号化した任意のアカウント表示名 `encryptedDisplayName`（D1 には平文を保持しない）を保持します。WebAuthn の `user.id` は安定した UUID バイト列を維持し、`user.name` / `user.displayName` にユーザー向け表示名（未設定時は既定ラベル `Veylo アカウント`）を設定します。
+- **User (`users`)**: 永続的な `id`、暗号化鍵束 `bundle` / `bundleVersion`、復旧用 Ed25519 公開鍵 `recoveryPublicKey`、アクセス鍵世代 `accessKeyVersion`、個人 `notes` VMK で暗号化した任意のアカウント表示名 `encryptedDisplayName` と任意アバター参照 `encryptedAvatar` / `avatarId`（D1 には平文を保持せず、アバター画像は既存 R2 暗号化添付基盤へ保存）を保持します。WebAuthn の `user.id` は安定した UUID バイト列を維持し、`user.name` / `user.displayName` にユーザー向け表示名（未設定時は既定ラベル `Veylo アカウント`）を設定します。個人表示名・アバターを更新すると、有効な全共有ワークスペース（`workspace_member_profiles`）へ各所属先の現行共有鍵から用途分離した鍵で自動反映されます（既存アカウントの未設定項目は安全な汎用ラベルとローカル初期アバターで扱い、個人保存は所属先のオンライン状態に依存しません）。
 - **Credential (`passkeys`)**: WebAuthn 公開鍵、`counter`、`transports` に加え、任意の表示名 `name`、Passkey 種別 `deviceType`（`singleDevice` / `multiDevice`）、`backedUp`、`lastUsedAt` を保持します。`credentialId` のみで物理端末を識別しません。
 - **Device (`devices`)**: 端末・ブラウザプロファイル単位のレコード（`status`: `pending` / `approved` / `revoked` / `rejected`）。1 年間の端末 Cookie `veylo_device`（SHA-256 ハッシュのみ DB 保存）に加え、端末鍵の `signPublicKey`（ECDSA P-256 SPKI）、`encryptPublicKey`（ECDH P-256 SPKI）、`keyFingerprint`（`SHA-256(veylo binding transcript)`）、`approvedAt`、`approvedByDeviceId` を保持します。
   - `veylo_device` Cookie はアカウント別に最大 16 件の独立した 256-bit トークンを `.` 区切りで保持し、アクティブアカウントのトークンを先頭（index 0）へ昇格します。

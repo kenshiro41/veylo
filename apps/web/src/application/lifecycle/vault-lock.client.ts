@@ -27,6 +27,8 @@ export function finishVaultLock(runtime: VaultRuntime, actions: Dependencies, ke
   set({
     phase: locked ? "locked" : "setup",
     accountDisplayName: undefined,
+    accountAvatarUrl: undefined,
+    profileSyncStatus: undefined,
     items: [],
     selected: null,
     conflicts: 0,

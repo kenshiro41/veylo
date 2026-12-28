@@ -25,6 +25,7 @@ import {
   workspaces,
 } from "./schema";
 import { D1WorkspaceInvitationRepository } from "./workspace-invitations";
+import { deleteRemovedWorkspaceProfiles } from "./workspace-profiles";
 import { buildRotationConditions } from "./workspace-rotation-conditions";
 
 export interface RotateWorkspaceMembersInput {
@@ -147,6 +148,7 @@ function buildRotationStatements(
     db
       .delete(workspaceKeyGrants)
       .where(and(eq(workspaceKeyGrants.workspaceId, workspaceId), committed)),
+    deleteRemovedWorkspaceProfiles(db, workspaceId, committed),
     insertRotatedWorkspaceGrants(db, workspaceId, { keyVersion, grantsJson, committed }),
     ...recovery.statements,
   ] as const;
@@ -403,10 +405,8 @@ function admissionStatements(
 ) {
   const joining = input.checkpoint.admission?.recipient;
   if (!joining) return [];
-  // Grant-only members have no legacy wrapped key.
   return [
     db.insert(workspaceMembers).select(sql`select ${joining.membershipId}, ${workspaceId},
-      ${joining.userId}, 'null', ${joining.role}, ${input.baseVersion + 1}
-      where ${committed}`),
+      ${joining.userId}, 'null', ${joining.role}, ${input.baseVersion + 1} where ${committed}`),
   ];
 }

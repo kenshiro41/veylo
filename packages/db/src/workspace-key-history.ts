@@ -16,6 +16,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "./schema";
+import { deleteRemovedWorkspaceProfiles } from "./workspace-profiles";
 export const currentWorkspaceHistory = and(
   eq(keyHistorySegments.vaultId, vaults.id),
   eq(keyHistorySegments.keyVersion, vaults.keyVersion),
@@ -155,6 +156,7 @@ export async function stopWorkspaceSharing(
           ownsNext,
         ),
       ),
+    deleteRemovedWorkspaceProfiles(db, workspace.id, ownsNext),
     db
       .delete(workspaceInvitations)
       .where(and(eq(workspaceInvitations.workspaceId, workspace.id), ownsNext)),

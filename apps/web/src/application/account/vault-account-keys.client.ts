@@ -1,3 +1,7 @@
+import {
+  removeCloudAccountAvatar,
+  updateCloudAccountAvatar,
+} from "@/application/account/account-avatar.client";
 import { updateCloudAccountDisplayName } from "@/application/account/account-display-name.client";
 import {
   assertKeyCommitAllowed,
@@ -42,6 +46,7 @@ import {
 } from "@/application/devices/device-trust.client";
 import { type VaultAccountKeysDependencies } from "@/application/vault-dependencies.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { syncWorkspaceProfiles } from "@/application/workspaces/workspace-profile-sync.client";
 import { api } from "@veylo/api-client";
 import { addPasskeyWrapWithAccessKey, unlock, unwrapAccessKeyWithRecovery } from "@veylo/crypto";
 import {
@@ -196,12 +201,32 @@ export class VaultAccountKeys {
     });
   };
 
-  updateAccountDisplayName = (displayName: string) =>
-    updateCloudAccountDisplayName(
+  updateAccountDisplayName = async (displayName: string) => {
+    const result = await updateCloudAccountDisplayName(
       this.runtime,
       { keys: this, transition: this.actions.transition },
       displayName,
     );
+    syncWorkspaceProfiles(this.runtime).catch(() => {});
+    return result;
+  };
+
+  updateAccountAvatar = async (file: File) => {
+    await updateCloudAccountAvatar(
+      this.runtime,
+      { keys: this, transition: this.actions.transition },
+      file,
+    );
+    syncWorkspaceProfiles(this.runtime).catch(() => {});
+  };
+
+  removeAccountAvatar = async () => {
+    await removeCloudAccountAvatar(this.runtime, {
+      keys: this,
+      transition: this.actions.transition,
+    });
+    syncWorkspaceProfiles(this.runtime).catch(() => {});
+  };
 
   listLocalPasskeys = () => listStoredLocalPasskeys(this.runtime.requireStore());
 

@@ -81,6 +81,13 @@ export interface LoadedNavigation {
   metadata: Omit<Item, "blocks">;
 }
 
+export interface ProfileSyncStatus {
+  state: "idle" | "syncing" | "synced" | "partial" | "offline";
+  syncedCount: number;
+  totalCount: number;
+  failedCount: number;
+}
+
 export interface VaultState {
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
@@ -96,6 +103,8 @@ export interface VaultState {
   session: Session | null;
   accountId?: string;
   accountDisplayName?: string;
+  accountAvatarUrl?: string;
+  profileSyncStatus?: ProfileSyncStatus;
   accountKind?: "cloud" | "local";
   hasLocalVault: boolean;
   pendingLogout: boolean;

@@ -1,3 +1,4 @@
+import { resolveAccountAvatar } from "@/application/account/account-avatar.client";
 import {
   resolveAccountDisplayName,
   syncActivePasskeyDisplayName,
@@ -22,6 +23,7 @@ import {
 import { finishVaultLock } from "@/application/lifecycle/vault-lock.client";
 import { type VaultLifecycleDependencies } from "@/application/vault-dependencies.client";
 import { type SealedVak, type VaultRuntime, useVault } from "@/application/vault-state.client";
+import { syncWorkspaceProfiles } from "@/application/workspaces/workspace-profile-sync.client";
 import { ApiError } from "@veylo/api-client";
 import {
   type PersonalHistoryReader,
@@ -311,6 +313,14 @@ export class VaultLifecycle {
       });
       syncActivePasskeyDisplayName(bundle.id, accountDisplayName);
       await this.openLocalPages(store, epoch, accountEpoch);
+      if (
+        this.runtime.lockGeneration === epoch &&
+        accountEpoch === this.runtime.accountGeneration
+      ) {
+        resolveAccountAvatar(this.runtime, store, bundle, opened)
+          .then(() => syncWorkspaceProfiles(this.runtime))
+          .catch(() => {});
+      }
     } catch (e) {
       opened.clear();
       await this.handleActivationFailure(epoch, e, lockLease);
@@ -330,6 +340,8 @@ export class VaultLifecycle {
     set({
       phase: "locked",
       accountDisplayName: undefined,
+      accountAvatarUrl: undefined,
+      profileSyncStatus: undefined,
       items: [],
       selected: null,
       workspaces: [],

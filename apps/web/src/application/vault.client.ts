@@ -14,6 +14,12 @@ import {
   recoverHeldWorkspaceDrafts,
   publishHeldWorkspaceDrafts as publishHeldDrafts,
 } from "@/application/workspaces/workspace-held-drafts.client";
+import {
+  decryptWorkspaceMembersProfiles,
+  loadWorkspaceMemberAvatarUrl,
+  type DecryptedMemberProfile,
+} from "@/application/workspaces/workspace-member-profiles.client";
+import { syncWorkspaceProfiles as runWorkspaceProfileSync } from "@/application/workspaces/workspace-profile-sync.client";
 import { createWorkspaceRosterActions } from "@/application/workspaces/workspace-roster-actions.client";
 import {
   currentWorkspaceVerificationCode,
@@ -21,7 +27,7 @@ import {
 } from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
 import { type Item } from "@veylo/core";
-import { requireValue } from "@veylo/shared";
+import { requireValue, type Workspace, type WorkspaceMember } from "@veylo/shared";
 import { createAdmissionActions } from "./workspaces/workspace-admission.client";
 import { createOwnerRecoveryActions } from "./workspaces/workspace-owner-reset.client";
 
@@ -70,6 +76,8 @@ export const {
   migrateLegacyLocalVault,
   addPasskey,
   updateAccountDisplayName,
+  updateAccountAvatar,
+  removeAccountAvatar,
   listLocalPasskeys,
   revokePasskey,
   connectKeys,
@@ -224,6 +232,18 @@ export const rotationRecipients = () => getRotationRecipients(runtime.requireSto
 export const listDevicesAndRememberRevocations = (userId?: string, signal?: AbortSignal) =>
   listAccountDevices(runtime.requireStore(userId), userId, signal);
 export const releaseAttachmentUrl = runtime.releaseAttachmentUrl;
+export const syncWorkspaceProfiles = () => runWorkspaceProfileSync(runtime);
+export const refreshWorkspaces = () => workspacesActions.loadWorkspaces(true);
+export const decryptWorkspaceMembers = (
+  workspace: Pick<Workspace, "id" | "ownerId" | "keyVersion" | "ownerProfile">,
+  members: WorkspaceMember[],
+) => decryptWorkspaceMembersProfiles(runtime.keys, workspace, members);
+export const loadWorkspaceMemberAvatar = (
+  workspace: Pick<Workspace, "id" | "keyVersion">,
+  userId: string,
+  profile: DecryptedMemberProfile,
+  signal?: AbortSignal,
+) => loadWorkspaceMemberAvatarUrl({ runtime, workspace, userId, profile, signal });
 export const activeStore = () => runtime.store;
 export const openAccountStore = (accountId: string) => runtime.openStore(accountId);
 export const closeAccountStore = () => runtime.closeStore();

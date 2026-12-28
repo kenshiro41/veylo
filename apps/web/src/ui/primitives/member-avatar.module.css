@@ -1,0 +1,48 @@
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  overflow: hidden;
+  flex-shrink: 0;
+  font-weight: 600;
+  user-select: none;
+  border: var(--border-width) solid var(--line);
+  background: var(--surface-subtle, var(--sidebar));
+  color: var(--ink);
+}
+
+.sm {
+  width: 28px;
+  height: 28px;
+  font-size: var(--text-xs);
+}
+
+.md {
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-sm);
+}
+
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tone0 {
+  background: color-mix(in srgb, var(--accent) 16%, var(--paper));
+}
+
+.tone1 {
+  background: color-mix(in srgb, var(--success, #16a34a) 16%, var(--paper));
+}
+
+.tone2 {
+  background: color-mix(in srgb, var(--warning, #d97706) 18%, var(--paper));
+}
+
+.tone3 {
+  background: color-mix(in srgb, var(--danger, #dc2626) 15%, var(--paper));
+}

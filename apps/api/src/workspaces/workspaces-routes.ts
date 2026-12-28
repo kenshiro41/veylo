@@ -18,6 +18,11 @@ import { currentSession, type AppEnv, type Ctx, accounts, recent } from "../cont
 import { requireWorkspaceOwner, requireCurrentAccess } from "./workspace-access";
 import { notifyWorkspace } from "./workspace-notification";
 import {
+  cleanupOrphanedProfileAvatars,
+  getWorkspaceMemberAvatarHandler,
+  updateWorkspaceProfileHandler,
+} from "./workspace-profile";
+import {
   claimWorkspaceGrantHandler,
   listWorkspaceRecipientsHandler,
   rotateWorkspaceHandler,
@@ -65,9 +70,18 @@ workspacesRoutes.get("/api/workspaces/:id/members", async (c) => {
   return c.json(
     vault.userId === userId
       ? members
-      : members.map((member) => ({ userId: member.userId, role: member.role })),
+      : members.map(({ userId: memberUserId, role, profile }) => ({
+          userId: memberUserId,
+          role,
+          ...(profile ? { profile } : {}),
+        })),
   );
 });
+workspacesRoutes.put("/api/workspaces/:id/profile", updateWorkspaceProfileHandler);
+workspacesRoutes.get(
+  "/api/workspaces/:id/members/:userId/avatar/:avatarId",
+  getWorkspaceMemberAvatarHandler,
+);
 workspacesRoutes.put("/api/workspaces/:id/members/:memberId", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
   const memberId = v.parse(idSchema, c.req.param("memberId"));
@@ -85,10 +99,17 @@ workspacesRoutes.delete("/api/workspaces/:id/members/:memberId", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
   const memberId = v.parse(idSchema, c.req.param("memberId"));
   const userId = currentSession(c).userId;
+  const avatarCandidates = await accounts(c).workspaceProfileAvatarKeys(id, userId);
   if (!(await accounts(c, true).leaveWorkspace(userId, id, memberId))) {
     throw new HTTPException(404);
   }
-  c.executionCtx.waitUntil(Promise.all([notifyWorkspace(c, id, true), notifyWorkspace(c)]));
+  c.executionCtx.waitUntil(
+    Promise.all([
+      notifyWorkspace(c, id, true),
+      notifyWorkspace(c),
+      cleanupOrphanedProfileAvatars(c, id, avatarCandidates),
+    ]),
+  );
   return c.json({ ok: true });
 });
 
@@ -128,8 +149,11 @@ workspacesRoutes.post("/api/workspaces/:id/stop-sharing", async (c) => {
   const id = v.parse(idSchema, c.req.param("id"));
   const input = v.parse(workspaceStopSharingSchema, await c.req.json());
   const userId = currentSession(c).userId;
+  const avatarCandidates = await accounts(c).workspaceProfileAvatarKeys(id);
   await stopWorkspaceSharing({ db: accounts(c), recentDb: accounts(c, true) }, userId, id, input);
-  c.executionCtx.waitUntil(notifyWorkspace(c, id));
+  c.executionCtx.waitUntil(
+    Promise.all([notifyWorkspace(c, id), cleanupOrphanedProfileAvatars(c, id, avatarCandidates)]),
+  );
   return c.json({ ok: true });
 });
 function reviewKeyDistribution(handler: (c: Ctx) => Promise<Response>) {
