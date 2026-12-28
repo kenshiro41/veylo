@@ -45,7 +45,6 @@ beforeAll(async () => {
   const asset = await encryptAttachment(key, vault.id, 1, new Uint8Array([1]));
   data = await createBackup(initial.bundle, initial.keys, [item], [asset]);
 });
-afterAll(() => initial.keys.clear());
 beforeEach(async () => {
   db = new LocalStore(`backup-module-${crypto.randomUUID()}`);
   await db.open();
@@ -53,6 +52,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await deleteOwnedTestStore(db);
 });
+afterAll(() => initial.keys.clear());
 it("prevents an incomplete backup while an accessible page has only its navigation cached", async () => {
   const item = data.items[0];
   const page = {

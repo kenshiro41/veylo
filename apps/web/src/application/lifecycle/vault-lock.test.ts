@@ -57,9 +57,9 @@ it("clears keys and state, releases the editor and reports unsaved edits", async
     expect(runtime.keys.size).toBe(0);
     expect(runtime.sealedVak).toBeUndefined();
     expect(runtime.generation).toBe(1);
-    expect(mocks.resetSyncQueue).toHaveBeenCalledOnce();
-    expect(mocks.clearPages).toHaveBeenCalledOnce();
-    expect(mocks.releaseEditor).toHaveBeenCalledOnce();
+    expect(mocks.resetSyncQueue).toHaveBeenCalledTimes(1);
+    expect(mocks.clearPages).toHaveBeenCalledTimes(1);
+    expect(mocks.releaseEditor).toHaveBeenCalledTimes(1);
     expect(mocks.retainEditor).not.toHaveBeenCalled();
     expect(useVault.getState()).toMatchObject({
       phase: "locked",
@@ -72,7 +72,7 @@ it("clears keys and state, releases the editor and reports unsaved edits", async
       approvalNotice: undefined,
     });
     expect(useVault.getState().error).toContain("保存できていない変更");
-    expect(locked).toHaveBeenCalledOnce();
+    expect(locked).toHaveBeenCalledTimes(1);
   } finally {
     window.removeEventListener("veylo:locked", locked);
   }

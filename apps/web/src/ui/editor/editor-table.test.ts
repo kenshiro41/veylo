@@ -529,7 +529,7 @@ describe("table editing integration", () => {
     });
     const stopSpy = vi.spyOn(processEvent, "stopPropagation");
     container.dispatchEvent(processEvent);
-    expect(stopSpy).toHaveBeenCalledOnce();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
     stopSpy.mockRestore();
     container.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
@@ -633,7 +633,7 @@ describe("table editing integration", () => {
     });
     const composingStop = vi.spyOn(composingTab, "stopPropagation");
     container.dispatchEvent(composingTab);
-    expect(composingStop).toHaveBeenCalledOnce();
+    expect(composingStop).toHaveBeenCalledTimes(1);
     composingStop.mockRestore();
   });
 

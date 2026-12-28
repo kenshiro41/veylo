@@ -202,10 +202,10 @@ it("flushes, locks this tab without broadcasting, activates expected generation,
     });
     await vi.waitFor(() => expect(useAppUpdate.getState().status).toBe("available"));
     expect(await applyAppUpdate()).toBe(true);
-    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(flushed).toHaveBeenCalledOnce();
-    expect(storage.drainStorageWork).toHaveBeenCalledOnce();
-    expect(lockForReload).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(flushed).toHaveBeenCalledTimes(1);
+    expect(storage.drainStorageWork).toHaveBeenCalledTimes(1);
+    expect(lockForReload).toHaveBeenCalledTimes(1);
   } finally {
     window.removeEventListener("veylo:flush", flushed);
   }
@@ -321,7 +321,7 @@ it("reports install failures online and tracks consecutive updates without false
     vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
     storage: createStorageMock(),
   });
-  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
   reg.installing = null;
   failedWorker.setState("redundant");
   await vi.waitFor(() =>
@@ -397,7 +397,7 @@ it("handles activation timeout safely and cancels reload if user edits before co
   await vi.waitFor(() =>
     expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
   );
-  expect(reportError).toHaveBeenCalledOnce();
+  expect(reportError).toHaveBeenCalledTimes(1);
   expect(reload).not.toHaveBeenCalled();
 
   // Re-test re-edit arriving after VEYLO_SW_ACTIVATE before controllerchange fires.
@@ -522,7 +522,7 @@ it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
       storage: createStorageMock(),
     });
 
-    await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledTimes(1));
     expect(reportError).toHaveBeenCalledWith(
       expect.any(TypeError),
       expect.objectContaining({
@@ -543,7 +543,7 @@ it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
     }
 
     await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(2));
-    expect(onRegisterError).toHaveBeenCalledOnce();
+    expect(onRegisterError).toHaveBeenCalledTimes(1);
     expect(reload).not.toHaveBeenCalled();
     expect(lockForReload).not.toHaveBeenCalled();
     expect(vault.getState()).toEqual({ phase: "open", unsaved: 1, saveFailed: false });
@@ -553,7 +553,7 @@ it.for(["online", "visibilitychange", "vite:preloadError"] as const)(
     withDocumentHidden(false, () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await vi.waitFor(() => expect(reg.update).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(1));
     expect(sw.register).toHaveBeenCalledTimes(2);
 
     // Updatefound tracking is attached to the recovered registration.
@@ -608,7 +608,7 @@ it("does not duplicate registration while initial registration or retry is in-fl
 
   first.reject(new TypeError("Transient network error"));
   await duringInitialCheck;
-  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledTimes(1));
   expect(sw.register).toHaveBeenCalledTimes(1);
 
   // Consecutive recovery events trigger only one retry while it is in-flight.
@@ -625,7 +625,7 @@ it("does not duplicate registration while initial registration or retry is in-fl
   expect(sw.register).toHaveBeenCalledTimes(2);
 
   window.dispatchEvent(new Event("online"));
-  await vi.waitFor(() => expect(reg.update).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(1));
   expect(sw.register).toHaveBeenCalledTimes(2);
 });
 
@@ -655,7 +655,7 @@ it("does not retry registration while offline, hidden, or within visibility thro
     storage: createStorageMock(),
   });
 
-  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledTimes(1));
   expect(sw.register).toHaveBeenCalledTimes(1);
 
   // Offline events and manual checks must not retry registration.
@@ -695,7 +695,7 @@ it("does not retry registration while offline, hidden, or within visibility thro
   await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(3));
 
   window.dispatchEvent(new Event("online"));
-  await vi.waitFor(() => expect(reg.update).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(1));
   expect(sw.register).toHaveBeenCalledTimes(3);
 });
 
@@ -717,7 +717,7 @@ it("does not retry or attach listeners after monitoring is stopped", async () =>
     vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
     storage: createStorageMock(),
   });
-  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onRegisterError).toHaveBeenCalledTimes(1));
 
   stop();
   stop = undefined;
@@ -790,7 +790,7 @@ it("does not repeat register() after register() resolves to undefined", async ()
     onRegisterError,
   });
 
-  expect(register).toHaveBeenCalledOnce();
+  expect(register).toHaveBeenCalledTimes(1);
   const settled = checkForAppUpdate();
   first.resolve(undefined);
   await settled;
@@ -802,7 +802,7 @@ it("does not repeat register() after register() resolves to undefined", async ()
   window.dispatchEvent(new Event("vite:preloadError"));
   await checkForAppUpdate();
 
-  expect(register).toHaveBeenCalledOnce();
+  expect(register).toHaveBeenCalledTimes(1);
   expect(reportError).not.toHaveBeenCalled();
   expect(onRegisterError).not.toHaveBeenCalled();
   expect(useAppUpdate.getState()).toEqual({ status: "idle" });
@@ -825,7 +825,7 @@ it("recovers from failed state on retry when active worker is current or switche
     vault: createVaultMock({ phase: "locked", unsaved: 0, saveFailed: false }),
     storage: createStorageMock(),
   });
-  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
 
   sw.dispatch(
     "message",

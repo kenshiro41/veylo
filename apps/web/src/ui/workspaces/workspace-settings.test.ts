@@ -275,7 +275,7 @@ it.for(["forbidden", "network"] as const)(
   async (failure) => {
     const first = Promise.withResolvers<Response>();
     const fetch = vi.fn(async () => Response.json([]));
-    fetch.mockImplementationOnce(() => first.promise);
+    fetch.mockReturnValueOnce(first.promise);
     vi.stubGlobal("fetch", fetch);
     useVault.setState({ workspaces: [workspace] });
     mount();

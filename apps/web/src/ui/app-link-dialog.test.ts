@@ -66,8 +66,8 @@ it("forwards the workspace invitation and callbacks", async () => {
   expect(container.textContent).toContain("invitation-code");
   await page.getByRole("button", { name: "Devices" }).click();
   await page.getByRole("button", { name: "Close invitation" }).click();
-  expect(close).toHaveBeenCalledOnce();
-  expect(devices).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(devices).toHaveBeenCalledTimes(1);
 });
 
 it.for([
@@ -80,14 +80,14 @@ it.for([
   expect(container.textContent.includes("approval-request")).toBe(expected);
   await page.getByRole("button", { name: "Devices" }).click();
   await page.getByRole("button", { name: "Close device" }).click();
-  expect(close).toHaveBeenCalledOnce();
-  expect(devices).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(devices).toHaveBeenCalledTimes(1);
 });
 
 it("forwards the out-of-band approval request and close callback", async () => {
   const { close, devices } = renderLink({ kind: "oob-approval", requestId: "review-id" });
   expect(container.textContent).toContain("review-id");
   await page.getByRole("button", { name: "Close review" }).click();
-  expect(close).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(1);
   expect(devices).not.toHaveBeenCalled();
 });

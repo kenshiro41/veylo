@@ -1,7 +1,7 @@
 .banner {
   position: fixed;
   right: var(--space-5);
-  bottom: var(--space-5);
+  bottom: calc(var(--space-5) + env(safe-area-inset-bottom));
   z-index: var(--layer-notification);
   display: flex;
   align-items: center;
@@ -12,13 +12,6 @@
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   box-shadow: 0 8px 24px #0f172a1a;
-}
-
-body:has([role="alert"]:popover-open) .banner {
-  top: calc(var(--space-7) + var(--space-4) + env(safe-area-inset-top));
-  bottom: auto;
-  /* Keep the sticky workspace header and its save retry popover above the banner. */
-  z-index: 19;
 }
 
 body:has([data-sidebar-modal-open]) .banner {
@@ -91,7 +84,7 @@ body:has([data-sidebar-modal-open]) .banner {
   .banner {
     left: var(--space-3);
     right: var(--space-3);
-    bottom: var(--space-4);
+    bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
     max-width: none;
   }
 }

@@ -187,7 +187,6 @@
         "vitest/valid-title": "error",
         "vitest/valid-expect-in-promise": "error",
         "vitest/require-awaited-expect-poll": "error",
-        "vitest/hoisted-apis-on-top": "error",
         "vitest/expect-expect": "error",
         "vitest/valid-expect": "off",
         "vitest/no-conditional-expect": "off",
@@ -203,6 +202,14 @@
       ],
       "plugins": ["vitest"],
       "rules": {
+        "vitest/hoisted-apis-on-top": "error",
+        "vitest/consistent-test-it": [
+          "error",
+          {
+            "fn": "it",
+            "withinDescribe": "it"
+          }
+        ],
         "vitest/consistent-each-for": [
           "error",
           {
@@ -211,7 +218,21 @@
             "describe": "for",
             "suite": "for"
           }
-        ]
+        ],
+        "vitest/consistent-vitest-vi": "error",
+        "vitest/no-alias-methods": "error",
+        "vitest/no-import-node-test": "error",
+        "vitest/no-unneeded-async-expect-function": "error",
+        "vitest/prefer-called-times": "error",
+        "vitest/prefer-comparison-matcher": "error",
+        "vitest/prefer-each": "error",
+        "vitest/prefer-equality-matcher": "error",
+        "vitest/prefer-hooks-in-order": "error",
+        "vitest/prefer-hooks-on-top": "error",
+        "vitest/prefer-mock-promise-shorthand": "error",
+        "vitest/prefer-mock-return-shorthand": "error",
+        "vitest/prefer-to-be": "error",
+        "vitest/prefer-to-have-length": "error"
       }
     },
     {

@@ -492,7 +492,7 @@ it("does not leak plaintext display name when locking during connect('register')
 it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONFLICT, and reconciles post-options rename without blocking key commit or session lock", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const pendingSignal = Promise.withResolvers<void>();
-  const signalMock = vi.fn().mockImplementation(() => pendingSignal.promise);
+  const signalMock = vi.fn().mockReturnValue(pendingSignal.promise);
   installSignalMock(signalMock);
   const server = mockDisplayNameServer(testSession(true));
   passkey.registration
@@ -509,7 +509,7 @@ it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONF
   // 1. Device 2 renames while assertPasskey(false) is waiting for user interaction.
   const reauthWait = Promise.withResolvers<ReturnType<typeof prf>>();
   passkey.authentication
-    .mockImplementationOnce(() => reauthWait.promise)
+    .mockReturnValueOnce(reauthWait.promise)
     .mockResolvedValueOnce(prf("cred-spare-1"));
 
   // 2. Also trigger a DISPLAY_NAME_CONFLICT on the first /options attempt, then rename again before /verify finishes.
@@ -680,7 +680,7 @@ it("survives IDB cache failure after server-confirmed cloud registration", async
 it("serializes delayed post-spare GET with external rename + normal refresh and signals C without blocking session lock", async () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const pendingSignal = Promise.withResolvers<void>();
-  const signalMock = vi.fn().mockImplementation(() => pendingSignal.promise);
+  const signalMock = vi.fn().mockReturnValue(pendingSignal.promise);
   installSignalMock(signalMock);
   const server = mockDisplayNameServer(testSession(true));
   passkey.registration

@@ -146,7 +146,7 @@ it("flushes edits without preventing native navigation on external http(s) links
     mount("https://example.org/external", "_blank");
     click();
     expect(preventedBeforeBubble).toBe(false);
-    expect(flushed).toHaveBeenCalledOnce();
+    expect(flushed).toHaveBeenCalledTimes(1);
     expect(vault.push).not.toHaveBeenCalled();
     expect(choose).not.toHaveBeenCalled();
   } finally {

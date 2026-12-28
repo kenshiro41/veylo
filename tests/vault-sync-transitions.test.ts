@@ -128,7 +128,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     // Bounded negative observation window: assert no redundant HTTP pull or conflict scan fires after convergence.
     await new Promise((r) => setTimeout(r, 40));
     expect(httpPaths).toEqual([]);
-    expect(conflictsSpy.mock.calls.length).toBe(1);
+    expect(conflictsSpy.mock.calls).toHaveLength(1);
 
     let online = false;
     onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
@@ -144,7 +144,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
     await new Promise((r) => setTimeout(r, 40));
     expect(httpPaths).toEqual([]);
     expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
-    expect(conflictsSpy.mock.calls.length).toBe(1);
+    expect(conflictsSpy.mock.calls).toHaveLength(1);
     expect(socketErrors).toEqual([]);
   } catch (error) {
     if (socketErrors.length > 0) {
