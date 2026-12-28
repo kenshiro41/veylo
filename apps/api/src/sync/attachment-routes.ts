@@ -1,6 +1,8 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
+import { finishAttachment, reserveAttachment } from "@veylo/db";
 import { type Attachment, attachmentSchema, idSchema } from "@veylo/shared";
+import { erasureEnabled } from "../account/erasure";
 import { currentSession, type Ctx, accounts } from "../context";
 
 async function storeImmutableAttachment(c: Ctx, id: string, objectKey: string, asset: Attachment) {
@@ -18,15 +20,19 @@ async function storeImmutableAttachment(c: Ctx, id: string, objectKey: string, a
   if (existing && (await existing.text()) !== serialized) {
     throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
   }
+  let attempt: string | undefined;
   if (!existing) {
     if (!registered) await db.checkAttachmentBudget(currentSession(c).userId, asset.vaultId, bytes);
+    if (erasureEnabled(c)) {
+      attempt = await reserveAttachment(c.env.DB, objectKey.split("/")[0], currentObjectKey);
+    }
     const stored = await c.env.FILES.put(currentObjectKey, serialized, {
       httpMetadata: { contentType: "application/octet-stream" },
       onlyIf: { etagDoesNotMatch: "*" },
     });
     if (!stored) throw new HTTPException(409);
   }
-  return { objectKey: currentObjectKey, created: !existing, bytes };
+  return { objectKey: currentObjectKey, created: !existing, bytes, attempt };
 }
 async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, objectKey: string) {
   const { id } = asset;
@@ -56,13 +62,15 @@ async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, obje
       if (current.keyVersion !== asset.keyVersion || !(await db.attachment(id))) {
         throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
       } // Another request may have registered the same immutable attachment first.
-      await storeImmutableAttachment(c, id, objectKey, asset);
+      const repair = await storeImmutableAttachment(c, id, objectKey, asset);
+      if (repair.attempt) await finishAttachment(c.env.DB, repair.attempt);
     }
   } finally {
     const registered = await db.attachment(id);
     if (upload.created && registered?.objectKey !== upload.objectKey) {
       await c.env.FILES.delete(upload.objectKey);
     }
+    if (upload.attempt) await finishAttachment(c.env.DB, upload.attempt);
   }
 }
 

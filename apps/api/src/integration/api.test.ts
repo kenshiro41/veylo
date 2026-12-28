@@ -247,3 +247,18 @@ it.for([undefined, "", "x".repeat(2049), 123])(
     expect(fetch).not.toHaveBeenCalled();
   },
 );
+it("keeps account erasure disabled by default, and rejects restored sessions with a closure record", async () => {
+  for (const path of [
+    "/account/erasure/prepare",
+    "/account/erasure/commit",
+    "/account/erasure/status",
+    "/auth/erasure/options",
+    "/auth/erasure/verify",
+  ]) {
+    expect((await call(path, {})).status).toBe(404);
+  }
+  env.ACCOUNT_ERASURE = "review";
+  env.ERASURE_LEDGER = { ...env.FILES, get: async () => ({ text: async () => "closed" }) };
+  expect((await call("/me")).status).toBe(401);
+  expect((await call("/keys")).status).toBe(401);
+});

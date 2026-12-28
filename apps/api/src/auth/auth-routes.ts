@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { authVerifyBodySchema, loginOptionsBodySchema } from "@veylo/shared/requests";
+import { requireEnabled } from "../account/erasure";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 import { consumeChallenge, issueChallenge } from "../devices/device-proof";
 import { verifyAssertion } from "./auth-assertion";
@@ -65,7 +66,16 @@ authRoutes.post("/api/auth/login/options", async (c) => {
   });
 });
 
-authRoutes.post("/api/auth/reauth/options", async (c) => {
+authRoutes.post("/api/auth/reauth/options", (c) => reauthOptions(c));
+authRoutes.post("/api/auth/erasure/options", async (c) => {
+  requireEnabled(c);
+  const { requestId } = v.parse(
+    v.object({ requestId: v.pipe(v.string(), v.uuid()) }),
+    await c.req.json(),
+  );
+  return reauthOptions(c, requestId);
+});
+async function reauthOptions(c: Ctx, requestId?: string) {
   const { id, userId, deviceId } = currentSession(c);
   await assertAuthNotThrottled(c, [await authFailureKey("reauth_account", userId)]);
   const db = accounts(c);
@@ -85,28 +95,39 @@ authRoutes.post("/api/auth/reauth/options", async (c) => {
     userVerification: "required",
     allowCredentials,
   });
-  await issueChallenge(c, "reauth", options.challenge, { userId, sessionId: id, deviceId });
+  await issueChallenge(
+    c,
+    requestId ? "erasure" : "reauth",
+    requestId ? requestId + ":" + options.challenge : options.challenge,
+    { userId, sessionId: id, deviceId },
+  );
   return c.json({
     ...options,
     deviceId,
     enrollDeviceKey: device?.signPublicKey === null,
   });
-});
+}
 
-async function authenticate(c: Ctx, purpose: "login" | "reauth") {
+async function authenticate(c: Ctx, purpose: "login" | "reauth", erasure = false) {
   if (purpose === "reauth") {
     await assertAuthNotThrottled(c, [
       await authFailureKey("reauth_account", currentSession(c).userId),
     ]);
   }
-  const ch = await consumeChallenge(c, purpose);
+  const ch = await consumeChallenge(c, erasure ? "erasure" : purpose);
+  const requestId = erasure ? ch.challenge.slice(0, 36) : undefined;
+  if (erasure) ch.challenge = ch.challenge.slice(37);
   const { response, deviceProof } = v.parse(loginVerifySchema, await c.req.json());
   const { credential, newCounter, rateLimitKeys } = await verifyAssertion(c, purpose, ch, response);
   if (purpose === "reauth") {
-    return finishReauth({ c, ch, deviceProof, credential, newCounter, rateLimitKeys });
+    return finishReauth({ c, ch, requestId, deviceProof, credential, newCounter, rateLimitKeys });
   }
   return loginSession({ c, ch, deviceProof, credential, newCounter });
 }
 
 authRoutes.post("/api/auth/login/verify", (c) => authenticate(c, "login"));
 authRoutes.post("/api/auth/reauth/verify", (c) => authenticate(c, "reauth"));
+authRoutes.post("/api/auth/erasure/verify", (c) => {
+  requireEnabled(c);
+  return authenticate(c, "reauth", true);
+});

@@ -9,6 +9,7 @@ import {
   registerVerifySchema,
   type SyncedKeyBundle,
 } from "@veylo/shared/requests";
+import { rejectRestoredAccount } from "../account/erasure";
 import { type Ctx, accounts, cookieName, cookie } from "../context";
 import { deviceName } from "../devices/device-name";
 import {
@@ -54,6 +55,7 @@ export async function registerVerify(c: Ctx) {
     deviceGrant,
   } = v.parse(registrationVerifySchema, await c.req.json());
   if (ch.userId !== bundle.id) throw new HTTPException(400);
+  await rejectRestoredAccount(c, bundle.id);
   await assertRegistrationHistoryDigests(
     bundle.vaults.flatMap(({ history }) => (history ? [history] : [])),
   );

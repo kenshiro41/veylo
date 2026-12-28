@@ -1641,3 +1641,21 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
     await peer.ctx.close();
   }
 });
+test("requires explicit confirmation and dedicated reauthentication before cloud erasure", async ({
+  page,
+}) => {
+  await createSyncedAccount(page);
+  await expect(page.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await page.getByRole("tab", { name: /バックアップ/ }).click();
+  await page.getByRole("button", { name: "退会対象を確認" }).click();
+  const commit = page.getByRole("button", { name: "退会を確定" });
+  await expect(commit).toBeDisabled();
+  await page.getByLabel(/DELETE/).fill("DELETE");
+  const committed = page.waitForResponse((r) => r.url().endsWith("/erasure/commit"));
+  await commit.click();
+  expect((await committed).status()).toBe(200);
+  await page.getByRole("button", { name: /退会の処理状況を確認/ }).click();
+  await expect(page.getByText("クラウドデータの消去が完了しました")).toBeVisible();
+  await expect.poll(async () => (await api(page, "/me")).status).toBe(401);
+});

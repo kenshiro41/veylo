@@ -10,9 +10,17 @@ import {
   keysUpdateSchema,
 } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, accounts, cookie, recent } from "../context";
+import * as erasure from "./erasure";
 import { updateAccountKeys } from "./key-update";
 
 export const accountRoutes = new Hono<AppEnv>();
+
+accountRoutes.post("/api/account/erasure/prepare", async (c) =>
+  c.json(await erasure.prepare(c, await c.req.json())),
+);
+accountRoutes.post("/api/account/erasure/commit", async (c) =>
+  c.json(await erasure.commit(c, await c.req.json())),
+);
 
 accountRoutes.get("/api/sessions/events", async (c) =>
   c.json(await accounts(c).securityEvents(currentSession(c).userId)),
