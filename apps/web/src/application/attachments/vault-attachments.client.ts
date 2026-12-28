@@ -1,4 +1,9 @@
 import {
+  isVeyloFileUrl,
+  sniffAttachmentHeader,
+  type SniffedAttachmentFormat,
+} from "@/application/attachments/attachment-file";
+import {
   isQuarantinableAttachmentFailure,
   verifyAttachment,
 } from "@/application/attachments/attachment-validation.client";
@@ -15,22 +20,49 @@ import { encode, encryptAttachment } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
+export type UploadAttachmentOptions = {
+  signal?: AbortSignal;
+  onStage?: (stage: "reading" | "encrypting" | "saving") => void;
+};
+
+export type AttachmentInspection = {
+  id: string;
+  size: number;
+  synced: boolean;
+  format: SniffedAttachmentFormat;
+  downloadUrl: string;
+};
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw new DOMException("添付をキャンセルしました", "AbortError");
+  }
+}
+
 export class VaultAttachments {
   constructor(
     private runtime: VaultRuntime,
     private actions: VaultAttachmentsDependencies,
   ) {}
-  uploadAttachment = async (file: File, target?: Pick<Item, "id"> | PageDocument) => {
+  uploadAttachment = async (
+    file: File,
+    target?: Pick<Item, "id"> | PageDocument,
+    options?: UploadAttachmentOptions,
+  ) => {
     assertWorkspaceWritable();
+    throwIfAborted(options?.signal);
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const epoch = this.runtime.generation;
     const lockEpoch = this.runtime.lockGeneration;
     const vault = requireValue(this.actions.scope.notesVault());
     const key = requireValue(this.runtime.keys.get(vault.id));
+    options?.onStage?.("reading");
     const bytes = new Uint8Array(await file.arrayBuffer());
     let asset;
     try {
+      throwIfAborted(options?.signal);
+      options?.onStage?.("encrypting");
       asset = await encryptAttachment(key, vault.id, vault.keyVersion, bytes);
     } finally {
       bytes.fill(0);
@@ -55,7 +87,9 @@ export class VaultAttachments {
         throw new Error("対象のページが変更されました");
       }
     };
+    throwIfAborted(options?.signal);
     assertCurrent();
+    options?.onStage?.("saving");
     await store.attachments.put({ id: asset.id, asset, uploaded: 0 });
     if (
       this.actions.transition.isOpenGeneration(epoch) &&
@@ -162,21 +196,23 @@ export class VaultAttachments {
   private async readAttachment<T>(
     value: string,
     expectedVaultId: string | undefined,
-    consume: (bytes: Uint8Array<ArrayBuffer>, type: string) => T,
+    consume: (
+      bytes: Uint8Array<ArrayBuffer>,
+      type: string,
+      id: string,
+      epoch: number,
+    ) => Promise<T> | T,
   ): Promise<T> {
     const epoch = this.runtime.generation;
     this.actions.transition.assertOpenGeneration(epoch);
-    if (!/^veylo-file:[0-9a-f-]{36}$/.test(value)) {
+    if (!isVeyloFileUrl(value)) {
       throw new Error("外部ファイルの自動読み込みは無効です");
     }
-    const { bytes } = await this.loadVerifiedAttachment(
-      value.slice("veylo-file:".length),
-      expectedVaultId,
-      epoch,
-    );
+    const id = value.slice("veylo-file:".length);
+    const { bytes } = await this.loadVerifiedAttachment(id, expectedVaultId, epoch);
     try {
       this.actions.transition.assertOpenGeneration(epoch);
-      return consume(bytes, this.attachmentMimeType(bytes));
+      return await consume(bytes, this.attachmentMimeType(bytes), id, epoch);
     } finally {
       bytes.fill(0);
     }
@@ -186,6 +222,37 @@ export class VaultAttachments {
   attachmentUrl = (value: string) =>
     this.readAttachment(value, this.actions.scope.notesVault()?.id, (bytes, type) => {
       const url = URL.createObjectURL(new Blob([bytes], { type }));
+      this.runtime.attachmentUrls.add(url);
+      return url;
+    });
+  inspectAttachment = (value: string): Promise<AttachmentInspection> =>
+    this.readAttachment(
+      value,
+      this.actions.scope.notesVault()?.id,
+      async (bytes, _type, id, epoch) => {
+        const store = this.runtime.requireStore();
+        const row = await store.attachments.get(id);
+        this.actions.transition.assertOpenGeneration(epoch);
+        const format = sniffAttachmentHeader(bytes);
+        const downloadUrl = URL.createObjectURL(
+          new Blob([bytes], { type: "application/octet-stream" }),
+        );
+        this.runtime.attachmentUrls.add(downloadUrl);
+        return {
+          id,
+          size: bytes.byteLength,
+          synced: row?.uploaded === 1,
+          format,
+          downloadUrl,
+        };
+      },
+    );
+  attachmentPdfUrl = (value: string): Promise<string> =>
+    this.readAttachment(value, this.actions.scope.notesVault()?.id, (bytes) => {
+      if (sniffAttachmentHeader(bytes).kind !== "pdf") {
+        throw new Error("PDF形式として確認できませんでした");
+      }
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
       this.runtime.attachmentUrls.add(url);
       return url;
     });

@@ -13,6 +13,10 @@ import {
 } from "@blocknote/react";
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
+import {
+  createAttachmentUrlPool,
+  registerEditorUrlPool,
+} from "@/application/attachments/attachment-url-pool.client";
 import { prepareBody } from "@/application/pages/page-crdt.client";
 import { EDITOR_TABLE_OPTIONS } from "@/application/pages/table-utils";
 import {
@@ -27,6 +31,10 @@ import {
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { codeHighlightExtension } from "@/ui/editor/code-highlight-plugin.client";
+import { attachmentDropExtension } from "@/ui/editor/editor-attachment-drop.client";
+import { EditorAttachmentPreviewController } from "@/ui/editor/editor-attachment-preview.client";
+import { bindEditorAttachmentUploader } from "@/ui/editor/editor-attachment-queue.client";
+import { EditorAttachmentStatusBar } from "@/ui/editor/editor-attachment-status.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
 import {
   EditorSideMenu,
@@ -40,6 +48,7 @@ import {
   sideMenuFloatingOptions,
 } from "@/ui/editor/editor-controllers.client";
 import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
+import { EditorFilePanel } from "@/ui/editor/editor-file-panel.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
 import {
   EditorLinkToolbar,
@@ -61,27 +70,15 @@ import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/editor.module.css";
 
-function createAttachmentUrls() {
-  const urls = new Set<string>();
-  let generation = 0;
-  const resolve = async (value: string) => {
-    if (value === "") return "";
-    const epoch = generation;
-    const url = await attachmentUrl(value);
-    if (epoch !== generation) releaseAttachmentUrl(url);
-    else urls.add(url);
-    return url;
-  };
-  const release = () => {
-    generation++;
-    for (const url of urls) releaseAttachmentUrl(url);
-    urls.clear();
-  };
-  return { resolve, release };
+function createEditorAttachments() {
+  return createAttachmentUrlPool({
+    resolveUrl: attachmentUrl,
+    releaseUrl: releaseAttachmentUrl,
+  });
 }
 
 function usePageEditor(item: Pick<Item, "id">) {
-  const [attachments] = useState(createAttachmentUrls);
+  const [attachments] = useState(createEditorAttachments);
   const page = pageDocument(item.id);
   useEffect(() => prepareBody(page), [page]);
   const editor = useCreateBlockNote(
@@ -99,6 +96,7 @@ function usePageEditor(item: Pick<Item, "id">) {
         restoreYUndoOnRemount,
         codeHighlightExtension,
         tableEnhancementsExtension,
+        attachmentDropExtension,
       ],
       links: { onClick: handleEditorLinkClick },
       pasteHandler: handleEditorPaste,
@@ -110,6 +108,14 @@ function usePageEditor(item: Pick<Item, "id">) {
       resolveFileUrl: attachments.resolve,
     }),
     [page.doc],
+  );
+  useEffect(() => registerEditorUrlPool(editor, attachments), [attachments, editor]);
+  useEffect(
+    () =>
+      bindEditorAttachmentUploader(editor, (file, options) =>
+        uploadAttachment(file, page, options),
+      ),
+    [editor, page],
   );
   useEffect(() => attachments.release, [attachments]);
   return { editor, doc: page.doc };
@@ -305,7 +311,11 @@ export function EditorView({
               triggerCharacter=":"
               floatingUIOptions={emojiPickerFloatingOptions}
             />
-            <FilePanelController floatingUIOptions={filePanelFloatingOptions} />
+            <FilePanelController
+              filePanel={EditorFilePanel}
+              floatingUIOptions={filePanelFloatingOptions}
+            />
+            <EditorAttachmentStatusBar />
             <LinkToolbarController
               linkToolbar={EditorLinkToolbar}
               floatingUIOptions={linkToolbarFloatingOptions}
@@ -333,6 +343,7 @@ export function EditorView({
         ) : (
           <ReadOnlyLinkToolbarController />
         )}
+        <EditorAttachmentPreviewController />
       </BlockNoteViewRaw>
     </ComponentsContext.Provider>
   );

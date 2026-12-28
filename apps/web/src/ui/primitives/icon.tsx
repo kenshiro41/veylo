@@ -50,6 +50,11 @@ const paths: Record<string, string> = {
   divider: "M4 12h16 M7 7h10 M7 17h10",
   table: "M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14",
   image: "M3 5h18v14H3z M8.5 10a1.5 1.5 0 1 0 0-.01 M21 15l-5-5L5 19",
+  camera:
+    "M4 7h3l2-2h6l2 2h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  zoomIn: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z M21 21l-4.3-4.3 M11 8v6 M8 11h6",
+  zoomOut: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z M21 21l-4.3-4.3 M8 11h6",
+  resize: "M4 12h16 M8 8l-4 4 4 4 M16 8l4 4-4 4",
   video: "M3 6h13v12H3z m13 4 5-3v10l-5-3",
   audio: "M9 18V5l10-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6",

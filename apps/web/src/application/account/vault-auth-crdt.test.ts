@@ -19,6 +19,11 @@ import { isRecord } from "@veylo/shared";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
 import { routeFetch } from "../../../../../tests/fixtures/http";
 import { requireValue } from "../../../../../tests/fixtures/required";
+function withLegacyShowPreview(block: unknown) {
+  if (!isRecord(block) || !isRecord(block.props)) throw new Error("Missing media block");
+  return { ...block, props: { ...block.props, showPreview: true } };
+}
+
 registerFixtureHooks();
 it("unlocks a vault whose first page contains legacy media previews", async () => {
   const item = createItem();
@@ -32,10 +37,7 @@ it("unlocks a vault whose first page contains legacy media previews", async () =
   prepareBody(page);
   const snapshot = snapshotPage(page);
   page.doc.destroy();
-  const legacy = snapshot.blocks.map((block) => {
-    if (!isRecord(block) || !isRecord(block.props)) throw new Error("Missing media block");
-    return { ...block, props: { ...block.props, showPreview: true } };
-  });
+  const legacy = snapshot.blocks.map(withLegacyShowPreview);
   await currentDb().save(
     await encryptItem(key, vault.id, 1, item.id, { ...snapshot, blocks: legacy }),
   );

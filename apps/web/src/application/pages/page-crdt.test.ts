@@ -79,6 +79,21 @@ it("converges concurrent character edits and independent page fields in either d
   mergePage(a, b);
   expect(text(a).toString()).toBe("AbaseB");
 });
+function markLegacyMediaShowPreview(doc: Y.Doc, type: string) {
+  for (const node of doc.getXmlFragment("body").createTreeWalker(() => true)) {
+    if (node instanceof Y.XmlElement && node.nodeName === type) {
+      node.setAttribute("showPreview", "true");
+    }
+  }
+}
+
+function readLegacyMediaBlock(blocks: readonly unknown[]) {
+  const [block] = blocks;
+  if (!isRecord(block) || !isRecord(block.props)) throw new Error("Missing media block");
+  const props: Record<string, unknown> = { ...block.props, showPreview: true };
+  return { block, props };
+}
+
 it.for(["image", "video", "audio"])(
   "opens legacy %s previews without relaxing snapshot integrity",
   (type) => {
@@ -90,15 +105,9 @@ it.for(["image", "video", "audio"])(
       crypto.randomUUID(),
     );
     prepareBody(page);
-    for (const node of page.doc.getXmlFragment("body").createTreeWalker(() => true)) {
-      if (node instanceof Y.XmlElement && node.nodeName === type) {
-        node.setAttribute("showPreview", "true");
-      }
-    }
+    markLegacyMediaShowPreview(page.doc, type);
     const snapshot = snapshotPage(page);
-    const [block] = snapshot.blocks;
-    if (!isRecord(block) || !isRecord(block.props)) throw new Error("Missing media block");
-    const props: Record<string, unknown> = { ...block.props, showPreview: true };
+    const { block, props } = readLegacyMediaBlock(snapshot.blocks);
     const legacy = { ...snapshot, blocks: [{ ...block, props }] };
     expect(snapshotPage(load(legacy, page.base))).toEqual(snapshot);
     const { caption, ...withoutDefault } = props;

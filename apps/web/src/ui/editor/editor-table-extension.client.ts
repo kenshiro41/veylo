@@ -6,6 +6,8 @@ import {
   serializeTableToTsv,
 } from "@/application/pages/table-tsv";
 import { useVault } from "@/application/vault.client";
+import { handleEditorAttachmentPaste } from "@/ui/editor/editor-attachment-drop.client";
+import { type AttachmentQueueEditor } from "@/ui/editor/editor-attachment-queue.client";
 import {
   type TableActionEditor,
   addTableRow,
@@ -34,16 +36,17 @@ function handleTablePasteEvent(event: ClipboardEvent, editor: TableActionEditor)
   return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: ctx.colIndex });
 }
 
-/** Paste handler intercepting plain-text TSV grids inside table cells while delegating all else. */
+/** Paste handler intercepting clipboard files and plain-text TSV grids while delegating all else. */
 export function handleEditorPaste({
   event,
   editor,
   defaultPasteHandler,
 }: {
   event: ClipboardEvent;
-  editor: TableActionEditor;
+  editor: TableActionEditor & AttachmentQueueEditor;
   defaultPasteHandler: () => boolean | undefined;
 }): boolean | undefined {
+  if (handleEditorAttachmentPaste(event, editor)) return true;
   if (handleTablePasteEvent(event, editor)) return true;
   return defaultPasteHandler();
 }

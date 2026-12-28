@@ -39,13 +39,17 @@ const lifecycle = vi.hoisted(() => {
 });
 vi.mock("@/application/vault.client", () => ({
   attachmentUrl: lifecycle.attachmentUrl,
+  inspectAttachment: vi.fn(),
+  attachmentPdfUrl: vi.fn(),
   releaseAttachmentUrl: (url: string) => URL.revokeObjectURL(url),
   pageDocument: lifecycle.page,
   markPageDirty: lifecycle.markPageDirty,
   saveEditorBody: lifecycle.saveEditorBody,
   report: lifecycle.report,
+  errorMessage: (error: unknown) => (error instanceof Error ? error.message : "処理に失敗しました"),
   useVault: Object.assign(
-    (select: (state: { session: null }) => boolean) => select({ session: null }),
+    (select: (state: { session: null; phase: "open" | "locked" }) => unknown) =>
+      select({ session: null, phase: lifecycle.state.phase }),
     { getState: () => ({ phase: lifecycle.state.phase }) },
   ),
 }));
@@ -81,6 +85,7 @@ vi.mock("@blocknote/react", () => ({
   TableCellButton: () => null,
   TableHandle: () => null,
   TableHandlesController: () => null,
+  TextAlignButton: () => null,
   UIModeContext: createContext("desktop"),
   UnnestBlockButton: () => null,
   getFormattingToolbarItems: () => [],

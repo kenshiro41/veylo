@@ -6,6 +6,12 @@ import {
   defaultProps,
 } from "@blocknote/core";
 import {
+  editorAudioBlockSpec,
+  editorFileBlockSpec,
+  editorImageBlockSpec,
+  editorVideoBlockSpec,
+} from "@/application/pages/editor-attachment-blocks.client";
+import {
   CALLOUT_VARIANT_META,
   CALLOUT_VARIANTS,
   type CalloutVariant,
@@ -407,6 +413,10 @@ export const editorSchema = BlockNoteSchema.create({
     callout: calloutBlockSpec(),
     codeBlock: editorCodeBlockSpec,
     tableOfContents: tableOfContentsBlockSpec(),
+    image: editorImageBlockSpec,
+    video: editorVideoBlockSpec,
+    audio: editorAudioBlockSpec,
+    file: editorFileBlockSpec,
   },
   inlineContentSpecs: {
     ...defaultInlineContentSpecs,

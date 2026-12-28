@@ -8,13 +8,12 @@ import {
   DesktopFormattingToolbarController,
   FileCaptionButton,
   FileDeleteButton,
-  FileDownloadButton,
   FileRenameButton,
-  FileReplaceButton,
   FormattingToolbar,
   MobileFormattingToolbarController,
   NestBlockButton,
   TableCellMergeButton,
+  TextAlignButton,
   UnnestBlockButton,
   useBlockNoteEditor,
   useComponentsContext,
@@ -24,6 +23,11 @@ import {
   useVirtualKeyboard,
 } from "@blocknote/react";
 import { type MouseEvent, useEffect } from "react";
+import {
+  EditorAttachmentPreviewButton,
+  EditorFileDownloadButton,
+  EditorMediaWidthButton,
+} from "@/ui/editor/editor-attachment-toolbar.client";
 import {
   getEditorHistoryState,
   isChecklistBlockActive,
@@ -37,6 +41,7 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { formattingToolbarFloatingOptions } from "@/ui/editor/editor-controllers.client";
+import { EditorFileReplaceButton } from "@/ui/editor/editor-file-panel.client";
 import { getTableCursorContext } from "@/ui/editor/editor-table-actions.client";
 import { TableEditingToolbarItems } from "@/ui/editor/editor-toolbar-table.client";
 import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
@@ -82,68 +87,45 @@ function useKeepMobileCaretVisible() {
 }
 
 function useCompactToolbarMode(editor: VeyloEditor) {
-  const isFileBlock = useEditorState({
+  return useEditorState({
     editor,
     selector: () => {
       const blocks = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
-      return blocks.length === 1 && FILE_BLOCK_TYPES.has(blocks[0].type);
+      const history = getEditorHistoryState(editor);
+      const tableCtx = getTableCursorContext(editor);
+      return {
+        isFileBlock: blocks.length === 1 && FILE_BLOCK_TYPES.has(blocks[0].type),
+        hasSelection: !editor.prosemirrorState.selection.empty,
+        canUndo: history.canUndo,
+        canRedo: history.canRedo,
+        isChecklist: isChecklistBlockActive(editor),
+        isInTable: tableCtx !== null,
+        canMergeSelection: tableCtx?.canMergeSelection ?? false,
+      };
     },
   });
-  const hasSelection = useEditorState({
-    editor,
-    selector: () => !editor.prosemirrorState.selection.empty,
-  });
-  const canUndo = useEditorState({
-    editor,
-    selector: () => getEditorHistoryState(editor).canUndo,
-  });
-  const canRedo = useEditorState({
-    editor,
-    selector: () => getEditorHistoryState(editor).canRedo,
-  });
-  const isChecklist = useEditorState({
-    editor,
-    selector: () => isChecklistBlockActive(editor),
-  });
-  const isInTable = useEditorState({
-    editor,
-    selector: () => getTableCursorContext(editor) !== null,
-  });
-  const canMergeSelection = useEditorState({
-    editor,
-    selector: () => getTableCursorContext(editor)?.canMergeSelection ?? false,
-  });
-  return { isFileBlock, hasSelection, canUndo, canRedo, isChecklist, isInTable, canMergeSelection };
 }
 
-function useAddBlockAction(editor: VeyloEditor) {
-  return (event: MouseEvent) => {
+function useToolbarCoreActions(editor: VeyloEditor) {
+  const handleAddBlock = (event: MouseEvent) => {
     const origin = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     openEditorInsertMenu(editor, undefined, origin);
   };
-}
-
-function useUndoAction(editor: VeyloEditor) {
-  return () => {
+  const handleUndo = () => {
     runEditorUndo(editor);
   };
-}
-
-function useRedoAction(editor: VeyloEditor) {
-  return () => {
+  const handleRedo = () => {
     runEditorRedo(editor);
   };
-}
-
-function useChecklistAction(editor: VeyloEditor) {
-  return () => {
+  const handleToggleChecklist = () => {
     toggleEditorChecklist(editor);
   };
+  return { handleAddBlock, handleUndo, handleRedo, handleToggleChecklist };
 }
 
 function AddBlockToolbarButton({ editor }: { editor: VeyloEditor }) {
   const ui = useComponentsContext();
-  const handleAddBlock = useAddBlockAction(editor);
+  const { handleAddBlock } = useToolbarCoreActions(editor);
   if (!ui) return null;
   return (
     <ui.FormattingToolbar.Button
@@ -165,8 +147,7 @@ function HistoryToolbarButtons({
   canRedo: boolean;
 }) {
   const ui = useComponentsContext();
-  const handleUndo = useUndoAction(editor);
-  const handleRedo = useRedoAction(editor);
+  const { handleUndo, handleRedo } = useToolbarCoreActions(editor);
   if (!ui) return null;
   return (
     <>
@@ -196,7 +177,7 @@ function ChecklistToggleToolbarButton({
   active: boolean;
 }) {
   const ui = useComponentsContext();
-  const handleToggle = useChecklistAction(editor);
+  const { handleToggleChecklist } = useToolbarCoreActions(editor);
   if (!ui) return null;
   return (
     <ui.FormattingToolbar.Button
@@ -204,8 +185,22 @@ function ChecklistToggleToolbarButton({
       mainTooltip="チェックリスト"
       isSelected={active}
       icon={<Icon name="checkList" size={16} />}
-      onClick={handleToggle}
+      onClick={handleToggleChecklist}
     />
+  );
+}
+
+function FileActionToolbarItems() {
+  return (
+    <>
+      <EditorAttachmentPreviewButton />
+      <EditorMediaWidthButton />
+      <FileCaptionButton />
+      <EditorFileReplaceButton />
+      <FileRenameButton />
+      <EditorFileDownloadButton />
+      <FileDeleteButton />
+    </>
   );
 }
 
@@ -213,15 +208,14 @@ function FileSelectionItems({ editor }: { editor: VeyloEditor }) {
   return (
     <>
       <AddBlockToolbarButton editor={editor} />
-      <FileCaptionButton />
-      <FileReplaceButton />
-      <FileRenameButton />
-      <FileDownloadButton />
-      <FileDeleteButton />
+      <FileActionToolbarItems />
       <MobileBlockActionsMenu showFormatting={false} />
     </>
   );
 }
+
+const WIDE_SELECTION_STYLES = ["bold", "italic", "underline", "strike"] as const;
+const COMPACT_SELECTION_STYLES = ["bold", "italic", "underline"] as const;
 
 function SelectionToolbarItems({
   editor,
@@ -237,33 +231,28 @@ function SelectionToolbarItems({
   canMergeSelection: boolean;
 }) {
   const blockTypeItems = wide ? getEditorBlockTypeSelectItems(editor) : undefined;
-  if (wide) {
-    return (
-      <>
-        <AddBlockToolbarButton editor={editor} />
-        <HistoryToolbarButtons editor={editor} canUndo={canUndo} canRedo={canRedo} />
-        <BlockTypeSelect items={blockTypeItems} />
-        <BasicTextStyleButton basicTextStyle="bold" />
-        <BasicTextStyleButton basicTextStyle="italic" />
-        <BasicTextStyleButton basicTextStyle="underline" />
-        <BasicTextStyleButton basicTextStyle="strike" />
-        <ColorStyleButton />
-        <CreateLinkButton />
-        {canMergeSelection ? <TableCellMergeButton /> : null}
-        <NestBlockButton />
-        <UnnestBlockButton />
-        <MobileBlockActionsMenu showFormatting />
-      </>
-    );
-  }
+  const stylesList = wide ? WIDE_SELECTION_STYLES : COMPACT_SELECTION_STYLES;
   return (
     <>
-      <BasicTextStyleButton basicTextStyle="bold" />
-      <BasicTextStyleButton basicTextStyle="italic" />
-      <BasicTextStyleButton basicTextStyle="underline" />
+      {wide ? (
+        <>
+          <AddBlockToolbarButton editor={editor} />
+          <HistoryToolbarButtons editor={editor} canUndo={canUndo} canRedo={canRedo} />
+          <BlockTypeSelect items={blockTypeItems} />
+        </>
+      ) : null}
+      {stylesList.map((style) => (
+        <BasicTextStyleButton key={style} basicTextStyle={style} />
+      ))}
       <ColorStyleButton />
       <CreateLinkButton />
       {canMergeSelection ? <TableCellMergeButton /> : null}
+      {wide ? (
+        <>
+          <NestBlockButton />
+          <UnnestBlockButton />
+        </>
+      ) : null}
       <MobileBlockActionsMenu showFormatting />
     </>
   );
@@ -282,29 +271,22 @@ function EditingToolbarItems({
   canRedo: boolean;
   isChecklist: boolean;
 }) {
-  if (wide) {
-    return (
-      <>
-        <AddBlockToolbarButton editor={editor} />
-        <HistoryToolbarButtons editor={editor} canUndo={canUndo} canRedo={canRedo} />
-        <ChecklistToggleToolbarButton editor={editor} active={isChecklist} />
-        <BasicTextStyleButton basicTextStyle="bold" />
-        <BasicTextStyleButton basicTextStyle="italic" />
-        <BasicTextStyleButton basicTextStyle="underline" />
-        <ColorStyleButton />
-        <CreateLinkButton />
-        <NestBlockButton />
-        <UnnestBlockButton />
-        <MobileBlockActionsMenu showFormatting />
-      </>
-    );
-  }
   return (
     <>
       <AddBlockToolbarButton editor={editor} />
       <HistoryToolbarButtons editor={editor} canUndo={canUndo} canRedo={canRedo} />
       <ChecklistToggleToolbarButton editor={editor} active={isChecklist} />
       <BasicTextStyleButton basicTextStyle="bold" />
+      {wide ? (
+        <>
+          <BasicTextStyleButton basicTextStyle="italic" />
+          <BasicTextStyleButton basicTextStyle="underline" />
+          <ColorStyleButton />
+          <CreateLinkButton />
+          <NestBlockButton />
+          <UnnestBlockButton />
+        </>
+      ) : null}
       <MobileBlockActionsMenu showFormatting />
     </>
   );
@@ -408,9 +390,28 @@ export function CompactFormattingToolbarController() {
   );
 }
 
-/** Shared formatting toolbar with unified Veylo block type labels and icons. */
+const DESKTOP_BASIC_STYLES = ["bold", "italic", "underline", "strike", "code"] as const;
+const DESKTOP_ALIGNMENTS = ["left", "center", "right"] as const;
+
+/** Shared formatting toolbar with unified Veylo block type labels, safe attachment actions, and icons. */
 export function EditorFormattingToolbar() {
   const editor: VeyloEditor = useBlockNoteEditor();
   const blockTypeItems = getEditorBlockTypeSelectItems(editor);
-  return <FormattingToolbar blockTypeSelectItems={blockTypeItems} />;
+  return (
+    <FormattingToolbar>
+      <BlockTypeSelect items={blockTypeItems} />
+      <TableCellMergeButton />
+      <FileActionToolbarItems />
+      {DESKTOP_BASIC_STYLES.map((style) => (
+        <BasicTextStyleButton key={style} basicTextStyle={style} />
+      ))}
+      {DESKTOP_ALIGNMENTS.map((alignment) => (
+        <TextAlignButton key={alignment} textAlignment={alignment} />
+      ))}
+      <ColorStyleButton />
+      <NestBlockButton />
+      <UnnestBlockButton />
+      <CreateLinkButton />
+    </FormattingToolbar>
+  );
 }
