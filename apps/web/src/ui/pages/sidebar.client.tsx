@@ -48,6 +48,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     setQuery("");
   };
   const toggleFavorites = () => setFavorites(!favorites);
+  const openOffline: ButtonClick = (event) => panel("offline", event.currentTarget);
   const openTrash: ButtonClick = (event) => panel("trash", event.currentTarget);
   const openSettings: ButtonClick = (event) => panel("settings", event.currentTarget);
   const openDevices: ButtonClick = (event) => panel("devices", event.currentTarget);
@@ -68,6 +69,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     tagTriggerRef,
     allNotesRef,
     clearActiveTag,
+    openOffline,
     openTrash,
     openSettings,
     openDevices,
@@ -92,6 +94,7 @@ function SidebarNav({
   favorites,
   showAll,
   toggleFavorites,
+  openOffline,
   openTrash,
   allNotesRef,
 }: {
@@ -99,6 +102,7 @@ function SidebarNav({
   favorites: boolean;
   showAll: () => void;
   toggleFavorites: () => void;
+  openOffline: ButtonClick;
   openTrash: ButtonClick;
 }) {
   return (
@@ -122,6 +126,15 @@ function SidebarNav({
       >
         <Icon name="star" />
         <span>お気に入り</span>
+      </button>
+      <button
+        type="button"
+        className={styles.navButton}
+        onClick={openOffline}
+        aria-haspopup="dialog"
+      >
+        <Icon name="download" />
+        <span>オフライン利用</span>
       </button>
       <button type="button" className={styles.navButton} onClick={openTrash} aria-haspopup="dialog">
         <Icon name="trash" />
@@ -148,6 +161,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     tagTriggerRef,
     allNotesRef,
     clearActiveTag,
+    openOffline,
     openTrash,
     openSettings,
     openDevices,
@@ -166,6 +180,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
         <div className={styles.navGroup}>
           <SidebarNav
             favorites={favorites}
+            openOffline={openOffline}
             openTrash={openTrash}
             showAll={showAllPages}
             toggleFavorites={toggleFavorites}

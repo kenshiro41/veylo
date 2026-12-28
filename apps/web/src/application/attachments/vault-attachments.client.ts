@@ -20,6 +20,20 @@ import { encode, encryptAttachment } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
+type OfflineRead = { signal: AbortSignal; assertCurrent: () => void };
+type Download = {
+  controller: AbortController;
+  readers: number;
+  result: ReturnType<typeof api.v1.files.get>;
+};
+type AttachmentContext = {
+  store: LocalStore;
+  keys: VaultRuntime["keys"];
+  knownVaults: ReadonlySet<string>;
+  expectedVaultId?: string;
+  offline?: OfflineRead;
+};
+
 export type UploadAttachmentOptions = {
   signal?: AbortSignal;
   onStage?: (stage: "reading" | "encrypting" | "saving") => void;
@@ -128,12 +142,7 @@ export class VaultAttachments {
   };
   private verifyCachedAttachment = async (
     id: string,
-    context: {
-      store: LocalStore;
-      keys: VaultRuntime["keys"];
-      knownVaults: ReadonlySet<string>;
-      expectedVaultId?: string;
-    },
+    context: AttachmentContext,
     epoch: number,
   ) => {
     const cached = await context.store.attachments.get(id);
@@ -146,23 +155,65 @@ export class VaultAttachments {
     }
     if (checked.ok) return checked;
     if (cached.uploaded === 1 && isQuarantinableAttachmentFailure(checked.kind)) {
+      context.offline?.assertCurrent();
       await context.store.quarantineAttachment(id, cached.asset, checked.kind);
       this.actions.transition.assertOpenGeneration(epoch);
       return;
     }
     throw checked.error;
   };
+  // Only share ciphertext. Each reader authenticates and wipes its own plaintext.
+  private downloads = new Map<string, Download>();
+  private async download(id: string, epoch: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const key = `${this.runtime.accountGeneration}:${epoch}:${id}`;
+    const current = this.downloads.get(key);
+    const controller = current?.controller ?? new AbortController();
+    const transfer = current ?? {
+      controller,
+      readers: 0,
+      result: api.v1.files.get(id, controller.signal),
+    };
+    this.downloads.set(key, transfer);
+    transfer.readers++;
+    const cancel = () => {
+      if (--transfer.readers === 0) {
+        this.downloads.delete(key);
+        controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await transfer.result;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      if (this.downloads.get(key) === transfer) this.downloads.delete(key);
+    }
+  }
+
+  hasVerifiedAttachment = async (id: string, vaultId: string) => {
+    const epoch = this.runtime.generation;
+    const row = await this.runtime.requireStore().attachments.get(id);
+    this.actions.transition.assertOpenGeneration(epoch);
+    if (!row) return false;
+    const checked = await verifyAttachment(id, row.asset, {
+      keys: this.runtime.keys,
+      knownVaults: new Set([vaultId]),
+      expectedVaultId: vaultId,
+    });
+    if (checked.ok) checked.bytes.fill(0);
+    this.actions.transition.assertOpenGeneration(epoch);
+    return checked.ok;
+  };
+
   private fetchVerifiedAttachment = async (
     id: string,
-    context: {
-      store: LocalStore;
-      keys: VaultRuntime["keys"];
-      knownVaults: ReadonlySet<string>;
-      expectedVaultId?: string;
-    },
+    context: AttachmentContext,
     epoch: number,
   ) => {
-    const asset = await api.v1.files.get(id);
+    context.offline?.assertCurrent();
+    const asset = await this.download(id, epoch, context.offline?.signal);
+    context.offline?.assertCurrent();
     this.actions.transition.assertOpenGeneration(epoch);
     const verified = await verifyAttachment(id, asset, context);
     if (!this.actions.transition.isOpenGeneration(epoch)) {
@@ -171,6 +222,7 @@ export class VaultAttachments {
     }
     if (!verified.ok) throw verified.error;
     try {
+      context.offline?.assertCurrent();
       await context.store.cacheAttachment(verified.asset);
       this.actions.transition.assertOpenGeneration(epoch);
       return verified;
@@ -183,12 +235,13 @@ export class VaultAttachments {
     id: string,
     expectedVaultId: string | undefined,
     epoch: number,
+    offline?: OfflineRead,
   ) => {
     const store = this.runtime.requireStore();
     const keys = this.runtime.keys;
     const knownVaults = await this.knownVaults();
     this.actions.transition.assertOpenGeneration(epoch);
-    const context = { store, keys, knownVaults, expectedVaultId };
+    const context = { store, keys, knownVaults, expectedVaultId, offline };
     const cached = await this.verifyCachedAttachment(id, context, epoch);
     if (cached) return cached;
     return this.fetchVerifiedAttachment(id, context, epoch);
@@ -256,10 +309,10 @@ export class VaultAttachments {
       this.runtime.attachmentUrls.add(url);
       return url;
     });
-  loadAttachment = async (id: string, expectedVaultId?: string) => {
+  loadAttachment = async (id: string, expectedVaultId?: string, offline?: OfflineRead) => {
     const epoch = this.runtime.generation;
     this.actions.transition.assertOpenGeneration(epoch);
-    const { asset, bytes } = await this.loadVerifiedAttachment(id, expectedVaultId, epoch);
+    const { asset, bytes } = await this.loadVerifiedAttachment(id, expectedVaultId, epoch, offline);
     bytes.fill(0);
     return asset;
   };

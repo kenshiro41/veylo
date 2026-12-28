@@ -13,6 +13,7 @@ import { VaultRotation } from "@/application/lifecycle/vault-rotation.client";
 import { VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { PageSession } from "@/application/pages/page-session.client";
 import { VaultHistory } from "@/application/pages/vault-history.client";
+import { VaultOffline } from "@/application/pages/vault-offline.client";
 import { VaultPages } from "@/application/pages/vault-pages.client";
 import { VaultReading } from "@/application/pages/vault-reading.client";
 import { VaultTrash } from "@/application/pages/vault-trash.client";
@@ -169,6 +170,7 @@ export function createVaultFeatures(runtime: VaultRuntime) {
   const content = { documents, reading, scope, sync, transition };
   const pages = new VaultPages(runtime, { ...content, errors });
   const history = new VaultHistory(runtime, content);
+  const offline = new VaultOffline(runtime, { attachments, scope, sync, transition });
   const trash = new VaultTrash(runtime, content);
   const connections = new VaultConnections(runtime, {
     approval,
@@ -186,6 +188,7 @@ export function createVaultFeatures(runtime: VaultRuntime) {
     pages,
     history,
     attachments,
+    offline,
     trash,
     connections,
   };

@@ -165,6 +165,13 @@ export type VaultHistoryDependencies = {
   transition: Pick<VaultTransitions, "assertOpenGeneration" | "isOpenGeneration">;
 };
 
+export type VaultOfflineDependencies = {
+  attachments: Pick<VaultAttachments, "loadAttachment" | "hasVerifiedAttachment">;
+  scope: Pick<VaultScope, "notesVault" | "personalVault">;
+  sync: Pick<VaultSync, "hydratePages">;
+  transition: Pick<VaultTransitions, "assertNotLocked" | "assertOpenGeneration">;
+};
+
 export type VaultTrashDependencies = {
   documents: Pick<PageSession, "assertSaved">;
   reading: Pick<VaultReading, "assertPageIdentity" | "refresh">;

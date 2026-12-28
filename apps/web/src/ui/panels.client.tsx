@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useVault, remove } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
+import { OfflineDialog } from "@/ui/pages/offline-dialog.client";
 import { TrashDialog } from "@/ui/pages/trash-dialog.client";
 import { VaultQuickOpenDialog } from "@/ui/pages/vault-quick-open-dialog.client";
 import { revisionScope, type Panel, type PanelFocus } from "@/ui/panel";
@@ -26,6 +27,7 @@ export default function Panels({
   finalFocus?: PanelFocus;
   recentPageIds?: readonly string[];
 }) {
+  if (panel === "offline") return <OfflineDialog close={close} finalFocus={finalFocus} />;
   if (panel === "trash") return <TrashDialog close={close} finalFocus={finalFocus} />;
   if (panel === "quick-open") {
     return <VaultQuickOpenDialog close={close} finalFocus={finalFocus} recentIds={recentPageIds} />;

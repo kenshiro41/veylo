@@ -1659,3 +1659,65 @@ test("requires explicit confirmation and dedicated reauthentication before cloud
   await expect(page.getByText("クラウドデータの消去が完了しました")).toBeVisible();
   await expect.poll(async () => (await api(page, "/me")).status).toBe(401);
 });
+
+test("未選択の同期メモの本文と添付を取得しオフラインで開く", async ({ page, browser }) => {
+  const { auth, recovery } = await createSyncedAccount(page);
+  const device = await openNewDeviceContext(browser, auth, false);
+  const writer = device.page;
+  try {
+    await copyCredentials(device.auth, auth);
+    const confirmation = await approveDeviceRequest(page, device);
+    await copyCredentials(auth, device.auth);
+    await confirmDeviceApproval(writer, confirmation);
+    await expect(writer.getByLabel("ページタイトル")).toHaveValue("使い方");
+    await writer.getByRole("button", { name: "ページを追加", exact: true }).click();
+    await writer.getByLabel("ページタイトル").fill("旅行メモ");
+    await writer.getByLabel("ページ本文").click();
+    await writer.keyboard.type("departure 10am");
+    await writer.keyboard.press("Enter");
+    await writer.keyboard.type("/");
+    await writer.getByRole("listbox").getByRole("option", { name: /^画像/ }).click();
+    const [chooser] = await Promise.all([
+      writer.waitForEvent("filechooser"),
+      writer.locator(".bn-panel").getByText("画像をアップロード", { exact: true }).click(),
+    ]);
+    await chooser.setFiles({
+      name: "map.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQTX4NAAIkAXSaGkHUAAAAAElFTkSuQmCC",
+        "base64",
+      ),
+    });
+    await expect(writer.getByRole("img", { name: "map.png" })).toBeVisible();
+    await expect(writer.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+    const link = page.getByTestId("page-link-title").filter({ hasText: "旅行メモ" });
+    await expect(link).toBeVisible();
+    await page.getByRole("button", { name: "オフライン利用" }).click();
+    const dialog = page.getByRole("dialog", { name: "オフライン利用" });
+    await dialog.getByRole("button", { name: /^対象ページ/ }).click();
+    await page.getByRole("option", { name: "旅行メモ" }).click();
+    await expect(dialog.getByText("本文が未取得です")).toBeVisible();
+    await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
+    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await writer.getByLabel("ページタイトル").fill("旅行メモ 更新版");
+    await expect(dialog.getByText("最新化が必要です")).toBeVisible();
+    await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
+    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await dialog.getByRole("button", { name: "閉じる" }).click();
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
+    await page.getByRole("button", { name: "ロック", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "保管庫のロックを解除" })).toBeVisible();
+    await page.context().setOffline(true);
+    if (test.info().config.configFile?.endsWith("playwright.functional-preview.config.ts")) {
+      expect((await page.reload())?.fromServiceWorker()).toBe(true);
+    }
+    await unlockWithRecovery(page, recovery);
+    await link.click();
+    await expect(page.getByLabel("ページタイトル")).toHaveValue("旅行メモ 更新版");
+    await expect(page.getByLabel("ページ本文")).toContainText("departure 10am");
+    await expect(page.getByRole("img", { name: "map.png" })).toHaveJSProperty("naturalWidth", 1);
+  } finally {
+    await device.ctx.close();
+  }
+});

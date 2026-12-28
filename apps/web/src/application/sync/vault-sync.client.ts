@@ -117,9 +117,9 @@ export class VaultSync {
     return true;
   }
 
-  hydratePages = async (ids: string[], source: "visible" | "trash" = "visible") => {
-    // Tombstones are excluded from the visible uncachedPages projection.
-    if (source === "trash") return this.sync({ hydrate: ids });
+  hydratePages = async (ids: string[], source: "visible" | "trash" | "offline" = "visible") => {
+    // A cached body may lag navigation. Tombstones are also absent from uncachedPages.
+    if (source !== "visible") return this.sync({ hydrate: ids });
     const uncached = ids.filter((id) => useVault.getState().uncachedPages.has(id));
     if (!uncached.length) return;
     if (!this.runtime.socket) throw new Error("ページ本文を読み込んでから操作してください");
@@ -332,10 +332,12 @@ export class VaultSync {
     const pull = work.pull || live.navigation;
     if (pull) await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId));
     const nextSelected = selectedPageId(useVault.getState().selected);
-    if ((pull && nextSelected !== null) || work.page || live.page) {
+    const readSelected = (pull && nextSelected !== null) || work.page || live.page;
+    if (readSelected) {
       await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId, nextSelected, true));
     }
     for (const id of work.hydrate ?? []) {
+      if (readSelected && id === nextSelected && useVault.getState().selected === id) continue;
       await this.addStreamIds(changedIds, this.stream.catchUp(socket, vaultId, id));
     }
     return changedIds;

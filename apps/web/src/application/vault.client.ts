@@ -115,6 +115,7 @@ export const {
   discardQuarantinedAttachment,
 } = features.attachments;
 export const { watchVault, watchDevices } = features.connections;
+export const { checkOfflinePage, fetchOfflinePage } = features.offline;
 export const { listTrash, restoreTrash } = features.trash;
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();
