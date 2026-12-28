@@ -59,5 +59,21 @@ export default defineConfig({
     process.env.NODE_ENV === "production",
     process.env.VEYLO_CSS_MODULES_AUDIT,
   ),
-  build: { chunkSizeWarningLimit: 1500, cssMinify: "lightningcss" },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Keep small shared styles together without eagerly loading the editor or history.
+            {
+              name: "shell-ui",
+              test: /\/ui\/(?:brand|loading|primitives\/button)\.module\.css$/u,
+            },
+          ],
+        },
+      },
+    },
+    chunkSizeWarningLimit: 1500,
+    cssMinify: "lightningcss",
+  },
 });
