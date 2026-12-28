@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import {
   openPersonalHistory,
   writePersonalHistory,
@@ -51,8 +51,10 @@ it("retains offline data when a downloaded history is incomplete and opens it af
 
     const received = await attempt();
     expect(history).toHaveBeenLastCalledWith(vault.id, 102);
+    const { history: receivedHistory } = received;
+    assert(receivedHistory);
     await store.transaction("rw", store.meta, async () => {
-      await writePersonalHistory(store, second.bundle, received.history ?? []);
+      await writePersonalHistory(store, second.bundle, receivedHistory);
       await store.meta.put({ key: "bundle", value: second.bundle });
     });
     const committed = requireValue(await store.bundle());

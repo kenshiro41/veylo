@@ -1,6 +1,7 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, onTestFinished } from "vite-plus/test";
 import {
   WORKSPACE_GRANT_SUITE,
+  requireValue,
   type WorkspaceCheckpoint,
   type WorkspaceRecipientDevice,
 } from "@veylo/shared";
@@ -491,13 +492,7 @@ it("commits signed role changes with the key generation and retains member acces
     previous: history.head,
     keyVersions: [2],
   };
-  const viewer = makeRotation(
-    f,
-    recipients.map((recipient) =>
-      recipient.membershipId === membership1 ? { ...recipient, role: "viewer" } : recipient,
-    ),
-    viewerHistory,
-  );
+  const viewer = makeRotation(f, withMemberRole(recipients, membership1, "viewer"), viewerHistory);
   const downgrade = {
     ...viewer,
     baseMetadata: history.envelope,
@@ -650,8 +645,7 @@ it("atomically admits a returning device once and rejects stale credentials and 
   const { ownerDb, memberDb, workspaceId, membership1 } = f;
   const ownerId = f.owner.bundle.id;
   const recipients = await ownerDb.listWorkspaceRecipients(ownerId, workspaceId);
-  const returning = recipients.find((r) => r.membershipId === membership1);
-  if (!returning) throw new Error("Missing recipient");
+  const returning = requireValue(recipients.find((r) => r.membershipId === membership1));
   const retained = recipients.filter((r) => r.membershipId !== membership1);
   const history = makeHistorySegment(workspaceId, 1);
   const initial = makeRotation(f, retained, history);
@@ -817,12 +811,12 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
     .prepare(`CREATE TRIGGER fail_rewrap BEFORE UPDATE ON workspace_recovery
     BEGIN SELECT RAISE(ABORT, 'rewrap failed'); END`)
     .run();
-  try {
-    await expect(reissue([replacement])).rejects.toThrow();
-    expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
-  } finally {
-    await d1.prepare("DROP TRIGGER fail_rewrap").run();
-  }
+  onTestFinished(async () => {
+    await d1.prepare("DROP TRIGGER IF EXISTS fail_rewrap").run();
+  });
+  await expect(reissue([replacement])).rejects.toThrow();
+  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+  await d1.prepare("DROP TRIGGER fail_rewrap").run();
   expect((await reissue([replacement]))?.bundleVersion).toBe(2);
   expect((await ownerDb.getDeviceGrant(id, owner.deviceId))?.grant.accessKeyVersion).toBe(2);
   expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([replacement]);
@@ -858,3 +852,13 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
   ).toBe("committed");
   expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([newer]);
 });
+
+function withMemberRole<T extends { membershipId: string; role: string }>(
+  recipients: readonly T[],
+  membershipId: string,
+  role: T["role"],
+): T[] {
+  return recipients.map((recipient) =>
+    recipient.membershipId === membershipId ? { ...recipient, role } : recipient,
+  );
+}

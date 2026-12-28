@@ -22,7 +22,7 @@ import {
   type Workspace,
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { requestPath } from "./fixtures/http";
+import { requestPath, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { FakeSocket, parseWsFrame, personalWorkspace, statusFrame } from "./fixtures/socket";
@@ -100,16 +100,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
   ]);
   const events: SyncEvent[] = [];
   const httpPaths: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      httpPaths.push(path);
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([w1]);
-      return syncPullResponse(path, events);
-    }),
-  );
+  vi.stubGlobal("fetch", createRecordingTransitionFetch(httpPaths, [w1], events));
   const { latestSocket, socketErrors } = stubSelectiveSocket([w1], events, { asyncOpen: true });
   const item = { ...createItem(), title: "Existing" };
   await save(item);
@@ -117,46 +108,43 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
   useVault.setState({ session: testSession(), selected: item.id });
   const stop = subscribeVaultConnection();
   let onlineSpy: { mockRestore: () => void } | undefined;
-  try {
-    await expect.poll(() => useVault.getState().pending).toBe(0);
-    expect(events[0].mutationId).toBe(firstMutationId);
+  await withSocketErrorAggregation(
+    socketErrors,
+    () => {
+      onlineSpy?.mockRestore();
+      stop();
+    },
+    async () => {
+      await expect.poll(() => useVault.getState().pending).toBe(0);
+      expect(events[0].mutationId).toBe(firstMutationId);
 
-    const conflictsSpy = vi.spyOn(currentDb(), "conflictsByVault");
-    httpPaths.length = 0;
-    await updatePage(item.id, { title: "Edited once" });
-    await expect.poll(() => useVault.getState().pending).toBe(0);
-    // Bounded negative observation window: assert no redundant HTTP pull or conflict scan fires after convergence.
-    await new Promise((r) => setTimeout(r, 40));
-    expect(httpPaths).toEqual([]);
-    expect(conflictsSpy.mock.calls).toHaveLength(1);
+      const conflictsSpy = vi.spyOn(currentDb(), "conflictsByVault");
+      httpPaths.length = 0;
+      await updatePage(item.id, { title: "Edited once" });
+      await expect.poll(() => useVault.getState().pending).toBe(0);
+      // Bounded negative observation window: assert no redundant HTTP pull or conflict scan fires after convergence.
+      await new Promise((r) => setTimeout(r, 40));
+      expect(httpPaths).toEqual([]);
+      expect(conflictsSpy.mock.calls).toHaveLength(1);
 
-    let online = false;
-    onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
-    latestSocket().close(1006, "");
-    await updatePage(item.id, { title: "Offline edit" });
-    const offlineMutationId = (await currentDb().queue.toArray())[0].id;
-    httpPaths.length = 0;
-    conflictsSpy.mockClear();
-    online = true;
-    window.dispatchEvent(new Event("online"));
-    await expect.poll(() => useVault.getState().pending).toBe(0);
-    // Bounded negative observation window: assert reconnect sync triggers zero redundant HTTP calls or extra conflict scans.
-    await new Promise((r) => setTimeout(r, 40));
-    expect(httpPaths).toEqual([]);
-    expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
-    expect(conflictsSpy.mock.calls).toHaveLength(1);
-    expect(socketErrors).toEqual([]);
-  } catch (error) {
-    if (socketErrors.length > 0) {
-      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
-        cause: error,
-      });
-    }
-    throw error;
-  } finally {
-    onlineSpy?.mockRestore();
-    stop();
-  }
+      let online = false;
+      onlineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+      latestSocket().close(1006, "");
+      await updatePage(item.id, { title: "Offline edit" });
+      const offlineMutationId = (await currentDb().queue.toArray())[0].id;
+      httpPaths.length = 0;
+      conflictsSpy.mockClear();
+      online = true;
+      window.dispatchEvent(new Event("online"));
+      await expect.poll(() => useVault.getState().pending).toBe(0);
+      // Bounded negative observation window: assert reconnect sync triggers zero redundant HTTP calls or extra conflict scans.
+      await new Promise((r) => setTimeout(r, 40));
+      expect(httpPaths).toEqual([]);
+      expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
+      expect(conflictsSpy.mock.calls).toHaveLength(1);
+      expect(socketErrors).toEqual([]);
+    },
+  );
 });
 
 it("avoids redundant HTTP sync on workspace switch and ignores empty selected pageId", async () => {
@@ -170,19 +158,12 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     { key: `navigation-cursor:${w2.id}`, value: 0 },
   ]);
   const httpPaths: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      httpPaths.push(path);
-      return Response.json(path === "/api/workspaces" ? workspaces : { events: [], cursor: 0 });
-    }),
-  );
+  vi.stubGlobal("fetch", createWorkspacesOrEmptyFetch(httpPaths, workspaces));
   const { latestSocket, socketErrors } = stubSelectiveSocket(workspaces, [], { asyncOpen: true });
   const session = testSession();
   useVault.setState({ session, workspaceId: w1.id });
   const stop = subscribeVaultConnection();
-  try {
+  await withSocketErrorAggregation(socketErrors, stop, async () => {
     await expect.poll(() => latestSocket().readyState).toBe(1);
     httpPaths.length = 0;
     await switchWorkspace(w2.id);
@@ -225,16 +206,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
     await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
     expect(socketErrors).toEqual([]);
-  } catch (error) {
-    if (socketErrors.length > 0) {
-      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
-        cause: error,
-      });
-    }
-    throw error;
-  } finally {
-    stop();
-  }
+  });
 });
 
 it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and merges WS 409 conflicts", async () => {
@@ -285,7 +257,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
   const stop = subscribeVaultConnection();
   const sock = getSocket();
   sock.open();
-  try {
+  await withSocketErrorAggregation(socketErrors, stop, async () => {
     await expect.poll(async () => (await currentDb().items.get(item.id))?.version).toBe(2);
     sock.deliver({ type: "update", event: navigationEvent(navEvents[2]), previous: 2 });
     sock.deliver({ type: "update", event: navigationEvent(navEvents[1]), previous: 1 });
@@ -306,16 +278,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
       favorite: true,
     });
     expect(socketErrors).toEqual([]);
-  } catch (error) {
-    if (socketErrors.length > 0) {
-      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
-        cause: error,
-      });
-    }
-    throw error;
-  } finally {
-    stop();
-  }
+  });
 });
 
 function installConflictWs(
@@ -402,52 +365,12 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     session: testSession(),
   });
 
-  let hydrateAttempts = 0;
-  let sessionExpired = false;
+  const sessionState = { expired: false };
   const httpPaths: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      httpPaths.push(path);
-      if (sessionExpired) return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 2 });
-      if (path === "/api/workspaces") return Response.json([w1]);
-      return Response.json({ events: [], cursor: 1, more: false });
-    }),
-  );
+  vi.stubGlobal("fetch", createExpiringSessionFetch(httpPaths, w1, sessionState));
   FakeSocket.instances = [];
   const socketErrors: unknown[] = [];
-  const handle = (sock: FakeSocket, data: string) => {
-    if (data === "ping") {
-      statusFrame(1, [w1])
-        .then((st) => sock.deliver(st))
-        .catch((error: unknown) => {
-          socketErrors.push(error);
-        });
-      return;
-    }
-    const parsed = parseWsFrame(data);
-    if (parsed.type === "read") {
-      const req = v.parse(streamRequestSchema, parsed);
-      if (req.pageId === uncached.id && ++hydrateAttempts === 1) {
-        sock.deliver({
-          type: "error",
-          readId: req.id,
-          status: 422,
-          data: { error: "KEY_REFRESH_REQUIRED" },
-        });
-        return;
-      }
-      const events =
-        req.pageId === uncached.id && req.cursor === 0 ? [syncEvent(remoteItem, 1, 1)] : [];
-      sock.deliver({
-        type: "history",
-        id: req.id,
-        history: { events, cursor: events.length ? 1 : req.cursor, more: false },
-      });
-    }
-  };
+  const handle = createHydrateRefreshWsHandler(w1, uncached.id, remoteItem, socketErrors);
   vi.stubGlobal(
     "WebSocket",
     class extends FakeSocket {
@@ -459,14 +382,14 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
   const stop = subscribeVaultConnection();
   const sock = requireValue(FakeSocket.instances.at(0));
   sock.open();
-  try {
+  await withSocketErrorAggregation(socketErrors, stop, async () => {
     await remove(uncached);
     expect(useVault.getState().uncachedPages.has(uncached.id)).toBe(false);
     expect(httpPaths).toContain("/api/keys");
     expect((await currentDb().meta.get("keyVersion"))?.value).toBe(2);
 
     const savedQueue = await currentDb().queue.toArray();
-    sessionExpired = true;
+    sessionState.expired = true;
     sock.close(1008, "SESSION_EXPIRED");
     await expect.poll(() => useVault.getState().session).toBeNull();
     expect(useVault.getState().syncStatus).toBe("この端末に保存");
@@ -477,14 +400,111 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     await openVault(initial.recoveryKey);
     expect(await currentDb().queue.toArray()).toEqual(savedQueue);
     expect(socketErrors).toEqual([]);
+  });
+});
+
+async function withSocketErrorAggregation(
+  socketErrors: readonly unknown[],
+  cleanup: () => void,
+  run: () => Promise<void>,
+) {
+  try {
+    await run();
   } catch (error) {
-    if (socketErrors.length > 0) {
-      throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
-        cause: error,
+    rethrowWithSocketErrors(error, socketErrors);
+  } finally {
+    cleanup();
+  }
+}
+
+function rethrowWithSocketErrors(error: unknown, socketErrors: readonly unknown[]): never {
+  if (socketErrors.length > 0) {
+    throw new AggregateError([error, ...socketErrors], "Test failed with WebSocket errors", {
+      cause: error,
+    });
+  }
+  throw error;
+}
+
+function createRecordingTransitionFetch(
+  httpPaths: string[],
+  workspaces: ReturnType<typeof personalWorkspace>[],
+  events: SyncEvent[],
+) {
+  const routed = routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json(workspaces),
+    },
+    (path) => syncPullResponse(path, events),
+  );
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    httpPaths.push(requestPath(input));
+    return routed(input, init);
+  });
+}
+
+function createWorkspacesOrEmptyFetch(
+  httpPaths: string[],
+  workspaces: ReturnType<typeof personalWorkspace>[],
+) {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    httpPaths.push(path);
+    return Response.json(path === "/api/workspaces" ? workspaces : { events: [], cursor: 0 });
+  });
+}
+
+function createExpiringSessionFetch(
+  httpPaths: string[],
+  w1: ReturnType<typeof personalWorkspace>,
+  sessionState: { expired: boolean },
+) {
+  return vi.fn(async (input: string | URL | Request) => {
+    const path = requestPath(input);
+    httpPaths.push(path);
+    if (sessionState.expired) return Response.json({ error: "SESSION_EXPIRED" }, { status: 401 });
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 2 });
+    if (path === "/api/workspaces") return Response.json([w1]);
+    return Response.json({ events: [], cursor: 1, more: false });
+  });
+}
+
+function createHydrateRefreshWsHandler(
+  w1: ReturnType<typeof personalWorkspace>,
+  uncachedId: string,
+  remoteItem: EncryptedItem,
+  socketErrors: unknown[],
+) {
+  let hydrateAttempts = 0;
+  return (sock: FakeSocket, data: string) => {
+    if (data === "ping") {
+      statusFrame(1, [w1])
+        .then((st) => sock.deliver(st))
+        .catch((error: unknown) => {
+          socketErrors.push(error);
+        });
+      return;
+    }
+    const parsed = parseWsFrame(data);
+    if (parsed.type === "read") {
+      const req = v.parse(streamRequestSchema, parsed);
+      if (req.pageId === uncachedId && ++hydrateAttempts === 1) {
+        sock.deliver({
+          type: "error",
+          readId: req.id,
+          status: 422,
+          data: { error: "KEY_REFRESH_REQUIRED" },
+        });
+        return;
+      }
+      const events =
+        req.pageId === uncachedId && req.cursor === 0 ? [syncEvent(remoteItem, 1, 1)] : [];
+      sock.deliver({
+        type: "history",
+        id: req.id,
+        history: { events, cursor: events.length ? 1 : req.cursor, more: false },
       });
     }
-    throw error;
-  } finally {
-    stop();
-  }
-});
+  };
+}

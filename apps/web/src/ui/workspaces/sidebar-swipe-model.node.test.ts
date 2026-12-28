@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   SIDEBAR_SWIPE_EDGE_PX,
   SIDEBAR_SWIPE_LOCK_SLOP_PX,
@@ -87,13 +87,13 @@ describe("sidebar-swipe-model", () => {
       timeStamp: 120,
     });
     expect(state.phase).toBe("swiping");
-    if (state.phase !== "swiping") throw new Error("Expected swiping state");
+    assert(state.phase === "swiping", "Expected swiping state");
     expect(state.offsetX).toBe(SIDEBAR_SWIPE_LOCK_SLOP_PX + 4 - 320);
     expect(state.progress).toBeCloseTo((SIDEBAR_SWIPE_LOCK_SLOP_PX + 4) / 320, 5);
 
     state = moveSidebarSwipe(state, { pointerId: 1, clientX: 180, clientY: 305, timeStamp: 180 });
     expect(state.phase).toBe("swiping");
-    if (state.phase !== "swiping") throw new Error("Expected swiping state");
+    assert(state.phase === "swiping", "Expected swiping state");
     expect(state.offsetX).toBe(160 - 320);
     expect(state.progress).toBeCloseTo(0.5, 5);
 
@@ -256,7 +256,7 @@ describe("sidebar-swipe-model", () => {
 
     state = moveSidebarSwipe(state, { pointerId: 7, clientX: 230, clientY: 302, timeStamp: 130 });
     expect(state.phase).toBe("swiping");
-    if (state.phase !== "swiping") throw new Error("Expected swiping state");
+    assert(state.phase === "swiping", "Expected swiping state");
     expect(state.offsetX).toBe(-30);
     expect(state.progress).toBeCloseTo(1 - 30 / 320, 5);
 

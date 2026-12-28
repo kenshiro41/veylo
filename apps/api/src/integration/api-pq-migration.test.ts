@@ -80,12 +80,7 @@ it("rejects legacy writes without a suite but still permits logout", async () =>
   expect((await legacyPost("/logout")).status).toBe(200);
 });
 
-it.for([true, false])(
-  "binds a one-way upgrade to both recovery roots and all device grants (multi=%s)",
-  verifyMigration,
-);
-
-async function verifyMigration(multi: boolean) {
+async function setupMigrationScenario() {
   expect(PQ_REVIEW).toBe(true);
   env.RECOVERY_MANAGEMENT = "review";
   env.DB = d1;
@@ -276,300 +271,375 @@ async function verifyMigration(multi: boolean) {
     expect(await stale.json()).toEqual({ error: "CLIENT_UPDATE_REQUIRED" });
   }
   expect((await db.account(userId))?.minDeviceSuite).toBe(1);
-  if (multi) {
-    const id = crypto.randomUUID();
-    const peerOld = await legacyDevice(id);
-    const peerNext = await generateDeviceKeyPair(id);
-    const context = {
-      userId,
-      baseVersion: 1,
-      coordinatorId: deviceId,
-      coordinatorFingerprint: pair.fingerprint,
-    };
-    const card = await signMigrationPeer(context, peerOld, peerNext);
-    const peerGrant = await wrapVaultAccessKeyForDevice({
-      vakBytes: next.vakBytes,
-      userId,
-      approverDeviceId: deviceId,
-      targetDeviceId: id,
-      approverSignKey: pair.signPrivateKey,
-      approverSignPublicKey: pair.signPublicKey,
-      targetSignPublicKey: peerNext.signPublicKey,
-      targetEncryptPublicKey: peerNext.encryptPublicKey,
-      accessKeyVersion: next.accessKeyVersion,
-    });
-    const first = await newWorkspace(original.bundle, original.keys, "before migration");
-    const second = await newWorkspace(original.bundle, original.keys, "second");
-    expect(await db.createWorkspace(userId, second)).toBe(true);
-    const prior = await publishClassical(second, original, old, sessionHash);
-    const owned = [
-      { id: first.id, keyVersion: 1 },
-      { id: second.id, keyVersion: 2, checkpointDigest: prior.checkpointDigest },
-    ];
-    const signed = async (receipt: typeof card, migrationWorkspaces = owned) => {
-      const migrationPeers = [receipt];
-      const message = recoveryChangeTranscript({
-        ...base,
-        userId,
-        deviceId,
-        recoveryPublicKey,
-        migration: pair,
-        migrationWorkspaces,
-        migrationPeers,
-      });
-      return {
-        ...rotation,
-        grants: [grant, peerGrant],
-        recoveryChange: {
-          migrationPeers,
-          migrationWorkspaces,
-          recoveryPublicKey,
-          ...(await signLegacyMigration({
-            devicePrivateKey: old.signPrivateKey,
-            recoveryKey,
-            userId,
-            transcript: message,
-          })),
-          recoverySignature: await signRecoveryChallenge(nextRecoveryKey, userId, message),
-          deviceProof: (await makeDeviceProof("change-recovery", message, deviceId, pair))
-            .deviceProof,
-        },
-      };
-    };
-    const request = await signed(card);
-    env.WORKSPACE_KEY_DISTRIBUTION = undefined;
-    expect((await update(request)).status).toBe(404);
-    env.WORKSPACE_KEY_DISTRIBUTION = "review";
-    expect(await db.createWorkspace(userId, first)).toBe(true);
+  return {
+    db,
+    userId,
+    deviceId,
+    cookie,
+    sessionHash,
+    original,
+    next,
+    recoveryKey,
+    nextRecoveryKey,
+    recoveryPublicKey,
+    base,
+    pair,
+    old,
+    credential,
+    grant,
+    rotation,
+    body,
+    update,
+    session,
+    successor,
+    pending,
+    legacyKeys,
+  };
+}
 
-    const invitation = {
-      id: crypto.randomUUID(),
-      workspaceId: first.id,
-      tokenHash: crypto.randomUUID(),
-      encryptedKey: requireValue(first.metadata),
-      expiresAt: Date.now() + 600000,
-    };
-    const member = await setupSyncedVault(generateRecoveryKey());
-    const memberId = member.bundle.id;
-    const memberDevice = await generateDeviceKeyPair(crypto.randomUUID());
-    const memberSession = crypto.randomUUID();
-    const memberDb = new D1AccountRepository(d1, memberSession);
-    await memberDb.register({
-      bundle: member.bundle,
-      deviceId: memberDevice.deviceId,
-      deviceHash: crypto.randomUUID(),
-      name: "other account",
-      sessionHash: memberSession,
-      credential: { ...credential, id: crypto.randomUUID() },
-      minDeviceSuite: 2,
-      recoveryPublicKey: member.recoveryPublicKey,
-      signPublicKey: memberDevice.signPublicKey,
-      encryptPublicKey: memberDevice.encryptPublicKey,
-      keyFingerprint: memberDevice.fingerprint,
-      expiresAt: Date.now() + 600000,
+it("binds a one-way upgrade to both recovery roots and all device grants (single device)", async () => {
+  const ctx = await setupMigrationScenario();
+  const response = await result(await ctx.update(ctx.body));
+  expect(response).toMatchObject({ status: 200 });
+  await assertPostUpgrade(ctx);
+});
+
+it("binds a one-way upgrade to both recovery roots, peer devices, and workspaces (multi device)", async () => {
+  const ctx = await setupMigrationScenario();
+  const {
+    db,
+    userId,
+    deviceId,
+    cookie,
+    sessionHash,
+    original,
+    next,
+    recoveryKey,
+    nextRecoveryKey,
+    recoveryPublicKey,
+    base,
+    pair,
+    old,
+    credential,
+    grant,
+    rotation,
+    update,
+    successor,
+    pending,
+  } = ctx;
+  const id = crypto.randomUUID();
+  const peerOld = await legacyDevice(id);
+  const peerNext = await generateDeviceKeyPair(id);
+  const context = {
+    userId,
+    baseVersion: 1,
+    coordinatorId: deviceId,
+    coordinatorFingerprint: pair.fingerprint,
+  };
+  const card = await signMigrationPeer(context, peerOld, peerNext);
+  const peerGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: next.vakBytes,
+    userId,
+    approverDeviceId: deviceId,
+    targetDeviceId: id,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetSignPublicKey: peerNext.signPublicKey,
+    targetEncryptPublicKey: peerNext.encryptPublicKey,
+    accessKeyVersion: next.accessKeyVersion,
+  });
+  const first = await newWorkspace(original.bundle, original.keys, "before migration");
+  const second = await newWorkspace(original.bundle, original.keys, "second");
+  expect(await db.createWorkspace(userId, second)).toBe(true);
+  const prior = await publishClassical(second, original, old, sessionHash);
+  const owned = [
+    { id: first.id, keyVersion: 1 },
+    { id: second.id, keyVersion: 2, checkpointDigest: prior.checkpointDigest },
+  ];
+  const signed = async (receipt: typeof card, migrationWorkspaces = owned) => {
+    const migrationPeers = [receipt];
+    const message = recoveryChangeTranscript({
+      ...base,
+      userId,
+      deviceId,
+      recoveryPublicKey,
+      migration: pair,
+      migrationWorkspaces,
+      migrationPeers,
     });
-    const joining = {
-      ...invitation,
-      id: crypto.randomUUID(),
-      tokenHash: crypto.randomUUID(),
-      role: "viewer" as const,
+    return {
+      ...rotation,
+      grants: [grant, peerGrant],
+      recoveryChange: {
+        migrationPeers,
+        migrationWorkspaces,
+        recoveryPublicKey,
+        ...(await signLegacyMigration({
+          devicePrivateKey: old.signPrivateKey,
+          recoveryKey,
+          userId,
+          transcript: message,
+        })),
+        recoverySignature: await signRecoveryChallenge(nextRecoveryKey, userId, message),
+        deviceProof: (await makeDeviceProof("change-recovery", message, deviceId, pair))
+          .deviceProof,
+      },
     };
-    await db.addInvitation(joining, 1, userId);
-    const membershipId = crypto.randomUUID();
-    const legacyRaw = await workspaceKeyBytes(original.keys, original.bundle, first);
-    const memberAccess = await wrapWorkspaceKey(
-      member.bundle,
-      member.keys,
-      first.id,
-      legacyRaw,
-      undefined,
+  };
+  const request = await signed(card);
+  env.WORKSPACE_KEY_DISTRIBUTION = undefined;
+  expect((await update(request)).status).toBe(404);
+  env.WORKSPACE_KEY_DISTRIBUTION = "review";
+  expect(await db.createWorkspace(userId, first)).toBe(true);
+
+  const invitation = {
+    id: crypto.randomUUID(),
+    workspaceId: first.id,
+    tokenHash: crypto.randomUUID(),
+    encryptedKey: requireValue(first.metadata),
+    expiresAt: Date.now() + 600000,
+  };
+  const member = await setupSyncedVault(generateRecoveryKey());
+  const memberId = member.bundle.id;
+  const memberDevice = await generateDeviceKeyPair(crypto.randomUUID());
+  const memberSession = crypto.randomUUID();
+  const memberDb = new D1AccountRepository(d1, memberSession);
+  await memberDb.register({
+    bundle: member.bundle,
+    deviceId: memberDevice.deviceId,
+    deviceHash: crypto.randomUUID(),
+    name: "other account",
+    sessionHash: memberSession,
+    credential: { ...credential, id: crypto.randomUUID() },
+    minDeviceSuite: 2,
+    recoveryPublicKey: member.recoveryPublicKey,
+    signPublicKey: memberDevice.signPublicKey,
+    encryptPublicKey: memberDevice.encryptPublicKey,
+    keyFingerprint: memberDevice.fingerprint,
+    expiresAt: Date.now() + 600000,
+  });
+  const joining = {
+    ...invitation,
+    id: crypto.randomUUID(),
+    tokenHash: crypto.randomUUID(),
+    role: "viewer" as const,
+  };
+  await db.addInvitation(joining, 1, userId);
+  const membershipId = crypto.randomUUID();
+  const legacyRaw = await workspaceKeyBytes(original.keys, original.bundle, first);
+  const memberAccess = await wrapWorkspaceKey(
+    member.bundle,
+    member.keys,
+    first.id,
+    legacyRaw,
+    undefined,
+    membershipId,
+  );
+  expect(
+    await memberDb.joinWorkspace(memberId, joining.id, joining.tokenHash, {
       membershipId,
+      access: memberAccess,
+      keyVersion: 1,
+    }),
+  ).toBe(true);
+  await db.addInvitation(invitation, 1, userId);
+  expect(await db.invitation(invitation.id, invitation.tokenHash, userId)).toBeDefined();
+  expect((await update(request)).status).toBe(409);
+  await db.addDevice({
+    ...pending,
+    id,
+    tokenHash: crypto.randomUUID(),
+    status: "approved",
+    signPublicKey: peerOld.signPublicKey,
+    encryptPublicKey: old.encryptPublicKey,
+    keyFingerprint: peerOld.fingerprint,
+  });
+  expect((await update(request)).status).toBe(409);
+  expect((await db.account(userId))?.minDeviceSuite).toBe(1);
+  expect(await db.session(successor)).toBeDefined();
+  await d1
+    .prepare("update devices set encrypt_public_key=? where id=?")
+    .bind(peerOld.encryptPublicKey, id)
+    .run();
+  expect((await update(await signed({ ...card, expiresAt: Date.now() - 1 }))).status).toBe(400);
+  expect((await update(await signed({ ...card, signature: grant.signature }))).status).toBe(400);
+  expect(
+    (
+      await update(
+        await signed(await signMigrationPeer({ ...context, baseVersion: 2 }, peerOld, peerNext)),
+      )
+    ).status,
+  ).toBe(400);
+  expect((await update({ ...request, grants: [grant] })).status).toBe(409);
+  expect((await update(await signed(card, owned.slice(0, 1)))).status).toBe(409);
+  expect(
+    (
+      await update(
+        await signed(card, [owned[0], { ...owned[1], checkpointDigest: "A".repeat(43) }]),
+      )
+    ).status,
+  ).toBe(409);
+  expect((await db.listWorkspaces(userId)).some((w) => w.rotationPending)).toBe(false);
+  expect(await result(await update(request))).toMatchObject({ status: 200 });
+  const workspaces = await db.listWorkspaces(userId);
+  expect(workspaces.filter((w) => w.rotationPending)).toHaveLength(2);
+  expect(await db.invitation(invitation.id, invitation.tokenHash, userId)).toBeUndefined();
+  expect(
+    (await db.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, userId)).meta.changes,
+  ).toBe(0);
+  const workspace = requireValue(workspaces.find((w) => w.id === first.id));
+  const keys = await unlockWithAccessKey(next.bundle, next.vakBytes);
+  await unlockWorkspaces(keys, next.bundle, [workspace]);
+  const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
+    next.bundle,
+    keys,
+    workspace,
+  );
+  const recipients = await db.listWorkspaceRecipients(userId, first.id);
+  const owner = requireValue(recipients.find((r) => r.userId === userId));
+  const members = [
+    { membershipId: owner.membershipId, userId, role: owner.role },
+    { membershipId, userId: memberId, role: joining.role },
+  ];
+  const metadata = requireValue(nextWorkspace.metadata);
+  const history = requireValue(nextWorkspace.history);
+  const checkpoint = await signWorkspaceCheckpoint(pair.signPrivateKey, {
+    v: 1,
+    suite: WORKSPACE_GRANT_SUITE,
+    workspaceId: first.id,
+    ownerId: userId,
+    ownerDeviceId: deviceId,
+    ownerSignPublicKey: pair.signPublicKey,
+    ownerEncryptPublicKey: pair.encryptPublicKey,
+    ownerKeyFingerprint: pair.fingerprint,
+    keyVersion: 2,
+    rotationId: crypto.randomUUID(),
+    rotatedAt: Date.now(),
+    members,
+    recipients,
+    metadata,
+    historyDigest: history.head.digest,
+    removedMembershipIds: [],
+  });
+  const grants = await createWorkspaceKeyGrants({
+    workspaceKeyBytes: currentKeyBytes,
+    checkpoint,
+    approverDevice: pair,
+    recipients,
+  });
+  expect(currentKeyBytes).not.toEqual(legacyRaw);
+  legacyRaw.fill(0);
+  const publish = () =>
+    call(
+      `/workspaces/${first.id}/rotate`,
+      {
+        baseVersion: 1,
+        baseMetadata: first.metadata,
+        rotationId: checkpoint.rotationId,
+        checkpoint,
+        grants,
+        metadata,
+        history,
+        removedMembershipIds: [],
+      },
+      "POST",
+      { Cookie: `veylo_session=${cookie}` },
     );
-    expect(
-      await memberDb.joinWorkspace(memberId, joining.id, joining.tokenHash, {
-        membershipId,
-        access: memberAccess,
-        keyVersion: 1,
+  expect(await result(await publish())).toMatchObject({ status: 200, body: { replayed: false } });
+  expect(await result(await publish())).toMatchObject({ status: 200, body: { replayed: true } });
+  const issued = requireValue(
+    await memberDb.claimWorkspaceKeyGrant(memberId, memberDevice.deviceId, first.id),
+  );
+  const claim = { grant: issued, targetUserId: memberId, targetDevice: memberDevice };
+  await expect(
+    openWorkspaceKeyGrant({ ...claim, pinnedOwnerKeyFingerprint: old.fingerprint }),
+  ).rejects.toThrow();
+  const opened = await openWorkspaceKeyGrant({
+    ...claim,
+    pinnedOwnerKeyFingerprint: pair.fingerprint,
+  });
+  expect(opened.rawKey).toEqual(currentKeyBytes);
+  expect(opened.role).toBe("viewer");
+  expect(issued.membershipId).toBe(membershipId);
+  opened.rawKey.fill(0);
+  currentKeyBytes.fill(0);
+  const published = await db.listWorkspaces(userId);
+  expect(published.find((w) => w.id === first.id)).toMatchObject({
+    keyVersion: 2,
+    grantRequired: true,
+  });
+  expect(published.filter((w) => w.rotationPending).map((w) => w.id)).toEqual([second.id]);
+  expect(await db.listWorkspaceInvitations(userId, first.id)).toHaveLength(0);
+  const priorCheckpoint = requireValue(await db.workspaceCheckpointAt(userId, second.id, 2));
+  expect(await workspaceCheckpointDigest(priorCheckpoint)).toBe(prior.checkpointDigest);
+  await unlockWorkspaces(keys, next.bundle, [prior.cached]);
+  const migrated = await rotateWorkspaceForMembers(next.bundle, keys, prior.cached);
+  const updatedRecipients = await db.listWorkspaceRecipients(userId, second.id);
+  const migrationSignature = await signWorkspaceMigration(priorCheckpoint, old, pair);
+  const successorCheckpoint = await signWorkspaceCheckpoint(pair.signPrivateKey, {
+    ...checkpoint,
+    workspaceId: second.id,
+    keyVersion: 3,
+    rotationId: crypto.randomUUID(),
+    historyDigest: requireValue(migrated.nextWorkspace.history).head.digest,
+    metadata: requireValue(migrated.nextWorkspace.metadata),
+    members: priorCheckpoint.members,
+    recipients: updatedRecipients,
+    previousCheckpointDigest: prior.checkpointDigest,
+    migrationSignature,
+  });
+  const updatedGrants = await createWorkspaceKeyGrants({
+    workspaceKeyBytes: migrated.currentKeyBytes,
+    checkpoint: successorCheckpoint,
+    approverDevice: pair,
+    recipients: updatedRecipients,
+  });
+  migrated.currentKeyBytes.fill(0);
+  const nextPayload = {
+    rotationId: successorCheckpoint.rotationId,
+    baseVersion: 2,
+    baseMetadata: prior.cached.metadata,
+    metadata: successorCheckpoint.metadata,
+    history: migrated.nextWorkspace.history,
+    removedMembershipIds: [],
+    checkpoint: successorCheckpoint,
+    grants: updatedGrants,
+  };
+  expect(
+    await result(
+      await call(`/workspaces/${second.id}/rotate`, nextPayload, "POST", {
+        Cookie: `veylo_session=${cookie}`,
       }),
-    ).toBe(true);
-    await db.addInvitation(invitation, 1, userId);
-    expect(await db.invitation(invitation.id, invitation.tokenHash, userId)).toBeDefined();
-    expect((await update(request)).status).toBe(409);
-    await db.addDevice({
-      ...pending,
-      id,
-      tokenHash: crypto.randomUUID(),
-      status: "approved",
-      signPublicKey: peerOld.signPublicKey,
-      encryptPublicKey: old.encryptPublicKey,
-      keyFingerprint: peerOld.fingerprint,
-    });
-    expect((await update(request)).status).toBe(409);
-    expect((await db.account(userId))?.minDeviceSuite).toBe(1);
-    expect(await db.session(successor)).toBeDefined();
-    await d1
-      .prepare("update devices set encrypt_public_key=? where id=?")
-      .bind(peerOld.encryptPublicKey, id)
-      .run();
-    expect((await update(await signed({ ...card, expiresAt: Date.now() - 1 }))).status).toBe(400);
-    expect((await update(await signed({ ...card, signature: grant.signature }))).status).toBe(400);
-    expect(
-      (
-        await update(
-          await signed(await signMigrationPeer({ ...context, baseVersion: 2 }, peerOld, peerNext)),
-        )
-      ).status,
-    ).toBe(400);
-    expect((await update({ ...request, grants: [grant] })).status).toBe(409);
-    expect((await update(await signed(card, owned.slice(0, 1)))).status).toBe(409);
-    expect(
-      (
-        await update(
-          await signed(card, [owned[0], { ...owned[1], checkpointDigest: "A".repeat(43) }]),
-        )
-      ).status,
-    ).toBe(409);
-    expect((await db.listWorkspaces(userId)).some((w) => w.rotationPending)).toBe(false);
-    expect(await result(await update(request))).toMatchObject({ status: 200 });
-    const workspaces = await db.listWorkspaces(userId);
-    expect(workspaces.filter((w) => w.rotationPending)).toHaveLength(2);
-    expect(await db.invitation(invitation.id, invitation.tokenHash, userId)).toBeUndefined();
-    expect(
-      (await db.addInvitation({ ...invitation, id: crypto.randomUUID() }, 1, userId)).meta.changes,
-    ).toBe(0);
-    const workspace = requireValue(workspaces.find((w) => w.id === first.id));
-    const keys = await unlockWithAccessKey(next.bundle, next.vakBytes);
-    await unlockWorkspaces(keys, next.bundle, [workspace]);
-    const { nextWorkspace, currentKeyBytes } = await rotateWorkspaceForMembers(
-      next.bundle,
-      keys,
-      workspace,
-    );
-    const recipients = await db.listWorkspaceRecipients(userId, first.id);
-    const owner = requireValue(recipients.find((r) => r.userId === userId));
-    const members = [
-      { membershipId: owner.membershipId, userId, role: owner.role },
-      { membershipId, userId: memberId, role: joining.role },
-    ];
-    const metadata = requireValue(nextWorkspace.metadata);
-    const history = requireValue(nextWorkspace.history);
-    const checkpoint = await signWorkspaceCheckpoint(pair.signPrivateKey, {
-      v: 1,
-      suite: WORKSPACE_GRANT_SUITE,
-      workspaceId: first.id,
-      ownerId: userId,
-      ownerDeviceId: deviceId,
-      ownerSignPublicKey: pair.signPublicKey,
-      ownerEncryptPublicKey: pair.encryptPublicKey,
-      ownerKeyFingerprint: pair.fingerprint,
-      keyVersion: 2,
-      rotationId: crypto.randomUUID(),
-      rotatedAt: Date.now(),
-      members,
-      recipients,
-      metadata,
-      historyDigest: history.head.digest,
-      removedMembershipIds: [],
-    });
-    const grants = await createWorkspaceKeyGrants({
-      workspaceKeyBytes: currentKeyBytes,
-      checkpoint,
-      approverDevice: pair,
-      recipients,
-    });
-    expect(currentKeyBytes).not.toEqual(legacyRaw);
-    legacyRaw.fill(0);
-    const publish = () =>
-      call(
-        `/workspaces/${first.id}/rotate`,
-        {
-          baseVersion: 1,
-          baseMetadata: first.metadata,
-          rotationId: checkpoint.rotationId,
-          checkpoint,
-          grants,
-          metadata,
-          history,
-          removedMembershipIds: [],
-        },
-        "POST",
-        { Cookie: `veylo_session=${cookie}` },
-      );
-    expect(await result(await publish())).toMatchObject({ status: 200, body: { replayed: false } });
-    expect(await result(await publish())).toMatchObject({ status: 200, body: { replayed: true } });
-    const issued = requireValue(
-      await memberDb.claimWorkspaceKeyGrant(memberId, memberDevice.deviceId, first.id),
-    );
-    const claim = { grant: issued, targetUserId: memberId, targetDevice: memberDevice };
-    await expect(
-      openWorkspaceKeyGrant({ ...claim, pinnedOwnerKeyFingerprint: old.fingerprint }),
-    ).rejects.toThrow();
-    const opened = await openWorkspaceKeyGrant({
-      ...claim,
-      pinnedOwnerKeyFingerprint: pair.fingerprint,
-    });
-    expect(opened.rawKey).toEqual(currentKeyBytes);
-    expect(opened.role).toBe("viewer");
-    expect(issued.membershipId).toBe(membershipId);
-    opened.rawKey.fill(0);
-    currentKeyBytes.fill(0);
-    const published = await db.listWorkspaces(userId);
-    expect(published.find((w) => w.id === first.id)).toMatchObject({
-      keyVersion: 2,
-      grantRequired: true,
-    });
-    expect(published.filter((w) => w.rotationPending).map((w) => w.id)).toEqual([second.id]);
-    expect(await db.listWorkspaceInvitations(userId, first.id)).toHaveLength(0);
-    const priorCheckpoint = requireValue(await db.workspaceCheckpointAt(userId, second.id, 2));
-    expect(await workspaceCheckpointDigest(priorCheckpoint)).toBe(prior.checkpointDigest);
-    await unlockWorkspaces(keys, next.bundle, [prior.cached]);
-    const migrated = await rotateWorkspaceForMembers(next.bundle, keys, prior.cached);
-    const updatedRecipients = await db.listWorkspaceRecipients(userId, second.id);
-    const migrationSignature = await signWorkspaceMigration(priorCheckpoint, old, pair);
-    const successorCheckpoint = await signWorkspaceCheckpoint(pair.signPrivateKey, {
-      ...checkpoint,
-      workspaceId: second.id,
-      keyVersion: 3,
-      rotationId: crypto.randomUUID(),
-      historyDigest: requireValue(migrated.nextWorkspace.history).head.digest,
-      metadata: requireValue(migrated.nextWorkspace.metadata),
-      members: priorCheckpoint.members,
-      recipients: updatedRecipients,
-      previousCheckpointDigest: prior.checkpointDigest,
-      migrationSignature,
-    });
-    const updatedGrants = await createWorkspaceKeyGrants({
-      workspaceKeyBytes: migrated.currentKeyBytes,
-      checkpoint: successorCheckpoint,
-      approverDevice: pair,
-      recipients: updatedRecipients,
-    });
-    migrated.currentKeyBytes.fill(0);
-    const nextPayload = {
-      rotationId: successorCheckpoint.rotationId,
-      baseVersion: 2,
-      baseMetadata: prior.cached.metadata,
-      metadata: successorCheckpoint.metadata,
-      history: migrated.nextWorkspace.history,
-      removedMembershipIds: [],
-      checkpoint: successorCheckpoint,
-      grants: updatedGrants,
-    };
-    expect(
-      await result(
-        await call(`/workspaces/${second.id}/rotate`, nextPayload, "POST", {
-          Cookie: `veylo_session=${cookie}`,
-        }),
-      ),
-    ).toMatchObject({ status: 200, body: { replayed: false } });
-    expect((await db.listWorkspaces(userId)).some((w) => w.rotationPending)).toBe(false);
-    expect((await db.deviceById(userId, id))?.keyFingerprint).toBe(peerNext.fingerprint);
-    expect((await db.getDeviceGrant(userId, id))?.grant).toEqual(peerGrant);
-    expect((await update(request)).status).toBe(409);
-  } else {
-    const response = await result(await update(body));
-    expect(response).toMatchObject({ status: 200 });
-  }
+    ),
+  ).toMatchObject({ status: 200, body: { replayed: false } });
+  expect((await db.listWorkspaces(userId)).some((w) => w.rotationPending)).toBe(false);
+  expect((await db.deviceById(userId, id))?.keyFingerprint).toBe(peerNext.fingerprint);
+  expect((await db.getDeviceGrant(userId, id))?.grant).toEqual(peerGrant);
+  expect((await update(request)).status).toBe(409);
+  await assertPostUpgrade(ctx);
+});
+
+async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationScenario>>) {
+  const {
+    db,
+    userId,
+    deviceId,
+    sessionHash,
+    original,
+    next,
+    recoveryKey,
+    nextRecoveryKey,
+    pair,
+    old,
+    credential,
+    grant,
+    body,
+    update,
+    session,
+    successor,
+    pending,
+    legacyKeys,
+  } = ctx;
   expect(await db.session(successor)).toBeUndefined();
   expect(await db.deviceById(userId, deviceId)).toMatchObject({
     signPublicKey: pair.signPublicKey,

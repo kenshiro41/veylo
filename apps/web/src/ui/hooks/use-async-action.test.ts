@@ -2,7 +2,7 @@ import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import * as v from "valibot";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { assert, afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { useVault } from "@/application/vault.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -72,21 +72,30 @@ it("clears a previous success and reports a failed subsequent submission", async
   await expect.poll(() => useVault.getState().error).toBe("Failed");
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
-it.for(["success", "failure"])(
-  "suppresses completion after a closed form's %s while keeping failures visible",
-  async (outcome) => {
-    let finish!: () => void;
-    const pending = new Promise<void>((resolve, reject) => {
-      finish = () => (outcome === "success" ? resolve() : reject(new Error("Old form failed")));
-    });
+it.for([
+  {
+    outcome: "success",
+    expectedError: "",
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<void>>) => deferred.resolve(),
+  },
+  {
+    outcome: "failure",
+    expectedError: "Old form failed",
+    settle: (deferred: ReturnType<typeof Promise.withResolvers<void>>) =>
+      deferred.reject(new Error("Old form failed")),
+  },
+])(
+  "suppresses completion after a closed form's $outcome while keeping failures visible",
+  async ({ settle, expectedError }) => {
+    const deferred = Promise.withResolvers<void>();
     const completed = vi.fn();
-    mount(() => pending, completed);
+    mount(() => deferred.promise, completed);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     flushSync(() => root.render(null));
     mount(async () => {});
-    finish();
+    settle(deferred);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(useVault.getState().error).toBe(outcome === "failure" ? "Old form failed" : "");
+    expect(useVault.getState().error).toBe(expectedError);
     expect(completed).not.toHaveBeenCalled();
     expect(container.querySelector('[role="status"]')).toBeNull();
     await expect.element(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
@@ -97,7 +106,7 @@ it("does not display validation input in errors and preserves authored messages"
   const schema = v.pipe(v.string(), v.regex(/^allowed$/));
   const input = "confidential-input";
   const parsed = v.safeParse(schema, input);
-  if (parsed.success) throw new Error("Expected invalid data");
+  assert(!parsed.success, "Expected invalid data");
   expect(parsed.issues[0].message).toContain(input);
 
   mount(async () => v.parse(schema, input));

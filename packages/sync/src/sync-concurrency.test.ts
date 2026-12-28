@@ -7,19 +7,54 @@ import { requireValue } from "../../../tests/fixtures/required";
 import { synchronize, withSyncLock } from "./index";
 import { registerFixtureHooks, encrypted, server, store } from "./sync.fixture";
 registerFixtureHooks();
-it.for(["mismatch", "duplicate", "beyond", "unknown-vault"])(
-  "rejects a %s pull page without advancing the persisted cursor",
-  async (kind) => {
+it.for([
+  {
+    kind: "mismatch",
+    expectedCount: 0,
+    build: async () => {
+      const item = encrypted();
+      return {
+        events: [{ item, mutationId: item.revisionId, cursor: 2, version: 1 }],
+        cursor: 3,
+      };
+    },
+  },
+  {
+    kind: "duplicate",
+    expectedCount: 1,
+    build: async () => {
+      const item = encrypted();
+      const event = { item, mutationId: item.revisionId, cursor: 2, version: 1 };
+      return { events: [event, event], cursor: 2 };
+    },
+  },
+  {
+    kind: "beyond",
+    expectedCount: 0,
+    build: async () => {
+      const item = encrypted();
+      const event = { item, mutationId: item.revisionId, cursor: 2, version: 1 };
+      return { events: [{ ...event, cursor: 3 }, event], cursor: 2 };
+    },
+  },
+  {
+    kind: "unknown-vault",
+    expectedCount: 0,
+    build: async (db: ReturnType<typeof store>) => {
+      const item = encrypted();
+      await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+      return {
+        events: [{ item, mutationId: item.revisionId, cursor: 2, version: 1 }],
+        cursor: 2,
+      };
+    },
+  },
+])(
+  "rejects a $kind pull page without advancing the persisted cursor",
+  async ({ build, expectedCount }) => {
     const db = store();
     await db.meta.put({ key: "cursor", value: 1 });
-    const item = encrypted();
-    const event = { item, mutationId: item.revisionId, cursor: 2, version: 1 };
-    let events = [event];
-    let cursor = 2;
-    if (kind === "mismatch") cursor = 3;
-    if (kind === "duplicate") events = [event, event];
-    if (kind === "beyond") events = [{ ...event, cursor: 3 }, event];
-    if (kind === "unknown-vault") await db.meta.put({ key: "bundle", value: legacyBackup.bundle });
+    const { events, cursor } = await build(db);
     await expect(
       synchronize(db, {
         ...server(),
@@ -29,7 +64,7 @@ it.for(["mismatch", "duplicate", "beyond", "unknown-vault"])(
       }),
     ).rejects.toThrow();
     expect((await db.meta.get("cursor"))?.value).toBe(1);
-    expect(await db.items.count()).toBe(kind === "duplicate" ? 1 : 0);
+    expect(await db.items.count()).toBe(expectedCount);
   },
 );
 it("serializes stream catch-up with synchronize using the browser-wide veylo-sync lock", async () => {
@@ -164,17 +199,14 @@ it("retries the same mutation after a lost response without duplicate events", a
   const a = encrypted();
   await db.save(a);
   const transport = server();
-  let lost = true;
   const flaky = {
     ...transport,
-    async push(m: Mutation) {
-      const result = await transport.push(m);
-      if (lost) {
-        lost = false;
+    push: vi
+      .fn((m: Mutation) => transport.push(m))
+      .mockImplementationOnce(async (m: Mutation) => {
+        await transport.push(m);
         throw new TypeError("connection lost");
-      }
-      return result;
-    },
+      }),
   };
   await expect(synchronize(db, flaky)).rejects.toThrow("connection lost");
   expect(await db.queue.count()).toBe(1);
@@ -223,17 +255,15 @@ it("rebases an edit made while its previous revision is in flight", async () => 
   const a = encrypted();
   const b = { ...a, revisionId: crypto.randomUUID() };
   await db.save(a);
-  let changed = false;
   await synchronize(db, {
     ...transport,
-    async push(m) {
-      const event = await transport.push(m);
-      if (!changed) {
-        changed = true;
+    push: vi
+      .fn((m: Mutation) => transport.push(m))
+      .mockImplementationOnce(async (m: Mutation) => {
+        const event = await transport.push(m);
         await db.save(b);
-      }
-      return event;
-    },
+        return event;
+      }),
   });
   const queue = await db.queue.toArray();
   expect(queue).toHaveLength(1);

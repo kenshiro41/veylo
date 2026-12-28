@@ -26,81 +26,53 @@ import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
 registerFixtureHooks();
-it.for([false, true])(
-  "upgrades offline edits and attachments after rotation, including lost uploads: %s",
-  async (alreadyUploaded) => {
-    const item = createItem();
-    await save(item);
-    const vault = initial.bundle.vaults[0];
-    const original = await encryptAttachment(
-      requireValue(initial.keys.get(vault.id)),
-      vault.id,
-      1,
-      new Uint8Array([7, 8, 9]),
-    );
-    await currentDb().attachments.put({ id: original.id, asset: original, uploaded: 0 });
-    const rotated = await rotateVaultWithNewAccessKey(
-      initial.bundle,
-      vault.id,
-      initial.recoveryKey,
-    );
-    rotated.vakBytes.fill(0);
-    const next = rotated.bundle;
-    let fail = !alreadyUploaded;
-    const events: SyncEvent[] = [];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path.startsWith("/api/files/")) {
-        if (init?.method === "GET") {
-          return alreadyUploaded
-            ? Response.json(original)
-            : Response.json({ error: "NOT_FOUND" }, { status: 404 });
-        }
-        if (fail) throw new TypeError("upload interrupted");
-        return Response.json({ id: original.id });
-      }
-      if (init?.method === "POST") {
-        const body = v.parse(mutationSchema, jsonBody(init));
-        expect(body.item.keyVersion).toBe(2);
-        const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
-        events.push(event);
-        return Response.json(event);
-      }
-      return syncPullResponse(path, events);
-    });
-    vi.stubGlobal("fetch", fetch);
-    useVault.setState({ session: testSession() });
-    await syncNow();
-    expect(useVault.getState().phase).toBe("locked");
-    expect((await currentDb().queue.toArray())[0].item.keyVersion).toBe(1);
-    await openVault(initial.recoveryKey);
-    if (fail) {
-      await expect(syncNow()).rejects.toThrow("upload interrupted");
-      expect(await currentDb().queue.count()).toBe(1);
-      expect((await currentDb().attachments.get(original.id))?.uploaded).toBe(0);
-      fail = false;
-    }
-    await syncNow();
-    expect(await currentDb().queue.count()).toBe(0);
-    expect(useVault.getState().items).toEqual([item]);
-    const stored = requireValue(await currentDb().attachments.get(original.id));
-    expect(stored).toMatchObject({
-      uploaded: 1,
-      asset: { id: original.id, keyVersion: alreadyUploaded ? 1 : 2 },
-    });
-    expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
-      new Uint8Array([7, 8, 9]),
-    );
-    if (alreadyUploaded) {
-      expect(
-        fetch.mock.calls.filter(
-          ([path, init]) => path.startsWith("/api/files/") && init?.method === "PUT",
-        ),
-      ).toHaveLength(0);
-    }
-  },
-);
+it("upgrades offline edits and attachments after rotation when upload is interrupted", async () => {
+  const { item, original, next, events, postedKeyVersions, failState } =
+    await setupRotatedAttachmentCase(false);
+  await syncNow();
+  expect(useVault.getState().phase).toBe("locked");
+  expect((await currentDb().queue.toArray())[0].item.keyVersion).toBe(1);
+  await openVault(initial.recoveryKey);
+  await expect(syncNow()).rejects.toThrow("upload interrupted");
+  expect(await currentDb().queue.count()).toBe(1);
+  expect((await currentDb().attachments.get(original.id))?.uploaded).toBe(0);
+  failState.fail = false;
+  await syncNow();
+  expect(postedKeyVersions).toEqual([2]);
+  expect(events).toHaveLength(1);
+  expect(await currentDb().queue.count()).toBe(0);
+  expect(useVault.getState().items).toEqual([item]);
+  const stored = requireValue(await currentDb().attachments.get(original.id));
+  expect(stored).toMatchObject({
+    uploaded: 1,
+    asset: { id: original.id, keyVersion: 2 },
+  });
+  expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
+    new Uint8Array([7, 8, 9]),
+  );
+});
+it("upgrades offline edits and preserves already-uploaded attachments after rotation", async () => {
+  const { item, original, next, events, postedKeyVersions, fetch } =
+    await setupRotatedAttachmentCase(true);
+  await syncNow();
+  expect(useVault.getState().phase).toBe("locked");
+  expect((await currentDb().queue.toArray())[0].item.keyVersion).toBe(1);
+  await openVault(initial.recoveryKey);
+  await syncNow();
+  expect(postedKeyVersions).toEqual([2]);
+  expect(events).toHaveLength(1);
+  expect(await currentDb().queue.count()).toBe(0);
+  expect(useVault.getState().items).toEqual([item]);
+  const stored = requireValue(await currentDb().attachments.get(original.id));
+  expect(stored).toMatchObject({
+    uploaded: 1,
+    asset: { id: original.id, keyVersion: 1 },
+  });
+  expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
+    new Uint8Array([7, 8, 9]),
+  );
+  expect(countFilePutCalls(fetch.mock.calls)).toBe(0);
+});
 it("recovers an unacknowledged old-key write through a conflict after rotation", async () => {
   const item = createItem();
   await save(item);
@@ -110,32 +82,17 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
   rotated.vakBytes.fill(0);
   const next = rotated.bundle;
   const events = [syncEvent(original)];
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
-    if (path === "/api/workspaces") return Response.json([]);
-    if (init?.method === "POST") {
-      const body = v.parse(mutationSchema, jsonBody(init));
-      expect(body.item.keyVersion).toBe(2);
-      if (body.baseVersion === 0) {
-        return Response.json({ item: original, version: 1 }, { status: 409 });
-      }
-      expect(body.baseVersion).toBe(1);
-      const event = { ...syncEvent(body.item), version: 2, cursor: 2 };
-      events.push(event);
-      return Response.json(event);
-    }
-    const cursor = Number(new URL(path, "http://localhost").searchParams.get("cursor"));
-    return Response.json({
-      events: events.filter((event) => event.cursor > cursor),
-      cursor: requireValue(events.at(-1)).cursor,
-      more: false,
-    });
-  });
+  const posted: { keyVersion: number; baseVersion: number }[] = [];
+  const fetch = createRotationConflictFetch(next, original, events, posted);
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   await syncNow();
   await openVault(initial.recoveryKey);
   await syncNow();
+  expect(posted).toEqual([
+    { keyVersion: 2, baseVersion: 0 },
+    { keyVersion: 2, baseVersion: 1 },
+  ]);
   expect(events).toHaveLength(2);
   expect(await currentDb().queue.count()).toBe(0);
   expect(await currentDb().conflicts.count()).toBe(0);
@@ -178,3 +135,79 @@ it("refuses recovery verification and registration when no vault exists", async 
   await expect(verifyMaster(initial.recoveryKey)).rejects.toThrow("保管庫がありません");
   await expect(connect("register")).rejects.toThrow("先に");
 });
+
+async function setupRotatedAttachmentCase(alreadyUploaded: boolean) {
+  const item = createItem();
+  await save(item);
+  const vault = initial.bundle.vaults[0];
+  const original = await encryptAttachment(
+    requireValue(initial.keys.get(vault.id)),
+    vault.id,
+    1,
+    new Uint8Array([7, 8, 9]),
+  );
+  await currentDb().attachments.put({ id: original.id, asset: original, uploaded: 0 });
+  const rotated = await rotateVaultWithNewAccessKey(initial.bundle, vault.id, initial.recoveryKey);
+  rotated.vakBytes.fill(0);
+  const next = rotated.bundle;
+  const failState = { fail: !alreadyUploaded };
+  const events: SyncEvent[] = [];
+  const postedKeyVersions: number[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path.startsWith("/api/files/")) {
+      if (init?.method === "GET") {
+        return alreadyUploaded
+          ? Response.json(original)
+          : Response.json({ error: "NOT_FOUND" }, { status: 404 });
+      }
+      if (failState.fail) throw new TypeError("upload interrupted");
+      return Response.json({ id: original.id });
+    }
+    if (init?.method === "POST") {
+      const body = v.parse(mutationSchema, jsonBody(init));
+      postedKeyVersions.push(body.item.keyVersion);
+      const event = { item: body.item, mutationId: body.id, version: 1, cursor: 1 };
+      events.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, events);
+  });
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({ session: testSession() });
+  return { item, original, next, events, postedKeyVersions, failState, fetch };
+}
+
+function countFilePutCalls(calls: readonly [string, RequestInit?][]) {
+  return calls.filter(([path, init]) => path.startsWith("/api/files/") && init?.method === "PUT")
+    .length;
+}
+
+function createRotationConflictFetch(
+  next: typeof initial.bundle,
+  original: SyncEvent["item"],
+  events: SyncEvent[],
+  posted: { keyVersion: number; baseVersion: number }[],
+) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: next, version: 2 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (init?.method === "POST") {
+      const body = v.parse(mutationSchema, jsonBody(init));
+      posted.push({ keyVersion: body.item.keyVersion, baseVersion: body.baseVersion });
+      if (body.baseVersion === 0) {
+        return Response.json({ item: original, version: 1 }, { status: 409 });
+      }
+      const event = { ...syncEvent(body.item), version: 2, cursor: 2 };
+      events.push(event);
+      return Response.json(event);
+    }
+    const cursor = Number(new URL(path, "http://localhost").searchParams.get("cursor"));
+    return Response.json({
+      events: events.filter((event) => event.cursor > cursor),
+      cursor: requireValue(events.at(-1)).cursor,
+      more: false,
+    });
+  });
+}

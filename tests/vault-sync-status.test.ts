@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { runtime } from "@/application/vault-runtime.client";
 import {
   backup,
@@ -39,7 +39,7 @@ import {
   type Workspace,
 } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -110,22 +110,10 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
       ),
     ),
   );
-  let remoteHead = 1;
+  const headState = { remoteHead: 1 };
   const fetch = vi.fn(async () => Response.json({}, { status: 500 }));
   vi.stubGlobal("fetch", fetch);
-  const socket = watch((message) => {
-    const read = v.parse(streamRequestSchema, JSON.parse(message));
-    const eventsForPage = read.pageId === remote.id ? events.slice(read.cursor, remoteHead) : [];
-    socket.send({
-      type: "history",
-      id: read.id,
-      history: {
-        events: eventsForPage,
-        cursor: eventsForPage.at(-1)?.version ?? read.cursor,
-        more: false,
-      },
-    });
-  });
+  const socket = watchPageHistorySocket(remote.id, events, headState);
   try {
     socket.send({ type: "update", event: navigationEvent(events[0]), previous: 0 });
     await expect
@@ -135,7 +123,7 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
     expect(await currentDb().items.get(remote.id)).toBeUndefined();
     useVault.setState({ selected: remote.id });
     await expect.poll(async () => (await currentDb().items.get(remote.id))?.version).toBe(1);
-    remoteHead = 3;
+    headState.remoteHead = 3;
     for (const event of [events[2], events[1], events[2]]) socket.send({ type: "update", event });
     await expect.poll(async () => (await currentDb().items.get(remote.id))?.version).toBe(3);
     expect(await currentDb().revisions.where("itemId").equals(remote.id).count()).toBe(3);
@@ -146,56 +134,35 @@ it("applies encrypted navigation, recovers reversed body updates and ignores dup
   }
 });
 
-it.for([true, false])(
-  "keeps page availability after empty selection history (backup received body=%s)",
-  async (received) => {
-    const local = createItem();
-    await save(local);
-    await updatePage(local.id, { title: "Local edit" });
-    await currentDb().queue.clear();
-    await cloud();
-    useVault.setState({ selected: local.id });
-    const vaultId = personalWorkspace().id;
-    const key = requireValue(initial.keys.get(vaultId));
-    const remote = { ...createItem(), blocks: [{ type: "paragraph", content: "From backup" }] };
-    const ref = { id: remote.id, vaultId, keyVersion: 1, deleted: false };
-    const metadata = await encryptPageMetadata(key, ref, v.parse(pageMetadata, remote));
-    const event = syncEvent(
-      await encryptItem(key, vaultId, 1, remote.id, remote, false, metadata),
-      1,
-      1,
-    );
-    vi.stubGlobal("fetch", (path: string) => syncPullResponse(path, received ? [event] : []));
-    const cursors: number[] = [];
-    const socket = watch((message) => {
-      const read = v.parse(streamRequestSchema, JSON.parse(message));
-      if (read.pageId === remote.id) cursors.push(read.cursor);
-      socket.send({
-        type: "history",
-        id: read.id,
-        history: { events: [], cursor: read.cursor, more: false },
-      });
-    });
-    try {
-      socket.send({ type: "update", event: navigationEvent(event), previous: 0 });
-      await expect.poll(() => useVault.getState().uncachedPages.has(remote.id)).toBe(true);
-      if (received) await backup(initial.recoveryKey);
-      else await expect(backup(initial.recoveryKey)).rejects.toThrow("ページ本文を同期");
-      expect(useVault.getState().selected).toBe(local.id);
-      expect(useVault.getState().items.find(({ id }) => id === local.id)?.title).toBe("Local edit");
-      expect((await currentDb().items.get(remote.id))?.version).toBe(received ? 1 : undefined);
-      useVault.setState({ selected: remote.id });
-      await expect.poll(() => cursors).toContain(received ? 1 : 0);
-      await runtime.syncDone;
-      expect(useVault.getState().uncachedPages.has(remote.id)).toBe(!received);
-      expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toEqual(
-        received ? remote.blocks : [],
-      );
-    } finally {
-      socket.stop();
-    }
-  },
-);
+it("keeps page availability after empty selection history when backup receives body", async () => {
+  const { local, remote, cursors, stop } = await setupEmptySelectionHistoryCase(true);
+  onTestFinished(stop);
+  await backup(initial.recoveryKey);
+  expect(useVault.getState().selected).toBe(local.id);
+  expect(useVault.getState().items.find(({ id }) => id === local.id)?.title).toBe("Local edit");
+  expect((await currentDb().items.get(remote.id))?.version).toBe(1);
+  useVault.setState({ selected: remote.id });
+  await expect.poll(() => cursors).toContain(1);
+  await runtime.syncDone;
+  expect(useVault.getState().uncachedPages.has(remote.id)).toBe(false);
+  expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toEqual(
+    remote.blocks,
+  );
+});
+
+it("keeps page availability after empty selection history when backup misses body", async () => {
+  const { local, remote, cursors, stop } = await setupEmptySelectionHistoryCase(false);
+  onTestFinished(stop);
+  await expect(backup(initial.recoveryKey)).rejects.toThrow("ページ本文を同期");
+  expect(useVault.getState().selected).toBe(local.id);
+  expect(useVault.getState().items.find(({ id }) => id === local.id)?.title).toBe("Local edit");
+  expect((await currentDb().items.get(remote.id))?.version).toBeUndefined();
+  useVault.setState({ selected: remote.id });
+  await expect.poll(() => cursors).toContain(0);
+  await runtime.syncDone;
+  expect(useVault.getState().uncachedPages.has(remote.id)).toBe(true);
+  expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toEqual([]);
+});
 
 it("stops backup when the vault locks during the last pull", async () => {
   await cloud();
@@ -257,11 +224,7 @@ it("pulls durable history for changes missed by notifications and ignores older 
 it("refreshes only the changed key bundle and rejects a later key-version rollback", async () => {
   await cloud();
   let version = 2;
-  const fetch = vi.fn(async (path: string) => {
-    if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
-    if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
-    return Response.json({ bundle: initial.bundle, version });
-  });
+  const fetch = createKeyVersionedFetch(() => version);
   vi.stubGlobal("fetch", fetch);
   const { send, stop } = watch();
   try {
@@ -279,57 +242,32 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
   }
 });
 
-it.for([false, true])(
-  "flushes before revocation without sending the draft (quota failure=%s)",
-  async (failed) => {
-    const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
-    await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
-    await switchWorkspace(workspace.id);
-    const item = createItem();
-    await save(item);
-    const previous = await currentDb().queue.toArray();
-    const key = requireValue(runtime.keys.get(workspace.id));
-    await cloud([personalWorkspace(), workspace]);
-    const fetch = vi.fn(async (path: string) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([personalWorkspace()]);
-      return syncPullResponse(path, []);
-    });
-    vi.stubGlobal("fetch", fetch);
-    const { send, stop } = watch();
-    const flush = () => {
-      updatePage(item.id, { title: "Offline draft" }).catch(() => {});
-    };
-    markPageDirty(item.id);
-    if (failed) {
-      vi.spyOn(currentDb(), "save").mockRejectedValueOnce(
-        new DOMException("full", "QuotaExceededError"),
-      );
-    }
-    window.addEventListener("veylo:flush", flush, { once: true });
-    try {
-      send(await status(0, [personalWorkspace()]));
-      await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
-      expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([
-        personalWorkspace().id,
-      ]);
-      expect(useVault.getState().items).toEqual([]);
-      const queue = await currentDb().queue.toArray();
-      if (failed) {
-        expect(queue).toEqual(previous);
-        expect(useVault.getState().error).toContain("破棄");
-      } else {
-        expect(queue).toHaveLength(1);
-        expect(queue[0].item.vaultId).toBe(workspace.id);
-        expect(await decryptItem(key, queue[0].item)).toMatchObject({ title: "Offline draft" });
-      }
-      expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
-    } finally {
-      window.removeEventListener("veylo:flush", flush);
-      stop();
-    }
-  },
-);
+it("flushes before revocation without sending the draft", async () => {
+  const { workspace, key, fetch, send, cleanup } = await setupRevocationFlushCase(false);
+  onTestFinished(cleanup);
+  send(await status(0, [personalWorkspace()]));
+  await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
+  expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([personalWorkspace().id]);
+  expect(useVault.getState().items).toEqual([]);
+  const queue = await currentDb().queue.toArray();
+  expect(queue).toHaveLength(1);
+  expect(queue[0].item.vaultId).toBe(workspace.id);
+  expect(await decryptItem(key, queue[0].item)).toMatchObject({ title: "Offline draft" });
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
+});
+
+it("flushes before revocation without sending the draft on quota failure", async () => {
+  const { previous, fetch, send, cleanup } = await setupRevocationFlushCase(true);
+  onTestFinished(cleanup);
+  send(await status(0, [personalWorkspace()]));
+  await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
+  expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([personalWorkspace().id]);
+  expect(useVault.getState().items).toEqual([]);
+  const queue = await currentDb().queue.toArray();
+  expect(queue).toEqual(previous);
+  expect(useVault.getState().error).toContain("破棄");
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
+});
 
 it("checks history when a saved ACK is newer than the server head and the pull cursor", async () => {
   await cloud();
@@ -360,20 +298,13 @@ it.for([false, true])(
     expect(await currentDb().queue.count()).toBe(0);
 
     const uploaded: string[] = [];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === `/api/files/${asset.id}` && init?.method === "PUT") {
-        uploaded.push(path);
-        return Response.json({ ok: true });
-      }
-      if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
-      return Response.json({}, { status: 404 });
-    });
+    const fetch = createAttachmentPutFetch(asset.id, uploaded);
     vi.stubGlobal("fetch", fetch);
 
     const { send, stop } = watch();
     try {
       const base = await status(0, [personalWorkspace()]);
-      send(selective ? { ...base, selective: true } : base);
+      send(withSelectiveFlag(base, selective));
       await expect
         .poll(async () => (await currentDb().attachments.get(asset.id))?.uploaded)
         .toBe(1);
@@ -421,22 +352,18 @@ it.for([false, true])(
 
     const uploaded: string[] = [];
     let remoteWorkspaces: Workspace[] = [personalWorkspace(), viewer];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/workspaces") return Response.json(remoteWorkspaces);
-      if (path === `/api/files/${viewerAsset.id}` && init?.method === "PUT") {
-        uploaded.push(path);
-        return Response.json({ id: viewerAsset.id });
-      }
-      if (path.startsWith("/api/sync?")) return syncPullResponse(path, []);
-      return Response.json({}, { status: 404 });
-    });
+    const fetch = createRoleRestoredAttachmentFetch(
+      () => remoteWorkspaces,
+      viewerAsset.id,
+      uploaded,
+    );
     vi.stubGlobal("fetch", fetch);
 
     const { send, stop } = watch();
     try {
       const unchanged = await status(0, [personalWorkspace(), viewer, revoked]);
       await syncStatus(
-        v.parse(syncStatusSchema, selective ? { ...unchanged, selective: true } : unchanged),
+        v.parse(syncStatusSchema, withSelectiveFlag(unchanged, selective)),
         personalWorkspace().id,
       );
       expect(runtime.syncDone).toBeUndefined();
@@ -447,7 +374,7 @@ it.for([false, true])(
       const promoted: Workspace = { ...viewer, role: "editor" };
       remoteWorkspaces = [personalWorkspace(), promoted];
       const updated = await status(0, remoteWorkspaces);
-      send(selective ? { ...updated, selective: true } : updated);
+      send(withSelectiveFlag(updated, selective));
       await expect
         .poll(async () => (await currentDb().attachments.get(viewerAsset.id))?.uploaded)
         .toBe(1);
@@ -478,25 +405,14 @@ it.for([false, true])(
     await switchWorkspace(current.id);
     await cloud(list);
     const events: SyncEvent[] = [];
-    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json(list);
-      if (path === `/api/files/${asset.id}`) return Response.json({}, { status: 404 });
-      if (path === "/api/sync" && init?.method === "POST") {
-        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
-        const event = syncEvent(item, baseVersion + 1, events.length + 1);
-        events.push(event);
-        return Response.json(event);
-      }
-      return syncPullResponse(path, events);
-    });
+    const fetch = createHeldDraftStatusFetch(list, asset.id, events);
     vi.stubGlobal("fetch", fetch);
     await syncNow();
     expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(1);
     expect(await currentDb().queueByVault(workspace.id)).toHaveLength(1);
 
     const base = await status(0, list);
-    const heartbeat = v.parse(syncStatusSchema, selective ? { ...base, selective: true } : base);
+    const heartbeat = v.parse(syncStatusSchema, withSelectiveFlag(base, selective));
     useVault.setState({ selected: null });
     fetch.mockClear();
     await syncStatus(heartbeat, current.id, current.id);
@@ -523,3 +439,161 @@ it.for([false, true])(
     ]);
   },
 );
+
+function watchPageHistorySocket(
+  remoteId: string,
+  events: SyncEvent[],
+  headState: { remoteHead: number },
+) {
+  const socket = watch((message) => {
+    const read = v.parse(streamRequestSchema, JSON.parse(message));
+    const eventsForPage =
+      read.pageId === remoteId ? events.slice(read.cursor, headState.remoteHead) : [];
+    socket.send({
+      type: "history",
+      id: read.id,
+      history: {
+        events: eventsForPage,
+        cursor: eventsForPage.at(-1)?.version ?? read.cursor,
+        more: false,
+      },
+    });
+  });
+  return socket;
+}
+
+async function setupEmptySelectionHistoryCase(received: boolean) {
+  const local = createItem();
+  await save(local);
+  await updatePage(local.id, { title: "Local edit" });
+  await currentDb().queue.clear();
+  await cloud();
+  useVault.setState({ selected: local.id });
+  const vaultId = personalWorkspace().id;
+  const key = requireValue(initial.keys.get(vaultId));
+  const remote = { ...createItem(), blocks: [{ type: "paragraph", content: "From backup" }] };
+  const ref = { id: remote.id, vaultId, keyVersion: 1, deleted: false };
+  const metadata = await encryptPageMetadata(key, ref, v.parse(pageMetadata, remote));
+  const event = syncEvent(
+    await encryptItem(key, vaultId, 1, remote.id, remote, false, metadata),
+    1,
+    1,
+  );
+  vi.stubGlobal("fetch", (path: string) => syncPullResponse(path, received ? [event] : []));
+  const cursors: number[] = [];
+  const socket = watch((message) => {
+    const read = v.parse(streamRequestSchema, JSON.parse(message));
+    if (read.pageId === remote.id) cursors.push(read.cursor);
+    socket.send({
+      type: "history",
+      id: read.id,
+      history: { events: [], cursor: read.cursor, more: false },
+    });
+  });
+  socket.send({ type: "update", event: navigationEvent(event), previous: 0 });
+  await expect.poll(() => useVault.getState().uncachedPages.has(remote.id)).toBe(true);
+  return { local, remote, cursors, stop: socket.stop };
+}
+
+function createKeyVersionedFetch(getVersion: () => number) {
+  return routeFetch(
+    {
+      "/api/workspaces": () => Response.json([personalWorkspace()]),
+      "GET /api/sync": (path) => syncPullResponse(path, []),
+    },
+    () => Response.json({ bundle: initial.bundle, version: getVersion() }),
+  );
+}
+
+async function setupRevocationFlushCase(failed: boolean) {
+  const workspace = await newWorkspace(initial.bundle, initial.keys, "Shared");
+  await currentDb().meta.put({ key: "workspaces", value: [personalWorkspace(), workspace] });
+  await switchWorkspace(workspace.id);
+  const item = createItem();
+  await save(item);
+  const previous = await currentDb().queue.toArray();
+  const key = requireValue(runtime.keys.get(workspace.id));
+  await cloud([personalWorkspace(), workspace]);
+  const fetch = routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([personalWorkspace()]),
+    },
+    (path) => syncPullResponse(path, []),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const { send, stop } = watch();
+  const flush = () => {
+    updatePage(item.id, { title: "Offline draft" }).catch(() => {});
+  };
+  markPageDirty(item.id);
+  if (failed) {
+    vi.spyOn(currentDb(), "save").mockRejectedValueOnce(
+      new DOMException("full", "QuotaExceededError"),
+    );
+  }
+  window.addEventListener("veylo:flush", flush, { once: true });
+  return {
+    workspace,
+    previous,
+    key,
+    fetch,
+    send,
+    cleanup: () => {
+      window.removeEventListener("veylo:flush", flush);
+      stop();
+    },
+  };
+}
+
+function withSelectiveFlag<T extends Record<string, unknown>>(frame: T, selective: boolean) {
+  return selective ? { ...frame, selective: true } : frame;
+}
+
+function createAttachmentPutFetch(assetId: string, uploaded: string[]) {
+  return routeFetch(
+    {
+      [`PUT /api/files/${assetId}`]: (path) => {
+        uploaded.push(path);
+        return Response.json({ ok: true });
+      },
+      "GET /api/sync": (path) => syncPullResponse(path, []),
+    },
+    () => Response.json({}, { status: 404 }),
+  );
+}
+
+function createRoleRestoredAttachmentFetch(
+  getWorkspaces: () => Workspace[],
+  viewerAssetId: string,
+  uploaded: string[],
+) {
+  return routeFetch(
+    {
+      "/api/workspaces": () => Response.json(getWorkspaces()),
+      [`PUT /api/files/${viewerAssetId}`]: (path) => {
+        uploaded.push(path);
+        return Response.json({ id: viewerAssetId });
+      },
+      "GET /api/sync": (path) => syncPullResponse(path, []),
+    },
+    () => Response.json({}, { status: 404 }),
+  );
+}
+
+function createHeldDraftStatusFetch(list: Workspace[], assetId: string, events: SyncEvent[]) {
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json(list),
+      [`/api/files/${assetId}`]: () => Response.json({}, { status: 404 }),
+      "POST /api/sync": (_path, init) => {
+        const { item, baseVersion } = v.parse(mutationSchema, jsonBody(init));
+        const event = syncEvent(item, baseVersion + 1, events.length + 1);
+        events.push(event);
+        return Response.json(event);
+      },
+    },
+    (path) => syncPullResponse(path, events),
+  );
+}

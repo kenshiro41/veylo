@@ -16,6 +16,7 @@ import {
 } from "../packages/crypto/src/index";
 import { WORKSPACE_GRANT_SUITE, type WorkspaceCheckpoint } from "../packages/shared/src/index";
 import { LocalStore } from "../packages/storage/src/index";
+import { routeFetch } from "./fixtures/http";
 
 async function ownerFixture() {
   const [a, b] = await Promise.all(
@@ -147,10 +148,15 @@ it("requires a matching local admission to establish the guest's checkpoint", as
       fingerprint: device.fingerprint,
     });
   // Earlier history may be unavailable to a new participant.
-  vi.stubGlobal("fetch", async (url: string) =>
-    url.endsWith(`/checkpoints/${root.keyVersion}`)
-      ? Response.json(root)
-      : new Response(null, { status: 404 }),
+  vi.stubGlobal(
+    "fetch",
+    routeFetch(
+      {
+        [`/api/workspaces/${root.workspaceId}/checkpoints/${root.keyVersion}`]: () =>
+          Response.json(root),
+      },
+      () => new Response(null, { status: 404 }),
+    ),
   );
   try {
     await expect(verify()).rejects.toThrow("参加要求");

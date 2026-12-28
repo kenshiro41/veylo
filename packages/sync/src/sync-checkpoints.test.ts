@@ -62,16 +62,63 @@ it("rejects another workspace's pull event without changing either sync cursor",
   expect(await db.items.count()).toBe(0);
   expect(await db.revisions.count()).toBe(0);
 });
-it.for(["item", "vault"])(
+function withConflictMismatch<T extends { id: string; vaultId: string }>(
+  item: T,
+  field: "item" | "vault",
+): T {
+  return {
+    ...item,
+    ...(field === "item" ? { id: crypto.randomUUID() } : { vaultId: crypto.randomUUID() }),
+  };
+}
+
+function tamperPushEvent<
+  T extends {
+    mutationId: string;
+    version: number;
+    item: { id: string; revisionId: string; vaultId: string; content: { data: string } };
+  },
+>(event: T, field: "mutation" | "revision" | "item" | "version" | "ciphertext" | "vault"): T {
+  if (field === "mutation") event.mutationId = crypto.randomUUID();
+  if (field === "revision") event.item = { ...event.item, revisionId: crypto.randomUUID() };
+  if (field === "item") event.item = { ...event.item, id: crypto.randomUUID() };
+  if (field === "version") event.version++;
+  if (field === "ciphertext") {
+    event.item = { ...event.item, content: { ...event.item.content, data: "AQAB" } };
+  }
+  if (field === "vault") event.item = { ...event.item, vaultId: crypto.randomUUID() };
+  return event;
+}
+
+function otherItem<T extends { id: string }>(firstId: string, a: T, b: T): T {
+  return firstId === a.id ? b : a;
+}
+
+function createFlakyPaginatedPull<T extends { revisionId: string }>(a: T, b: T, cursors: number[]) {
+  let fail = true;
+  return async (cursor: number) => {
+    cursors.push(cursor);
+    if (cursor === 1 && fail) {
+      fail = false;
+      throw new TypeError("offline");
+    }
+    const item = cursor === 0 ? a : b;
+    const next = cursor + 1;
+    return {
+      events: [{ item, mutationId: item.revisionId, cursor: next, version: 1 }],
+      cursor: next,
+      more: cursor === 0,
+    };
+  };
+}
+
+it.for(["item", "vault"] as const)(
   "rejects a conflict for a different %s without replacing local data",
   async (field) => {
     const db = store();
     const item = encrypted();
     await db.save(item);
-    const remote = {
-      ...item,
-      ...(field === "item" ? { id: crypto.randomUUID() } : { vaultId: crypto.randomUUID() }),
-    };
+    const remote = withConflictMismatch(item, field);
     await expect(
       synchronize(
         db,
@@ -127,7 +174,7 @@ it("retains an orphaned queued change when the server reports a conflict", async
   expect(await db.queue.count()).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
 });
-it.for(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
+it.for(["mutation", "revision", "item", "version", "ciphertext", "vault"] as const)(
   "rejects a mismatched %s acknowledgement without losing the pending edit",
   async (field) => {
     const db = store();
@@ -138,16 +185,7 @@ it.for(["mutation", "revision", "item", "version", "ciphertext", "vault"])(
       synchronize(db, {
         ...transport,
         async push(m) {
-          const event = await transport.push(m);
-          if (field === "mutation") event.mutationId = crypto.randomUUID();
-          if (field === "revision") event.item = { ...event.item, revisionId: crypto.randomUUID() };
-          if (field === "item") event.item = { ...event.item, id: crypto.randomUUID() };
-          if (field === "version") event.version++;
-          if (field === "ciphertext") {
-            event.item = { ...event.item, content: { ...event.item.content, data: "AQAB" } };
-          }
-          if (field === "vault") event.item = { ...event.item, vaultId: crypto.randomUUID() };
-          return event;
+          return tamperPushEvent(await transport.push(m), field);
         },
       }),
     ).rejects.toThrow("一致");
@@ -180,7 +218,7 @@ it("skips a queued snapshot superseded by an edit before its turn to send", asyn
   await db.save(a);
   await db.save(b);
   const first = (await db.queue.toArray())[0];
-  const second = first.item.id === a.id ? b : a;
+  const second = otherItem(first.item.id, a, b);
   const edited = { ...second, revisionId: crypto.randomUUID() };
   const transport = server();
   await synchronize(db, {
@@ -224,23 +262,9 @@ it("consumes every page and resumes from the last committed cursor after a pull 
   const b = encrypted();
   const transport = server();
   const cursors: number[] = [];
-  let fail = true;
   const paginated = {
     ...transport,
-    async pull(cursor: number) {
-      cursors.push(cursor);
-      if (cursor === 1 && fail) {
-        fail = false;
-        throw new TypeError("offline");
-      }
-      const item = cursor === 0 ? a : b;
-      const next = cursor + 1;
-      return {
-        events: [{ item, mutationId: item.revisionId, cursor: next, version: 1 }],
-        cursor: next,
-        more: cursor === 0,
-      };
-    },
+    pull: createFlakyPaginatedPull(a, b, cursors),
   };
   await expect(synchronize(db, paginated)).rejects.toThrow("offline");
   expect((await db.meta.get("cursor"))?.value).toBe(1);

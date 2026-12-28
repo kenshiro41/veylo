@@ -6,7 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import TurnstileChallenge from "@/ui/account/turnstile.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { api } from "@veylo/api-client";
-import { jsonBody } from "../../../../../tests/fixtures/http";
+import { jsonBody, routeFetch } from "../../../../../tests/fixtures/http";
 import { mountChallenge } from "./turnstile-frame.client";
 import css from "@/styles.css?inline";
 let root: Root;
@@ -49,17 +49,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 it("shares one verification between concurrent cloud requests and removes the widget", async () => {
-  let verified = false;
-  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/turnstile/verify") {
-      expect(jsonBody(init)).toEqual({ token: "token" });
-      verified = true;
-      return Response.json({ ok: true });
-    }
-    return verified
-      ? Response.json({ ok: true })
-      : Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
-  });
+  const verifyBodies: unknown[] = [];
+  const fetch = createTurnstileVerifyFetch(verifyBodies);
   vi.stubGlobal("fetch", fetch);
   const pending = Promise.all([api.v1.turnstile.status(), api.v1.turnstile.status()]);
   const { frame, params, send, id } = await widget();
@@ -74,6 +65,7 @@ it("shares one verification between concurrent cloud requests and removes the wi
   send("token");
   send("duplicate");
   await expect(pending).resolves.toEqual([undefined, undefined]);
+  expect(verifyBodies).toEqual([{ token: "token" }]);
   expect(frame.isConnected).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(5);
 });
@@ -88,9 +80,18 @@ it("allows cancelling the verification without retrying the protected request", 
   await rejected;
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-it.for(["click", "Escape"] as const)(
-  "dismisses a safety challenge over an existing dialog using %s and returns focus",
-  async (dismiss) => {
+it.for([
+  {
+    dismiss: "click",
+    triggerDismiss: async (cancel: ReturnType<typeof page.getByRole>) => cancel.click(),
+  },
+  {
+    dismiss: "Escape",
+    triggerDismiss: async () => userEvent.keyboard("{Escape}"),
+  },
+])(
+  "dismisses a safety challenge over an existing dialog using $dismiss and returns focus",
+  async ({ triggerDismiss }) => {
     const action = vi.fn();
     const close = vi.fn();
     flushSync(() =>
@@ -123,8 +124,7 @@ it.for(["click", "Escape"] as const)(
     expect(challenge.element().contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     expect(challenge.element().contains(document.activeElement)).toBe(true);
-    if (dismiss === "click") await cancel.click();
-    else await userEvent.keyboard("{Escape}");
+    await triggerDismiss(cancel);
     await rejected;
     await expect.element(challenge).not.toBeInTheDocument();
     expect(close).not.toHaveBeenCalled();
@@ -134,14 +134,7 @@ it.for(["click", "Escape"] as const)(
   },
 );
 it("rejects widget errors and unsuccessful server validation", async () => {
-  const fetch = vi.fn(async (path: string) =>
-    Response.json(
-      path === "/api/turnstile/verify"
-        ? { error: "TURNSTILE_INVALID" }
-        : { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" },
-      { status: 403 },
-    ),
-  );
+  const fetch = createTurnstileInvalidFetch();
   vi.stubGlobal("fetch", fetch);
   const first = expect(api.v1.turnstile.status()).rejects.toThrow("失敗");
   const old = await widget();
@@ -155,7 +148,6 @@ it("rejects widget errors and unsuccessful server validation", async () => {
   await second;
   expect(fetch).toHaveBeenCalledTimes(3);
 });
-
 it("rejects an unresponsive frame and detaches it before any late reply", async () => {
   const challenge = {
     sitekey: "test",
@@ -178,3 +170,31 @@ it("rejects an unresponsive frame and detaches it before any late reply", async 
     vi.useRealTimers();
   }
 });
+
+const turnstileRequiredResponse = () =>
+  Response.json({ error: "TURNSTILE_REQUIRED", sitekey: "sitekey" }, { status: 403 });
+
+function createTurnstileVerifyFetch(verifyBodies: unknown[]) {
+  let fallback = turnstileRequiredResponse;
+  return routeFetch(
+    {
+      "/api/turnstile/verify": (_path, init) => {
+        verifyBodies.push(jsonBody(init));
+        fallback = () => Response.json({ ok: true });
+        return Response.json({ ok: true });
+      },
+    },
+    () => fallback(),
+  );
+}
+
+function createTurnstileInvalidFetch() {
+  return vi.fn(async (path: string) =>
+    Response.json(
+      path === "/api/turnstile/verify"
+        ? { error: "TURNSTILE_INVALID" }
+        : { error: "TURNSTILE_REQUIRED", sitekey: "sitekey" },
+      { status: 403 },
+    ),
+  );
+}

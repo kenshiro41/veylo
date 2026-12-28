@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import {
   stagePqIdentity,
   reconcilePqIdentity,
@@ -107,7 +107,7 @@ it("keeps the original device through concurrent staging and commits only the co
     expect(restored.fingerprint).toBe(first.fingerprint);
     expect((await store.meta.get(pqNotesKey(bundle.vaults[0].id)))?.value).toBe(1);
     const current = await loadDeviceIdentity(store);
-    if (!current) throw new Error("missing device");
+    assert(current);
     expect(current.fingerprint).toBe(first.fingerprint);
     expect(current.signPrivateKey.extractable).toBe(false);
     expect(current.encryptPrivateKey.extractable).toBe(false);

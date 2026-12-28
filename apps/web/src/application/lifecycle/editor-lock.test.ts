@@ -1,6 +1,7 @@
 import * as v from "valibot";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, expect, it, vi } from "vite-plus/test";
 import { passkey } from "@/application/account/passkey-mock";
+import { routeFetch, type FetchRouteHandler } from "../../../../../tests/fixtures/http";
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
   return {
@@ -119,9 +120,7 @@ afterEach(async () => {
 
 it("coalesces concurrent acquisitions in the same runtime without self-conflict", async () => {
   const runtime = new VaultRuntime();
-  const manager = new EditorLockManager(runtime, (epoch) => {
-    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
-  });
+  const manager = createEditorLockManager(runtime);
 
   try {
     const [first, second] = await Promise.all([manager.acquire(0), manager.acquire(0)]);
@@ -142,9 +141,7 @@ it("coalesces concurrent acquisitions in the same runtime without self-conflict"
 
 it("serializes concurrent acquisitions while a previous lock is releasing", async () => {
   const runtime = new VaultRuntime();
-  const manager = new EditorLockManager(runtime, (epoch) => {
-    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
-  });
+  const manager = createEditorLockManager(runtime);
 
   try {
     const initialLease = await manager.acquire(0);
@@ -165,9 +162,7 @@ it("serializes concurrent acquisitions while a previous lock is releasing", asyn
 
 it("waits briefly for a releasing external holder and acquires once released", async () => {
   const runtime = new VaultRuntime();
-  const manager = new EditorLockManager(runtime, (epoch) => {
-    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
-  });
+  const manager = createEditorLockManager(runtime);
 
   const external = holdExternalEditorLock();
   await external.acquired;
@@ -189,9 +184,7 @@ it("waits briefly for a releasing external holder and acquires once released", a
 
 it("protects an active external holder, reports honest guidance, and succeeds on retry after release", async () => {
   const runtime = new VaultRuntime();
-  const manager = new EditorLockManager(runtime, (epoch) => {
-    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
-  });
+  const manager = createEditorLockManager(runtime);
 
   const external = holdExternalEditorLock();
   await external.acquired;
@@ -216,9 +209,7 @@ it("protects an active external holder, reports honest guidance, and succeeds on
 
 it("aborts an in-flight lock wait immediately when released or locked", async () => {
   const runtime = new VaultRuntime();
-  const manager = new EditorLockManager(runtime, (epoch) => {
-    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
-  });
+  const manager = createEditorLockManager(runtime);
 
   const external = holdExternalEditorLock();
   await external.acquired;
@@ -351,9 +342,8 @@ it("locks and starts releasing veylo-editor synchronously via browser lifecycle 
     const pageshowListener = addListenerSpy.mock.calls.find(([name]) => name === "pageshow")?.[1];
     expect(pagehideListener).toBeTypeOf("function");
     expect(pageshowListener).toBeTypeOf("function");
-    if (typeof pagehideListener !== "function" || typeof pageshowListener !== "function") {
-      throw new Error("Expected pagehide and pageshow listeners");
-    }
+    assert(typeof pagehideListener === "function");
+    assert(typeof pageshowListener === "function");
 
     pagehideListener(new PageTransitionEvent("pagehide", { persisted: true }));
     expect(useVault.getState().phase).toBe("locked");
@@ -455,18 +445,10 @@ it("serializes key rotation with concurrent unlock so rotation rollback never co
   const recovery = await createOpenedLocalVault();
   const store = requireValue(activeStore());
 
-  const rotationStarted = createDeferred();
-  const rotationGate = createDeferred();
-  const originalMetaGet = store.meta.get.bind(store.meta);
-  vi.spyOn(store.meta, "get").mockImplementation((key) =>
-    originalMetaGet(key).then(async (row) => {
-      if (typeof key === "string" && key === "localPasskeys") {
-        rotationStarted.resolve();
-        await rotationGate.promise;
-        throw new Error("simulated rotation abort");
-      }
-      return row;
-    }),
+  const { started: rotationStarted, gate: rotationGate } = spyAbortMetaGetKey(
+    store,
+    "localPasskeys",
+    "simulated rotation abort",
   );
 
   const vaultId = requireValue(useVault.getState().bundle).vaults[0].id;
@@ -672,18 +654,7 @@ it("keeps veylo-editor held during pending saveKeyBundle commit when lockVault i
   await lockVault();
 
   await store.meta.put({ key: "pendingKeys", value: { bundle, version: 1 } });
-  const txStarted = createDeferred();
-  const txGate = createDeferred();
-  const originalMetaDelete = store.meta.delete.bind(store.meta);
-  const deleteSpy = vi.spyOn(store.meta, "delete").mockImplementation((key) => {
-    if (key !== "pendingKeys") return originalMetaDelete(key);
-    deleteSpy.mockRestore();
-    return originalMetaDelete(key).then(async (result) => {
-      txStarted.resolve();
-      await txGate.promise;
-      return result;
-    });
-  });
+  const { started: txStarted, gate: txGate } = spyPauseMetaDeleteOnce(store, "pendingKeys");
 
   const opening = openVault(recovery).then(
     () => undefined,
@@ -747,33 +718,7 @@ it("holds veylo-editor and transitions out of open across the entire deleteLocal
   await save(item);
 
   // Intercept indexedDB.deleteDatabase to pause right during DB deletion.
-  const deleteStarted = createDeferred();
-  const deleteGate = createDeferred();
-  const originalDeleteDb = indexedDB.deleteDatabase.bind(indexedDB);
-  vi.spyOn(indexedDB, "deleteDatabase").mockImplementationOnce((name) => {
-    deleteStarted.resolve();
-    const request = originalDeleteDb(name);
-    const originalAdd = request.addEventListener.bind(request);
-    let heldSuccess: EventListenerOrEventListenerObject | null = null;
-    Object.defineProperty(request, "onsuccess", {
-      configurable: true,
-      set(handler: ((this: IDBOpenDBRequest, ev: Event) => unknown) | null) {
-        if (!handler) return;
-        heldSuccess = handler;
-        deleteGate.promise
-          .then(() => {
-            if (typeof heldSuccess === "function") heldSuccess.call(request, new Event("success"));
-            return true;
-          })
-          .catch(() => {});
-      },
-      get() {
-        return heldSuccess;
-      },
-    });
-    originalAdd("error", () => {});
-    return request;
-  });
+  const { started: deleteStarted, gate: deleteGate } = spyPauseDeleteDatabaseOnce();
 
   const deleting = deleteLocalData();
   await deleteStarted.promise;
@@ -888,33 +833,7 @@ it("releases deleteLocalData lock atomically inside the transition so a queued r
   await save(item);
   const { text: exported } = await backup(recovery);
 
-  const deleteStarted = createDeferred();
-  const deleteGate = createDeferred();
-  const originalDeleteDb = indexedDB.deleteDatabase.bind(indexedDB);
-  vi.spyOn(indexedDB, "deleteDatabase").mockImplementationOnce((name) => {
-    deleteStarted.resolve();
-    const request = originalDeleteDb(name);
-    const originalAdd = request.addEventListener.bind(request);
-    let heldSuccess: EventListenerOrEventListenerObject | null = null;
-    Object.defineProperty(request, "onsuccess", {
-      configurable: true,
-      set(handler: ((this: IDBOpenDBRequest, ev: Event) => unknown) | null) {
-        if (!handler) return;
-        heldSuccess = handler;
-        deleteGate.promise
-          .then(() => {
-            if (typeof heldSuccess === "function") heldSuccess.call(request, new Event("success"));
-            return true;
-          })
-          .catch(() => {});
-      },
-      get() {
-        return heldSuccess;
-      },
-    });
-    originalAdd("error", () => {});
-    return request;
-  });
+  const { started: deleteStarted, gate: deleteGate } = spyPauseDeleteDatabaseOnce();
 
   const deleting = deleteLocalData();
   await deleteStarted.promise;
@@ -971,7 +890,7 @@ it("rejects openVault when another context rotates keys in IndexedDB while decry
   decryptGate.resolve();
   const error = await staleUnlock;
   expect(error).toBeInstanceOf(Error);
-  if (!(error instanceof Error)) throw new Error("Expected Error");
+  assert(error instanceof Error);
   expect(error.message).toContain("別のタブで鍵が更新されました");
   expect(useVault.getState().phase).toBe("locked");
   expect(await isEditorLockAvailable()).toBe(true);
@@ -998,16 +917,11 @@ it("does not overwrite a newly switched account's bundle when a stale unlock fre
   const rotatedA = await rotateVaultWithNewAccessKey(bundleAV1, vaultAId, recoveryA);
   rotatedA.vakBytes.fill(0);
 
-  const freshnessStarted = createDeferred();
-  const freshnessGate = createDeferred();
-  let bundleCalls = 0;
-  vi.spyOn(storeA, "bundle").mockImplementation(async () => {
-    bundleCalls++;
-    if (bundleCalls === 1) return bundleAV1;
-    freshnessStarted.resolve();
-    await freshnessGate.promise;
-    return rotatedA.bundle;
-  });
+  const { started: freshnessStarted, gate: freshnessGate } = spyDelayedSecondBundle(
+    storeA,
+    bundleAV1,
+    rotatedA.bundle,
+  );
 
   const staleUnlockA = openVault(recoveryA).then(
     () => undefined,
@@ -1268,24 +1182,9 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
       ["/api/keys", () => Response.json({ bundle, version: 1 })],
       ["/api/keys/fence", () => Response.json({ bundle, version: 2 })],
     ]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = requestPath(input);
-        if (path === "/api/keys" && init?.method === "POST") {
-          capturedSignal = init.signal ?? undefined;
-          uploadStarted.resolve();
-          return new Promise<Response>((_, reject) => {
-            init.signal?.addEventListener(
-              "abort",
-              () => reject(new DOMException("Aborted", "AbortError")),
-              { once: true },
-            );
-          });
-        }
-        return routes.get(path)?.() ?? originalFetch(input, init);
-      }),
-    );
+    stubAbortingKeysPostFetch(routes, originalFetch, uploadStarted, (sig) => {
+      capturedSignal = sig;
+    });
 
     const confirmation = {
       userId: bundle.id,
@@ -1316,11 +1215,6 @@ it("aborts an in-flight POST /api/keys during rotate when lockVault runs and kee
     resetPasskey();
   }
 });
-
-function requestPath(input: RequestInfo | URL): string {
-  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return new URL(raw, window.location.origin).pathname;
-}
 
 function parseBody<T>(body: BodyInit | null | undefined, schema: v.GenericSchema<unknown, T>): T {
   return v.parse(schema, JSON.parse(typeof body === "string" ? body : "{}"));
@@ -1401,30 +1295,8 @@ it("reconciles to server V2 before editing when server commits POST /api/keys ri
     let online = true;
     vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
 
-    let serverState: { bundle: typeof bundle; version: number } = { bundle, version: 1 };
     const uploadCommitted = createDeferred();
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = requestPath(input);
-        if (path === "/api/keys" && init?.method === "POST") {
-          const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
-          // Server commits V2, but client aborts before receiving the response.
-          serverState = { bundle: parsed.bundle, version: 2 };
-          uploadCommitted.resolve();
-          return new Promise<Response>((_, reject) => {
-            init.signal?.addEventListener(
-              "abort",
-              () => reject(new DOMException("Aborted", "AbortError")),
-              { once: true },
-            );
-          });
-        }
-        if (path === "/api/keys" || path === "/api/keys/fence") return Response.json(serverState);
-        return routes.get(path)?.() ?? originalFetch(input, init);
-      }),
-    );
+    stubCommitThenAbortKeysFetch(bundle, routes, uploadCommitted);
 
     const rotating = rotate(vaultId, recovery, confirmation).then(
       () => undefined,
@@ -1472,23 +1344,7 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
     let online = true;
     vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
 
-    let serverState: { bundle: typeof bundle; version: number } = { bundle, version: 1 };
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = requestPath(input);
-        if (path === "/api/workspaces/recovery") return Response.json([]);
-        if (path === "/api/keys" && init?.method === "POST") {
-          const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
-          // Server commits V2, then connection drops before response reaches client.
-          serverState = { bundle: parsed.bundle, version: 2 };
-          throw new TypeError("Failed to fetch");
-        }
-        if (path === "/api/keys" || path === "/api/keys/fence") return Response.json(serverState);
-        return routes.get(path)?.() ?? originalFetch(input, init);
-      }),
-    );
+    stubCommitThenDropKeysFetch(bundle, routes);
 
     await expect(
       rotate(vaultId, { recoveryKey: recovery, nextRecoveryKey }, confirmation),
@@ -1530,39 +1386,9 @@ it("does not clear pendingRotation on non-terminal GET /api/keys V1 while POST i
       await setupCloudRotateFixture();
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
 
-    let serverState: { bundle: typeof bundle; version: number } = { bundle, version: 1 };
-    let pendingServerCommit: (() => void) | undefined;
     const postDispatched = createDeferred();
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = requestPath(input);
-        if (path === "/api/keys" && init?.method === "POST") {
-          const parsed = parseBody(init.body, v.object({ bundle: keyBundleSchema }));
-          pendingServerCommit = () => {
-            if (serverState.version === 1) serverState = { bundle: parsed.bundle, version: 2 };
-          };
-          postDispatched.resolve();
-          return new Promise<Response>((_, reject) => {
-            init.signal?.addEventListener(
-              "abort",
-              () => reject(new DOMException("Aborted", "AbortError")),
-              { once: true },
-            );
-          });
-        }
-        if (path === "/api/keys/fence") {
-          const parsed = parseBody(init?.body, v.object({ baseVersion: v.number() }));
-          if (serverState.version === parsed.baseVersion) {
-            serverState = { bundle: serverState.bundle, version: serverState.version + 1 };
-          }
-          return Response.json(serverState);
-        }
-        if (path === "/api/keys") return Response.json(serverState);
-        return routes.get(path)?.() ?? originalFetch(input, init);
-      }),
-    );
+    const { runPendingCommit } = stubFenceRaceKeysFetch(bundle, routes, postDispatched);
+    const pendingServerCommit = runPendingCommit;
 
     const rotating = rotate(vaultId, recovery, confirmation).then(
       () => undefined,
@@ -1578,7 +1404,7 @@ it("does not clear pendingRotation on non-terminal GET /api/keys V1 while POST i
     expect(await readPendingRotation(store)).toMatchObject({ baseVersion: 1, nextKeyVersion: 2 });
 
     // Now the in-flight POST commits V2 on the server AFTER the stale GET V1.
-    pendingServerCommit?.();
+    pendingServerCommit();
 
     // Next unlock fences via POST /api/keys/fence and converges directly to V2 before any edit.
     await openVault(recovery);
@@ -1644,10 +1470,8 @@ it("blocks offline restore and blocks concurrent unlock when another context lea
   decryptGate.resolve();
 
   const openError = await opening;
-  expect(openError).toBeInstanceOf(Error);
-  expect(openError instanceof Error ? openError.message : "").toContain(
-    PENDING_ROTATION_UNVERIFIED_MESSAGE,
-  );
+  assert(openError instanceof Error);
+  expect(openError.message).toContain(PENDING_ROTATION_UNVERIFIED_MESSAGE);
   expect(useVault.getState().phase).toBe("locked");
   expect(await isEditorLockAvailable()).toBe(true);
   expect((await readPendingRotation(store))?.operationId).toBe("op-during-decrypt");
@@ -1662,19 +1486,7 @@ it("prevents a delayed 4xx from a canceled rotate from deleting a newer operatio
 
     const postDispatched = createDeferred();
     const delayedReject = createDeferred();
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = requestPath(input);
-        if (path === "/api/keys" && init?.method === "POST") {
-          postDispatched.resolve();
-          await delayedReject.promise;
-          return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
-        }
-        return routes.get(path)?.() ?? originalFetch(input, init);
-      }),
-    );
+    stubDelayed403KeysPostFetch(routes, postDispatched, delayedReject);
 
     const oldRotate = rotate(vaultId, recovery, confirmation).then(
       () => undefined,
@@ -1724,28 +1536,7 @@ it("does not dispatch POST /api/keys/fence when another context holds veylo-edit
   await lockVault();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
 
-  let fenceCalls = 0;
-  let serverVersion = 1;
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys/fence" && init?.method === "POST") {
-        fenceCalls++;
-        serverVersion++;
-        return Response.json({ bundle, version: serverVersion });
-      }
-      if (path === "/api/keys" && init?.method === "POST") {
-        if (parseBaseVersion(init.body) !== serverVersion) {
-          return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
-        }
-        serverVersion++;
-        return Response.json({ version: serverVersion });
-      }
-      return originalFetch(input, init);
-    }),
-  );
+  const fenceServer = stubVersionedFenceFetch(bundle);
 
   // Context A legitimately holds veylo-editor, persists pendingRotation, and has POST /api/keys in flight.
   const external = holdExternalEditorLock();
@@ -1761,7 +1552,7 @@ it("does not dispatch POST /api/keys/fence when another context holds veylo-edit
 
     // Context B tries to unlock while Context A holds the lock -> must fail with EDITOR_LOCK_HELD_MESSAGE without fencing.
     await expect(openVault(recovery)).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
-    expect(fenceCalls).toBe(0);
+    expect(fenceServer.getFenceCalls()).toBe(0);
 
     // Context A's in-flight POST /api/keys succeeds cleanly with baseVersion=1 (no KEY_CONFLICT).
     const response = await fetch("/api/keys", {
@@ -1769,7 +1560,7 @@ it("does not dispatch POST /api/keys/fence when another context holds veylo-edit
       body: JSON.stringify({ baseVersion: 1, bundle }),
     });
     expect(response.status).toBe(200);
-    expect(serverVersion).toBe(2);
+    expect(fenceServer.getServerVersion()).toBe(2);
   } finally {
     vi.unstubAllGlobals();
     external.release();
@@ -1800,19 +1591,7 @@ it("preserves pendingKeys V2 when a delayed GET /api/keys V1 completes after fen
 
   const delayedGetStarted = createDeferred();
   const delayedGetGate = createDeferred();
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = requestPath(input);
-      if (path === "/api/keys") {
-        delayedGetStarted.resolve();
-        await delayedGetGate.promise;
-        return Response.json({ bundle: v1Bundle, version: 1 });
-      }
-      return originalFetch(input, init);
-    }),
-  );
+  stubDelayedKeysGetFetch(v1Bundle, delayedGetStarted, delayedGetGate);
 
   try {
     // 1. Start a normal GET /api/keys that will return stale V1 (version 1) late.
@@ -1895,20 +1674,7 @@ it("rejects a delayed rotate V2 response after connectKeys persisted a newer V3 
 
     const postStarted = createDeferred();
     const delayedV2Response = createDeferred();
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = requestPath(input);
-        if (path === "/api/keys" && init?.method === "POST") {
-          postStarted.resolve();
-          await delayedV2Response.promise;
-          return Response.json({ version: 2 });
-        }
-        if (path === "/api/keys") return Response.json({ bundle: v3Bundle, version: 3 });
-        return routes.get(path)?.() ?? originalFetch(input, init);
-      }),
-    );
+    stubDelayedV2WithV3GetFetch(v3Bundle, routes, postStarted, delayedV2Response);
 
     // 1. Start rotate (V1 -> V2); POST /api/keys is in flight with delayed response.
     const rotating = rotate(vaultId, recovery, confirmation).then(
@@ -1950,16 +1716,7 @@ it("invalidates in-flight restore and openVault when connectKeys persists V2 pen
   const { bundle: v2Bundle } = await rotateVaultWithNewAccessKey(v1Bundle, vaultId, recovery);
   await store.meta.put({ key: "userId", value: v1Bundle.id });
   await store.meta.put({ key: "keyVersion", value: 1 });
-  const originalFetch = globalThis.fetch;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestPath(input) === "/api/keys") {
-        return Response.json({ bundle: v2Bundle, version: 2 });
-      }
-      return originalFetch(input, init);
-    }),
-  );
+  stubStaticKeysGetFetch(v2Bundle, 2);
 
   try {
     // 1. Pause restore right inside its IndexedDB write, then complete connectKeys V2 concurrently.
@@ -2015,3 +1772,291 @@ it("invalidates in-flight restore and openVault when connectKeys persists V2 pen
     vi.unstubAllGlobals();
   }
 });
+
+function createEditorLockManager(runtime: VaultRuntime) {
+  return new EditorLockManager(runtime, (epoch) => {
+    if (epoch !== runtime.lockGeneration) throw new Error("保管庫はロックされています");
+  });
+}
+
+function spyAbortMetaGetKey(
+  store: NonNullable<ReturnType<typeof activeStore>>,
+  targetKey: string,
+  message: string,
+) {
+  const started = createDeferred();
+  const gate = createDeferred();
+  const originalMetaGet = store.meta.get.bind(store.meta);
+  vi.spyOn(store.meta, "get").mockImplementation((key) =>
+    originalMetaGet(key).then(async (row) => {
+      if (typeof key === "string" && key === targetKey) {
+        started.resolve();
+        await gate.promise;
+        throw new Error(message);
+      }
+      return row;
+    }),
+  );
+  return { started, gate };
+}
+
+function spyPauseMetaDeleteOnce(
+  store: NonNullable<ReturnType<typeof activeStore>>,
+  targetKey: string,
+) {
+  const started = createDeferred();
+  const gate = createDeferred();
+  const originalMetaDelete = store.meta.delete.bind(store.meta);
+  const deleteSpy = vi.spyOn(store.meta, "delete").mockImplementation((key) => {
+    if (key !== targetKey) return originalMetaDelete(key);
+    deleteSpy.mockRestore();
+    return originalMetaDelete(key).then(async (result) => {
+      started.resolve();
+      await gate.promise;
+      return result;
+    });
+  });
+  return { started, gate };
+}
+
+function spyPauseDeleteDatabaseOnce() {
+  const started = createDeferred();
+  const gate = createDeferred();
+  const originalDeleteDb = indexedDB.deleteDatabase.bind(indexedDB);
+  vi.spyOn(indexedDB, "deleteDatabase").mockImplementationOnce((name) => {
+    started.resolve();
+    const request = originalDeleteDb(name);
+    const originalAdd = request.addEventListener.bind(request);
+    let heldSuccess: EventListenerOrEventListenerObject | null = null;
+    Object.defineProperty(request, "onsuccess", {
+      configurable: true,
+      set(handler: ((this: IDBOpenDBRequest, ev: Event) => unknown) | null) {
+        if (!handler) return;
+        heldSuccess = handler;
+        gate.promise
+          .then(() => {
+            if (typeof heldSuccess === "function") heldSuccess.call(request, new Event("success"));
+            return true;
+          })
+          .catch(() => {});
+      },
+      get() {
+        return heldSuccess;
+      },
+    });
+    originalAdd("error", () => {});
+    return request;
+  });
+  return { started, gate };
+}
+
+function spyDelayedSecondBundle(
+  store: NonNullable<ReturnType<typeof activeStore>>,
+  first: Awaited<ReturnType<NonNullable<ReturnType<typeof activeStore>>["bundle"]>>,
+  second: Awaited<ReturnType<NonNullable<ReturnType<typeof activeStore>>["bundle"]>>,
+) {
+  const started = createDeferred();
+  const gate = createDeferred();
+  let bundleCalls = 0;
+  vi.spyOn(store, "bundle").mockImplementation(async () => {
+    bundleCalls++;
+    if (bundleCalls === 1) return first;
+    started.resolve();
+    await gate.promise;
+    return second;
+  });
+  return { started, gate };
+}
+
+function stubRoutedKeysFetch(
+  overrides: Record<string, FetchRouteHandler>,
+  routes?: Map<string, () => Response>,
+  originalFetch = globalThis.fetch,
+) {
+  vi.stubGlobal(
+    "fetch",
+    routeFetch(overrides, (path, init) => routes?.get(path)?.() ?? originalFetch(path, init)),
+  );
+}
+
+function abortOnSignal(signal?: AbortSignal | null) {
+  return new Promise<Response>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {
+      once: true,
+    });
+  });
+}
+
+function stubAbortingKeysPostFetch(
+  routes: Map<string, () => Response>,
+  originalFetch: typeof fetch,
+  uploadStarted: ReturnType<typeof createDeferred>,
+  onSignal: (signal: AbortSignal | undefined) => void,
+) {
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        onSignal(init?.signal ?? undefined);
+        uploadStarted.resolve();
+        return abortOnSignal(init?.signal);
+      },
+    },
+    routes,
+    originalFetch,
+  );
+}
+
+function stubCommitThenAbortKeysFetch(
+  bundle: v.InferOutput<typeof keyBundleSchema>,
+  routes: Map<string, () => Response>,
+  uploadCommitted: ReturnType<typeof createDeferred>,
+) {
+  let serverState = { bundle, version: 1 };
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
+        serverState = { bundle: parsed.bundle, version: 2 };
+        uploadCommitted.resolve();
+        return abortOnSignal(init?.signal);
+      },
+      "GET /api/keys": () => Response.json(serverState),
+      "/api/keys/fence": () => Response.json(serverState),
+    },
+    routes,
+  );
+}
+
+function stubCommitThenDropKeysFetch(
+  bundle: v.InferOutput<typeof keyBundleSchema>,
+  routes: Map<string, () => Response>,
+) {
+  let serverState = { bundle, version: 1 };
+  stubRoutedKeysFetch(
+    {
+      "/api/workspaces/recovery": () => Response.json([]),
+      "POST /api/keys": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
+        serverState = { bundle: parsed.bundle, version: 2 };
+        throw new TypeError("Failed to fetch");
+      },
+      "GET /api/keys": () => Response.json(serverState),
+      "/api/keys/fence": () => Response.json(serverState),
+    },
+    routes,
+  );
+}
+
+function stubFenceRaceKeysFetch(
+  bundle: v.InferOutput<typeof keyBundleSchema>,
+  routes: Map<string, () => Response>,
+  postDispatched: ReturnType<typeof createDeferred>,
+) {
+  let serverState = { bundle, version: 1 };
+  let pendingServerCommit: (() => void) | undefined;
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ bundle: keyBundleSchema }));
+        pendingServerCommit = () => {
+          if (serverState.version === 1) serverState = { bundle: parsed.bundle, version: 2 };
+        };
+        postDispatched.resolve();
+        return abortOnSignal(init?.signal);
+      },
+      "/api/keys/fence": (_path, init) => {
+        const parsed = parseBody(init?.body, v.object({ baseVersion: v.number() }));
+        if (serverState.version === parsed.baseVersion) {
+          serverState = { bundle: serverState.bundle, version: serverState.version + 1 };
+        }
+        return Response.json(serverState);
+      },
+      "GET /api/keys": () => Response.json(serverState),
+    },
+    routes,
+  );
+  return {
+    runPendingCommit: () => {
+      pendingServerCommit?.();
+    },
+  };
+}
+
+function stubDelayed403KeysPostFetch(
+  routes: Map<string, () => Response>,
+  postDispatched: ReturnType<typeof createDeferred>,
+  delayedReject: ReturnType<typeof createDeferred>,
+) {
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": async () => {
+        postDispatched.resolve();
+        await delayedReject.promise;
+        return Response.json({ error: "REAUTH_REQUIRED" }, { status: 403 });
+      },
+    },
+    routes,
+  );
+}
+
+function stubVersionedFenceFetch(bundle: v.InferOutput<typeof keyBundleSchema>) {
+  let fenceCalls = 0;
+  let serverVersion = 1;
+  stubRoutedKeysFetch({
+    "POST /api/keys/fence": () => {
+      fenceCalls++;
+      serverVersion++;
+      return Response.json({ bundle, version: serverVersion });
+    },
+    "POST /api/keys": (_path, init) => {
+      if (parseBaseVersion(init?.body) !== serverVersion) {
+        return Response.json({ error: "KEY_CONFLICT" }, { status: 409 });
+      }
+      serverVersion++;
+      return Response.json({ version: serverVersion });
+    },
+  });
+  return {
+    getFenceCalls: () => fenceCalls,
+    getServerVersion: () => serverVersion,
+  };
+}
+
+function stubDelayedKeysGetFetch(
+  bundle: v.InferOutput<typeof keyBundleSchema>,
+  started: ReturnType<typeof createDeferred>,
+  gate: ReturnType<typeof createDeferred>,
+) {
+  stubRoutedKeysFetch({
+    "/api/keys": async () => {
+      started.resolve();
+      await gate.promise;
+      return Response.json({ bundle, version: 1 });
+    },
+  });
+}
+
+function stubDelayedV2WithV3GetFetch(
+  v3Bundle: v.InferOutput<typeof keyBundleSchema>,
+  routes: Map<string, () => Response>,
+  postStarted: ReturnType<typeof createDeferred>,
+  delayedV2Response: ReturnType<typeof createDeferred>,
+) {
+  stubRoutedKeysFetch(
+    {
+      "POST /api/keys": async () => {
+        postStarted.resolve();
+        await delayedV2Response.promise;
+        return Response.json({ version: 2 });
+      },
+      "GET /api/keys": () => Response.json({ bundle: v3Bundle, version: 3 }),
+    },
+    routes,
+  );
+}
+
+function stubStaticKeysGetFetch(bundle: v.InferOutput<typeof keyBundleSchema>, version: number) {
+  stubRoutedKeysFetch({
+    "/api/keys": () => Response.json({ bundle, version }),
+  });
+}

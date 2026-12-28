@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { dismissAppUpdate, useAppUpdate } from "@/application/lifecycle/sw-update.client";
 import { useVault } from "@/application/vault.client";
@@ -238,7 +238,7 @@ it.for(notificationViewports)(
 
       const alertRect = alert.element().getBoundingClientRect();
       const bannerElement = reviewButton.element().closest("output");
-      if (!bannerElement) throw new Error("Missing DeviceApprovalBanner output element");
+      assert(bannerElement, "Missing DeviceApprovalBanner output element");
       const bannerRect = bannerElement.getBoundingClientRect();
       expect(rectsOverlap(alertRect, bannerRect)).toBe(false);
 

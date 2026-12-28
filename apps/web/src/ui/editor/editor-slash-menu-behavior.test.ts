@@ -5,7 +5,7 @@ import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
@@ -149,7 +149,7 @@ describe("literal slash preservation and menu execution", () => {
     const dividerOption = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent.includes("区切り線"),
     );
-    if (!(dividerOption instanceof HTMLElement)) throw new Error("Missing divider option");
+    assert(dividerOption instanceof HTMLElement, "Missing divider option");
     flushSync(() => dividerOption.click());
     await waitForMenu();
 
@@ -163,14 +163,12 @@ describe("literal slash preservation and menu execution", () => {
     const quoteOption = Array.from(container.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent.includes("引用"),
     );
-    if (!(quoteOption instanceof HTMLElement)) throw new Error("Missing quote option");
+    assert(quoteOption instanceof HTMLElement, "Missing quote option");
     flushSync(() => quoteOption.click());
     await waitForMenu();
 
     expect(editor.document.some((block) => block.type === "quote")).toBe(true);
-    expect(
-      editor.document.filter((block) => block.type === "paragraph" && block.content.length === 0),
-    ).toHaveLength(0);
+    expect(editor.document.filter(isEmptyParagraphBlock)).toHaveLength(0);
     doc.destroy();
   });
 });
@@ -191,7 +189,7 @@ describe("selection restoration on cancel", () => {
 
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
     undoManager?.stopCapturing();
-    const initialUndo = undoManager?.undoStack.length ?? 0;
+    const initialUndo = undoStackLength(undoManager);
     const updates: Uint8Array[] = [];
     doc.on("update", (u: Uint8Array) => updates.push(u));
 
@@ -223,7 +221,7 @@ describe("selection restoration on cancel", () => {
     expect(editor.getTextCursorPosition().block.id).toBe(para.id);
     expect(getSelectedText()).toBe("llo");
     expect(updates).toHaveLength(0);
-    expect(undoManager?.undoStack.length ?? 0).toBe(initialUndo);
+    expect(undoStackLength(undoManager)).toBe(initialUndo);
     doc.destroy();
   });
 
@@ -294,9 +292,7 @@ describe("partial query group uniqueness and keyboard selection parity", () => {
     flushSync(() => openWithQuery(editor, "a"));
     await waitForMenu();
 
-    const groups = Array.from(container.querySelectorAll('[role="group"]')).map(
-      (g) => g.firstElementChild?.textContent ?? "",
-    );
+    const groups = Array.from(container.querySelectorAll('[role="group"]')).map(firstChildText);
     expect(groups.length).toBeGreaterThan(1);
     expect(new Set(groups).size).toBe(groups.length);
     const keyErrors = consoleError.mock.calls.filter((args) =>
@@ -305,7 +301,7 @@ describe("partial query group uniqueness and keyboard selection parity", () => {
     expect(keyErrors).toHaveLength(0);
 
     const domEl = editor.domElement;
-    if (!domEl) throw new Error("Missing domElement");
+    assert(domEl, "Missing domElement");
     for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) {
       flushSync(() => {
         domEl.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -326,3 +322,15 @@ describe("partial query group uniqueness and keyboard selection parity", () => {
     doc.destroy();
   });
 });
+
+function isEmptyParagraphBlock(block: { type: string; content?: unknown }) {
+  return block.type === "paragraph" && Array.isArray(block.content) && block.content.length === 0;
+}
+
+function undoStackLength(undoManager: { undoStack: unknown[] } | undefined) {
+  return undoManager?.undoStack.length ?? 0;
+}
+
+function firstChildText(el: Element) {
+  return el.firstElementChild?.textContent ?? "";
+}

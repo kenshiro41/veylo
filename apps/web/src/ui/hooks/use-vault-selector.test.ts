@@ -41,10 +41,7 @@ it("preserves selector granularity with shallow comparison and custom equality i
 
   function CustomProbe() {
     customRenders++;
-    const count = useVaultSelector(
-      (state) => state.items.map((item) => item.id),
-      (prev, next) => prev.length === next.length && prev.every((id, index) => id === next[index]),
-    );
+    const count = useVaultSelector((state) => state.items.map((item) => item.id), sameStringList);
     return createElement("div", { "data-testid": "custom" }, String(count.length));
   }
 
@@ -78,3 +75,7 @@ it("preserves selector granularity with shallow comparison and custom equality i
   expect(shallowRenders).toBe(2);
   expect(customRenders).toBe(2);
 });
+
+function sameStringList(prev: string[], next: string[]) {
+  return prev.length === next.length && prev.every((id, index) => id === next[index]);
+}

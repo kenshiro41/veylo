@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
   return { startRegistration: passkey.registration, startAuthentication: passkey.authentication };
@@ -298,7 +298,8 @@ it("registers, adds spare passkey with the same display name, updates existing a
   closeAccountStore();
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "  仕事用アカウント  ");
-  const accountId = useVault.getState().bundle?.id ?? "";
+  const accountId = useVault.getState().bundle?.id;
+  assert(accountId !== undefined);
   expect(server.registerOptionBodies[0]).toEqual({
     bundleId: accountId,
     displayName: "仕事用アカウント",
@@ -340,8 +341,9 @@ it("registers, adds spare passkey with the same display name, updates existing a
 
   // Account boundary: mismatched session userId cannot overwrite the open vault's display name.
   const currentSession = useVault.getState().session;
+  assert(currentSession);
   useVault.setState({
-    session: currentSession ? { ...currentSession, userId: crypto.randomUUID() } : null,
+    session: { ...currentSession, userId: crypto.randomUUID() },
   });
   await expect(updateAccountDisplayName("別アカウント")).rejects.toThrow(
     "承認済みのクラウドアカウントで保管庫を開いてください",
@@ -359,7 +361,8 @@ it("rejects display name update when another tab switches cookie mid-flight and 
   closeAccountStore();
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "初期表示名");
-  const accountId = useVault.getState().bundle?.id ?? "";
+  const accountId = useVault.getState().bundle?.id;
+  assert(accountId !== undefined);
   signalMock.mockClear();
 
   // 1. Cookie switched to another account in another tab after update starts -> API rejects before DB write.
@@ -377,17 +380,7 @@ it("rejects display name update when another tab switches cookie mid-flight and 
 
   // 2. Lock vault while IDB meta.put is delayed -> locked state stays clean and Signal API is never called.
   const store = await openAccountStore(accountId);
-  const putDeferred = Promise.withResolvers<void>();
-  const putStarted = Promise.withResolvers<void>();
-  const originalPut = store.meta.put.bind(store.meta);
-  vi.spyOn(store.meta, "put").mockImplementation((entry) => {
-    if (entry.key !== "encryptedDisplayName") return originalPut(entry);
-    putStarted.resolve();
-    return originalPut(entry).then(async (key) => {
-      await putDeferred.promise;
-      return key;
-    });
-  });
+  const { putStarted, putDeferred } = spyDelayedDisplayNamePut(store);
 
   const updatePromise = updateAccountDisplayName("ロック中更新");
   await putStarted.promise;
@@ -414,8 +407,7 @@ it("reconciles cross-device display name updates before spare passkey registrati
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "端末1の初期名");
   const bundle = server.getBundle();
-  expect(bundle).toBeDefined();
-  if (!bundle) throw new Error("bundle missing");
+  assert(bundle);
   const unlockedKeys = await unlock(bundle, recovery);
 
   // Another device updates the encrypted display name on the server; refreshSession reconciles it.
@@ -462,17 +454,7 @@ it("does not leak plaintext display name when locking during connect('register')
   const store = await openAccountStore(accountId);
   await store.meta.put({ key: "bundle", value: initial.bundle });
   await openVault(recovery);
-  const putStarted = Promise.withResolvers<void>();
-  const putDeferred = Promise.withResolvers<void>();
-  const originalPut = store.meta.put.bind(store.meta);
-  vi.spyOn(store.meta, "put").mockImplementation((entry) => {
-    if (entry.key !== "encryptedDisplayName") return originalPut(entry);
-    putStarted.resolve();
-    return originalPut(entry).then(async (key) => {
-      await putDeferred.promise;
-      return key;
-    });
-  });
+  const { putStarted, putDeferred } = spyDelayedDisplayNamePut(store);
 
   const regPromise = connect("register", recovery, undefined, "ローカル同期名");
   await putStarted.promise;
@@ -503,7 +485,7 @@ it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONF
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "最初の名前");
   const bundle = server.getBundle();
-  if (!bundle) throw new Error("bundle missing");
+  assert(bundle);
   const unlockedKeys = await unlock(bundle, recovery);
 
   // 1. Device 2 renames while assertPasskey(false) is waiting for user interaction.
@@ -528,13 +510,11 @@ it("resolves latest display name after reauth wait, retries on DISPLAY_NAME_CONF
     unlockedKeys,
     "verify前の最新名",
   );
-  let optionsAttempts = 0;
-  server.setOnSpareOptionsRequest(() => {
-    optionsAttempts += 1;
-    if (optionsAttempts === 1) {
+  server.setOnSpareOptionsRequest(
+    vi.fn().mockImplementationOnce(() => {
       server.setServerEncryptedDisplayName(conflictRetryEnvelope);
-    }
-  });
+    }),
+  );
   passkey.registration.mockReset();
   passkey.registration.mockImplementationOnce(async () => {
     // Simulate another device renaming between /options and /verify.
@@ -599,10 +579,11 @@ it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache 
   closeAccountStore();
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "キャッシュ確認名");
-  const accountId = useVault.getState().bundle?.id ?? "";
+  const accountId = useVault.getState().bundle?.id;
+  assert(accountId !== undefined);
   const store = await openAccountStore(accountId);
   const bundle = server.getBundle();
-  if (!bundle) throw new Error("bundle missing");
+  assert(bundle);
   const unlockedKeys = await unlock(bundle, recovery);
 
   // First checkApproval warms the in-memory cache; second checkApproval with unchanged envelope does 0 puts, 0 decrypts, and 0 signals.
@@ -694,23 +675,23 @@ it("serializes delayed post-spare GET with external rename + normal refresh and 
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "初期A");
   const bundle = server.getBundle();
-  if (!bundle) throw new Error("bundle missing");
+  assert(bundle);
   const unlockedKeys = await unlock(bundle, recovery);
   const staleBEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "古いB");
   const externalCEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "外部改名C");
 
   const delayedMeStarted = Promise.withResolvers<void>();
   const delayedMeRelease = Promise.withResolvers<Session | undefined>();
-  let meCalls = 0;
-  server.setOnMeRequest(() => {
-    meCalls += 1;
-    // Call 1 is resolveDisplayNameForSparePasskey before /options; Call 2 is post-spare reconcile.
-    if (meCalls === 2) {
-      delayedMeStarted.resolve();
-      return delayedMeRelease.promise;
-    }
-    return undefined;
-  });
+  // Call 1 is resolveDisplayNameForSparePasskey before /options; Call 2 is post-spare reconcile.
+  server.setOnMeRequest(
+    vi
+      .fn<() => Promise<Session | undefined> | undefined>()
+      .mockReturnValueOnce(undefined)
+      .mockImplementationOnce(() => {
+        delayedMeStarted.resolve();
+        return delayedMeRelease.promise;
+      }),
+  );
 
   passkey.registration.mockReset();
   passkey.registration.mockImplementationOnce(async () => {
@@ -766,7 +747,7 @@ it("signals authenticator for newly added passkey even when normal refresh appli
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, undefined, "初期A");
   const bundle = server.getBundle();
-  if (!bundle) throw new Error("bundle missing");
+  assert(bundle);
   const unlockedKeys = await unlock(bundle, recovery);
   const renamedBEnvelope = await encryptAccountDisplayName(bundle, unlockedKeys, "別端末改名B");
 
@@ -804,6 +785,42 @@ it("opens a newly created synced vault cleanly when encryptedDisplayName IDB cac
   mockDisplayNameServer(testSession(true));
   passkey.registration.mockResolvedValueOnce(prf("cred-create-idb-fail"));
 
+  const idbReject = spyRejectIdbDisplayNamePut();
+  onTestFinished(() => idbReject.restore());
+  closeAccountStore();
+
+  const recovery = generateRecoveryKey();
+  await createSyncedVault(recovery, undefined, "新規作成IDB失敗");
+  const accountId = useVault.getState().bundle?.id;
+  assert(accountId !== undefined);
+  expect(idbReject.count()).toBe(1);
+  expect(useVault.getState().phase).toBe("open");
+  expect(useVault.getState().accountDisplayName).toBe("新規作成IDB失敗");
+
+  const createdStore = await openAccountStore(accountId);
+  await createdStore.transaction("r", createdStore.meta, async () => {
+    expect((await createdStore.meta.get("bundle"))?.value).toBeDefined();
+    expect((await createdStore.meta.get("userId"))?.value).toBe(accountId);
+    expect(await createdStore.meta.get("encryptedDisplayName")).toBeUndefined();
+  });
+});
+
+function spyDelayedDisplayNamePut(store: Awaited<ReturnType<typeof openAccountStore>>) {
+  const putStarted = Promise.withResolvers<void>();
+  const putDeferred = Promise.withResolvers<void>();
+  const originalPut = store.meta.put.bind(store.meta);
+  vi.spyOn(store.meta, "put").mockImplementation((entry) => {
+    if (entry.key !== "encryptedDisplayName") return originalPut(entry);
+    putStarted.resolve();
+    return originalPut(entry).then(async (key) => {
+      await putDeferred.promise;
+      return key;
+    });
+  });
+  return { putStarted, putDeferred };
+}
+
+function spyRejectIdbDisplayNamePut() {
   const idbPutDescriptor = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put");
   const originalIdbPut: unknown = idbPutDescriptor?.value;
   if (typeof originalIdbPut !== "function") throw new Error("IDBObjectStore.prototype.put missing");
@@ -825,23 +842,5 @@ it("opens a newly created synced vault cleanly when encryptedDisplayName IDB cac
     if (!isIdbKeyRequest(req)) throw new Error("unexpected IDBRequest");
     return req;
   });
-  closeAccountStore();
-
-  try {
-    const recovery = generateRecoveryKey();
-    await createSyncedVault(recovery, undefined, "新規作成IDB失敗");
-    const accountId = useVault.getState().bundle?.id ?? "";
-    expect(rejectedWrites).toBe(1);
-    expect(useVault.getState().phase).toBe("open");
-    expect(useVault.getState().accountDisplayName).toBe("新規作成IDB失敗");
-
-    const createdStore = await openAccountStore(accountId);
-    await createdStore.transaction("r", createdStore.meta, async () => {
-      expect((await createdStore.meta.get("bundle"))?.value).toBeDefined();
-      expect((await createdStore.meta.get("userId"))?.value).toBe(accountId);
-      expect(await createdStore.meta.get("encryptedDisplayName")).toBeUndefined();
-    });
-  } finally {
-    idbSpy.mockRestore();
-  }
-});
+  return { count: () => rejectedWrites, restore: () => idbSpy.mockRestore() };
+}

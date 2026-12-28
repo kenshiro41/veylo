@@ -200,10 +200,7 @@ it("rejects damaged deflate streams and forged uncompressed sizes", async () => 
 });
 it("limits streamed attachment decompression even without a declared size", async () => {
   const chunks: Uint8Array[] = [];
-  const zip = new Zip((error, chunk) => {
-    if (error) throw error;
-    chunks.push(chunk);
-  });
+  const zip = new Zip(collectZipChunk(chunks));
   const page = new ZipDeflate("page.md");
   zip.add(page);
   page.push(strToU8("# page"), true);
@@ -330,3 +327,10 @@ it("rejects excess pages and attachments", async () => {
     prepareNotionImport(file(zipSync({ "page.md": strToU8("page"), ...assets }))),
   ).rejects.toThrow("添付ファイルは1回に1000件");
 });
+
+function collectZipChunk(chunks: Uint8Array[]) {
+  return (error: unknown, chunk: Uint8Array) => {
+    if (error) throw error;
+    chunks.push(chunk);
+  };
+}

@@ -10,6 +10,20 @@ import {
   reorderPages,
 } from "./index";
 
+function chainParents(pages: Item[]) {
+  pages.forEach((page, i) => {
+    page.parentId = pages[i + 1]?.id ?? null;
+  });
+}
+
+function applyChanges(pages: Item[], changes: Item[]) {
+  return pages.map((page) => changes.find((change) => change.id === page.id) ?? page);
+}
+
+function expandExpectedChild(expected: Item[], parent: Item, child: Item) {
+  return expected.flatMap((page) => (page === parent ? [page.id, child.id] : [page.id]));
+}
+
 it("projects every three-page parent graph to the same forest in either input order", () => {
   const base = [createItem(), createItem(), createItem()];
   const parents = [null, ...base.map((page) => page.id)];
@@ -30,9 +44,7 @@ it("keeps orphaned pages and handles ten thousand nested parents without recursi
   const orphan = createItem(crypto.randomUUID());
   expect(pageHierarchy([orphan])).toEqual([{ ...orphan, parentId: null }]);
   const pages = Array.from({ length: 10_000 }, () => createItem());
-  pages.forEach((page, i) => {
-    page.parentId = pages[i + 1]?.id ?? null;
-  });
+  chainParents(pages);
   expect(pageHierarchy(pages)).toEqual(pages);
 });
 it("creates notes and rejects retired item types", () => {
@@ -66,7 +78,7 @@ it("renumbers only when adjacent positions cannot hold another page", () => {
   const last = { ...createItem(), order: 2 };
   const initial = orderedPages([a, b, last]);
   const changes = reorderPages(initial, last.id, initial[1].id, "before");
-  const next = initial.map((page) => changes.find((change) => change.id === page.id) ?? page);
+  const next = applyChanges(initial, changes);
   expect(orderedPages(next).map((page) => page.id)).toEqual([
     initial[0].id,
     last.id,
@@ -76,11 +88,11 @@ it("renumbers only when adjacent positions cannot hold another page", () => {
   expect(a.order).toBe(0);
   const adjacent = [{ ...a, order: 1 }, { ...b, order: 1 + Number.EPSILON }, last];
   const precise = reorderPages(adjacent, last.id, b.id, "before");
-  expect(
-    orderedPages(
-      adjacent.map((page) => precise.find((change) => change.id === page.id) ?? page),
-    ).map((page) => page.id),
-  ).toEqual([a.id, last.id, b.id]);
+  expect(orderedPages(applyChanges(adjacent, precise)).map((page) => page.id)).toEqual([
+    a.id,
+    last.id,
+    b.id,
+  ]);
 });
 it("rejects cycles and missing parents", () => {
   const a = createItem();
@@ -162,9 +174,7 @@ it("breaks equal ordering ties by ID regardless of input order", () => {
 
 it("validates and orders ten thousand ancestors without changing their content", () => {
   const pages = Array.from({ length: 10000 }, () => createItem());
-  pages.forEach((page, i) => {
-    page.parentId = pages[i + 1]?.id ?? null;
-  });
+  chainParents(pages);
   const before = structuredClone(pages);
   expect(() => assertParent(pages[0], pages)).not.toThrow();
   expect(orderedPages(pages)).toEqual(pages.toReversed());
@@ -244,11 +254,9 @@ it.for([
       for (const placement of ["before", "after"] as const) {
         const changes = reorderPages(input, source.id, target.id, placement);
         const expected = expectedMove(pages, source, target, placement);
-        const result = orderedPages(
-          input.map((page) => changes.find((change) => change.id === page.id) ?? page),
-        );
+        const result = orderedPages(applyChanges(input, changes));
         expect(result.map((page) => page.id)).toEqual(
-          expected.flatMap((page) => (page === pages[1] ? [page.id, child.id] : [page.id])),
+          expandExpectedChild(expected, pages[1], child),
         );
         expect(changes.every((change) => Number.isFinite(change.order))).toBe(true);
         expect(input).toEqual(snapshot);

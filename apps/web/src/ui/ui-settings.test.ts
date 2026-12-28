@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import {
   estimateLocalBackupSize,
@@ -13,6 +13,7 @@ import { currentDb, registerFixtureHooks, initial, mount, workspace } from "@/ui
 import { setupSyncedVault } from "@veylo/crypto";
 import { registerAccount } from "@veylo/storage";
 import { version as appVersion } from "../../../../package.json";
+import { routeFetch } from "../../../../tests/fixtures/http";
 import { managedSession, testSession } from "../../../../tests/fixtures/session";
 registerFixtureHooks();
 it("finishes an outstanding backup size estimate before locking the vault", async () => {
@@ -39,16 +40,9 @@ it("shows the release version and fetches device data only when device settings 
     .element(page.getByRole("complementary").getByText(version, { exact: true }))
     .not.toBeInTheDocument();
   flushSync(() => useVault.setState({ selected: null, session: testSession() }));
-  const requests = vi.fn(async (path: string) => {
-    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-    if (path === "/api/sync?cursor=0") return Response.json({ events: [], cursor: 0, more: false });
-    if (path === "/api/sessions") return Response.json([managedSession()]);
-    return Response.json([]);
-  });
+  const requests = createSettingsDevicesFetch();
   const deviceRequests = () =>
-    requests.mock.calls
-      .map(([path]) => path)
-      .filter((path) => path === "/api/devices" || path === "/api/sessions");
+    requests.mock.calls.map(([path]) => path).filter(isDeviceOrSessionEndpoint);
   vi.stubGlobal("fetch", requests);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
   await expect.element(page.getByRole("tablist", { name: "設定セクション" })).toBeVisible();
@@ -78,14 +72,27 @@ it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navi
   expect(tabs).toHaveLength(4);
   for (const tab of tabs) {
     const controls = tab.getAttribute("aria-controls");
-    expect(controls).toBeTruthy();
-    const panel = controls ? document.getElementById(controls) : null;
+    assert(controls, "Expected aria-controls on tab");
+    const panel = document.getElementById(controls);
     expect(panel?.getAttribute("role")).toBe("tabpanel");
     expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
-    const isSelected = tab.getAttribute("aria-selected") === "true";
-    expect(tab.tabIndex).toBe(isSelected ? 0 : -1);
-    expect(panel?.hidden).toBe(!isSelected);
-    if (!isSelected) expect(panel?.childElementCount).toBe(0);
+  }
+  const { selected, unselected } = partitionTabs(tabs);
+  expect(selected).toHaveLength(1);
+  expect(unselected).toHaveLength(3);
+  const [selectedTab] = selected;
+  expect(selectedTab.tabIndex).toBe(0);
+  const selectedControls = selectedTab.getAttribute("aria-controls");
+  assert(selectedControls);
+  expect(document.getElementById(selectedControls)?.hidden).toBe(false);
+  for (const tab of unselected) {
+    expect(tab.getAttribute("aria-selected")).toBe("false");
+    expect(tab.tabIndex).toBe(-1);
+    const controls = tab.getAttribute("aria-controls");
+    assert(controls);
+    const panel = document.getElementById(controls);
+    expect(panel?.hidden).toBe(true);
+    expect(panel?.childElementCount).toBe(0);
   }
   const generalTab = page.getByRole("tab", { name: "データとバックアップ", exact: true });
   const workspacesTab = page.getByRole("tab", { name: "ワークスペース", exact: true });
@@ -253,36 +260,34 @@ it.for([
   {
     description: "a tag name exceeds 40 characters",
     query: "あ".repeat(41),
+    optionName: `「${"あ".repeat(41)}」を追加`,
     count: 1,
     message: "タグ名は40文字以内で入力してください。",
   },
   {
     description: "comma-separated additions exceed 20 tags",
     query: "追加1, 追加2",
+    optionName: "「追加1, 追加2」を追加",
     count: 19,
     message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
   },
   {
     description: "selecting an existing tag exceeds 20 tags",
     query: "personal",
+    optionName: "personal",
     count: 20,
     message: "タグは1ページにつき20個まで登録できます。不要なタグを削除してから追加してください。",
   },
 ])(
   "shows an actionable validation message when $description",
-  async ({ query, count, message }) => {
+  async ({ query, optionName, count, message }) => {
     const { a } = await workspace();
     const tags = Array.from({ length: count }, (_, i) => `タグ${i}`);
     await save({ ...a, tags });
     const revisions = await currentDb().revisions.count();
     await page.getByRole("button", { name: /^タグ / }).click();
     await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill(query);
-    await page
-      .getByRole("option", {
-        name: query === "personal" ? query : `「${query}」を追加`,
-        exact: true,
-      })
-      .click();
+    await page.getByRole("option", { name: optionName, exact: true }).click();
     const alert = page.getByRole("alert").filter({ hasText: message });
     await expect.element(alert).toBeVisible();
     await expect.element(alert).toHaveTextContent(message);
@@ -315,26 +320,31 @@ it("requests persistence only on demand and distinguishes site pressure from bac
   await expect.element(request).not.toBeInTheDocument();
 });
 
-it.for(["unsupported", "granted"])(
-  "keeps backup available without an estimate (%s)",
-  async (mode) => {
-    await workspace();
-    if (mode === "unsupported") {
+it.for([
+  {
+    mode: "unsupported",
+    expectedMessage: /永続化を申請できません/,
+    stubStorage: () => {
       const browser: Partial<Navigator> = navigator;
       vi.spyOn(browser, "storage", "get").mockReturnValue(undefined);
-    } else {
+    },
+  },
+  {
+    mode: "granted",
+    expectedMessage: /永続化が許可されています/,
+    stubStorage: () => {
       vi.spyOn(navigator.storage, "persisted").mockResolvedValue(true);
       vi.spyOn(navigator.storage, "estimate").mockRejectedValue(new TypeError());
-    }
+    },
+  },
+])(
+  "keeps backup available without an estimate ($mode)",
+  async ({ stubStorage, expectedMessage }) => {
+    await workspace();
+    stubStorage();
     await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
     await expect.element(page.getByText(/サイト全体の使用量を確認できません/)).toBeVisible();
-    await expect
-      .element(
-        page.getByText(
-          mode === "unsupported" ? /永続化を申請できません/ : /永続化が許可されています/,
-        ),
-      )
-      .toBeVisible();
+    await expect.element(page.getByText(expectedMessage)).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "永続化を申請" }))
       .not.toBeInTheDocument();
@@ -356,3 +366,25 @@ it("warns about unsynced changes even when the persistence check fails", async (
   flushSync(() => useVault.setState({ pending: 0 }));
   await expect.element(page.getByText(/未同期の変更が/)).not.toBeInTheDocument();
 });
+
+function createSettingsDevicesFetch() {
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/sync?cursor=0": () => Response.json({ events: [], cursor: 0, more: false }),
+      "/api/sessions": () => Response.json([managedSession()]),
+    },
+    () => Response.json([]),
+  );
+}
+
+function isDeviceOrSessionEndpoint(path: unknown) {
+  return path === "/api/devices" || path === "/api/sessions";
+}
+
+function partitionTabs(tabs: HTMLButtonElement[]) {
+  return {
+    selected: tabs.filter((tab) => tab.getAttribute("aria-selected") === "true"),
+    unselected: tabs.filter((tab) => tab.getAttribute("aria-selected") !== "true"),
+  };
+}

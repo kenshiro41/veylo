@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { registerServiceWorker } from "@/application/lifecycle/browser-lifecycle.client";
 import { sanitizePostHogEvent } from "@/application/observability/error-tracking-sanitize.client";
 import {
@@ -189,20 +189,15 @@ it("captures React Error Boundary crashes without leaking decrypted DOM text", a
   const resetSpy = vi.fn(() => {
     shouldThrow = false;
   });
-  function BrokenComponent() {
-    if (shouldThrow) throw new Error("Render crash with decrypted note body");
-    return createElement("div", { className: "recovered" }, "復帰完了");
-  }
+  const BrokenComponent = createBrokenComponent(() => shouldThrow);
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-  try {
-    flushSync(() =>
-      root?.render(
-        createElement(AppErrorBoundary, { onReset: resetSpy }, createElement(BrokenComponent)),
-      ),
-    );
-  } finally {
-    consoleError.mockRestore();
-  }
+  onTestFinished(() => consoleError.mockRestore());
+  flushSync(() =>
+    root?.render(
+      createElement(AppErrorBoundary, { onReset: resetSpy }, createElement(BrokenComponent)),
+    ),
+  );
+  consoleError.mockRestore();
   await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(container.textContent).toContain("画面の表示中に問題が発生しました");
   expect(container.textContent).not.toContain("decrypted note body");
@@ -250,6 +245,9 @@ it("classifies IndexedDB, Crypto, Service Worker, and Sync errors with fixed saf
 
   const swReport = vi.fn();
   const originalSw = navigator.serviceWorker;
+  onTestFinished(() => {
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: originalSw });
+  });
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
     value: {
@@ -258,12 +256,9 @@ it("classifies IndexedDB, Crypto, Service Worker, and Sync errors with fixed saf
       }),
     },
   });
-  try {
-    registerServiceWorker(swReport);
-    await vi.waitFor(() => expect(swReport).toHaveBeenCalledTimes(1));
-  } finally {
-    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: originalSw });
-  }
+  registerServiceWorker(swReport);
+  await vi.waitFor(() => expect(swReport).toHaveBeenCalledTimes(1));
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: originalSw });
 
   await captureFrontendException(new ApiError(503, { error: "REQUEST_FAILED" }));
   await captureFrontendException(new ApiError(409, { error: "SYNC_ROLLBACK" }));
@@ -328,7 +323,8 @@ it("strips all sensitive data from exception payloads", async () => {
     operation: "idb_save",
   });
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  const rawPayload = sentBodies[0] ?? "";
+  expect(sentBodies).toHaveLength(1);
+  const rawPayload = sentBodies[0];
   for (const secretValue of secrets) expect(rawPayload).not.toContain(secretValue);
   expect(captured).toMatchObject({
     properties: {
@@ -353,7 +349,8 @@ it("strips all sensitive data from exception payloads", async () => {
       ],
     },
   });
-  if (captured) expect(sanitizePostHogEvent({ ...captured, api_key: "invalid_key" })).toBeNull();
+  assert(captured);
+  expect(sanitizePostHogEvent({ ...captured, api_key: "invalid_key" })).toBeNull();
 });
 
 it("ignores browser extension exceptions, user cancellations, and locked/offline guards", async () => {
@@ -445,3 +442,10 @@ it("reports empty-body 502/503 API failures with their HTTP status and ignores 4
     });
   }
 });
+
+function createBrokenComponent(shouldThrow: () => boolean) {
+  return function BrokenComponent() {
+    if (shouldThrow()) throw new Error("Render crash with decrypted note body");
+    return createElement("div", { className: "recovered" }, "復帰完了");
+  };
+}

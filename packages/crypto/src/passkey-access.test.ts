@@ -1,5 +1,5 @@
 import { parse } from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { encryptedItemSchema, keyBundleSchema } from "@veylo/shared";
 import legacyBackup from "../../../tests/fixtures/legacy-backup.json";
 import { legacyRecoveryKey } from "./crypto.fixture";
@@ -75,7 +75,7 @@ it("removes spare passkey wraps while forbidding removing the last credential, a
   expect(removed.passkeyAccess?.credentials.map((entry) => entry.id)).toEqual([second.id]);
   await expect(unlockWithPasskey(removed, first)).rejects.toThrow("開けません");
   await expect(unlockWithPasskey(removed, second)).resolves.toBeInstanceOf(Map);
-  if (!removed.passkeyAccess) throw new Error("passkeyAccess missing");
+  assert(removed.passkeyAccess, "passkeyAccess missing");
   const { keyVersion: _ignored, ...legacyPasskeyAccess } = removed.passkeyAccess;
   await expect(
     unlockWithPasskey({ ...removed, passkeyAccess: legacyPasskeyAccess }, second),
@@ -104,7 +104,7 @@ it("rejects an authenticated credential wrap that does not contain a 256-bit key
     new Uint8Array(16),
     JSON.stringify(["veylo", 1, "vault-access", bundle.id, first.id]),
   );
-  if (!bundle.passkeyAccess) throw new Error("passkey setup did not produce wraps");
+  assert(bundle.passkeyAccess, "passkey setup did not produce wraps");
   await expect(
     unlockWithPasskey(
       {
@@ -140,27 +140,31 @@ it("zeroizes transient decrypted VAK buffers after addPasskeyWrapWithAccessKey v
   const first = await credential("first");
   const initial = await setupVault(generateRecoveryKey(), first);
   const second = await credential("second");
+  const decryptedKeyBuffers = spyDecrypted32ByteBuffers();
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    initial.vakBytes.fill(0);
+    initial.keys.clear();
+  });
+  const updated = await addPasskeyWrapWithAccessKey(
+    initial.bundle,
+    initial.vakBytes,
+    second,
+    initial.keys,
+  );
+  expect(decryptedKeyBuffers.length).toBeGreaterThan(0);
+  expect(decryptedKeyBuffers.every((buf) => buf.every((byte) => byte === 0))).toBe(true);
+  const opened = await unlockWithPasskey(updated, second);
+  opened.clear();
+});
+
+function spyDecrypted32ByteBuffers() {
   const originalDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
   const decryptedKeyBuffers: Uint8Array[] = [];
-  const decryptSpy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
     const buffer = await originalDecrypt(...args);
     if (buffer.byteLength === 32) decryptedKeyBuffers.push(new Uint8Array(buffer));
     return buffer;
   });
-  try {
-    const updated = await addPasskeyWrapWithAccessKey(
-      initial.bundle,
-      initial.vakBytes,
-      second,
-      initial.keys,
-    );
-    expect(decryptedKeyBuffers.length).toBeGreaterThan(0);
-    expect(decryptedKeyBuffers.every((buf) => buf.every((byte) => byte === 0))).toBe(true);
-    const opened = await unlockWithPasskey(updated, second);
-    opened.clear();
-  } finally {
-    decryptSpy.mockRestore();
-    initial.vakBytes.fill(0);
-    initial.keys.clear();
-  }
-});
+  return decryptedKeyBuffers;
+}

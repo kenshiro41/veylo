@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { synchronize } from "./index";
 import { encrypted, registerFixtureHooks, server, store } from "./sync.fixture";
 
@@ -17,11 +17,13 @@ it("keeps the verified prefix and replays the uncommitted page safely", async ()
   await db.meta.put({ key: "cursor", value: 0 });
   const pullOnly = { pull: transport.pull.bind(transport) };
 
-  await expect(
-    synchronize(db, pullOnly, undefined, async (item) => {
-      if (item.id === second.id) throw new Error("validation interrupted");
-    }),
-  ).rejects.toThrow("validation interrupted");
+  const validate = vi
+    .fn<() => Promise<true>>()
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("validation interrupted"));
+  await expect(synchronize(db, pullOnly, undefined, validate)).rejects.toThrow(
+    "validation interrupted",
+  );
 
   expect((await db.items.get(first.id))?.item).toEqual(first);
   expect(await db.revisions.get(first.revisionId)).toMatchObject({ version: 1 });
@@ -48,16 +50,11 @@ it("rolls back the entire validated batch on a later revision write failure", as
   await transport.push({ id: first.revisionId, item: first, baseVersion: 0 });
   await transport.push({ id: second.revisionId, item: second, baseVersion: 0 });
   await db.meta.put({ key: "cursor", value: 0 });
-  const fail = (key: string) => {
-    if (key === second.revisionId) throw new DOMException("disk full", "QuotaExceededError");
-  };
-
+  const fail = failRevisionWriteForKey(second.revisionId);
   db.revisions.hook("creating", fail);
-  try {
-    await expect(synchronize(db, transport)).rejects.toThrow("disk full");
-  } finally {
-    db.revisions.hook("creating").unsubscribe(fail);
-  }
+  onTestFinished(() => db.revisions.hook("creating").unsubscribe(fail));
+  await expect(synchronize(db, transport)).rejects.toThrow("disk full");
+  db.revisions.hook("creating").unsubscribe(fail);
   expect(await db.items.count()).toBe(0);
   expect(await db.revisions.count()).toBe(0);
   expect(await db.conflicts.count()).toBe(0);
@@ -68,3 +65,9 @@ it("rolls back the entire validated batch on a later revision write failure", as
   expect(await db.revisions.count()).toBe(2);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
 });
+
+function failRevisionWriteForKey(targetKey: string) {
+  return (key: string) => {
+    if (key === targetKey) throw new DOMException("disk full", "QuotaExceededError");
+  };
+}

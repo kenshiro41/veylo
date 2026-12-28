@@ -148,13 +148,9 @@ it("recovers from lost ACK via idempotent retry and preserves concurrent edits",
   await save(item);
   const queued = requireValue((await currentDb().queue.toArray())[0]);
   const events: SyncEvent[] = [];
-  let dropAck = true;
+  const dropState = { dropAck: true };
   const attempts = installCasMock(events, {
-    shouldDrop: () => {
-      if (!dropAck) return false;
-      dropAck = false;
-      return true;
-    },
+    shouldDrop: createSingleDropPredicate(dropState),
   });
 
   useVault.setState({ session: testSession() });
@@ -168,7 +164,7 @@ it("recovers from lost ACK via idempotent retry and preserves concurrent edits",
   expect(await currentDb().queue.count()).toBe(0);
 
   // Concurrent local edit entering queue during a lost ACK resolves cleanly via 409 merge.
-  dropAck = true;
+  dropState.dropAck = true;
   await save({ ...item, title: "first edit" });
   await expect(syncNow()).rejects.toThrow("Simulated network drop");
   await save({ ...item, title: "concurrent edit after lost ack" });
@@ -191,21 +187,14 @@ it("handles out-of-order and duplicate events idempotently without timestamp rel
 
   const ev1 = syncEvent(e1, 1, 1);
   const ev2 = syncEvent(e2, 2, 2);
-  let phase = 0;
-  mockApi((path) => {
-    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-    if (phase === 0) return { events: [ev2, ev1], cursor: 2, more: false };
-    if (phase === 1) return { events: [ev1, ev1], cursor: 1, more: false };
-    const cursor = Number(new URL(path, "http://localhost").searchParams.get("cursor"));
-    const page = [ev1, ev2].filter((event) => event.cursor > cursor);
-    return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
-  });
+  const phaseState = { phase: 0 };
+  mockApi(createPhasedOrderHandler(phaseState, ev1, ev2));
 
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("一致しません");
-  phase = 1;
+  phaseState.phase = 1;
   await expect(syncNow()).rejects.toThrow("順序が不正");
-  phase = 2;
+  phaseState.phase = 2;
   await syncNow();
   expect(useVault.getState().items[0].title).toBe("v2");
   // Duplicate delivery on already-applied revision is idempotent.
@@ -296,11 +285,7 @@ it("recovers cleanly after 50 offline remote revisions and concurrent local edit
 
   for (let rev = 2; rev <= 51; rev++) {
     const cur = readPage(peerDoc);
-    editPage(peerDoc, {
-      ...cur,
-      ...(rev === 51 ? { tags: ["peer-tag"] } : {}),
-      blocks: [paragraph("p1", `start r${rev}`)],
-    });
+    editPage(peerDoc, buildRevisionUpdate(cur, rev));
     const enc = await encryptItem(key, vault.id, 1, item.id, snapshotPage(peerDoc));
     events.push(syncEvent(enc, rev, rev));
   }
@@ -345,11 +330,7 @@ it("quarantines corrupt compressed payloads, unknown versions, and decompression
     const badItem = await sealRawItemPayload(key, baseRow.item, badBytes);
     const ev = syncEvent(badItem, cursor + 1, cursor);
     cursor++;
-    mockApi((path) =>
-      path === "/api/keys"
-        ? { bundle: initial.bundle, version: 1 }
-        : { events: [ev], cursor: ev.cursor, more: false },
-    );
+    mockApi(createSingleEventHandler(ev));
     useVault.setState({ session: testSession() });
     await syncNow();
     expect((await currentDb().items.get(item.id))?.item).toEqual(baseRow.item);
@@ -362,11 +343,7 @@ it("quarantines corrupt compressed payloads, unknown versions, and decompression
   const repaired = await encryptItem(key, vault.id, 1, item.id, snapshotPage(repairedDoc));
   repairedDoc.doc.destroy();
   const repairedEv = syncEvent(repaired, cursor + 1, cursor);
-  mockApi((path) =>
-    path === "/api/keys"
-      ? { bundle: initial.bundle, version: 1 }
-      : { events: [repairedEv], cursor: repairedEv.cursor, more: false },
-  );
+  mockApi(createSingleEventHandler(repairedEv));
   await syncNow();
   expect(useVault.getState().items[0].title).toBe("repaired title");
 });
@@ -436,3 +413,37 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   expect(titles).toEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));
   rotatedKeys.clear();
 });
+
+function createSingleDropPredicate(state: { dropAck: boolean }) {
+  return () => {
+    if (!state.dropAck) return false;
+    state.dropAck = false;
+    return true;
+  };
+}
+
+function createPhasedOrderHandler(state: { phase: number }, ev1: SyncEvent, ev2: SyncEvent) {
+  return (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    if (state.phase === 0) return { events: [ev2, ev1], cursor: 2, more: false };
+    if (state.phase === 1) return { events: [ev1, ev1], cursor: 1, more: false };
+    const cursor = Number(new URL(path, "http://localhost").searchParams.get("cursor"));
+    const page = [ev1, ev2].filter((event) => event.cursor > cursor);
+    return { events: page, cursor: page.at(-1)?.cursor ?? cursor, more: false };
+  };
+}
+
+function buildRevisionUpdate(cur: ReturnType<typeof readPage>, rev: number) {
+  return {
+    ...cur,
+    ...(rev === 51 ? { tags: ["peer-tag"] } : {}),
+    blocks: [paragraph("p1", `start r${rev}`)],
+  };
+}
+
+function createSingleEventHandler(ev: SyncEvent) {
+  return (path: string) =>
+    path === "/api/keys"
+      ? { bundle: initial.bundle, version: 1 }
+      : { events: [ev], cursor: ev.cursor, more: false };
+}

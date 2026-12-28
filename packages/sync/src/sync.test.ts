@@ -36,9 +36,7 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   const bad = encrypted(good.id);
   const event = await transport.push({ id: bad.revisionId, item: bad, baseVersion: 1 });
   event.version = 999;
-  const validate = async (item: EncryptedItem) =>
-    item.revisionId === bad.revisionId ? ("unauthenticated" as const) : true;
-  await synchronize(db, transport, undefined, validate);
+  await synchronize(db, transport, undefined, async () => "unauthenticated");
   expect(await db.items.get(good.id)).toEqual({
     id: good.id,
     item: local,
@@ -54,20 +52,28 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   const repair = { item: repaired, mutationId: repaired.revisionId, version: 3, cursor: 3 };
   transport.events.push(repair);
   transport.items.set(good.id, repair);
-  await synchronize(db, transport, undefined, validate);
+  await synchronize(db, transport, undefined, async () => true);
   expect((await db.conflicts.get(good.id))?.remote).toEqual(repaired);
   expect((await db.conflicts.get(good.id))?.version).toBe(3);
   expect(await db.queue.toArray()).toEqual(queued);
   expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toEqual({ item: bad });
 });
-it.for(["pull", "conflict"])(
-  "keeps the cursor, trusted state and outbox if an unauthenticated %s cannot be persisted",
-  async (channel) => {
+it.for([
+  { channel: "pull", prepare: async () => {} },
+  {
+    channel: "conflict",
+    prepare: async (db: ReturnType<typeof store>, itemId: string) => {
+      await db.save(encrypted(itemId));
+    },
+  },
+])(
+  "keeps the cursor, trusted state and outbox if an unauthenticated $channel cannot be persisted",
+  async ({ prepare }) => {
     const db = store();
     const transport = server();
     const bad = encrypted();
     await transport.push({ id: bad.revisionId, item: bad, baseVersion: 0 });
-    if (channel === "conflict") await db.save(encrypted(bad.id));
+    await prepare(db, bad.id);
     const before = await db.items.toArray();
     const queued = await db.queue.toArray();
     db.meta.hook("creating", fail);

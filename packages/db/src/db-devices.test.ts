@@ -1,9 +1,13 @@
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { requireValue } from "../../../tests/fixtures/required";
 import { registerFixtureHooks, accounts, items, register, mutation } from "./db.fixture";
 import { database, schema } from "./index";
 registerFixtureHooks();
+
+function isFulfilledTrue(result: PromiseSettledResult<boolean>) {
+  return result.status === "fulfilled" && result.value;
+}
 it("preserves the last approved device and its sessions, including concurrent revocations", async () => {
   const input = await register();
   await register(); // Another account's device cannot keep this account accessible.
@@ -30,7 +34,7 @@ it("preserves the last approved device and its sessions, including concurrent re
     accounts.changeDevice(input.bundle.id, input.deviceId, "revoke"),
     accounts.changeDevice(input.bundle.id, second.id, "revoke"),
   ]);
-  expect(results.filter((r) => r.status === "fulfilled" && r.value)).toHaveLength(1);
+  expect(results.filter(isFulfilledTrue)).toHaveLength(1);
   expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
   expect(
     (await accounts.listDevices(input.bundle.id)).filter((d) => d.status === "approved"),
@@ -159,7 +163,8 @@ it("rejects competing payloads that reuse a mutation ID even when neither initia
   expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
   const rejected = results.find((result) => result.status === "rejected");
   const reason: unknown = rejected?.reason;
-  expect(reason instanceof Error && reason.message).toContain("MUTATION_REUSE");
+  assert(reason instanceof Error);
+  expect(reason.message).toContain("MUTATION_REUSE");
   expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(1);
 });
 it("uses one indexed query for page candidates and their ciphertext", async () => {
@@ -170,25 +175,22 @@ it("uses one indexed query for page candidates and their ciphertext", async () =
   await items.push(other.bundle.id, mutation(other.bundle.vaults[0].id));
   const prepare = d1.prepare.bind(d1);
   const queries = vi.spyOn(d1, "prepare");
-  try {
-    const page = await items.pull(owner.bundle.id, 0);
-    expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);
-    expect(queries).toHaveBeenCalledTimes(1);
-    const statement = requireValue(queries.mock.results[0]);
-    if (statement.type !== "return") throw new Error("Query preparation failed");
-    const { sql, params } = statement.value;
-    const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
-      .bind(...params)
-      .all<{ detail: string }>();
-    const details = plan.results.map((row) => row.detail).join("\n");
-    expect(details).toContain(
-      "INDEX events_user_scope_cursor (user_id=? AND workspace_id=? AND cursor>?)",
-    );
-    expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
-    expect(details).not.toMatch(/\bSCAN (i|sync_events)\b/);
-  } finally {
-    queries.mockRestore();
-  }
+  onTestFinished(() => queries.mockRestore());
+  const page = await items.pull(owner.bundle.id, 0);
+  expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);
+  expect(queries).toHaveBeenCalledTimes(1);
+  const statement = requireValue(queries.mock.results[0]);
+  assert(statement.type === "return", "Query preparation failed");
+  const { sql, params } = statement.value;
+  const plan = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+    .bind(...params)
+    .all<{ detail: string }>();
+  const details = plan.results.map((row) => row.detail).join("\n");
+  expect(details).toContain(
+    "INDEX events_user_scope_cursor (user_id=? AND workspace_id=? AND cursor>?)",
+  );
+  expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
+  expect(details).not.toMatch(/\bSCAN (i|sync_events)\b/);
 });
 it("paginates ordered events without omissions and rejects a cursor beyond account history", async () => {
   const input = await register();
@@ -196,13 +198,14 @@ it("paginates ordered events without omissions and rejects a cursor beyond accou
   const id = crypto.randomUUID();
   expect(await items.pull(input.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
   await expect(items.pull(input.bundle.id, 1)).rejects.toThrow("SYNC_ROLLBACK");
-  for (let version = 0; version < 102; version++) {
+  for (let version = 0; version < 100; version++) {
     await items.push(input.bundle.id, mutation(vaultId, id, version));
-    if (version === 99) {
-      const exactPage = await items.pull(input.bundle.id, 0);
-      expect(exactPage.events).toHaveLength(100);
-      expect(exactPage.more).toBe(false);
-    }
+  }
+  const exactPage = await items.pull(input.bundle.id, 0);
+  expect(exactPage.events).toHaveLength(100);
+  expect(exactPage.more).toBe(false);
+  for (let version = 100; version < 102; version++) {
+    await items.push(input.bundle.id, mutation(vaultId, id, version));
   }
   const first = await items.pull(input.bundle.id, 0);
   expect(first.events).toHaveLength(100);

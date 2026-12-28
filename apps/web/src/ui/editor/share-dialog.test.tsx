@@ -61,9 +61,8 @@ it("共有鍵を発行時だけ表示し、停止時にリンクを消去する"
   const file = { type: "image/png", data: "AQID" };
   fixture.file.mockResolvedValue(file);
   let posted: unknown;
-  const fetch = vi.fn((_url: string, init: RequestInit) => {
-    if (init.method === "POST") posted = JSON.parse(v.parse(v.string(), init.body));
-    return Promise.resolve(Response.json({ shares: [] }));
+  const fetch = createShareDialogFetch((body) => {
+    posted = body;
   });
   vi.stubGlobal("fetch", fetch);
   const host = document.body.appendChild(document.createElement("div"));
@@ -118,3 +117,10 @@ it("外部画像の自動取得と、添付の処理中にロックされたメ�
   await expect(publishShare(vaultId, pageId, null)).rejects.toThrow("ページが変更");
   expect(send).not.toHaveBeenCalled();
 });
+
+function createShareDialogFetch(onPost: (body: unknown) => void) {
+  return vi.fn((_url: string, init: RequestInit) => {
+    if (init.method === "POST") onPost(JSON.parse(v.parse(v.string(), init.body)));
+    return Promise.resolve(Response.json({ shares: [] }));
+  });
+}

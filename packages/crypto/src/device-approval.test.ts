@@ -64,32 +64,38 @@ const keys: KeyResponse = {
   version: 1,
 };
 
+const expectedRequestMac = PQ_REVIEW
+  ? "-NvG4bwFV-trrGT6QfNg3zoQJ68b5oYrM6DJqywujMM"
+  : "xFGsk_fiERd3oZCJzdHNtiSy28mnD-Q1J1Nkt-dqlO0";
+const alternateTargetEncryptPublicKey = PQ_REVIEW ? approver.encryptPublicKey : "C".repeat(40);
+const expectedConfirmationMac = PQ_REVIEW
+  ? "1iAiP8XVnjBSKDCu4AxUSQqn2d74G99t5tSy8w7uSNs"
+  : "GhsBKGOkSzRFIMtvqXs-fMfOC3ZA8VHB5dvjS6rCSX8";
+const expectedNestedConfirmationMac = PQ_REVIEW
+  ? "xhJWK3D4r8trNOjBxI5jPF3IFIqopbkgTm8fOU_bYoA"
+  : "yzmNyfTPtVi1k4p9oKFt42e2nk2aYaQeIPAGw7FUWrs";
+
 // Fixed byte-level vectors independently calculated with RFC 5869 HMAC-SHA-256.
 // Public key strings here exercise transcript encoding, not elliptic-curve validation.
 it("authenticates a fixed request and rejects another secret or target key", async () => {
-  const mac = PQ_REVIEW
-    ? "-NvG4bwFV-trrGT6QfNg3zoQJ68b5oYrM6DJqywujMM"
-    : "xFGsk_fiERd3oZCJzdHNtiSy28mnD-Q1J1Nkt-dqlO0";
-  expect(await signApprovalRequest(secret, request)).toBe(mac);
-  expect(await verifyApprovalRequestMac(secret, request, mac)).toBe(true);
-  expect(await verifyApprovalRequestMac("A".repeat(43), request, mac)).toBe(false);
+  expect(await signApprovalRequest(secret, request)).toBe(expectedRequestMac);
+  expect(await verifyApprovalRequestMac(secret, request, expectedRequestMac)).toBe(true);
+  expect(await verifyApprovalRequestMac("A".repeat(43), request, expectedRequestMac)).toBe(false);
   expect(
     await verifyApprovalRequestMac(
       secret,
       {
         ...request,
-        targetEncryptPublicKey: PQ_REVIEW ? approver.encryptPublicKey : "C".repeat(40),
+        targetEncryptPublicKey: alternateTargetEncryptPublicKey,
       },
-      mac,
+      expectedRequestMac,
     ),
   ).toBe(false);
 });
 
 it("authenticates the confirmation and detects key bundle or Grant changes", async () => {
   const input = { request, approver, grant, keys };
-  const mac = PQ_REVIEW
-    ? "1iAiP8XVnjBSKDCu4AxUSQqn2d74G99t5tSy8w7uSNs"
-    : "GhsBKGOkSzRFIMtvqXs-fMfOC3ZA8VHB5dvjS6rCSX8";
+  const mac = expectedConfirmationMac;
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   expect(await verifyApprovalConfirmationMac(secret, input, mac)).toBe(true);
   expect(
@@ -144,9 +150,7 @@ it("normalizes nested histories, credentials, and omitted optional/default field
     },
   };
   const input = { request, approver, grant, keys: nestedKeys };
-  const mac = PQ_REVIEW
-    ? "xhJWK3D4r8trNOjBxI5jPF3IFIqopbkgTm8fOU_bYoA"
-    : "yzmNyfTPtVi1k4p9oKFt42e2nk2aYaQeIPAGw7FUWrs";
+  const mac = expectedNestedConfirmationMac;
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   const normalized = {
     ...nestedKeys,

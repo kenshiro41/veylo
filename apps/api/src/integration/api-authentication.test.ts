@@ -150,23 +150,29 @@ it("binds challenges and limits reauth allowCredentials to the current user with
     expect.objectContaining({ purpose: "login", userId, sessionId: null }) as unknown,
   );
 });
-it.for(["login", "reauth"] as const)(
-  "rejects invalid user handles during %s without side effects",
-  async (purpose) => {
+function commonInvalidUserHandleResponses() {
+  return [
+    undefined,
+    null,
+    { userHandle: null },
+    { userHandle: 123 },
+    { userHandle: "" },
+    { userHandle: userId },
+    { userHandle: btoa(crypto.randomUUID()) },
+    { userHandle: `${btoa(userId)}=` },
+    { userHandle: ` ${btoa(userId)}` },
+  ];
+}
+
+it.for([
+  { purpose: "login" as const, extraResponses: [{}] },
+  { purpose: "reauth" as const, extraResponses: [] },
+])(
+  "rejects invalid user handles during $purpose without side effects",
+  async ({ purpose, extraResponses }) => {
     authentication();
     const { deviceProof } = await makeDeviceProof(purpose, "challenge");
-    const invalidResponses = [
-      undefined,
-      null,
-      ...(purpose === "login" ? [{}] : []),
-      { userHandle: null },
-      { userHandle: 123 },
-      { userHandle: "" },
-      { userHandle: userId },
-      { userHandle: btoa(crypto.randomUUID()) },
-      { userHandle: `${btoa(userId)}=` },
-      { userHandle: ` ${btoa(userId)}` },
-    ];
+    const invalidResponses = [...extraResponses, ...commonInvalidUserHandleResponses()];
     for (const response of invalidResponses) {
       expect(
         await result(
@@ -234,12 +240,16 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
     ),
   ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
 });
-it.for(["login", "reauth"] as const)(
-  "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified %s assertions",
-  async (purpose) => {
+it.for([
+  { purpose: "login" as const, sessionId: (): string | null => null },
+  { purpose: "reauth" as const, sessionId: (): string | null => session.id },
+])(
+  "conceals credential existence by returning PASSKEY_INVALID before ACCOUNT_MISMATCH on unverified $purpose assertions",
+  async ({ purpose, sessionId }) => {
     authentication();
     const { deviceProof } = await makeDeviceProof(purpose, "challenge");
     const otherUserId = crypto.randomUUID();
+    const challengeSessionId = sessionId();
 
     // 1. Unregistered credential -> PASSKEY_INVALID
     accounts.passkey.mockResolvedValueOnce(undefined);
@@ -257,7 +267,7 @@ it.for(["login", "reauth"] as const)(
     // 2. Registered credential belonging to another account + invalid signature -> PASSKEY_INVALID (not ACCOUNT_MISMATCH)
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: purpose === "reauth" ? session.id : null,
+      sessionId: challengeSessionId,
       deviceId,
       challenge: "challenge",
     });
@@ -276,7 +286,7 @@ it.for(["login", "reauth"] as const)(
     // 3. Registered credential belonging to another account + verified: false -> PASSKEY_INVALID
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: purpose === "reauth" ? session.id : null,
+      sessionId: challengeSessionId,
       deviceId,
       challenge: "challenge",
     });
@@ -295,7 +305,7 @@ it.for(["login", "reauth"] as const)(
     // 4. Registered credential belonging to another account + valid signature -> ACCOUNT_MISMATCH
     accounts.consumeChallenge.mockResolvedValueOnce({
       userId: otherUserId,
-      sessionId: purpose === "reauth" ? session.id : null,
+      sessionId: challengeSessionId,
       deviceId,
       challenge: "challenge",
     });
@@ -630,9 +640,12 @@ it("creates pending devices when no cookie is present and fails if persistence c
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }) as unknown,
   );
 });
-it.for(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
+it.for([
+  ["SESSION_EXPIRED", 401],
+  ["REAUTH_REQUIRED", 403],
+] as const)(
   "reports %s when authorization expires before attachment storage",
-  async (error) => {
+  async ([error, status]) => {
     const item = encryptedItem({ vaultId: bundle.vaults[0].id });
     const asset = {
       id: item.id,
@@ -643,7 +656,7 @@ it.for(["SESSION_EXPIRED", "REAUTH_REQUIRED"])(
     };
     accounts.assertAuthorized.mockRejectedValueOnce(new Error(error));
     expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
-      status: error === "SESSION_EXPIRED" ? 401 : 403,
+      status,
       body: { error },
     });
     expect(files.put).not.toHaveBeenCalled();
@@ -1071,9 +1084,12 @@ it("falls back to safe non-empty error codes when routes throw HTTPException wit
     body: { error: "NOT_FOUND" },
   });
 });
-it.for([true, false])(
-  "binds only the erasure challenge to the rotated session (accepted %s)",
-  async (accepted) => {
+it.for([
+  { accepted: true, expectedStatus: 200 },
+  { accepted: false, expectedStatus: 409 },
+])(
+  "binds only the erasure challenge to the rotated session (accepted $accepted)",
+  async ({ accepted, expectedStatus }) => {
     env.ACCOUNT_ERASURE = "review";
     env.ERASURE_LEDGER = { ...files };
     authentication();
@@ -1091,7 +1107,7 @@ it.for([true, false])(
       "POST",
       authHeaders,
     );
-    expect(response.status).toBe(accepted ? 200 : 409);
+    expect(response.status).toBe(expectedStatus);
     expect(vi.mocked(authorizeErasure).mock.lastCall?.[1]).toMatchObject({
       requestId,
       userId,

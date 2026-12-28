@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import { sealRuntimeVak } from "@/application/devices/device-identity.client";
 import {
   initPostHogErrorTracking,
@@ -26,7 +26,7 @@ import { api, ApiError } from "../packages/api-client/src/index";
 import { createItem } from "../packages/core/src/index";
 import { encryptItem, newWorkspace, setupSyncedVault } from "../packages/crypto/src/index";
 import { registerAccount } from "../packages/storage/src/index";
-import { requestPath } from "./fixtures/http";
+import { routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -222,25 +222,13 @@ it("clears sealedVak on failed restore and clears uncommitted keys on interrupte
 it("zeroes decrypted attachment plaintext bytes even when locked mid-decryption", async () => {
   const item = createItem();
   const ref = await uploadAttachment(new File(["sensitive bytes"], "secret.bin"), item);
-  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-  let plaintextBuffer: ArrayBuffer | undefined;
-  let calls = 0;
-  vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
-    const buffer = await origDecrypt(...args);
-    calls++;
-    if (calls === 2) {
-      plaintextBuffer = buffer;
-      await lockVault();
-    }
-    return buffer;
-  });
+  const getPlaintextBuffer = captureSecondDecryptAndLock();
   await expect(attachmentUrl(ref)).rejects.toThrow("ロック");
-  expect(plaintextBuffer).toBeDefined();
-  if (plaintextBuffer) {
-    expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
-      Array.from({ length: plaintextBuffer.byteLength }, () => 0),
-    );
-  }
+  const plaintextBuffer = getPlaintextBuffer();
+  assert(plaintextBuffer, "Expected second decrypt buffer to be captured");
+  expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
+    Array.from({ length: plaintextBuffer.byteLength }, () => 0),
+  );
 });
 
 it("prevents stale refreshSession responses from resurrecting a cleared cloud session", async () => {
@@ -273,16 +261,7 @@ it("keeps Account A local data and outbox intact when a foreign account is rejec
   let activeUser = initial.bundle.id;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string | URL | Request) => {
-      const path = requestPath(input);
-      if (path === "/api/me") {
-        return Response.json({ userId: activeUser, deviceId: crypto.randomUUID(), approved: true });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/logout") return Response.json({ ok: true });
-      return Response.json({ events: [], cursor: 0, more: false });
-    }),
+    createActiveUserSessionFetch(() => activeUser),
   );
   expect(await checkApproval()).toBe(true);
   await save(itemA);
@@ -581,18 +560,7 @@ it.for([
     });
     try {
       const stubFetch = (status: number, body: string) =>
-        vi.stubGlobal(
-          "fetch",
-          vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-            const url =
-              typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-            if (url.endsWith("/i/v0/e/?ip=0")) {
-              if (typeof init?.body === "string") sentPayloads.push(init.body);
-              return Response.json({ status: 1 });
-            }
-            return new Response(body, { status, headers: { "Content-Type": "text/html" } });
-          }),
-        );
+        vi.stubGlobal("fetch", createPostHogOrHtmlFetch(sentPayloads, status, body));
 
       useVault.setState({ session: { ...testSession(true), userId: bundle.id } });
       stubFetch(401, body401);
@@ -648,101 +616,34 @@ it.for([
   },
 );
 
-it.for([
-  "workspace-load-queued",
-  "workspace-load-mid-encrypt",
-  "account-change",
-  "phase-locked",
-] as const)(
+it.for(["workspace-load-queued", "workspace-load-mid-encrypt"] as const)(
+  "treats movePage interrupted by %s as locked and falls back to personal workspace",
+  async (mode) => {
+    const { error, sentPayloads, personalId, saveFailed, workspaceId } =
+      await runInterruptedMoveCase(mode);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ message: "保管庫はロックされています" });
+    expect(saveFailed).toBe(false);
+    expect(workspaceId).toBe(personalId);
+    expect(sentPayloads).toHaveLength(0);
+  },
+);
+
+it.for(["account-change", "phase-locked"] as const)(
   "treats movePage interrupted by %s as locked without setting saveFailed or sending PostHog exceptions",
   async (mode) => {
-    const { runtime, actions, store, bundle, cleanup } = await seedSyncedIsolatedVault();
-    const sentPayloads: string[] = [];
-    const posthogFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
-        sentPayloads.push(init.body);
-      }
-      return Response.json({ status: 1 });
-    });
-    vi.stubGlobal("fetch", posthogFetch);
-    let posthogCleanup: (() => void) | undefined;
-    try {
-      useVault.setState({ session: null });
-      const shared = await newWorkspace(bundle, runtime.keys, "Shared");
-      await store.meta.put({ key: "workspaces", value: [shared] });
-      await actions.workspaces.loadWorkspaces(false);
-      await actions.workspaces.switchWorkspace(shared.id);
-
-      await actions.pages.add();
-      await actions.pages.add();
-      const [first, second] = useVault.getState().items;
-      posthogCleanup = initPostHogErrorTracking({
-        production: true,
-        apiKey: "phc_valid_project_key_12345",
-        dedupeWindowMs: 0,
-      });
-
-      let moving: Promise<void>;
-      if (mode === "workspace-load-mid-encrypt") {
-        let triggered = false;
-        const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-        vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
-          const buffer = await origEncrypt(...args);
-          if (!triggered) {
-            triggered = true;
-            await actions.workspaces.loadWorkspaces(true, []);
-          }
-          return buffer;
-        });
-        moving = actions.pages.movePage(second.id, first.id, "before");
-      } else {
-        const priorWrite = Promise.withResolvers<void>();
-        runtime.writes = priorWrite.promise;
-        moving = actions.pages.movePage(second.id, first.id, "before");
-        if (mode === "workspace-load-queued") {
-          await actions.workspaces.loadWorkspaces(true, []);
-        } else if (mode === "account-change") {
-          runtime.closeStore();
-        } else {
-          useVault.setState({ phase: "locked" });
-        }
-        priorWrite.resolve();
-      }
-
-      const error = await moving.catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(Error);
-      expect(error).toMatchObject({ message: "保管庫はロックされています" });
-      await Promise.resolve();
-      expect(useVault.getState().saveFailed).toBe(false);
-      if (mode === "workspace-load-queued" || mode === "workspace-load-mid-encrypt") {
-        expect(useVault.getState().workspaceId).toBe(bundle.vaults[0].id);
-      }
-
-      actions.errors.report(error);
-      await Promise.resolve();
-      expect(sentPayloads).toHaveLength(0);
-    } finally {
-      posthogCleanup?.();
-      resetPostHogErrorTracking();
-      await cleanup();
-    }
+    const { error, sentPayloads, saveFailed } = await runInterruptedMoveCase(mode);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ message: "保管庫はロックされています" });
+    expect(saveFailed).toBe(false);
+    expect(sentPayloads).toHaveLength(0);
   },
 );
 
 it("sets saveFailed and reports to PostHog when movePage fails within the same open generation", async () => {
   const { actions, store, cleanup } = await seedSyncedIsolatedVault();
   const sentPayloads: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
-        sentPayloads.push(init.body);
-      }
-      return Response.json({ status: 1 });
-    }),
-  );
+  vi.stubGlobal("fetch", createPostHogCaptureFetch(sentPayloads));
   const posthogCleanup = initPostHogErrorTracking({
     production: true,
     apiKey: "phc_valid_project_key_12345",
@@ -759,7 +660,7 @@ it("sets saveFailed and reports to PostHog when movePage fails within the same o
     );
     expect(useVault.getState().saveFailed).toBe(true);
     await vi.waitFor(() => expect(sentPayloads).toHaveLength(1));
-    expect(JSON.parse(sentPayloads[0] ?? "{}")).toMatchObject({
+    expect(JSON.parse(requireValue(sentPayloads[0]))).toMatchObject({
       event: "$exception",
       properties: {
         category: "indexeddb",
@@ -807,7 +708,10 @@ it("deletes using the latest hierarchy and edits after loading an uncached child
   }
 });
 
-it.for(["lock", "viewer"])("cancels deletion on %s during hydration", async (change) => {
+it.for([
+  { change: "lock" as const, expectedError: "ロック" },
+  { change: "viewer" as const, expectedError: "閲覧のみ" },
+])("cancels deletion on $change during hydration", async ({ change, expectedError }) => {
   const { actions, store, runtime, cleanup } = await seedSyncedIsolatedVault();
   try {
     const parent = createItem();
@@ -815,21 +719,142 @@ it.for(["lock", "viewer"])("cancels deletion on %s during hydration", async (cha
     await actions.pages.save(parent);
     await actions.pages.save(child);
     await store.queue.clear();
-    vi.spyOn(actions.sync, "hydratePages").mockImplementationOnce(async () => {
-      if (change === "lock") {
-        runtime.lockGeneration++;
-      } else {
-        useVault.setState((state) => ({
-          workspaces: state.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
-        }));
-      }
-    });
-    await expect(actions.pages.remove(parent)).rejects.toThrow(
-      change === "lock" ? "ロック" : "閲覧のみ",
+    vi.spyOn(actions.sync, "hydratePages").mockImplementationOnce(
+      createHydrationInterruption(change, runtime),
     );
+    await expect(actions.pages.remove(parent)).rejects.toThrow(expectedError);
     expect(useVault.getState()).toMatchObject({ items: [parent, child], unsaved: 0 });
     expect(await store.queue.count()).toBe(0);
   } finally {
     await cleanup();
   }
 });
+
+function captureSecondDecryptAndLock() {
+  const origDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+  let plaintextBuffer: ArrayBuffer | undefined;
+  let calls = 0;
+  vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+    const buffer = await origDecrypt(...args);
+    calls++;
+    if (calls === 2) {
+      plaintextBuffer = buffer;
+      await lockVault();
+    }
+    return buffer;
+  });
+  return () => plaintextBuffer;
+}
+
+function createActiveUserSessionFetch(getUser: () => string) {
+  return routeFetch({
+    "/api/me": () =>
+      Response.json({ userId: getUser(), deviceId: crypto.randomUUID(), approved: true }),
+    "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+    "/api/workspaces": () => Response.json([]),
+    "/api/logout": () => Response.json({ ok: true }),
+  });
+}
+
+function resolveFetchUrl(input: string | URL | Request) {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+function createPostHogOrHtmlFetch(sentPayloads: string[], status: number, body: string) {
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = resolveFetchUrl(input);
+    if (url.endsWith("/i/v0/e/?ip=0")) {
+      if (typeof init?.body === "string") sentPayloads.push(init.body);
+      return Response.json({ status: 1 });
+    }
+    return new Response(body, { status, headers: { "Content-Type": "text/html" } });
+  });
+}
+
+function createPostHogCaptureFetch(sentPayloads: string[]) {
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = resolveFetchUrl(input);
+    if (url.endsWith("/i/v0/e/?ip=0") && typeof init?.body === "string") {
+      sentPayloads.push(init.body);
+    }
+    return Response.json({ status: 1 });
+  });
+}
+
+async function runInterruptedMoveCase(
+  mode: "workspace-load-queued" | "workspace-load-mid-encrypt" | "account-change" | "phase-locked",
+) {
+  const { runtime, actions, store, bundle, cleanup } = await seedSyncedIsolatedVault();
+  const sentPayloads: string[] = [];
+  vi.stubGlobal("fetch", createPostHogCaptureFetch(sentPayloads));
+  let posthogCleanup: (() => void) | undefined;
+  try {
+    useVault.setState({ session: null });
+    const shared = await newWorkspace(bundle, runtime.keys, "Shared");
+    await store.meta.put({ key: "workspaces", value: [shared] });
+    await actions.workspaces.loadWorkspaces(false);
+    await actions.workspaces.switchWorkspace(shared.id);
+
+    await actions.pages.add();
+    await actions.pages.add();
+    const [first, second] = useVault.getState().items;
+    posthogCleanup = initPostHogErrorTracking({
+      production: true,
+      apiKey: "phc_valid_project_key_12345",
+      dedupeWindowMs: 0,
+    });
+
+    let moving: Promise<void>;
+    if (mode === "workspace-load-mid-encrypt") {
+      let triggered = false;
+      const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+      vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+        const buffer = await origEncrypt(...args);
+        if (!triggered) {
+          triggered = true;
+          await actions.workspaces.loadWorkspaces(true, []);
+        }
+        return buffer;
+      });
+      moving = actions.pages.movePage(second.id, first.id, "before");
+    } else {
+      const priorWrite = Promise.withResolvers<void>();
+      runtime.writes = priorWrite.promise;
+      moving = actions.pages.movePage(second.id, first.id, "before");
+      if (mode === "workspace-load-queued") {
+        await actions.workspaces.loadWorkspaces(true, []);
+      } else if (mode === "account-change") {
+        runtime.closeStore();
+      } else {
+        useVault.setState({ phase: "locked" });
+      }
+      priorWrite.resolve();
+    }
+
+    const error = await moving.catch((e: unknown) => e);
+    await Promise.resolve();
+    actions.errors.report(error);
+    await Promise.resolve();
+    const { saveFailed, workspaceId } = useVault.getState();
+    return { error, sentPayloads, personalId: bundle.vaults[0].id, saveFailed, workspaceId };
+  } finally {
+    posthogCleanup?.();
+    resetPostHogErrorTracking();
+    await cleanup();
+  }
+}
+
+function createHydrationInterruption(
+  change: "lock" | "viewer",
+  runtime: { lockGeneration: number },
+) {
+  return async () => {
+    if (change === "lock") {
+      runtime.lockGeneration++;
+    } else {
+      useVault.setState((state) => ({
+        workspaces: state.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
+      }));
+    }
+  };
+}

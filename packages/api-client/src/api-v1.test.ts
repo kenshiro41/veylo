@@ -588,13 +588,7 @@ it("preserves client wire payloads without applying server defaults or transform
   await api.v1.devices.approval.read(f.approvalRequestId);
   await api.v1.devices.approval.receipt(f.approvalRequestId);
 
-  expect(
-    fetch.mock.calls.map(([url, init]) => ({
-      url,
-      method: init?.method ?? "GET",
-      body: init?.body,
-    })),
-  ).toEqual([
+  expect(fetch.mock.calls.map(summarizeRequest)).toEqual([
     {
       url: "/api/auth/login/options",
       method: "POST",
@@ -728,3 +722,11 @@ it("uses a dedicated challenge and a session-independent receipt for account era
   ).toEqual({ status: "pending" });
   expect(await api.v1.account.erasure.status(requestId, secret)).toEqual({ status: "complete" });
 });
+
+function summarizeRequest([url, init]: [unknown, RequestInit?]) {
+  return {
+    url,
+    method: init?.method ?? "GET",
+    body: init?.body,
+  };
+}

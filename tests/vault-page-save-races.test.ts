@@ -30,7 +30,7 @@ import {
 } from "../packages/crypto/src/index";
 import { type SyncEvent, mutationSchema, recordSchema } from "../packages/shared/src/index";
 import { syncEvent, syncPullResponse } from "./fixtures/encrypted";
-import { jsonBody } from "./fixtures/http";
+import { jsonBody, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, initial, registerFixtureHooks } from "./vault.fixture";
@@ -66,22 +66,8 @@ it("keeps remote additions across two queued local body snapshots", async () => 
   prepareBody(pageDocument(item.id));
   await save(item);
   const events: SyncEvent[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/sync" && init?.method === "POST") {
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        const version = events.at(-1)?.version ?? 0;
-        expect(mutation.baseVersion).toBe(version);
-        const event = syncEvent(mutation.item, version + 1, events.length + 1);
-        events.push(event);
-        return Response.json(event);
-      }
-      return syncPullResponse(path, events);
-    }),
-  );
+  const versionChecks: { baseVersion: number; expected: number }[] = [];
+  vi.stubGlobal("fetch", createSequentialSyncFetch(events, versionChecks));
   useVault.setState({ session: testSession() });
   await syncNow();
   const base = requireValue(events[0]);
@@ -128,6 +114,10 @@ it("keeps remote additions across two queued local body snapshots", async () => 
   await syncNow();
   expect(await store.queue.count()).toBe(0);
   expect(await store.conflicts.count()).toBe(0);
+  expect(versionChecks).toEqual([
+    { baseVersion: 0, expected: 0 },
+    { baseVersion: 2, expected: 2 },
+  ]);
   expect(events.at(-1)?.version).toBe(3);
   expect(v.parse(itemSchema, await decryptItem(key, requireValue(events.at(-1)).item))).toEqual(
     persisted,
@@ -183,42 +173,18 @@ it("retries a multi-page move without losing a remote body or committing a parti
   const encrypted = await encryptItem(key, vault.id, 1, b.id, snapshotPage(remote));
   remote.doc.destroy();
 
-  const started = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const originalEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
-  let blocked = false;
-  let checkedRollback = false;
-  const encrypt = vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
-    const [algorithm] = args;
-    const aad =
-      typeof algorithm !== "string" &&
-      "additionalData" in algorithm &&
-      algorithm.additionalData instanceof Uint8Array
-        ? new TextDecoder().decode(algorithm.additionalData)
-        : "";
-    if (!blocked && aad.includes(b.id)) {
-      blocked = true;
-      started.resolve();
-      await release.promise;
-    } else if (blocked && !checkedRollback && aad.includes(c.id)) {
-      checkedRollback = true;
-      expect(await store.items.get(c.id)).toEqual(first);
-      expect(await store.queue.count()).toBe(0);
-      encrypt.mockRestore();
-    }
-    return originalEncrypt(...args);
-  });
+  const rollbackProbe = installMoveRollbackProbe(store, b.id, c.id);
   const moving = movePage(c.id, b.id, "before");
-  await started.promise;
+  await rollbackProbe.started;
   try {
     await store.apply(syncEvent(encrypted, 2));
     expect(await store.queue.count()).toBe(0);
     expect(await store.items.get(c.id)).toEqual(first);
   } finally {
-    release.resolve();
+    rollbackProbe.release();
   }
   await moving;
-  expect(checkedRollback).toBe(true);
+  expect(rollbackProbe.snapshot()).toEqual({ item: first, queueCount: 0 });
   const items = orderedPages(useVault.getState().items);
   expect(items.map(({ id, order }) => ({ id, order }))).toEqual([
     { id: a.id, order: 0 },
@@ -294,27 +260,10 @@ it.for(["viewer", "keyPending"] as const)(
     expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
 
     const pushed: unknown[] = [];
-    const remoteWorkspace =
-      transition === "viewer"
-        ? { ...shared, role: "viewer" as const }
-        : {
-            ...shared,
-            access: undefined,
-            grantRequired: true,
-            keyVersion: 2,
-          };
+    const remoteWorkspace = buildDowngradedWorkspace(shared, transition);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
-        if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-        if (url === "/api/workspaces") return Response.json([remoteWorkspace]);
-        if (url.includes("/grant")) return Response.json({ error: "NOT_READY" }, { status: 404 });
-        if (url === "/api/sync" && init?.method === "POST") {
-          pushed.push(jsonBody(init));
-          return Response.json({}, { status: 403 });
-        }
-        return syncPullResponse(url, [syncEvent(confirmedCipher, 1, 1)]);
-      }),
+      createDowngradedWorkspaceFetch(remoteWorkspace, pushed, [syncEvent(confirmedCipher, 1, 1)]),
     );
     useVault.setState({ session: testSession() });
     await syncNow();
@@ -378,16 +327,11 @@ it("keeps cached shared pages readable when an editor workspace enters keyPendin
 
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (url === "/api/workspaces") {
-        return Response.json([
-          { ...shared, access: undefined, grantRequired: true, keyVersion: 2 },
-        ]);
-      }
-      if (url.includes("/grant")) return Response.json({ error: "NOT_READY" }, { status: 404 });
-      return syncPullResponse(url, []);
-    }),
+    createDowngradedWorkspaceFetch(
+      { ...shared, access: undefined, grantRequired: true, keyVersion: 2 },
+      [],
+      [],
+    ),
   );
   useVault.setState({ session: testSession(), selected: item.id });
   await syncNow();
@@ -397,52 +341,146 @@ it("keeps cached shared pages readable when an editor workspace enters keyPendin
   expect(useVault.getState().selected).toBe(item.id);
 });
 
-it.for(["second child", "parent"])(
-  "retries the entire deletion after a failure saving the %s",
-  async (target) => {
-    const store = currentDb();
-    const parent = createItem();
-    const first = { ...createItem(parent.id), blocks: [paragraph("p1", "keep this body")] };
-    const second = createItem(parent.id);
-    for (const item of [parent, first, second]) await save(item);
-    await store.queue.clear();
-    const snapshot = async () => ({
-      items: await store.items.toArray(),
-      queue: await store.queue.toArray(),
-      revisions: await store.revisions.toArray(),
-      conflicts: await store.conflicts.toArray(),
-    });
-    const before = await snapshot();
-    const failId = target === "parent" ? parent.id : second.id;
-    const fail = (_key: unknown, row: { item: { id: string } }) => {
-      if (row.item.id === failId) throw new Error("disk full");
-    };
-    store.queue.hook("creating", fail);
-    try {
-      await expect(remove(parent)).rejects.toThrow("disk full");
-    } finally {
-      store.queue.hook("creating").unsubscribe(fail);
+it.for([
+  { target: "second child", selectId: (_parentId: string, secondId: string) => secondId },
+  { target: "parent", selectId: (parentId: string) => parentId },
+])("retries the entire deletion after a failure saving the $target", async ({ selectId }) => {
+  const store = currentDb();
+  const parent = createItem();
+  const first = { ...createItem(parent.id), blocks: [paragraph("p1", "keep this body")] };
+  const second = createItem(parent.id);
+  for (const item of [parent, first, second]) await save(item);
+  await store.queue.clear();
+  const snapshot = async () => ({
+    items: await store.items.toArray(),
+    queue: await store.queue.toArray(),
+    revisions: await store.revisions.toArray(),
+    conflicts: await store.conflicts.toArray(),
+  });
+  const before = await snapshot();
+  const fail = createFailOnItemHook(selectId(parent.id, second.id));
+  store.queue.hook("creating", fail);
+  try {
+    await expect(remove(parent)).rejects.toThrow("disk full");
+  } finally {
+    store.queue.hook("creating").unsubscribe(fail);
+  }
+  expect(await snapshot()).toEqual(before);
+  expect(useVault.getState()).toMatchObject({ unsaved: 3, saveFailed: true });
+  await expect(updatePage(first.id, { title: "edited after failure" })).rejects.toThrow("再試行");
+  expect(await snapshot()).toEqual(before);
+  await retryLocalSaves();
+  expect(useVault.getState()).toMatchObject({
+    unsaved: 0,
+    saveFailed: false,
+    selected: first.id,
+  });
+  expect((await store.items.get(parent.id))?.item.deleted).toBe(true);
+  expect(await store.queue.count()).toBe(3);
+  const firstRow = requireValue(await store.items.get(first.id));
+  const firstValue = v.parse(itemSchema, await decryptItem(vaultKey(), firstRow.item));
+  expect(firstValue.parentId).toBeNull();
+  expect(firstValue.title).toBe("edited after failure");
+  expect(blockText(firstValue)).toBe("keep this body");
+  const secondRow = requireValue(await store.items.get(second.id));
+  const secondValue = v.parse(itemSchema, await decryptItem(vaultKey(), secondRow.item));
+  expect(secondValue.parentId).toBeNull();
+});
+
+function createSequentialSyncFetch(
+  events: SyncEvent[],
+  versionChecks: { baseVersion: number; expected: number }[],
+) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/sync" && init?.method === "POST") {
+      const mutation = v.parse(mutationSchema, jsonBody(init));
+      const version = events.at(-1)?.version ?? 0;
+      versionChecks.push({ baseVersion: mutation.baseVersion, expected: version });
+      const event = syncEvent(mutation.item, version + 1, events.length + 1);
+      events.push(event);
+      return Response.json(event);
     }
-    expect(await snapshot()).toEqual(before);
-    expect(useVault.getState()).toMatchObject({ unsaved: 3, saveFailed: true });
-    await expect(updatePage(first.id, { title: "edited after failure" })).rejects.toThrow("再試行");
-    expect(await snapshot()).toEqual(before);
-    await retryLocalSaves();
-    expect(useVault.getState()).toMatchObject({
-      unsaved: 0,
-      saveFailed: false,
-      selected: first.id,
-    });
-    expect((await store.items.get(parent.id))?.item.deleted).toBe(true);
-    expect(await store.queue.count()).toBe(3);
-    for (const child of [first, second]) {
-      const row = requireValue(await store.items.get(child.id));
-      const value = v.parse(itemSchema, await decryptItem(vaultKey(), row.item));
-      expect(value.parentId).toBeNull();
-      if (child === first) {
-        expect(value.title).toBe("edited after failure");
-        expect(blockText(value)).toBe("keep this body");
-      }
+    return syncPullResponse(path, events);
+  });
+}
+
+function installMoveRollbackProbe(
+  store: ReturnType<typeof currentDb>,
+  blockId: string,
+  checkId: string,
+) {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const originalEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  let blocked = false;
+  let checkedSnapshot: { item: unknown; queueCount: number } | undefined;
+  const encrypt = vi.spyOn(crypto.subtle, "encrypt").mockImplementation(async (...args) => {
+    const [algorithm] = args;
+    const aad =
+      typeof algorithm !== "string" &&
+      "additionalData" in algorithm &&
+      algorithm.additionalData instanceof Uint8Array
+        ? new TextDecoder().decode(algorithm.additionalData)
+        : "";
+    if (!blocked && aad.includes(blockId)) {
+      blocked = true;
+      started.resolve();
+      await release.promise;
+    } else if (blocked && !checkedSnapshot && aad.includes(checkId)) {
+      checkedSnapshot = {
+        item: await store.items.get(checkId),
+        queueCount: await store.queue.count(),
+      };
+      encrypt.mockRestore();
     }
-  },
-);
+    return originalEncrypt(...args);
+  });
+  return {
+    started: started.promise,
+    release: () => release.resolve(),
+    snapshot: () => checkedSnapshot,
+  };
+}
+
+function buildDowngradedWorkspace<T extends Record<string, unknown>>(
+  shared: T,
+  transition: "viewer" | "keyPending",
+) {
+  return transition === "viewer"
+    ? { ...shared, role: "viewer" as const }
+    : {
+        ...shared,
+        access: undefined,
+        grantRequired: true,
+        keyVersion: 2,
+      };
+}
+
+function createDowngradedWorkspaceFetch(
+  remoteWorkspace: unknown,
+  pushed: unknown[],
+  events: SyncEvent[],
+) {
+  return routeFetch(
+    {
+      "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([remoteWorkspace]),
+      "POST /api/sync": (_path, init) => {
+        pushed.push(jsonBody(init));
+        return Response.json({}, { status: 403 });
+      },
+    },
+    (url) =>
+      url.includes("/grant")
+        ? Response.json({ error: "NOT_READY" }, { status: 404 })
+        : syncPullResponse(url, events),
+  );
+}
+
+function createFailOnItemHook(failId: string) {
+  return (_key: unknown, row: { item: { id: string } }) => {
+    if (row.item.id === failId) throw new Error("disk full");
+  };
+}

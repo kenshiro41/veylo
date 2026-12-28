@@ -3,7 +3,7 @@ import * as v from "valibot";
 const fail = () => {
   throw new Error("disk full");
 };
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, assert, beforeEach, expect, it } from "vite-plus/test";
 import { keyBundleSchema } from "@veylo/shared";
 import { type Attachment } from "@veylo/shared";
 import { encryptedItem, syncEvent } from "../../../tests/fixtures/encrypted";
@@ -62,17 +62,29 @@ it("loads absent and persisted bundles", async () => {
   await db.meta.put({ key: "bundle", value });
   expect(await db.bundle()).toEqual(value);
 });
+function rejectWithFallback(reject: (reason?: unknown) => void, error: unknown, message: string) {
+  reject(error ?? new Error(message));
+}
+
+const applyCollision = (store: LocalStore, foreign: ReturnType<typeof encryptedItem>) =>
+  store.apply(syncEvent(foreign, 2));
+const quarantineCollision = (store: LocalStore, foreign: ReturnType<typeof encryptedItem>) =>
+  store.quarantine(foreign, 2, 2);
+const savePendingEdit = (store: LocalStore, item: ReturnType<typeof encryptedItem>) =>
+  store.save({ ...item, revisionId: crypto.randomUUID() });
+const noPendingEdit = async () => {};
+
 it.for([
-  ["apply", false],
-  ["apply", true],
-  ["quarantine", false],
-  ["quarantine", true],
-] as const)(
-  "rejects a cross-vault page ID collision during %s (pending: %s)",
-  async ([operation, pending]) => {
+  { operation: "apply", pending: false, prepare: noPendingEdit, run: applyCollision },
+  { operation: "apply", pending: true, prepare: savePendingEdit, run: applyCollision },
+  { operation: "quarantine", pending: false, prepare: noPendingEdit, run: quarantineCollision },
+  { operation: "quarantine", pending: true, prepare: savePendingEdit, run: quarantineCollision },
+])(
+  "rejects a cross-vault page ID collision during $operation (pending: $pending)",
+  async ({ prepare, run }) => {
     const item = encryptedItem();
     await db.apply(syncEvent(item));
-    if (pending) await db.save({ ...item, revisionId: crypto.randomUUID() });
+    await prepare(db, item);
     const before = {
       items: await db.items.toArray(),
       queue: await db.queue.toArray(),
@@ -80,9 +92,7 @@ it.for([
       meta: await db.meta.toArray(),
     };
     const foreign = { ...item, vaultId: crypto.randomUUID(), revisionId: crypto.randomUUID() };
-    await expect(
-      operation === "apply" ? db.apply(syncEvent(foreign, 2)) : db.quarantine(foreign, 2, 2),
-    ).rejects.toThrow("保管庫");
+    await expect(run(db, foreign)).rejects.toThrow("保管庫");
     expect(await db.items.toArray()).toEqual(before.items);
     expect(await db.queue.toArray()).toEqual(before.queue);
     expect(await db.revisions.toArray()).toEqual(before.revisions);
@@ -120,12 +130,18 @@ it("retains a newer valid conflict when an older rejected event arrives", async 
   expect(await db.meta.get(`quarantine:${item.vaultId}:${item.id}`)).toBeUndefined();
 });
 it.for([
-  { rejectedVersion: 2, expectedBase: 3 },
-  { rejectedVersion: 3, expectedBase: 3 },
-  { rejectedVersion: 4, expectedBase: 4 },
+  {
+    rejectedVersion: 2,
+    expectedBase: 3,
+    afterQuarantine: async (store: LocalStore, item: ReturnType<typeof encryptedItem>) => {
+      await store.apply(syncEvent({ ...item, revisionId: crypto.randomUUID() }, 3));
+    },
+  },
+  { rejectedVersion: 3, expectedBase: 3, afterQuarantine: async () => {} },
+  { rejectedVersion: 4, expectedBase: 4, afterQuarantine: async () => {} },
 ])(
   "preserves the restored base or advances it when quarantining v$rejectedVersion",
-  async ({ rejectedVersion, expectedBase }) => {
+  async ({ rejectedVersion, expectedBase, afterQuarantine }) => {
     const item = encryptedItem();
     await db.items.put({ id: item.id, item, version: 0, localOrder: 0 });
     await db.queue.put({ id: item.revisionId, baseVersion: 3, item });
@@ -140,10 +156,7 @@ it.for([
     expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(expectedBase);
     expect((await db.revisions.get(edited.revisionId))?.historyOrder[1]).toBe(expectedBase);
     expect(await db.revisions.get(rejected.revisionId)).toBeUndefined();
-    if (rejectedVersion < 3) {
-      const confirmed = { ...item, revisionId: crypto.randomUUID() };
-      await db.apply(syncEvent(confirmed, 3));
-    }
+    await afterQuarantine(db, item);
     expect(await db.conflicts.count()).toBe(0);
     const next = { ...edited, revisionId: crypto.randomUUID() };
     await db.save(next);
@@ -470,7 +483,7 @@ it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped q
       },
       { once: true },
     );
-    req.addEventListener("error", () => reject(req.error ?? new Error("open failed")), {
+    req.addEventListener("error", () => rejectWithFallback(reject, req.error, "open failed"), {
       once: true,
     });
     req.addEventListener(
@@ -491,7 +504,7 @@ it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped q
           },
           { once: true },
         );
-        tx.addEventListener("error", () => reject(tx.error ?? new Error("seed failed")), {
+        tx.addEventListener("error", () => rejectWithFallback(reject, tx.error, "seed failed"), {
           once: true,
         });
       },
@@ -578,7 +591,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
       },
       { once: true },
     );
-    req.addEventListener("error", () => reject(req.error ?? new Error("open failed")), {
+    req.addEventListener("error", () => rejectWithFallback(reject, req.error, "open failed"), {
       once: true,
     });
     req.addEventListener(
@@ -627,7 +640,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
           },
           { once: true },
         );
-        tx.addEventListener("error", () => reject(tx.error ?? new Error("seed failed")), {
+        tx.addEventListener("error", () => rejectWithFallback(reject, tx.error, "seed failed"), {
           once: true,
         });
       },
@@ -644,19 +657,21 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
       draftV2Second.revisionId,
       draftV2First.revisionId,
     ]);
+    assert(first.nextCursor);
     const second = await upgraded.revisionsPage(itemId, {
       limit: 2,
-      cursor: first.nextCursor ?? undefined,
+      cursor: first.nextCursor,
     });
     expect(second.hasMore).toBe(true);
     expect(second.revisions.map((r) => r.id)).toEqual([
       confirmedV2.revisionId,
       confirmedV1.revisionId,
     ]);
+    assert(second.nextCursor);
     // Same-millisecond legacy rows split across page 3 and page 4 deterministically by id descending.
     const third = await upgraded.revisionsPage(itemId, {
       limit: 2,
-      cursor: second.nextCursor ?? undefined,
+      cursor: second.nextCursor,
     });
     expect(third.hasMore).toBe(true);
     expect(third.reset).toBe(false);
@@ -664,9 +679,10 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
       legacySameC.revisionId,
       legacySameB.revisionId,
     ]);
+    assert(third.nextCursor);
     const fourth = await upgraded.revisionsPage(itemId, {
       limit: 2,
-      cursor: third.nextCursor ?? undefined,
+      cursor: third.nextCursor,
     });
     expect(fourth.hasMore).toBe(false);
     expect(fourth.nextCursor).toBeNull();
@@ -705,23 +721,25 @@ it("paginates revisions stably across concurrent saves, rejects foreign cursors,
   await db.save(concurrent);
   expect((await db.revisions.get(concurrent.revisionId))?.localOrder).toBe(6);
 
+  assert(page1.nextCursor);
   const page2 = await db.revisionsPage(base.id, {
     limit: 2,
-    cursor: page1.nextCursor ?? undefined,
+    cursor: page1.nextCursor,
   });
   expect(page2.hasMore).toBe(true);
   expect(page2.revisions.map((r) => r.id)).toEqual([revIds[2], revIds[1]]);
 
+  assert(page2.nextCursor);
   const page3 = await db.revisionsPage(base.id, {
     limit: 2,
-    cursor: page2.nextCursor ?? undefined,
+    cursor: page2.nextCursor,
   });
   expect(page3.hasMore).toBe(false);
   expect(page3.nextCursor).toBeNull();
   expect(page3.revisions.map((r) => r.id)).toEqual([revIds[0]]);
 
   await expect(
-    db.revisionsPage(crypto.randomUUID(), { limit: 2, cursor: page1.nextCursor ?? undefined }),
+    db.revisionsPage(crypto.randomUUID(), { limit: 2, cursor: page1.nextCursor }),
   ).rejects.toThrow("カーソル");
 
   // Remote apply must preserve localOrder counter so subsequent local saves keep increasing.
@@ -764,7 +782,7 @@ it("initializes localOrder to 0 for remote-only v2 pages on v3 upgrade and on fr
       },
       { once: true },
     );
-    req.addEventListener("error", () => reject(req.error ?? new Error("open failed")), {
+    req.addEventListener("error", () => rejectWithFallback(reject, req.error, "open failed"), {
       once: true,
     });
     req.addEventListener(
@@ -783,7 +801,7 @@ it("initializes localOrder to 0 for remote-only v2 pages on v3 upgrade and on fr
           },
           { once: true },
         );
-        tx.addEventListener("abort", () => reject(tx.error ?? new Error("seed failed")), {
+        tx.addEventListener("abort", () => rejectWithFallback(reject, tx.error, "seed failed"), {
           once: true,
         });
       },

@@ -435,7 +435,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     undoManager.stopCapturing();
     await userEvent.keyboard("edit-probe");
     expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
-    const modifier = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "Meta" : "Control";
+    const modifier = undoModifierKey();
     await userEvent.keyboard(`{${modifier}>}z{/${modifier}}`);
     expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
     expect(editor.document).toHaveLength(2);
@@ -483,3 +483,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     doc.destroy();
   });
 });
+
+function undoModifierKey() {
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "Meta" : "Control";
+}

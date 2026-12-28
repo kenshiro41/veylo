@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { editPage, loadPage, snapshotPage } from "@/application/pages/page-crdt.client";
 import { pqNotesKey } from "@/application/sync/pq-notes.client";
 import {
@@ -45,34 +45,16 @@ it("automatically merges encrypted CRDT conflicts and retries from the remote ve
   editPage(remotePage, { ...item, favorite: true });
   let remote = await encryptItem(key, vault.id, 1, item.id, snapshotPage(remotePage));
   remotePage.doc.destroy();
-  let version = 1;
-  const events = [{ item: remote, mutationId: remote.revisionId, version, cursor: 1 }];
+  const syncState = { remote, version: 1 };
+  const events = [{ item: remote, mutationId: remote.revisionId, version: 1, cursor: 1 }];
   await save({ ...item, title: "local title" });
   useVault.setState({ session: testSession() });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/sync") {
-        const mutation = v.parse(mutationSchema, jsonBody(init));
-        if (mutation.baseVersion !== version) {
-          return Response.json({ item: remote, version }, { status: 409 });
-        }
-        remote = mutation.item;
-        version++;
-        const event = { item: remote, mutationId: mutation.id, version, cursor: version };
-        events.push(event);
-        return Response.json(event);
-      }
-      return syncPullResponse(path, events);
-    }),
-  );
+  vi.stubGlobal("fetch", createCasFetch(syncState, events, false));
   await syncNow();
   await expect.poll(() => useVault.getState().pending).toBe(0);
   expect(useVault.getState().items).toMatchObject([{ title: "local title", favorite: true }]);
   expect(await currentDb().conflicts.count()).toBe(0);
-  expect(await decryptItem(key, remote)).toMatchObject({
+  expect(await decryptItem(key, syncState.remote)).toMatchObject({
     title: "local title",
     favorite: true,
     crdt: { v: 2 },
@@ -148,20 +130,36 @@ it.for(["ciphertext", "document", "revision"] as const)(
     await expectLocalPagePreserved(item, before, revisions);
   },
 );
+const clearQueue = () => currentDb().queue.clear();
+const keepQueue = async () => {};
+const skipRealtime = async () => () => {};
+const deliverRealtime = async (
+  receive: () => ((event: { data: string }) => void) | undefined,
+  pageId: string,
+  cursor: number,
+) => {
+  const stop = requireValue(watchVault());
+  await expect.poll(() => typeof receive()).toBe("function");
+  requireValue(receive())({
+    data: JSON.stringify({ type: "sync", pageId, cursor }),
+  });
+  return stop;
+};
+
 it.for([
-  ["pull", "crdt"],
-  ["conflict", "crdt"],
-  ["realtime", "crdt"],
-  ["pull", "payload-id"],
-  ["pull", "tombstone"],
-  ["pull", "schema"],
-  ["pull", "json"],
+  { channel: "pull", invalid: "crdt", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "conflict", invalid: "crdt", prepareQueue: keepQueue, deliver: skipRealtime },
+  { channel: "realtime", invalid: "crdt", prepareQueue: clearQueue, deliver: deliverRealtime },
+  { channel: "pull", invalid: "payload-id", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "pull", invalid: "tombstone", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "pull", invalid: "schema", prepareQueue: clearQueue, deliver: skipRealtime },
+  { channel: "pull", invalid: "json", prepareQueue: clearQueue, deliver: skipRealtime },
 ])(
-  "isolates an authenticated %s update with invalid %s, syncs later pages, and restores good history",
-  async ([channel, invalid]) => {
+  "isolates an authenticated $channel update with invalid $invalid, syncs later pages, and restores good history",
+  async ({ invalid, prepareQueue, deliver }) => {
     const item = createItem();
     await save(item);
-    if (channel !== "conflict") await currentDb().queue.clear();
+    await prepareQueue();
     const good = requireValue(await currentDb().items.get(item.id)).item;
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
@@ -174,64 +172,31 @@ it.for([
     } finally {
       otherPage.doc.destroy();
     }
-    let version = 1;
-    let remote = bad;
+    const syncState = { remote: bad, version: 1 };
     const events = [syncEvent(bad), syncEvent(other, 2)];
     const receive = stubRealtimeUpdates();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (path: string, init?: RequestInit) => {
-        if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-        if (path === "/api/workspaces") return Response.json([]);
-        if (path === "/api/turnstile/status") return Response.json({ ok: true });
-        if (path === "/api/sync") {
-          const mutation = v.parse(mutationSchema, jsonBody(init));
-          if (mutation.baseVersion !== version) {
-            return Response.json({ item: remote, version }, { status: 409 });
-          }
-          remote = mutation.item;
-          version++;
-          const event = { ...syncEvent(remote, events.length + 1), version };
-          events.push(event);
-          return Response.json(event);
-        }
-        return syncPullResponse(path, events);
-      }),
-    );
+    vi.stubGlobal("fetch", createCasFetch(syncState, events, true));
     useVault.setState({ session: testSession() });
-    const stop = channel === "realtime" ? requireValue(watchVault()) : () => {};
-    try {
-      if (channel === "realtime") {
-        await expect.poll(() => typeof receive()).toBe("function");
-        receive()({
-          data: JSON.stringify({ type: "sync", pageId: bad.id, cursor: events[0].cursor }),
-        });
-      }
-      await syncNow();
-      expect((await currentDb().items.get(item.id))?.item).toEqual(good);
-      expect(useVault.getState().items).toEqual(
-        expect.arrayContaining([item, otherItem]) as unknown,
-      );
-      expect(useVault.getState().error).toContain("隔離");
-      expect((await currentDb().meta.get("cursor"))?.value).toBe(2);
-      expect(await currentDb().revisions.get(bad.revisionId)).toBeUndefined();
-      expect(await currentDb().conflicts.count()).toBe(0);
-      expect((await history(item.id)).items.some((r) => r.id === good.revisionId)).toBe(true);
-      await lockVault();
-      await openVault(initial.recoveryKey);
-      expect(useVault.getState().items).toEqual(
-        expect.arrayContaining([item, otherItem]) as unknown,
-      );
-      await save(
-        requireValue((await history(item.id)).items.find((r) => r.id === good.revisionId)).item,
-      );
-      await syncNow();
-      expect(await currentDb().queue.count()).toBe(0);
-      expect(await decryptItem(key, remote)).toMatchObject(item);
-      expect(await currentDb().meta.get(`quarantine:${vault.id}:${item.id}`)).toBeUndefined();
-    } finally {
-      stop();
-    }
+    const stop = await deliver(receive, bad.id, events[0].cursor);
+    onTestFinished(stop);
+    await syncNow();
+    expect((await currentDb().items.get(item.id))?.item).toEqual(good);
+    expect(useVault.getState().items).toEqual(expect.arrayContaining([item, otherItem]) as unknown);
+    expect(useVault.getState().error).toContain("隔離");
+    expect((await currentDb().meta.get("cursor"))?.value).toBe(2);
+    expect(await currentDb().revisions.get(bad.revisionId)).toBeUndefined();
+    expect(await currentDb().conflicts.count()).toBe(0);
+    expect((await history(item.id)).items.some((r) => r.id === good.revisionId)).toBe(true);
+    await lockVault();
+    await openVault(initial.recoveryKey);
+    expect(useVault.getState().items).toEqual(expect.arrayContaining([item, otherItem]) as unknown);
+    await save(
+      requireValue((await history(item.id)).items.find((r) => r.id === good.revisionId)).item,
+    );
+    await syncNow();
+    expect(await currentDb().queue.count()).toBe(0);
+    expect(await decryptItem(key, syncState.remote)).toMatchObject(item);
+    expect(await currentDb().meta.get(`quarantine:${vault.id}:${item.id}`)).toBeUndefined();
   },
 );
 it("isolates an unauthentic conflict without trusting its version or losing the pending edit", async () => {
@@ -241,17 +206,7 @@ it("isolates an unauthentic conflict without trusting its version or losing the 
   const queued = await currentDb().queue.toArray();
   const remote = structuredClone(before[0].item);
   remote.revisionId = crypto.randomUUID();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/sync") {
-        return Response.json({ item: remote, version: 999 }, { status: 409 });
-      }
-      return syncPullResponse(path, [syncEvent(remote, 999)]);
-    }),
-  );
+  vi.stubGlobal("fetch", createForgedConflictFetch(remote));
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(await currentDb().conflicts.count()).toBe(0);
@@ -283,17 +238,7 @@ it.for([false, true])(
     const laterPage = { ...createItem(), title: "unrelated later page" };
     const later = await encryptItem(key, workspace.id, 1, laterPage.id, laterPage);
     const events = [syncEvent(first, 1, 1), syncEvent(forged, 999, 2), syncEvent(later, 1, 3)];
-    mockApi((path) => {
-      if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
-      const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
-      const remaining = events.filter((event) => event.cursor > cursor);
-      const candidatePage = boundary ? remaining.slice(0, 1) : remaining;
-      return {
-        events: candidatePage,
-        cursor: candidatePage.at(-1)?.cursor ?? cursor,
-        more: remaining.length > candidatePage.length,
-      };
-    });
+    mockApi(createPagedSyncHandler(events, boundary));
     useVault.setState({ session: testSession() });
     await syncNow();
     expect((await currentDb().items.get(first.id))?.item).toEqual(first);
@@ -401,20 +346,7 @@ it.runIf(PQ_REVIEW)(
     ]);
     await openVault(initial.recoveryKey);
     useVault.setState({ session: testSession() });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (path: string, init?: RequestInit) => {
-        if (path === "/api/keys") return Response.json({ bundle: next.bundle, version: 2 });
-        if (path === "/api/workspaces") return Response.json([]);
-        if (path === "/api/sync") {
-          const mutation = v.parse(mutationSchema, jsonBody(init));
-          const event = syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
-          events.push(event);
-          return Response.json(event);
-        }
-        return syncPullResponse(path, events);
-      }),
-    );
+    vi.stubGlobal("fetch", createRotatedMigrationFetch(next.bundle, events));
     await syncNow();
     expect(events).toHaveLength(2);
     const migrated = events[1].item;
@@ -424,3 +356,76 @@ it.runIf(PQ_REVIEW)(
     expect(await store.meta.get(pqNotesKey(vaultId))).toBeUndefined();
   },
 );
+
+function createCasFetch(
+  state: { remote: EncryptedItem; version: number },
+  events: ReturnType<typeof syncEvent>[],
+  includeTurnstile: boolean,
+) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (includeTurnstile && path === "/api/turnstile/status") return Response.json({ ok: true });
+    if (path === "/api/sync") {
+      const mutation = v.parse(mutationSchema, jsonBody(init));
+      if (mutation.baseVersion !== state.version) {
+        return Response.json({ item: state.remote, version: state.version }, { status: 409 });
+      }
+      state.remote = mutation.item;
+      state.version++;
+      const event = includeTurnstile
+        ? { ...syncEvent(state.remote, events.length + 1), version: state.version }
+        : {
+            item: state.remote,
+            mutationId: mutation.id,
+            version: state.version,
+            cursor: state.version,
+          };
+      events.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, events);
+  });
+}
+
+function createForgedConflictFetch(remote: EncryptedItem) {
+  return vi.fn(async (path: string) => {
+    if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/sync") {
+      return Response.json({ item: remote, version: 999 }, { status: 409 });
+    }
+    return syncPullResponse(path, [syncEvent(remote, 999)]);
+  });
+}
+
+function createPagedSyncHandler(events: ReturnType<typeof syncEvent>[], boundary: boolean) {
+  return (path: string) => {
+    if (path === "/api/keys") return { bundle: initial.bundle, version: 1 };
+    const cursor = Number(new URL(path, location.origin).searchParams.get("cursor"));
+    const remaining = events.filter((event) => event.cursor > cursor);
+    const candidatePage = boundary ? remaining.slice(0, 1) : remaining;
+    return {
+      events: candidatePage,
+      cursor: candidatePage.at(-1)?.cursor ?? cursor,
+      more: remaining.length > candidatePage.length,
+    };
+  };
+}
+
+function createRotatedMigrationFetch(
+  bundle: typeof initial.bundle,
+  events: ReturnType<typeof syncEvent>[],
+) {
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/keys") return Response.json({ bundle, version: 2 });
+    if (path === "/api/workspaces") return Response.json([]);
+    if (path === "/api/sync") {
+      const mutation = v.parse(mutationSchema, jsonBody(init));
+      const event = syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);
+      events.push(event);
+      return Response.json(event);
+    }
+    return syncPullResponse(path, events);
+  });
+}

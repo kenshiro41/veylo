@@ -27,23 +27,39 @@ import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixtu
 
 registerFixtureHooks();
 
+type EncryptedAtt = Awaited<ReturnType<typeof encryptAttachment>>;
 it.for([
-  ["gcm", "unauthenticated", "添付ファイルの認証に失敗しました"],
-  ["foreign-vault", "foreign-vault", "添付ファイルの保管庫が一致しません"],
-  ["corrupt", "corrupt", "添付IDが不正です"],
-] as const)(
-  "SA-05: quarantines poisoned uploaded cache (%s), prevents silent backup omission, and recovers",
-  async ([kind, reason, message]) => {
+  {
+    kind: "gcm",
+    reason: "unauthenticated",
+    message: "添付ファイルの認証に失敗しました",
+    buildPoisoned: async (_key: CryptoKey, good: EncryptedAtt) => ({
+      ...good,
+      content: { ...good.content, data: encode(new Uint8Array(32)) },
+    }),
+  },
+  {
+    kind: "foreign-vault",
+    reason: "foreign-vault",
+    message: "添付ファイルの保管庫が一致しません",
+    buildPoisoned: async (key: CryptoKey, good: EncryptedAtt) =>
+      encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id),
+  },
+  {
+    kind: "corrupt",
+    reason: "corrupt",
+    message: "添付IDが不正です",
+    buildPoisoned: async (_key: CryptoKey, _good: EncryptedAtt, remoteValid: EncryptedAtt) =>
+      remoteValid,
+  },
+])(
+  "SA-05: quarantines poisoned uploaded cache ($kind), prevents silent backup omission, and recovers",
+  async ({ reason, message, buildPoisoned }) => {
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
     const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([5, 6, 7]));
     const remoteValid = await encryptAttachment(key, vault.id, 1, new Uint8Array([8, 9]));
-    const poisoned =
-      kind === "gcm"
-        ? { ...good, content: { ...good.content, data: encode(new Uint8Array(32)) } }
-        : kind === "foreign-vault"
-          ? await encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id)
-          : remoteValid;
+    const poisoned = await buildPoisoned(key, good, remoteValid);
     const localRef = await uploadAttachment(new File(["local"], "local.txt"), createItem());
     await currentDb().attachments.put({ id: remoteValid.id, asset: remoteValid, uploaded: 1 });
     await currentDb().attachments.put({ id: good.id, asset: poisoned, uploaded: 1 });

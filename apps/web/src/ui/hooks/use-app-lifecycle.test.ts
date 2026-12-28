@@ -6,7 +6,7 @@ const leave = () => {
 import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { assert, afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import {
   AUTO_LOCK_STORAGE_KEY,
   readAutoLockMinutes,
@@ -201,13 +201,18 @@ it("reports initialization and automatic lock failures", async () => {
     expect.objectContaining({ message: "Lock failed" }) as unknown,
   );
 });
-it.for(["pointerdown", "keydown", "focus", "visibilitychange", "pageshow"])(
-  "checks the idle deadline before accepting %s after suspension",
-  async (event) => {
+it.for([
+  { event: "pointerdown", target: () => window },
+  { event: "keydown", target: () => window },
+  { event: "focus", target: () => window },
+  { event: "visibilitychange", target: () => document },
+  { event: "pageshow", target: () => window },
+])(
+  "checks the idle deadline before accepting $event after suspension",
+  async ({ event, target }) => {
     mount();
     vi.setSystemTime(Date.now() + 300001);
-    const target = event === "visibilitychange" ? document : window;
-    target.dispatchEvent(new Event(event));
+    target().dispatchEvent(new Event(event));
     await Promise.resolve();
     expect(vault.lock).toHaveBeenCalledTimes(1);
   },
@@ -219,7 +224,7 @@ it.for(["pagehide", "pageshow"])(
     mount(); // Calling our handler directly avoids closing Vitest's own channel on pagehide.
     const listener = listeners.mock.calls.find(([name]) => name === type)?.[1];
     expect(listener).toBeTypeOf("function");
-    if (typeof listener !== "function") throw new Error("Expected an event listener");
+    assert(typeof listener === "function", "Expected an event listener");
     listener(new PageTransitionEvent(type, { persisted: true }));
     await Promise.resolve();
     expect(vault.lock).toHaveBeenCalledExactlyOnceWith(false, false);

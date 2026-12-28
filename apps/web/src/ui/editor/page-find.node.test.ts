@@ -122,9 +122,9 @@ describe("findBodyMatches and findPageMatches", () => {
       },
     ]);
     // "詳細は " has length 4, so mentionNode is at contentStart (11) + 4 = 15..16
-    expect(
-      findBodyMatches(doc, "最新ガイド", (id) => (id === "page-1" ? "最新ガイド" : "")),
-    ).toEqual([{ kind: "body", from: 15, to: 16 }]);
+    expect(findBodyMatches(doc, "最新ガイド", resolvePageTitle)).toEqual([
+      { kind: "body", from: 15, to: 16 },
+    ]);
   });
 
   it("orders title matches before body matches across multiple blocks", () => {
@@ -179,3 +179,7 @@ describe("navigation and title highlight splitting", () => {
     ]);
   });
 });
+
+function resolvePageTitle(id: string) {
+  return id === "page-1" ? "最新ガイド" : "";
+}

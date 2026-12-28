@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { passkey } from "@/application/account/passkey-mock";
+import { routeFetch } from "../../../../tests/fixtures/http";
 vi.mock("@simplewebauthn/browser", async () => {
   const mock = await import("@/application/account/passkey-mock");
   return {
@@ -112,22 +113,7 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
       close() {}
     },
   );
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/me") {
-        return Response.json({
-          userId: initial.bundle.id,
-          deviceId: crypto.randomUUID(),
-          approved: true,
-        });
-      }
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      if (path === "/api/turnstile/status") return Response.json({ ok: true });
-      return Response.json({ events: [event], cursor: 1, more: false });
-    }),
-  );
+  vi.stubGlobal("fetch", createSyncedEventFetch(initial.bundle, event));
   mount();
   await expect.poll(() => useVault.getState().syncStatus).toBe("保管庫を解除して同期してください");
   expect(await store.items.count()).toBe(0);
@@ -196,12 +182,7 @@ it("opens a signed-in vault by reauth and only reconnects on a separate explicit
   const session = { ...testSession(true), userId: created.bundle.id };
   const options = { deviceId: session.deviceId, challenge: "dGVzdA", rpId: location.hostname };
   passkey.authentication.mockRejectedValue(new DOMException("User cancelled", "NotAllowedError"));
-  const fetchRequest = vi.fn(async (path: string, _init?: RequestInit) => {
-    if (path === "/api/me") return Response.json(session);
-    if (path === "/api/keys") return Response.json({ bundle: created.bundle, version: 1 });
-    if (path.endsWith("/options")) return Response.json(options);
-    return Response.json([]);
-  });
+  const fetchRequest = createSessionKeysOptionsFetch(session, created.bundle, options);
   vi.stubGlobal("fetch", fetchRequest);
   mount();
   const unlockHeading = page.getByRole("heading", { name: "保管庫のロックを解除", exact: true });
@@ -262,3 +243,32 @@ it("avoids unintended initial focus on saved-vault unlock screen while preservin
   await page.getByRole("button", { name: "戻る", exact: true }).click();
   await expect.element(unlockHeading).toHaveFocus();
 });
+
+function createSyncedEventFetch(bundle: typeof initial.bundle, event: unknown) {
+  return routeFetch(
+    {
+      "/api/me": () =>
+        Response.json({
+          userId: bundle.id,
+          deviceId: crypto.randomUUID(),
+          approved: true,
+        }),
+      "/api/keys": () => Response.json({ bundle, version: 1 }),
+      "/api/workspaces": () => Response.json([]),
+      "/api/turnstile/status": () => Response.json({ ok: true }),
+    },
+    () => Response.json({ events: [event], cursor: 1, more: false }),
+  );
+}
+
+function createSessionKeysOptionsFetch(session: unknown, bundle: unknown, options: unknown) {
+  return routeFetch(
+    {
+      "/api/me": () => Response.json(session),
+      "/api/keys": () => Response.json({ bundle, version: 1 }),
+      "/api/auth/reauth/options": () => Response.json(options),
+      "/api/auth/login/options": () => Response.json(options),
+    },
+    () => Response.json([]),
+  );
+}

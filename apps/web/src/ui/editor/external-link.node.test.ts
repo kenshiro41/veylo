@@ -25,23 +25,20 @@ describe("classifyLinkUrl", () => {
     const pageId = crypto.randomUUID();
 
     const route = classifyLinkUrl(`/${wsId}/pages/${pageId}`, BASE);
-    expect(route.kind).toBe("internal");
-    if (route.kind === "internal") {
-      expect(route.inApp).toBe(true);
-      expect(route.href).toBe(`https://veylo.example/${wsId}/pages/${pageId}`);
-    }
+    expect(route).toMatchObject({
+      kind: "internal",
+      inApp: true,
+      href: `https://veylo.example/${wsId}/pages/${pageId}`,
+    });
 
     const pageHash = classifyLinkUrl(`#page=${pageId}`, BASE);
-    expect(pageHash.kind).toBe("internal");
-    if (pageHash.kind === "internal") expect(pageHash.inApp).toBe(true);
+    expect(pageHash).toMatchObject({ kind: "internal", inApp: true });
 
     const fileHash = classifyLinkUrl(`#file=${pageId}`, BASE);
-    expect(fileHash.kind).toBe("internal");
-    if (fileHash.kind === "internal") expect(fileHash.inApp).toBe(true);
+    expect(fileHash).toMatchObject({ kind: "internal", inApp: true });
 
     const otherSameOrigin = classifyLinkUrl("https://veylo.example/about", BASE);
-    expect(otherSameOrigin.kind).toBe("internal");
-    if (otherSameOrigin.kind === "internal") expect(otherSameOrigin.inApp).toBe(false);
+    expect(otherSameOrigin).toMatchObject({ kind: "internal", inApp: false });
   });
 
   it("preserves allowed non-http schemes without expanding the allowlist", () => {

@@ -1,4 +1,4 @@
-import { vi, expect, it } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
 import { testSession } from "../../../../../tests/fixtures/session";
 vi.mock("@simplewebauthn/browser", async () => {
   const { passkey } = await import("@/application/account/passkey-mock");
@@ -17,6 +17,7 @@ import { createItem } from "@veylo/core";
 import { encryptItem } from "@veylo/crypto";
 import { isRecord } from "@veylo/shared";
 import { syncPullResponse } from "../../../../../tests/fixtures/encrypted";
+import { routeFetch } from "../../../../../tests/fixtures/http";
 import { requireValue } from "../../../../../tests/fixtures/required";
 registerFixtureHooks();
 it("unlocks a vault whose first page contains legacy media previews", async () => {
@@ -62,11 +63,13 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/api/keys") return Response.json({ bundle: initial.bundle, version: 1 });
-      if (path === "/api/workspaces") return Response.json([]);
-      return syncPullResponse(path, []);
-    }),
+    routeFetch(
+      {
+        "/api/keys": () => Response.json({ bundle: initial.bundle, version: 1 }),
+        "/api/workspaces": () => Response.json([]),
+      },
+      (path) => syncPullResponse(path, []),
+    ),
   );
   const getMap = vi.spyOn(Y.Doc.prototype, "getMap");
   useVault.setState({ session: testSession() });
@@ -75,7 +78,7 @@ it("releases temporary CRDT documents when unrelated conflict histories cannot m
   const documents = new Set(getMap.mock.contexts);
   expect(documents.size).toBeGreaterThan(1);
   for (const document of documents) {
-    if (!(document instanceof Y.Doc)) throw new Error("Expected a Y.Doc receiver");
+    assert(document instanceof Y.Doc);
     expect(document.isDestroyed).toBe(document !== live);
   }
   expect(await currentDb().conflicts.count()).toBe(1);

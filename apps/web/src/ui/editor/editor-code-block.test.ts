@@ -1,6 +1,15 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { withCollaboration } from "@blocknote/core/yjs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vite-plus/test";
 import * as Y from "yjs";
 import { normalizeCodeLanguage } from "@/application/pages/code-languages";
 import { observeEditable } from "@/application/pages/editor-code-block.client";
@@ -22,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   activeEditor?.unmount();
   activeEditor = undefined;
@@ -50,13 +60,30 @@ function mountEditor(blocks: Array<Record<string, unknown>>, editable = true) {
   return { editor, doc };
 }
 
+function highlightSize(name: string) {
+  return CSS.highlights.get(name)?.size ?? 0;
+}
+
 async function waitForHighlight(name: string) {
   for (let i = 0; i < 40; i++) {
-    const size = CSS.highlights.get(name)?.size ?? 0;
+    const size = highlightSize(name);
     if (size > 0) return size;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   return 0;
+}
+
+function preserveNavigatorClipboard() {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  onTestFinished(() => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, "clipboard", originalClipboard);
+    }
+  });
+}
+
+function firstOptionOrFallback(rootEl: HTMLElement, fallback: HTMLElement) {
+  return rootEl.querySelector<HTMLButtonElement>(".bn-code-lang-option") ?? fallback;
 }
 
 describe("code block enhancements", () => {
@@ -78,8 +105,8 @@ describe("code block enhancements", () => {
     const historyBefore = getEditorHistoryState(editor);
 
     expect(await waitForHighlight("veylo-code-keyword")).toBeGreaterThan(0);
-    expect(CSS.highlights.get("veylo-code-number")?.size ?? 0).toBeGreaterThan(0);
-    expect(CSS.highlights.get("veylo-code-comment")?.size ?? 0).toBeGreaterThan(0);
+    expect(highlightSize("veylo-code-number")).toBeGreaterThan(0);
+    expect(highlightSize("veylo-code-comment")).toBeGreaterThan(0);
 
     const wrapBtn = container.querySelector<HTMLButtonElement>(".bn-code-wrap-btn");
     const pre = container.querySelector<HTMLPreElement>(".bn-code-pre");
@@ -94,7 +121,7 @@ describe("code block enhancements", () => {
 
     editor.unmount();
     activeEditor = undefined;
-    expect(CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(0);
+    expect(highlightSize("veylo-code-keyword")).toBe(0);
   });
 
   it("supports searchable language picking with IME guard and Markdown export", () => {
@@ -112,8 +139,7 @@ describe("code block enhancements", () => {
     trigger?.click();
 
     const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
-    expect(search).not.toBeNull();
-    if (!search) return;
+    assert(search);
 
     search.value = "sql";
     search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -209,7 +235,7 @@ describe("code block enhancements", () => {
 
     triggers[0]?.click();
     const reopen = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
-    if (!reopen) throw new Error("Missing language search input");
+    assert(reopen);
     reopen.value = "nonexistent-language-xyz";
     reopen.dispatchEvent(new Event("input", { bubbles: true }));
     expect(container.textContent).toContain("一致する言語がありません");
@@ -247,120 +273,108 @@ describe("code block enhancements", () => {
       value: { writeText },
       configurable: true,
     });
-    try {
-      mountEditor([
-        {
-          id: "code-wrap",
-          type: "codeBlock",
-          props: { language: "javascript" },
-          content: "export const ok = true;",
-        },
-      ]);
+    mountEditor([
+      {
+        id: "code-wrap",
+        type: "codeBlock",
+        props: { language: "javascript" },
+        content: "export const ok = true;",
+      },
+    ]);
 
-      const wrapBtn = container.querySelector<HTMLButtonElement>(".bn-code-wrap-btn");
-      const pre = container.querySelector<HTMLElement>(".bn-code-pre");
-      wrapBtn?.click();
-      expect(pre?.getAttribute("data-code-wrap")).toBe("true");
-      wrapBtn?.click();
-      expect(pre?.getAttribute("data-code-wrap")).toBeNull();
-      expect(wrapBtn?.getAttribute("aria-pressed")).toBe("false");
+    const wrapBtn = container.querySelector<HTMLButtonElement>(".bn-code-wrap-btn");
+    const pre = container.querySelector<HTMLElement>(".bn-code-pre");
+    wrapBtn?.click();
+    expect(pre?.getAttribute("data-code-wrap")).toBe("true");
+    wrapBtn?.click();
+    expect(pre?.getAttribute("data-code-wrap")).toBeNull();
+    expect(wrapBtn?.getAttribute("aria-pressed")).toBe("false");
 
-      const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
-      copyBtn?.click();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(copyBtn?.textContent).toContain("コピー済み");
-      copyBtn?.click();
-      await Promise.resolve();
-      await Promise.resolve();
-      vi.advanceTimersByTime(2000);
-      expect(copyBtn?.textContent).toContain("コピー");
-      expect(copyBtn?.textContent).not.toContain("コピー済み");
-      expect(document.querySelector('[role="status"][data-code-copy-status]')?.textContent).toBe(
-        "",
-      );
+    const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
+    copyBtn?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(copyBtn?.textContent).toContain("コピー済み");
+    copyBtn?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(2000);
+    expect(copyBtn?.textContent).toContain("コピー");
+    expect(copyBtn?.textContent).not.toContain("コピー済み");
+    expect(document.querySelector('[role="status"][data-code-copy-status]')?.textContent).toBe("");
 
-      // Picker Enter selects highlighted option; IME Enter does nothing; empty search Enter is a no-op
-      const trigger = container.querySelector<HTMLButtonElement>(".bn-code-lang-trigger");
-      trigger?.click();
-      const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
-      if (!search) throw new Error("Missing language search input");
-      search.value = "python";
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-      search.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
-      );
-      expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
-      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      expect(trigger?.textContent).toContain("Python");
+    // Picker Enter selects highlighted option; IME Enter does nothing; empty search Enter is a no-op
+    const trigger = container.querySelector<HTMLButtonElement>(".bn-code-lang-trigger");
+    trigger?.click();
+    const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    assert(search);
+    search.value = "python";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+    );
+    expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(trigger?.textContent).toContain("Python");
 
-      trigger?.click();
-      const emptySearch = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
-      if (!emptySearch) throw new Error("Missing language search input");
-      emptySearch.value = "zzz-no-such-lang";
-      emptySearch.dispatchEvent(new Event("input", { bubbles: true }));
-      emptySearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
-      emptySearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    trigger?.click();
+    const emptySearch = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
+    assert(emptySearch);
+    emptySearch.value = "zzz-no-such-lang";
+    emptySearch.dispatchEvent(new Event("input", { bubbles: true }));
+    emptySearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
+    emptySearch.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
-      // observeEditable microtask fallback when host is detached initially
-      const onChange = vi.fn();
-      const detached = document.createElement("div");
-      const stop = observeEditable({}, detached, onChange);
-      await Promise.resolve();
-      stop();
-    } finally {
-      vi.useRealTimers();
-    }
+    // observeEditable microtask fallback when host is detached initially
+    const onChange = vi.fn();
+    const detached = document.createElement("div");
+    const stop = observeEditable({}, detached, onChange);
+    await Promise.resolve();
+    stop();
   });
 
   it("handles missing navigator.clipboard and suppresses live-region updates after unmount", async () => {
-    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    try {
-      Object.defineProperty(navigator, "clipboard", {
-        value: undefined,
-        configurable: true,
-      });
-      const { editor: noClipEditor } = mountEditor([
-        {
-          id: "code-noclip",
-          type: "codeBlock",
-          props: { language: "text" },
-          content: "no clipboard",
-        },
-      ]);
-      container.querySelector<HTMLButtonElement>(".bn-code-copy-btn")?.click();
-      await expect
-        .poll(() => document.querySelector('[role="status"][data-code-copy-status]')?.textContent)
-        .toBe("コピーできませんでした");
-      noClipEditor.unmount();
-      activeEditor = undefined;
+    preserveNavigatorClipboard();
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    const { editor: noClipEditor } = mountEditor([
+      {
+        id: "code-noclip",
+        type: "codeBlock",
+        props: { language: "text" },
+        content: "no clipboard",
+      },
+    ]);
+    container.querySelector<HTMLButtonElement>(".bn-code-copy-btn")?.click();
+    await expect
+      .poll(() => document.querySelector('[role="status"][data-code-copy-status]')?.textContent)
+      .toBe("コピーできませんでした");
+    noClipEditor.unmount();
+    activeEditor = undefined;
 
-      const deferred = Promise.withResolvers<void>();
-      Object.defineProperty(navigator, "clipboard", {
-        value: { writeText: () => deferred.promise },
-        configurable: true,
-      });
-      const { editor } = mountEditor([
-        {
-          id: "code-unmount",
-          type: "codeBlock",
-          props: { language: "text" },
-          content: "pending copy",
-        },
-      ]);
-      container.querySelector<HTMLButtonElement>(".bn-code-copy-btn")?.click();
-      editor.unmount();
-      activeEditor = undefined;
-      deferred.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(document.querySelector('[role="status"][data-code-copy-status]')).toBeNull();
-    } finally {
-      if (originalClipboard) {
-        Object.defineProperty(navigator, "clipboard", originalClipboard);
-      }
-    }
+    const deferred = Promise.withResolvers<void>();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: () => deferred.promise },
+      configurable: true,
+    });
+    const { editor } = mountEditor([
+      {
+        id: "code-unmount",
+        type: "codeBlock",
+        props: { language: "text" },
+        content: "pending copy",
+      },
+    ]);
+    container.querySelector<HTMLButtonElement>(".bn-code-copy-btn")?.click();
+    editor.unmount();
+    activeEditor = undefined;
+    deferred.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.querySelector('[role="status"][data-code-copy-status]')).toBeNull();
   });
 
   it("covers Process IME guard, closing popover on readOnly switch, header mousedown, and highlight clearing", async () => {
@@ -395,22 +409,23 @@ describe("code block enhancements", () => {
     expect(trigger?.getAttribute("aria-controls")).toBe(list?.id);
     trigger?.click();
     const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
-    expect(search?.getAttribute("role")).toBe("combobox");
-    expect(search?.getAttribute("aria-autocomplete")).toBe("list");
-    expect(search?.getAttribute("aria-controls")).toBe(list?.id);
-    expect(search?.getAttribute("aria-expanded")).toBe("true");
-    const initialActive = search?.getAttribute("aria-activedescendant");
-    expect(initialActive).toBeTruthy();
-    expect(list?.querySelector(`#${CSS.escape(initialActive ?? "")}`)).not.toBeNull();
+    assert(search);
+    expect(search.getAttribute("role")).toBe("combobox");
+    expect(search.getAttribute("aria-autocomplete")).toBe("list");
+    expect(search.getAttribute("aria-controls")).toBe(list?.id);
+    expect(search.getAttribute("aria-expanded")).toBe("true");
+    const initialActive = search.getAttribute("aria-activedescendant");
+    assert(initialActive);
+    expect(list?.querySelector(`#${CSS.escape(initialActive)}`)).not.toBeNull();
 
-    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    const nextActive = search?.getAttribute("aria-activedescendant");
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const nextActive = search.getAttribute("aria-activedescendant");
     expect(nextActive).toBeTruthy();
     expect(nextActive).not.toBe(initialActive);
-    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    expect(search?.getAttribute("aria-activedescendant")).toBe(initialActive);
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(search.getAttribute("aria-activedescendant")).toBe(initialActive);
 
-    search?.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", bubbles: true }));
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", bubbles: true }));
     expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
     const ime229Event = new KeyboardEvent("keydown", {
       key: "Enter",
@@ -418,23 +433,21 @@ describe("code block enhancements", () => {
       bubbles: true,
     });
     Object.defineProperty(ime229Event, "keyCode", { value: 229 });
-    search?.dispatchEvent(ime229Event);
+    search.dispatchEvent(ime229Event);
     expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(false);
 
-    if (search) {
-      search.value = "zzz-empty-query";
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-      expect(search.getAttribute("aria-activedescendant")).toBeNull();
-      search.value = "sql";
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-      expect(search.getAttribute("aria-activedescendant")).toMatch(/-opt-sql$/);
-    }
+    search.value = "zzz-empty-query";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(search.getAttribute("aria-activedescendant")).toBeNull();
+    search.value = "sql";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(search.getAttribute("aria-activedescendant")).toMatch(/-opt-sql$/);
 
     editor.isEditable = false;
     await Promise.resolve();
     expect(container.querySelector<HTMLElement>(".bn-code-lang-popover")?.hidden).toBe(true);
-    expect(search?.getAttribute("aria-expanded")).toBe("false");
-    expect(search?.getAttribute("aria-activedescendant")).toBeNull();
+    expect(search.getAttribute("aria-expanded")).toBe("false");
+    expect(search.getAttribute("aria-activedescendant")).toBeNull();
     expect(trigger?.disabled).toBe(true);
 
     // Re-enable edit mode and downgrade both blocks to plain text -> highlights clear cleanly.
@@ -442,7 +455,7 @@ describe("code block enhancements", () => {
     await Promise.resolve();
     editor.updateBlock("code-a", { props: { language: "text" } });
     editor.updateBlock("code-b", { props: { language: "text" } });
-    await expect.poll(() => CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(0);
+    await expect.poll(() => highlightSize("veylo-code-keyword")).toBe(0);
   });
 
   it("replaces BlockNote native select with Veylo header and closes picker on outside focusout/composedPath", async () => {
@@ -466,17 +479,17 @@ describe("code block enhancements", () => {
     const popover = container.querySelector<HTMLElement>(".bn-code-lang-popover");
     const search = container.querySelector<HTMLInputElement>(".bn-code-lang-search");
     const wrapper = container.querySelector<HTMLElement>(".bn-code-lang-wrapper");
-    const option = container.querySelector<HTMLButtonElement>(".bn-code-lang-option");
-    if (!trigger || !popover || !search || !wrapper) {
-      throw new Error("Missing language picker elements");
-    }
+    assert(trigger);
+    assert(popover);
+    assert(search);
+    assert(wrapper);
 
     // focusout moving to a sibling inside the wrapper keeps the popover open.
     trigger.click();
     expect(popover.hidden).toBe(false);
     const insideFocusOut = new FocusEvent("focusout", {
       bubbles: true,
-      relatedTarget: option ?? trigger,
+      relatedTarget: firstOptionOrFallback(container, trigger),
     });
     search.dispatchEvent(insideFocusOut);
     expect(popover.hidden).toBe(false);
@@ -484,14 +497,12 @@ describe("code block enhancements", () => {
     // focusout moving outside closes the popover on the next animation frame without pulling focus back to trigger.
     const external = document.createElement("button");
     document.body.appendChild(external);
-    try {
-      external.focus();
-      search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: external }));
-      await expect.poll(() => popover.hidden).toBe(true);
-      expect(document.activeElement).toBe(external);
-    } finally {
-      external.remove();
-    }
+    onTestFinished(() => external.remove());
+    external.focus();
+    search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: external }));
+    await expect.poll(() => popover.hidden).toBe(true);
+    expect(document.activeElement).toBe(external);
+    external.remove();
 
     // focusout with relatedTarget: null allows an option click in the same turn to select the language.
     trigger.click();
@@ -499,7 +510,7 @@ describe("code block enhancements", () => {
     const pythonOption = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".bn-code-lang-option"),
     ).find((el) => el.textContent === "Python");
-    if (!pythonOption) throw new Error("Missing Python option");
+    assert(pythonOption);
     search.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
     expect(popover.hidden).toBe(false);
     pythonOption.click();
@@ -524,19 +535,17 @@ describe("code block enhancements", () => {
     const rectSpy = vi
       .spyOn(trigger, "getBoundingClientRect")
       .mockReturnValue(new DOMRect(16, window.innerHeight - 40, 120, 32));
-    try {
-      trigger.click();
-      expect(popover.hidden).toBe(false);
-      expect(popover.getAttribute("data-placement")).toBe("top");
-      const maxHeight = Number.parseInt(
-        popover.style.getPropertyValue("--bn-code-lang-popover-max-height"),
-        10,
-      );
-      expect(maxHeight).toBeGreaterThanOrEqual(120);
-      expect(maxHeight).toBeLessThanOrEqual(260);
-    } finally {
-      rectSpy.mockRestore();
-    }
+    onTestFinished(() => rectSpy.mockRestore());
+    trigger.click();
+    expect(popover.hidden).toBe(false);
+    expect(popover.getAttribute("data-placement")).toBe("top");
+    const maxHeight = Number.parseInt(
+      popover.style.getPropertyValue("--bn-code-lang-popover-max-height"),
+      10,
+    );
+    expect(maxHeight).toBeGreaterThanOrEqual(120);
+    expect(maxHeight).toBeLessThanOrEqual(260);
+    rectSpy.mockRestore();
 
     // Outside pointerdown detected via composedPath() closes the popover.
     expect(popover.hidden).toBe(false);
@@ -596,40 +605,40 @@ describe("code block enhancements", () => {
     const hostA = document.createElement("div");
     const hostB = document.createElement("div");
     document.body.append(hostA, hostB);
-    const a = mountWithExt(hostA, "const first = 1;");
-    try {
-      await expect.poll(() => reportError.mock.calls.length).toBe(1);
-      expect(reportError).toHaveBeenCalledWith(loadError, {
-        category: "runtime",
-        operation: "app_action",
-        screen: "workspace",
-        handled: true,
-      });
-      expect(loadTokenizer).toHaveBeenCalledTimes(1);
-
-      // Immediate edit during cooldown must not retry.
-      a.editor.updateBlock("code-retry", { content: "const stillCooling = 2;" });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(loadTokenizer).toHaveBeenCalledTimes(1);
-
-      // After cooldown elapses, two concurrent editors share one loader request.
-      now += 5_001;
-      const b = mountWithExt(hostB, "const second = 3;");
-      try {
-        a.editor.updateBlock("code-retry", { content: "const retried = 4;" });
-        await expect.poll(() => CSS.highlights.get("veylo-code-keyword")?.size ?? 0).toBe(2);
-        expect(loadTokenizer).toHaveBeenCalledTimes(2);
-      } finally {
-        b.editor.unmount();
-        b.doc.destroy();
-      }
-    } finally {
-      a.editor.unmount();
-      a.doc.destroy();
+    onTestFinished(() => {
       hostA.remove();
       hostB.remove();
-    }
+    });
+    const a = mountWithExt(hostA, "const first = 1;");
+    onTestFinished(() => {
+      a.editor.unmount();
+      a.doc.destroy();
+    });
+    await expect.poll(() => reportError.mock.calls.length).toBe(1);
+    expect(reportError).toHaveBeenCalledWith(loadError, {
+      category: "runtime",
+      operation: "app_action",
+      screen: "workspace",
+      handled: true,
+    });
+    expect(loadTokenizer).toHaveBeenCalledTimes(1);
+
+    // Immediate edit during cooldown must not retry.
+    a.editor.updateBlock("code-retry", { content: "const stillCooling = 2;" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(loadTokenizer).toHaveBeenCalledTimes(1);
+
+    // After cooldown elapses, two concurrent editors share one loader request.
+    now += 5_001;
+    const b = mountWithExt(hostB, "const second = 3;");
+    onTestFinished(() => {
+      b.editor.unmount();
+      b.doc.destroy();
+    });
+    a.editor.updateBlock("code-retry", { content: "const retried = 4;" });
+    await expect.poll(() => highlightSize("veylo-code-keyword")).toBe(2);
+    expect(loadTokenizer).toHaveBeenCalledTimes(2);
   });
 
   it("resets copy button label and icon immediately when a retry fails after success", async () => {
@@ -642,29 +651,26 @@ describe("code block enhancements", () => {
       },
     ]);
     const copyBtn = container.querySelector<HTMLButtonElement>(".bn-code-copy-btn");
-    if (!copyBtn) throw new Error("Missing copy button");
+    assert(copyBtn);
 
     const clipboard = navigator.clipboard;
     const writeSpy = vi
       .spyOn(clipboard, "writeText")
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("clipboard denied"));
-    try {
-      copyBtn.click();
-      await expect.poll(() => copyBtn.textContent).toBe("コピー済み");
-      copyBtn.click();
-      await expect.poll(() => copyBtn.textContent).toBe("コピー");
-      await expect
-        .poll(() =>
-          Array.from(document.querySelectorAll('[role="status"]'))
-            .map((el) => el.textContent)
-            .join(" "),
-        )
-        .toContain("コピーできませんでした");
-      expect(writeSpy).toHaveBeenCalledTimes(2);
-    } finally {
-      writeSpy.mockRestore();
-    }
+    onTestFinished(() => writeSpy.mockRestore());
+    copyBtn.click();
+    await expect.poll(() => copyBtn.textContent).toBe("コピー済み");
+    copyBtn.click();
+    await expect.poll(() => copyBtn.textContent).toBe("コピー");
+    await expect
+      .poll(() =>
+        Array.from(document.querySelectorAll('[role="status"]'))
+          .map((el) => el.textContent)
+          .join(" "),
+      )
+      .toContain("コピーできませんでした");
+    expect(writeSpy).toHaveBeenCalledTimes(2);
   });
 
   it("tracks CSS block nesting depth so outer and sibling properties remain tokenized", () => {

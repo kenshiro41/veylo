@@ -176,19 +176,37 @@ it("accepts compatible key updates and a single-version rotation, rejecting stal
   accounts.account.mockImplementationOnce(async () => {});
   expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
 });
-it.for(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
-  "rejects a key update that changes %s",
-  async (kind) => {
-    const changed = structuredClone(bundle);
-    if (kind === "account") changed.id = crypto.randomUUID();
-    if (kind === "vault-id") changed.vaults[0].id = crypto.randomUUID();
-    if (kind === "vault-kind") {
-      (changed.vaults = changed.vaults.toReversed()).forEach((v, i) => {
-        v.kind = i === 0 ? "notes" : "passwords";
-      });
-    }
-    if (kind === "missing-vault") changed.vaults.pop();
-    if (kind === "history-loss") {
+it.for([
+  {
+    kind: "account",
+    mutate: (changed: typeof bundle) => {
+      changed.id = crypto.randomUUID();
+    },
+  },
+  {
+    kind: "vault-id",
+    mutate: (changed: typeof bundle) => {
+      changed.vaults[0].id = crypto.randomUUID();
+    },
+  },
+  {
+    kind: "vault-kind",
+    mutate: (changed: typeof bundle) => {
+      const [first, second] = changed.vaults.toReversed();
+      first.kind = "notes";
+      second.kind = "passwords";
+      changed.vaults = [first, second];
+    },
+  },
+  {
+    kind: "missing-vault",
+    mutate: (changed: typeof bundle) => {
+      changed.vaults.pop();
+    },
+  },
+  {
+    kind: "history-loss",
+    mutate: (changed: typeof bundle) => {
       changed.vaults = changed.vaults.map((v) => ({ ...v, keyVersion: 2, previous: [] }));
       accounts.account.mockResolvedValueOnce({
         bundle: {
@@ -201,14 +219,17 @@ it.for(["account", "vault-id", "vault-kind", "missing-vault", "history-loss"])(
         },
         bundleVersion: 1,
       });
-    }
-    expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
-      status: 400,
-      body: { error: "VAULT_IDENTITY_MISMATCH" },
-    });
-    expect(accounts.updateKeys).not.toHaveBeenCalled();
+    },
   },
-);
+])("rejects a key update that changes $kind", async ({ mutate }) => {
+  const changed = structuredClone(bundle);
+  mutate(changed);
+  expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
+    status: 400,
+    body: { error: "VAULT_IDENTITY_MISMATCH" },
+  });
+  expect(accounts.updateKeys).not.toHaveBeenCalled();
+});
 it("rejects skipping a vault key version even when its old key and the other vault are retained", async () => {
   const [vault, ...unchangedVaults] = bundle.vaults;
   const jumped = {
