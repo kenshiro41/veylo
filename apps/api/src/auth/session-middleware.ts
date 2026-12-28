@@ -2,6 +2,7 @@ import { type Next } from "hono";
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { tokenHash } from "@veylo/auth";
+import { rejectRestoredAccount } from "../account/erasure";
 import { type Ctx, accounts, cookieName } from "../context";
 import { deviceName } from "../devices/device-name";
 import { readDeviceTokens } from "./device-cookie";
@@ -35,6 +36,7 @@ async function authenticateSession(c: Ctx, value: string) {
   if (row.device.status === "rejected") {
     throw new HTTPException(401, { message: "SESSION_EXPIRED" });
   }
+  await rejectRestoredAccount(c, row.session.userId);
   c.set("session", row.session);
   c.set("device", row.device);
   const name = deviceName(c.req.header("User-Agent"));

@@ -76,6 +76,15 @@ export class PageRoom {
     );
   }
   async fetch(request: RoomRequest) {
+    if (request.method === "POST" && request.url === "https://page.internal/erasure") {
+      const userId = v.parse(idSchema, await request.json());
+      for (const socket of this.ctx.getWebSockets()) {
+        const connection =
+          isDeviceSocketAttachment(socket.deserializeAttachment()) ?? recipientConnection(socket);
+        if (connection?.userId === userId) socket.close(1008, "SESSION_EXPIRED");
+      }
+      return new Response(null, { status: 204 });
+    }
     if (isDeviceRoomRequest(request)) return handleDeviceRoomFetch(this.ctx, this.env, request);
     if (request.method === "POST") return this.notify(request);
     const connection = connectionFromRequest(request);

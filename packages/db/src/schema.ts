@@ -110,7 +110,7 @@ export const keyHistorySegments = sqliteTable(
 export const syncEvents = sqliteTable(
   "sync_events",
   {
-    cursor: integer().primaryKey(),
+    cursor: integer().primaryKey({ autoIncrement: true }),
     userId: text().notNull(),
     vaultId: text()
       .notNull()
@@ -138,6 +138,7 @@ export const challenges = sqliteTable("auth_challenges", {
       "register",
       "login",
       "reauth",
+      "erasure",
       "add-passkey",
       "device-grant",
       "workspace-grant",
@@ -376,3 +377,5 @@ export const workspaceRecovery = sqliteTable(
   },
   (t) => [index("workspace_recovery_owner").on(t.ownerId)],
 );
+
+export { erasures, attachmentAttempts } from "./erasure-schema";

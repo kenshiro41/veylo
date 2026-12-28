@@ -8,6 +8,7 @@ import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
 import { idSchema } from "@veylo/shared";
 import { accountRoutes } from "./account/account-routes";
+import { status, processErasures } from "./account/erasure";
 import { authRoutes } from "./auth/auth-routes";
 import { readDeviceTokens } from "./auth/device-cookie";
 import { authenticateRequest } from "./auth/session-middleware";
@@ -56,6 +57,7 @@ app.post("/api/logout", async (c) => {
   return c.json({ ok: true });
 });
 
+app.post("/api/account/erasure/status", async (c) => c.json(await status(c, await c.req.json())));
 app.use("/api/*", authenticateRequest);
 
 app.get("/api/turnstile/status", (c) => c.json({ ok: true }));
@@ -95,6 +97,7 @@ app.get("/api/me", async (c) => {
 });
 export async function scheduled(_controller: ScheduledController, env: Env) {
   await new D1AccountRepository(env.DB).removeExpiredAuthData();
+  await processErasures(env);
 }
 app.route("/", authRoutes);
 app.route("/", workspacesRoutes);

@@ -247,3 +247,69 @@ it("lets an unapproved browser log out and retry without losing its local accoun
   expect((await currentDb().meta.get("userId"))?.value).toBe(initial.bundle.id);
   expect(await currentDb().bundle()).toEqual(initial.bundle);
 });
+it("refuses erasure before requesting a challenge when local changes remain", async () => {
+  const { prepareAccountErasure } = await import("./account-erasure.client");
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  useVault.setState({
+    session: testSession(),
+    accountKind: "cloud",
+    syncStatus: "同期済み",
+    pending: 1,
+  });
+  await expect(prepareAccountErasure(initial.bundle.id)).rejects.toThrow("未同期");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("recovers a lost erasure response with the same account receipt without a second commit", async () => {
+  const {
+    prepareAccountErasure,
+    commitAccountErasure,
+    accountErasureStatus,
+    submittedAccounts,
+    readErasureReceipt,
+    resetAccountErasure,
+  } = await import("./account-erasure.client");
+  const account = initial.bundle.id;
+  const workspaceIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const requestId = crypto.randomUUID();
+  const other = crypto.randomUUID();
+  useVault.setState({ session: testSession(), accountKind: "cloud", syncStatus: "同期済み" });
+  const requests: string[] = [];
+  let available = false;
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    requests.push(path);
+    if (path === "/api/account/erasure/prepare") return Response.json({ requestId, workspaceIds });
+    if (path === "/api/auth/erasure/options") return Response.json(authOpts());
+    if (path === "/api/auth/erasure/verify") return Response.json({ ok: true });
+    if (path === "/api/account/erasure/commit") {
+      expect(jsonBody(init).workspaceIds).toEqual(workspaceIds);
+      throw new TypeError("response lost");
+    }
+    if (path === "/api/account/erasure/status" && available) {
+      return Response.json({ status: "complete" });
+    }
+    throw new TypeError("offline");
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await expect(prepareAccountErasure(other)).rejects.toThrow();
+    const receipt = await prepareAccountErasure(account);
+    expect(await prepareAccountErasure(account)).toEqual(receipt);
+    expect(readErasureReceipt(other)).toBeUndefined();
+    await expect(commitAccountErasure(other, workspaceIds)).rejects.toThrow();
+    await expect(commitAccountErasure(account, [])).rejects.toThrow();
+    await expect(commitAccountErasure(account, workspaceIds.toReversed())).rejects.toThrow(
+      "処理状況",
+    );
+    expect(submittedAccounts()).toContain(account);
+    expect(readErasureReceipt(account)?.secret).toBe(receipt.secret);
+    available = true;
+    expect(await accountErasureStatus(account)).toEqual({ status: "complete" });
+    expect(requests.filter((path) => path.endsWith("/commit"))).toHaveLength(1);
+    expect(submittedAccounts()).not.toContain(account);
+    await expect(accountErasureStatus(account)).rejects.toThrow("照会情報");
+  } finally {
+    resetAccountErasure(account);
+  }
+});
