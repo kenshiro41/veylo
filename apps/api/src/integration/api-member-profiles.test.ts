@@ -140,7 +140,7 @@ it("validates account avatar upload, retrieval, and deletion with R2 cleanup and
   accounts.hasDeviceGrant.mockResolvedValueOnce(false);
   const me = await call("/me", undefined, "GET");
   expect(me.status).toBe(200);
-  expect((await me.json()) as Record<string, unknown>).toHaveProperty("encryptedAvatar");
+  expect(await me.json()).toHaveProperty("encryptedAvatar");
 
   // Deletes avatar and removes stored R2 object; rejects mismatched userId
   expect(
