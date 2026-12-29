@@ -10,6 +10,7 @@ import {
 } from "@blocknote/core/extensions";
 import type { BlockTypeSelectItem } from "@blocknote/react";
 import { createElement } from "react";
+import { requestOpenMathBlockEditor } from "@/application/pages/editor-math-state.client";
 import { createPageMentionInlineContent } from "@/application/pages/editor-page-mention.client";
 import type { editorSchema } from "@/application/pages/editor-schema.client";
 import type { VeyloPartialBlock } from "@/ui/editor/editor-block-clone";
@@ -48,6 +49,12 @@ export type EditorInsertMenuState =
     }
   | {
       kind: "page";
+      targetBlockId: string;
+      mode: "after" | "inline";
+      returnFocusTo?: HTMLElement | null;
+    }
+  | {
+      kind: "inline_math";
       targetBlockId: string;
       mode: "after" | "inline";
       returnFocusTo?: HTMLElement | null;
@@ -151,6 +158,13 @@ export function commitEditorBlockInsert(
       : editor.getTextCursorPosition().block;
   if (!target) return;
   const replaceTarget = isEmptyInlineBlock(target);
+  if (blockSpec.type === "math") {
+    const inserted = replaceTarget
+      ? editor.updateBlock(target, blockSpec)
+      : editor.insertBlocks([blockSpec], target, "after")[0];
+    requestOpenMathBlockEditor(editor, inserted.id);
+    return;
+  }
   if (blockSpec.type === "divider" || blockSpec.type === "tableOfContents") {
     editor.transact(() => {
       const next = replaceTarget
@@ -193,42 +207,25 @@ export function openEditorInsertMenu(
   });
 }
 
-/** Open the emoji picker bound explicitly to targetBlockId without inserting ':' into the doc. */
-function openEditorEmojiPicker(
+function openTargetSubmenu(
   editor: VeyloEditor,
+  kind: "emoji" | "page" | "inline_math",
   targetBlockId: string,
   mode: "after" | "inline",
 ): void {
   if (!editor.getBlock(targetBlockId)) return;
+  if (kind !== "emoji") editor.getExtension(SuggestionMenu)?.closeMenu();
   const current = getInsertMenuStore(editor).state;
   const returnFocusTo = current.kind !== "closed" ? current.returnFocusTo : undefined;
   setInsertMenuState(editor, {
-    kind: "emoji",
+    kind,
     targetBlockId,
     mode,
     ...(returnFocusTo ? { returnFocusTo } : {}),
   });
 }
 
-/** Open the page picker bound explicitly to targetBlockId without mutating the doc on open. */
-function openEditorPagePicker(
-  editor: VeyloEditor,
-  targetBlockId: string,
-  mode: "after" | "inline",
-): void {
-  if (!editor.getBlock(targetBlockId)) return;
-  editor.getExtension(SuggestionMenu)?.closeMenu();
-  const current = getInsertMenuStore(editor).state;
-  const returnFocusTo = current.kind !== "closed" ? current.returnFocusTo : undefined;
-  setInsertMenuState(editor, {
-    kind: "page",
-    targetBlockId,
-    mode,
-    ...(returnFocusTo ? { returnFocusTo } : {}),
-  });
-}
-
-/** Close the external insert/emoji/page menu without mutating document content or selection. */
+/** Close the external insert/emoji/page/math menu without mutating document content or selection. */
 export function closeEditorInsertMenu(editor: VeyloEditor): void {
   const store = getInsertMenuStore(editor);
   if (store.state.kind === "closed") return;
@@ -313,28 +310,10 @@ export function getEditorBlockCommands(editor: VeyloEditor): EditorBlockCommand[
     badge: def.shortcut ? formatKeyboardShortcut(def.shortcut, ctrlLabel) : undefined,
     iconName: def.iconName,
     execute: (activeEditor, targetBlockId) => {
-      if (def.kind === "emoji") {
-        if (targetBlockId) {
-          openEditorEmojiPicker(activeEditor, targetBlockId, "after");
-        } else {
-          openEditorEmojiPicker(
-            activeEditor,
-            activeEditor.getTextCursorPosition().block.id,
-            "inline",
-          );
-        }
-        return;
-      }
-      if (def.kind === "page_link") {
-        if (targetBlockId) {
-          openEditorPagePicker(activeEditor, targetBlockId, "after");
-        } else {
-          openEditorPagePicker(
-            activeEditor,
-            activeEditor.getTextCursorPosition().block.id,
-            "inline",
-          );
-        }
+      if (def.kind === "emoji" || def.kind === "page_link" || def.kind === "inline_math") {
+        const menuKind = def.kind === "page_link" ? "page" : def.kind;
+        const resolvedId = targetBlockId ?? activeEditor.getTextCursorPosition().block.id;
+        openTargetSubmenu(activeEditor, menuKind, resolvedId, targetBlockId ? "after" : "inline");
         return;
       }
       const blockSpec = toBlockSpec(def);

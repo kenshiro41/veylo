@@ -28,6 +28,11 @@ function pageMentionText(
   return typeof node.props.fallbackTitle === "string" ? node.props.fallbackTitle : "";
 }
 
+function mathLatexText(node: Record<string, unknown>): string {
+  if ((node.type !== "math" && node.type !== "inlineMath") || !isRecord(node.props)) return "";
+  return typeof node.props.latex === "string" ? node.props.latex : "";
+}
+
 function searchableText(value: unknown, pageTitles?: ReadonlyMap<string, string>): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map((entry) => searchableText(entry, pageTitles)).join("");
@@ -36,6 +41,8 @@ function searchableText(value: unknown, pageTitles?: ReadonlyMap<string, string>
   if (typeof node.text === "string") return node.text;
   const mention = pageMentionText(node, pageTitles);
   if (mention) return mention;
+  const mathText = mathLatexText(node);
+  if (mathText) return mathText;
   if (Array.isArray(node.rows)) {
     return node.rows.map((entry) => searchableText(entry, pageTitles)).join("\n");
   }

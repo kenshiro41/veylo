@@ -47,6 +47,7 @@ const paths: Record<string, string> = {
   toggleList: "m4 8 5 4-5 4z M12 7h9 M12 12h9 M12 17h9",
   quote: "M6 17h3l2-4V7H5v6h3z M15 17h3l2-4V7h-6v6h3z",
   code: "m16 18 6-6-6-6 M8 6l-6 6 6 6",
+  math: "M18 6H7l6 6-6 6h11",
   divider: "M4 12h16 M7 7h10 M7 17h10",
   table: "M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14",
   image: "M3 5h18v14H3z M8.5 10a1.5 1.5 0 1 0 0-.01 M21 15l-5-5L5 19",

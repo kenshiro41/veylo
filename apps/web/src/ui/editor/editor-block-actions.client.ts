@@ -51,6 +51,7 @@ const TURN_INTO_EXCLUDED_TYPES = new Set([
   "codeBlock",
   "table",
   "tableOfContents",
+  "math",
   "divider",
   "pageBreak",
 ]);

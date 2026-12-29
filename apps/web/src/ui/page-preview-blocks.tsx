@@ -1,10 +1,17 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   CALLOUT_VARIANT_META,
   normalizeCalloutVariant,
   type TocHeadingEntry,
 } from "@/application/pages/editor-block-models";
+import { normalizeMathLatex } from "@/application/pages/math-model";
+import { scheduleMathRender } from "@/application/pages/math-render.client";
+import {
+  MISSING_PAGE_MENTION_LABEL,
+  resolvePageMentionDisplay,
+} from "@/application/pages/page-links-model";
 import { buildOccupancyGrid, normalizeTableContent } from "@/application/pages/table-utils";
+import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
 import { isRecord } from "@veylo/shared";
 import styles from "@/ui/panels.module.css";
@@ -146,5 +153,73 @@ export function TocPreview({ headings }: { headings: readonly TocHeadingEntry[] 
         <p className="bn-toc-empty">見出しがありません</p>
       )}
     </nav>
+  );
+}
+
+function useInertMathRender(latex: string, displayMode: boolean) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    let active = true;
+    scheduleMathRender(node, latex, {
+      displayMode,
+      isStale: () => !active,
+    });
+    return () => {
+      active = false;
+    };
+  }, [displayMode, latex]);
+  return ref;
+}
+
+export function PageMentionPreview({ props }: { props: Record<string, unknown> }) {
+  const resolved = useVault((state) =>
+    resolvePageMentionDisplay(
+      { pageId: props.pageId, fallbackTitle: props.fallbackTitle },
+      state.phase === "open" ? state.items : [],
+    ),
+  );
+  return (
+    <span
+      className="bn-page-mention"
+      data-mention-missing={resolved.found ? "false" : "true"}
+      title={resolved.found ? resolved.title : `${resolved.title}（${MISSING_PAGE_MENTION_LABEL}）`}
+    >
+      <span className="bn-page-mention-icon" aria-hidden="true">
+        {resolved.icon}
+      </span>
+      <span className="bn-page-mention-title">{resolved.title}</span>
+    </span>
+  );
+}
+
+export function MathBlockPreview({ block }: { block: Record<string, unknown> }) {
+  const latex = normalizeMathLatex(record(block.props).latex);
+  const outputRef = useInertMathRender(latex, true);
+  return (
+    <figure className="bn-math-block" data-block-type="math" data-latex={latex} aria-label="数式">
+      <div className="bn-math-display-static">
+        {latex.trim() ? (
+          <span ref={outputRef} className="bn-math-output" />
+        ) : (
+          <span className="bn-math-placeholder">空の数式</span>
+        )}
+      </div>
+    </figure>
+  );
+}
+
+export function InlineMathPreview({ props }: { props: Record<string, unknown> }) {
+  const latex = normalizeMathLatex(props.latex);
+  const outputRef = useInertMathRender(latex, false);
+  return (
+    <span className="bn-inline-math" data-inline-math="true" data-latex={latex}>
+      {latex.trim() ? (
+        <span ref={outputRef} className="bn-inline-math-output" />
+      ) : (
+        <span className="bn-inline-math-placeholder">数式</span>
+      )}
+    </span>
   );
 }

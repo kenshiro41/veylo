@@ -22,6 +22,8 @@ import {
 } from "@/application/pages/editor-block-models";
 import { parseCalloutElement } from "@/application/pages/editor-callout-parse.client";
 import { editorCodeBlockSpec, observeEditable } from "@/application/pages/editor-code-block.client";
+import { inlineMathInlineContentSpec } from "@/application/pages/editor-math-inline.client";
+import { mathBlockSpec } from "@/application/pages/editor-math.client";
 import { pageMentionInlineContentSpec } from "@/application/pages/editor-page-mention.client";
 import { requireValue } from "@veylo/shared";
 
@@ -413,6 +415,7 @@ export const editorSchema = BlockNoteSchema.create({
     callout: calloutBlockSpec(),
     codeBlock: editorCodeBlockSpec,
     tableOfContents: tableOfContentsBlockSpec(),
+    math: mathBlockSpec(),
     image: editorImageBlockSpec,
     video: editorVideoBlockSpec,
     audio: editorAudioBlockSpec,
@@ -421,5 +424,6 @@ export const editorSchema = BlockNoteSchema.create({
   inlineContentSpecs: {
     ...defaultInlineContentSpecs,
     pageMention: pageMentionInlineContentSpec,
+    inlineMath: inlineMathInlineContentSpec,
   },
 });

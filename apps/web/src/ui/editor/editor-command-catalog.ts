@@ -12,6 +12,7 @@ type CommandBlockSpec =
   | { type: "quote" }
   | { type: "callout"; props: { variant: CalloutVariant } }
   | { type: "tableOfContents" }
+  | { type: "math"; props: { latex: string } }
   | { type: "divider" }
   | { type: "codeBlock" }
   | { type: "image" }
@@ -28,7 +29,7 @@ export type CommandDefinition = {
   iconName: IconName;
   blockSpec?: CommandBlockSpec;
   openFilePanel?: boolean;
-  kind?: "emoji" | "table" | "page_link";
+  kind?: "emoji" | "table" | "page_link" | "inline_math";
 };
 
 export const BLOCK_TYPE_DEFINITIONS: readonly CommandDefinition[] = [
@@ -273,6 +274,45 @@ export const BLOCK_TYPE_DEFINITIONS: readonly CommandDefinition[] = [
     shortcut: "Mod-Alt-c",
     iconName: "code",
     blockSpec: { type: "codeBlock" },
+  },
+  {
+    key: "math",
+    title: "数式ブロック",
+    group: "高度なブロック",
+    aliases: [
+      "math",
+      "equation",
+      "formula",
+      "latex",
+      "tex",
+      "katex",
+      "$$",
+      "数式",
+      "数式ブロック",
+      "すうしき",
+      "ほうていしき",
+    ],
+    iconName: "math",
+    blockSpec: { type: "math", props: { latex: "" } },
+  },
+  {
+    key: "inline_math",
+    title: "インライン数式",
+    group: "高度なブロック",
+    aliases: [
+      "inline math",
+      "inlinemath",
+      "math",
+      "equation",
+      "latex",
+      "tex",
+      "$",
+      "インライン数式",
+      "文中数式",
+      "すうしき",
+    ],
+    iconName: "math",
+    kind: "inline_math",
   },
   {
     key: "toggle_heading",

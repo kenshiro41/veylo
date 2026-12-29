@@ -55,6 +55,7 @@ import {
   handleEditorLinkClick,
   ReadOnlyLinkToolbarController,
 } from "@/ui/editor/editor-link-toolbar.client";
+import { EditorInlineMathController } from "@/ui/editor/editor-math-popover.client";
 import { EditorPageMentionController } from "@/ui/editor/editor-mention-menu.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
 import {
@@ -307,6 +308,7 @@ export function EditorView({
             <EditorSlashMenuController />
             <EditorPageMentionController />
             <EditorInsertMenuController />
+            <EditorInlineMathController />
             <EmojiPickerController
               triggerCharacter=":"
               floatingUIOptions={emojiPickerFloatingOptions}

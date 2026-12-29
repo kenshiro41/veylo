@@ -107,6 +107,13 @@ export function stripBlockIds(block: VeyloBlock): VeyloPartialBlock {
       ...children,
     };
   }
+  if (block.type === "math") {
+    return {
+      type: "math",
+      props: structuredClone(block.props),
+      ...children,
+    };
+  }
   return {
     type: block.type,
     props: structuredClone(block.props),

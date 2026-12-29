@@ -6,6 +6,7 @@ import {
   importLinkResolver,
   sourceId,
 } from "@/application/notion-import/notion-import-links.client";
+import { normalizeImportedMathBlocks } from "@/application/notion-import/notion-import-math";
 import { inferCalloutVariantFromText } from "@/application/pages/editor-block-models";
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import { type Item, createItem, itemSchema } from "@veylo/core";
@@ -285,7 +286,9 @@ function normalizeImportedBlock(raw: unknown): unknown {
 }
 
 function parseMarkdownPage(item: Item, editor: typeof editorSchema.BlockNoteEditor, text: string) {
-  const blocks: unknown[] = editor.tryParseMarkdownToBlocks(text).map(normalizeImportedBlock);
+  const blocks: unknown[] = normalizeImportedMathBlocks(
+    editor.tryParseMarkdownToBlocks(text).map(normalizeImportedBlock),
+  );
   const first = blocks.at(0);
   if (
     isRecord(first) &&

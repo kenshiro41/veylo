@@ -479,7 +479,7 @@ sequenceDiagram
 ## Notion インポート
 
 - `ui/settings/notion-import.client` はファイル選択・プレビュー・実行を扱い、画面を開いたときのみ遅延ロードします。
-- `application/notion-import/notion-import.client` はブラウザ内で `fflate` による制限付き ZIP 展開、BlockNote 標準 Markdown パーサーによる変換、CSV の表変換を行います。フォルダ階層から親ページを復元し、相対パスと Notion ページ ID から内部リンクを解決します。本文から参照されないファイルは別ページに保持します。
+- `application/notion-import/notion-import.client` はブラウザ内で `fflate` による制限付き ZIP 展開、BlockNote 標準 Markdown パーサーによる変換、CSV の表変換を行います。フォルダ階層から親ページを復元し、相対パスと Notion ページ ID から内部リンクを解決します。本文から参照されないファイルは別ページに保持します。Markdown のブロック数式（`$$...$$`）は `math` ブロック、インライン数式（`$...$`、金額表記やコード内・エスケープ済み `\$` を除外）は `inlineMath` へ変換します。数式描画用の `temml` は初回描画時にのみ動的 import し、数式を含まないページでは読み込まず、PWA precache によりオフライン表示を維持します。旧クライアントのスキーマ（`math` / `inlineMath` 非対応）は `yXmlFragmentToBlocks` が未知ノードを除外するため、`loadPage` の厳格一致検査で拒否して無音上書きによる数式消失を防ぎます。
 - `vault.client.importNotion` は既存の書き込み列に参加し、添付の新しい暗号 ID をページ内参照へ反映してから全ページを検証・暗号化します。IndexedDB の `items` / `revisions` / `queue` / `attachments` を単一トランザクションで追加し、失敗時はすべてロールバックします。既存アイテムは上書きしません。取り込み中に鍵世代が変わった場合は保存を中止し、ロック後に平文を UI へ戻しません。成功後は通常の outbox 同期を利用します（SSR・Server Functions・専用サーバー API は不使用）。
 - ページリンクは `#page=<UUID>`（クリックでエディタ内移動）、構造化メンションは `pageMention`（UUID 正本 + `fallbackTitle`、HTML 出力 `<a href="#page=<UUID>" data-page-mention="true">`・Markdown 出力 `[タイトル](#page=<UUID>)` との相互変換に対応し、インポート時に解決不能な `#page=<UUID>` は警告のうえ自己参照化せずテキストへ安全に降格）、添付リンクは `#file=<UUID>`（クライアント復号 Blob のダウンロード）、本文画像は既存の `veylo-file:` 参照へ変換します。バックリンクは解除中メモリの認可済み・復号済みローカル本文のみから導出し、本文未取得（`uncachedPages`）の全件復号や平文インデックスの永続化は行いません。タイトル・元ファイル名・親子関係・リンク構造はメモ本文とともに暗号化します。
 

@@ -97,6 +97,10 @@ function inlinePartText(part: unknown): string {
     const fallback = part.props.fallbackTitle;
     return typeof fallback === "string" && fallback.trim() ? fallback : "";
   }
+  if (part.type === "inlineMath" && isRecord(part.props)) {
+    const latex = part.props.latex;
+    return typeof latex === "string" && latex.trim() ? latex : "";
+  }
   return Array.isArray(part.content) ? extractPlainInlineText(part.content) : "";
 }
 

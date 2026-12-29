@@ -28,6 +28,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     expect(lockedGate.some((asset) => asset.includes("emoji-data-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("notion-import.client-"))).toBe(false);
     expect(lockedGate.some((asset) => asset.includes("revision-panel.client-"))).toBe(false);
+    expect(lockedGate.some((asset) => asset.includes("temml-"))).toBe(false);
 
     await unlockPasskey(page);
     await expect(page.locator(".bn-editor")).toBeVisible();
@@ -38,6 +39,7 @@ test.describe("staged route, editor, and lazy-chunk verification", () => {
     expect(afterUnlockEditor.some((asset) => asset.includes("emoji-data-"))).toBe(false);
     expect(afterUnlockEditor.some((asset) => asset.includes("notion-import.client-"))).toBe(false);
     expect(afterUnlockEditor.some((asset) => asset.includes("revision-panel.client-"))).toBe(false);
+    expect(afterUnlockEditor.some((asset) => asset.includes("temml-"))).toBe(false);
 
     await page.getByRole("button", { name: "変更履歴", exact: true }).click();
     await expect(page.getByTestId("history-list")).toBeVisible();

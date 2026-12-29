@@ -30,6 +30,7 @@ import {
   useInsertComboboxFocusAndKeys,
   useOptionClick,
 } from "@/ui/editor/editor-insert-combobox.client";
+import { EditorInlineMathInsertView } from "@/ui/editor/editor-math-popover.client";
 import { EditorPagePickerView } from "@/ui/editor/editor-page-picker.client";
 import {
   groupSlashItems,
@@ -48,7 +49,8 @@ const VIEWPORT_PADDING = 8;
 const POPOVER_GAP = 6;
 const MIN_BELOW_HEIGHT = 200;
 const MAX_POPOVER_HEIGHT = 420;
-const INSERT_MENU_POPOVER_SELECTOR = ".bn-suggestion-menu, .bn-insert-emoji-picker";
+const INSERT_MENU_POPOVER_SELECTOR =
+  ".bn-suggestion-menu, .bn-insert-emoji-picker, .bn-math-popover";
 
 const keepInsertMenuInViewport: FloatingMiddleware = {
   name: "keepInsertMenuInViewport",
@@ -208,7 +210,10 @@ function isTargetInvalidated(
   if (initialElement && !initialElement.isConnected) return true;
   const currentParentId = editor.getParentBlock(state.targetBlockId)?.id ?? null;
   if (currentParentId !== initialParentId) return true;
-  if ((state.kind === "emoji" || state.kind === "page") && state.mode === "inline") {
+  if (
+    (state.kind === "emoji" || state.kind === "page" || state.kind === "inline_math") &&
+    state.mode === "inline"
+  ) {
     return editor.getTextCursorPosition().block.id !== state.targetBlockId;
   }
   return false;
@@ -217,12 +222,15 @@ function isTargetInvalidated(
 function useInvalidateMissingTarget(editor: VeyloEditor, state: EditorInsertMenuState) {
   const kind = state.kind;
   const targetBlockId = state.kind === "closed" ? undefined : state.targetBlockId;
-  const mode = state.kind === "emoji" || state.kind === "page" ? state.mode : undefined;
+  const mode =
+    state.kind === "emoji" || state.kind === "page" || state.kind === "inline_math"
+      ? state.mode
+      : undefined;
 
   useEffect(() => {
     if (kind === "closed" || !targetBlockId) return;
     const activeState: OpenInsertMenuState =
-      (kind === "emoji" || kind === "page") && mode
+      (kind === "emoji" || kind === "page" || kind === "inline_math") && mode
         ? { kind, targetBlockId, mode }
         : { kind: "commands", targetBlockId };
     const initialElement = getBlockDomElement(editor, targetBlockId);
@@ -330,6 +338,12 @@ export function EditorInsertMenuController() {
       ) : state.kind === "page" ? (
         <EditorPagePickerView
           key={`page-${state.targetBlockId}-${state.mode}`}
+          editor={editor}
+          state={state}
+        />
+      ) : state.kind === "inline_math" ? (
+        <EditorInlineMathInsertView
+          key={`math-${state.targetBlockId}-${state.mode}`}
           editor={editor}
           state={state}
         />

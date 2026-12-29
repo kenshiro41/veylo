@@ -4,13 +4,17 @@ import {
   extractDocumentHeadings,
   type TocHeadingEntry,
 } from "@/application/pages/editor-block-models";
-import {
-  MISSING_PAGE_MENTION_LABEL,
-  PAGE_MENTION_TYPE,
-  resolvePageMentionDisplay,
-} from "@/application/pages/page-links-model";
+import { INLINE_MATH_TYPE, MATH_BLOCK_TYPE } from "@/application/pages/math-model";
+import { PAGE_MENTION_TYPE } from "@/application/pages/page-links-model";
 import { attachmentUrl, releaseAttachmentUrl, useVault } from "@/application/vault.client";
-import { CalloutPreview, TablePreview, TocPreview } from "@/ui/page-preview-blocks";
+import {
+  CalloutPreview,
+  InlineMathPreview,
+  MathBlockPreview,
+  PageMentionPreview,
+  TablePreview,
+  TocPreview,
+} from "@/ui/page-preview-blocks";
 import { displayPageTitle } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
@@ -58,27 +62,6 @@ function styledText(value: Record<string, unknown>): ReactNode {
   return <ColorText marks={marks}>{result}</ColorText>;
 }
 
-function PageMentionPreview({ props }: { props: Record<string, unknown> }) {
-  const resolved = useVault((state) =>
-    resolvePageMentionDisplay(
-      { pageId: props.pageId, fallbackTitle: props.fallbackTitle },
-      state.phase === "open" ? state.items : [],
-    ),
-  );
-  return (
-    <span
-      className="bn-page-mention"
-      data-mention-missing={resolved.found ? "false" : "true"}
-      title={resolved.found ? resolved.title : `${resolved.title}（${MISSING_PAGE_MENTION_LABEL}）`}
-    >
-      <span className="bn-page-mention-icon" aria-hidden="true">
-        {resolved.icon}
-      </span>
-      <span className="bn-page-mention-title">{resolved.title}</span>
-    </span>
-  );
-}
-
 function Inline({ content }: { content: unknown }) {
   if (typeof content === "string") return content;
   return positions(content).map(([key, value]) => {
@@ -92,6 +75,9 @@ function Inline({ content }: { content: unknown }) {
     }
     if (node.type === PAGE_MENTION_TYPE) {
       return <PageMentionPreview key={key} props={record(node.props)} />;
+    }
+    if (node.type === INLINE_MATH_TYPE) {
+      return <InlineMathPreview key={key} props={record(node.props)} />;
     }
     if (node.type !== "text") {
       return <span key={key}>未対応のインライン要素：{text(node.type) || "不明"}</span>;
@@ -231,6 +217,8 @@ function TextBlock({
       return <CalloutPreview block={block} body={body} />;
     case "tableOfContents":
       return <TocPreview headings={headings} />;
+    case MATH_BLOCK_TYPE:
+      return <MathBlockPreview block={block} />;
     case "checkListItem":
       return <CheckListBlock block={block} body={body} />;
     case "toggleListItem":
