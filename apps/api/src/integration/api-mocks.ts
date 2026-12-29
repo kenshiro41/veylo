@@ -98,3 +98,13 @@ export const { accounts, items, webauthn } = {
     verifyRegistrationResponse: vi.fn(),
   },
 };
+
+export const repositories = {
+  authorizeErasure: vi.fn(),
+  D1AccountRepository: function () {
+    return accounts;
+  },
+  D1ItemRepository: function () {
+    return items;
+  },
+};
