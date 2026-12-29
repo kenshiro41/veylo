@@ -11,6 +11,7 @@ import { inferCalloutVariantFromText } from "@/application/pages/editor-block-mo
 import { editorSchema } from "@/application/pages/editor-schema.client";
 import { type Item, createItem, itemSchema } from "@veylo/core";
 import { isRecord, requireValue } from "@veylo/shared";
+import { folderPages, readFrontmatter, wikiIndex } from "./markdown-vault";
 const MB = 1024 * 1024;
 const MAX_TOTAL = 64 * MB;
 const MAX_FILES = 5000;
@@ -35,7 +36,12 @@ function ignoredEntry(name: string, originalName: string) {
   return (
     !name ||
     originalName.endsWith("/") ||
-    name.split("/").some((part) => part === "__MACOSX" || part === ".DS_Store")
+    name
+      .split("/")
+      .some(
+        (part) =>
+          part === ".obsidian" || part === ".trash" || part === "__MACOSX" || part === ".DS_Store",
+      )
   );
 }
 function createImportYield() {
@@ -123,7 +129,7 @@ async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
     if (file.size > 5 * MB) throw new Error("各ファイルは5MBまでです");
     files.set(archivePath(file.name), bytes);
   } else {
-    throw new Error("NotionのMarkdown & CSV形式のZIPを選択してください");
+    throw new Error("Markdown・CSV または ZIP を選択してください");
   }
   return files;
 } // CSVの引用符内の改行・カンマ・二重引用符も、表のセル内に保持する。
@@ -186,15 +192,7 @@ const stem = (path: string) => path.replace(/\.(md|markdown|csv)$/i, "");
 const filenameTitle = (path: string) =>
   requireValue(stem(path).split("/").at(-1)).replace(/\s+[0-9a-f]{32}$/i, "");
 function importedParent(path: string, parents: Map<string, string>) {
-  let directory = path.slice(0, path.lastIndexOf("/"));
-  if (!path.includes("/")) directory = "";
-  while (directory) {
-    if (parents.has(directory)) {
-      return requireValue(parents.get(directory));
-    }
-    directory = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
-  }
-  return null;
+  return parents.get(path.split("/").slice(0, -1).join("/")) ?? null;
 }
 function extractBlockText(content: unknown): string {
   if (!Array.isArray(content)) return "";
@@ -342,7 +340,7 @@ function parseImportedPage(
       },
     ];
   } else {
-    parseMarkdownPage(item, editor, text);
+    parseMarkdownPage(item, editor, readFrontmatter(item, text));
   }
 }
 export async function prepareNotionImport(file: File): Promise<NotionImport> {
@@ -350,13 +348,13 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const files = await readFiles(file, yieldIfNeeded);
   const paths = [...files.keys()].filter((p) => /\.(md|markdown|csv)$/i.test(p));
   if (!paths.length) {
-    throw new Error(
-      "MarkdownまたはCSVがありません。Notionで「Markdown & CSV」を選んでエクスポートしてください",
-    );
+    throw new Error("ZIP 内に Markdown または CSV がありません");
   }
   if (paths.length > 1000) throw new Error("ページは1回に1000件まで取り込めます");
   const pages = new Map(paths.map((path) => [path, createItem()]));
   const parents = new Map([...pages].map(([path, item]) => [stem(path), item.id]));
+  const folders = folderPages(paths, parents);
+  const wiki = wikiIndex(files);
   const ids = new Map(
     [...pages].flatMap(([path, item]) => {
       const id = sourceId(path);
@@ -369,8 +367,15 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const [path, item] of pages) {
     parseImportedPage(item, path, requireValue(files.get(path)), { parents, editor, decoder });
-    const resolve = importLinkResolver(path, item.id, { files, pages, ids, attachments, warnings });
-    const rewrite = importContentRewriter(resolve);
+    const resolve = importLinkResolver(path, item.id, {
+      files,
+      pages,
+      ids,
+      attachments,
+      warnings,
+      wiki,
+    });
+    const rewrite = importContentRewriter(resolve, !/\.csv$/i.test(path));
     item.blocks = v.parse(itemSchema.pipe[1].entries.blocks, rewrite(item.blocks));
     v.parse(itemSchema, item);
     await yieldIfNeeded();
@@ -390,9 +395,9 @@ export async function prepareNotionImport(file: File): Promise<NotionImport> {
     pages.set("", item);
   }
   if (attachments.size > 1000) throw new Error("添付ファイルは1回に1000件まで取り込めます");
-  if (pages.size > 1000) throw new Error("ページは1回に1000件まで取り込めます");
+  if (pages.size + folders.length > 1000) throw new Error("ページは1回に1000件まで取り込めます");
   return {
-    pages: [...pages.values()],
+    pages: [...pages.values(), ...folders],
     attachments: [...attachments.values()],
     warnings: [...warnings],
   };

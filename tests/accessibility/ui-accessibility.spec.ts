@@ -26,12 +26,17 @@ async function checkAccessibility(
 
 async function openNotionImport(page: Page) {
   const settings = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
-  await settings.getByRole("button", { name: "Notionからインポート", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Notionからインポート", exact: true });
+  await settings
+    .getByRole("button", { name: "Markdown・Obsidian・Notionからインポート", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Markdown・Obsidian・Notionからインポート",
+    exact: true,
+  });
   await expect(settings).toBeHidden();
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute("aria-modal", "true");
-  await expect(dialog.getByLabel("Notionエクスポートファイル")).toBeVisible();
+  await expect(dialog.getByLabel("Markdown・Obsidian・Notionファイル")).toBeVisible();
   await expect(dialog.or(dialog.locator(":focus")).and(page.locator(":focus"))).toHaveCount(1);
   return dialog;
 }
@@ -402,7 +407,10 @@ test("設定ダイアログ内で Tab と Shift+Tab が循環し Escape で元�
   const close = dialog.getByRole("button", { name: "閉じる", exact: true });
   const last = dialog.getByRole("button", { name: "この端末のデータを削除", exact: true });
   const general = dialog.getByRole("tab", { name: "データとバックアップ", exact: true });
-  const importButton = dialog.getByRole("button", { name: "Notionからインポート", exact: true });
+  const importButton = dialog.getByRole("button", {
+    name: "Markdown・Obsidian・Notionからインポート",
+    exact: true,
+  });
   const restore = dialog.getByRole("button", { name: "バックアップから復元", exact: true });
   const recovery = dialog.getByLabel("復旧キーで確認", { exact: true });
   const backup = dialog.getByRole("button", { name: "バックアップを書き出す", exact: true });

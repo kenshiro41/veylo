@@ -1,3 +1,4 @@
+import { zipSync, strToU8 } from "fflate";
 import * as v from "valibot";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
@@ -130,4 +131,31 @@ it("recovers the committed list from storage if updating the in-memory view fail
   } finally {
     cache.mockRestore();
   }
+});
+
+it("restores encrypted Markdown folder pages, tags and wiki references after unlocking", async () => {
+  const key = generateRecoveryKey();
+  await createLocalVault(key);
+  const data = await prepareNotionImport(
+    file(
+      zipSync({
+        "private-folder/Source.md": strToU8(
+          "---\ntags: [private-tag]\n---\n[[Target]]\n\n![[pic.png]]",
+        ),
+        "Target.md": strToU8("body"),
+        "pic.png": png,
+      }),
+    ),
+  );
+  const [source, target, folder] = data.pages;
+  await importNotion(data);
+  await lockVault();
+  const stored = JSON.stringify(await currentDb().items.toArray());
+  expect(stored).not.toContain("private-tag");
+  expect(stored).not.toContain("private-folder");
+  await openVault(key);
+  const restored = requireValue(useVault.getState().items.find((item) => item.id === source.id));
+  expect(restored).toMatchObject({ tags: ["private-tag"], parentId: folder.id });
+  expect(JSON.stringify(restored.blocks)).toContain("#page=" + target.id);
+  expect(JSON.stringify(restored.blocks)).toContain("veylo-file:");
 });

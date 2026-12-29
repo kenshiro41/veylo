@@ -255,8 +255,10 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
     .getByRole("button", { name: "閉じる", exact: true })
     .click();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
-  await page.getByLabel("Notionエクスポートファイル").setInputFiles({
+  await page
+    .getByRole("button", { name: "Markdown・Obsidian・Notionからインポート", exact: true })
+    .click();
+  await page.getByLabel("Markdown・Obsidian・Notionファイル").setInputFiles({
     name: "notion.zip",
     mimeType: "application/zip",
     buffer: Buffer.from(notionZip()),

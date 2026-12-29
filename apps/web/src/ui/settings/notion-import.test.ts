@@ -49,7 +49,7 @@ it.for([
     const close = vi.fn();
     flushSync(() => root.render(createElement(NotionImportForm, { close })));
     await page
-      .getByLabelText("Notionエクスポートファイル")
+      .getByLabelText("Markdown・Obsidian・Notionファイル")
       .upload(new File(["# Notes"], "notes.md"));
     const button = page.getByRole("button", { name: "インポート", exact: true });
     await expect.element(button).toBeEnabled();
@@ -67,7 +67,7 @@ it.for([
 it("clears a previous preview and prevents saving when parsing the next file fails", async () => {
   const close = vi.fn();
   flushSync(() => root.render(createElement(NotionImportForm, { close })));
-  const input = page.getByLabelText("Notionエクスポートファイル");
+  const input = page.getByLabelText("Markdown・Obsidian・Notionファイル");
   const button = page.getByRole("button", { name: "インポート", exact: true });
   await input.upload(new File(["# Notes"], "notes.md"));
   await expect.element(button).toBeEnabled();

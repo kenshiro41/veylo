@@ -61,8 +61,10 @@ test("Notion ZIPをオフラインで取り込み、階層・内部リンク・�
 }) => {
   await createVault(page);
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
-  const input = page.getByLabel("Notionエクスポートファイル");
+  await page
+    .getByRole("button", { name: "Markdown・Obsidian・Notionからインポート", exact: true })
+    .click();
+  const input = page.getByLabel("Markdown・Obsidian・Notionファイル");
   await expect(input).toBeVisible();
   await context.setOffline(true);
   await input.setInputFiles({

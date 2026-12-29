@@ -94,7 +94,7 @@ it("rejects unsafe ZIP paths, duplicates, truncated archives, excess output and 
   ).rejects.toThrow("5MB");
   await expect(
     prepareNotionImport(file(zipSync({ "page.html": strToU8("<h1>HTML</h1>") }))),
-  ).rejects.toThrow("Markdown & CSV");
+  ).rejects.toThrow("Markdown");
   await expect(prepareNotionImport(file(strToU8("bad zip")))).rejects.toThrow("ZIP");
 });
 it("keeps unsafe links and external media out of imported blocks and reports missing assets", async () => {
@@ -170,7 +170,7 @@ it("ignores macOS metadata and empty directory entries", async () => {
       }),
     ),
   );
-  expect(data.pages.map((page) => page.title)).toEqual(["real page"]);
+  expect(data.pages.map((page) => page.title)).toEqual(["real page", "folder"]);
   expect(data.attachments).toEqual([]);
 });
 it("rejects excessive nested archives, entry counts and UTF-8 corruption", async () => {
@@ -226,7 +226,7 @@ it("rejects files at the input, page and attachment size boundaries", async () =
     prepareNotionImport(file(strToU8("a".repeat(512 * 1024 + 1)), "large.md")),
   ).rejects.toThrow("512KB");
   await expect(prepareNotionImport(file(strToU8("<html>"), "page.html"))).rejects.toThrow(
-    "Markdown & CSV",
+    "Markdown",
   );
 });
 it("uses filename titles, truncates headings, and resolves safe local and external links", async () => {
@@ -243,10 +243,11 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
       }),
     ),
   );
-  const [root, child, plain] = data.pages;
+  const [root, child, plain, deep] = data.pages;
   expect(root.title).toHaveLength(300);
   expect(plain.title).toBe("untitled");
-  expect(child.parentId).toBe(root.id);
+  expect(deep).toMatchObject({ title: "deep", parentId: root.id });
+  expect(child.parentId).toBe(deep.id);
   const blocks = JSON.stringify(child.blocks);
   for (const link of [
     `#page=${root.id}`,
@@ -334,3 +335,65 @@ function collectZipChunk(chunks: Uint8Array[]) {
     chunks.push(chunk);
   };
 }
+
+it("imports a wrapped Vault with tags, wiki links, math and local embeds", async () => {
+  const data = await prepareNotionImport(
+    file(
+      zipSync({
+        "Vault/Notes/A.md": strToU8(
+          "---\ntags: [work, '#日本語', work]\n---\n# Alpha\n\n[[B#part|参照]] and $x$\n\n![[assets/pic.png|120]]\n\n`[[B]]`\n\n```\n[[B]]\n```",
+        ),
+        "Vault/B.md": strToU8("---\ntags:\n  - nested/tag\n---\n[[Notes/A]]"),
+        "Vault/assets/pic.png": png,
+        "Vault/.obsidian/plugins/script.js": strToU8("ignored"),
+      }),
+    ),
+  );
+  const [a, b, vault, notes] = data.pages;
+  expect(data.pages).toHaveLength(4);
+  expect(notes.parentId).toBe(vault.id);
+  expect(a).toMatchObject({ title: "Alpha", parentId: notes.id, tags: ["work", "日本語"] });
+  expect(b.tags).toEqual(["nested/tag"]);
+  expect(JSON.stringify(b.blocks)).toContain("#page=" + a.id);
+  expect(JSON.stringify(a.blocks)).toContain("#page=" + b.id);
+  expect(JSON.stringify(a.blocks)).toContain("inlineMath");
+  expect(JSON.stringify(a.blocks).match(/\[\[B\]\]/g)).toHaveLength(2);
+  expect(data.attachments).toHaveLength(1);
+  expect(a.blocks[1]).toMatchObject({
+    type: "image",
+    props: { url: "veylo-file:" + data.attachments[0].reference },
+  });
+  expect(data.warnings).toEqual([]);
+});
+
+it("keeps ambiguous wiki names as text and resolves explicit paths without expanding YAML aliases", async () => {
+  const data = await prepareNotionImport(
+    file(
+      zipSync({
+        "Vault/index.md": strToU8(
+          "---\nlist: &list [secret]\ntags: *list\n---\n\n[[Same]] [[two/Same|second]] [[javascript:alert(1)]]",
+        ),
+        "Vault/one/Same.md": strToU8("one"),
+        "Vault/two/Same.md": strToU8("two"),
+      }),
+    ),
+  );
+  const [source, one, two] = data.pages;
+  expect(source.tags).toEqual([]);
+  const blocks = JSON.stringify(source.blocks);
+  expect(blocks).toContain("[[Same]]");
+  expect(blocks).not.toContain(one.id);
+  expect(blocks).toContain("#page=" + two.id);
+  expect(blocks).toContain("second");
+  expect(blocks).not.toContain('"href":"javascript:');
+  expect(data.warnings).toHaveLength(2);
+});
+
+it("counts synthetic folders and frontmatter tags against the existing limits", async () => {
+  await expect(
+    prepareNotionImport(file(zipSync({ ["a/".repeat(1000) + "note.md"]: strToU8("body") }))),
+  ).rejects.toThrow("1000");
+  await expect(
+    prepareNotionImport(file(strToU8("---\ntags: [" + "x".repeat(41) + "]\n---\nbody"), "note.md")),
+  ).rejects.toThrow("40");
+});

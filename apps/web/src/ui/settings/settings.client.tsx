@@ -175,7 +175,11 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
   return (
     <>
       <SectionHeading first>インポート</SectionHeading>
-      <Button label="Notionからインポート" disabled={readOnly} onClick={openImport} />
+      <Button
+        label="Markdown・Obsidian・Notionからインポート"
+        disabled={readOnly}
+        onClick={openImport}
+      />
       <SectionHeading>暗号化バックアップ</SectionHeading>
       <Button label="バックアップから復元" onClick={restoreBackup} />
       <BackupSizeEstimate />

@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import type { Item } from "@veylo/core";
 import { recordSchema, requireValue } from "@veylo/shared";
+import { rewriteWikiText, wikiEmbed } from "./markdown-vault";
 
 export const sourceId = (path: string) =>
   path
@@ -37,6 +38,7 @@ interface ResolvedImportLink {
 }
 type ResolveImportLink = (url: string, media: boolean) => ResolvedImportLink | undefined;
 interface ImportLinks {
+  wiki: Map<string, string | null>;
   files: Map<string, Uint8Array>;
   pages: Map<string, Item>;
   ids: Map<string, string>;
@@ -61,11 +63,7 @@ function resolveHashTarget(
   context.warnings.add(`参照先が見つかりません: ${url.slice(0, 180)}`);
 }
 
-export function importLinkResolver(
-  path: string,
-  pageId: string,
-  context: ImportLinks,
-): ResolveImportLink {
+export function importLinkResolver(path: string, pageId: string, context: ImportLinks) {
   const { files, pages, ids, attachments, warnings } = context;
   const importedIds = new Set([...pages.values()].map((entry) => entry.id.toLowerCase()));
   const externalLink = (url: string, media: boolean) => {
@@ -105,6 +103,9 @@ export function importLinkResolver(
       warnings.add(`参照先が見つかりません: ${url.slice(0, 180)}`);
       return;
     }
+    return local(found, media);
+  };
+  const local = (found: string, media: boolean) => {
     const page = pages.get(found);
     if (page) return { url: `#page=${page.id}` };
     let asset = attachments.get(found);
@@ -117,7 +118,21 @@ export function importLinkResolver(
       name: requireValue(found.split("/").at(-1)),
     };
   };
-  return resolve;
+  const wiki = (target: string, embed: boolean) => {
+    if (!target) return { url: `#page=${pageId}` };
+    const key = target.normalize("NFC");
+    const candidates = [relativePath(path, key), relativePath("", key)];
+    const indexed = context.wiki.get(key);
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      for (const found of [candidate, candidate + ".md", candidate + ".markdown"]) {
+        if (files.has(found)) return local(found, embed);
+      }
+    }
+    if (indexed) return local(indexed, embed);
+    warnings.add(`参照先が見つかりません: ${key.slice(0, 180)}`);
+  };
+  return { resolve, wiki };
 }
 function mediaName(value: unknown, fallback: string) {
   return typeof value === "string" && value ? value : fallback;
@@ -172,12 +187,15 @@ function shouldFlattenRewrittenInline(entry: unknown, next: unknown): next is un
     typeof entry === "object" &&
     entry !== null &&
     "type" in entry &&
-    (entry.type === "link" || entry.type === "pageMention") &&
+    (entry.type === "text" || entry.type === "link" || entry.type === "pageMention") &&
     Array.isArray(next)
   );
 }
 
-export function importContentRewriter(resolve: ResolveImportLink) {
+export function importContentRewriter(
+  { resolve, wiki }: ReturnType<typeof importLinkResolver>,
+  markdown = true,
+) {
   const rewrite = (value: unknown): unknown => {
     if (Array.isArray(value)) {
       return (value as unknown[]).flatMap((entry) => {
@@ -187,6 +205,10 @@ export function importContentRewriter(resolve: ResolveImportLink) {
     }
     if (typeof value !== "object" || value === null) return value;
     const node = v.parse(recordSchema, value);
+    if (node.type === "codeBlock") return { ...node, children: rewrite(node.children) };
+    if (markdown && node.type === "text") return rewriteWikiText(node, wiki);
+    const embed = markdown && wikiEmbed(node, wiki);
+    if (embed) return { ...embed, children: rewrite(node.children) };
     if (node.type === "link" && typeof node.href === "string") {
       const resolved = resolve(node.href, false);
       return resolved ? { ...node, href: resolved.url } : node.content;

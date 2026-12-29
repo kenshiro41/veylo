@@ -397,10 +397,10 @@ async function signAdmission(page: Page, guest: Page, role: "viewer" | "editor" 
 async function saveOfflineDrafts(guest: Page) {
   await click(guest, "閉じる");
   await click(guest, "設定とセキュリティ");
-  await click(guest, "Notionからインポート");
-  await expect(guest.getByLabel("Notionエクスポートファイル")).toBeVisible();
+  await click(guest, "Markdown・Obsidian・Notionからインポート");
+  await expect(guest.getByLabel("Markdown・Obsidian・Notionファイル")).toBeVisible();
   await guest.context().setOffline(true);
-  await guest.getByLabel("Notionエクスポートファイル").setInputFiles({
+  await guest.getByLabel("Markdown・Obsidian・Notionファイル").setInputFiles({
     name: "notion.zip",
     mimeType: "application/zip",
     buffer: Buffer.from(notionZip()),

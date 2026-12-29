@@ -231,7 +231,7 @@ DOM 描画経路・CSP / Trusted Types・エクスポート不可（`extractable
 1. **未信頼入力から DOM への到達経路**
    - React コンポーネントは標準テキストエスケープのみを使用し、`apps/`・`packages/` 内に `dangerouslySetInnerHTML`・`innerHTML`・`outerHTML`・`insertAdjacentHTML`・`document.write`・`eval`・`new Function` は存在しません。
    - `@blocknote/core` の HTML ペースト解析は独立した不活性ドキュメント（`document.implementation.createHTMLDocument`）で行われ、リンクは `isValidLink`（危険スキームを空文字へ変換）および `@blocknote/react` の `sanitizeUrl`（`javascript:` を `#` へ変換）で制限します。
-   - 添付ファイルは `VaultAttachments.attachmentUrl` が `^veylo-file:[0-9a-f-]{36}$` のみを許可し、復号バイト列の先頭マジックバイトから判定した画像 MIME（`image/png`・`image/jpeg`・`image/gif`・`image/webp`）または `application/octet-stream` として Blob URL を生成するため、`text/html` や `image/svg+xml` として実行されません。エディタの添付パネルは外部 URL 埋め込みタブを提供せず、外部 URL を指すメディアブロックも自動読み込みしません。HEIC 変換・大型画像の縮小はすべてブラウザ内ローカル処理のみで行い、非対応形式は明示します。PDF のページ内 `<iframe>`/`<object>` 埋め込みは CSP（`object-src 'none'`・`frame-src` 制限）を維持するため採用せず、復号時の `%PDF-` マジックバイト検証後に安全なダウンロード（`application/octet-stream`）または明示操作による別タブ表示（`application/pdf`・`noopener,noreferrer`、ロック/終了時に URL 破棄）のみを許可します。Notion インポートも危険な URI スキーム除去・外部メディアのリンク化・`.svg` / `.html` の `file` ブロック強制を行います。
+   - 添付ファイルは `VaultAttachments.attachmentUrl` が `^veylo-file:[0-9a-f-]{36}$` のみを許可し、復号バイト列の先頭マジックバイトから判定した画像 MIME（`image/png`・`image/jpeg`・`image/gif`・`image/webp`）または `application/octet-stream` として Blob URL を生成するため、`text/html` や `image/svg+xml` として実行されません。エディタの添付パネルは外部 URL 埋め込みタブを提供せず、外部 URL を指すメディアブロックも自動読み込みしません。HEIC 変換・大型画像の縮小はすべてブラウザ内ローカル処理のみで行い、非対応形式は明示します。PDF のページ内 `<iframe>`/`<object>` 埋め込みは CSP（`object-src 'none'`・`frame-src` 制限）を維持するため採用せず、復号時の `%PDF-` マジックバイト検証後に安全なダウンロード（`application/octet-stream`）または明示操作による別タブ表示（`application/pdf`・`noopener,noreferrer`、ロック/終了時に URL 破棄）のみを許可します。Markdown インポートも危険な URI スキーム除去・外部メディアのリンク化・`.svg` / `.html` の `file` ブロック強制を行います。
    - 数式ブロック（`math`）・インライン数式（`inlineMath`）は遅延ロードするローカルの `temml`（MIT、外部通信・外部フォント取得なし、CSP 変更不要）により `innerHTML` を使わず MathML Core DOM として直接描画します。描画前に入力長上限（4,000 文字）と禁止コマンド（`\href`・`\url`・`\includegraphics`・`\html*`・`\class`・`\style`・`\cssId`・`\def`/`\gdef`/`\newcommand` 系・`\input`/`\write` 系）を線形スキャンで拒否し、`temml.render` には `trust: false`・`maxExpand: 200`・`maxSize: [20, 200]`・毎回新規の `macros: {}` を指定し、描画後も許可要素（MathML 名前空間および `span`）以外の除去とイベント/URL 属性・`url()` スタイル除去の二重検証を行います。構文エラーや禁止コマンド時は安全なプレーンテキスト表示へフォールバックします。
    - ルート・ハッシュリンクは `usePageLinks`（`idSchema` と `^#(page|file)=[UUID]$`）および `useAppLink` / `parseWorkspaceInvitation` で厳格検証し、フラグメントは `history.replaceState` で即座に除去します。`_workspace.tsx` は `ssr: false` であり、hydration payload に秘密情報は含まれません。
 2. **CSP / Trusted Types の現状と制約**
@@ -246,11 +246,12 @@ DOM 描画経路・CSP / Trusted Types・エクスポート不可（`extractable
    - `extractable: false` は鍵の平文エクスポートを防ぐものであり、同一オリジン上の悪意ある JavaScript による Web Crypto API 呼び出し（復号・署名）自体は防ぎません。保管庫の**解除中**または直近 5 分以内の Passkey 再認証済みセッション中に XSS が発火した場合は、同一オリジン JS による `VAK` / VMK / 平文および `sealedVak` の利用が成立します（脅威モデル対象外）。
    - 保管庫の**ロック時**（`lockVault`）は `runtime.keys`・`runtime.sealedVak`・`pendingPasskey`・`Y.Doc`・添付 Blob URL を即時破棄し、さらに `/api/devices/grant/options` および `/api/devices/grant/claim` が直近 5 分以内の Passkey 再認証（`recent(c)` + D1 `accounts(c, true)`）を必須化しています。これにより、ロック後に再認証期限（5 分）を過ぎたブラウザ上で同一オリジン JS が実行されても、IndexedDB 内のエクスポート不可（`extractable: false`）な端末秘密鍵（`DeviceKeyPair`）とセッション Cookie を組み合わせて `DeviceKeyGrant` を取得・`VAK` を無認証復元する経路を遮断しています。`addPasskeyWrapWithAccessKey`・`unwrapWithPrfOrGrant`・`resolveVakForSpare` を含む鍵一時バッファは失敗経路を含めて使用後にゼロ化します。
 
-## Notion インポート
+## Markdown・Obsidian・Notion インポート
 
-- Notion の Markdown & CSV エクスポートは信頼しない入力としてブラウザ内で処理します。ZIP の絶対パス・親ディレクトリ移動・正規化後重複パスを拒否し、再帰深度・エントリー数・入力サイズ・宣言展開サイズ・実展開累計サイズを制限します。Markdown / CSV サイズ、CSV 列・セル数、取り込みページ・添付数、既存暗号文サイズ上限も検証します。
+- Markdown・Obsidian Vault・Notion の ZIP と単体 Markdown / CSV は信頼しない入力としてブラウザ内で処理します。ZIP の絶対パス・親ディレクトリ移動・正規化後重複パスを拒否し、再帰深度・エントリー数・入力サイズ・宣言展開サイズ・実展開累計サイズを制限します。Markdown / CSV サイズ、CSV 列・セル数、取り込みページ・添付数、既存暗号文サイズ上限も検証します。
+- YAML frontmatter はスカラーのタグだけを読み、別名参照を展開しません。Wiki リンクは取り込み対象のローカルファイルだけを参照します。
 - 元の ZIP・Markdown・CSV はサーバーや永続ストアへ平文で送信・保存しません。プレビューはメモリ上のみで、全件を暗号化した後に一括保存し、エラー時は添付や同期キューを含めてロールバックします。HTML 実行表示は追加せず、危険な URL スキームを除去し、外部メディアは自動取得せずリンクへ変換します。SVG / HTML 添付は画像として表示せず通常のファイルとして扱います。
-- 元の Notion エクスポート自体は平文ファイルであり、Veylo 内の暗号化はユーザーディスク上の元ファイルを変更・暗号化しません。
+- 元のインポートファイルは平文ファイルであり、Veylo 内の暗号化はユーザーディスク上の元ファイルを変更・暗号化しません。
 
 ## リプレイ / 巻き戻し
 

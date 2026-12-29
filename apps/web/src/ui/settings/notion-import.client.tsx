@@ -77,14 +77,19 @@ export default function NotionImportForm({ close }: { close: () => void }) {
   return (
     <div className={styles.importRoot}>
       <ol>
-        <li>Notionの「エクスポート」で「Markdown & CSV」を選択します。</li>
-        <li>「サブページを含める」「サブページのフォルダーを作成」を有効にします。</li>
-        <li>ダウンロードしたZIPを選択してください。解凍は不要です。</li>
+        <li>Markdownフォルダー、Obsidian Vault、またはNotionのエクスポートをZIPにします。</li>
+        <li>
+          Notionから出力する場合は「Markdown &amp;
+          CSV」と「サブページのフォルダーを作成」を選択します。
+        </li>
+        <li>ZIPは解凍せずに選択してください。Markdown・CSVファイルを1つ選ぶこともできます。</li>
       </ol>
       <p>
-        ページ・階層・内部リンク・添付ファイルを取り込みます。CSVは通常の表として取り込まれます。Notionのビュー・数式・リレーションなどは再現されません。
+        フォルダー階層、タグ、数式、内部リンク、添付ファイルを取り込みます。Obsidianの
+        <code>[[wikilink]]</code> と YAML frontmatter の <code>tags</code>{" "}
+        に対応します。CSVは通常の表として取り込まれます。
       </p>
-      <Field label="Notionエクスポートファイル">
+      <Field label="Markdown・Obsidian・Notionファイル">
         <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
       </Field>
       <p className={surface.muted}>

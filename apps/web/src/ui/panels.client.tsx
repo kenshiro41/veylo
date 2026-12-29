@@ -34,7 +34,7 @@ export default function Panels({
   }
   if (panel === "import") {
     return (
-      <Modal title="Notionからインポート" close={close} finalFocus={finalFocus}>
+      <Modal title="Markdown・Obsidian・Notionからインポート" close={close} finalFocus={finalFocus}>
         <Suspense fallback={<p>読み込んでいます…</p>}>
           <NotionImportForm close={close} />
         </Suspense>

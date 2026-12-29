@@ -44,11 +44,13 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
 it("recovers an import preview after invalid input and encrypts the confirmed import", async () => {
   await workspace();
   await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("button", { name: "Notionからインポート", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Markdown・Obsidian・Notionからインポート", exact: true })
+    .click();
   await expect
     .element(page.getByRole("button", { name: "インポート", exact: true }))
     .toBeDisabled();
-  const input = page.getByLabelText("Notionエクスポートファイル");
+  const input = page.getByLabelText("Markdown・Obsidian・Notionファイル");
   await input.upload(new File(["bad zip"], "invalid.zip"));
   await expect.element(page.getByRole("dialog").getByRole("alert")).toMatchTextContent(/ZIP/);
   await input.upload(new File(["# Imported\n\nnew content"], "page.md"));

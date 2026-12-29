@@ -20,7 +20,10 @@ const createBrowserProjectConfig = () => ({
   plugins: [mutatorBrowserSetupPlugin()],
   server: { preTransformRequests: false },
   optimizeDeps: {
-    entries: ["apps/web/src/ui/**/*.tsx"],
+    entries: [
+      "apps/web/src/ui/**/*.tsx",
+      "apps/web/src/application/notion-import/markdown-vault.ts",
+    ],
     exclude: ["@tanstack/react-start/server-entry"],
     include: ["fast-check"],
   },
@@ -46,7 +49,10 @@ export default defineConfig({
   resolve: { alias: { "@": webAlias } },
   server: { preTransformRequests: false },
   optimizeDeps: {
-    entries: ["apps/web/src/ui/**/*.tsx"],
+    entries: [
+      "apps/web/src/ui/**/*.tsx",
+      "apps/web/src/application/notion-import/markdown-vault.ts",
+    ],
     exclude: ["@tanstack/react-start/server-entry"],
     include: ["fast-check"],
   },
