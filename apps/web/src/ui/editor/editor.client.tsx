@@ -47,7 +47,16 @@ import {
   linkToolbarFloatingOptions,
   sideMenuFloatingOptions,
 } from "@/ui/editor/editor-controllers.client";
-import { keepColorsOnEnter, restoreYUndoOnRemount } from "@/ui/editor/editor-extensions.client";
+import {
+  type EditorBodyHandle,
+  useEditorBodyHandle,
+  useEditorReplaceTarget,
+} from "@/ui/editor/editor-desktop-hooks.client";
+import {
+  desktopEditingExtension,
+  keepColorsOnEnter,
+  restoreYUndoOnRemount,
+} from "@/ui/editor/editor-extensions.client";
 import { EditorFilePanel } from "@/ui/editor/editor-file-panel.client";
 import { EditorInsertMenuController } from "@/ui/editor/editor-insert-menu.client";
 import {
@@ -66,10 +75,15 @@ import {
   CompactFormattingToolbarController,
   EditorFormattingToolbar,
 } from "@/ui/editor/editor-toolbar.client";
-import { type EditorSearchTarget } from "@/ui/editor/page-find-dom.client";
+import {
+  type EditorReplaceTarget,
+  type EditorSearchTarget,
+} from "@/ui/editor/page-find-dom.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/editor.module.css";
+
+export type { EditorBodyHandle };
 
 function createEditorAttachments() {
   return createAttachmentUrlPool({
@@ -95,6 +109,7 @@ function usePageEditor(item: Pick<Item, "id">) {
       extensions: [
         keepColorsOnEnter,
         restoreYUndoOnRemount,
+        desktopEditingExtension,
         codeHighlightExtension,
         tableEnhancementsExtension,
         attachmentDropExtension,
@@ -266,15 +281,23 @@ export default function Editor({
   dark,
   readOnly,
   onSearchTargetChange,
+  onReplaceTargetChange,
+  onBodyHandleChange,
+  onBodySelectionChange,
 }: {
   item: Pick<Item, "id">;
   dark: boolean;
   readOnly: boolean;
   onSearchTargetChange?: (target: EditorSearchTarget | null) => void;
+  onReplaceTargetChange?: (target: EditorReplaceTarget | null) => void;
+  onBodyHandleChange?: (handle: EditorBodyHandle | null) => void;
+  onBodySelectionChange?: (range: { anchor: number; head: number }) => void;
 }) {
   const { editor, doc } = usePageEditor(item);
   useEditorSave(editor, doc, item.id, readOnly);
   useEditorSearchTarget(editor, doc, onSearchTargetChange);
+  useEditorReplaceTarget(editor, readOnly, onReplaceTargetChange);
+  useEditorBodyHandle(editor, onBodyHandleChange, onBodySelectionChange);
   return <EditorView editor={editor} dark={dark} readOnly={readOnly} />;
 }
 

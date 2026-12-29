@@ -12,6 +12,14 @@ export type EditorSearchTarget = {
   subscribe: (listener: () => void) => () => void;
 };
 
+export type EditorReplaceTarget = {
+  replaceRange: (from: number, to: number, replacement: string) => boolean;
+  replaceAllRanges: (
+    ranges: readonly { from: number; to: number }[],
+    replacement: string,
+  ) => number;
+};
+
 type BodyHighlightSyncInput = {
   target: EditorSearchTarget | null;
   doc: ProseMirrorDocLike | null;
@@ -113,13 +121,19 @@ export function createBodyHighlightController(): BodyHighlightController {
   return { sync, clear };
 }
 
-function scrollTitleMatchIntoView(titleInput: HTMLInputElement | null) {
+export type TitleControlElement = HTMLTextAreaElement | HTMLInputElement;
+
+function scrollTitleMatchIntoView(titleInput: TitleControlElement | null) {
   if (!titleInput) return;
-  titleInput.scrollIntoView({ block: "center", inline: "nearest" });
   const backdrop = titleInput.parentElement?.querySelector<HTMLElement>(
     "[data-search-title-backdrop]",
   );
   const activeMark = backdrop?.querySelector<HTMLElement>('[data-search-title-match="active"]');
+  if (activeMark) {
+    activeMark.scrollIntoView({ block: "center", inline: "nearest" });
+  } else {
+    titleInput.scrollIntoView({ block: "center", inline: "nearest" });
+  }
   if (!backdrop || !activeMark) return;
   const maxScroll = Math.max(0, titleInput.scrollWidth - titleInput.clientWidth);
   if (maxScroll === 0) {
@@ -163,7 +177,7 @@ export function scrollToActiveMatch({
 }: {
   match: PageSearchMatch | undefined;
   target: EditorSearchTarget | null;
-  titleInput: HTMLInputElement | null;
+  titleInput: TitleControlElement | null;
 }) {
   if (!match) return;
   if (match.kind === "title") {
@@ -183,11 +197,41 @@ export function hasOpenModalDialog(): boolean {
   );
 }
 
+function isImeKey(event: KeyboardEvent): boolean {
+  return event.isComposing || event.key === "Process" || Reflect.get(event, "keyCode") === 229;
+}
+
 export function isPageFindShortcut(event: KeyboardEvent): boolean {
-  if (event.isComposing || event.key === "Process") return false;
+  if (isImeKey(event)) return false;
   if (event.altKey || event.shiftKey) return false;
   if (!event.ctrlKey && !event.metaKey) return false;
   return event.key.toLowerCase() === "f";
+}
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const label = navigator.userAgent;
+  return /Mac|iPhone|iPad|iPod/i.test(label);
+}
+
+/**
+ * Match OS-appropriate Find & Replace shortcut without conflicting with Quick Open (Mod+K),
+ * In-Page Find (Mod+F), or macOS Hide App (Cmd+H):
+ * - macOS: Cmd+Option+F
+ * - Windows/Linux: Ctrl+H
+ */
+export function isPageReplaceShortcut(event: KeyboardEvent, mac = isMacPlatform()): boolean {
+  if (isImeKey(event)) return false;
+  if (event.shiftKey) return false;
+  if (mac) {
+    return (
+      event.metaKey &&
+      event.altKey &&
+      !event.ctrlKey &&
+      (event.code === "KeyF" || event.key.toLowerCase() === "f")
+    );
+  }
+  return event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "h";
 }
 
 function isFocusableElement(element: HTMLElement | null): element is HTMLElement {

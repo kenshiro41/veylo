@@ -2,6 +2,7 @@ import { createExtension } from "@blocknote/core";
 import { YUndoExtension } from "@blocknote/core/yjs";
 import { yUndoPluginKey } from "y-prosemirror";
 import type * as Y from "yjs";
+import { stripBlockIds, type VeyloBlock } from "@/ui/editor/editor-block-clone";
 
 export const restoreYUndoOnRemount = createExtension(({ editor }) => {
   let history:
@@ -71,6 +72,121 @@ export const keepColorsOnEnter = createExtension({
         });
       });
       return false;
+    },
+  },
+});
+
+function hasOpenEditorPopup(): boolean {
+  return Boolean(
+    document.querySelector(
+      '.bn-suggestion-menu, [role="listbox"]:not([hidden]), [role="menu"]:not([hidden])',
+    ),
+  );
+}
+
+type BlockTreeNode = {
+  id: string;
+  children: readonly BlockTreeNode[];
+};
+
+function collectDescendantIds(block: BlockTreeNode, out: Set<string>) {
+  for (const child of block.children) {
+    out.add(child.id);
+    collectDescendantIds(child, out);
+  }
+}
+
+function selectTopLevelBlocks<T extends BlockTreeNode>(
+  selected: readonly T[] | undefined,
+  fallback: T,
+): T[] {
+  if (!selected || selected.length <= 1) return [fallback];
+  const covered = new Set<string>();
+  const topLevel: T[] = [];
+  for (const block of selected) {
+    if (covered.has(block.id)) continue;
+    topLevel.push(block);
+    collectDescendantIds(block, covered);
+  }
+  return topLevel.length > 0 ? topLevel : [fallback];
+}
+
+function focusPageTitleAtEnd(domElement: HTMLElement | undefined): boolean {
+  const scope = domElement?.closest('[data-testid="document"]') ?? document;
+  const titleEl = scope.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+    "[data-editor-title]",
+  );
+  if (!titleEl) return false;
+  titleEl.focus();
+  const end = titleEl.value.length;
+  titleEl.setSelectionRange(end, end);
+  return true;
+}
+
+function deleteShortcutBlocks(editor: {
+  isEditable: boolean;
+  prosemirrorView: { composing: boolean };
+  getSelection: () => { blocks: BlockTreeNode[] } | undefined;
+  getTextCursorPosition: () => { block: BlockTreeNode };
+  getPrevBlock: (block: BlockTreeNode) => BlockTreeNode | undefined;
+  getNextBlock: (block: BlockTreeNode) => BlockTreeNode | undefined;
+  getParentBlock: (block: BlockTreeNode) => BlockTreeNode | undefined;
+  removeBlocks: (blocks: BlockTreeNode[]) => void;
+  getBlock: (id: string) => BlockTreeNode | undefined;
+  setTextCursorPosition: (id: string, placement?: "start" | "end") => void;
+  focus: () => void;
+}): boolean {
+  if (!editor.isEditable || editor.prosemirrorView.composing) return false;
+  const targets = selectTopLevelBlocks(
+    editor.getSelection()?.blocks,
+    editor.getTextCursorPosition().block,
+  );
+  const first = targets.at(0);
+  const last = targets.at(-1);
+  if (!first || !last) return false;
+  const fallback =
+    editor.getPrevBlock(first) ?? editor.getNextBlock(last) ?? editor.getParentBlock(first);
+  editor.removeBlocks(targets);
+  if (fallback && editor.getBlock(fallback.id)) {
+    editor.setTextCursorPosition(fallback.id, "end");
+  }
+  editor.focus();
+  return true;
+}
+
+/**
+ * Desktop keyboard shortcuts that do not conflict with Quick Open (Mod+K),
+ * In-Page Find (Mod+F), Find & Replace (Ctrl+H / Cmd+Option+F), or OS shortcuts.
+ */
+export const desktopEditingExtension = createExtension({
+  key: "desktopEditing",
+  keyboardShortcuts: {
+    "Mod-d": ({ editor }) => {
+      if (!editor.isEditable || editor.prosemirrorView.composing) return false;
+      const targets = selectTopLevelBlocks(
+        editor.getSelection()?.blocks,
+        editor.getTextCursorPosition().block,
+      );
+      const anchor = targets.at(-1);
+      if (!anchor) return false;
+      const clones = targets.map((block) => stripBlockIds(block as VeyloBlock));
+      const inserted = editor.insertBlocks(clones, anchor, "after");
+      const lastInserted = inserted.at(-1);
+      if (lastInserted) editor.setTextCursorPosition(lastInserted.id, "end");
+      editor.focus();
+      return true;
+    },
+    "Mod-Shift-Backspace": ({ editor }) => deleteShortcutBlocks(editor),
+    "Mod-Shift-Delete": ({ editor }) => deleteShortcutBlocks(editor),
+    ArrowUp: ({ editor }) => {
+      if (editor.prosemirrorView.composing || hasOpenEditorPopup()) return false;
+      const firstBlock = editor.document.at(0);
+      if (!firstBlock || firstBlock.type === "table") return false;
+      if (editor.getTextCursorPosition().block.id !== firstBlock.id) return false;
+      const { selection } = editor.prosemirrorState;
+      if (!selection.empty) return false;
+      if (selection.$from.parent.isTextblock && selection.$from.parentOffset !== 0) return false;
+      return focusPageTitleAtEnd(editor.domElement);
     },
   },
 });

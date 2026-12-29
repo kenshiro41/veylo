@@ -93,7 +93,9 @@ describe("findBodyMatches and findPageMatches", () => {
         node: textblockNode([textNode("暗号"), textNode("化ノート")]),
       },
     ]);
-    expect(findBodyMatches(doc, "暗号化")).toEqual([{ kind: "body", from: 11, to: 14 }]);
+    expect(findBodyMatches(doc, "暗号化")).toEqual([
+      { kind: "body", from: 11, to: 14, replaceable: true },
+    ]);
   });
 
   it("does not merge text across non-text inline leaves like hard breaks", () => {
@@ -104,7 +106,9 @@ describe("findBodyMatches and findPageMatches", () => {
       },
     ]);
     expect(findBodyMatches(doc, "foobar")).toEqual([]);
-    expect(findBodyMatches(doc, "bar")).toEqual([{ kind: "body", from: 10, to: 13 }]);
+    expect(findBodyMatches(doc, "bar")).toEqual([
+      { kind: "body", from: 10, to: 13, replaceable: true },
+    ]);
   });
 
   it("matches pageMention inline atoms using resolved live titles and maps match range to the atom node", () => {
@@ -123,7 +127,7 @@ describe("findBodyMatches and findPageMatches", () => {
     ]);
     // "詳細は " has length 4, so mentionNode is at contentStart (11) + 4 = 15..16
     expect(findBodyMatches(doc, "最新ガイド", resolvePageTitle)).toEqual([
-      { kind: "body", from: 15, to: 16 },
+      { kind: "body", from: 15, to: 16, replaceable: false },
     ]);
   });
 
@@ -135,8 +139,8 @@ describe("findBodyMatches and findPageMatches", () => {
     const matches = findPageMatches("設計レビュー", doc, "設計");
     expect(matches).toEqual([
       { kind: "title", start: 0, end: 2 },
-      { kind: "body", from: 2, to: 4 },
-      { kind: "body", from: 23, to: 25 },
+      { kind: "body", from: 2, to: 4, replaceable: true },
+      { kind: "body", from: 23, to: 25, replaceable: true },
     ]);
   });
 

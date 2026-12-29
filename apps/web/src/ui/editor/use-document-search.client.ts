@@ -1,47 +1,68 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { resolvePageMentionDisplay } from "@/application/pages/page-links-model";
 import { useVault } from "@/application/vault.client";
 import {
+  deriveSearchSnapshot,
+  executeReplaceAll,
+  executeReplaceCurrent,
+} from "@/ui/editor/document-replace";
+import {
   clampMatchIndex,
-  findPageMatches,
   type PageSearchMatch,
   type ProseMirrorDocLike,
   stepMatchIndex,
-  type TitleSearchMatch,
 } from "@/ui/editor/page-find";
 import {
   type BodyHighlightController,
   createBodyHighlightController,
+  type EditorReplaceTarget,
   type EditorSearchTarget,
   hasOpenModalDialog,
   isPageFindShortcut,
+  isPageReplaceShortcut,
   restoreSearchFocus,
   scrollToActiveMatch,
+  type TitleControlElement,
 } from "@/ui/editor/page-find-dom.client";
 
 type SearchState = {
   open: boolean;
+  replaceOpen: boolean;
   query: string;
+  replacement: string;
+  replaceNotice: string;
   rawIndex: number;
   scrollTick: number;
   focusTick: number;
+  focusReplaceTick: number;
 };
 
 type DocumentSearchOptions = {
   title: string;
-  titleInputRef: RefObject<HTMLInputElement | null>;
+  readOnly?: boolean;
+  onCommitTitle?: (title: string) => void;
+  titleInputRef: RefObject<TitleControlElement | null>;
   triggerRef: RefObject<HTMLButtonElement | null>;
 };
 
 const initialState: SearchState = {
   open: false,
+  replaceOpen: false,
   query: "",
+  replacement: "",
+  replaceNotice: "",
   rawIndex: 0,
   scrollTick: 0,
   focusTick: 0,
+  focusReplaceTick: 0,
 };
-
-const emptyMatches: readonly PageSearchMatch[] = [];
 
 function resolveVaultMentionTitle(pageId: string, fallbackTitle: string): string {
   const vaultState = useVault.getState();
@@ -51,28 +72,47 @@ function resolveVaultMentionTitle(pageId: string, fallbackTitle: string): string
 
 function usePageFindShortcut({
   open,
+  readOnly,
   returnFocusRef,
-  onOpen,
+  onOpenFind,
+  onOpenReplace,
 }: {
   open: boolean;
+  readOnly: boolean;
   returnFocusRef: RefObject<HTMLElement | null>;
-  onOpen: () => void;
+  onOpenFind: () => void;
+  onOpenReplace: () => void;
 }) {
   const openRef = useRef(open);
-  const onOpenRef = useRef(onOpen);
+  const readOnlyRef = useRef(readOnly);
+  const onOpenFindRef = useRef(onOpenFind);
+  const onOpenReplaceRef = useRef(onOpenReplace);
   useEffect(() => {
     openRef.current = open;
-    onOpenRef.current = onOpen;
-  }, [open, onOpen]);
+    readOnlyRef.current = readOnly;
+    onOpenFindRef.current = onOpenFind;
+    onOpenReplaceRef.current = onOpenReplace;
+  }, [open, readOnly, onOpenFind, onOpenReplace]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPageFindShortcut(event) || hasOpenModalDialog()) return;
-      event.preventDefault();
-      if (!openRef.current) {
-        returnFocusRef.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (hasOpenModalDialog()) return;
+      if (isPageFindShortcut(event)) {
+        event.preventDefault();
+        if (!openRef.current) {
+          returnFocusRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }
+        onOpenFindRef.current();
+        return;
       }
-      onOpenRef.current();
+      if (!readOnlyRef.current && isPageReplaceShortcut(event)) {
+        event.preventDefault();
+        if (!openRef.current) {
+          returnFocusRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }
+        onOpenReplaceRef.current();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -89,6 +129,7 @@ function useSearchEffects({
   highlightController,
   titleInputRef,
   inputRef,
+  replaceInputRef,
 }: {
   state: SearchState;
   doc: ProseMirrorDocLike | null;
@@ -97,8 +138,9 @@ function useSearchEffects({
   activeMatch: PageSearchMatch | undefined;
   searchTarget: EditorSearchTarget | null;
   highlightController: BodyHighlightController;
-  titleInputRef: RefObject<HTMLInputElement | null>;
+  titleInputRef: RefObject<TitleControlElement | null>;
   inputRef: RefObject<HTMLInputElement | null>;
+  replaceInputRef: RefObject<HTMLInputElement | null>;
 }) {
   const lastScrolledTickRef = useRef(0);
 
@@ -139,6 +181,14 @@ function useSearchEffects({
     input.focus();
     input.select();
   }, [state.open, state.focusTick, inputRef]);
+
+  useEffect(() => {
+    if (!state.open || !state.replaceOpen || state.focusReplaceTick === 0) return;
+    const input = replaceInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [state.open, state.replaceOpen, state.focusReplaceTick, replaceInputRef]);
 }
 
 function useSearchDocumentVersion(open: boolean, searchTarget: EditorSearchTarget | null) {
@@ -150,39 +200,76 @@ function useSearchDocumentVersion(open: boolean, searchTarget: EditorSearchTarge
   return docVersion;
 }
 
-export function useDocumentSearch({ title, titleInputRef, triggerRef }: DocumentSearchOptions) {
-  const [state, setState] = useState<SearchState>(initialState);
-  const [searchTarget, setSearchTarget] = useState<EditorSearchTarget | null>(null);
-  const [highlightController] = useState(createBodyHighlightController);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
-  const docVersion = useSearchDocumentVersion(state.open, searchTarget);
+function useReplaceCallbacks({
+  derived,
+  title,
+  replacement,
+  onCommitTitle,
+  replaceTarget,
+  setState,
+}: {
+  derived: ReturnType<typeof deriveSearchSnapshot>;
+  title: string;
+  replacement: string;
+  onCommitTitle?: (title: string) => void;
+  replaceTarget: EditorReplaceTarget | null;
+  setState: Dispatch<SetStateAction<SearchState>>;
+}) {
+  const toggleReplace = () => {
+    if (!derived.canReplace) return;
+    setState((c) => ({
+      ...c,
+      replaceOpen: !c.replaceOpen,
+      focusReplaceTick: !c.replaceOpen ? c.focusReplaceTick + 1 : c.focusReplaceTick,
+    }));
+  };
+  const changeReplacement = (value: string) =>
+    setState((c) => ({ ...c, replacement: value, replaceNotice: "" }));
+  const replaceCurrent = () => {
+    if (!executeReplaceCurrent({ derived, title, replacement, onCommitTitle, replaceTarget })) {
+      return;
+    }
+    setState((c) => ({ ...c, replaceNotice: "1件置換しました", scrollTick: c.scrollTick + 1 }));
+  };
+  const replaceAll = () => {
+    const count = executeReplaceAll({ derived, title, replacement, onCommitTitle, replaceTarget });
+    if (count === 0) return;
+    setState((c) => ({
+      ...c,
+      replaceNotice: `${count}件置換しました`,
+      rawIndex: 0,
+      scrollTick: c.scrollTick + 1,
+    }));
+  };
+  return { toggleReplace, changeReplacement, replaceCurrent, replaceAll };
+}
 
-  const active = state.open && state.query.length > 0;
-  const doc = active && docVersion >= 0 ? (searchTarget?.getDoc() ?? null) : null;
-  const matches = active
-    ? findPageMatches(title, doc, state.query, resolveVaultMentionTitle)
-    : emptyMatches;
-  const activeIndex = clampMatchIndex(state.rawIndex, matches.length);
-  const activeMatch: PageSearchMatch | undefined = matches.at(activeIndex);
-  const titleMatches = matches.filter((match): match is TitleSearchMatch => match.kind === "title");
-
-  useSearchEffects({
-    state,
-    doc,
-    matches,
-    activeIndex,
-    activeMatch,
-    searchTarget,
-    highlightController,
-    titleInputRef,
-    inputRef,
-  });
-
+function useSearchActions({
+  open,
+  matchCount,
+  highlightController,
+  returnFocusRef,
+  triggerRef,
+  setState,
+}: {
+  open: boolean;
+  matchCount: number;
+  highlightController: BodyHighlightController;
+  returnFocusRef: RefObject<HTMLElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  setState: Dispatch<SetStateAction<SearchState>>;
+}) {
   const openAndFocus = () =>
     setState((current) => ({ ...current, open: true, focusTick: current.focusTick + 1 }));
-  usePageFindShortcut({ open: state.open, returnFocusRef, onOpen: openAndFocus });
-
+  const openReplaceAndFocus = () =>
+    setState((current) => ({
+      ...current,
+      open: true,
+      replaceOpen: true,
+      focusTick: current.query.length === 0 ? current.focusTick + 1 : current.focusTick,
+      focusReplaceTick:
+        current.query.length > 0 ? current.focusReplaceTick + 1 : current.focusReplaceTick,
+    }));
   const closeSearch = () => {
     setState(initialState);
     highlightController.clear();
@@ -191,7 +278,7 @@ export function useDocumentSearch({ title, titleInputRef, triggerRef }: Document
     restoreSearchFocus(target, triggerRef.current);
   };
   const toggleSearch = () => {
-    if (state.open) {
+    if (open) {
       closeSearch();
       return;
     }
@@ -199,31 +286,108 @@ export function useDocumentSearch({ title, titleInputRef, triggerRef }: Document
     openAndFocus();
   };
   const changeQuery = (query: string) =>
-    setState((current) => ({ ...current, query, rawIndex: 0, scrollTick: current.scrollTick + 1 }));
-  const step = (delta: 1 | -1) =>
-    setState((current) => ({
-      ...current,
-      rawIndex: stepMatchIndex(
-        clampMatchIndex(current.rawIndex, matches.length),
-        matches.length,
-        delta,
-      ),
-      scrollTick: current.scrollTick + 1,
+    setState((c) => ({
+      ...c,
+      query,
+      replaceNotice: "",
+      rawIndex: 0,
+      scrollTick: c.scrollTick + 1,
     }));
-
+  const step = (delta: 1 | -1) =>
+    setState((c) => ({
+      ...c,
+      replaceNotice: "",
+      rawIndex: stepMatchIndex(clampMatchIndex(c.rawIndex, matchCount), matchCount, delta),
+      scrollTick: c.scrollTick + 1,
+    }));
   return {
-    open: state.open,
-    query: state.query,
-    activeIndex,
-    activeMatch,
-    total: matches.length,
-    titleMatches,
-    inputRef,
-    setSearchTarget,
-    toggleSearch,
+    openAndFocus,
+    openReplaceAndFocus,
     closeSearch,
+    toggleSearch,
     changeQuery,
     nextMatch: () => step(1),
     prevMatch: () => step(-1),
+  };
+}
+
+export function useDocumentSearch(options: DocumentSearchOptions) {
+  const { title, readOnly = false, onCommitTitle, titleInputRef, triggerRef } = options;
+  const [state, setState] = useState<SearchState>(initialState);
+  const [searchTarget, setSearchTarget] = useState<EditorSearchTarget | null>(null);
+  const [replaceTarget, setReplaceTarget] = useState<EditorReplaceTarget | null>(null);
+  const [highlightController] = useState(createBodyHighlightController);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const docVersion = useSearchDocumentVersion(state.open, searchTarget);
+  const doc =
+    state.open && state.query.length > 0 && docVersion >= 0
+      ? (searchTarget?.getDoc() ?? null)
+      : null;
+  const derived = deriveSearchSnapshot({
+    title,
+    readOnly,
+    onCommitTitle,
+    open: state.open,
+    replaceOpenFlag: state.replaceOpen,
+    query: state.query,
+    rawIndex: state.rawIndex,
+    doc,
+    replaceTarget,
+    resolveMentionTitle: resolveVaultMentionTitle,
+  });
+
+  useSearchEffects({
+    state: { ...state, replaceOpen: derived.replaceOpen },
+    doc,
+    matches: derived.matches,
+    activeIndex: derived.activeIndex,
+    activeMatch: derived.activeMatch,
+    searchTarget,
+    highlightController,
+    titleInputRef,
+    inputRef,
+    replaceInputRef,
+  });
+
+  const nav = useSearchActions({
+    open: state.open,
+    matchCount: derived.matches.length,
+    highlightController,
+    returnFocusRef,
+    triggerRef,
+    setState,
+  });
+  const rep = useReplaceCallbacks({
+    derived,
+    title,
+    replacement: state.replacement,
+    onCommitTitle,
+    replaceTarget,
+    setState,
+  });
+
+  usePageFindShortcut({
+    open: state.open,
+    readOnly,
+    returnFocusRef,
+    onOpenFind: nav.openAndFocus,
+    onOpenReplace: nav.openReplaceAndFocus,
+  });
+
+  return {
+    ...derived,
+    ...nav,
+    ...rep,
+    open: state.open,
+    query: state.query,
+    replacement: state.replacement,
+    replaceNotice: state.replaceNotice,
+    total: derived.matches.length,
+    inputRef,
+    replaceInputRef,
+    setSearchTarget,
+    setReplaceTarget,
   };
 }

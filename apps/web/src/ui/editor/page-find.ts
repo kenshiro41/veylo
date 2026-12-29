@@ -8,6 +8,7 @@ export type BodySearchMatch = {
   readonly kind: "body";
   readonly from: number;
   readonly to: number;
+  readonly replaceable: boolean;
 };
 
 export type PageSearchMatch = TitleSearchMatch | BodySearchMatch;
@@ -118,6 +119,14 @@ function resolveInlineAtomText(
   return resolved || null;
 }
 
+function overlapsAtomRun(runs: readonly TextRun[], start: number, end: number): boolean {
+  for (const run of runs) {
+    if (run.atomNodeSize === undefined) continue;
+    if (start < run.end && end > run.start) return true;
+  }
+  return false;
+}
+
 function extractTextblockMatches(
   block: ProseMirrorNodeLike,
   contentStart: number,
@@ -147,6 +156,7 @@ function extractTextblockMatches(
     kind: "body",
     from: mapRunOffset(runs, start, false),
     to: mapRunOffset(runs, end, true),
+    replaceable: !overlapsAtomRun(runs, start, end),
   }));
 }
 

@@ -8,6 +8,14 @@ import {
 import { useVault } from "@/application/vault.client";
 import { handleEditorAttachmentPaste } from "@/ui/editor/editor-attachment-drop.client";
 import { type AttachmentQueueEditor } from "@/ui/editor/editor-attachment-queue.client";
+import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
+import {
+  classifyHtmlPasteSource,
+  hasMarkdownSyntax,
+  hasRichHtmlStructure,
+  sanitizePastedHtml,
+  sanitizePastedMarkdown,
+} from "@/ui/editor/editor-paste";
 import {
   type TableActionEditor,
   addTableRow,
@@ -36,18 +44,78 @@ function handleTablePasteEvent(event: ClipboardEvent, editor: TableActionEditor)
   return commitTableUpdate(editor, ctx.blockId, next, { row: ctx.rowIndex, col: ctx.colIndex });
 }
 
-/** Paste handler intercepting clipboard files and plain-text TSV grids while delegating all else. */
+type PasteCapableEditor = TableActionEditor &
+  AttachmentQueueEditor & {
+    prosemirrorState: Pick<VeyloEditor["prosemirrorState"], "doc" | "selection">;
+    pasteHTML: (html: string, rawHTML?: boolean) => void;
+    pasteMarkdown: (markdown: string) => void;
+    pasteText: (text: string) => void;
+  };
+
+function isInsideCodeBlock(editor: PasteCapableEditor): boolean {
+  const { $from, $to } = editor.prosemirrorState.selection;
+  return Boolean($from.parent.type.spec.code && $to.parent.type.spec.code);
+}
+
+function handleRichOrPlainPaste(event: ClipboardEvent, editor: PasteCapableEditor): boolean {
+  const data = event.clipboardData;
+  if (!data) return false;
+  const plainText = data.getData("text/plain");
+  if (isInsideCodeBlock(editor)) {
+    if (!plainText) return false;
+    editor.pasteText(plainText);
+    return true;
+  }
+  if (data.getData("blocknote/html") || data.types.includes("vscode-editor-data")) {
+    return false;
+  }
+  const baseUrl = window.location.href;
+  const markdown = data.getData("text/markdown");
+  if (markdown) {
+    editor.pasteMarkdown(sanitizePastedMarkdown(markdown, baseUrl));
+    return true;
+  }
+  const rawHtml = data.getData("text/html");
+  if (rawHtml) {
+    const source = classifyHtmlPasteSource(rawHtml);
+    if (
+      source === "html" &&
+      plainText &&
+      hasMarkdownSyntax(plainText) &&
+      !hasRichHtmlStructure(rawHtml)
+    ) {
+      editor.pasteMarkdown(sanitizePastedMarkdown(plainText, baseUrl));
+      return true;
+    }
+    const sanitized = sanitizePastedHtml(rawHtml, baseUrl);
+    if (sanitized.trim()) {
+      editor.pasteHTML(sanitized);
+      return true;
+    }
+  }
+  if (!plainText) return false;
+  if (hasMarkdownSyntax(plainText)) {
+    editor.pasteMarkdown(sanitizePastedMarkdown(plainText, baseUrl));
+    return true;
+  }
+  editor.pasteText(plainText);
+  return true;
+}
+
+/** Paste handler intercepting clipboard files, TSV grids, and untrusted HTML/Markdown while delegating internal formats. */
 export function handleEditorPaste({
   event,
   editor,
   defaultPasteHandler,
 }: {
   event: ClipboardEvent;
-  editor: TableActionEditor & AttachmentQueueEditor;
+  editor: PasteCapableEditor;
   defaultPasteHandler: () => boolean | undefined;
 }): boolean | undefined {
+  if (!editor.isEditable) return false;
   if (handleEditorAttachmentPaste(event, editor)) return true;
   if (handleTablePasteEvent(event, editor)) return true;
+  if (handleRichOrPlainPaste(event, editor)) return true;
   return defaultPasteHandler();
 }
 

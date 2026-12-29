@@ -18,6 +18,8 @@ import {
 } from "@/application/vault.client";
 import { PageProperties } from "@/ui/editor/document-properties.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
+import type { EditorBodyHandle } from "@/ui/editor/editor-desktop-hooks.client";
+import { useDocumentPositionMemory } from "@/ui/editor/editor-position-memory.client";
 import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
 import { ShareAction } from "@/ui/editor/share-dialog.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
@@ -84,6 +86,77 @@ export default function Document({
   );
 }
 
+function useDocumentViewModel(item: DocumentItem, workspaceReadOnly: boolean) {
+  const changeTitle = usePageTitle(item);
+  const loading = useVault((state) => state.uncachedPages.has(item.id));
+  const workspaceWritable = !workspaceReadOnly && !loading;
+  const readOnly = !workspaceWritable || item.locked;
+  const docReady = usePageDocumentReady(item.id, loading);
+  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const bodyHandleRef = useRef<EditorBodyHandle | null>(null);
+  const search = useDocumentSearch({
+    title: item.title,
+    readOnly,
+    onCommitTitle: readOnly ? undefined : changeTitle,
+    titleInputRef,
+    triggerRef: searchTriggerRef,
+  });
+  const { onBodySelectionChange } = useDocumentPositionMemory({
+    itemId: item.id,
+    readOnly,
+    docReady,
+    titleInputRef,
+    bodyHandleRef,
+  });
+  const handleBodyHandleChange = (handle: EditorBodyHandle | null) => {
+    bodyHandleRef.current = handle;
+  };
+  const focusBodyFromTitle = () => {
+    bodyHandleRef.current?.focusStart();
+  };
+  return {
+    changeTitle,
+    loading,
+    workspaceWritable,
+    readOnly,
+    docReady,
+    titleInputRef,
+    searchTriggerRef,
+    search,
+    onBodySelectionChange,
+    handleBodyHandleChange,
+    focusBodyFromTitle,
+  };
+}
+
+function DocumentSearchOverlay({ search }: { search: ReturnType<typeof useDocumentSearch> }) {
+  if (!search.open) return null;
+  return (
+    <DocumentSearchBar
+      query={search.query}
+      activeIndex={search.activeIndex}
+      total={search.total}
+      inputRef={search.inputRef}
+      onQueryChange={search.changeQuery}
+      onNext={search.nextMatch}
+      onPrev={search.prevMatch}
+      onClose={search.closeSearch}
+      canReplace={search.canReplace}
+      replaceOpen={search.replaceOpen}
+      replacement={search.replacement}
+      replaceNotice={search.replaceNotice}
+      canReplaceCurrent={search.canReplaceCurrent}
+      canReplaceAll={search.canReplaceAll}
+      replaceInputRef={search.replaceInputRef}
+      onToggleReplace={search.toggleReplace}
+      onReplacementChange={search.changeReplacement}
+      onReplaceCurrent={search.replaceCurrent}
+      onReplaceAll={search.replaceAll}
+    />
+  );
+}
+
 function DocumentView({
   item,
   dark,
@@ -95,34 +168,24 @@ function DocumentView({
   panel: OpenPanel;
   workspaceReadOnly: boolean;
 }) {
-  const changeTitle = usePageTitle(item);
-  const loading = useVault((state) => state.uncachedPages.has(item.id));
-  const workspaceWritable = !workspaceReadOnly && !loading;
   const locked = item.locked;
-  const readOnly = !workspaceWritable || locked;
-  const docReady = usePageDocumentReady(item.id, loading);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const searchTriggerRef = useRef<HTMLButtonElement>(null);
-  const search = useDocumentSearch({
-    title: item.title,
+  const {
+    changeTitle,
+    loading,
+    workspaceWritable,
+    readOnly,
+    docReady,
     titleInputRef,
-    triggerRef: searchTriggerRef,
-  });
+    searchTriggerRef,
+    search,
+    onBodySelectionChange,
+    handleBodyHandleChange,
+    focusBodyFromTitle,
+  } = useDocumentViewModel(item, workspaceReadOnly);
 
   return (
     <article className={styles.document} data-testid="document" data-locked={locked || undefined}>
-      {search.open && (
-        <DocumentSearchBar
-          query={search.query}
-          activeIndex={search.activeIndex}
-          total={search.total}
-          inputRef={search.inputRef}
-          onQueryChange={search.changeQuery}
-          onNext={search.nextMatch}
-          onPrev={search.prevMatch}
-          onClose={search.closeSearch}
-        />
-      )}
+      <DocumentSearchOverlay search={search} />
       <div className={styles.headerRow}>
         <PageIcon item={item} readOnly={readOnly} />
         <DocumentActions
@@ -139,6 +202,7 @@ function DocumentView({
         title={item.title}
         readOnly={readOnly}
         onCommit={changeTitle}
+        onFocusBody={focusBodyFromTitle}
         inputRef={titleInputRef}
         matches={search.titleMatches}
         activeMatch={search.activeMatch}
@@ -152,6 +216,9 @@ function DocumentView({
         docReady={docReady}
         readOnly={readOnly}
         onSearchTargetChange={search.setSearchTarget}
+        onReplaceTargetChange={search.setReplaceTarget}
+        onBodyHandleChange={handleBodyHandleChange}
+        onBodySelectionChange={onBodySelectionChange}
       />
       <PageBacklinks pageId={item.id} />
       {readOnly && (
@@ -171,6 +238,9 @@ function DocumentBodySection({
   docReady,
   readOnly,
   onSearchTargetChange,
+  onReplaceTargetChange,
+  onBodyHandleChange,
+  onBodySelectionChange,
 }: {
   item: DocumentItem;
   dark: boolean;
@@ -178,6 +248,9 @@ function DocumentBodySection({
   docReady: boolean;
   readOnly: boolean;
   onSearchTargetChange: ComponentProps<typeof Editor>["onSearchTargetChange"];
+  onReplaceTargetChange: ComponentProps<typeof Editor>["onReplaceTargetChange"];
+  onBodyHandleChange: ComponentProps<typeof Editor>["onBodyHandleChange"];
+  onBodySelectionChange: ComponentProps<typeof Editor>["onBodySelectionChange"];
 }) {
   return (
     <>
@@ -192,6 +265,9 @@ function DocumentBodySection({
             dark={dark}
             readOnly={readOnly}
             onSearchTargetChange={onSearchTargetChange}
+            onReplaceTargetChange={onReplaceTargetChange}
+            onBodyHandleChange={onBodyHandleChange}
+            onBodySelectionChange={onBodySelectionChange}
           />
         </Suspense>
       )}

@@ -668,7 +668,7 @@ describe("table editing integration", () => {
     });
     expect(await copyTableAsTsv(editor)).toBe(false);
 
-    // Paste delegation branches.
+    // Paste delegation & safe-paste branches.
     let delegated = 0;
     const delegate = () => {
       delegated += 1;
@@ -683,6 +683,7 @@ describe("table editing integration", () => {
         defaultPasteHandler: delegate,
       }),
     ).toBe(false);
+    expect(delegated).toBe(1);
     const htmlTableTransfer = new DataTransfer();
     htmlTableTransfer.setData("text/html", "<table><tr><td>1</td></tr></table>");
     expect(
@@ -691,7 +692,7 @@ describe("table editing integration", () => {
         editor,
         defaultPasteHandler: delegate,
       }),
-    ).toBe(false);
+    ).toBe(true);
     const plainTransfer = new DataTransfer();
     plainTransfer.setData("text/plain", "single cell text");
     expect(
@@ -700,8 +701,8 @@ describe("table editing integration", () => {
         editor,
         defaultPasteHandler: delegate,
       }),
-    ).toBe(false);
-    expect(delegated).toBe(3);
+    ).toBe(true);
+    expect(delegated).toBe(1);
 
     // Non-editable editor and Shift+Tab / non-last-cell Tab / IME Process / copy guards.
     const processEvent = new KeyboardEvent("keydown", {
@@ -742,7 +743,7 @@ describe("table editing integration", () => {
         editor,
         defaultPasteHandler: delegate,
       }),
-    ).toBe(false);
+    ).toBe(true);
 
     // Real spy-free multi-cell CellSelection via Shift+Click driving TSV copy, mergeTableSelection, and TSV cut.
     const t4Cells = Array.from(container.querySelectorAll("td"));

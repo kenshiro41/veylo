@@ -206,22 +206,56 @@ export function getBlockActionCapabilities(
   };
 }
 
-/** Duplicate the target block (and descendants) immediately below with fresh IDs in one undo step. */
+function collectDescendantIds(block: VeyloBlock, out: Set<string>): void {
+  for (const child of block.children) {
+    out.add(child.id);
+    collectDescendantIds(child, out);
+  }
+}
+
+/** Return deduplicated top-level blocks in the current selection, or the cursor block if collapsed. */
+export function getSelectedTopLevelBlocks(editor: VeyloEditor): VeyloBlock[] {
+  const selected = editor.getSelection()?.blocks;
+  if (!selected || selected.length <= 1) {
+    return [editor.getTextCursorPosition().block];
+  }
+  const covered = new Set<string>();
+  const topLevel: VeyloBlock[] = [];
+  for (const block of selected) {
+    if (covered.has(block.id)) continue;
+    topLevel.push(block);
+    collectDescendantIds(block, covered);
+  }
+  return topLevel.length > 0 ? topLevel : [editor.getTextCursorPosition().block];
+}
+
+function resolveActionBlocks(editor: VeyloEditor, targetBlockId?: string): VeyloBlock[] {
+  const selected = getSelectedTopLevelBlocks(editor);
+  if (targetBlockId === undefined) return selected;
+  if (selected.length > 1 && selected.some((block) => block.id === targetBlockId)) {
+    return selected;
+  }
+  const target = editor.getBlock(targetBlockId);
+  return target ? [target] : [];
+}
+
+/** Duplicate the target block (or selected top-level blocks) immediately below with fresh IDs in one undo step. */
 export function duplicateEditorBlock(editor: VeyloEditor, targetBlockId?: string): void {
-  const target =
-    targetBlockId !== undefined
-      ? editor.getBlock(targetBlockId)
-      : editor.getTextCursorPosition().block;
-  if (!target) return;
-  const clone = stripBlockIds(target);
-  const [inserted] = editor.insertBlocks([clone], target, "after");
-  focusBlockCursor(editor, { id: inserted.id, type: target.type });
+  const targets = resolveActionBlocks(editor, targetBlockId);
+  const anchor = targets.at(-1);
+  if (!anchor) return;
+  const clones = targets.map((block) => stripBlockIds(block));
+  const inserted = editor.insertBlocks(clones, anchor, "after");
+  const lastInserted = inserted.at(-1);
+  if (lastInserted) {
+    focusBlockCursor(editor, { id: lastInserted.id, type: anchor.type });
+  }
   editor.focus();
 }
 
 /**
- * Move the target or currently selected block up or down.
- * Intentionally places the cursor at `"end"` for inline blocks after moving, matching
+ * Move the target or currently selected block(s) up or down.
+ * Intentionally places the cursor at `"end"` for single inline blocks after moving, matching
  * `duplicateEditorBlock` and `toggleEditorChecklist` so typing can continue cleanly.
  */
 export function moveEditorBlock(
@@ -229,6 +263,13 @@ export function moveEditorBlock(
   direction: "up" | "down",
   targetBlockId?: string,
 ): void {
+  const selected = getSelectedTopLevelBlocks(editor);
+  if (targetBlockId === undefined && selected.length > 1) {
+    if (direction === "up") editor.moveBlocksUp();
+    else editor.moveBlocksDown();
+    editor.focus();
+    return;
+  }
   const blockId = targetBlockId ?? editor.getTextCursorPosition().block.id;
   if (direction === "up") editor.moveBlocksUp(blockId);
   else editor.moveBlocksDown(blockId);
@@ -339,16 +380,15 @@ export function setBlockColor(
   editor.focus();
 }
 
-/** Remove the target block and move focus back to an adjacent block in the editor. */
+/** Remove the target block (or selected top-level blocks) and move focus back to an adjacent block. */
 export function deleteEditorBlock(editor: VeyloEditor, targetBlockId?: string): void {
-  const target =
-    targetBlockId !== undefined
-      ? editor.getBlock(targetBlockId)
-      : editor.getTextCursorPosition().block;
-  if (!target) return;
+  const targets = resolveActionBlocks(editor, targetBlockId);
+  const first = targets.at(0);
+  const last = targets.at(-1);
+  if (!first || !last) return;
   const fallback =
-    editor.getPrevBlock(target) ?? editor.getNextBlock(target) ?? editor.getParentBlock(target);
-  editor.removeBlocks([target]);
+    editor.getPrevBlock(first) ?? editor.getNextBlock(last) ?? editor.getParentBlock(first);
+  editor.removeBlocks(targets);
   if (fallback && editor.getBlock(fallback.id)) {
     focusBlockCursor(editor, fallback);
   }

@@ -1,21 +1,16 @@
 import {
   type ChangeEvent,
-  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
   useEffect,
   useRef,
   useState,
 } from "react";
-import {
-  type PageSearchMatch,
-  splitTitleHighlights,
-  type TitleSearchMatch,
-} from "@/ui/editor/page-find";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import styles from "@/ui/editor/document-search.module.css";
-import documentStyles from "@/ui/editor/document.module.css";
+
+export { PageTitleInput } from "@/ui/editor/page-title-input.client";
 
 export type DocumentSearchBarProps = {
   query: string;
@@ -26,6 +21,17 @@ export type DocumentSearchBarProps = {
   onNext: () => void;
   onPrev: () => void;
   onClose: () => void;
+  canReplace?: boolean;
+  replaceOpen?: boolean;
+  replacement?: string;
+  replaceNotice?: string;
+  canReplaceCurrent?: boolean;
+  canReplaceAll?: boolean;
+  replaceInputRef?: RefObject<HTMLInputElement | null>;
+  onToggleReplace?: () => void;
+  onReplacementChange?: (value: string) => void;
+  onReplaceCurrent?: () => void;
+  onReplaceAll?: () => void;
 };
 
 function formatCount(query: string, activeIndex: number, total: number): string {
@@ -34,15 +40,18 @@ function formatCount(query: string, activeIndex: number, total: number): string 
   return `${activeIndex + 1} / ${total}`;
 }
 
-function formatAnnouncement(
-  query: string,
-  activeIndex: number,
-  total: number,
-  composing: boolean,
-): string {
-  if (composing || query.length === 0) return "";
-  if (total === 0) return "一致なし";
-  return `${total}件中 ${activeIndex + 1}件目`;
+function formatAnnouncement(input: {
+  query: string;
+  activeIndex: number;
+  total: number;
+  composing: boolean;
+  replaceNotice: string;
+}): string {
+  if (input.composing) return "";
+  if (input.replaceNotice) return input.replaceNotice;
+  if (input.query.length === 0) return "";
+  if (input.total === 0) return "一致なし";
+  return `${input.total}件中 ${input.activeIndex + 1}件目`;
 }
 
 function useSearchBarInput({
@@ -100,236 +109,220 @@ function useSearchBarInput({
   return { barRef, composing, onChange, onCompositionStart, onCompositionEnd, onInputKeyDown };
 }
 
-export function DocumentSearchBar({
-  query,
-  activeIndex,
-  total,
-  inputRef,
-  onQueryChange,
-  onNext,
-  onPrev,
-  onClose,
-}: DocumentSearchBarProps) {
-  const { barRef, composing, onChange, onCompositionStart, onCompositionEnd, onInputKeyDown } =
-    useSearchBarInput({ total, onQueryChange, onNext, onPrev, onClose });
-  const count = formatCount(query, activeIndex, total);
-  const announcement = formatAnnouncement(query, activeIndex, total, composing);
-  const noMatches = query.length > 0 && total === 0;
+function useReplaceRowHandlers(
+  canReplaceCurrent: boolean,
+  onReplacementChange?: (value: string) => void,
+  onReplaceCurrent?: () => void,
+) {
+  const onChange = (event: ChangeEvent<HTMLInputElement>) => {
+    onReplacementChange?.(event.target.value);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (
+      event.nativeEvent.isComposing ||
+      event.key === "Process" ||
+      Reflect.get(event.nativeEvent, "keyCode") === 229
+    ) {
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (canReplaceCurrent) onReplaceCurrent?.();
+  };
+  return { onChange, onKeyDown };
+}
 
+function ReplaceRow({
+  replacement,
+  canReplaceCurrent,
+  canReplaceAll,
+  replaceInputRef,
+  onReplacementChange,
+  onReplaceCurrent,
+  onReplaceAll,
+}: {
+  replacement: string;
+  canReplaceCurrent: boolean;
+  canReplaceAll: boolean;
+  replaceInputRef?: RefObject<HTMLInputElement | null>;
+  onReplacementChange?: (value: string) => void;
+  onReplaceCurrent?: () => void;
+  onReplaceAll?: () => void;
+}) {
+  const { onChange, onKeyDown } = useReplaceRowHandlers(
+    canReplaceCurrent,
+    onReplacementChange,
+    onReplaceCurrent,
+  );
   return (
-    <div className={styles.anchor}>
-      <search
-        ref={barRef}
-        id="document-search-bar"
-        aria-label="ページ内検索"
-        className={styles.bar}
-        data-testid="document-search"
-        data-search-total={total}
-        data-search-index={total > 0 ? activeIndex + 1 : 0}
-      >
-        <div className={styles.field}>
-          <Icon name="search" size={14} />
-          <input
-            ref={inputRef}
-            type="search"
-            className={styles.input}
-            aria-label="ページ内を検索"
-            placeholder="ページ内を検索…"
-            value={query}
-            onChange={onChange}
-            onCompositionStart={onCompositionStart}
-            onCompositionEnd={onCompositionEnd}
-            onKeyDown={onInputKeyDown}
-          />
-          {count && (
-            <span
-              className={`${styles.count} ${noMatches ? styles.countEmpty : ""}`}
-              aria-hidden="true"
-            >
-              {count}
-            </span>
-          )}
-        </div>
-        <div className={styles.controls}>
-          <IconButton
-            name="up"
-            size="sm"
-            label="前の一致へ"
-            disabled={total === 0}
-            onClick={onPrev}
-          />
-          <IconButton
-            name="down"
-            size="sm"
-            label="次の一致へ"
-            disabled={total === 0}
-            onClick={onNext}
-          />
-          <IconButton name="close" size="sm" label="ページ内検索を閉じる" onClick={onClose} />
-        </div>
-        <output className={styles.srOnly} aria-label="ページ内検索結果">
-          {announcement}
-        </output>
-      </search>
+    <div className={styles.replaceRow} data-testid="document-replace-row">
+      <div className={styles.field}>
+        <Icon name="replace" size={14} />
+        <input
+          ref={replaceInputRef}
+          type="text"
+          className={styles.input}
+          aria-label="置換後の文字列"
+          placeholder="置換…"
+          value={replacement}
+          onChange={onChange}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      <div className={styles.controls}>
+        <button
+          type="button"
+          className={styles.replaceButton}
+          disabled={!canReplaceCurrent}
+          onClick={onReplaceCurrent}
+        >
+          置換
+        </button>
+        <button
+          type="button"
+          className={styles.replaceButton}
+          aria-label="すべて置換"
+          disabled={!canReplaceAll}
+          onClick={onReplaceAll}
+        >
+          すべて
+        </button>
+      </div>
     </div>
   );
 }
 
-function useTitleScrollSync(backdropRef: RefObject<HTMLDivElement | null>) {
-  const onScroll: ComponentProps<"input">["onScroll"] = (event) => {
-    if (backdropRef.current) backdropRef.current.scrollLeft = event.currentTarget.scrollLeft;
-  };
-  return onScroll;
-}
-
-type TitleCompositionRefs = {
-  composingRef: RefObject<boolean>;
-  draftRef: RefObject<string | null>;
-  titleRef: RefObject<string>;
-  onCommitRef: RefObject<((value: string) => void) | undefined>;
-};
-
-function commitTitleDraft(refs: TitleCompositionRefs, clearDraft?: () => void) {
-  refs.composingRef.current = false;
-  const commit = refs.onCommitRef.current;
-  const next = refs.draftRef.current;
-  if (!commit || next === null) return;
-  refs.draftRef.current = null;
-  clearDraft?.();
-  if (next !== refs.titleRef.current) {
-    refs.titleRef.current = next;
-    commit(next);
-  }
-}
-
-function useTitleComposition(
-  title: string,
-  onCommit?: (value: string) => void,
-  onChange?: ComponentProps<"input">["onChange"],
-) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const composingRef = useRef(false);
-  const draftRef = useRef<string | null>(null);
-  const titleRef = useRef(title);
-  const onCommitRef = useRef(onCommit);
-  const refs: TitleCompositionRefs = { composingRef, draftRef, titleRef, onCommitRef };
-  const clearDraft = () => setDraft(null);
-
-  useEffect(() => {
-    onCommitRef.current = onCommit;
-  }, [onCommit]);
-
-  useEffect(() => {
-    if (draftRef.current === null) titleRef.current = title;
-  }, [title]);
-
-  useEffect(() => {
-    const flushRefs: TitleCompositionRefs = { composingRef, draftRef, titleRef, onCommitRef };
-    const flush = () => commitTitleDraft(flushRefs, () => setDraft(null));
-    window.addEventListener("veylo:flush", flush);
-    return () => {
-      window.removeEventListener("veylo:flush", flush);
-      commitTitleDraft(flushRefs);
-    };
-  }, []);
-
-  const handleChange: ComponentProps<"input">["onChange"] = (event) => {
-    if (!onCommit) {
-      onChange?.(event);
-      return;
-    }
-    const next = event.target.value;
-    if (composingRef.current) {
-      draftRef.current = next;
-      setDraft(next);
-      return;
-    }
-    draftRef.current = null;
-    setDraft(null);
-    if (next !== titleRef.current) {
-      titleRef.current = next;
-      onCommit(next);
-    }
-  };
-
-  const onCompositionStart = () => {
-    if (onCommit) composingRef.current = true;
-  };
-  const onCompositionEnd = () => {
-    if (!onCommit) return;
-    composingRef.current = false;
-    queueMicrotask(() => commitTitleDraft(refs, clearDraft));
-  };
-  const onBlur = () => commitTitleDraft(refs, clearDraft);
-  const value = onCommit && draft !== null ? draft : title;
-  return { value, handleChange, onCompositionStart, onCompositionEnd, onBlur };
-}
-
-export function PageTitleInput({
-  title,
-  readOnly,
-  onChange,
-  onCommit,
-  inputRef,
-  matches,
-  activeMatch,
+function SearchControls({
+  total,
+  canReplace,
+  replaceOpen,
+  onToggleReplace,
+  onPrev,
+  onNext,
+  onClose,
 }: {
-  title: string;
-  readOnly: boolean;
-  onChange?: ComponentProps<"input">["onChange"];
-  onCommit?: (value: string) => void;
-  inputRef: RefObject<HTMLInputElement | null>;
-  matches: readonly TitleSearchMatch[];
-  activeMatch: PageSearchMatch | undefined;
+  total: number;
+  canReplace: boolean;
+  replaceOpen: boolean;
+  onToggleReplace?: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
 }) {
-  const backdropRef = useRef<HTMLDivElement>(null);
-  const onScroll = useTitleScrollSync(backdropRef);
-  const input = useTitleComposition(title, onCommit, onChange);
-  const segments = splitTitleHighlights(input.value, matches, activeMatch);
   return (
-    <div className={documentStyles.titleWrap}>
-      {segments.length > 0 && (
-        <div
-          ref={backdropRef}
-          data-search-title-backdrop=""
-          className={documentStyles.titleBackdrop}
-          aria-hidden="true"
-        >
-          {segments.map((segment) =>
-            segment.state === "plain" ? (
-              segment.text
-            ) : (
-              <mark
-                key={segment.key}
-                data-search-title-match={segment.state}
-                className={
-                  segment.state === "active"
-                    ? documentStyles.titleActive
-                    : documentStyles.titleMatch
-                }
-              >
-                {segment.text}
-              </mark>
-            ),
-          )}
-        </div>
+    <div className={styles.controls}>
+      {canReplace && onToggleReplace && (
+        <IconButton
+          name="replace"
+          size="sm"
+          label={replaceOpen ? "置換を閉じる" : "置換を開く"}
+          active={replaceOpen}
+          aria-expanded={replaceOpen}
+          onClick={onToggleReplace}
+        />
       )}
-      <input
-        ref={inputRef}
-        className={documentStyles.title}
-        data-editor-title=""
-        aria-label="ページタイトル"
-        value={input.value}
-        maxLength={300}
-        placeholder="無題のページ"
-        onChange={input.handleChange}
-        onCompositionStart={input.onCompositionStart}
-        onCompositionEnd={input.onCompositionEnd}
-        onBlur={input.onBlur}
-        onScroll={onScroll}
-        readOnly={readOnly}
-        inputMode={readOnly ? "none" : undefined}
+      <IconButton name="up" size="sm" label="前の一致へ" disabled={total === 0} onClick={onPrev} />
+      <IconButton
+        name="down"
+        size="sm"
+        label="次の一致へ"
+        disabled={total === 0}
+        onClick={onNext}
       />
+      <IconButton name="close" size="sm" label="ページ内検索を閉じる" onClick={onClose} />
+    </div>
+  );
+}
+
+function SearchInputRow({
+  props,
+  input,
+  count,
+  noMatches,
+}: {
+  props: DocumentSearchBarProps;
+  input: ReturnType<typeof useSearchBarInput>;
+  count: string;
+  noMatches: boolean;
+}) {
+  return (
+    <div className={styles.searchRow}>
+      <div className={styles.field}>
+        <Icon name="search" size={14} />
+        <input
+          ref={props.inputRef}
+          type="search"
+          className={styles.input}
+          aria-label="ページ内を検索"
+          placeholder="ページ内を検索…"
+          value={props.query}
+          onChange={input.onChange}
+          onCompositionStart={input.onCompositionStart}
+          onCompositionEnd={input.onCompositionEnd}
+          onKeyDown={input.onInputKeyDown}
+        />
+        {count && (
+          <span
+            className={`${styles.count} ${noMatches ? styles.countEmpty : ""}`}
+            aria-hidden="true"
+          >
+            {count}
+          </span>
+        )}
+      </div>
+      <SearchControls
+        total={props.total}
+        canReplace={props.canReplace ?? false}
+        replaceOpen={props.replaceOpen ?? false}
+        onToggleReplace={props.onToggleReplace}
+        onPrev={props.onPrev}
+        onNext={props.onNext}
+        onClose={props.onClose}
+      />
+    </div>
+  );
+}
+
+export function DocumentSearchBar(props: DocumentSearchBarProps) {
+  const input = useSearchBarInput(props);
+  const count = formatCount(props.query, props.activeIndex, props.total);
+  const announcement = formatAnnouncement({
+    query: props.query,
+    activeIndex: props.activeIndex,
+    total: props.total,
+    composing: input.composing,
+    replaceNotice: props.replaceNotice ?? "",
+  });
+  const noMatches = props.query.length > 0 && props.total === 0;
+  const showReplace = Boolean(props.canReplace && props.replaceOpen);
+
+  return (
+    <div className={styles.anchor}>
+      <search
+        ref={input.barRef}
+        id="document-search-bar"
+        aria-label="ページ内検索"
+        className={styles.bar}
+        data-testid="document-search"
+        data-search-total={props.total}
+        data-search-index={props.total > 0 ? props.activeIndex + 1 : 0}
+      >
+        <SearchInputRow props={props} input={input} count={count} noMatches={noMatches} />
+        {showReplace && (
+          <ReplaceRow
+            replacement={props.replacement ?? ""}
+            canReplaceCurrent={props.canReplaceCurrent ?? false}
+            canReplaceAll={props.canReplaceAll ?? false}
+            replaceInputRef={props.replaceInputRef}
+            onReplacementChange={props.onReplacementChange}
+            onReplaceCurrent={props.onReplaceCurrent}
+            onReplaceAll={props.onReplaceAll}
+          />
+        )}
+        <output className={styles.srOnly} aria-label="ページ内検索結果">
+          {announcement}
+        </output>
+      </search>
     </div>
   );
 }

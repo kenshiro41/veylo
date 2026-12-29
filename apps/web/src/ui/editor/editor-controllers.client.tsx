@@ -1,6 +1,7 @@
 import { SideMenuExtension } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import {
+  BlockColorsItem,
   DragHandleMenu,
   ExtendButton,
   SideMenu,
@@ -14,6 +15,11 @@ import {
   usePortalElement,
 } from "@blocknote/react";
 import type { ComponentProps, DragEvent, MouseEvent } from "react";
+import {
+  deleteEditorBlock,
+  duplicateEditorBlock,
+  getSelectedTopLevelBlocks,
+} from "@/ui/editor/editor-block-actions.client";
 import { openEditorInsertMenu, type VeyloEditor } from "@/ui/editor/editor-commands.client";
 import {
   EditorColumnTableHandleMenu,
@@ -66,6 +72,32 @@ function useDragHandleHandlers(
   return { handleOpenChange, handleDragStart };
 }
 
+function useDragHandleMenuActions(editor: VeyloEditor, blockId: string) {
+  const onDelete = () => deleteEditorBlock(editor, blockId);
+  const onDuplicate = () => duplicateEditorBlock(editor, blockId);
+  return { onDelete, onDuplicate };
+}
+
+function EditorDragHandleMenu({ blockId }: { blockId: string }) {
+  const ui = useComponentsContext();
+  const editor: VeyloEditor = useBlockNoteEditor();
+  const { onDelete, onDuplicate } = useDragHandleMenuActions(editor, blockId);
+  if (!ui) return null;
+  const selected = getSelectedTopLevelBlocks(editor);
+  const isBulk = selected.length > 1 && selected.some((block) => block.id === blockId);
+  return (
+    <DragHandleMenu>
+      <ui.Generic.Menu.Item onClick={onDelete}>
+        {isBulk ? `${selected.length}件のブロックを削除` : ja.drag_handle.delete_menuitem}
+      </ui.Generic.Menu.Item>
+      <ui.Generic.Menu.Item onClick={onDuplicate}>
+        {isBulk ? `${selected.length}件のブロックを複製` : "複製"}
+      </ui.Generic.Menu.Item>
+      <BlockColorsItem>{ja.drag_handle.colors_menuitem}</BlockColorsItem>
+    </DragHandleMenu>
+  );
+}
+
 function EditorDragHandleButton() {
   const ui = useComponentsContext();
   const portalElement = usePortalElement();
@@ -92,7 +124,7 @@ function EditorDragHandleButton() {
           <Icon name="grip" size={16} />
         </ui.SideMenu.Button>
       </ui.Generic.Menu.Trigger>
-      <DragHandleMenu />
+      <EditorDragHandleMenu blockId={blockId} />
     </ui.Generic.Menu.Root>
   );
 }

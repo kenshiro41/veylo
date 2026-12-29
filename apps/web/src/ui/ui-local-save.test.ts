@@ -464,10 +464,10 @@ it("flushes offline editor edits to encrypted storage and outbox when opening an
 it("commits IME title edits once without saving intermediate pre-edit kana and flushes mid-IME on background", async () => {
   const { a } = await workspace();
   const titleInput = requireValue(
-    document.querySelector<HTMLInputElement>('input[aria-label="ページタイトル"]'),
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="ページタイトル"]'),
   );
   const setInputValue = (value: string) => {
-    Reflect.set(HTMLInputElement.prototype, "value", value, titleInput);
+    Reflect.set(HTMLTextAreaElement.prototype, "value", value, titleInput);
   };
   const baselineCount = (await history(a.id)).items.length;
 

@@ -43,7 +43,7 @@ function createTarget(editor: ReturnType<typeof createTestEditor>, doc: Y.Doc): 
   };
 }
 
-const titleInputRef: { current: HTMLInputElement | null } = { current: null };
+const titleInputRef: { current: HTMLTextAreaElement | null } = { current: null };
 const triggerRef: { current: HTMLButtonElement | null } = { current: null };
 
 function useHarnessModel(initialTitle: string, target: EditorSearchTarget | null) {
@@ -57,7 +57,7 @@ function useHarnessModel(initialTitle: string, target: EditorSearchTarget | null
     setSearchTarget(target);
     return () => setSearchTarget(null);
   }, [setSearchTarget, target]);
-  const onTitleChange = (event: ChangeEvent<HTMLInputElement>) => setTitle(event.target.value);
+  const onTitleChange = (event: ChangeEvent<HTMLTextAreaElement>) => setTitle(event.target.value);
   return { title, onTitleChange, search };
 }
 
@@ -186,7 +186,7 @@ describe("in-page search browser integration", () => {
     const yUpdates = vi.fn();
     doc.on("update", yUpdates);
 
-    const titleInput = requireElement(uiHost, "[data-editor-title]", HTMLInputElement);
+    const titleInput = requireElement(uiHost, "[data-editor-title]", HTMLTextAreaElement);
     titleInput.focus();
 
     const ctrlF = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, cancelable: true });
@@ -227,7 +227,7 @@ describe("in-page search browser integration", () => {
     expect(yUpdates).not.toHaveBeenCalled();
   });
 
-  it("scrolls off-screen matches in a long title horizontally and keeps backdrop synced while retaining search focus", async () => {
+  it("wraps long titles across multiple lines and keeps match highlights aligned while retaining search focus", async () => {
     uiHost.style.width = "220px";
     const longTitle = `${"あ".repeat(12)}目標${"い".repeat(35)}目標${"う".repeat(35)}目標`;
     const target = createTarget(editor, doc);
@@ -237,30 +237,32 @@ describe("in-page search browser integration", () => {
     requireElement(uiHost, 'button[aria-label="ページ内を検索"]', HTMLButtonElement).click();
     await waitTick();
     const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
-    const titleInput = requireElement(uiHost, "[data-editor-title]", HTMLInputElement);
-    expect(titleInput.scrollWidth).toBeGreaterThan(titleInput.clientWidth);
+    const titleInput = requireElement(uiHost, "[data-editor-title]", HTMLTextAreaElement);
+    expect(titleInput.scrollWidth).toBeLessThanOrEqual(titleInput.clientWidth + 2);
+    expect(titleInput.getBoundingClientRect().height).toBeGreaterThan(60);
 
     await userEvent.fill(searchInput, "目標");
     await waitTick();
     expect(document.activeElement).toBe(searchInput);
 
-    await userEvent.keyboard("{Enter}");
-    await waitTick();
-    const midScroll = titleInput.scrollLeft;
     const backdrop = requireElement(uiHost, "[data-search-title-backdrop]", HTMLElement);
-    expect(midScroll).toBeGreaterThan(0);
-    expect(backdrop.scrollLeft).toBe(midScroll);
+    const firstMark = requireElement(backdrop, '[data-search-title-match="active"]', HTMLElement);
+    const firstTop = firstMark.getBoundingClientRect().top;
 
     await userEvent.keyboard("{Enter}");
     await waitTick();
-    const endScroll = titleInput.scrollLeft;
-    expect(endScroll).toBeGreaterThan(midScroll);
-    expect(backdrop.scrollLeft).toBe(endScroll);
+    const secondMark = requireElement(backdrop, '[data-search-title-match="active"]', HTMLElement);
+    const secondTop = secondMark.getBoundingClientRect().top;
+    expect(secondTop).toBeGreaterThan(firstTop);
+
+    await userEvent.keyboard("{Enter}");
+    await waitTick();
     expect(document.activeElement).toBe(searchInput);
 
     const activeMark = requireElement(backdrop, '[data-search-title-match="active"]', HTMLElement);
     const inputRect = titleInput.getBoundingClientRect();
     const markRect = activeMark.getBoundingClientRect();
+    expect(markRect.top).toBeGreaterThan(secondTop);
     expect(markRect.left).toBeGreaterThanOrEqual(inputRect.left - 2);
     expect(markRect.right).toBeLessThanOrEqual(inputRect.right + 2);
   });
