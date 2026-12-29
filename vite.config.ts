@@ -61,7 +61,13 @@ export default defineConfig({
     testTimeout: 30000,
     coverage: {
       provider: "v8",
-      include: ["packages/*/src/**/*.ts", "apps/*/src/**/*.{ts,tsx}", "apps/web/pwa.ts"],
+      include: [
+        "packages/*/src/**/*.ts",
+        "apps/*/src/**/*.{ts,tsx}",
+        "apps/web/pwa.ts",
+        "apps/web/pwa-sw.ts",
+        "apps/web/sw/*.js",
+      ],
       exclude: [
         "**/*.test.{ts,tsx}",
         "**/*.fixture.ts",
