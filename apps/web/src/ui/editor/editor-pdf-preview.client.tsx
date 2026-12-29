@@ -17,7 +17,7 @@ import {
 import { type AttachmentPreviewState } from "@/ui/editor/editor-attachment-queue.client";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-media-preview.module.css";
 
 type PreviewPayload = Exclude<AttachmentPreviewState, { kind: "closed" }>;
 type PdfPreviewState =
@@ -125,7 +125,7 @@ function PdfPreviewContent({
     return (
       <div className={styles.previewErrorBox} role="alert">
         <p>{state.message}</p>
-        <button type="button" className={styles.attachmentStatusBtn} onClick={onRetry}>
+        <button type="button" className={styles.previewRetryBtn} onClick={onRetry}>
           再試行
         </button>
       </div>

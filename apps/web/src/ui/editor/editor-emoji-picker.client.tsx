@@ -18,6 +18,8 @@ import {
   useInsertComboboxFocusAndKeys,
   useOptionClick,
 } from "@/ui/editor/editor-insert-combobox.client";
+import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
+import suggestionStyles from "@/ui/editor/editor-suggestion-menu.module.css";
 
 type EmojiMenuState = Extract<EditorInsertMenuState, { kind: "emoji" }>;
 
@@ -115,7 +117,9 @@ export function EditorEmojiPickerView({
 
   return (
     <ComboboxProvider store={combobox}>
-      <div className="bn-ak-menu bn-insert-emoji-picker">
+      <div
+        className={`bn-ak-menu bn-insert-emoji-picker ${floatingStyles.floatingMenu} ${suggestionStyles.emojiPicker}`}
+      >
         <Combobox
           ref={inputRef}
           aria-label="絵文字を検索"

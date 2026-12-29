@@ -37,6 +37,8 @@ import {
   SlashMenuItemContent,
   type SlashMenuItemView,
 } from "@/ui/editor/editor-slash-menu.client";
+import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
+import suggestionStyles from "@/ui/editor/editor-suggestion-menu.module.css";
 
 type PopoverFloatingOptions = NonNullable<
   ComponentProps<typeof BlockPopover>["useFloatingOptions"]
@@ -165,7 +167,9 @@ function EditorCommandsMenuView({
 
   return (
     <ComboboxProvider store={combobox}>
-      <div className="bn-ak-menu bn-suggestion-menu">
+      <div
+        className={`bn-ak-menu bn-suggestion-menu ${floatingStyles.floatingMenu} ${suggestionStyles.suggestionMenu}`}
+      >
         <Combobox
           ref={inputRef}
           aria-label="ブロックを検索"

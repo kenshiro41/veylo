@@ -12,7 +12,7 @@ import { enqueueAttachmentFiles } from "@/ui/editor/editor-attachment-queue.clie
 import { getSelectedAttachmentBlock } from "@/ui/editor/editor-attachment-toolbar.client";
 import { type VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-file-panel.module.css";
 
 const FILE_BLOCK_TYPES = new Set(["image", "video", "audio", "file"]);
 

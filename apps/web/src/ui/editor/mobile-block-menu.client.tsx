@@ -42,7 +42,7 @@ import {
   useTableCopyStatus,
 } from "@/ui/editor/mobile-block-table.client";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-mobile.module.css";
 
 function InlineStyleGroup({
   editor,

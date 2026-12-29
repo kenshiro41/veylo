@@ -24,6 +24,8 @@ import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client"
 import { setEditorTextSelection } from "@/ui/editor/editor-table-context.client";
 import { CompactFormattingToolbarController } from "@/ui/editor/editor-toolbar.client";
 import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
+import mobileStyles from "@/ui/editor/editor-mobile.module.css";
+import themeStyles from "@/ui/editor/editor-theme.module.css";
 import styles from "@/ui/editor/editor.module.css";
 
 let root: Root;
@@ -522,7 +524,7 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       .toBe("表をTSV形式でコピーしました");
     const copyOutput = container.querySelector<HTMLElement>("[data-table-copy-status]");
     assert(copyOutput);
-    expect(copyOutput.className).toBe(styles.copyStatusToast);
+    expect(copyOutput.className).toBe(mobileStyles.copyStatusToast);
     expect(getComputedStyle(copyOutput).position).toBe("fixed");
 
     Object.defineProperty(navigator.clipboard, "writeText", {
@@ -536,14 +538,14 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
     await expect
       .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
       .toBe("表をコピーできませんでした");
-    expect(copyOutput.className).toBe(styles.copyStatusToast);
+    expect(copyOutput.className).toBe(mobileStyles.copyStatusToast);
     expect(getComputedStyle(copyOutput).position).toBe("fixed");
     await expect
       .poll(() => container.querySelector("[data-table-copy-status]")?.textContent, {
         timeout: 3000,
       })
       .toBe("");
-    expect(copyOutput.className).toBe(styles.srOnly);
+    expect(copyOutput.className).toBe(themeStyles.srOnly);
   });
 });
 

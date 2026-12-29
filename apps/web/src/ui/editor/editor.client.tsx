@@ -81,7 +81,26 @@ import {
 } from "@/ui/editor/page-find-dom.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { type Item } from "@veylo/core";
+import blockStyles from "@/ui/editor/editor-blocks.module.css";
+import calloutTocStyles from "@/ui/editor/editor-callout-toc.module.css";
+import codeBlockStyles from "@/ui/editor/editor-code-block.module.css";
+import mathStyles from "@/ui/editor/editor-math.module.css";
+import mediaStyles from "@/ui/editor/editor-media.module.css";
+import tableStyles from "@/ui/editor/editor-table.module.css";
+import themeStyles from "@/ui/editor/editor-theme.module.css";
 import styles from "@/ui/editor/editor.module.css";
+
+const EDITOR_SURFACE_CLASS = [
+  "veylo-editor",
+  themeStyles.theme,
+  styles.root,
+  blockStyles.blocks,
+  calloutTocStyles.calloutToc,
+  mathStyles.math,
+  codeBlockStyles.codeBlock,
+  tableStyles.table,
+  mediaStyles.media,
+].join(" ");
 
 export type { EditorBodyHandle };
 
@@ -314,7 +333,7 @@ export function EditorView({
   return (
     <ComponentsContext.Provider value={editorComponents}>
       <BlockNoteViewRaw
-        className={`veylo-editor ${styles.root}`}
+        className={EDITOR_SURFACE_CLASS}
         editor={editor}
         editable={!readOnly}
         theme={dark ? "dark" : "light"}

@@ -29,7 +29,8 @@ import {
   useToggleMenuSection,
 } from "@/ui/editor/mobile-block-menu-sections.client";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import mobileStyles from "@/ui/editor/editor-mobile.module.css";
+import themeStyles from "@/ui/editor/editor-theme.module.css";
 
 function useAction(run: () => void) {
   return () => {
@@ -251,7 +252,7 @@ export function TableCopyStatusOutput({ copyStatus }: { copyStatus: string }) {
       aria-live="polite"
       aria-atomic="true"
       data-table-copy-status="true"
-      className={copyStatus ? styles.copyStatusToast : styles.srOnly}
+      className={copyStatus ? mobileStyles.copyStatusToast : themeStyles.srOnly}
     >
       {copyStatus}
     </output>

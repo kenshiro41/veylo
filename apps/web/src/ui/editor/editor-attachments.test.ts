@@ -53,6 +53,7 @@ import {
 import { requireValue } from "@veylo/shared";
 import { createItem } from "../../../../../packages/core/src/index";
 import { initial, registerFixtureHooks } from "../../../../../tests/vault.fixture";
+import mediaStyles from "@/ui/editor/editor-media.module.css";
 import styles from "@/ui/editor/editor.module.css";
 
 registerFixtureHooks();
@@ -220,7 +221,7 @@ function createMountedEditor(options?: {
             typeof editorSchema.styleSchema
           >,
           {
-            className: `veylo-editor ${styles.root}`,
+            className: `veylo-editor ${styles.root} ${mediaStyles.media}`,
             editor,
             editable: !readOnly,
             theme: "light",
@@ -686,7 +687,7 @@ it("verifies PDF new-tab open, spoofed PDF warning, image retry recovery, and st
               typeof editorSchema.styleSchema
             >,
             {
-              className: `veylo-editor ${styles.root}`,
+              className: `veylo-editor ${styles.root} ${mediaStyles.media}`,
               editor: shareEditor,
               editable: false,
               theme: "light",

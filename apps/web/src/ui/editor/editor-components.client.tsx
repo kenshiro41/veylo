@@ -22,7 +22,8 @@ import {
 import { type ChangeEvent, createContext, forwardRef, useContext } from "react";
 import { Icon, type IconName } from "@/ui/primitives/icon";
 import { MenuDropdown, MenuItem, MenuRoot } from "@/ui/primitives/menu.client";
-import styles from "@/ui/editor/editor.module.css";
+import filePanelStyles from "@/ui/editor/editor-file-panel.module.css";
+import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
 
 type ToolbarButtonProps = ComponentProps["FormattingToolbar"]["Button"] & {
   "data-test"?: string;
@@ -136,7 +137,7 @@ const EditorToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
       <TooltipProvider>
         <TooltipAnchor render={button} />
         <Tooltip
-          className="bn-ak-tooltip"
+          className={`bn-ak-tooltip ${floatingStyles.tooltip}`}
           gutter={6}
           portal={portalElement !== null}
           portalElement={portalElement}
@@ -243,7 +244,7 @@ const EditorMenuDropdown = forwardRef<HTMLDivElement, MenuDropdownProps>(
         unmountOnHide
         gutter={4}
         overflowPadding={8}
-        className={mergeCSSClasses("bn-ak-menu", className || "")}
+        className={mergeCSSClasses("bn-ak-menu", floatingStyles.floatingMenu, className || "")}
         autoFocusOnShow={preventFocusOnOpen ? preventAutoFocus : true}
         portal={portalElement !== null}
         portalElement={portalElement}
@@ -313,7 +314,7 @@ function selectAttachmentFile(onChange: AttachmentInputProps["onChange"]) {
 function AttachmentInput({ accept, placeholder, onChange }: AttachmentInputProps) {
   const selectFile = selectAttachmentFile(onChange);
   return (
-    <label className={styles.attachmentPicker}>
+    <label className={filePanelStyles.attachmentPicker}>
       <input className="bn-visually-hidden" type="file" accept={accept} onChange={selectFile} />
       <Icon name="upload" size={16} />
       {placeholder}

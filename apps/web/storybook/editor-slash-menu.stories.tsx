@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { EditorSlashMenuView, type SlashMenuItemView } from "@/ui/editor/editor-slash-menu.client";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-theme.module.css";
 
 const sampleItems: SlashMenuItemView[] = [
   { key: "paragraph", title: "標準テキスト", group: "基本", iconName: "text", badge: "Ctrl+Alt+0" },
@@ -60,7 +60,7 @@ function SlashMenuStoryCanvas({
   const { selectedIndex, handleSelect } = useSlashMenuStoryModel(items);
 
   return (
-    <div className={`veylo-editor bn-root ${styles.root}`}>
+    <div className={`veylo-editor bn-root ${styles.theme}`}>
       <EditorSlashMenuView
         items={items}
         selectedIndex={items.length ? selectedIndex : undefined}
@@ -86,7 +86,7 @@ const meta = {
   decorators: [
     (Story, context) => (
       <div
-        className={`veylo-editor bn-root ${styles.root}`}
+        className={`veylo-editor bn-root ${styles.theme}`}
         data-color-scheme={context.globals.theme === "dark" ? "dark" : "light"}
       >
         <Story />

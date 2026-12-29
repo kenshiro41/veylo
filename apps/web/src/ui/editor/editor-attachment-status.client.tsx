@@ -12,7 +12,7 @@ import {
 } from "@/ui/editor/editor-attachment-queue.client";
 import { type VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-file-panel.module.css";
 
 const STAGE_LABELS: Record<AttachmentUploadStage, string> = {
   queued: "待機中…",

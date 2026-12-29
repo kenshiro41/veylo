@@ -47,7 +47,7 @@ import { TableEditingToolbarItems } from "@/ui/editor/editor-toolbar-table.clien
 import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-mobile.module.css";
 
 const FILE_BLOCK_TYPES = new Set(["image", "video", "audio", "file"]);
 const ACTIVE_MOBILE_TOOLBAR_SELECTOR =

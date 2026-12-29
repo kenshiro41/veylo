@@ -20,7 +20,9 @@ import { Button } from "@/ui/primitives/button.client";
 import { createPagePathSelector, describeParentPath } from "@/ui/workspaces/page-breadcrumbs-path";
 import { type Item } from "@veylo/core";
 import { isRecord } from "@veylo/shared";
-import editorStyles from "@/ui/editor/editor.module.css";
+import calloutTocStyles from "@/ui/editor/editor-callout-toc.module.css";
+import mathStyles from "@/ui/editor/editor-math.module.css";
+import themeStyles from "@/ui/editor/editor-theme.module.css";
 import styles from "@/ui/panels.module.css";
 
 function record(value: unknown): Record<string, unknown> {
@@ -408,7 +410,10 @@ export function PagePreview({ item }: { item: Item }) {
         <dt>並び順</dt>
         <dd>{item.order}</dd>
       </dl>
-      <section className={`${styles.previewBody} ${editorStyles.preview}`} aria-label="本文">
+      <section
+        className={`${styles.previewBody} ${themeStyles.preview} ${calloutTocStyles.preview} ${mathStyles.preview}`}
+        aria-label="本文"
+      >
         {item.blocks.length ? <Blocks blocks={item.blocks} headings={headings} /> : <p>本文なし</p>}
       </section>
     </div>

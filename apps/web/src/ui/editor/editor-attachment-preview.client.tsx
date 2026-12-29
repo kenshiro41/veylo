@@ -40,7 +40,7 @@ import { PdfPreviewDialog } from "@/ui/editor/editor-pdf-preview.client";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { isRecord } from "@veylo/shared";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-media-preview.module.css";
 
 const ZOOM_STEPS = [100, 150, 200, 300, 400] as const;
 const ZOOM_STYLES: Record<number, CSSProperties | undefined> = {
@@ -163,7 +163,7 @@ function ImagePreviewStage({
       ) : state.status === "error" ? (
         <div className={styles.previewErrorBox} role="alert">
           <p>{state.message}</p>
-          <button type="button" className={styles.attachmentStatusBtn} onClick={onRetry}>
+          <button type="button" className={styles.previewRetryBtn} onClick={onRetry}>
             再試行
           </button>
         </div>

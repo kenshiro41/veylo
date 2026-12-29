@@ -24,6 +24,8 @@ import {
   type MentionCandidateView,
 } from "@/ui/editor/editor-mention-candidates";
 import { MentionCandidateContent } from "@/ui/editor/editor-mention-menu.client";
+import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
+import suggestionStyles from "@/ui/editor/editor-suggestion-menu.module.css";
 
 type PagePickerMenuState = Extract<EditorInsertMenuState, { kind: "page" }>;
 
@@ -115,7 +117,9 @@ export function EditorPagePickerView({
 
   return (
     <ComboboxProvider store={combobox}>
-      <div className="bn-ak-menu bn-suggestion-menu bn-mention-menu">
+      <div
+        className={`bn-ak-menu bn-suggestion-menu bn-mention-menu ${floatingStyles.floatingMenu} ${suggestionStyles.suggestionMenu}`}
+      >
         <Combobox
           ref={inputRef}
           aria-label="リンク先のページを検索"

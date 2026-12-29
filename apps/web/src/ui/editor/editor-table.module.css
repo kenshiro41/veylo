@@ -1,0 +1,218 @@
+/* Table */
+:is(:global(.veylo-editor), .table) :global(.bn-editor [data-content-type="table"] .tableWrapper) {
+  --bn-table-widget-size: 22px;
+  --bn-table-handle-size: 9px;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  margin-block: var(--space-2);
+  padding: var(--bn-table-handle-size) var(--bn-table-widget-size) var(--bn-table-widget-size)
+    var(--bn-table-handle-size);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y pinch-zoom;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) transparent;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-editor [data-content-type="table"] table) {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: auto;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-editor [data-content-type="table"] :is(th, td)) {
+  position: relative;
+  vertical-align: top;
+  box-sizing: border-box;
+  min-width: auto;
+  padding: 9px 12px;
+  border: var(--border-width) solid var(--line);
+  font-size: var(--text-base);
+  line-height: 1.65;
+}
+
+:is(:global(.veylo-editor), .table)
+  :global(
+    .bn-editor
+      [data-content-type="table"]
+      :is(th, td):not([colwidth]):not([data-colwidth]):not(.column-resize-dragging)
+  ) {
+  min-width: var(--default-cell-min-width);
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-editor th) {
+  text-align: left;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-editor th:not([data-background-color])),
+:is(:global(.veylo-editor), .table) :global(.bn-editor th[data-background-color="default"]) {
+  background: var(--canvas);
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-editor th > p) {
+  font-weight: 600;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-editor :is(th, td) > p) {
+  min-height: 1.5rem;
+}
+
+:is(:global(.veylo-editor), .table) :global(.ProseMirror .column-resize-handle) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -2px;
+  z-index: var(--layer-editor-chrome);
+  width: 4px;
+  pointer-events: none;
+  background-color: var(--accent);
+}
+
+:is(:global(.veylo-editor), .table) :global(.ProseMirror.resize-cursor) {
+  cursor: col-resize;
+}
+
+:is(:global(.veylo-editor), .table) :global(.ProseMirror .selectedCell::after) {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-table-drop-cursor) {
+  position: absolute;
+  z-index: var(--layer-editor-chrome);
+  pointer-events: none;
+  background-color: var(--accent);
+}
+
+:is(:global(.veylo-editor), .table) :global(:is(.bn-table-handle, .bn-table-cell-handle)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.handleLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(:global(.veylo-editor), .table) :global(:is(.bn-table-handle, .bn-table-cell-handle):hover) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-table-handle:focus-visible),
+:is(:global(.veylo-editor), .table) :global(.bn-table-handle[data-focus-visible]),
+:is(:global(.veylo-editor), .table) :global(.bn-table-cell-handle:focus-visible),
+:is(:global(.veylo-editor), .table) :global(.bn-table-cell-handle[data-focus-visible]) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button:hover) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button:focus-visible),
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button[data-focus-visible]) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button-editing) {
+  background-color: var(--wash);
+  color: var(--accent);
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button-add-remove-columns) {
+  width: 18px;
+  height: 100%;
+  margin-left: var(--space-1);
+  padding: 0;
+  cursor: col-resize;
+}
+
+:is(:global(.veylo-editor), .table) :global(.bn-extend-button-add-remove-rows) {
+  width: 100%;
+  height: 18px;
+  margin-top: var(--space-1);
+  padding: 0;
+  cursor: row-resize;
+}
+
+@media (pointer: coarse) {
+  :is(:global(.veylo-editor), .table)
+    :global(.bn-editor [data-content-type="table"] .tableWrapper) {
+    --bn-table-widget-size: calc(var(--control-touch) + var(--space-1));
+    --bn-table-handle-size: calc(var(--control-touch) / 2);
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  :is(:global(.veylo-editor), .table) :global(:is(.bn-table-handle, .bn-table-cell-handle)) {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  :is(:global(.veylo-editor), .table) :global(.bn-extend-button-add-remove-columns) {
+    min-width: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  :is(:global(.veylo-editor), .table) :global(.bn-extend-button-add-remove-rows) {
+    min-height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  :is(:global(.veylo-editor), .table) :global(.bn-editor [data-content-type="table"] :is(th, td)) {
+    min-height: var(--control-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  :is(:global(.veylo-editor), .table)
+    :global(:is(.bn-table-handle, .bn-table-cell-handle, .bn-extend-button)) {
+    border: var(--border-width) solid ButtonBorder;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  :is(:global(.veylo-editor), .table)
+    :global(:is(.bn-table-handle, .bn-extend-button):focus-visible) {
+    outline: var(--focus-ring) solid Highlight;
+    outline-offset: -2px;
+  }
+}

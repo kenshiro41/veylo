@@ -1,0 +1,274 @@
+/* File and media blocks */
+:is(:global(.veylo-editor), .media)
+  :global(.bn-editor[contenteditable="false"] .bn-add-file-button),
+:is(:global(.veylo-editor), .media) :global(.bn-editor[contenteditable="false"] .bn-resize-handle) {
+  display: none;
+}
+
+:is(:global(.veylo-editor), .media)
+  :global(.bn-editor [data-file-block] .bn-file-block-content-wrapper) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  cursor: pointer;
+  user-select: none;
+  overflow-wrap: anywhere;
+}
+
+:is(:global(.veylo-editor), .media)
+  :global(
+    .bn-editor
+      :is(
+        [data-file-block] .bn-file-block-content-wrapper:has(.bn-add-file-button),
+        [data-file-block] .bn-file-block-content-wrapper:has(.bn-file-name-with-icon)
+      )
+  ) {
+  width: 100%;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-add-file-button) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-add-file-button:hover) {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--accent);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-add-file-button-icon),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-icon) {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-add-file-button-text) {
+  font-size: var(--text-sm);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-name-with-icon) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-name) {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-badge) {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-badge-pdf) {
+  border-color: var(--accent);
+  background: var(--wash);
+  color: var(--accent);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-action-btn),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-retry-btn),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-image-readonly-preview-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--control-sm);
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-action-btn:hover),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-retry-btn:hover),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-image-readonly-preview-btn:hover) {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--accent);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-action-btn:focus-visible),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-retry-btn:focus-visible),
+:is(:global(.veylo-editor), .media)
+  :global(.bn-editor .bn-image-readonly-preview-btn:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: 2px;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-image-readonly-preview-btn) {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  box-shadow: var(--shadow-popover);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-blocked),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-error) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-error) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+:is(:global(.veylo-editor), .media)[data-file-drop-active="true"] :global(.bn-editor) {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+  background-color: color-mix(in srgb, var(--wash) 40%, var(--paper));
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-name-with-icon:hover),
+:is(:global(.veylo-editor), .media)
+  :global(.bn-editor .ProseMirror-selectednode .bn-file-name-with-icon) {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-caption) {
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-caption:empty) {
+  padding-top: 0;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor [data-file-block] .bn-visual-media-wrapper) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor [data-file-block] .bn-visual-media) {
+  width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+:is(:global(.veylo-editor), .media) :global(.bn-editor [data-file-block] .bn-resize-handle) {
+  position: absolute;
+  width: 8px;
+  height: 30px;
+  border: var(--border-width) solid var(--paper);
+  border-radius: var(--radius-sm);
+  background-color: var(--ink);
+  cursor: ew-resize;
+}
+
+:is(:global(.veylo-editor), .media)
+  :global(.bn-editor [data-content-type="audio"] > .bn-file-block-content-wrapper),
+:is(:global(.veylo-editor), .media) :global(.bn-editor .bn-audio) {
+  width: 100%;
+}
+
+@media (pointer: coarse) {
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-add-file-button),
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-name-with-icon),
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-action-btn),
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-retry-btn),
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-image-readonly-preview-btn) {
+    min-height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  :is(:global(.veylo-editor), .media)
+    :global(.bn-editor:not([contenteditable="false"]) [data-file-block] .bn-resize-handle) {
+    display: grid;
+    place-items: center;
+    width: var(--control-touch);
+    height: var(--control-touch);
+    border: 0;
+    background: transparent;
+    touch-action: none;
+  }
+
+  :is(:global(.veylo-editor), .media)
+    :global(.bn-editor [data-file-block] .bn-resize-handle::before) {
+    content: "";
+    width: 8px;
+    height: 30px;
+    border: var(--border-width) solid var(--paper);
+    border-radius: var(--radius-sm);
+    background-color: var(--ink);
+  }
+
+  :is(:global(.veylo-editor), .media)
+    :global(
+      .bn-editor:not([contenteditable="false"])
+        .ProseMirror-selectednode[data-file-block]
+        .bn-resize-handle
+    ),
+  :is(:global(.veylo-editor), .media)
+    :global(
+      .bn-editor:not([contenteditable="false"])
+        .ProseMirror-selectednode
+        [data-file-block]
+        .bn-resize-handle
+    ) {
+    display: grid !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-file-action-btn),
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-attachment-retry-btn),
+  :is(:global(.veylo-editor), .media) :global(.bn-editor .bn-image-readonly-preview-btn) {
+    border: var(--border-width) solid ButtonBorder;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  :is(:global(.veylo-editor), .media)
+    :global(.bn-editor [data-file-block] .bn-resize-handle::before) {
+    border-color: ButtonBorder;
+    background: Highlight;
+  }
+}

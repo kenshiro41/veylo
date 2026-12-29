@@ -1,0 +1,272 @@
+/* Slash menu, mention menu, insert menu search, and emoji picker */
+:global(.veylo-editor) .suggestionMenu,
+:global(.veylo-editor) :global(.bn-suggestion-menu) {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  width: min(280px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: min(
+    420px,
+    60dvh,
+    calc(var(--bn-vv-height, 100dvh) * 0.6),
+    var(--popover-available-height, 60dvh)
+  );
+  overflow: hidden;
+}
+
+:global(.veylo-editor) :global(.bn-suggestion-menu-list) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+:global(.veylo-editor) :global(.bn-suggestion-menu-empty) {
+  display: block;
+  padding: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+:global(.veylo-editor) :global(.bn-suggestion-menu-empty:empty) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:global(.veylo-editor) :global(.bn-ak-suggestion-menu-item-body),
+:global(.veylo-editor) :global(.bn-suggestion-menu-item-body) {
+  flex: 1;
+  min-width: 0;
+}
+
+:global(.veylo-editor) :global(.bn-ak-suggestion-menu-item-title) {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:global(.veylo-editor) :global(.bn-ak-suggestion-menu-item-subtitle),
+:global(.veylo-editor) :global(.bn-suggestion-menu-item-subtitle) {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+:global(.veylo-editor)
+  :global(.bn-suggestion-menu-item-small .bn-ak-suggestion-menu-item-subtitle) {
+  display: none;
+}
+
+:global(.veylo-editor) :global(.bn-ak-suggestion-menu-item-section[data-position="left"]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  flex-shrink: 0;
+  padding: 0;
+  color: var(--muted);
+}
+
+:global(.veylo-editor)
+  :global(
+    .bn-ak-menu-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
+      .bn-ak-suggestion-menu-item-section[data-position="left"]
+  ) {
+  color: var(--accent);
+}
+
+:global(.veylo-editor) :global(.bn-suggestion-menu-shortcut),
+:global(.veylo-editor) :global(.bn-ak-suggestion-menu-item-section[data-position="right"]) {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--muted);
+  font-family: var(--editor-mono-family);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+:global(.veylo-editor) :global(.bn-mention-candidate-glyph) {
+  font-size: 1rem;
+  line-height: 1;
+}
+
+:global(.veylo-editor) :global(.bn-mention-candidate-badge) {
+  font-family: var(--editor-font-family);
+  font-size: var(--text-xs);
+}
+
+:global(.veylo-editor) :global(.bn-mention-menu-footer) {
+  padding: var(--space-1) var(--space-2);
+  border-top: var(--border-width) solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+@keyframes suggestionLoaderSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+:global(.veylo-editor) :global(.bn-suggestion-menu-loader) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin: var(--space-2) auto;
+  color: var(--muted);
+  animation: suggestionLoaderSpin 1s linear infinite;
+}
+
+:global(.veylo-editor) :global(.bn-insert-menu-search) {
+  width: 100%;
+  min-height: var(--control-row);
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+
+:global(.veylo-editor) :global(.bn-insert-menu-search:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+:global(.veylo-editor) :is(:global(.bn-ak-menu), .emojiPicker):global(.bn-insert-emoji-picker),
+:global(.veylo-editor) .emojiPicker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(304px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: min(360px, var(--popover-available-height, 60dvh));
+  padding: var(--space-2);
+  overflow: hidden;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-search) {
+  width: 100%;
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--control-line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-search:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
+  gap: var(--space-0-5);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-item) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-row);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 1.125rem;
+  cursor: pointer;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-item:hover) {
+  background: var(--hover);
+}
+
+:global(.veylo-editor)
+  :global(
+    .bn-insert-emoji-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
+  ) {
+  background: var(--wash);
+  color: var(--accent);
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-item:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-empty) {
+  display: block;
+  padding: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+:global(.veylo-editor) :global(.bn-insert-emoji-empty:empty) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (pointer: coarse) {
+  :global(.veylo-editor) :global(.bn-insert-emoji-grid) {
+    grid-template-columns: repeat(auto-fill, minmax(var(--control-touch), 1fr));
+    gap: var(--space-1);
+  }
+
+  :global(.veylo-editor) :global(.bn-insert-emoji-item) {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  :global(.veylo-editor) :global(.bn-insert-menu-search),
+  :global(.veylo-editor) :global(.bn-insert-emoji-search) {
+    min-height: var(--control-touch);
+    font-size: 1rem;
+  }
+
+  :global(.veylo-editor) :global(.bn-suggestion-menu-shortcut) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(.veylo-editor) :global(.bn-suggestion-menu-loader) {
+    animation: none;
+  }
+}

@@ -1,0 +1,446 @@
+/* Headings */
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor [data-content-type="heading"]) {
+  --level: 1.75rem;
+  line-height: 1.45;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-block:has(
+        > [data-content-type="heading"],
+        > .bn-toggle-frame > .bn-toggle-slot > [data-content-type="heading"]
+      )
+  ) {
+  margin-block-start: var(--space-4);
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor > .bn-block-group > .bn-block-outer:first-child > .bn-block) {
+  margin-block-start: 0;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"]:not([data-level])),
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"][data-level="1"]),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(
+        > .bn-toggle-slot > [data-content-type="heading"]:is(:not([data-level]), [data-level="1"])
+      )
+  ) {
+  --level: 1.75rem;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"][data-level="2"]),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="2"])
+  ) {
+  --level: 1.375rem;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"][data-level="3"]),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="3"])
+  ) {
+  --level: 1.125rem;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"][data-level="4"]),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="4"])
+  ) {
+  --level: 1rem;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"][data-level="5"]),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="5"])
+  ) {
+  --level: 0.9375rem;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="heading"][data-level="6"]),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="6"])
+  ) {
+  --level: 0.875rem;
+}
+
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="1"]) {
+  --prev-level: 1.75rem;
+}
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="2"]) {
+  --prev-level: 1.375rem;
+}
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="3"]) {
+  --prev-level: 1.125rem;
+}
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="4"]) {
+  --prev-level: 1rem;
+}
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="5"]) {
+  --prev-level: 0.9375rem;
+}
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="6"]) {
+  --prev-level: 0.875rem;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-block-outer[data-prev-type="heading"] > .bn-block > .bn-block-content),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-block-outer[data-prev-type="heading"]
+      > .bn-block
+      > .bn-toggle-frame
+      > .bn-toggle-slot
+      > .bn-block-content
+  ) {
+  font-size: var(--prev-level);
+  font-weight: 600;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-block-outer:not([data-prev-type])
+      > .bn-block
+      > .bn-block-content[data-content-type="heading"]
+  ),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-block-outer:not([data-prev-type])
+      > .bn-block
+      > .bn-toggle-frame
+      > .bn-toggle-slot
+      > .bn-block-content[data-content-type="heading"]
+  ) {
+  font-size: var(--level);
+  font-weight: 600;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor :is(h1, h2, h3, h4, h5, h6)) {
+  font-weight: 600;
+}
+
+/* Bullet and numbered lists */
+:is(:global(.veylo-editor), .blocks) :global(.bn-block-group) {
+  --bn-bullet-marker: "•";
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global([data-content-type="bulletListItem"] ~ .bn-block-group) {
+  --bn-bullet-marker: "◦";
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    [data-content-type="bulletListItem"]
+      ~ .bn-block-group
+      [data-content-type="bulletListItem"]
+      ~ .bn-block-group
+  ) {
+  --bn-bullet-marker: "▪︎";
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-block-content[data-content-type="bulletListItem"]::before),
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-block-content[data-content-type="numberedListItem"]::before) {
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  padding-right: var(--space-1);
+  color: var(--muted);
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-block-outer[data-prev-type="bulletListItem"] > .bn-block > .bn-block-content::before),
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-block-outer:not([data-prev-type])
+      > .bn-block
+      > .bn-block-content[data-content-type="bulletListItem"]::before
+  ) {
+  content: var(--bn-bullet-marker);
+}
+
+:is(:global(.veylo-editor), .blocks) :global([data-content-type="numberedListItem"]) {
+  --index: attr(data-index);
+}
+
+:is(:global(.veylo-editor), .blocks) :global([data-prev-type="numberedListItem"]) {
+  --prev-index: attr(data-prev-index);
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-block-outer[data-prev-type="numberedListItem"]:not([data-prev-index="none"])
+      > .bn-block
+      > .bn-block-content::before
+  ) {
+  content: var(--prev-index) ".";
+  font-variant-numeric: tabular-nums;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-block-outer:not([data-prev-type])
+      > .bn-block
+      > .bn-block-content[data-content-type="numberedListItem"]::before
+  ) {
+  content: var(--index) ".";
+  font-variant-numeric: tabular-nums;
+}
+
+/* Toggle blocks */
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-frame) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  padding-top: 0;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-slot) {
+  display: contents;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-slot > .bn-block-group),
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor .bn-toggle-frame > .bn-toggle-add-block-button) {
+  grid-column: 1 / -1;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-button[aria-expanded="false"])
+      > .bn-toggle-slot
+      > .bn-block-group
+  ) {
+  display: none;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-button) {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+  margin-block-start: 5px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-button > svg) {
+  width: 18px;
+  height: 18px;
+  transition: transform 0.15s ease;
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor .bn-toggle-button[aria-expanded="true"] > svg) {
+  transform: rotate(90deg);
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(
+    .bn-editor
+      .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"])
+      > .bn-toggle-button
+  ) {
+  height: calc(var(--level, 1em) * 1.45);
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-add-block-button) {
+  display: flex;
+  width: fit-content;
+  margin-left: 22px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  cursor: pointer;
+  user-select: none;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-button:hover),
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-add-block-button:hover) {
+  background-color: var(--hover);
+  color: var(--ink);
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor[contenteditable="false"] .bn-toggle-add-block-button) {
+  display: none;
+}
+
+/* Checklist */
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="checkListItem"] > div:has(> input)) {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 1lh;
+  margin-inline-end: var(--space-1);
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]) {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]::before) {
+  content: "";
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: var(--border-width) solid var(--muted);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]:checked::before) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]:checked::after) {
+  content: "";
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 5px;
+  height: 9px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+:is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]:disabled) {
+  cursor: default;
+  opacity: var(--disabled-opacity);
+}
+
+:is(:global(.veylo-editor), .blocks)
+  :global(.bn-editor [data-content-type="checkListItem"][data-checked="true"] .bn-inline-content) {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+@media (forced-colors: active) {
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]) {
+    appearance: auto;
+  }
+
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]::before),
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]:checked::after) {
+    content: none;
+  }
+}
+
+@media (pointer: coarse) {
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor [data-content-type="checkListItem"]) {
+    min-height: var(--control-touch);
+    align-items: flex-start;
+  }
+
+  :is(:global(.veylo-editor), .blocks)
+    :global(.bn-editor [data-content-type="checkListItem"] > div:has(> input)) {
+    height: var(--control-touch);
+    margin-inline-end: var(--space-1);
+  }
+
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor input[type="checkbox"]) {
+    width: var(--control-touch);
+    height: var(--control-touch);
+    touch-action: manipulation;
+  }
+
+  :is(:global(.veylo-editor), .blocks)
+    :global(.bn-editor [data-content-type="checkListItem"] > .bn-inline-content) {
+    padding-block: 7px;
+  }
+
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-button) {
+    min-width: var(--control-touch);
+    min-height: var(--control-touch);
+    justify-content: center;
+    margin-block-start: 0;
+    touch-action: manipulation;
+  }
+
+  :is(:global(.veylo-editor), .blocks)
+    :global(
+      .bn-editor .bn-toggle-frame:has(> .bn-toggle-button) > .bn-toggle-slot > .bn-block-content
+    ) {
+    min-height: var(--control-touch);
+    padding-block: 7.5px;
+  }
+
+  :is(:global(.veylo-editor), .blocks)
+    :global(
+      .bn-editor
+        .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"])
+        > .bn-toggle-slot
+        > .bn-block-content
+    ) {
+    padding-block: max(5px, calc((var(--control-touch) - var(--level, 1em) * 1.45) / 2));
+  }
+
+  :is(:global(.veylo-editor), .blocks)
+    :global(
+      .bn-editor
+        .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"])
+        > .bn-toggle-button
+    ) {
+    height: max(var(--control-touch), calc(var(--level, 1em) * 1.45 + 10px));
+  }
+
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-add-block-button) {
+    min-height: var(--control-touch);
+    align-items: center;
+    margin-left: var(--control-touch);
+    padding-inline: var(--space-3);
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(:global(.veylo-editor), .blocks) :global(.bn-editor .bn-toggle-button > svg) {
+    transition: none;
+  }
+}

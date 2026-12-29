@@ -6,7 +6,7 @@ import {
 } from "@/ui/editor/editor-block-actions.client";
 import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { ActionItem, SectionToggleItem } from "@/ui/editor/mobile-block-menu-sections.client";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-mobile.module.css";
 
 export const BLOCK_COLORS: readonly BlockColor[] = [
   "default",

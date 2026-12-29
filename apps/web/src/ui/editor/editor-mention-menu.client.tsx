@@ -31,6 +31,8 @@ import {
 } from "@/ui/editor/editor-mention-candidates";
 import { Icon } from "@/ui/primitives/icon";
 import { MemberAvatar } from "@/ui/primitives/member-avatar.client";
+import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
+import suggestionStyles from "@/ui/editor/editor-suggestion-menu.module.css";
 
 export type { MentionCandidateView };
 
@@ -151,7 +153,9 @@ export function EditorMentionMenuView({
 
   return (
     <ComboboxProvider open virtualFocus={false}>
-      <div className="bn-ak-menu bn-suggestion-menu bn-mention-menu">
+      <div
+        className={`bn-ak-menu bn-suggestion-menu bn-mention-menu ${floatingStyles.floatingMenu} ${suggestionStyles.suggestionMenu}`}
+      >
         <ComboboxList
           id={id}
           alwaysVisible

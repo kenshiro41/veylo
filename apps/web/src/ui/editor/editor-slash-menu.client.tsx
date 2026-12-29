@@ -23,6 +23,8 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { Icon, type IconName } from "@/ui/primitives/icon";
+import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
+import suggestionStyles from "@/ui/editor/editor-suggestion-menu.module.css";
 
 export type SlashMenuItemView = {
   key: string;
@@ -157,7 +159,9 @@ export function EditorSlashMenuView({
 
   return (
     <ComboboxProvider open virtualFocus={false}>
-      <div className="bn-ak-menu bn-suggestion-menu">
+      <div
+        className={`bn-ak-menu bn-suggestion-menu ${floatingStyles.floatingMenu} ${suggestionStyles.suggestionMenu}`}
+      >
         <ComboboxList
           id={id}
           alwaysVisible

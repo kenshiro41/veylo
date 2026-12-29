@@ -8,7 +8,7 @@ import { setCalloutVariant, type VeyloBlock } from "@/ui/editor/editor-block-act
 import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { ActionItem, SectionToggleItem } from "@/ui/editor/mobile-block-menu-sections.client";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-mobile.module.css";
 
 function useCalloutVariantAction(editor: VeyloEditor, blockId: string, variant: CalloutVariant) {
   return () => {

@@ -7,7 +7,7 @@ import {
 } from "@/ui/editor/editor-mention-menu.client";
 import { PageBacklinksSectionView } from "@/ui/editor/page-backlinks.client";
 import { type Item } from "@veylo/core";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-theme.module.css";
 
 function samplePage(id: string, title: string, icon = "📄"): Item {
   return {
@@ -111,7 +111,7 @@ function MentionMenuStoryCanvas({
 
   return (
     <div className="story-stack">
-      <div className={`veylo-editor bn-root ${styles.root}`}>
+      <div className={`veylo-editor bn-root ${styles.theme}`}>
         <EditorMentionMenuView
           items={items}
           selectedIndex={items.length ? selectedIndex : undefined}
@@ -141,7 +141,7 @@ const meta = {
   decorators: [
     (Story, context) => (
       <div
-        className={`veylo-editor bn-root ${styles.root}`}
+        className={`veylo-editor bn-root ${styles.theme}`}
         data-color-scheme={context.globals.theme === "dark" ? "dark" : "light"}
       >
         <Story />

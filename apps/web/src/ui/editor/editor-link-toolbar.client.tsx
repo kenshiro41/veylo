@@ -25,7 +25,7 @@ import {
 } from "@/ui/editor/external-link";
 import { run } from "@/ui/hooks/use-async-action";
 import { Icon } from "@/ui/primitives/icon";
-import styles from "@/ui/editor/editor.module.css";
+import styles from "@/ui/editor/editor-floating-ui.module.css";
 
 const COPY_FEEDBACK_MS = 1500;
 const READ_ONLY_HIDE_DELAY_MS = 180;

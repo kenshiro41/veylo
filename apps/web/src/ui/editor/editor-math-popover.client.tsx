@@ -28,6 +28,7 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { closeAndRestoreInsertFocus } from "@/ui/editor/editor-insert-combobox.client";
+import styles from "@/ui/editor/editor-math.module.css";
 
 type InlineMathInsertState = Extract<EditorInsertMenuState, { kind: "inline_math" }>;
 
@@ -182,7 +183,7 @@ function InlineMathForm({
   return (
     <dialog
       open
-      className="bn-ak-menu bn-math-popover"
+      className={`bn-ak-menu bn-math-popover ${styles.mathPopover}`}
       aria-label="インライン数式"
       data-testid="inline-math-popover"
     >
@@ -380,7 +381,7 @@ function AnchoredInlineMathPopover({
   return (
     <div
       ref={wrapperRef}
-      className="bn-math-popover-anchor"
+      className={`bn-math-popover-anchor ${styles.mathPopoverAnchor}`}
       onMouseDownCapture={preventPopoverMouseDown}
     >
       <InlineMathForm

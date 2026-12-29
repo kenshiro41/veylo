@@ -23,6 +23,7 @@ import {
   EditorSlashMenuView,
 } from "@/ui/editor/editor-slash-menu.client";
 import css from "@/styles.css?inline";
+import themeStyles from "@/ui/editor/editor-theme.module.css";
 import styles from "@/ui/editor/editor.module.css";
 
 let root: Root;
@@ -34,7 +35,10 @@ function SlashMenuA11yHarness() {
   const [empty, setEmpty] = useState(false);
   return createElement(
     "div",
-    { className: `veylo-editor bn-root ${styles.root}`, "data-color-scheme": "dark" },
+    {
+      className: `veylo-editor bn-root ${styles.root} ${themeStyles.theme}`,
+      "data-color-scheme": "dark",
+    },
     createElement("input", { "aria-label": "入力", defaultValue: "/" }),
     createElement("button", { type: "button", onClick: () => setEmpty(true) }, "空にする"),
     createElement(EditorSlashMenuView, {
@@ -82,7 +86,7 @@ function mountEditor(editor: VeyloEditor, dark: boolean) {
             typeof editorSchema.styleSchema
           >,
           {
-            className: `veylo-editor ${styles.root}`,
+            className: `veylo-editor ${styles.root} ${themeStyles.theme}`,
             editor,
             theme: dark ? "dark" : "light",
             sideMenu: false,
