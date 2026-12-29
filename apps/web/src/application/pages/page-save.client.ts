@@ -34,7 +34,7 @@ type Snapshot = {
   deleted: boolean;
   revision?: string;
   liveDoc?: PageDocument["doc"];
-  directCapture?: true;
+  directCapture?: symbol;
 };
 
 type Scope = {
@@ -42,7 +42,21 @@ type Scope = {
   assertScope: () => void;
 };
 
-export type SaveMode = "edit" | "restore" | PageDocument;
+export type SaveMode = "edit" | "restore" | ReturnType<typeof captureEditor>["mode"];
+
+// A transaction (including deletion-only or remote changes) invalidates the
+// shortcut. Retain no plaintext and install just one listener per live document.
+const captures = new WeakMap<PageDocument["doc"], symbol | null>();
+
+export function captureEditor(runtime: VaultRuntime, page: PageDocument) {
+  const { doc, id } = page;
+  const captured = snapshot(runtime, page);
+  if (!captures.has(doc)) doc.on("afterTransaction", () => captures.set(doc, null));
+  const directCapture = Symbol();
+  captures.set(doc, directCapture);
+  const { crdt: _crdt, ...item } = captured.value;
+  return { item, mode: { id, doc, captured: { ...captured, liveDoc: doc, directCapture } } };
+}
 
 type Edit = {
   removal?: Set<string>;
@@ -103,7 +117,8 @@ export class PageEditStaging {
     const id = edit.item.id;
     const previous = this.pending.get(id);
     const live = runtime.pageDocuments.get(id);
-    const captured = live && snapshot(runtime, live);
+    const captured =
+      typeof edit.mode === "object" ? edit.mode.captured : live && snapshot(runtime, live);
     const prepare = (prior?: Promise<Snapshot>) =>
       this.prepare(edit, { previous: prior, captured, load, assertScope });
     const entry: PendingPageEdit = {
@@ -162,7 +177,7 @@ export class PageEditStaging {
           prior.liveDoc === edit.mode.doc &&
           prior.value.crdt.base === captured.value.crdt.base))
     ) {
-      return { ...captured, liveDoc: edit.mode.doc, directCapture: true as const };
+      return captured;
     }
     const source = captured ?? prior ?? snapshot(runtime, await load());
     assertScope();
@@ -215,12 +230,20 @@ function mergeLive(write: PageWrite, page: PageDocument) {
   if (live && requireValue(write.runtime.crdt).mergePage(live, page)) return live;
 }
 
-function matchingEditor(runtime: VaultRuntime, source: Snapshot) {
+function sourceEditor(runtime: VaultRuntime, source: Snapshot) {
   const live = runtime.pageDocuments.get(source.value.id);
+  if (source.liveDoc && live?.doc === source.liveDoc && live.base === source.value.crdt.base) {
+    return live;
+  }
+}
+
+// Operations in a direct capture already belong to this live Y.Doc, even if
+// later edits have overtaken the write. Merged branches still need comparison.
+function includedEditor(runtime: VaultRuntime, source: Snapshot) {
+  const live = sourceEditor(runtime, source);
   if (
-    source.liveDoc &&
-    live?.doc === source.liveDoc &&
-    requireValue(runtime.crdt).matchesSnapshot(live, source.value)
+    live &&
+    (source.directCapture || requireValue(runtime.crdt).matchesSnapshot(live, source.value))
   ) {
     return live;
   }
@@ -281,7 +304,7 @@ async function commitWrites(write: PageWrite, prepared: PreparedWrite[]) {
 
 function publishSnapshot(write: PageWrite, prepared: PreparedWrite) {
   const { runtime } = write;
-  const unchanged = matchingEditor(runtime, prepared.source);
+  const unchanged = includedEditor(runtime, prepared.source);
   if (unchanged) {
     unchanged.storedRevision = prepared.encrypted.revisionId;
     return;
@@ -304,12 +327,23 @@ function publishWrite(write: PageWrite, prepared: PreparedWrite) {
   return { encrypted: prepared.encrypted, item, deleted: prepared.source.deleted };
 }
 
+// Refresh a queued direct capture from the same branch before the first
+// await. A preceding commit may have advanced its stored revision as well.
+function currentEditorSnapshot(runtime: VaultRuntime, source: Snapshot) {
+  const live = includedEditor(runtime, source);
+  if (!live) return;
+  if (!source.directCapture) return source;
+  return captures.get(live.doc) === source.directCapture
+    ? { ...source, revision: live.storedRevision }
+    : captureEditor(runtime, live).mode.captured;
+}
+
 // All ordinary page writes share revision CAS; multi-page writes commit as a single transaction.
-export async function persistEditedPages(write: PageWrite, sources: Snapshot[]) {
+export async function persistEditedPages(write: PageWrite, staged: Snapshot[]) {
   write.assertScope();
-  // Only the first single-page attempt reaches prepareWrite without yielding.
-  // Recheck at publication because encryption and CAS both yield to new edits.
-  const unchanged = sources.length === 1 && !!matchingEditor(write.runtime, sources[0]);
+  const current = staged.length === 1 && currentEditorSnapshot(write.runtime, staged[0]);
+  const sources = current ? [current] : staged;
+  const unchanged = !!current;
   if (!unchanged) {
     for (const source of sources) {
       const page = openSnapshot(write.runtime, source);

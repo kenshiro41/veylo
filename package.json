@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.145",
+  "version": "0.1.146",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -108,5 +108,8 @@
     "fflate": "0.8.4",
     "valibot": "1.6.0",
     "yjs": "13.6.33"
+  },
+  "patchedDependencies": {
+    "@blocknote/core@0.58.0": "patches/@blocknote%2Fcore@0.58.0.patch"
   }
 }

@@ -160,8 +160,12 @@ async function decodeImages(page: Page, imageCount: number) {
   await nodes.evaluateAll(async (elements) => {
     for (const el of elements) {
       if (!(el instanceof HTMLImageElement)) throw new Error("Expected image");
-      await el.decode();
-      if (el.naturalWidth !== 320) throw new Error("Missing image");
+      // Offscreen lazy images may never start loading. Verify every decrypted URL
+      // without mutating the editor DOM or scrolling the document.
+      const image = new Image();
+      image.src = el.src;
+      await image.decode();
+      if (image.naturalWidth !== 320) throw new Error("Missing image");
     }
   });
   return performance.now() - start;

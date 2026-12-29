@@ -158,6 +158,36 @@ describe("editor block actions", () => {
     doc.destroy();
   });
 
+  it("repairs repeated IDs in one insertion without renaming unique or nested blocks", async () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = createCollaborativeEditor(doc);
+    mountEditor(editor);
+    const first = editor.document[0];
+    editor.insertBlocks(
+      [
+        { id: "repeat", type: "paragraph", content: "A" },
+        {
+          id: "parent",
+          type: "bulletListItem",
+          children: [{ id: "child", type: "paragraph", content: "nested" }],
+        },
+        { id: "repeat", type: "paragraph", content: "B" },
+        { id: "tail", type: "checkListItem", content: "C" },
+      ],
+      first,
+      "after",
+    );
+    const blocks = editor.document;
+    expect(new Set(blocks.map((block) => block.id)).size).toBe(5);
+    expect(blocks[0].id).toBe(first.id);
+    expect(blocks[2]).toMatchObject({ id: "parent", children: [{ id: "child" }] });
+    expect(blocks[4].id).toBe("tail");
+    await expect
+      .element(container.querySelector<HTMLInputElement>('[data-id="tail"] input'))
+      .toHaveAccessibleName("C");
+  });
+
   it("duplicates styled blocks with descendants using fresh IDs and undoes in one step", () => {
     const doc = new Y.Doc();
     const editor = createCollaborativeEditor(doc);

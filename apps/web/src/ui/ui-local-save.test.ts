@@ -138,7 +138,7 @@ it("keeps typing that overtakes a queued editor save through lock and reopen", a
   }
 });
 
-it("preserves a deletion made while the first editor snapshot is being committed", async () => {
+it("refreshes a queued direct snapshot after a deletion during the preceding commit", async () => {
   const { a } = await workspace();
   const body = page.getByLabelText("ページ本文");
   await expect.element(body).toBeVisible();
@@ -146,7 +146,7 @@ it("preserves a deletion made while the first editor snapshot is being committed
   const persist = store.save.bind(store);
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  vi.spyOn(store, "save").mockImplementationOnce(async (item, revision) => {
+  const saving = vi.spyOn(store, "save").mockImplementationOnce(async (item, revision) => {
     started.resolve();
     await release.promise;
     await persist(item, revision);
@@ -155,10 +155,17 @@ it("preserves a deletion made while the first editor snapshot is being committed
     await body.click();
     await userEvent.keyboard("x");
     await started.promise;
-    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard("y");
+    window.dispatchEvent(new Event("veylo:flush"));
+    // The queued capture contains "xy". A deletion alone must invalidate it
+    // before the next write starts, even though the Yjs state vector is unchanged.
+    await userEvent.keyboard("{Backspace}{Backspace}");
     window.dispatchEvent(new Event("veylo:flush"));
     release.resolve();
     await expect.poll(() => useVault.getState().unsaved).toBe(0);
+    const queued = requireValue(saving.mock.calls[1]?.[0]);
+    const persisted = await decryptItem(requireValue(initial.keys.get(queued.vaultId)), queued);
+    expect(JSON.stringify(persisted)).not.toContain('"text":"xy"');
     await expect.element(body).not.toHaveTextContent("x");
     await lockVault();
     await openVault(initial.recoveryKey);

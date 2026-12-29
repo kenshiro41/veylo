@@ -146,6 +146,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@blocknote/core@0.58.0": "patches/@blocknote%2Fcore@0.58.0.patch",
+  },
   "overrides": {
     "esbuild": "0.28.2",
     "playwright-core": "1.65.1",

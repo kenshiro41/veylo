@@ -11,6 +11,7 @@ import {
 import { refreshPendingCount } from "@/application/pages/page-pending-counts.client";
 import {
   awaitSettledWrites,
+  captureEditor,
   finishReadOnlyRetry,
   PageEditStaging,
   persistEditedPages,
@@ -179,9 +180,9 @@ export class VaultPages {
     try {
       const page = this.runtime.pageDocuments.get(id);
       if (!page || page.doc !== doc) throw new Error("ページが切り替わりました");
-      const item = requireValue(this.runtime.crdt).readPage(page);
+      const { item, mode } = captureEditor(this.runtime, page);
       const current = useVault.getState().items.find((entry) => entry.id === id);
-      return this.saveItem({ ...item, ...current, blocks: item.blocks }, false, false, page);
+      return this.saveItem({ ...item, ...current, blocks: item.blocks }, false, false, mode);
     } catch (error) {
       return this.rejectBeforeWrite(id, error);
     }
@@ -261,8 +262,8 @@ export class VaultPages {
       if (this.runtime.pendingPageEdits.has(id)) continue;
       const page = await this.actions.reading.ensurePageDocument(id);
       this.assertWriteGeneration(epoch, accountEpoch);
-      const crdt = requireValue(this.runtime.crdt);
-      await this.saveItem(crdt.readPage(page), crdt.pageDeleted(page), false, page);
+      const { item, mode } = captureEditor(this.runtime, page);
+      await this.saveItem(item, mode.captured.deleted, false, mode);
     }
   };
   add = async (parentId: string | null = null) => {
