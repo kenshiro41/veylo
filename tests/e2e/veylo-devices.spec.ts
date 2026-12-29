@@ -1,8 +1,15 @@
 import type { Page, Browser, CDPSession, BrowserContext } from "@playwright/test";
 import { test, expect } from "@playwright/test";
 import * as v from "valibot";
-import { unlock, encryptAttachment, decryptAttachment } from "../../packages/crypto/src/index";
 import {
+  unlock,
+  decryptItem,
+  encryptAttachment,
+  decryptAttachment,
+} from "../../packages/crypto/src/index";
+import {
+  type SyncEvent,
+  mutationSchema,
   keyResponseSchema,
   recordSchema,
   pullSchema,
@@ -163,6 +170,125 @@ test("WSのACKを失っても再接続後に同じ保存を一度だけ確定す
   expect(await page.getByLabel("ページタイトル").inputValue()).toBe("Saved after reconnect");
 });
 
+test("承認直後の初回送信中に相手の本文を受信しても両端末と確定版に追記が残る", async ({
+  page,
+  browser,
+}) => {
+  const { auth, mutation, bundle, recovery } = await publishEncryptedPage(page);
+  const { item } = mutation;
+  const key = requireValue((await unlock(bundle, recovery)).get(item.vaultId));
+  const race = firstSaveRace(item.id);
+  const { second, newPage } = await approveSecondDevice(browser, auth, page, race.install);
+  try {
+    await addParagraph(newPage, "Second contribution");
+    await expect.poll(race.pending).toBe(true);
+    await addParagraph(page, "First contribution");
+    await expect.poll(race.receivedBody).toBe(true);
+    race.release();
+    await expect.poll(race.conflict).toBe(409);
+    for (const device of [page, newPage]) {
+      const editor = device.locator(".bn-editor");
+      await expect(editor).toContainText("First contribution");
+      await expect(editor).toContainText("Second contribution");
+      await expect(device.getByTestId("sync-status-button")).toHaveAccessibleName("同期済み");
+    }
+    const { events } = v.parse(pullSchema, (await api(page, "/sync?cursor=0")).body);
+    const latest = requireValue(events.findLast((event) => event.item.id === item.id));
+    const body = v.parse(recordSchema, await decryptItem(key, latest.item));
+    expect(JSON.stringify(body.blocks)).toContain("First contribution");
+    expect(JSON.stringify(body.blocks)).toContain("Second contribution");
+    for (const device of [page, newPage]) {
+      await expect
+        .poll(() => localConfirmation(device, bundle.id, latest))
+        .toMatchObject({
+          current: { item: latest.item, version: latest.version },
+          confirmed: { item: latest.item, version: latest.version },
+          queued: 0,
+          conflicts: 0,
+        });
+    }
+  } finally {
+    race.release();
+    await second.close();
+  }
+});
+
+function firstSaveRace(pageId: string) {
+  // Hold only the first push. The selected page must still receive body updates before its 409.
+  const gate = Promise.withResolvers<void>();
+  let pending: string | undefined;
+  let receivedBody = false;
+  let conflict: number | undefined;
+  const install = (device: Page) =>
+    device.routeWebSocket("**/api/sync/socket**", (route) => {
+      const server = route.connectToServer();
+      route.onMessage(async (message) => {
+        if (!pending && message !== "ping") {
+          const frame = v.parse(recordSchema, JSON.parse(message.toString()));
+          const push = v.safeParse(mutationSchema, frame.mutation ?? frame);
+          if (push.success && push.output.item.id === pageId) {
+            pending = push.output.id;
+            await gate.promise;
+          }
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const frame = v.parse(pageSocketMessageSchema, JSON.parse(message.toString()));
+        if (
+          pending &&
+          frame.type === "update" &&
+          "item" in frame.event &&
+          frame.event.item.id === pageId
+        ) {
+          receivedBody = true;
+        }
+        if (pending && frame.type === "error" && frame.mutationId === pending) {
+          conflict = frame.status;
+        }
+        route.send(message);
+      });
+    });
+  return {
+    install,
+    release: gate.resolve,
+    pending: () => !!pending,
+    receivedBody: () => receivedBody,
+    conflict: () => conflict,
+  };
+}
+
+async function localConfirmation(device: Page, accountId: string, latest: SyncEvent) {
+  return device.evaluate(
+    ({ account, id, revision }) =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open(`veylo-account-${account}`);
+        open.addEventListener("error", () => reject(open.error));
+        open.onsuccess = () => {
+          const tx = open.result.transaction(["items", "revisions", "queue", "conflicts"]);
+          open.result.close();
+          const row = tx.objectStore("items").get(id);
+          const history = tx.objectStore("revisions").get(revision);
+          const queued = tx.objectStore("queue").index("item.id").count(id);
+          const conflicts = tx.objectStore("conflicts").count(id);
+          tx.addEventListener("abort", () => reject(tx.error));
+          tx.oncomplete = () =>
+            resolve({
+              current: row.result as unknown,
+              confirmed: history.result as unknown,
+              queued: queued.result,
+              conflicts: conflicts.result,
+            });
+        };
+      }),
+    {
+      account: accountId,
+      id: latest.item.id,
+      revision: latest.item.revisionId,
+    },
+  );
+}
+
 async function publishEncryptedPage(page: Page) {
   const recovery = await createVault(page);
   await human(page);
@@ -226,9 +352,11 @@ async function approveSecondDevice(
   browser: Browser,
   auth: { cdp: CDPSession; authenticatorId: string },
   page: Page,
+  beforeOpen?: (device: Page) => Promise<void>,
 ) {
   const second = await newClientContext(browser);
   const newPage = await second.newPage();
+  await beforeOpen?.(newPage);
   await newPage.goto("/");
   await human(newPage);
   const otherAuth = await passkey(newPage); // The emulated security key moves between browsers; keep its signature counter in sync.
