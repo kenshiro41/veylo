@@ -1,4 +1,8 @@
 import {
+  type MentionDirectory,
+  type MentionMember,
+} from "@/application/pages/member-mention.client";
+import {
   DEFAULT_PAGE_ICON,
   formatAncestorPath,
   normalizePageMentionTitle,
@@ -6,6 +10,7 @@ import {
 import { normalizeCommandQuery } from "@/ui/editor/editor-command-filter";
 import { buildPageTree } from "@/ui/pages/page-tree-model";
 import { type IconName } from "@/ui/primitives/icon";
+import { roleLabels } from "@/ui/workspaces/workspace-role-options.client";
 import { type Item } from "@veylo/core";
 
 export const MAX_MENTION_RESULTS = 50;
@@ -22,6 +27,8 @@ export type MentionCandidateView = {
   subtext?: string;
   badge?: string;
   current?: boolean;
+  member?: MentionMember;
+  duplicate?: boolean;
 };
 
 export type MentionGroupSection = {
@@ -139,4 +146,32 @@ export function buildPageMentionCandidates(input: {
       ...(item.id === selectedId ? { badge: "現在", current: true } : {}),
     }));
   return { candidates, totalMatches: sorted.length };
+}
+
+export function buildMemberMentionCandidates(
+  directory: MentionDirectory,
+  query: string,
+): MentionCandidateView[] {
+  const normalized = normalizeCommandQuery(query);
+  const entries = Array.from(directory.members.values());
+  const counts = new Map<string, number>();
+  for (const member of entries) {
+    const name = normalizeCommandQuery(member.displayName);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return entries
+    .filter((member) => normalizeCommandQuery(member.displayName).includes(normalized))
+    .map((member) => {
+      const duplicate = counts.get(normalizeCommandQuery(member.displayName)) !== 1;
+      const role = member.role === "owner" ? "所有者" : roleLabels[member.role];
+      return {
+        key: `member:${member.userId}`,
+        group: "メンバー",
+        targetId: member.userId,
+        title: member.displayName,
+        member,
+        duplicate,
+        subtext: duplicate ? `${role} · 同名（↑↓ またはタップで選択）` : role,
+      };
+    });
 }

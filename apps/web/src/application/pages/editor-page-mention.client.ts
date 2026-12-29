@@ -7,6 +7,7 @@ import {
   resolvePageMentionDisplay,
 } from "@/application/pages/page-links-model";
 import { useVault } from "@/application/vault-state.client";
+import { isMemberTarget, memberLabel, MEMBER_FALLBACK } from "./member-mention.client";
 
 function readOpenWorkspaceItems() {
   const state = useVault.getState();
@@ -70,6 +71,18 @@ const basePageMentionSpec = createInlineContentSpec(
   },
   {
     render(inlineContent) {
+      const target = inlineContent.props.pageId;
+      if (isMemberTarget(target)) {
+        const dom = document.createElement("span");
+        dom.className = "bn-page-mention";
+        dom.contentEditable = "false";
+        const sync = () => {
+          const label = memberLabel(useVault.getState(), target);
+          if (dom.textContent !== label) dom.textContent = label;
+        };
+        sync();
+        return { dom, destroy: useVault.subscribe(sync) };
+      }
       const anchor = document.createElement("a");
       anchor.className = "bn-page-mention";
       anchor.setAttribute("data-page-mention", "true");
@@ -109,6 +122,11 @@ const basePageMentionSpec = createInlineContentSpec(
       return parsePageMentionElement(el);
     },
     toExternalHTML(inlineContent) {
+      if (isMemberTarget(inlineContent.props.pageId)) {
+        const dom = document.createElement("span");
+        dom.textContent = MEMBER_FALLBACK;
+        return { dom };
+      }
       const resolved = resolvePageMentionDisplay(inlineContent.props, readOpenWorkspaceItems());
       if (!resolved.href) {
         const span = document.createElement("span");

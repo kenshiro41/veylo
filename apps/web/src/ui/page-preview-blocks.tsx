@@ -6,6 +6,7 @@ import {
 } from "@/application/pages/editor-block-models";
 import { normalizeMathLatex } from "@/application/pages/math-model";
 import { scheduleMathRender } from "@/application/pages/math-render.client";
+import { isMemberTarget, memberLabel } from "@/application/pages/member-mention.client";
 import {
   MISSING_PAGE_MENTION_LABEL,
   resolvePageMentionDisplay,
@@ -173,7 +174,17 @@ function useInertMathRender(latex: string, displayMode: boolean) {
   return ref;
 }
 
+function MemberPreview({ target }: { target: string }) {
+  const label = useVault((state) => memberLabel(state, target));
+  return <span className="bn-page-mention">{label}</span>;
+}
+
 export function PageMentionPreview({ props }: { props: Record<string, unknown> }) {
+  if (isMemberTarget(props.pageId)) return <MemberPreview target={props.pageId} />;
+  return <PageReference props={props} />;
+}
+
+function PageReference({ props }: { props: Record<string, unknown> }) {
   const resolved = useVault((state) =>
     resolvePageMentionDisplay(
       { pageId: props.pageId, fallbackTitle: props.fallbackTitle },

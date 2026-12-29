@@ -1,96 +1,11 @@
-import { type ChangeEvent, useEffect, useState } from "react";
-import {
-  decryptWorkspaceMembers,
-  loadWorkspaceMemberAvatar,
-  releaseAttachmentUrl,
-} from "@/application/vault.client";
-import {
-  type DecryptedMemberProfile,
-  matchesMemberSearch,
-} from "@/application/workspaces/workspace-member-profiles.client";
+import { type ChangeEvent } from "react";
+import { matchesMemberSearch } from "@/application/workspaces/workspace-member-profiles.client";
 import { Field } from "@/ui/primitives/field.client";
 import { MemberAvatar } from "@/ui/primitives/member-avatar.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { type Workspace, type WorkspaceMember } from "@veylo/shared";
 import { WorkspaceRoleOptions, roleLabels } from "./workspace-role-options.client";
 import styles from "./workspace.module.css";
-
-async function loadAvatarEntries(
-  workspace: Workspace,
-  profiles: Map<string, DecryptedMemberProfile>,
-  signal: AbortSignal,
-  created: string[],
-): Promise<Map<string, string>> {
-  const next = new Map<string, string>();
-  for (const [memberUserId, profile] of profiles) {
-    if (!profile.avatarId) continue;
-    try {
-      const url = await loadWorkspaceMemberAvatar(workspace, memberUserId, profile, signal);
-      if (!url) continue;
-      if (signal.aborted) {
-        releaseAttachmentUrl(url);
-        return next;
-      }
-      created.push(url);
-      next.set(memberUserId, url);
-    } catch {
-      // Unreadable or unavailable avatars fall back to the local initial avatar.
-    }
-  }
-  return next;
-}
-
-export function useMemberProfiles(
-  workspace: Workspace,
-  members: WorkspaceMember[],
-  connected: boolean,
-) {
-  const [profiles, setProfiles] = useState<Map<string, DecryptedMemberProfile>>(() => new Map());
-  const [avatarUrls, setAvatarUrls] = useState<Map<string, string>>(() => new Map());
-
-  useEffect(() => {
-    if (!connected) return;
-    let active = true;
-    decryptWorkspaceMembers(workspace, members)
-      .then((resolved) => {
-        if (active) setProfiles(resolved);
-        return resolved;
-      })
-      .catch(() => {
-        if (active) {
-          setProfiles((current) =>
-            current.size === 0 ? current : new Map<string, DecryptedMemberProfile>(),
-          );
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [connected, members, workspace]);
-
-  useEffect(() => {
-    if (!connected) return;
-    const controller = new AbortController();
-    const created: string[] = [];
-    loadAvatarEntries(workspace, profiles, controller.signal, created)
-      .then((next) => {
-        if (!controller.signal.aborted) {
-          setAvatarUrls((current) => (current.size === 0 && next.size === 0 ? current : next));
-        }
-        return next;
-      })
-      .catch(() => {});
-    return () => {
-      controller.abort();
-      for (const url of created) releaseAttachmentUrl(url);
-    };
-  }, [connected, profiles, workspace]);
-
-  return {
-    profiles: connected ? profiles : new Map<string, DecryptedMemberProfile>(),
-    avatarUrls: connected ? avatarUrls : new Map<string, string>(),
-  };
-}
 
 export interface MemberRowView {
   id?: string;

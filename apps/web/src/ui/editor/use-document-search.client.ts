@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isMemberTarget, memberLabel } from "@/application/pages/member-mention.client";
 import { resolvePageMentionDisplay } from "@/application/pages/page-links-model";
 import { useVault } from "@/application/vault.client";
 import {
@@ -66,6 +67,7 @@ const initialState: SearchState = {
 
 function resolveVaultMentionTitle(pageId: string, fallbackTitle: string): string {
   const vaultState = useVault.getState();
+  if (isMemberTarget(pageId)) return memberLabel(vaultState, pageId);
   const items = vaultState.phase === "open" ? vaultState.items : [];
   return resolvePageMentionDisplay({ pageId, fallbackTitle }, items).title;
 }

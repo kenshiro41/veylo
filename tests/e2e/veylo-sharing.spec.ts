@@ -6,6 +6,7 @@ import { pullSchema, workspaceSchema } from "../../packages/shared/src/index";
 import {
   registerFixtureHooks,
   createVault,
+  human,
   api,
   newClientContext,
   passkey,
@@ -54,6 +55,7 @@ async function openWorkspaceSettings(page: Page) {
 async function publishWorkspaceInvitation(page: Page) {
   const recovery = await createVault(page);
   await passkey(page);
+  await human(page);
   await register(page, recovery);
   const personalId = requireValue(
     v
@@ -153,6 +155,7 @@ async function joinAndEditSharedWorkspace({
 }) {
   const memberRecovery = await createVault(member);
   await passkey(member);
+  await human(member);
   await register(member, memberRecovery);
   expect((await api(member, `/sync?workspace=${sharedId}`)).status).toBe(404);
   const { id, token } = await acceptInvitation(member, link);
@@ -173,6 +176,7 @@ async function joinAndEditSharedWorkspace({
   await expect(member.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "所有者の個人メモ",
   );
+  await mentionViewer(page, member);
   await grantEditing(page, member);
   await expect(sharedTask).toBeEnabled();
   await sharedTask.check();
@@ -208,6 +212,25 @@ async function joinAndEditSharedWorkspace({
   await expect(page.getByLabel("ページタイトル")).toHaveValue("所有者の個人メモ");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   return memberRecovery;
+}
+
+async function mentionViewer(owner: Page, member: Page) {
+  await member.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
+  await member.getByRole("tab", { name: "アカウントと端末" }).click();
+  await member.getByLabel("アカウント表示名", { exact: true }).fill("共同閲覧者");
+  await member.getByRole("button", { name: "表示名を保存" }).click();
+  await expect(member.getByText(/へプロフィールを反映しました/)).toBeVisible();
+  await member.getByRole("button", { name: "閉じる", exact: true }).click();
+  await openWorkspaceSettings(owner);
+  await expect(owner.getByRole("combobox", { name: "共同閲覧者 の権限" })).toBeVisible();
+  await owner.getByRole("button", { name: "閉じる", exact: true }).click();
+  await owner.locator(".bn-editor").click();
+  await owner.keyboard.press("ControlOrMeta+End");
+  await owner.keyboard.press("Enter");
+  await owner.keyboard.type("@共同");
+  await owner.getByRole("option", { name: /共同閲覧者.*閲覧のみ/ }).click();
+  await expect(owner.locator(".bn-page-mention")).toHaveText("@共同閲覧者");
+  await expect(member.locator(".bn-page-mention")).toHaveText("@共同閲覧者");
 }
 
 async function grantEditing(owner: Page, member: Page) {
@@ -254,6 +277,7 @@ async function revokeAndRenewWorkspaceInvitation({
     page.getByRole("status").filter({ hasText: "共有を停止して鍵を更新しました" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(page.locator(".bn-page-mention")).toHaveText("@メンバー");
   await page.getByLabel("ページタイトル").fill("共有停止後のメモ");
   await expect
     .poll(async () =>
