@@ -255,6 +255,7 @@ export class VaultAttachments {
       id: string,
       epoch: number,
     ) => Promise<T> | T,
+    scope?: OfflineRead,
   ): Promise<T> {
     const epoch = this.runtime.generation;
     this.actions.transition.assertOpenGeneration(epoch);
@@ -262,14 +263,17 @@ export class VaultAttachments {
       throw new Error("外部ファイルの自動読み込みは無効です");
     }
     const id = value.slice("veylo-file:".length);
-    const { bytes } = await this.loadVerifiedAttachment(id, expectedVaultId, epoch);
+    const { bytes } = await this.loadVerifiedAttachment(id, expectedVaultId, epoch, scope);
     try {
       this.actions.transition.assertOpenGeneration(epoch);
+      scope?.assertCurrent();
       return await consume(bytes, this.attachmentMimeType(bytes), id, epoch);
     } finally {
       bytes.fill(0);
     }
   }
+  exportAttachment = (id: string, scope: OfflineRead & { vaultId: string }) =>
+    this.readAttachment("veylo-file:" + id, scope.vaultId, (bytes) => bytes.slice(), scope);
   snapshotAttachment = (value: string, vaultId: string) =>
     this.readAttachment(value, vaultId, (bytes, type) => ({ type, data: encode(bytes) }));
   attachmentUrl = (value: string) =>

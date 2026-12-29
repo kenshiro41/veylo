@@ -118,11 +118,14 @@ export const {
   inspectAttachment,
   attachmentPdfUrl,
   snapshotAttachment,
+  exportAttachment,
   quarantinedAttachments,
   recoverQuarantinedAttachment,
   discardQuarantinedAttachment,
 } = features.attachments;
 export const { watchVault, watchDevices } = features.connections;
+export const { capture: capturePageRead } = features.offline;
+export const { hydratePages } = features.sync;
 export const { checkOfflinePage, fetchOfflinePage } = features.offline;
 export const { listTrash, restoreTrash } = features.trash;
 export function listHeldWorkspaceDrafts() {

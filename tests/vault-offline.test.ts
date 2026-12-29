@@ -1,4 +1,6 @@
-import { expect, it, vi } from "vite-plus/test";
+import { assert, expect, it, vi } from "vite-plus/test";
+import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
+import { downloadMarkdown } from "@/application/pages/markdown-download.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { encryptPage } from "@/application/sync/vault-stream.client";
 import { runtime } from "@/application/vault-runtime.client";
@@ -15,7 +17,7 @@ import { encryptAttachment } from "../packages/crypto/src/index";
 import { navigationEvent, requireValue } from "../packages/shared/src/index";
 import { syncEvent } from "./fixtures/encrypted";
 import { testSession } from "./fixtures/session";
-import { FakeSocket } from "./fixtures/socket";
+import { FakeSocket, personalWorkspace } from "./fixtures/socket";
 import { currentDb, initial, mockApi, registerFixtureHooks } from "./vault.fixture";
 
 registerFixtureHooks();
@@ -26,7 +28,11 @@ async function remotePage() {
   const asset = await encryptAttachment(key, vaultId, 1, new Uint8Array([1, 2, 3]));
   const page = {
     ...createItem(),
-    blocks: [{ type: "image", props: { url: "veylo-file:" + asset.id } }],
+    title: "非公開のメモ",
+    blocks: [
+      { type: "paragraph", content: "非公開の本文" },
+      { type: "file", props: { name: "資料.txt", url: "veylo-file:" + asset.id } },
+    ],
   };
   const id = page.id;
   const event = syncEvent(
@@ -139,4 +145,70 @@ it("cancels an unshared download before caching its ciphertext", async () => {
   response.resolve(asset);
   await expect(task).rejects.toMatchObject({ name: "AbortError" });
   expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
+});
+
+it("round trips only the selected page and verified attachment without sending or storing plaintext", async () => {
+  const { id, asset, controller } = await remotePage();
+  useVault.setState({ selected: id });
+  const network = mockApi(() => asset);
+  const create = vi.spyOn(URL, "createObjectURL");
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  expect(await downloadMarkdown(id, controller)).toBe(false);
+  expect(click).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith(create.mock.results[0]?.value), {
+    timeout: 3000,
+  });
+  const file = create.mock.calls[0]?.[0];
+  assert(file instanceof File);
+  const imported = await prepareNotionImport(file);
+  expect(imported.pages).toHaveLength(1);
+  expect(imported.pages[0]?.title).toBe("非公開のメモ");
+  expect(JSON.stringify(imported.pages[0]?.blocks)).toContain("非公開の本文");
+  expect(imported.attachments.map((entry) => Array.from(entry.bytes))).toEqual([[1, 2, 3]]);
+  expect(network).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(network.mock.calls)).not.toMatch(/非公開|資料/u);
+  expect(await currentDb().attachments.get(asset.id)).toEqual({ id: asset.id, asset, uploaded: 1 });
+  expect(JSON.stringify(await currentDb().items.get(id))).not.toContain("非公開");
+});
+
+it.for(["cancel", "lock", "account", "selection", "session", "role", "generation"] as const)(
+  "never publishes a Markdown Blob after %s",
+  async (change) => {
+    const { id, asset, controller } = await remotePage();
+    useVault.setState({ selected: id, workspaceId: asset.vaultId });
+    const response = Promise.withResolvers<typeof asset>();
+    const network = mockApi(() => response.promise);
+    const create = vi.spyOn(URL, "createObjectURL");
+    const rejected = expect(downloadMarkdown(id, controller)).rejects.toThrow();
+    await vi.waitFor(() => expect(network).toHaveBeenCalled());
+    await {
+      cancel: () => controller.abort(),
+      lock: () => lockVault(),
+      account: () => useVault.setState({ accountId: crypto.randomUUID() }),
+      selection: () => useVault.setState({ selected: null }),
+      role: () =>
+        useVault.setState({
+          workspaces: [{ ...personalWorkspace(), name: "個人", role: "viewer" }],
+        }),
+      session: () => useVault.setState({ session: null }),
+      generation: () => {
+        runtime.generation += 1;
+      },
+    }[change]();
+    response.resolve(asset);
+    await rejected;
+    expect(create).not.toHaveBeenCalled();
+  },
+);
+
+it("does not download an incomplete archive when offline", async () => {
+  const { id, controller } = await remotePage();
+  useVault.setState({ selected: id });
+  mockApi(() => {
+    throw new TypeError("offline");
+  });
+  const create = vi.spyOn(URL, "createObjectURL");
+  await expect(downloadMarkdown(id, controller)).rejects.toThrow();
+  expect(create).not.toHaveBeenCalled();
 });

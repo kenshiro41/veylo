@@ -20,6 +20,7 @@ import { PageProperties } from "@/ui/editor/document-properties.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
 import type { EditorBodyHandle } from "@/ui/editor/editor-desktop-hooks.client";
 import { useDocumentPositionMemory } from "@/ui/editor/editor-position-memory.client";
+import { MarkdownAction } from "@/ui/editor/markdown-action.client";
 import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
 import { ShareAction } from "@/ui/editor/share-dialog.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
@@ -343,6 +344,7 @@ function DocumentActions({
           onClick={favorite}
         />
       )}
+      <MarkdownAction pageId={item.id} />
       {workspaceWritable && <ShareAction pageId={item.id} />}
       <IconButton name="history" size="row" label="変更履歴" onClick={history} />
       {!readOnly && <IconButton name="trash" size="row" label="削除" onClick={remove} />}

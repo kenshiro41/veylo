@@ -35,7 +35,7 @@ export class VaultOffline {
     private actions: VaultOfflineDependencies,
   ) {}
 
-  private capture(id: string, signal: AbortSignal) {
+  capture = (id: string, signal: AbortSignal) => {
     const { runtime, actions } = this;
     const { generation, lockGeneration, accountGeneration } = runtime;
     const vault = requireValue(actions.scope.notesVault());
@@ -72,7 +72,7 @@ export class VaultOffline {
     };
     assertCurrent();
     return { id, signal, vaultId: vault.id, store: runtime.requireStore(), assertCurrent };
-  }
+  };
 
   private async snapshot({ store, id, vaultId, assertCurrent }: Scope) {
     const raw = await store.items.get(id);

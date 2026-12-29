@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { openVault, save, useVault } from "@/application/vault.client";
 import { currentDb, registerFixtureHooks, initial, workspace } from "@/ui/ui.fixture";
@@ -138,4 +138,32 @@ it("exposes selected and cleared tags in the trigger accessible name", async () 
   await page.getByRole("option", { name: "タグB", exact: true }).click();
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveAccessibleName("タグ 未選択（選択・追加）");
+});
+
+it("allows a locked page to be exported and releases the URL when the browser rejects a download", async () => {
+  await workspace();
+  await page.getByRole("button", { name: "ページをロック", exact: true }).click();
+  const open = page.getByRole("button", { name: "Markdownを書き出す", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Markdownを書き出す" });
+  const write = dialog.getByRole("button", { name: "書き出す", exact: true });
+  const create = vi.spyOn(URL, "createObjectURL");
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {})
+    .mockImplementationOnce(() => {
+      throw new Error("private failure details");
+    });
+  await open.click();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(create).not.toHaveBeenCalled();
+  await open.click();
+  await write.click();
+  await expect.element(dialog).toMatchTextContent(/書き出せませんでした/u);
+  await expect.element(dialog).not.toMatchTextContent(/private failure details/u);
+  expect(revoke).toHaveBeenCalledWith(create.mock.results[0]?.value);
+  await write.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(click).toHaveBeenCalledTimes(2);
 });
