@@ -76,10 +76,15 @@ function mountEditorView(blocks: Array<Record<string, unknown>>, readOnly = fals
     root?.render(createElement(EditorView, { editor, dark: false, readOnly }));
   });
   editor.replaceBlocks(editor.document, blocks);
-  yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager?.stopCapturing();
+  yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager.stopCapturing();
   activeEditor = editor;
   activeDoc = doc;
   return { editor, doc };
+}
+
+function inputMath(input: HTMLInputElement, value: string) {
+  Reflect.set(HTMLInputElement.prototype, "value", value, input);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 async function waitForMath(selector: string): Promise<Element> {
@@ -281,7 +286,7 @@ describe("math block and inlineMath", () => {
     duplicateEditorBlock(editor, "m-1");
     expect(editor.document.filter((b) => b.type === "math")).toHaveLength(2);
 
-    yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager?.stopCapturing();
+    yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager.stopCapturing();
     const dupId = findDuplicatedMathId(editor.document, "m-1");
     assert(dupId, "Expected duplicated math block");
     deleteEditorBlock(editor, dupId);
@@ -360,9 +365,7 @@ describe("math block and inlineMath", () => {
     const insertInput2 = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
     assert(insertInput2, "Expected reopened insert inline math input");
     flushSync(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(insertInput2, "z = 1");
-      insertInput2.dispatchEvent(new Event("input", { bubbles: true }));
+      inputMath(insertInput2, "z = 1");
     });
     flushSync(() => {
       insertInput2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -377,9 +380,7 @@ describe("math block and inlineMath", () => {
     const insertInput3 = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
     assert(insertInput3, "Expected empty-block inline math input");
     flushSync(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(insertInput3, "w = 2");
-      insertInput3.dispatchEvent(new Event("input", { bubbles: true }));
+      inputMath(insertInput3, "w = 2");
     });
     flushSync(() => {
       insertInput3.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -393,9 +394,7 @@ describe("math block and inlineMath", () => {
     const slashInput = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
     assert(slashInput, "Expected slash inline math input");
     flushSync(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(slashInput, "\\frac{1}{");
-      slashInput.dispatchEvent(new Event("input", { bubbles: true }));
+      inputMath(slashInput, "\\frac{1}{");
     });
     await expect
       .poll(() => container.querySelector<HTMLElement>(".bn-math-popover .bn-math-error")?.hidden)
@@ -404,9 +403,7 @@ describe("math block and inlineMath", () => {
       slashInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
       slashInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       slashInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(slashInput, "u = 3");
-      slashInput.dispatchEvent(new Event("input", { bubbles: true }));
+      inputMath(slashInput, "u = 3");
     });
     flushSync(() => {
       slashInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -472,9 +469,7 @@ describe("math block and inlineMath", () => {
     expect(input.value).toBe("x^2");
 
     flushSync(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, "y^3");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      inputMath(input, "y^3");
     });
     const commitBtn = container.querySelector<HTMLButtonElement>(".bn-math-action-primary");
     assert(commitBtn, "Expected commit button");
@@ -485,7 +480,7 @@ describe("math block and inlineMath", () => {
     await waitForMath('span.bn-inline-math[data-latex="y^3"] math');
 
     // Click again and delete the inline math node in one step, then undo to restore it.
-    yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager?.stopCapturing();
+    yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager.stopCapturing();
     const updatedTrigger = container.querySelector<HTMLButtonElement>(".bn-inline-math-trigger");
     assert(updatedTrigger, "Expected updated inline math trigger");
     flushSync(() => {
