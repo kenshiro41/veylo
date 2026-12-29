@@ -20,6 +20,7 @@ import {
   deriveLegacyRecoveryAuthKeyPair,
   signLegacyMigration,
   signMigrationPeer,
+  verifyMigrationPeer,
   encode,
   signLegacyAuthentication,
   verifyLegacyAuthentication,
@@ -941,3 +942,36 @@ async function publishClassical(
     vi.resetModules();
   }
 }
+
+it("rejects migration peers with mismatched devices and invalid signatures or bytes", async () => {
+  const deviceId = crypto.randomUUID();
+  const previous = await legacyDevice(deviceId);
+  const next = await generateDeviceKeyPair(deviceId);
+  const other = await generateDeviceKeyPair(crypto.randomUUID());
+  const context = {
+    userId: crypto.randomUUID(),
+    baseVersion: 3,
+    coordinatorId: crypto.randomUUID(),
+    coordinatorFingerprint: previous.fingerprint,
+  };
+  using clock = vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+  const peer = await signMigrationPeer(context, previous, next);
+  expect(await verifyMigrationPeer(context, peer)).toBe(true);
+  expect(await verifyMigrationPeer({ ...context, userId: crypto.randomUUID() }, peer)).toBe(false);
+  expect(await verifyMigrationPeer(context, { ...peer, deviceId: other.deviceId })).toBe(false);
+  expect(await verifyMigrationPeer(context, { ...peer, signature: "not-bytes" })).toBe(false);
+  expect(await verifyMigrationPeer(context, { ...peer, legacySignature: "not-bytes" })).toBe(false);
+  const tampered = (await signMigrationPeer({ ...context, baseVersion: 4 }, previous, next))
+    .signature;
+  expect(await verifyMigrationPeer(context, { ...peer, signature: tampered })).toBe(false);
+  await expect(signMigrationPeer(context, previous, other)).rejects.toThrow("端末鍵が一致しません");
+  // Keep the signed expiry intact so the clock alone determines acceptance.
+  clock.mockReturnValue(peer.expiresAt - 30 * 60 * 1000 - 1);
+  expect(await verifyMigrationPeer(context, peer)).toBe(false);
+  clock.mockReturnValue(peer.expiresAt - 1);
+  expect(await verifyMigrationPeer(context, peer)).toBe(true);
+  clock.mockReturnValue(peer.expiresAt);
+  expect(await verifyMigrationPeer(context, peer)).toBe(false);
+  clock.mockReturnValue(peer.expiresAt + 1);
+  expect(await verifyMigrationPeer(context, peer)).toBe(false);
+});

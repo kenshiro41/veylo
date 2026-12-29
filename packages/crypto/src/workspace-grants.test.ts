@@ -12,6 +12,7 @@ import {
   itemKey,
   openWorkspaceKeyGrant,
   openOwnerWorkspaceRecovery,
+  recoverOwnerWorkspaceForRotation,
   sealOwnerWorkspaceRecovery,
   rewrapOwnerWorkspaceRecovery,
   rotateVaultWithNewAccessKey,
@@ -103,6 +104,85 @@ describe("workspace-grants crypto", () => {
       expect(await decryptItem(itemKey(migrated, f.oldItem), f.oldItem)).toEqual({
         title: "Before rotation",
       });
+    } finally {
+      f.currentKeyBytes.fill(0);
+    }
+  });
+
+  it("restores the workspace access wrap and every historical key for owner rotation", async () => {
+    const f = await buildSignedRotationFixture();
+    try {
+      const membershipId = crypto.randomUUID();
+      const checkpoint = await signWorkspaceCheckpoint(f.ownerDevice.signPrivateKey, {
+        ...f.body,
+        members: [{ membershipId, userId: f.owner.bundle.id, role: "editor" }],
+        recipients: [],
+      });
+      const params = {
+        bundle: f.owner.bundle,
+        recoveryKey: f.owner.recoveryKey,
+        checkpoint,
+        confirmedDigest: await workspaceCheckpointDigest(checkpoint),
+      };
+      const workspace = { ...f.nextWorkspace, membershipId, role: "editor" as const };
+      const personalKeys = new Map(f.owner.keys);
+      personalKeys.delete(workspace.id);
+      personalKeys.delete(`${workspace.id}:1`);
+      const wrapped = await sealOwnerWorkspaceRecovery(params, f.currentKeyBytes);
+      const recover = (target = workspace, proof = params, envelope = wrapped) =>
+        recoverOwnerWorkspaceForRotation(proof, envelope, async () => f.nextWorkspace.history, {
+          workspace: target,
+          personalKeys,
+        });
+      const restored = await recover();
+      expect(restored.workspace.access.membershipId).toBe(membershipId);
+      const raw = await workspaceKeyBytes(restored.keys, params.bundle, restored.workspace);
+      try {
+        expect(raw).toEqual(f.currentKeyBytes);
+      } finally {
+        raw.fill(0);
+      }
+      expect(requireValue(restored.keys.get(workspace.id))).toBe(
+        restored.keys.get(`${workspace.id}:2`),
+      );
+      expect(await decryptItem(itemKey(restored.keys, f.oldItem), f.oldItem)).toEqual({
+        title: "Before rotation",
+      });
+      const history = workspace.history;
+      for (const mismatch of [
+        { id: crypto.randomUUID() },
+        { ownerId: crypto.randomUUID() },
+        { membershipId: crypto.randomUUID() },
+        { keyVersion: 1 },
+        { history: { ...history, head: { ...history.head, digest: "A".repeat(43) } } },
+      ]) {
+        await expect(recover({ ...workspace, ...mismatch })).rejects.toThrow(
+          "復旧対象が一致しません",
+        );
+      }
+      for (const members of [
+        [],
+        [{ membershipId, userId: params.bundle.id, role: "viewer" as const }],
+      ]) {
+        const other = await signWorkspaceCheckpoint(f.ownerDevice.signPrivateKey, {
+          ...f.body,
+          members,
+          recipients: [],
+        });
+        const proof = {
+          ...params,
+          checkpoint: other,
+          confirmedDigest: await workspaceCheckpointDigest(other),
+        };
+        await expect(
+          recover(workspace, proof, await sealOwnerWorkspaceRecovery(proof, f.currentKeyBytes)),
+        ).rejects.toThrow("復旧対象が一致しません");
+      }
+      await expect(
+        recover(workspace, { ...params, confirmedDigest: "A".repeat(43) }),
+      ).rejects.toThrow();
+      const { data } = await sealOwnerWorkspaceRecovery(params, f.currentKeyBytes);
+      await expect(recover(workspace, params, { ...wrapped, data })).rejects.toThrow();
     } finally {
       f.currentKeyBytes.fill(0);
     }

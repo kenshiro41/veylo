@@ -839,11 +839,15 @@ it("lists login-only credentials separately, keeps unrelated sessions on revoke,
   expect((await call("/auth/passkeys/login-only/revoke", {})).status).toBe(403);
   expect(accounts.revokePasskey).not.toHaveBeenCalled();
   accounts.revokePasskey.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  expect((await call("/auth/passkeys/login-only/revoke", {})).status).toBe(409);
-  accounts.session.mockResolvedValueOnce({
+  accounts.session.mockResolvedValue({
     session: { ...session, credentialId: "first", reauthAt: Date.now() },
     device: { id: deviceId, status: "approved" },
   });
+  expect(await result(await call("/auth/passkeys/first/revoke", {}))).toEqual({
+    status: 409,
+    body: { error: "PASSKEY_REVOKE_CONFLICT" },
+  });
+  expect(cookies()).not.toContain("veylo_session=");
   expect(await result(await call("/auth/passkeys/login-only/revoke", {}))).toEqual({
     status: 200,
     body: { ok: true, sessionEnded: false },

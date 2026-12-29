@@ -27,6 +27,7 @@ import {
   unlockWorkspaces,
 } from "@veylo/crypto";
 import {
+  PQ_REVIEW,
   WORKSPACE_GRANT_SUITE,
   deviceChallengeSchema,
   ownerRecoveryTranscript,
@@ -47,7 +48,7 @@ import {
 
 registerFixtureHooks();
 
-it("serves recipients, rotation commits/replays/conflicts, grant claim with proof, and fail-closed authorization", async () => {
+async function rotationFixture() {
   const ownerDevice = await generateDeviceKeyPair(deviceId);
   const memberDevice = await generateDeviceKeyPair(crypto.randomUUID());
   const personal = bundle.vaults[0];
@@ -98,7 +99,6 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   });
   currentKeyBytes.fill(0);
 
-  // Recipients endpoint checks owner and returns recipients list.
   accounts.vault.mockResolvedValue({
     id: workspaceId,
     userId,
@@ -126,6 +126,24 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
     encryptPublicKey: ownerDevice.encryptPublicKey,
     keyFingerprint: ownerDevice.fingerprint,
   });
+  const rotateBody = {
+    rotationId: checkpoint.rotationId,
+    baseVersion: 1,
+    baseMetadata: workspaceCreated.metadata,
+    metadata: requireValue(nextWorkspace.metadata),
+    history: requireValue(nextWorkspace.history),
+    removedMembershipIds: [],
+    checkpoint,
+    grants,
+  };
+
+  return { owner, ownerDevice, memberDevice, recipient, workspaceId, nextWorkspace, rotateBody };
+}
+
+it("serves recipients, rotation commits/replays/conflicts, grant claim with proof, and fail-closed authorization", async () => {
+  const { owner, ownerDevice, memberDevice, recipient, workspaceId, rotateBody } =
+    await rotationFixture();
+  const { checkpoint, grants } = rotateBody;
   accounts.listWorkspaceRecipients.mockResolvedValue([recipient]);
   expect(await result(await call(`/workspaces/${workspaceId}/recipients`))).toEqual({
     status: 200,
@@ -139,17 +157,6 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   });
   accounts.workspaceCheckpointAt.mockResolvedValueOnce(undefined);
   expect((await call(`/workspaces/${workspaceId}/checkpoints/2`)).status).toBe(404);
-
-  const rotateBody = {
-    rotationId: checkpoint.rotationId,
-    baseVersion: 1,
-    baseMetadata: workspaceCreated.metadata,
-    metadata: requireValue(nextWorkspace.metadata),
-    history: requireValue(nextWorkspace.history),
-    removedMembershipIds: [],
-    checkpoint,
-    grants,
-  };
 
   // Rejects mismatched scope, unapproved/wrong owner device keys, tampered checkpoint, and conflicts.
   expect(
@@ -232,8 +239,20 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
       ...rotateBody,
       recovery: { wrap: recoveryWrap, signature },
     });
-  expect((await rotateWith({ ...wrap, recoveryVersion: 2 })).status).toBe(409);
-  expect((await rotateWith({ ...wrap, keyVersion: 3 })).status).toBe(400);
+  delete env.RECOVERY_MANAGEMENT;
+  expect(await result(await rotateWith(wrap))).toEqual({
+    status: 404,
+    body: { error: "NOT_FOUND" },
+  });
+  env.RECOVERY_MANAGEMENT = "review";
+  expect(await result(await rotateWith({ ...wrap, recoveryVersion: 2 }))).toEqual({
+    status: 409,
+    body: { error: "KEY_CONFLICT" },
+  });
+  const invalidRecovery = { status: 400, body: { error: "RECOVERY_KEY_INVALID" } };
+  accounts.account.mockResolvedValueOnce({ bundle });
+  expect(await result(await rotateWith(wrap))).toEqual(invalidRecovery);
+  expect(await result(await rotateWith({ ...wrap, keyVersion: 3 }))).toEqual(invalidRecovery);
   accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
   expect((await rotateWith(wrap)).status).toBe(200);
   expect(accounts.rotateWorkspaceMembers).toHaveBeenLastCalledWith(
@@ -246,6 +265,10 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   expect(accounts.ownerRecoveryWraps).toHaveBeenCalledWith(userId);
 
   // Grant claim challenge + proof verification + missing/found handling.
+  for (const vault of [undefined, { kind: "personal" }, { kind: "workspace", deleted: true }]) {
+    accounts.vault.mockResolvedValueOnce(vault);
+    expect((await call(`/workspaces/${workspaceId}/grant/options`, {})).status).toBe(404);
+  }
   const optionsRes = await call(`/workspaces/${workspaceId}/grant/options`, {});
   expect(optionsRes.status).toBe(200);
   const optionsBody = v.parse(deviceChallengeSchema, await optionsRes.json());
@@ -265,45 +288,30 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
     }),
   };
 
-  accounts.consumeChallenge.mockResolvedValueOnce({
-    challenge: optionsBody.challenge,
-    purpose: "workspace-grant",
-    userId: crypto.randomUUID(),
-    sessionId: session.id,
-    deviceId: ownerDevice.deviceId,
-  });
-  expect(
-    (
-      await call(`/workspaces/${workspaceId}/grant`, { deviceProof: proof }, "POST", {
-        Cookie: `${challengeCookie}; veylo_session=session-token`,
-      })
-    ).status,
-  ).toBe(400);
-
-  accounts.consumeChallenge.mockResolvedValue({
+  const challenge = {
     challenge: optionsBody.challenge,
     purpose: "workspace-grant",
     userId,
     sessionId: session.id,
     deviceId: ownerDevice.deviceId,
-  });
+  };
+  const claim = () =>
+    call(`/workspaces/${workspaceId}/grant`, { deviceProof: proof }, "POST", {
+      Cookie: `${challengeCookie}; veylo_session=session-token`,
+    });
+  for (const field of ["userId", "sessionId", "deviceId"]) {
+    accounts.consumeChallenge.mockResolvedValueOnce({ ...challenge, [field]: crypto.randomUUID() });
+    expect(await result(await claim())).toEqual({
+      status: 400,
+      body: { error: "INVALID_REQUEST" },
+    });
+  }
+  expect(accounts.claimWorkspaceKeyGrant).not.toHaveBeenCalled();
+  accounts.consumeChallenge.mockResolvedValue(challenge);
   accounts.claimWorkspaceKeyGrant.mockResolvedValueOnce(undefined);
-  expect(
-    (
-      await call(`/workspaces/${workspaceId}/grant`, { deviceProof: proof }, "POST", {
-        Cookie: `${challengeCookie}; veylo_session=session-token`,
-      })
-    ).status,
-  ).toBe(404);
-
+  expect(await result(await claim())).toEqual({ status: 404, body: { error: "GRANT_NOT_FOUND" } });
   accounts.claimWorkspaceKeyGrant.mockResolvedValueOnce(grants[0]);
-  expect(
-    await result(
-      await call(`/workspaces/${workspaceId}/grant`, { deviceProof: proof }, "POST", {
-        Cookie: `${challengeCookie}; veylo_session=session-token`,
-      }),
-    ),
-  ).toEqual({ status: 200, body: { grant: grants[0] } });
+  expect(await result(await claim())).toEqual({ status: 200, body: { grant: grants[0] } });
 
   expect((await call(`/workspaces/${workspaceId}/access`, {}, "PUT")).status).toBe(404);
 });
@@ -317,4 +325,160 @@ it("keeps key distribution endpoints off without the review binding", async () =
   expect((await call(`${route}/recipients`)).status).toBe(404);
   expect((await call(`${route}/rotate`, {})).status).toBe(404);
   expect((await call(`${route}/checkpoints/2`)).status).toBe(404);
+});
+
+const migrationSignature = "A".repeat(86);
+const migrationFields = PQ_REVIEW ? [{ migrationSignature }] : [];
+
+it("rejects transition fields on a first checkpoint before committing", async () => {
+  const { workspaceId, rotateBody, recipient, ownerDevice } = await rotationFixture();
+  const path = `/workspaces/${workspaceId}/rotate`;
+  const { checkpoint } = rotateBody;
+  const previousCheckpointDigest = await workspaceCheckpointDigest(checkpoint);
+  const admission = {
+    offer: {
+      workspaceId,
+      previousCheckpointDigest,
+      ownerId: userId,
+      ownerDeviceId: deviceId,
+      ownerKeyFingerprint: ownerDevice.fingerprint,
+      role: recipient.role,
+      requestId: crypto.randomUUID(),
+      nonce: crypto.randomUUID(),
+      expiresAt: Date.now() + 60000,
+    },
+    recipient,
+    signature: checkpoint.signature,
+  };
+
+  const fields = [
+    { previousCheckpointDigest },
+    { retiredDeviceIds: [crypto.randomUUID()] },
+    { admission },
+    ...migrationFields,
+  ];
+  for (const extra of fields) {
+    const signed = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+      ...checkpoint,
+      recipients: [],
+      ...extra,
+    });
+    expect(
+      await result(await call(path, { ...rotateBody, checkpoint: signed, grants: [] })),
+    ).toEqual({
+      status: 409,
+      body: { error: "KEY_CONFLICT" },
+    });
+  }
+  expect(accounts.rotateWorkspaceMembers).not.toHaveBeenCalled();
+});
+
+it.skipIf(PQ_REVIEW)("rejects a migration signature at the classical schema boundary", async () => {
+  const { workspaceId, rotateBody } = await rotationFixture();
+  const path = `/workspaces/${workspaceId}/rotate`;
+  const { checkpoint } = rotateBody;
+  // The classical schema rejects migration signatures before transition validation.
+  expect(
+    await result(
+      await call(path, {
+        ...rotateBody,
+        checkpoint: { ...checkpoint, migrationSignature },
+      }),
+    ),
+  ).toEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
+  expect(accounts.rotateWorkspaceMembers).not.toHaveBeenCalled();
+});
+
+it("requires a previous checkpoint, recovery and a valid owner reset transition", async () => {
+  const { owner, ownerDevice, memberDevice, recipient, nextWorkspace, workspaceId, rotateBody } =
+    await rotationFixture();
+  const member = { membershipId: recipient.membershipId, userId, role: recipient.role };
+  const previous = await signWorkspaceCheckpoint(memberDevice.signPrivateKey, {
+    ...rotateBody.checkpoint,
+    ownerDeviceId: memberDevice.deviceId,
+    ownerKeyFingerprint: memberDevice.fingerprint,
+    ownerSignPublicKey: memberDevice.signPublicKey,
+    ownerEncryptPublicKey: memberDevice.encryptPublicKey,
+    members: [member],
+    recipients: [{ ...recipient, userId }],
+  });
+  await unlockWorkspaces(owner.keys, owner.bundle, [nextWorkspace]);
+  const { nextWorkspace: reset, currentKeyBytes } = await rotateWorkspaceForMembers(
+    owner.bundle,
+    owner.keys,
+    nextWorkspace,
+  );
+  const history = requireValue(reset.history);
+  const metadata = requireValue(reset.metadata);
+  const recipients = [
+    {
+      ...member,
+      deviceId,
+      signPublicKey: ownerDevice.signPublicKey,
+      encryptPublicKey: ownerDevice.encryptPublicKey,
+      keyFingerprint: ownerDevice.fingerprint,
+    },
+  ];
+  const checkpoint = await signWorkspaceCheckpoint(ownerDevice.signPrivateKey, {
+    ...rotateBody.checkpoint,
+    rotationId: crypto.randomUUID(),
+    ownerReset: true,
+    keyVersion: 3,
+    historyDigest: history.head.digest,
+    metadata,
+    previousCheckpointDigest: await workspaceCheckpointDigest(previous),
+    retiredDeviceIds: [memberDevice.deviceId],
+    members: [member],
+    recipients,
+  });
+  const grants = await createWorkspaceKeyGrants({
+    workspaceKeyBytes: currentKeyBytes,
+    checkpoint,
+    approverDevice: ownerDevice,
+    recipients,
+  });
+  currentKeyBytes.fill(0);
+  const body = {
+    baseVersion: 2,
+    baseMetadata: rotateBody.metadata,
+    metadata,
+    history,
+    rotationId: checkpoint.rotationId,
+    removedMembershipIds: [],
+    checkpoint,
+    grants,
+  };
+  const wrap = {
+    workspaceId,
+    keyVersion: 3,
+    recoveryVersion: 1,
+    checkpointDigest: await workspaceCheckpointDigest(checkpoint),
+    wrappedKey: { v: 1 as const, iv: "A".repeat(16), data: "B".repeat(64) },
+  };
+  const recovery = {
+    wrap,
+    signature: await signRecoveryChallenge(
+      owner.recoveryKey,
+      userId,
+      ownerRecoveryTranscript(userId, wrap),
+    ),
+  };
+  accounts.account.mockResolvedValue({
+    bundle,
+    recoveryPublicKey: await deriveRecoveryPublicKey(owner.recoveryKey, userId),
+  });
+  const path = `/workspaces/${workspaceId}/rotate`;
+  const conflict = { status: 409, body: { error: "KEY_CONFLICT" } };
+  accounts.workspaceCheckpointAt.mockResolvedValueOnce(undefined).mockResolvedValue(previous);
+  expect(await result(await call(path, { ...body, recovery }))).toEqual(conflict);
+  expect(await result(await call(path, body))).toEqual(conflict);
+  const other = await signWorkspaceCheckpoint(memberDevice.signPrivateKey, {
+    ...previous,
+    rotationId: crypto.randomUUID(),
+  });
+  accounts.workspaceCheckpointAt.mockResolvedValueOnce(other);
+  expect(await result(await call(path, { ...body, recovery }))).toEqual(conflict);
+  expect(accounts.rotateWorkspaceMembers).not.toHaveBeenCalled();
+  accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
+  expect((await call(path, { ...body, recovery })).status).toBe(200);
 });

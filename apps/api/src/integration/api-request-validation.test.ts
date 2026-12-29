@@ -1,4 +1,6 @@
-import { vi, expect, it } from "vite-plus/test";
+import { HTTPException } from "hono/http-exception";
+import * as v from "valibot";
+import { assert, vi, expect, it } from "vite-plus/test";
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {
@@ -292,5 +294,37 @@ it("reports an attempt to revoke the final approved device as a recoverable conf
   expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
     status: 409,
     body: { error: "LAST_APPROVED_DEVICE" },
+  });
+});
+
+it.for([
+  [400, "INVALID_REQUEST"],
+  [401, "AUTH_REQUIRED"],
+  [403, "FORBIDDEN"],
+  [404, "NOT_FOUND"],
+  [409, "CONFLICT"],
+  [429, "RATE_LIMITED"],
+  [503, "REQUEST_FAILED"],
+] as const)("maps a message-less HTTP %i to %s", async ([status, error]) => {
+  accounts.session.mockRejectedValueOnce(new HTTPException(status));
+  expect(await result(await call("/me"))).toEqual({ status, body: { error } });
+});
+
+it.for([
+  [new Error("ITEM_NOT_FOUND"), 404, "NOT_FOUND"],
+  [new SyntaxError("private payload"), 400, "INVALID_REQUEST"],
+  [new Error("private storage diagnostics"), 500, "REQUEST_FAILED"],
+] as const)("maps %s to a public response with status %i", async ([failure, status, error]) => {
+  accounts.session.mockRejectedValueOnce(failure);
+  expect(await result(await call("/me"))).toEqual({ status, body: { error } });
+});
+
+it("conceals validation issues in the HTTP response", async () => {
+  const invalid = v.safeParse(v.string(), 42);
+  assert(!invalid.success);
+  accounts.session.mockRejectedValueOnce(new v.ValiError(invalid.issues));
+  expect(await result(await call("/me"))).toEqual({
+    status: 400,
+    body: { error: "INVALID_REQUEST" },
   });
 });
