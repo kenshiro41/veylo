@@ -22,7 +22,7 @@ import {
   useExtensionState,
   useVirtualKeyboard,
 } from "@blocknote/react";
-import { type MouseEvent, useEffect } from "react";
+import { type MouseEvent } from "react";
 import {
   EditorAttachmentPreviewButton,
   EditorFileDownloadButton,
@@ -45,46 +45,12 @@ import { EditorFileReplaceButton } from "@/ui/editor/editor-file-panel.client";
 import { getTableCursorContext } from "@/ui/editor/editor-table-actions.client";
 import { TableEditingToolbarItems } from "@/ui/editor/editor-toolbar-table.client";
 import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
+import { useKeepMobileCaretVisible } from "@/ui/editor/use-keep-mobile-caret-visible.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/editor-mobile.module.css";
 
 const FILE_BLOCK_TYPES = new Set(["image", "video", "audio", "file"]);
-const ACTIVE_MOBILE_TOOLBAR_SELECTOR =
-  '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]';
-
-function useKeepMobileCaretVisible() {
-  const editor = useBlockNoteEditor();
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    let frame = 0;
-    const revealCaret = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (!editor.domElement || !editor.isFocused()) return;
-        const view = editor.prosemirrorView;
-        const { selection } = view.state;
-        if (!selection.empty || !selection.$from.parent.isTextblock) return;
-        const toolbar = document.querySelector<HTMLElement>(ACTIVE_MOBILE_TOOLBAR_SELECTOR);
-        if (!toolbar) return;
-        const caret = view.coordsAtPos(selection.head);
-        const toolbarTop =
-          viewport.offsetTop + viewport.height - toolbar.offsetHeight / viewport.scale;
-        const overlap = caret.bottom - toolbarTop + 8;
-        if (overlap > 0) window.scrollBy({ top: overlap, behavior: "instant" });
-      });
-    };
-    viewport.addEventListener("resize", revealCaret);
-    document.addEventListener("selectionchange", revealCaret);
-    revealCaret();
-    return () => {
-      cancelAnimationFrame(frame);
-      viewport.removeEventListener("resize", revealCaret);
-      document.removeEventListener("selectionchange", revealCaret);
-    };
-  }, [editor]);
-}
 
 function useCompactToolbarMode(editor: VeyloEditor) {
   return useEditorState({

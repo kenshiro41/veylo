@@ -203,8 +203,15 @@ test.describe("スマートフォンのキーボード表示", () => {
     const last = page.getByText("最後の段落", { exact: true });
     await last.tap();
     await expect(page.getByLabel("ページ本文")).toBeFocused();
-    await page.keyboard.press("End");
     await last.evaluate((paragraph) => {
+      const textNode = paragraph.firstChild;
+      const selection = window.getSelection();
+      if (!textNode || !selection) throw new Error("Missing last paragraph text node");
+      const range = document.createRange();
+      range.setStart(textNode, textNode.textContent?.length ?? 0);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
       window.scrollBy(0, paragraph.getBoundingClientRect().bottom - 400);
     });
     await page.setViewportSize({ width: 320, height: 420 });

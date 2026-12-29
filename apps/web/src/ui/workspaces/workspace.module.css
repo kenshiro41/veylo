@@ -1,6 +1,10 @@
 .workspace {
+  --main-safe-left: 0px;
   display: grid;
-  grid-template-columns: var(--sidebar-width, 272px) minmax(0, 1fr);
+  grid-template-columns: calc(var(--sidebar-width, 272px) + var(--safe-area-left, 0px)) minmax(
+      0,
+      1fr
+    );
   min-height: 100dvh;
 }
 
@@ -46,7 +50,7 @@
 }
 
 .topbar {
-  min-height: 48px;
+  min-height: calc(48px + var(--safe-area-top, 0px));
   position: sticky;
   top: 0;
   z-index: 20;
@@ -56,7 +60,9 @@
   align-items: center;
   flex-wrap: wrap;
   border-bottom: var(--border-width) solid var(--line);
-  padding: var(--space-2) var(--space-4);
+  padding: calc(var(--space-2) + var(--safe-area-top, 0px))
+    calc(var(--space-4) + var(--safe-area-right, 0px)) var(--space-2)
+    calc(var(--space-4) + var(--main-safe-left, 0px));
   gap: var(--space-3);
 }
 
@@ -81,6 +87,7 @@
 
 @media (max-width: 960px) {
   .workspace {
+    --main-safe-left: var(--safe-area-left, 0px);
     display: block;
   }
 
@@ -92,7 +99,7 @@
     display: flex;
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(320px, calc(100vw - 48px));
+    width: min(calc(320px + var(--safe-area-left, 0px)), calc(100vw - 48px));
     z-index: var(--layer-sidebar);
     box-shadow: 8px 0 32px rgb(15 23 42 / 0.18);
     touch-action: pan-y pinch-zoom;
@@ -106,7 +113,7 @@
     display: flex !important;
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(320px, calc(100vw - 48px));
+    width: min(calc(320px + var(--safe-area-left, 0px)), calc(100vw - 48px));
     z-index: var(--layer-sidebar);
     box-shadow: 8px 0 32px rgb(15 23 42 / 0.18);
     transform: translate3d(var(--sidebar-swipe-x, -100%), 0, 0);
@@ -131,10 +138,12 @@
   }
 
   .topbar {
-    min-height: 52px;
+    min-height: calc(52px + var(--safe-area-top, 0px));
     flex-wrap: nowrap;
     gap: var(--space-1);
-    padding: var(--space-1) var(--space-3);
+    padding: calc(var(--space-1) + var(--safe-area-top, 0px))
+      calc(var(--space-3) + var(--safe-area-right, 0px)) var(--space-1)
+      calc(var(--space-3) + var(--safe-area-left, 0px));
   }
 
   .breadcrumbs {

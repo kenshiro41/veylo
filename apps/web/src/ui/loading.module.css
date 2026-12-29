@@ -5,5 +5,9 @@
   align-items: center;
   justify-content: center;
   gap: 30px;
+  padding: calc(var(--space-5) + var(--safe-area-top, 0px))
+    calc(var(--space-4) + var(--safe-area-right, 0px))
+    calc(var(--space-5) + var(--safe-area-bottom, 0px))
+    calc(var(--space-4) + var(--safe-area-left, 0px));
   color: var(--muted);
 }

@@ -1,6 +1,7 @@
 .header {
   flex-shrink: 0;
-  padding: var(--space-2);
+  padding: calc(var(--space-2) + var(--safe-area-top, 0px)) var(--space-2) var(--space-2)
+    calc(var(--space-2) + var(--safe-area-left, 0px));
   border-bottom: var(--border-width) solid var(--line);
   display: flex;
   flex-direction: column;
@@ -69,7 +70,8 @@
   flex-direction: column;
   flex: 1;
   min-height: 64px;
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2)
+    calc(var(--space-2) + var(--safe-area-left, 0px));
   gap: var(--space-2);
   overflow-y: auto;
   overflow-x: hidden;
@@ -217,7 +219,8 @@
 
 .bottom {
   margin-top: auto;
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-2) calc(var(--space-2) + var(--safe-area-bottom, 0px))
+    calc(var(--space-2) + var(--safe-area-left, 0px));
   border-top: var(--border-width) solid var(--line);
   flex-shrink: 0;
   display: flex;

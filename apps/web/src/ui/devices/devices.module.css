@@ -44,13 +44,16 @@
 
 .approvalBanner {
   position: fixed;
-  right: var(--space-5);
-  bottom: calc(var(--space-5) + env(safe-area-inset-bottom));
+  right: calc(var(--space-5) + var(--safe-area-right, 0px));
+  bottom: calc(var(--space-5) + var(--safe-area-bottom, 0px));
   z-index: var(--layer-notification);
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  max-width: min(420px, calc(100vw - var(--space-6)));
+  max-width: min(
+    420px,
+    calc(100vw - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - var(--space-6))
+  );
   background: var(--paper);
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-lg);
@@ -159,9 +162,9 @@ body:has([data-sidebar-modal-open]) .approvalBanner {
   }
 
   .approvalBanner {
-    left: var(--space-3);
-    right: var(--space-3);
-    bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+    left: calc(var(--space-3) + var(--safe-area-left, 0px));
+    right: calc(var(--space-3) + var(--safe-area-right, 0px));
+    bottom: calc(var(--space-4) + var(--safe-area-bottom, 0px));
     max-width: none;
   }
 }

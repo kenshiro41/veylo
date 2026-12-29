@@ -67,7 +67,7 @@ export default defineConfig({
             // Keep small shared styles together without eagerly loading the editor or history.
             {
               name: "shell-ui",
-              test: /\/ui\/(?:brand|loading|primitives\/button)\.module\.css$/u,
+              test: /\/ui\/(?:brand|loading|settings\/settings|primitives\/(?:button|field|icon-button|member-avatar|surface|tooltip))\.module\.css$/u,
             },
           ],
         },

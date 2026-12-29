@@ -104,9 +104,10 @@ test("precache asset budget excludes optional emoji locales and stays bounded", 
     (sum, pathname) => sum + readFileSync(join(clientDir, pathname.slice(1))).byteLength,
     0,
   );
-  // Pre-optimization baseline was 65 JS/CSS files + 2 static shell (~5.88 MB raw).
+  // Pre-optimization baseline was 65 JS/CSS files + 2 static shell (~5.88 MB raw);
+  // required precache includes offline math (temml) and Markdown/Vault import-export while excluding ~2.96 MB of optional emoji locales.
   expect(assets.length).toBeLessThanOrEqual(50);
-  expect(totalBytes).toBeLessThan(3_500_000);
+  expect(totalBytes).toBeLessThan(3_800_000);
   expect(assets.some((p) => /\/assets\/ja-[^/]+\.js$/u.test(p))).toBe(true);
   expect(assets.some((p) => /\/assets\/en-[^/]+\.js$/u.test(p))).toBe(true);
   expect(optional.length).toBeGreaterThanOrEqual(20);

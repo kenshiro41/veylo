@@ -10,7 +10,7 @@
 :is(:global(.veylo-editor), .root) :global(.bn-editor) {
   flex: 1 0 auto;
   padding-inline: 0;
-  padding-bottom: var(--space-7);
+  padding-bottom: calc(var(--space-7) + var(--safe-area-bottom, 0px));
   border-radius: var(--radius-md);
   background-color: var(--paper);
   color: var(--ink);
@@ -404,6 +404,12 @@
   border: 0;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+@media (max-width: 960px) and (any-pointer: coarse) {
+  :is(:global(.veylo-editor), .root):has(:global(.bn-editor:focus-within)) :global(.bn-editor) {
+    padding-bottom: calc(var(--space-7) + 56px + var(--safe-area-bottom, 0px));
+  }
 }
 
 @media (pointer: coarse) {

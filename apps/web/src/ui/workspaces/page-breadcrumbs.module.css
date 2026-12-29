@@ -97,8 +97,11 @@
   box-shadow: var(--shadow-popover);
   padding: var(--space-1);
   width: max-content;
-  max-width: min(400px, calc(100vw - 16px));
-  max-height: var(--popover-available-height, 50dvh);
+  max-width: min(
+    400px,
+    calc(var(--vv-width, 100vw) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 16px)
+  );
+  max-height: min(var(--popover-available-height, 50dvh), calc(var(--vv-height, 100dvh) * 0.6));
   overflow: auto;
 }
 

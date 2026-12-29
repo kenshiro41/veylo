@@ -11,7 +11,8 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       {
         name: "viewport",
-        content: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
+        content:
+          "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
       },
       { title: "Veylo — 暗号化メモ" },
       { name: "description", content: "プライベートなメモのための暗号化ワークスペース。" },

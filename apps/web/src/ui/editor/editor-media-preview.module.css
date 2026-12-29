@@ -8,7 +8,14 @@
 
 .imagePreviewDialog {
   position: fixed;
-  inset: var(--space-3);
+  inset: max(var(--space-3), calc(var(--vv-top, 0px) + var(--safe-area-top, 0px) + var(--space-2)))
+    max(var(--space-3), calc(var(--safe-area-right, 0px) + var(--space-2)))
+    max(var(--space-3), calc(var(--safe-area-bottom, 0px) + var(--space-2)))
+    max(var(--space-3), calc(var(--vv-left, 0px) + var(--safe-area-left, 0px) + var(--space-2)));
+  max-height: calc(
+    var(--vv-height, 100dvh) - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px) -
+      var(--space-3)
+  );
   z-index: var(--layer-modal);
   display: flex;
   flex-direction: column;
@@ -22,14 +29,20 @@
 
 .pdfPreviewDialog {
   position: fixed;
-  top: 50%;
-  left: 50%;
+  top: var(--vv-center-y, 50%);
+  left: var(--vv-center-x, 50%);
   transform: translate(-50%, -50%);
   z-index: var(--layer-modal);
   display: flex;
   flex-direction: column;
-  width: min(480px, calc(100vw - 24px));
-  max-height: calc(100dvh - 32px);
+  width: min(
+    480px,
+    calc(var(--vv-width, 100vw) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 24px)
+  );
+  max-height: max(
+    180px,
+    calc(var(--vv-height, 100dvh) - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px) - 32px)
+  );
   border: var(--border-width) solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--paper);

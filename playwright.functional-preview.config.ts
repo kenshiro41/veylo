@@ -10,6 +10,12 @@ export default defineConfig({
       // The editor-style fixture imports an application module from the Vite dev server.
       testIgnore: "**/editor-style*.spec.ts",
     },
+    {
+      name: "e2e-webkit",
+      testDir: "./tests/e2e",
+      testMatch: "**/mobile-viewport-safe-area.spec.ts",
+      use: { browserName: "webkit" },
+    },
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
   webServer: [

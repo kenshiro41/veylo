@@ -152,6 +152,33 @@ test("dialog opens and closes from the catalog", async ({ page }) => {
   await checkAccessibility(page);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(storyUrl("primitives-dialog--long-form-content"));
+  await page.evaluate(() => {
+    const root = document.documentElement.style;
+    root.setProperty("--vv-top", "40px");
+    root.setProperty("--vv-left", "0px");
+    root.setProperty("--vv-width", "390px");
+    root.setProperty("--vv-height", "360px");
+    root.setProperty("--vv-center-x", "195px");
+    root.setProperty("--vv-center-y", "220px");
+    root.setProperty("--safe-area-top", "16px");
+    root.setProperty("--safe-area-bottom", "12px");
+  });
+  await page.getByRole("button", { name: "確認を開く" }).click();
+  const compactDialog = page.getByRole("dialog", { name: "設定と確認" });
+  await expect(compactDialog).toBeVisible();
+  const dialogFitsVv = await compactDialog.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.top >= 40 + 16 && rect.bottom <= 40 + 360 - 12 + 1 && el.scrollHeight > el.clientHeight
+    );
+  });
+  expect(dialogFitsVv).toBe(true);
+  await checkAccessibility(page);
+  await compactDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(compactDialog).toBeHidden();
 });
 
 test("tag catalog adds comma-separated tags and retains options when selection changes", async ({
@@ -383,6 +410,36 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
       await expect(page.getByRole("status", { name: "検索結果" })).toHaveText("ページがありません");
       await checkAccessibility(page);
+
+      if (viewport.width === 390) {
+        await page.goto(storyUrl("pages-quickopendialog--compact-scrollable-list", theme));
+        await page.evaluate(() => {
+          const root = document.documentElement.style;
+          root.setProperty("--vv-top", "30px");
+          root.setProperty("--vv-left", "0px");
+          root.setProperty("--vv-width", "390px");
+          root.setProperty("--vv-height", "340px");
+          root.setProperty("--vv-center-x", "195px");
+          root.setProperty("--vv-center-y", "200px");
+          root.setProperty("--safe-area-top", "12px");
+          root.setProperty("--safe-area-bottom", "10px");
+        });
+        await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
+        const compactQuickOpen = page.getByRole("dialog", { name: "ページへ移動" });
+        await expect(compactQuickOpen).toBeVisible();
+        const fitsQuickOpen = await compactQuickOpen.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const list = el.querySelector('[role="listbox"]');
+          return (
+            rect.top >= 30 + 12 &&
+            rect.bottom <= 30 + 340 - 10 + 1 &&
+            list instanceof HTMLElement &&
+            list.scrollHeight > list.clientHeight
+          );
+        });
+        expect(fitsQuickOpen).toBe(true);
+        await checkAccessibility(page);
+      }
     });
   }
 }

@@ -7,5 +7,7 @@
   box-shadow: var(--shadow-popover);
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
-  max-width: calc(100vw - 16px);
+  max-width: calc(
+    var(--vv-width, 100vw) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 16px
+  );
 }

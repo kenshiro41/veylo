@@ -37,6 +37,7 @@ import {
   SlashMenuItemContent,
   type SlashMenuItemView,
 } from "@/ui/editor/editor-slash-menu.client";
+import { readVisualViewportMetrics } from "@/ui/hooks/use-visual-viewport";
 import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
 import suggestionStyles from "@/ui/editor/editor-suggestion-menu.module.css";
 
@@ -58,23 +59,24 @@ const keepInsertMenuInViewport: FloatingMiddleware = {
   name: "keepInsertMenuInViewport",
   fn: ({ elements, rects }) => {
     const floating = elements.floating;
+    const vv = readVisualViewportMetrics();
+    const minLeft = vv.left + VIEWPORT_PADDING;
+    const maxRight = vv.left + vv.width - VIEWPORT_PADDING;
+    const minTop = vv.top + VIEWPORT_PADDING;
     const mobileToolbar = floating.ownerDocument.querySelector(
       '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]',
     );
     const toolbarTop = mobileToolbar?.getBoundingClientRect().top;
-    const viewportHeight = window.visualViewport?.height ?? document.documentElement.clientHeight;
-    const maxBottom = Math.min(viewportHeight, toolbarTop ?? viewportHeight) - VIEWPORT_PADDING;
-    const clientWidth = document.documentElement.clientWidth;
-    const width = Math.min(
-      rects.floating.width || 280,
-      Math.max(200, clientWidth - VIEWPORT_PADDING * 2),
-    );
-    const maxLeft = Math.max(VIEWPORT_PADDING, clientWidth - width - VIEWPORT_PADDING);
+    const rawBottom = vv.top + vv.height;
+    const maxBottom = Math.min(rawBottom, toolbarTop ?? rawBottom) - VIEWPORT_PADDING;
+    const availableWidth = Math.max(200, maxRight - minLeft);
+    const width = Math.min(rects.floating.width || 280, availableWidth);
+    const maxLeft = Math.max(minLeft, maxRight - width);
     const refRect = elements.reference.getBoundingClientRect();
     const offsetX = refRect.left - rects.reference.x;
     const offsetY = refRect.top - rects.reference.y;
     const spaceBelow = maxBottom - (refRect.bottom + POPOVER_GAP);
-    const spaceAbove = refRect.top - POPOVER_GAP - VIEWPORT_PADDING;
+    const spaceAbove = refRect.top - POPOVER_GAP - minTop;
     const placeAbove = spaceBelow < MIN_BELOW_HEIGHT && spaceAbove > spaceBelow;
     const availableHeight = Math.max(
       120,
@@ -82,10 +84,10 @@ const keepInsertMenuInViewport: FloatingMiddleware = {
     );
     floating.style.setProperty("--popover-available-height", `${Math.floor(availableHeight)}px`);
     const nextHeight = Math.min(rects.floating.height || availableHeight, availableHeight);
-    const viewportX = Math.max(VIEWPORT_PADDING, Math.min(refRect.left, maxLeft));
+    const viewportX = Math.max(minLeft, Math.min(refRect.left, maxLeft));
     const viewportY = placeAbove
-      ? Math.max(VIEWPORT_PADDING, refRect.top - POPOVER_GAP - nextHeight)
-      : Math.max(VIEWPORT_PADDING, refRect.bottom + POPOVER_GAP);
+      ? Math.max(minTop, refRect.top - POPOVER_GAP - nextHeight)
+      : Math.max(minTop, Math.min(refRect.bottom + POPOVER_GAP, maxBottom - nextHeight));
     return { x: viewportX - offsetX, y: viewportY - offsetY };
   },
 };

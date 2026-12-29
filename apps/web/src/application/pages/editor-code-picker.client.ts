@@ -229,9 +229,16 @@ function bindPickerControls(
 
 function positionPopover(trigger: HTMLButtonElement, popover: HTMLElement): void {
   const rect = trigger.getBoundingClientRect();
-  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
-  const spaceBelow = viewportHeight - rect.bottom - POPOVER_EDGE_MARGIN_PX;
-  const spaceAbove = rect.top - POPOVER_EDGE_MARGIN_PX;
+  const vv = window.visualViewport;
+  const visibleTop = vv?.offsetTop ?? 0;
+  const rawBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  const mobileToolbar = trigger.ownerDocument.querySelector(
+    '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]',
+  );
+  const toolbarTop = mobileToolbar?.getBoundingClientRect().top;
+  const visibleBottom = Math.min(rawBottom, toolbarTop ?? rawBottom);
+  const spaceBelow = visibleBottom - rect.bottom - POPOVER_EDGE_MARGIN_PX;
+  const spaceAbove = rect.top - visibleTop - POPOVER_EDGE_MARGIN_PX;
   const placeTop = spaceBelow < POPOVER_MAX_HEIGHT_PX && spaceAbove > spaceBelow;
   const available = placeTop ? spaceAbove : spaceBelow;
   const maxHeight = Math.max(
@@ -250,11 +257,13 @@ function attachOpenPopoverListeners(
   window.addEventListener("resize", reposition);
   window.addEventListener("scroll", reposition, { capture: true, passive: true });
   window.visualViewport?.addEventListener("resize", reposition);
+  window.visualViewport?.addEventListener("scroll", reposition);
   return () => {
     document.removeEventListener("pointerdown", onDocPointerDown, true);
     window.removeEventListener("resize", reposition);
     window.removeEventListener("scroll", reposition, true);
     window.visualViewport?.removeEventListener("resize", reposition);
+    window.visualViewport?.removeEventListener("scroll", reposition);
   };
 }
 

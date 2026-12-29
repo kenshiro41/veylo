@@ -73,6 +73,16 @@ const longJapaneseItems: Item[] = [
   }),
 ];
 
+const manyQuickOpenItems: Item[] = Array.from({ length: 18 }, (_, index) =>
+  samplePage({
+    id: `many-page-${index + 1}`,
+    title: `モバイル検索確認メモ ${index + 1} — キーボード表示中でも一覧と下部件数案内が画面内に収まる`,
+    icon: index % 2 === 0 ? "📄" : "💡",
+    favorite: index === 0,
+    order: index + 1,
+  }),
+);
+
 function useQuickOpenStory(args: ComponentProps<typeof QuickOpenDialog>) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(args.selectedId ?? null);
@@ -157,5 +167,13 @@ export const Empty: Story = {
     items: [],
     selectedId: null,
     recentIds: [],
+  },
+};
+export const CompactScrollableList: Story = {
+  args: {
+    items: manyQuickOpenItems,
+    uncachedIds: new Set(["many-page-3", "many-page-4"]),
+    selectedId: "many-page-1",
+    recentIds: ["many-page-2", "many-page-1"],
   },
 };

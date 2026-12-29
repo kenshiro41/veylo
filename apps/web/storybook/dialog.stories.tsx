@@ -64,3 +64,21 @@ export const Pending: Story = { args: { dismissible: false } };
 export const ExplicitReturnFocus: Story = {
   render: (args) => <DialogWithReturnTarget {...args} />,
 };
+export const LongFormContent: Story = {
+  args: {
+    title: "設定と確認",
+    children: (
+      <div>
+        <p>
+          画面高やソフトキーボード表示で縮んだ Visual Viewport
+          内でも先頭から末尾の確定操作までスクロールできます。
+        </p>
+        <p>1. ローカルで暗号化された保管庫のバックアップを確認します。</p>
+        <p>2. 復旧キーを安全な場所へ保管したことを再確認します。</p>
+        <p>3. 共有ワークスペースの参加端末と権限設定を照合します。</p>
+        <p>4. オフライン中の未送信変更が保持されていることを確認します。</p>
+        <p>5. 変更履歴と添付ファイルの整合性を確認します。</p>
+      </div>
+    ),
+  },
+};

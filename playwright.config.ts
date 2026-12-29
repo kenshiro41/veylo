@@ -23,6 +23,12 @@ export default defineConfig({
   },
   projects: [
     { name: "e2e", testDir: "./tests/e2e" },
+    {
+      name: "e2e-webkit",
+      testDir: "./tests/e2e",
+      testMatch: "**/mobile-viewport-safe-area.spec.ts",
+      use: { browserName: "webkit" },
+    },
     { name: "accessibility", testDir: "./tests/accessibility" },
   ],
   webServer: [
