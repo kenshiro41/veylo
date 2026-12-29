@@ -11,6 +11,8 @@ import {
   closeAccountStore,
   connectKeys,
   createLocalVault,
+  duplicatePage,
+  pageDocument,
   generateRecoveryKey,
   history,
   initialize,
@@ -111,6 +113,45 @@ it.for([
     ]);
   },
 );
+it("duplicates only the selected locked page into an independent encrypted sibling", async () => {
+  const parent = createItem();
+  await save(parent);
+  await add(parent.id);
+  const id = requireValue(useVault.getState().selected);
+  const url = await uploadAttachment(new File(["bytes"], "a.txt"), { id });
+  const prefix = "a".repeat(295);
+  const source = {
+    ...requireValue(useVault.getState().items.find((item) => item.id === id)),
+    title: prefix + "🌿abc",
+    tags: ["work"],
+    icon: "🌿",
+    favorite: true,
+    locked: true,
+    blocks: [{ type: "file", props: { url, name: "a.txt" } }],
+  };
+  await save(source);
+  await save(createItem(id));
+  await duplicatePage(id);
+  const copy = requireValue(useVault.getState().selected);
+  expect(copy).not.toBe(id);
+  expect(pageDocument(copy).doc).not.toBe(pageDocument(id).doc);
+  expect(await currentDb().attachments.count()).toBe(1);
+  expect((await currentDb().queue.toArray()).some((row) => row.item.id === copy)).toBe(true);
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  const { items } = useVault.getState();
+  expect(items).toHaveLength(4);
+  expect(items.find((item) => item.id === copy)).toMatchObject({
+    title: prefix + "のコピー",
+    parentId: parent.id,
+    order: 1,
+    icon: source.icon,
+    tags: source.tags,
+    locked: false,
+    favorite: false,
+  });
+  expect((await history(copy)).items[0].item.blocks).toMatchObject(source.blocks);
+});
 it("persists reordering and treats already ordered moves as a no-op", async () => {
   await add();
   await add();

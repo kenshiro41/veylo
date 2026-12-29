@@ -4,6 +4,8 @@ import { type PageDocument } from "@/application/pages/page-crdt.client";
 import {
   assertCompleteRemovals,
   nextItemsList,
+  newSibling,
+  duplicateSelectedPage,
   prepareSaveItem,
   removalChanges,
   stageHierarchy,
@@ -25,7 +27,7 @@ import {
   assertWorkspaceWritable,
   isWorkspaceReadOnly,
 } from "@/application/vault-state.client";
-import { createItem, reorderPages, type Item } from "@veylo/core";
+import { reorderPages, type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
 
 const set = useVault.setState;
@@ -139,7 +141,7 @@ export class VaultPages {
     const currentItem = prepareSaveItem(item, deleted, state.items);
     const previous = state.items.find((page) => page.id === currentItem.id);
     const sequence = this.actions.documents.markPageDirty(currentItem.id);
-    // add() owns a fresh UUID; publish its document before the selection changes.
+    // A new page owns a fresh UUID; publish its document before the selection changes.
     if (select) {
       const page = requireValue(this.runtime.crdt).loadPage(currentItem, currentItem.id);
       this.runtime.pageDocuments.set(currentItem.id, page);
@@ -187,14 +189,13 @@ export class VaultPages {
       return this.rejectBeforeWrite(id, error);
     }
   };
-  restoreRevision = async (item: Item) => {
+  private async afterPageFlush(id: string, apply: () => Promise<void>) {
     assertWorkspaceWritable();
     const state = useVault.getState();
     const { generation, accountGeneration, lockGeneration } = this.runtime;
-    if (state.phase !== "open" || !state.items.some((page) => page.id === item.id)) {
+    if (state.phase !== "open" || !state.items.some((page) => page.id === id)) {
       throw new Error("ページが見つかりません");
     }
-    // A destructive replacement must not erase an edit whose snapshot failed to persist.
     await this.runtime.flushWrites();
     this.assertWriteGeneration(generation, accountGeneration);
     this.actions.transition.assertNotLocked(lockGeneration);
@@ -205,13 +206,15 @@ export class VaultPages {
       current.accountId !== state.accountId ||
       current.workspaceId !== state.workspaceId ||
       current.selected !== state.selected ||
-      !current.items.some((page) => page.id === item.id)
+      !current.items.some((page) => page.id === id)
     ) {
       throw new Error("対象のページが変更されました");
     }
     this.actions.documents.assertSaved();
-    return this.saveItem(item, false, false, "restore");
-  };
+    return apply();
+  }
+  restoreRevision = (item: Item) =>
+    this.afterPageFlush(item.id, () => this.saveItem(item, false, false, "restore"));
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
     try {
       const state = useVault.getState();
@@ -266,17 +269,12 @@ export class VaultPages {
       await this.saveItem(item, mode.captured.deleted, false, mode);
     }
   };
+  duplicatePage = (id: string) =>
+    this.afterPageFlush(id, () =>
+      this.saveItem(duplicateSelectedPage(this.runtime, id), false, true),
+    );
   add = async (parentId: string | null = null) => {
-    const item = createItem(parentId);
-    item.order =
-      Math.max(
-        -1,
-        ...useVault
-          .getState()
-          .items.filter((page) => page.parentId === parentId)
-          .map((page) => page.order),
-      ) + 1;
-    await this.saveItem(item, false, true);
+    await this.saveItem(newSibling(parentId), false, true);
   };
   movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {
     assertWorkspaceWritable();

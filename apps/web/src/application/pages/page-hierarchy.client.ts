@@ -7,13 +7,40 @@ import {
 import { type PageSession } from "@/application/pages/page-session.client";
 import { type VaultReading } from "@/application/pages/vault-reading.client";
 import { errorMessage } from "@/application/vault-error.client";
-import { useVault } from "@/application/vault-state.client";
-import { assertParent, itemSchema, type Item } from "@veylo/core";
+import { useVault, type VaultRuntime } from "@/application/vault-state.client";
+import { createItem, assertParent, itemSchema, type Item } from "@veylo/core";
+import { requireValue } from "@veylo/shared";
 
 type Dependencies = {
   documents: Pick<PageSession, "markPageDirty">;
   reading: Pick<VaultReading, "ensurePageDocument">;
 };
+
+export function newSibling(parentId: string | null) {
+  const siblings = useVault.getState().items.filter((page) => page.parentId === parentId);
+  return {
+    ...createItem(parentId),
+    order: Math.max(-1, ...siblings.map((page) => page.order)) + 1,
+  };
+}
+
+export function duplicateSelectedPage(runtime: VaultRuntime, id: string) {
+  const state = useVault.getState();
+  const page = runtime.pageDocuments.get(id);
+  if (state.selected !== id || state.uncachedPages.has(id) || !page) {
+    throw new Error("ページ本文を読み込んでから複製してください");
+  }
+  const source = requireValue(runtime.crdt).readPage(page);
+  const suffix = "のコピー";
+  const title = source.title.slice(0, 300 - suffix.length).replace(/[\uD800-\uDBFF]$/, "");
+  return {
+    ...newSibling(source.parentId),
+    title: title + suffix,
+    icon: source.icon,
+    tags: source.tags,
+    blocks: source.blocks,
+  };
+}
 
 export function nextItemsList(items: Item[], item: Item, deleted: boolean) {
   if (deleted) return items.filter((entry) => entry.id !== item.id);

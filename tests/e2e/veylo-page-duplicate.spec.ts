@@ -17,6 +17,9 @@ test("ページを複製すると本文・タグを引き継ぎ、複製先だ�
   await page.keyboard.type("複製される本文");
   await expect(editor).toContainText("複製される本文");
 
+  await page.getByRole("button", { name: "ページをロック", exact: true }).click();
+  const locked = page.getByTestId("page-lock-badge");
+  await expect(locked).toBeVisible();
   await page.getByRole("button", { name: "ページを複製", exact: true }).click();
 
   await expect(title).toHaveValue("複製元のコピー");
@@ -32,9 +35,10 @@ test("ページを複製すると本文・タグを引き継ぎ、複製先だ�
 
   await page
     .getByRole("navigation", { name: "ページ一覧" })
-    .getByRole("button", { name: "複製元", exact: true })
+    .getByRole("button", { name: /複製元$/ })
     .click();
   await expect(title).toHaveValue("複製元");
-  await expect(editor).toContainText("複製される本文");
-  await expect(editor).not.toContainText("複製先の追記");
+  await expect(locked).toBeVisible();
+  await expect(page.getByTestId("document")).toContainText("複製される本文");
+  await expect(page.getByTestId("document")).not.toContainText("複製先の追記");
 });
