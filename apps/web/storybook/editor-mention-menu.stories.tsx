@@ -117,7 +117,7 @@ function MentionMenuStoryCanvas({
           selectedIndex={items.length ? selectedIndex : undefined}
           totalMatches={totalMatches}
           emptyLabel="一致するページがありません"
-          ariaLabel="ページをメンション"
+          ariaLabel={items.some((item) => item.member) ? "メンション候補" : "ページをメンション"}
           onSelect={handleSelect}
         />
       </div>
@@ -134,7 +134,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "エディタの `@` メンション候補メニュー（#317 のメンバー候補と統合可能なグループ構造）およびローカル復号済みページから導出するバックリンク表示。",
+          "エディタの `@` メンション候補メニュー（メンバーとページ）およびローカル復号済みページから導出するバックリンク表示。",
       },
     },
   },
@@ -152,6 +152,30 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+export const Members: Story = {
+  args: {
+    items: [
+      {
+        key: "member:a",
+        targetId: "a",
+        group: "メンバー",
+        title: "山田 太郎",
+        member: { userId: "a", displayName: "山田 太郎", role: "owner" },
+        subtext: "所有者 · 同名（↑↓ またはタップで選択）",
+      },
+      {
+        key: "member:b",
+        targetId: "b",
+        group: "メンバー",
+        title: "山田 太郎",
+        member: { userId: "b", displayName: "山田 太郎", role: "viewer" },
+        subtext: "閲覧のみ · 同名（↑↓ またはタップで選択）",
+      },
+      ...sampleCandidates,
+    ],
+  },
+};
 
 export const Default: Story = {
   args: {

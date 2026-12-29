@@ -30,6 +30,7 @@ import { SidebarResize, useSidebarWidth } from "@/ui/workspaces/sidebar-resize.c
 import { useSidebarSwipe } from "@/ui/workspaces/sidebar-swipe.client";
 import { SyncStatus } from "@/ui/workspaces/sync-status.client";
 import { type Item } from "@veylo/core";
+import { WorkspaceMentionDirectory } from "./workspace-mention-directory.client";
 import styles from "@/ui/workspaces/workspace.module.css";
 
 type WorkspaceProps = {
@@ -293,6 +294,7 @@ export default function Workspace(props: WorkspaceProps) {
       data-virtual-keyboard={virtualKeyboardOpen ? "true" : undefined}
       style={style}
     >
+      <WorkspaceMentionDirectory />
       <WorkspaceSidebar
         menu={menu}
         sidebarRef={sidebarRef}

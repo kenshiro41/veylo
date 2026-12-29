@@ -12,6 +12,7 @@ import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import { createPageMentionInlineContent } from "@/application/pages/editor-page-mention.client";
+import { memberLabel, memberMention } from "@/application/pages/member-mention.client";
 import {
   loadPage,
   mergePage,
@@ -19,6 +20,7 @@ import {
   readPage,
   snapshotPage,
 } from "@/application/pages/page-crdt.client";
+import { shareBlocks } from "@/application/pages/share-snapshot.client";
 import { runtime } from "@/application/vault-runtime.client";
 import { report, useVault } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
@@ -40,7 +42,13 @@ import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
 import { PagePreview } from "@/ui/page-preview.client";
 import { createItem, type Item } from "@veylo/core";
-import { decryptItem, encryptItem } from "@veylo/crypto";
+import {
+  newWorkspace,
+  generateRecoveryKey,
+  setupVault,
+  decryptItem,
+  encryptItem,
+} from "@veylo/crypto";
 import css from "@/styles.css?inline";
 import styles from "@/ui/editor/editor.module.css";
 
@@ -595,4 +603,121 @@ describe("CRDT encryption, PagePreview, HTML/Markdown export (#252), and Notion 
     // Suppress unused import lint if report isn't called directly
     expect(typeof report).toBe("function");
   });
+});
+it("requires a deliberate choice between namesakes and preserves only the scoped identity through undo, clipboard and encrypted history", async () => {
+  const { bundle, keys } = await setupVault(generateRecoveryKey());
+  const workspace = { ...(await newWorkspace(bundle, keys, "共有")), name: "共有" };
+  const session = { approved: true, userId: bundle.id, deviceId: crypto.randomUUID() };
+  const first = { userId: bundle.id, displayName: "サトウ", role: "owner" as const };
+  const second = { ...first, userId: crypto.randomUUID(), role: "viewer" as const };
+  const members = new Map([first, second].map((member) => [member.userId, member] as const));
+  const mentionDirectory = { workspace, session, members };
+  const item = createItem();
+  useVault.reset({
+    phase: "open",
+    accountId: bundle.id,
+    bundle,
+    session,
+    workspaceId: workspace.id,
+    workspaces: [workspace],
+    items: [item],
+    selected: item.id,
+    mentionDirectory,
+  });
+  const page = loadPage(item, crypto.randomUUID());
+  prepareBody(page);
+  const editor = createCollaborativeEditor(page.doc);
+  flushSync(() =>
+    root.render(
+      createElement(MountedWorkspaceHarness, { editor, pageId: item.id, onChoose: vi.fn() }),
+    ),
+  );
+  await waitForUi();
+  const fetchSpy = vi.spyOn(window, "fetch");
+  editor.setTextCursorPosition(editor.document[0], "end");
+  flushSync(() => typeTriggerInEditor(editor, "@", "さとう"));
+  await waitForUi();
+  expect(container.textContent).toContain("サトウ");
+  flushSync(() => useVault.setState({ workspaces: [{ ...workspace, revoked: true }] }));
+  await waitForUi();
+  expect(container.querySelector(".bn-mention-menu")).toBeNull();
+  expect(useVault.getState().mentionDirectory).toBeUndefined();
+  flushSync(() => useVault.setState({ workspaces: [workspace], mentionDirectory }));
+  editor.updateBlock(editor.document[0], { content: [] });
+  yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager.stopCapturing();
+  editor.setTextCursorPosition(editor.document[0], "end");
+  flushSync(() => typeTriggerInEditor(editor, "@", "さとう"));
+  await waitForUi();
+  const options = container.querySelectorAll('[role="option"]');
+  expect(options).toHaveLength(2);
+  expect(options[0].textContent).toContain("所有者");
+  expect(options[1].textContent).toContain("閲覧のみ");
+  const dom = editor.domElement;
+  assert(dom);
+  const press = (key: string) =>
+    flushSync(() => {
+      dom.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+  press("Enter");
+  expect(container.querySelector(".bn-mention-menu")).not.toBeNull();
+  press("ArrowDown");
+  await waitForUi();
+  press("Enter");
+  await waitForUi();
+  const chip = () => container.querySelector(".bn-page-mention");
+  expect(chip()?.textContent).toBe("@サトウ");
+  const undo = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
+  assert(undo);
+  undo.undo();
+  expect(chip()).toBeNull();
+  undo.redo();
+  await waitForUi();
+  const mention = memberMention(workspace.id, second.userId);
+  expect(editor.document[0]).toMatchObject({ content: [mention, { type: "text", text: " " }] });
+  const renamed = new Map(members);
+  renamed.set(second.userId, { ...second, displayName: "新しい名前" });
+  useVault.setState({ mentionDirectory: { ...mentionDirectory, members: renamed } });
+  expect(chip()?.textContent).toBe("@新しい名前");
+  const blocks = editor.document;
+  expect(JSON.stringify(blocks)).not.toContain("サトウ");
+  expect(editor.tryParseHTMLToBlocks(editor.blocksToFullHTML(blocks))[0]).toMatchObject({
+    content: [mention],
+  });
+  for (const output of [
+    editor.blocksToHTMLLossy(blocks),
+    editor.blocksToMarkdownLossy(blocks),
+    JSON.stringify(shareBlocks(blocks, () => "")),
+  ]) {
+    expect(output).not.toContain(second.userId);
+    expect(output).not.toContain(workspace.id);
+    expect(output).not.toContain("新しい名前");
+  }
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const encrypted = await encryptItem(key, workspace.id, 1, item.id, snapshotPage(page));
+  const reopened = loadPage(await decryptItem(key, encrypted), encrypted.revisionId);
+  activeDocs.push(reopened.doc);
+  expect(readPage(reopened).blocks[0]).toMatchObject({ content: [mention, expect.anything()] });
+  for (const target of [
+    memberMention(crypto.randomUUID(), second.userId),
+    memberMention(workspace.id, crypto.randomUUID()),
+  ]) {
+    expect(memberLabel(useVault.getState(), target.props.pageId)).toBe("@メンバー");
+  }
+  expect(memberLabel(useVault.getState(), mention.props.pageId + ":extra")).toBe("@メンバー");
+  flushSync(() => root.render(createElement(PagePreview, { item: readPage(reopened) })));
+  expect(chip()?.textContent).toBe("@新しい名前");
+  expect(chip()?.tagName).toBe("SPAN");
+  flushSync(() => useVault.setState({ workspaces: [{ ...workspace, keyVersion: 2 }] }));
+  expect(chip()?.textContent).toBe("@メンバー");
+  expect(useVault.getState().mentionDirectory).toBeUndefined();
+  useVault.setState({ workspaces: [workspace] });
+  expect(chip()?.textContent).toBe("@メンバー");
+  flushSync(() => useVault.setState({ mentionDirectory }));
+  expect(chip()?.textContent).toBe("@サトウ");
+  flushSync(() => useVault.setState({ accountId: crypto.randomUUID() }));
+  expect(chip()?.textContent).toBe("@メンバー");
+  expect(fetchSpy).not.toHaveBeenCalled();
 });

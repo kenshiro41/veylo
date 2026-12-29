@@ -20,6 +20,7 @@ import {
 } from "@/application/vault.client";
 import { createQueryClient } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
+import { WorkspaceMentionDirectory } from "@/ui/workspaces/workspace-mention-directory.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import {
   decryptWorkspaceMemberProfile,
@@ -354,6 +355,26 @@ it("renders decrypted member names, duplicate-name guidance, client-side search,
   await expect
     .element(page.getByRole("combobox", { name: "山田 太郎 の権限" }))
     .not.toBeInTheDocument();
+
+  useVault.setState({ workspaceId: ws.id, workspaces: [wsWithOwnerProfile] });
+  renderWithQuery(createElement(WorkspaceMentionDirectory));
+  await vi.waitFor(() => {
+    const directory = useVault.getState().mentionDirectory;
+    expect(directory?.members.get(memberUserId)?.avatarUrl).toMatch(/^blob:/);
+    expect(directory?.members.get(setup.bundle.id)?.displayName).toBe("山田 太郎");
+  });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  flushSync(() => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(useVault.getState().mentionDirectory).toBeUndefined();
+  online.mockReturnValue(true);
+  flushSync(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+  await vi.waitFor(() => expect(useVault.getState().mentionDirectory?.members.size).toBe(2));
+  flushSync(() => useVault.setState({ workspaces: [{ ...wsWithOwnerProfile, revoked: true }] }));
+  expect(useVault.getState().mentionDirectory).toBeUndefined();
 
   renderWithQuery(
     createElement(WorkspaceInvitationDialog, {

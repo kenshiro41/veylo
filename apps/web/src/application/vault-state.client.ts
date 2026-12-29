@@ -7,6 +7,7 @@ import {
 import { type ActiveOobApproval } from "@/application/devices/device-oob.client";
 import { type DeviceSocket } from "@/application/devices/device-socket.client";
 import { type ApprovalRequest } from "@/application/devices/device-trust.client";
+import { type MentionDirectory, currentDirectory } from "@/application/pages/member-mention.client";
 import type * as PageCrdt from "@/application/pages/page-crdt.client";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import { PageBacklinkIndex } from "@/application/pages/page-links-model";
@@ -89,6 +90,7 @@ export interface ProfileSyncStatus {
 }
 
 export interface VaultState {
+  mentionDirectory?: MentionDirectory;
   phase: "loading" | "setup" | "locked" | "open";
   bundle?: KeyBundle;
   pendingKeys?: KeyResponse;
@@ -154,7 +156,10 @@ export const useVault = Object.assign(useVaultState, {
   setState: (partial: VaultStatePatch): void => {
     vaultStore.setState((previous) => {
       const patch = typeof partial === "function" ? partial(previous) : partial;
-      return Object.is(patch, previous) ? previous : { ...previous, ...patch };
+      if (Object.is(patch, previous)) return previous;
+      const next = { ...previous, ...patch };
+      if (next.mentionDirectory && !currentDirectory(next)) next.mentionDirectory = undefined;
+      return next;
     });
   },
   reset: (overrides?: Partial<VaultState>): void => {

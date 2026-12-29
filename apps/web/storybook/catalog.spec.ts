@@ -431,3 +431,21 @@ test("nested menu renders and supports keyboard traversal in Storybook", async (
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
 });
+
+test.describe("member mention touch targets", () => {
+  test.use({ viewport: { width: 320, height: 640 }, hasTouch: true });
+  for (const theme of ["light", "dark"] as const) {
+    test(`member mentions at 320px: ${theme}`, async ({ page }) => {
+      await page.goto(storyUrl("editor-mentionmenu--members", theme));
+      const list = page.getByRole("listbox", { name: "メンション候補" });
+      const member = list.getByRole("option", { name: /山田 太郎.*閲覧のみ/ });
+      await expect(member).toBeVisible({ timeout: 20000 });
+      const box = await member.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+      expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await member.tap();
+      await expect(member).toHaveAttribute("aria-selected", "true");
+      await checkAccessibility(page);
+    });
+  }
+});

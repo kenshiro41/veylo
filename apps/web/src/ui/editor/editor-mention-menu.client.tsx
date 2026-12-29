@@ -14,6 +14,7 @@ import {
   useExtensionState,
 } from "@blocknote/react";
 import { type MouseEvent, useEffect, useRef } from "react";
+import { currentDirectory, memberMention } from "@/application/pages/member-mention.client";
 import { canTriggerMentionAtSelection } from "@/application/pages/page-links-model";
 import { useVault } from "@/application/vault.client";
 import {
@@ -23,11 +24,13 @@ import {
 } from "@/ui/editor/editor-commands.client";
 import { useOptionClick } from "@/ui/editor/editor-insert-combobox.client";
 import {
+  buildMemberMentionCandidates,
   buildPageMentionCandidates,
   groupMentionCandidates,
   type MentionCandidateView,
 } from "@/ui/editor/editor-mention-candidates";
 import { Icon } from "@/ui/primitives/icon";
+import { MemberAvatar } from "@/ui/primitives/member-avatar.client";
 
 export type { MentionCandidateView };
 
@@ -53,7 +56,13 @@ export function MentionCandidateContent({ item }: { item: MentionCandidateView }
   return (
     <>
       <span className="bn-ak-suggestion-menu-item-section" data-position="left" aria-hidden="true">
-        {item.glyph ? (
+        {item.member ? (
+          <MemberAvatar
+            seed={item.targetId}
+            displayName={item.title}
+            avatarUrl={item.member.avatarUrl}
+          />
+        ) : item.glyph ? (
           <span className="bn-mention-candidate-glyph">{item.glyph}</span>
         ) : (
           <Icon name={item.iconName ?? "note"} size={16} />
@@ -99,7 +108,7 @@ function InlineMentionOption({
       ref={optionRef}
       id={`bn-suggestion-menu-item-${index}`}
       value={item.key}
-      data-page-id={item.targetId}
+      data-page-id={item.group === "ページ" ? item.targetId : undefined}
       className="bn-ak-menu-item bn-suggestion-menu-item"
       aria-selected={isSelected}
       focusOnHover={false}
@@ -114,7 +123,7 @@ function InlineMentionOption({
 
 /**
  * Presentational `@` suggestion menu shared by inline `@` trigger and Storybook.
- * Structured by `MentionCandidateGroup` (`ページ` / future `メンバー` in #317).
+ * Structured by `MentionCandidateGroup` (`ページ` / `メンバー`).
  */
 export function EditorMentionMenuView({
   items,
@@ -193,16 +202,28 @@ function EditorInlineMentionMenu({
   onItemClick,
 }: SuggestionMenuProps<MentionCandidateView>) {
   const domElement = useEditorDOMElement();
+  const hasMembers = items.some((item) => item.member);
+  const navigated = useRef<MentionCandidateView[] | null>(null);
   useEffect(() => {
     if (!domElement) return;
     const guardImeKeys = (event: KeyboardEvent) => {
       if ((event.isComposing || event.key === "Process") && IME_GUARDED_KEYS.has(event.key)) {
         event.stopImmediatePropagation();
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") navigated.current = items;
+      if (
+        event.key === "Enter" &&
+        navigated.current !== items &&
+        items[selectedIndex ?? 0]?.duplicate
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
       }
     };
     domElement.addEventListener("keydown", guardImeKeys, true);
     return () => domElement.removeEventListener("keydown", guardImeKeys, true);
-  }, [domElement]);
+  }, [domElement, items, selectedIndex]);
 
   const handleSelect = useMentionSelectHandler(onItemClick);
   return (
@@ -210,8 +231,8 @@ function EditorInlineMentionMenu({
       items={items}
       selectedIndex={selectedIndex}
       loadingState={loadingState}
-      emptyLabel="一致するページがありません"
-      ariaLabel="ページをメンション"
+      emptyLabel="一致する候補がありません"
+      ariaLabel={hasMembers ? "メンション候補" : "ページをメンション"}
       onSelect={handleSelect}
     />
   );
@@ -249,31 +270,54 @@ function useVaultDismissMentionScope(editor: VeyloEditor, isOpen: boolean) {
     const initial = useVault.getState();
     const initialAccountId = initial.accountId;
     const initialWorkspaceId = initial.workspaceId;
+    let hadMembers = Boolean(currentDirectory(initial));
     return useVault.subscribe((next) => {
+      const hasMembers = Boolean(currentDirectory(next));
       if (
+        (hadMembers && !hasMembers) ||
         next.phase !== "open" ||
         next.accountId !== initialAccountId ||
         next.workspaceId !== initialWorkspaceId
       ) {
         editor.getExtension(SuggestionMenu)?.closeMenu();
       }
+      hadMembers = hasMembers;
     });
   }, [editor, isOpen]);
 }
 
 function useInlineMentionHandlers(editor: VeyloEditor) {
   const items = useVault((state) => (state.phase === "open" ? state.items : []));
+  const directory = useVault(currentDirectory);
   const selectedId = useVault((state) => (state.phase === "open" ? state.selected : null));
 
   const getItems = async (query: string): Promise<MentionCandidateView[]> => {
     const live = useVault.getState();
     if (live.phase !== "open") return [];
-    return buildPageMentionCandidates({ items, selectedId, query }).candidates;
+    const pages = buildPageMentionCandidates({ items, selectedId, query }).candidates;
+    if (!directory || directory !== currentDirectory(live)) return pages;
+    return [...buildMemberMentionCandidates(directory, query), ...pages];
   };
 
   const handleItemClick = (candidate: MentionCandidateView) => {
     const live = useVault.getState();
     if (live.phase !== "open") return;
+    if (candidate.group === "メンバー") {
+      const active = currentDirectory(live);
+      if (
+        !active ||
+        !candidate.member ||
+        active.members.get(candidate.targetId) !== candidate.member ||
+        !editor.isEditable ||
+        active.workspace.role === "viewer" ||
+        !navigator.onLine
+      ) {
+        return;
+      }
+      editor.insertInlineContent([memberMention(active.workspace.id, candidate.targetId), " "]);
+      editor.focus();
+      return;
+    }
     const targetPage = live.items.find((entry) => entry.id === candidate.targetId);
     if (!targetPage) return;
     commitEditorPageMentionInsert(

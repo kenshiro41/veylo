@@ -25,6 +25,7 @@ import {
   type WorkspaceRole,
   workspaceRoleSchema,
 } from "@veylo/shared";
+import { useMemberProfiles } from "./use-member-profiles.client";
 import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import { WorkspaceInvitations } from "./workspace-invitations.client";
 import {
@@ -33,11 +34,7 @@ import {
   WorkspaceDeviceVerification,
   WorkspaceKeyRotation,
 } from "./workspace-key-settings.client";
-import {
-  type MemberRowView,
-  useMemberProfiles,
-  WorkspaceMemberList,
-} from "./workspace-member-list.client";
+import { type MemberRowView, WorkspaceMemberList } from "./workspace-member-list.client";
 import { WorkspaceOwnerReset } from "./workspace-owner-reset.client";
 import { WorkspaceRotationSubmit } from "./workspace-rotation-submit.client";
 
