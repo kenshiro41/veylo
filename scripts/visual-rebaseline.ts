@@ -20,7 +20,20 @@ function run(command: string[], env = process.env) {
 
 function verifyBaselines() {
   const expected = ["environment.json"];
-  for (const screen of ["gate", "editor"]) {
+  for (const screen of [
+    "gate",
+    "editor",
+    "locked-editor",
+    "quick-open",
+    "settings",
+    "history",
+    "trash",
+    "offline",
+    "unlock",
+    "recovery-error",
+    "conflicts",
+    "not-found",
+  ]) {
     for (const layout of ["desktop", "mobile"]) {
       for (const theme of ["light", "dark"]) {
         expected.push(`${screen}-${layout}-${theme}-chromium-linux.png`);

@@ -129,11 +129,11 @@ UT・Integration・Browser Mode・E2E・PWA・Storybook・a11y・visual・proper
   - Safe Area: 物理ノッチ・Dynamic Island・ホームインジケータ・ジェスチャーバー・横向き回転時の実 `env(safe-area-inset-*)`（Playwright では CSS カスタムプロパティ注入による疑似検証）。
   - 日本語 IME・タッチ選択: フリック/ローマ字入力、変換候補バーとツールバーの重なり、OS ネイティブの選択ルーペ・コピー/ペーストコールアウトとエディタ書式ツールバーの競合、長押し・ピンチ拡大。
   - standalone PWA・OS ライフサイクル: バックグラウンド中断・OS メモリ回収からの復帰、機内モードでのコールド起動・編集・再接続同期、SW 更新時の未保存編集保全、外部リンクの別ブラウザ遷移、OS カメラ・写真ピッカー・実 HEIC 撮影ファイル、実機 Passkey / Face ID / Touch ID / PRF。
-- `bun run test:ui:a11y` はライト・ダークの初期画面、復旧キーの入力エラー、編集、設定、オフラインを axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査します。違反は失敗とし、一律のルール無効化は行いません。添付 JSON の incomplete は手動で確認します。
+- `bun run test:ui:a11y` はライト・ダークの初期画面、ロック解除・アカウント切替・ログアウト、復旧キーの入力エラー、編集、ページ内検索バー、クイックオープン、変更履歴、競合比較、ゴミ箱・削除確認、端末管理・承認・QRペアリング・失効・鍵更新、ワークスペース共有・招待・ロール変更、設定、モーダル上のエラー通知、オフライン、404 を axe-core の WCAG 2.0/2.1/2.2 A・AA タグで検査します。違反は失敗とし、一律のルール無効化は行いません。添付 JSON の incomplete は手動で確認します。
 - 手動検証: NVDA/VoiceOver の読み上げ順とライブ通知、全操作のキーボード到達性・フォーカス可視性、200% 拡大と文字サイズ変更、タッチ操作・実機ソフトキーボード、色だけに頼らない状態表現、実機 Passkey のシステム UI。axe 成功だけで WCAG 適合を宣言しません。
-- `bun run test:visual` は本番プレビューの初期画面・編集画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較します。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用します。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しません。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影します。
+- `bun run test:visual` は本番プレビューの初期画面・編集画面・ロック済みエディタ・クイックオープン・設定（セキュリティと復旧）・変更履歴・競合比較・ゴミ箱・オフライン状態・ロック解除・復旧キー入力エラー・404 画面を PC (1280×900) / モバイル (390×844) × ライト / ダークで比較します。Chromium は lockfile の Playwright に合わせ、DPR 1、ja-JP、Asia/Tokyo、固定日時、reduce motion、カーソル非表示、架空のローカル保管庫を使用します。外部アカウントや本番データを使用せず、復旧キーの画面を撮影しません。編集画面はタイトルの反映・保存済みステータス・操作可能な状態を確認してから撮影します。
 - 視覚比較はローカルの Linux（既存基準は Ubuntu 24.04 / x64）で実行します。セットアップは lockfile に従う Bun・Playwright Chromium と fontconfig を使用します。Ubuntu では `sudo apt install fontconfig fonts-noto-cjk fonts-noto-color-emoji fonts-liberation fonts-dejavu-core` で基本フォントを導入し、基準環境と同じフォントを揃えます。`environment.json` は OS・アーキテクチャ・Chromium・使用するフォント系統の照合結果を記録します。
-- 比較は `bun run test:visual`、同一環境での意図した UI 変更は `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を使います。再生成は一時ディレクトリに全 8 画像と manifest を作成し、全テスト成功後にまとめて置き換えます。画像と manifest を同じ PR でレビューし、許容差は変更しません。
+- 比較は `bun run test:visual`、同一環境での意図した UI 変更は `bun run test:visual:update`、初回または意図した環境変更は `bun run test:visual:rebaseline` を使います。再生成は一時ディレクトリに全基準画像と manifest を作成し、全テスト成功後にまとめて置き換えます。画像と manifest を同じ PR でレビューし、許容差は変更しません。
 - PR の標準 CI は変更に対応する静的チェックと、Vitest の対象変更時に全 Vitest を実行します。UI を変更した PR では関連 E2E、axe、視覚比較を個別に実行し、PWA・全 E2E・視覚比較はリリース前にも実行します。ロードされた資産の計測と記録は `design-baseline.spec.ts`、視覚比較は `ui-visual.spec.ts` が担当します。
 
 ## 結果を記録する際の必須情報
