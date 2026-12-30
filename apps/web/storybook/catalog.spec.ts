@@ -9,6 +9,8 @@ function storyUrl(id: string, theme?: "light" | "dark") {
 async function checkAccessibility(page: Page) {
   const result = await new AxeBuilder({ page })
     .include(".story-canvas")
+    // Ariakit portals focus-trap sentinel spans (`[data-focus-trap]`) inside `.veylo-editor`.
+    .exclude("[data-focus-trap]")
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(result.violations).toEqual([]);
@@ -502,6 +504,142 @@ test.describe("member mention touch targets", () => {
       expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await member.tap();
       await expect(member).toHaveAttribute("aria-selected", "true");
+      await checkAccessibility(page);
+    });
+  }
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`editor toolbar, colors, link states, and file panel render accessibly: ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // Desktop formatting toolbar + color picker dropdown
+    await page.goto(storyUrl("editor-toolbar--desktop-formatting", theme));
+    const toolbar = page.getByTestId("story-desktop-toolbar");
+    await expect(toolbar.getByRole("button", { name: "太字", exact: true })).toBeVisible();
+    const colorBtn = toolbar.getByRole("button", { name: "色", exact: true });
+    await colorBtn.click();
+    await expect(page.locator(".bn-color-picker-dropdown")).toBeVisible();
+    await checkAccessibility(page);
+    await page.keyboard.press("Escape");
+
+    // Link toolbar states (safe external, internal, unsafe disabled)
+    await page.goto(storyUrl("editor-toolbar--link-toolbar-states", theme));
+    const externalLink = page
+      .getByTestId("link-toolbar-external")
+      .getByRole("link", { name: "新しいタブでリンクを開く", exact: true });
+    await expect(externalLink).toHaveAttribute("href", "https://example.org/docs");
+    await expect(externalLink).toHaveAttribute("rel", "noopener noreferrer");
+    const internalLink = page
+      .getByTestId("link-toolbar-internal")
+      .getByRole("link", { name: "リンクを開く", exact: true });
+    await expect(internalLink).not.toHaveAttribute("target");
+    const unsafeGroup = page.getByTestId("link-toolbar-unsafe");
+    await expect(unsafeGroup.getByRole("link")).toHaveCount(0);
+    await expect(
+      unsafeGroup.getByRole("button", { name: "新しいタブでリンクを開く", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      unsafeGroup.getByRole("button", { name: "URLをコピー", exact: true }),
+    ).toBeDisabled();
+    await checkAccessibility(page);
+
+    // Read-only link viewer toolbar appears on link focus
+    await page.goto(storyUrl("editor-toolbar--read-only-link-viewer", theme));
+    const roAnchor = page.getByRole("link", { name: "外部ドキュメント", exact: true });
+    await roAnchor.focus();
+    await expect(
+      page.getByRole("link", { name: "新しいタブでリンクを開く", exact: true }),
+    ).toBeVisible();
+    await checkAccessibility(page);
+
+    // File upload panel (image & file) has no external URL embed tab
+    for (const story of [
+      "editor-fileandmedia--upload-panel-image",
+      "editor-fileandmedia--upload-panel-file",
+    ]) {
+      await page.goto(storyUrl(story, theme));
+      const panel = page.getByTestId("story-file-panel");
+      await expect(panel.locator(".bn-panel")).toBeVisible();
+      await expect(panel.getByRole("tab", { name: "埋め込み" })).toHaveCount(0);
+      await expect(panel.getByText("カメラで撮影", { exact: true })).toBeVisible();
+      await checkAccessibility(page);
+    }
+
+    // Blocked external media triggers zero external network fetches
+    const externalRequests: string[] = [];
+    const listener = (req: { url: () => string }) => {
+      if (req.url().includes("external-tracker.invalid")) externalRequests.push(req.url());
+    };
+    page.on("request", listener);
+    try {
+      await page.goto(storyUrl("editor-fileandmedia--media-and-blocked-external", theme));
+      await expect(page.getByRole("img", { name: "sample-local.png", exact: true })).toBeVisible();
+      await expect(page.locator(".bn-attachment-blocked")).toContainText(
+        "外部URLの自動読み込みは無効です",
+      );
+      await expect(page.locator(".bn-file-badge")).toHaveText("外部URL無効");
+      await checkAccessibility(page);
+      expect(externalRequests).toEqual([]);
+    } finally {
+      page.off("request", listener);
+    }
+
+    // Attachment status bar states (running + partial failure + offline)
+    await page.goto(storyUrl("editor-fileandmedia--attachment-status-states", theme));
+    const bars = page.getByTestId("attachment-status-bar");
+    await expect(bars).toHaveCount(2);
+    await expect(bars.nth(0)).toContainText("添付を処理中");
+    await expect(bars.nth(1)).toContainText("1件を添付、2件が失敗しました");
+    await checkAccessibility(page);
+
+    // Rich blocks editable, Viewer read-only, and Table editing
+    await page.goto(storyUrl("editor-blockandtable--rich-blocks-editable", theme));
+    await expect(page.locator("aside.bn-callout")).toBeVisible();
+    await expect(page.locator(".bn-math-block math")).toBeVisible();
+    await checkAccessibility(page);
+
+    await page.goto(storyUrl("editor-blockandtable--viewer-read-only", theme));
+    await expect(page.locator(".bn-editor")).toHaveAttribute("contenteditable", "false");
+    await checkAccessibility(page);
+
+    await page.goto(storyUrl("editor-blockandtable--table-editable", theme));
+    await expect(page.locator(".bn-editor table")).toBeVisible();
+    await checkAccessibility(page);
+  });
+}
+
+test.describe("editor mobile narrow width stories", () => {
+  test.use({ viewport: { width: 320, height: 844 }, hasTouch: true, isMobile: true });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`compact mobile block menu and table fit within 320px: ${theme}`, async ({ page }) => {
+      await page.goto(storyUrl("editor-toolbar--compact-mobile-menu", theme));
+      const moreBtn = page.getByRole("button", { name: "ブロック操作・その他の装飾", exact: true });
+      await expect(moreBtn).toBeVisible();
+      const btnBox = await moreBtn.boundingBox();
+      expect(btnBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+      await moreBtn.tap();
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "種類を変更", exact: true })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "複製", exact: true })).toBeVisible();
+      expect(
+        await menu.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= window.innerWidth + 1;
+        }),
+      ).toBe(true);
+      await checkAccessibility(page);
+
+      await page.goto(storyUrl("editor-blockandtable--table-editable", theme));
+      const table = page.locator(".bn-editor table");
+      await expect(table).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      ).toBe(true);
       await checkAccessibility(page);
     });
   }

@@ -174,6 +174,7 @@ const EditorToolbarSelect = forwardRef<HTMLDivElement, ToolbarSelectProps>(
     return (
       <ComboboxProvider store={store}>
         <ComboboxSelect
+          aria-label={selected.text}
           className="bn-ak-button bn-ak-secondary"
           disabled={isDisabled}
           onMouseDown={preventFocusOnTap}

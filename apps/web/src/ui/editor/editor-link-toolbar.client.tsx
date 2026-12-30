@@ -74,9 +74,16 @@ export function handleEditorLinkClick(event: MouseEvent): boolean {
   const anchor = findEditorLinkAnchor(event.target);
   if (!anchor || anchor.hasAttribute("download")) return false;
   const rawHref = anchor.getAttribute("href");
-  if (!rawHref) return false;
+  if (!rawHref) {
+    event.preventDefault();
+    return true;
+  }
 
   const classified = classifyLinkUrl(rawHref, window.location.href);
+  if (classified.kind === "unsafe") {
+    event.preventDefault();
+    return true;
+  }
   openClassifiedLink(classified, anchor, event);
   return true;
 }

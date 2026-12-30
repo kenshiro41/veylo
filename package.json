@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.152",
+  "version": "0.1.153",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -40,6 +40,7 @@
     "ci": "bun run check:static && bun run test:mutation:runner && bun run test:deploy && bun run test:cloudflare && bun run test:security-audit && bun run test:performance:report",
     "test:e2e": "bun run --bun playwright test --project=e2e",
     "test:e2e:webkit": "bun run --bun playwright test --project=e2e-webkit",
+    "test:e2e:firefox": "bun run --bun playwright test --project=e2e-firefox",
     "test:pwa": "bun run build && bun run test:preview --project=pwa",
     "test:release:preview": "bun run build && bun run test:preview --update-snapshots=none",
     "db:generate": "bun run --bun drizzle-kit generate",

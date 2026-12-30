@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { unlockPasskey } from "../fixtures/browser/veylo.fixture";
+import { unlockWithRecovery } from "../fixtures/browser/veylo.fixture";
 import { openSample, selectSampleText } from "./editor-style.fixture";
 
 test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
@@ -485,7 +485,7 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await openSample(page);
+  const recoveryKey = await openSample(page);
 
   await page.locator(".bn-trailing-block").click();
   await expect(page.getByLabel("ページ本文")).toBeFocused();
@@ -523,7 +523,7 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();
   await page.reload();
-  await unlockPasskey(page);
+  await unlockWithRecovery(page, recoveryKey);
   await expect(page.getByText("最後の段落", { exact: true })).toBeVisible();
   await expect(probe).toHaveCount(0);
 });

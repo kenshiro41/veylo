@@ -52,14 +52,18 @@ function describeItemStatus(item: AttachmentQueueItem): string {
   return STAGE_LABELS[item.stage];
 }
 
-function useQueueItemRetry(editor: VeyloEditor, itemId: string) {
-  return () => {
-    retryAttachmentUpload(editor, itemId);
-  };
+function useRetryHandler(onRetry: (itemId: string) => void, itemId: string) {
+  return () => onRetry(itemId);
 }
 
-function QueueItemRow({ editor, item }: { editor: VeyloEditor; item: AttachmentQueueItem }) {
-  const handleRetry = useQueueItemRetry(editor, item.id);
+function QueueItemRow({
+  item,
+  onRetry,
+}: {
+  item: AttachmentQueueItem;
+  onRetry: (itemId: string) => void;
+}) {
+  const handleRetry = useRetryHandler(onRetry, item.id);
   return (
     <li className={styles.attachmentStatusItem} data-status={item.status}>
       <div className={styles.attachmentStatusInfo}>
@@ -75,28 +79,27 @@ function QueueItemRow({ editor, item }: { editor: VeyloEditor; item: AttachmentQ
   );
 }
 
-function useStatusBarActions(editor: VeyloEditor) {
-  const handleCancel = () => cancelAttachmentUploads(editor);
-  const handleRetryAll = () => retryAllFailedAttachments(editor);
-  const handleDismiss = () => dismissAttachmentQueue(editor);
-  return { handleCancel, handleRetryAll, handleDismiss };
-}
+/** Pure presentational view for attachment upload progress, retry, and offline notices. */
+export function EditorAttachmentStatusBarView({
+  items,
+  running,
+  onCancel,
+  onRetry,
+  onRetryAll,
+  onDismiss,
+}: {
+  items: readonly AttachmentQueueItem[];
+  running: boolean;
+  onCancel: () => void;
+  onRetry: (itemId: string) => void;
+  onRetryAll: () => void;
+  onDismiss: () => void;
+}) {
+  if (items.length === 0) return null;
 
-/** Non-blocking attachment progress, cancel, retry, and offline-save status bar. */
-export function EditorAttachmentStatusBar() {
-  const editor: VeyloEditor = useBlockNoteEditor();
-  const subscribe = (listener: () => void) => subscribeEditorAttachments(editor, listener);
-  const getSnapshot = () => getEditorAttachmentSnapshot(editor);
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const { handleCancel, handleRetryAll, handleDismiss } = useStatusBarActions(editor);
-
-  if (snapshot.items.length === 0) return null;
-
-  const hasErrors = snapshot.items.some((item) => item.status === "error");
-  const retryableErrors = snapshot.items.filter(
-    (item) => item.status === "error" && item.retryable,
-  ).length;
-  const summary = formatSummary(snapshot.items, snapshot.running);
+  const hasErrors = items.some((item) => item.status === "error");
+  const retryableErrors = items.filter((item) => item.status === "error" && item.retryable).length;
+  const summary = formatSummary(items, running);
 
   return (
     <section
@@ -110,25 +113,25 @@ export function EditorAttachmentStatusBar() {
           role={hasErrors ? "alert" : "status"}
           aria-live={hasErrors ? "assertive" : "polite"}
         >
-          {snapshot.running ? <Icon name="loader" size={14} /> : null}
+          {running ? <Icon name="loader" size={14} /> : null}
           <span>{summary}</span>
         </div>
         <div className={styles.attachmentStatusActions}>
-          {snapshot.running ? (
-            <button type="button" className={styles.attachmentStatusBtn} onClick={handleCancel}>
+          {running ? (
+            <button type="button" className={styles.attachmentStatusBtn} onClick={onCancel}>
               キャンセル
             </button>
           ) : null}
-          {!snapshot.running && retryableErrors > 1 ? (
-            <button type="button" className={styles.attachmentStatusBtn} onClick={handleRetryAll}>
+          {!running && retryableErrors > 1 ? (
+            <button type="button" className={styles.attachmentStatusBtn} onClick={onRetryAll}>
               すべて再試行
             </button>
           ) : null}
-          {!snapshot.running ? (
+          {!running ? (
             <button
               type="button"
               className={styles.attachmentStatusBtn}
-              onClick={handleDismiss}
+              onClick={onDismiss}
               aria-label="添付ステータスを閉じる"
             >
               閉じる
@@ -137,10 +140,38 @@ export function EditorAttachmentStatusBar() {
         </div>
       </div>
       <ul className={styles.attachmentStatusList}>
-        {snapshot.items.map((item) => (
-          <QueueItemRow key={item.id} editor={editor} item={item} />
+        {items.map((item) => (
+          <QueueItemRow key={item.id} item={item} onRetry={onRetry} />
         ))}
       </ul>
     </section>
+  );
+}
+
+function useStatusBarActions(editor: VeyloEditor) {
+  const handleCancel = () => cancelAttachmentUploads(editor);
+  const handleRetry = (itemId: string) => retryAttachmentUpload(editor, itemId);
+  const handleRetryAll = () => retryAllFailedAttachments(editor);
+  const handleDismiss = () => dismissAttachmentQueue(editor);
+  return { handleCancel, handleRetry, handleRetryAll, handleDismiss };
+}
+
+/** Non-blocking attachment progress, cancel, retry, and offline-save status bar. */
+export function EditorAttachmentStatusBar() {
+  const editor: VeyloEditor = useBlockNoteEditor();
+  const subscribe = (listener: () => void) => subscribeEditorAttachments(editor, listener);
+  const getSnapshot = () => getEditorAttachmentSnapshot(editor);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const { handleCancel, handleRetry, handleRetryAll, handleDismiss } = useStatusBarActions(editor);
+
+  return (
+    <EditorAttachmentStatusBarView
+      items={snapshot.items}
+      running={snapshot.running}
+      onCancel={handleCancel}
+      onRetry={handleRetry}
+      onRetryAll={handleRetryAll}
+      onDismiss={handleDismiss}
+    />
   );
 }

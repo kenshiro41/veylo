@@ -177,7 +177,13 @@ function createCopyHandler(editor: TableActionEditor) {
   };
 }
 
-/** BlockNote extension for IME-safe table keys, Tab row append, and TSV clipboard copy/cut. */
+function syncFocusableTableWrappers(root: HTMLElement): void {
+  for (const wrapper of root.querySelectorAll<HTMLElement>(".tableWrapper")) {
+    if (!wrapper.hasAttribute("tabindex")) wrapper.setAttribute("tabindex", "0");
+  }
+}
+
+/** BlockNote extension for IME-safe table keys, Tab row append, keyboard-scrollable wrappers, and TSV clipboard copy/cut. */
 export const tableEnhancementsExtension = createExtension(({ editor }) => ({
   key: "tableEnhancements",
   mount({ dom }) {
@@ -196,11 +202,15 @@ export const tableEnhancementsExtension = createExtension(({ editor }) => ({
       if (tsv === null || !event.clipboardData) return;
       event.clipboardData.setData("text/plain", tsv);
     };
+    syncFocusableTableWrappers(dom);
+    const wrapperObserver = new MutationObserver(() => syncFocusableTableWrappers(dom));
+    wrapperObserver.observe(dom, { childList: true, subtree: true });
     dom.addEventListener("keydown", onKeyDown, true);
     copyHost.addEventListener("copy", onCopy);
     copyHost.addEventListener("cut", onCutCapture, true);
     copyHost.addEventListener("cut", onCutBubble);
     return () => {
+      wrapperObserver.disconnect();
       dom.removeEventListener("keydown", onKeyDown, true);
       copyHost.removeEventListener("copy", onCopy);
       copyHost.removeEventListener("cut", onCutCapture, true);
