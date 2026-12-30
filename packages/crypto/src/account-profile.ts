@@ -76,14 +76,14 @@ const workspaceProfileAvatarAAD = (
     params.revision,
   ]);
 
-export const accountAvatarRefSchema = checkedObject({
+const accountAvatarRefSchema = checkedObject({
   avatarId: idSchema,
   mimeType: avatarMimeTypeSchema,
   revision: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
 export type AccountAvatarRef = v.InferOutput<typeof accountAvatarRefSchema>;
 
-export const workspaceProfilePayloadSchema = v.pipe(
+const workspaceProfilePayloadSchema = v.pipe(
   checkedObject({
     displayName: v.optional(accountDisplayNameSchema),
     avatarId: v.optional(idSchema),

@@ -22,7 +22,7 @@ export interface DecryptedMemberProfile {
   keyVersion?: number;
 }
 
-export async function decryptMemberProfileEntry(
+async function decryptMemberProfileEntry(
   keys: Unlocked,
   workspace: Pick<Workspace, "id" | "keyVersion">,
   userId: string,

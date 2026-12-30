@@ -48,7 +48,7 @@ export function sameAvatarEnvelope(
   return a.iv === b.iv && a.data === b.data;
 }
 
-export async function readStoredAvatarRef(store: LocalStore): Promise<Envelope | undefined> {
+async function readStoredAvatarRef(store: LocalStore): Promise<Envelope | undefined> {
   try {
     const parsed = v.safeParse(
       v.optional(accountAvatarRefEnvelopeSchema),
@@ -60,10 +60,7 @@ export async function readStoredAvatarRef(store: LocalStore): Promise<Envelope |
   }
 }
 
-export async function cacheAvatarRefSafely(
-  store: LocalStore,
-  envelope: Envelope | null,
-): Promise<void> {
+async function cacheAvatarRefSafely(store: LocalStore, envelope: Envelope | null): Promise<void> {
   try {
     if (envelope) await store.meta.put({ key: AVATAR_REF_META_KEY, value: envelope });
     else await store.meta.delete(AVATAR_REF_META_KEY);
@@ -93,7 +90,7 @@ async function cacheAvatarAssetSafely(store: LocalStore, asset: Attachment | nul
   }
 }
 
-export function setAccountAvatarUrl(runtime: VaultRuntime, nextUrl: string | undefined) {
+function setAccountAvatarUrl(runtime: VaultRuntime, nextUrl: string | undefined) {
   const previous = useVault.getState().accountAvatarUrl;
   if (previous && previous !== nextUrl) runtime.releaseAttachmentUrl(previous);
   if (nextUrl) runtime.attachmentUrls.add(nextUrl);

@@ -3,7 +3,7 @@ import { type AvatarMimeType, MAX_AVATAR_BYTES, MAX_AVATAR_INPUT_BYTES } from "@
 const AVATAR_DIMENSION = 256;
 const QUALITY_STEPS = [0.86, 0.72, 0.56, 0.42] as const;
 
-export function detectAvatarInputMime(bytes: Uint8Array): AvatarMimeType | "image/gif" | null {
+function detectAvatarInputMime(bytes: Uint8Array): AvatarMimeType | "image/gif" | null {
   if (bytes.length >= 4 && [137, 80, 78, 71].every((byte, index) => bytes[index] === byte)) {
     return "image/png";
   }
