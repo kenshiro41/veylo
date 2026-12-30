@@ -95,6 +95,12 @@ it("authenticates a fixed request and rejects another secret or target key", asy
 
 it("authenticates the confirmation and detects key bundle or Grant changes", async () => {
   const input = { request, approver, grant, keys };
+  await expect(
+    signApprovalConfirmation(secret, {
+      ...input,
+      grant: { ...grant, accessKeyVersion: grant.accessKeyVersion + 1 },
+    }),
+  ).rejects.toThrow("端末承認の対象または鍵世代が一致しません");
   const mac = expectedConfirmationMac;
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   expect(await verifyApprovalConfirmationMac(secret, input, mac)).toBe(true);

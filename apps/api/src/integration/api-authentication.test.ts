@@ -753,6 +753,16 @@ it("requires the same bundle version and retains the current wraps when adding a
     accessKeyVersion: 1,
   });
   expect((await add(candidate, 1)).status).toBe(409);
+  accounts.account.mockResolvedValueOnce({
+    id: userId,
+    bundle,
+    bundleVersion: 2,
+    accessKeyVersion: 1,
+  });
+  expect(await result(await add(candidate))).toMatchObject({
+    status: 400,
+    body: { error: "PASSKEY_WRAP_MISMATCH" },
+  });
   expect((await add(accountWithPasskeys("first", "other"))).status).toBe(400);
   expect((await add(accountWithPasskeys("spare"))).status).toBe(400);
   // Rejects keyVersion bump bypass that would skip preservesPasskeyAccess recovery/wrap checks

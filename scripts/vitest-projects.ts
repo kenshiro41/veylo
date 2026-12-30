@@ -1,5 +1,6 @@
 // Keep the environment selection independent from the opt-in lists.
 export const nodeTestPatterns = [
+  "apps/web/src/server.test.ts",
   "apps/web/src/**/*.node.test.{ts,tsx}",
   "packages/{crypto,storage,sync}/src/**/*.node.test.ts",
   "tests/**/*.node.test.ts",
@@ -7,7 +8,6 @@ export const nodeTestPatterns = [
 
 export const nodeIncludes = [
   "apps/api/src/**/*.test.ts",
-  "apps/web/src/server.test.ts",
   ...nodeTestPatterns,
   "scripts/css-modules.test.ts",
   "scripts/css-modules-build.test.ts",
@@ -15,7 +15,7 @@ export const nodeIncludes = [
 ];
 
 export const browserIncludes = [
-  "apps/web/src/{application,ui}/**/*.test.{ts,tsx}",
+  "apps/web/src/**/*.test.{ts,tsx}",
   "packages/{crypto,storage,sync}/src/**/*.test.ts",
   "tests/**/*.test.ts",
 ];

@@ -151,6 +151,7 @@ it("binds each admission to both devices, role, expiry and the confirmed generat
     return { admission, next, offer, membershipId };
   }
   const { admission, next, offer, membershipId } = await join(root);
+  await expect(acceptWorkspaceOffer(offer, root.ownerId, c)).rejects.toThrow("参加要求が無効です");
   expect(await verifyWorkspaceTransition(root, next)).toBe(true);
   for (const override of [
     { admission: undefined },

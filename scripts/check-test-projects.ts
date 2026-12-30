@@ -36,6 +36,11 @@ for (const path of browserFiles) {
   expected.set(path, browserNonIsolated.includes(path) ? "browser-packages" : "browser");
 }
 
+// Keep this inventory independent of the project includes so missing globs are visible.
+for (const path of expand(["apps/web/src/**/*.test.{ts,tsx}"])) {
+  if (!expected.has(path)) throw new Error(`Unassigned Web test: ${path}`);
+}
+
 const vitest = await createVitest({ config: "vite.config.ts", watch: false });
 try {
   const seen = new Set<string>();

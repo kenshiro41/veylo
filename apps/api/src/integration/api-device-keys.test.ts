@@ -328,6 +328,21 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
     challenge: "claim-ch",
   });
   const { deviceProof } = await makeDeviceProof("device-grant", "claim-ch", deviceId, pair);
+  accounts.deviceById.mockResolvedValueOnce({
+    id: deviceId,
+    userId,
+    status: "revoked",
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  });
+  expect(
+    await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
+  ).toMatchObject({
+    status: 403,
+    body: { error: "DEVICE_APPROVAL_REQUIRED" },
+  });
+  expect(accounts.getDeviceGrant).not.toHaveBeenCalled();
   const attacker = await makeDeviceProof("device-grant", "claim-ch", deviceId);
   expect(
     (await call("/devices/grant/claim", { deviceProof: attacker.deviceProof }, "POST", authHeaders))
@@ -1248,6 +1263,13 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   const doReq = notifyRoom.mock.calls[0][0];
   expect(doReq.headers.get("X-Veylo-Device-Role")).toBe("pending");
   expect(doReq.headers.get("X-Veylo-Device")).toBe(deviceId);
+
+  notifyRoom.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const approvedUpgrade = await call("/devices/socket", undefined, "GET", { Upgrade: "websocket" });
+  expect(approvedUpgrade.status).toBe(204);
+  const approvedRequest = notifyRoom.mock.calls[1][0];
+  expect(approvedRequest.headers.get("X-Veylo-Device-Role")).toBe("approved");
+  expect(approvedRequest.headers.get("X-Veylo-Device")).toBe(deviceId);
 
   // Pending login triggers notification to devices:${userId}
   notifyRoom.mockClear();

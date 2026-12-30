@@ -39,7 +39,16 @@ describe("workspace-grants crypto", () => {
     const load = async () => f.nextWorkspace.history;
     const nextRecoveryKey = generateRecoveryKey();
     try {
+      await expect(
+        sealOwnerWorkspaceRecovery(
+          { ...params, confirmedDigest: "A".repeat(43) },
+          f.currentKeyBytes,
+        ),
+      ).rejects.toThrow("所有者または共有鍵の確認情報が一致しません");
       const wrapped = await sealOwnerWorkspaceRecovery(params, f.currentKeyBytes);
+      await expect(sealOwnerWorkspaceRecovery(params, f.currentKeyBytes.slice(1))).rejects.toThrow(
+        "共有鍵の長さが不正です",
+      );
       await expect(sealOwnerWorkspaceRecovery(params, new Uint8Array(32))).rejects.toThrow();
       await expect(
         sealOwnerWorkspaceRecovery({ ...params, recoveryKey: nextRecoveryKey }, f.currentKeyBytes),
@@ -98,6 +107,12 @@ describe("workspace-grants crypto", () => {
       const changed = { ...params, bundle: next.bundle, recoveryKey: nextRecoveryKey };
       await expect(openOwnerWorkspaceRecovery(changed, wrapped, load)).rejects.toThrow();
       await expect(rewrapOwnerWorkspaceRecovery(params, wrapped, params)).rejects.toThrow();
+      await expect(
+        rewrapOwnerWorkspaceRecovery(params, wrapped, {
+          ...changed,
+          recoveryKey: ` ${recoveryKey} `,
+        }),
+      ).rejects.toThrow("所有者の復旧キーの世代が一致しません");
       const replacement = await rewrapOwnerWorkspaceRecovery(params, wrapped, changed);
       await expect(openOwnerWorkspaceRecovery(params, replacement, load)).rejects.toThrow();
       const migrated = await openOwnerWorkspaceRecovery(changed, replacement, load);

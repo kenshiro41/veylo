@@ -750,5 +750,180 @@ export const criticalTargets: CriticalTarget[] = [
     "mutator": "NumericBoundary",
     "original": "512 * 1024",
     "replacement": "512 * 1024 + 1"
+  },
+  {
+    "file": "apps/api/src/workspaces/workspace-access.ts",
+    "snippet": "vault?.kind !== \"workspace\" || vault.userId !== userId || vault.deleted",
+    "mutator": "ConditionalExpression",
+    "original": "vault?.kind !== \"workspace\" || vault.userId !== userId || vault.deleted",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/workspaces/workspace-sharing.ts",
+    "snippet": "!vault || vault.userId !== userId || vault.kind !== \"workspace\" || vault.deleted",
+    "mutator": "ConditionalExpression",
+    "original": "!vault || vault.userId !== userId || vault.kind !== \"workspace\" || vault.deleted",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/workspaces/workspace-rotation.ts",
+    "snippet": "device.status !== \"approved\"",
+    "mutator": "ConditionalExpression",
+    "original": "device.status !== \"approved\"",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/auth/src/index.ts",
+    "snippet": "await crypto.subtle.digest(\"SHA-256\", new TextEncoder().encode(value))",
+    "mutator": "MissingAwait",
+    "original": "await crypto.subtle.digest(\"SHA-256\", new TextEncoder().encode(value))",
+    "replacement": "crypto.subtle.digest(\"SHA-256\", new TextEncoder().encode(value))"
+  },
+  {
+    "file": "apps/api/src/auth/auth-rate-limit.ts",
+    "snippet": "if (blocked)",
+    "mutator": "ConditionalExpression",
+    "original": "blocked",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/auth/passkey-unlock.ts",
+    "snippet": "!access || !nextAccess",
+    "mutator": "ConditionalExpression",
+    "original": "!access || !nextAccess",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/auth/device-cookie.ts",
+    "snippet": "if (tokens.length >= MAX_DEVICE_TOKENS)",
+    "mutator": "EqualityOperator",
+    "original": "tokens.length >= MAX_DEVICE_TOKENS",
+    "replacement": "tokens.length > MAX_DEVICE_TOKENS"
+  },
+  {
+    "file": "apps/api/src/auth/turnstile.ts",
+    "snippet": "c.env.TURNSTILE_SECRET_KEY === \"1x0000000000000000000000000000000AA\"",
+    "mutator": "ConditionalExpression",
+    "original": "c.env.TURNSTILE_SECRET_KEY === \"1x0000000000000000000000000000000AA\"",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/devices/device-grant.ts",
+    "snippet": "const device = await db.deviceById(userId, deviceId);\n  if (!device || device.status !== \"approved\")",
+    "mutator": "ConditionalExpression",
+    "original": "!device || device.status !== \"approved\"",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/devices/device-approval-requests.ts",
+    "snippet": "if (!row?.receipt)",
+    "mutator": "ConditionalExpression",
+    "original": "!row?.receipt",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/sync/page-room-mutation.ts",
+    "snippet": "!vault || vault.deleted || ![\"notes\", \"workspace\"].includes(vault.kind)",
+    "mutator": "ConditionalExpression",
+    "original": "!vault || vault.deleted || ![\"notes\", \"workspace\"].includes(vault.kind)",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/sync/page-room-protocol.ts",
+    "snippet": "if (error instanceof HTTPException) return error.status;",
+    "mutator": "ConditionalExpression",
+    "original": "error instanceof HTTPException",
+    "replacement": "false"
+  },
+  {
+    "file": "apps/api/src/sync/sync-routes.ts",
+    "snippet": "c.req.path === \"/api/sync\"",
+    "mutator": "EqualityOperator",
+    "original": "c.req.path === \"/api/sync\"",
+    "replacement": "c.req.path !== \"/api/sync\""
+  },
+  {
+    "file": "apps/api/src/sync/sync-socket.ts",
+    "snippet": "workspaceId && pageId !== scopeRoom",
+    "mutator": "ConditionalExpression",
+    "original": "workspaceId && pageId !== scopeRoom",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/device-approval.ts",
+    "snippet": "approver.id === request.targetDeviceId ||\n    grant.approverKind !== \"device\" ||\n    grant.approverDeviceId !== approver.id ||\n    grant.targetDeviceId !== request.targetDeviceId ||\n    keys.bundle.id !== request.userId ||\n    !keys.bundle.passkeyAccess ||\n    (keys.bundle.passkeyAccess.keyVersion ?? 1) !== grant.accessKeyVersion",
+    "mutator": "ConditionalExpression",
+    "original": "approver.id === request.targetDeviceId ||\n    grant.approverKind !== \"device\" ||\n    grant.approverDeviceId !== approver.id ||\n    grant.targetDeviceId !== request.targetDeviceId ||\n    keys.bundle.id !== request.userId ||\n    !keys.bundle.passkeyAccess ||\n    (keys.bundle.passkeyAccess.keyVersion ?? 1) !== grant.accessKeyVersion",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/device-keys.ts",
+    "snippet": "await crypto.subtle.digest(\"SHA-256\", encoder.encode(transcript))",
+    "mutator": "MissingAwait",
+    "original": "await crypto.subtle.digest(\"SHA-256\", encoder.encode(transcript))",
+    "replacement": "crypto.subtle.digest(\"SHA-256\", encoder.encode(transcript))"
+  },
+  {
+    "file": "packages/crypto/src/workspace-recovery.ts",
+    "snippet": "bundle.id !== ownerId ||\n    !(await verifyHistoricalCheckpoint(checkpoint)) ||\n    (await workspaceCheckpointDigest(checkpoint)) !== confirmedDigest",
+    "mutator": "ConditionalExpression",
+    "original": "bundle.id !== ownerId ||\n    !(await verifyHistoricalCheckpoint(checkpoint)) ||\n    (await workspaceCheckpointDigest(checkpoint)) !== confirmedDigest",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/workspace-admission.ts",
+    "snippet": "if (!offerCurrent(parsed, Date.now()) || userId === parsed.ownerId)",
+    "mutator": "ConditionalExpression",
+    "original": "!offerCurrent(parsed, Date.now()) || userId === parsed.ownerId",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/workspace-grants.ts",
+    "snippet": "if (!validSig)",
+    "mutator": "ConditionalExpression",
+    "original": "!validSig",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/pq-suite.ts",
+    "snippet": "if (publicKey.length !== 1952 + 32 || signature.length !== 3309 + 64 || context.length > 255)",
+    "mutator": "ConditionalExpression",
+    "original": "publicKey.length !== 1952 + 32 || signature.length !== 3309 + 64 || context.length > 255",
+    "replacement": "true"
+  },
+  {
+    "file": "packages/crypto/src/vault-access.ts",
+    "snippet": "const recovery = await recoveryWrappingKey(recoveryKey);\n  return accessKeyBytes",
+    "mutator": "MissingAwait",
+    "original": "await recoveryWrappingKey(recoveryKey)",
+    "replacement": "recoveryWrappingKey(recoveryKey)"
+  },
+  {
+    "file": "packages/db/src/authorization.ts",
+    "snippet": "write ? sql`and m.role = 'editor'`",
+    "mutator": "ConditionalExpression",
+    "original": "write",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/db/src/auth-rate-limits.ts",
+    "snippet": "if (keyHashes.length === 0) return false;",
+    "mutator": "ConditionalExpression",
+    "original": "keyHashes.length === 0",
+    "replacement": "true"
+  },
+  {
+    "file": "packages/db/src/device-revocation-queries.ts",
+    "snippet": "{ rotationPending: true }",
+    "mutator": "ObjectLiteral",
+    "original": "{ rotationPending: true }",
+    "replacement": "{}"
+  },
+  {
+    "file": "packages/db/src/workspace-grants.ts",
+    "snippet": "if (vaultUpdate.meta.changes === 0)",
+    "mutator": "ConditionalExpression",
+    "original": "vaultUpdate.meta.changes === 0",
+    "replacement": "false"
   }
 ];

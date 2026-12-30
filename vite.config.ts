@@ -12,6 +12,14 @@ import {
   nodeTestPatterns,
 } from "./scripts/vitest-projects";
 
+const perFile = (statements: number, branches: number, functions: number, lines: number) => ({
+  perFile: true,
+  statements,
+  branches,
+  functions,
+  lines,
+});
+
 const webAlias = fileURLToPath(new URL("./apps/web/src", import.meta.url));
 // Mutator setup collects coverage per file and cannot share cached modules.
 const mutationIsolation = process.env.VEYLO_MUTATION_ISOLATE === "1";
@@ -95,6 +103,52 @@ export default defineConfig({
           functions: 100,
           lines: 100,
         },
+        "apps/api/src/http/*.ts": perFile(100, 100, 100, 100),
+        "apps/api/src/account/{key-update,recovery-change}.ts": perFile(95, 95, 100, 95),
+        "apps/api/src/auth/*.ts": perFile(94, 85, 100, 100),
+        "apps/api/src/auth/{auth-rate-limit,auth-registration-history,device-cookie,passkey-credential}.ts":
+          perFile(100, 100, 100, 100),
+        "apps/api/src/devices/*.ts": perFile(80, 75, 85, 85),
+        "apps/api/src/devices/{device-grant-routes,device-name,device-notification,device-routes}.ts":
+          perFile(100, 100, 100, 100),
+        "apps/api/src/devices/{device-proof,device-approval-requests}.ts": perFile(95, 85, 100, 95),
+        "apps/api/src/workspaces/*.ts": perFile(90, 85, 100, 95),
+        "apps/api/src/workspaces/{workspace-sharing,workspace-profile}.ts": perFile(
+          100,
+          100,
+          100,
+          100,
+        ),
+        "apps/api/src/sync/page-room*.ts": perFile(80, 80, 85, 80),
+        "apps/api/src/sync/page-room-{broadcast,mutation}.ts": perFile(90, 80, 100, 100),
+        "packages/crypto/src/*.ts": perFile(85, 78, 100, 90),
+        "packages/crypto/src/{items,share}.ts": perFile(100, 100, 100, 100),
+        "packages/crypto/src/{device-approval,grant-key,vault-helpers,vault-history,workspace-admission}.ts":
+          perFile(95, 90, 100, 95),
+        "packages/crypto/src/workspace-transitions.ts": perFile(93, 97, 100, 92),
+        "apps/web/src/application/account/**/*.{ts,tsx}": perFile(70, 60, 75, 68),
+        "apps/web/src/application/attachments/**/*.{ts,tsx}": perFile(80, 70, 80, 80),
+        "apps/web/src/application/pages/**/*.{ts,tsx}": perFile(85, 58, 84, 85),
+        "apps/web/src/application/sync/**/*.{ts,tsx}": perFile(70, 65, 75, 75),
+        "apps/web/src/application/workspaces/**/*.{ts,tsx}": perFile(65, 60, 60, 65),
+        "apps/web/src/application/account/vault-account-{auth,keys,session,backup}.client.ts":
+          perFile(90, 80, 85, 90),
+        "apps/web/src/application/attachments/attachment-validation.client.ts": perFile(
+          100,
+          95,
+          100,
+          100,
+        ),
+        "apps/web/src/application/pages/page-{crdt,hierarchy,search}.client.ts": perFile(
+          95,
+          90,
+          95,
+          95,
+        ),
+        "apps/web/src/application/pages/page-save.client.ts": perFile(94, 89, 95, 95),
+        "apps/web/src/application/sync/vault-sync*.client.ts": perFile(89, 79, 80, 93),
+        "apps/web/src/application/workspaces/workspace-{checkpoint-chain,trust,rotation-roster}.client.ts":
+          perFile(85, 84, 90, 85),
         "packages/db/src/**/*.ts": { statements: 100, branches: 95, functions: 100, lines: 100 },
       },
     },
