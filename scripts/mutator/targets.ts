@@ -462,7 +462,7 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "apps/api/src/auth/auth-session.ts",
-    "snippet": "if (!rotated) throw new HTTPException(409, { message: \"AUTH_RETRY\" });",
+    "snippet": "if (!rotated)",
     "mutator": "ConditionalExpression",
     "original": "!rotated",
     "replacement": "false"

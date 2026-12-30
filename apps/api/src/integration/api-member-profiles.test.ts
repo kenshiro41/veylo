@@ -10,6 +10,9 @@ vi.mock("@veylo/db", async () => {
     },
     reserveAttachment: vi.fn().mockResolvedValue("attempt-1"),
     finishAttachment: vi.fn().mockResolvedValue(undefined),
+    deleteAttachmentObject: vi.fn(
+      (_, bucket: { delete(key: string): Promise<void> }, key: string) => bucket.delete(key),
+    ),
   };
 });
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);

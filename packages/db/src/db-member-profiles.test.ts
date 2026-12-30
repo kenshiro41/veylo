@@ -295,6 +295,14 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
   );
   expect(await ownerDb.attachment(viewerAvatarId)).toBeUndefined();
   expect(
+    (
+      await d1
+        .prepare("select user_id from attachment_attempts where object_key=? and created_at=0")
+        .bind(preLeaveKeys[0].objectKey)
+        .all()
+    ).results,
+  ).toEqual([{ user_id: owner.bundle.id }]);
+  expect(
     await editorDb.upsertWorkspaceMemberProfile(editor.bundle.id, workspace.id, {
       keyVersion: 1,
       baseRevision: 1,

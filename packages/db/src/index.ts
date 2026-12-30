@@ -349,7 +349,13 @@ export class D1ItemRepository implements ItemRepository {
   }
 }
 export { schema, eq };
-export { prepareErasure, authorizeErasure, commitErasure, erasureStatus } from "./erasure";
+export {
+  prepareErasure,
+  isErasureAuthorized,
+  cancelAuthorizedErasure,
+  commitErasure,
+  erasureStatus,
+} from "./erasure";
 export { drainErasure } from "./erasure-drain";
-export { reserveAttachment, finishAttachment } from "./erasure-drain";
 export { retireAttachments } from "./attachment-retirement";
+export { reserveAttachment, finishAttachment, deleteAttachmentObject } from "./erasure-drain";

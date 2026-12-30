@@ -248,6 +248,44 @@ it("uploads immutable attachments under the account namespace and accepts exact 
   files.put.mockResolvedValueOnce(null);
   expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(409);
 });
+it.for([
+  { failure: "put", status: 500, attempts: 1 },
+  { failure: "conflict", status: 409, attempts: 1 },
+  { failure: "lookup", status: 500, attempts: 1 },
+  { failure: "delete", status: 500, attempts: 1 },
+  { failure: "repair", status: 500, attempts: 2 },
+  { failure: "repairLookup", status: 500, attempts: 2 },
+] as const)("finishes reservations on $failure failure", async ({ failure, status, attempts }) => {
+  env.ACCOUNT_ERASURE = "review";
+  env.ERASURE_LEDGER = { ...files, get: async () => null };
+  const asset = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const error = new Error("offline");
+  const inject = {
+    put: () => files.put.mockRejectedValueOnce(error),
+    conflict: () => files.put.mockResolvedValueOnce(null),
+    lookup: () => accounts.attachment.mockResolvedValueOnce(undefined).mockRejectedValueOnce(error),
+    delete: () => files.delete.mockRejectedValueOnce(error),
+    repairLookup: () => {
+      const registered = { ...asset, objectKey: userId + "/" + asset.id };
+      accounts.attachment
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(registered)
+        .mockResolvedValueOnce(registered)
+        .mockRejectedValueOnce(error);
+      accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+    },
+    repair: () => {
+      accounts.attachment
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValue({ ...asset, objectKey: userId + "/" + asset.id });
+      accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+      files.put.mockResolvedValueOnce({ etag: "stored" }).mockRejectedValueOnce(error);
+    },
+  };
+  inject[failure]();
+  expect((await call("/files/" + asset.id, asset, "PUT")).status).toBe(status);
+  expect(finishAttachment).toHaveBeenCalledTimes(attempts);
+});
 it("requires a recently authenticated workspace owner and valid wrapping key to stop sharing", async () => {
   const id = crypto.randomUUID();
   const access = {

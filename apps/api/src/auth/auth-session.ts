@@ -1,7 +1,6 @@
 import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { randomToken, SESSION_LIFETIME, tokenHash } from "@veylo/auth";
-import { authorizeErasure } from "@veylo/db";
 import { type DeviceProof } from "@veylo/shared";
 import { rejectRestoredAccount } from "../account/erasure";
 import { currentSession, type Ctx, accounts, cookieName, cookie } from "../context";
@@ -57,20 +56,12 @@ export async function finishReauth(params: {
     newCounter,
     keys: verifiedKeys,
     enroll: !device.signPublicKey,
+    erasureRequestId: params.requestId,
   });
-  if (!rotated) throw new HTTPException(409, { message: "AUTH_RETRY" });
-  cookie(c, "session", raw, SESSION_LIFETIME / 1000);
-  if (
-    params.requestId &&
-    !(await authorizeErasure(c.env.DB, {
-      oldSessionId: id,
-      newSessionId: await tokenHash(raw),
-      userId,
-      requestId: params.requestId,
-    }))
-  ) {
-    throw new HTTPException(409, { message: "ERASURE_CONFLICT" });
+  if (!rotated) {
+    throw new HTTPException(409, { message: params.requestId ? "ERASURE_CONFLICT" : "AUTH_RETRY" });
   }
+  cookie(c, "session", raw, SESSION_LIFETIME / 1000);
   return c.json({ ok: true });
 }
 

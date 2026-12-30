@@ -1,6 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { finishAttachment, reserveAttachment } from "@veylo/db";
+import { deleteAttachmentObject, finishAttachment, reserveAttachment } from "@veylo/db";
 import { attachmentSchema, idSchema } from "@veylo/shared";
 import { type AvatarAttachment, workspaceProfileUpdateSchema } from "@veylo/shared/requests";
 import { erasureEnabled } from "../account/erasure";
@@ -23,7 +23,7 @@ export async function cleanupOrphanedProfileAvatars(
   await Promise.all(
     candidates
       .filter((row) => !remaining.has(row.objectKey))
-      .map((row) => c.env.FILES.delete(row.objectKey).catch(() => {})),
+      .map((row) => deleteAttachmentObject(c.env.DB, c.env.FILES, row.objectKey)),
   );
 }
 
@@ -112,7 +112,7 @@ export async function updateWorkspaceProfileHandler(c: Ctx) {
     if (!result.ok) return mapProfileFailure(c, result);
     committed = true;
     if (result.previousObjectKey) {
-      c.executionCtx.waitUntil(c.env.FILES.delete(result.previousObjectKey));
+      await deleteAttachmentObject(c.env.DB, c.env.FILES, result.previousObjectKey);
     }
     return c.json({ ok: true, revision: result.revision, updatedAt: result.updatedAt });
   } finally {

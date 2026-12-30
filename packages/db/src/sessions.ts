@@ -11,7 +11,14 @@ import {
   type SessionKeys,
 } from "./authorization";
 import { deviceRoomSession } from "./device-room-queries";
-import { deviceApprovalRequests, devices, passkeys, sessions, workspaceMembers } from "./schema";
+import {
+  deviceApprovalRequests,
+  devices,
+  erasures,
+  passkeys,
+  sessions,
+  workspaceMembers,
+} from "./schema";
 import { D1WorkspaceGrantRepository } from "./workspace-grants";
 
 type Rotation = {
@@ -22,6 +29,7 @@ type Rotation = {
   newCounter: number;
   keys: { signPublicKey: string; encryptPublicKey: string; keyFingerprint: string };
   enroll: boolean;
+  erasureRequestId?: string;
 };
 
 export class D1SessionRepository extends D1WorkspaceGrantRepository {
@@ -150,6 +158,8 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
     const { db, sessionId: id } = this;
     if (!id) throw new Error("SESSION_EXPIRED");
     const { userId, deviceId, nextId, keys, credential, newCounter, enroll } = input;
+    const { erasureRequestId } = input;
+    if (erasureRequestId !== undefined && nextId === id) return false;
     const keyGuard = enroll
       ? sql`d.sign_public_key is null and d.encrypt_public_key is null`
       : sql`d.sign_public_key = ${keys.signPublicKey} and d.encrypt_public_key = ${keys.encryptPublicKey}
@@ -174,6 +184,12 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
             eq(sessions.userId, userId),
             eq(sessions.deviceId, deviceId),
             liveSession,
+            erasureRequestId === undefined
+              ? undefined
+              : sql`exists (
+              select 1 from erasures e where e.user_id=${userId} and e.request_id=${erasureRequestId}
+              and e.session_id=${id} and e.device_id=${deviceId} and e.management_id=sessions.management_id
+              and e.phase='prepared' and e.expires_at>${databaseNow})`,
             sql`exists (select 1 from devices d where d.id = ${deviceId} and d.user_id = ${userId}
         and d.status = 'approved' and ${keyGuard})`,
             sql`exists (select 1 from passkeys p where p.id = ${credential.id}
@@ -192,6 +208,14 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
               .where(and(eq(devices.id, deviceId), committed)),
           ]
         : []),
+      ...(erasureRequestId === undefined
+        ? []
+        : [
+            db
+              .update(erasures)
+              .set({ phase: "authorized", sessionId: nextId })
+              .where(and(eq(erasures.requestId, erasureRequestId), committed)),
+          ]),
       // Manual confirmation may require fresh authentication after approval. Never transfer open requests.
       db
         .update(deviceApprovalRequests)

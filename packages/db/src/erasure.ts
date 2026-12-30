@@ -42,27 +42,34 @@ export async function prepareErasure(db: D1Database, sessionId: string, userId: 
 }
 
 type Request = { userId: string; requestId: string };
-export async function authorizeErasure(
-  db: D1Database,
-  input: Request & { oldSessionId: string; newSessionId: string },
-) {
-  const { userId, requestId, oldSessionId, newSessionId } = input;
-  if (oldSessionId === newSessionId) return false;
-  const result = await repo(db)
-    .update(erasures)
-    .set({ phase: "authorized", sessionId: newSessionId })
-    .where(sql`user_id=${userId} and request_id=${requestId} and session_id=${oldSessionId}
- and phase='prepared' and expires_at>${databaseNow} and ${sessionCondition(newSessionId, userId, REAUTH_LIFETIME)}
- and exists(select 1 from sessions s where s.id=${newSessionId} and s.device_id=erasures.device_id and s.management_id=erasures.management_id)`)
+type AuthorizedRequest = Request & { sessionId: string };
+
+function authorizedRequest({ userId, requestId, sessionId }: AuthorizedRequest) {
+  return sql`user_id=${userId} and request_id=${requestId} and session_id=${sessionId} and phase='authorized'`;
+}
+
+export async function isErasureAuthorized(db: D1Database, input: AuthorizedRequest) {
+  return !!(await repo(db)
+    .select({ id: erasures.requestId })
+    .from(erasures)
+    .where(authorizedRequest(input))
+    .get());
+}
+
+// Fence a delayed commit. A read alone cannot prove that the write won't still arrive.
+export async function cancelAuthorizedErasure(db: D1Database, input: AuthorizedRequest) {
+  const rows = await repo(db)
+    .delete(erasures)
+    .where(authorizedRequest(input))
     .returning({ id: erasures.requestId });
-  return result.length === 1;
+  return rows.length === 1;
 }
 
 export async function commitErasure(
   db: D1Database,
-  input: Request & { sessionId: string; workspaceIds: string[]; secretHash: string },
+  input: AuthorizedRequest & { workspaceIds: string[]; secretHash: string },
 ) {
-  const { userId, requestId, sessionId, workspaceIds, secretHash } = input;
+  const { userId, sessionId, workspaceIds, secretHash } = input;
   const result = await repo(db)
     .update(erasures)
     .set({
@@ -73,8 +80,7 @@ export async function commitErasure(
       deviceId: null,
       snapshot: null,
     })
-    .where(sql`user_id=${userId} and request_id=${requestId} and session_id=${sessionId}
- and phase='authorized' and expires_at>${databaseNow} and ${sessionCondition(sessionId, userId, REAUTH_LIFETIME)}
+    .where(sql`${authorizedRequest(input)} and expires_at>${databaseNow} and ${sessionCondition(sessionId, userId, REAUTH_LIFETIME)}
  and snapshot=${snapshot(userId)} and ${targets(userId)}=${JSON.stringify(workspaceIds)} and ${eligibility(userId)}`)
     .returning({ id: erasures.requestId });
   return result.length === 1;

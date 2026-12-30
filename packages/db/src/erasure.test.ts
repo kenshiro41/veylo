@@ -11,9 +11,9 @@ import {
 } from "./db.fixture";
 import {
   reserveAttachment,
+  deleteAttachmentObject,
   finishAttachment,
   prepareErasure,
-  authorizeErasure,
   commitErasure,
   erasureStatus,
   drainErasure,
@@ -28,25 +28,12 @@ async function prepare(user: Awaited<ReturnType<typeof register>>) {
   const userId = user.bundle.id;
   const request = await prepareErasure(d1, user.sessionHash, userId);
   if (!request) throw new Error("not prepared");
-  expect(
-    await authorizeErasure(d1, {
-      userId,
-      requestId: request.requestId,
-      oldSessionId: user.sessionHash,
-      newSessionId: user.sessionHash,
-    }),
-  ).toBe(false);
-  const next = rotation(user);
+  const db = new D1AccountRepository(d1, user.sessionHash);
+  const next = { ...rotation(user), erasureRequestId: request.requestId };
+  expect(await db.rotateSession({ ...next, nextId: user.sessionHash })).toBe(false);
   const input = { ...request, userId, sessionId: next.nextId, secretHash: "digest" };
   expect(await commitErasure(d1, { ...input, sessionId: user.sessionHash })).toBe(false);
-  expect(await new D1AccountRepository(d1, user.sessionHash).rotateSession(next)).toBe(true);
-  expect(
-    await authorizeErasure(d1, {
-      ...input,
-      oldSessionId: user.sessionHash,
-      newSessionId: next.nextId,
-    }),
-  ).toBe(true);
+  expect(await db.rotateSession(next)).toBe(true);
   return input;
 }
 it("revokes immediately, resumes after an R2 failure and never reuses a published cursor", async () => {
@@ -220,4 +207,67 @@ it("rejects a stale request even with a fresh approved session and leaves writes
   expect(await commitErasure(d1, input)).toBe(false);
   await new D1AccountRepository(d1, input.sessionId).assertAuthorized(input.userId);
   expect(await erasureStatus(d1, input.requestId, input.secretHash)).toBeNull();
+});
+
+it("reclaims a finished PUT after registration inspection failed without waiting for an active upload", async () => {
+  const user = await register();
+  const userId = user.bundle.id;
+  const key = userId + "/" + crypto.randomUUID();
+  const attempt = await reserveAttachment(d1, userId, key);
+  await finishAttachment(d1, attempt, "retry");
+  const input = await prepare(user);
+  expect(await commitErasure(d1, input)).toBe(true);
+  const removed: string[] = [];
+  expect(
+    await drainErasure(d1, {
+      delete: async (objectKey) => {
+        removed.push(objectKey);
+      },
+    }),
+  ).toBe(true);
+  expect(removed).toEqual([key]);
+  await drainErasure(d1, { delete: async () => {} });
+});
+
+it("drains failed avatar deletions immediately and forgets successful ones", async () => {
+  const user = await register();
+  const userId = user.bundle.id;
+  const vault = user.bundle.vaults[0];
+  const db = new D1AccountRepository(d1, user.sessionHash);
+  const keys: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const avatarId = crypto.randomUUID();
+    const objectKey = userId + "/avatar/" + avatarId;
+    keys.push(objectKey);
+    await db.updateAccountAvatar(userId, {
+      avatarId,
+      objectKey,
+      vaultId: vault.id,
+      keyVersion: 1,
+      bytes: 512,
+      encryptedAvatar: vault.master,
+    });
+  }
+  await db.deleteAccountAvatar(userId);
+  await deleteAttachmentObject(
+    d1,
+    {
+      delete: async () => {
+        throw new Error("offline");
+      },
+    },
+    keys[0],
+  );
+  await deleteAttachmentObject(d1, { delete: async () => {} }, keys[1]);
+  const input = await prepare(user);
+  expect(await commitErasure(d1, input)).toBe(true);
+  const removed: string[] = [];
+  const files = {
+    delete: async (key: string) => {
+      removed.push(key);
+    },
+  };
+  for (let i = 0; i < 5; i++) await drainErasure(d1, files);
+  expect(removed).toEqual([keys[0]]);
+  expect(await erasureStatus(d1, input.requestId, input.secretHash)).toBe("complete");
 });

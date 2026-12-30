@@ -1,6 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { finishAttachment, reserveAttachment } from "@veylo/db";
+import { deleteAttachmentObject, finishAttachment, reserveAttachment } from "@veylo/db";
 import { attachmentSchema, idSchema } from "@veylo/shared";
 import { accountAvatarDeleteSchema, accountAvatarUpdateSchema } from "@veylo/shared/requests";
 import { accounts, currentSession, type Ctx } from "../context";
@@ -52,7 +52,7 @@ export async function updateAccountAvatarHandler(c: Ctx) {
     }
     committed = true;
     if (result.previousObjectKey) {
-      c.executionCtx.waitUntil(c.env.FILES.delete(result.previousObjectKey));
+      await deleteAttachmentObject(c.env.DB, c.env.FILES, result.previousObjectKey);
     }
     return c.json({ ok: true });
   } finally {
@@ -69,7 +69,7 @@ export async function deleteAccountAvatarHandler(c: Ctx) {
   }
   const result = await accounts(c).deleteAccountAvatar(session.userId);
   if (result.previousObjectKey) {
-    c.executionCtx.waitUntil(c.env.FILES.delete(result.previousObjectKey));
+    await deleteAttachmentObject(c.env.DB, c.env.FILES, result.previousObjectKey);
   }
   return c.json({ ok: true });
 }

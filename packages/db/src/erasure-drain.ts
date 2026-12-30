@@ -23,10 +23,33 @@ export async function reserveAttachment(db: D1Database, userId: string, objectKe
   return id;
 }
 
-export async function finishAttachment(db: D1Database, id: string) {
+export async function finishAttachment(
+  db: D1Database,
+  id: string,
+  outcome: "done" | "retry" = "done",
+) {
+  // A finished PUT with uncertain registration still needs a key for eventual purge.
+  if (outcome === "retry") {
+    await repo(db)
+      .update(attachmentAttempts)
+      .set({ createdAt: 0 })
+      .where(sql`id=${id}`);
+    return;
+  }
   await repo(db)
     .delete(attachmentAttempts)
     .where(sql`id=${id}`);
+}
+
+// Keep a deletion receipt until R2 confirms removal. The erasure drain can
+// retry receipts left behind by a transient storage failure.
+export async function deleteAttachmentObject(db: D1Database, files: Files, objectKey: string) {
+  try {
+    await files.delete(objectKey);
+    await finishAttachment(db, "delete:" + objectKey);
+  } catch {
+    // The durable receipt survives either failure.
+  }
 }
 
 async function removeObjects(db: D1Database, files: Files, user: string) {
