@@ -908,3 +908,18 @@ it("preserves an existing snapshot when a different revision claims its confirme
   expect((await db.items.get(item.id))?.item).toEqual(item);
   expect(await db.revisions.count()).toBe(0);
 });
+
+it("rejects malformed terminal updates and later writes without advancing the trusted head", async () => {
+  const item = encryptedItem();
+  const navigation = { ...item.content, purged: true as const };
+  await expect(db.apply(syncEvent({ ...item, deleted: false, navigation }))).rejects.toThrow(
+    "不正な完全削除",
+  );
+  const terminal = { ...item, deleted: true, navigation };
+  await db.apply(syncEvent(terminal));
+  await expect(
+    db.apply(syncEvent(encryptedItem({ id: item.id, vaultId: item.vaultId }), 2)),
+  ).rejects.toThrow("完全削除");
+  expect(await db.items.get(item.id)).toMatchObject({ item: terminal, version: 1 });
+  expect((await db.meta.get(`sync-head:${item.vaultId}`))?.value).toBe(1);
+});

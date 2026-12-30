@@ -369,3 +369,19 @@ it("tracks both PUT attempts when a concurrent registration needs repair", async
 function secondVaultAccess<T extends object>(vault: T, outcome: "read-only" | "departed") {
   return outcome === "read-only" ? { ...vault, writable: false } : undefined;
 }
+
+it("cleans up a repair PUT when the registration was retired during upload", async () => {
+  const { id, vaultId, wrappedKey, content } = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const objectKey = `${userId}/${id}/${crypto.randomUUID()}`;
+  const registered = { id, vaultId, objectKey };
+  accounts.attachment
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(registered)
+    .mockResolvedValueOnce(registered)
+    .mockResolvedValue(undefined);
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect(
+    (await call("/files/" + id, { id, vaultId, keyVersion: 1, wrappedKey, content }, "PUT")).status,
+  ).toBe(409);
+  expect(files.delete).toHaveBeenCalledWith(objectKey);
+});

@@ -157,6 +157,7 @@ export class D1VaultRepository {
       .select(sql`select ${input.id}, ${input.userId}, ${input.vaultId},
       ${input.objectKey}, ${input.createdAt} from vaults v where v.id = ${input.vaultId}
       and v.user_id = ${input.userId} and v.deleted = 0 and v.key_version = ${keyVersion}
+      and not exists (select 1 from attachment_retirements r where r.id = ${input.id})
       and ${vaultAccessCondition(sql`v.user_id`, sql`v.id`, actorId, true)} and ${this.authorized(actorId)}`)
       .onConflictDoNothing();
     const [stored] = await this.db

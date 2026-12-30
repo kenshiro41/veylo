@@ -11,6 +11,7 @@ import { pushPage } from "./page-room-mutation";
 import { scopeRoom } from "./page-room-protocol";
 import { notifySaved } from "./sync-notification";
 import { upgradeSocket } from "./sync-socket";
+import { collectTrashAttachments } from "./trash-gc";
 
 export const syncRoutes = new Hono<AppEnv>();
 function limitTransfer(c: Ctx) {
@@ -96,4 +97,8 @@ syncRoutes.put("/api/files/:id", async (c) => {
 syncRoutes.get("/api/files/:id", async (c) => {
   await limitTransfer(c);
   return getAttachment(c);
+});
+syncRoutes.post("/api/trash/gc", async (c) => {
+  await limitTransfer(c);
+  return c.json(await collectTrashAttachments(c, await c.req.json()));
 });

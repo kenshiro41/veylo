@@ -43,6 +43,12 @@ it("projects independently encrypted navigation and preserves the legacy wire sh
   const item = encryptedItem();
   const legacyEvent = syncEvent(item);
   expect(navigationEvent(legacyEvent)).toEqual(legacyEvent);
+  const terminal = syncEvent({
+    ...item,
+    deleted: true,
+    navigation: { ...item.wrappedKey, purged: true },
+  });
+  expect(navigationEvent(terminal)).toEqual(terminal);
   const event = syncEvent({ ...item, navigation: item.wrappedKey });
   expect(navigationEvent(event)).toEqual({
     cursor: event.cursor,

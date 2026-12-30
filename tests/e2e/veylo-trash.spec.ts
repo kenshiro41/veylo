@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { createVault, registerFixtureHooks } from "../fixtures/browser/veylo.fixture";
+import { addBlankPage } from "../fixtures/browser/ui-regression.fixture";
+import {
+  createVault,
+  registerFixtureHooks,
+  human,
+  passkey,
+  register,
+} from "../fixtures/browser/veylo.fixture";
 
 registerFixtureHooks();
 
@@ -22,4 +29,43 @@ test("モバイル幅でゴミ箱を開き、オフラインでキーボード�
   await context.setOffline(false);
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(title).toBeVisible();
+});
+
+test("ゴミ箱からメモを完全削除できる", async ({ page }) => {
+  const recovery = await createVault(page);
+  await human(page);
+  await passkey(page, true);
+  await register(page, recovery);
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await page.getByRole("button", { name: "削除する", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "ゴミ箱" });
+  await expect(dialog.getByText("使い方")).toBeVisible();
+  await dialog.getByRole("button", { name: "完全削除", exact: true }).click();
+  await dialog.getByRole("button", { name: "完全に削除する", exact: true }).click();
+  await expect(dialog.getByText("ゴミ箱は空です")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "ゴミ箱" }).getByText("ゴミ箱は空です"),
+  ).toBeVisible();
+});
+
+test("端末専用保管庫で一括削除をキャンセルしてからゴミ箱を空にする", async ({ page }) => {
+  await createVault(page);
+  await addBlankPage(page);
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("button", { name: "削除", exact: true }).click();
+    await page.getByRole("button", { name: "削除する", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "ゴミ箱" });
+  const empty = dialog.getByRole("button", { name: "ゴミ箱を空にする" });
+  await empty.click();
+  await expect(dialog.getByText(/2件のメモ/)).toBeVisible();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(2);
+  await empty.click();
+  await dialog.getByRole("button", { name: "完全に削除する" }).click();
+  await expect(dialog.getByText("ゴミ箱は空です")).toBeVisible();
 });

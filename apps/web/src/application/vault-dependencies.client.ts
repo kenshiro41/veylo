@@ -176,7 +176,7 @@ export type VaultTrashDependencies = {
   documents: Pick<PageSession, "assertSaved">;
   reading: Pick<VaultReading, "assertPageIdentity" | "refresh">;
   scope: Pick<VaultScope, "notesVault" | "personalVault">;
-  sync: Pick<VaultSync, "hydratePages" | "syncInBackground">;
+  sync: Pick<VaultSync, "hydratePages" | "syncInBackground" | "syncNow">;
   transition: Pick<VaultTransitions, "assertNotLocked" | "assertOpenGeneration">;
 };
 

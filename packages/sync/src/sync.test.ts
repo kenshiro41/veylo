@@ -253,3 +253,36 @@ const failQuarantineWrite = (key: string) => {
 const failPersistence = () => {
   throw new DOMException("disk full", "QuotaExceededError");
 };
+
+it("preserves an offline edit separately when a verified terminal conflict retires its page", async () => {
+  const db = store();
+  const transport = server();
+  const trash = { ...encrypted(), deleted: true };
+  await db.apply(await transport.push({ id: trash.revisionId, item: trash, baseVersion: 0 }));
+  const local = encrypted(trash.id);
+  await db.save(local);
+  const terminal = encrypted(trash.id);
+  terminal.deleted = true;
+  terminal.navigation = { ...terminal.content, purged: true };
+  await transport.push({ id: terminal.revisionId, item: terminal, baseVersion: 1 });
+  await synchronize(
+    db,
+    { push: (mutation) => transport.push(mutation) },
+    undefined,
+    async () => "unauthenticated",
+  );
+  expect(await db.queue.get(local.revisionId)).toBeDefined();
+  await synchronize(
+    db,
+    { push: (mutation) => transport.push(mutation) },
+    undefined,
+    async () => true,
+  );
+  expect(await db.queue.count()).toBe(0);
+  expect(await db.conflicts.count()).toBe(0);
+  expect((await db.meta.get(`purged-draft:${vaultId}:${trash.id}`))?.value).toMatchObject({
+    item: local,
+  });
+  expect((await db.items.get(trash.id))?.item).toEqual(terminal);
+  await expect(db.save(local)).rejects.toThrow("完全削除");
+});

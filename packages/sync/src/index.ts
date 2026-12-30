@@ -8,7 +8,12 @@ import {
   conflictSchema,
   encryptedItemSchema,
 } from "@veylo/shared";
-import { assertConflictVersion, type LocalStore, type LocalRevision } from "@veylo/storage";
+import {
+  retirePage,
+  assertConflictVersion,
+  type LocalStore,
+  type LocalRevision,
+} from "@veylo/storage";
 type SyncTransport = Pick<typeof api.v1.sync, "pull" | "push"> & {
   canPush?: (item: EncryptedItem) => Promise<boolean>;
 };
@@ -95,6 +100,16 @@ async function recordConflict(
       const local = await assertConflictVersion(db, conflict, mutation.baseVersion);
       if (validation === false) {
         await db.quarantine(remote, conflict.version);
+        return;
+      }
+      if (
+        local &&
+        remote.navigation?.purged &&
+        remote.deleted &&
+        validate &&
+        conflict.version > local.version
+      ) {
+        await retirePage(db, remote, conflict.version);
         return;
       }
       if (local) {

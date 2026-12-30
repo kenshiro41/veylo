@@ -17,6 +17,13 @@ import {
 } from "./index";
 registerFixtureHooks();
 it.for([
+  [
+    "purged",
+    (a: Awaited<ReturnType<typeof encryptItem>>) => ({
+      ...a,
+      navigation: { ...a.wrappedKey, purged: true },
+    }),
+  ],
   ["deleted", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, deleted: true })],
   ["id", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, id: crypto.randomUUID() })],
   ["keyVersion", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, keyVersion: 2 })],

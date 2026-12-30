@@ -4,7 +4,10 @@ import { decodeItemPayload, encodeItemPayload } from "./payload";
 import { encoder, random, aes, seal, open } from "./primitives";
 
 const itemAAD = (
-  e: Pick<EncryptedItem, "id" | "vaultId" | "revisionId" | "keyVersion" | "updatedAt" | "deleted">,
+  e: Pick<
+    EncryptedItem,
+    "id" | "vaultId" | "revisionId" | "keyVersion" | "updatedAt" | "deleted" | "navigation"
+  >,
   purpose: string,
 ) =>
   JSON.stringify([
@@ -17,19 +20,36 @@ const itemAAD = (
     e.keyVersion,
     e.updatedAt,
     e.deleted,
+    ...(e.navigation?.purged ? ["purged"] : []),
   ]);
 type PageMetadataRef = Pick<EncryptedItem, "id" | "vaultId" | "keyVersion" | "deleted">;
-const pageMetadataAAD = (e: PageMetadataRef) =>
-  JSON.stringify(["veylo", 1, "page-navigation", e.vaultId, e.id, e.keyVersion, e.deleted]);
-export function encryptPageMetadata(key: CryptoKey, ref: PageMetadataRef, value: unknown) {
-  return seal(key, encoder.encode(JSON.stringify(value)), pageMetadataAAD(ref));
+const pageMetadataAAD = (ref: PageMetadataRef, purged?: true) =>
+  JSON.stringify([
+    "veylo",
+    1,
+    "page-navigation",
+    ref.vaultId,
+    ref.id,
+    ref.keyVersion,
+    ref.deleted,
+    ...(purged ? ["purged"] : []),
+  ]);
+export function encryptPageMetadata(
+  key: CryptoKey,
+  ref: PageMetadataRef,
+  value: unknown,
+  purged?: true,
+) {
+  return seal(key, encoder.encode(JSON.stringify(value)), pageMetadataAAD(ref, purged));
 }
 export async function decryptPageMetadata(
   key: CryptoKey,
-  ref: PageMetadataRef & { navigation: Envelope },
+  ref: PageMetadataRef & { navigation: Envelope & { purged?: true } },
 ): Promise<unknown> {
   return JSON.parse(
-    new TextDecoder().decode(await open(key, ref.navigation, pageMetadataAAD(ref))),
+    new TextDecoder().decode(
+      await open(key, ref.navigation, pageMetadataAAD(ref, ref.navigation.purged)),
+    ),
   );
 }
 export async function encryptItem(
@@ -40,7 +60,7 @@ export async function encryptItem(
     id: string,
     value: unknown,
     deleted?: boolean,
-    navigation?: Envelope,
+    navigation?: EncryptedItem["navigation"],
   ]
 ): Promise<EncryptedItem> {
   const meta = {
@@ -50,6 +70,7 @@ export async function encryptItem(
     cryptoVersion: 1 as const,
     keyVersion,
     updatedAt: Date.now(),
+    ...(navigation ? { navigation } : {}),
     deleted,
   };
   const raw = random();
@@ -59,7 +80,6 @@ export async function encryptItem(
     payload = encodeItemPayload(value);
     return v.parse(encryptedItemSchema, {
       ...meta,
-      ...(navigation ? { navigation } : {}),
       wrappedKey: await seal(vmk, raw, itemAAD(meta, "item-key")),
       content: await seal(key, payload, itemAAD(meta, "content")),
     });

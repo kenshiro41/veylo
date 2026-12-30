@@ -35,7 +35,8 @@ const navigationPrevious = sql<number | null>`case when navigation_changed = 1 t
   order by prev.cursor desc limit 1
 ), 0) end`;
 const historyItem = sql`${schema.syncEvents.ciphertext}`.mapWith(schema.syncEvents.ciphertext);
-const navigationItem = sql`case when json_type(ciphertext, '$.navigation') = 'object' then
+const navigationItem = sql`case when json_type(ciphertext, '$.navigation') = 'object'
+  and json_extract(ciphertext, '$.navigation.purged') is not 1 then
   json_object('id', item_id, 'vaultId', json_extract(ciphertext, '$.vaultId'),
     'keyVersion', json_extract(ciphertext, '$.keyVersion'), 'deleted',
     json(case when json_extract(ciphertext, '$.deleted') then 'true' else 'false' end),
@@ -43,7 +44,9 @@ const navigationItem = sql`case when json_type(ciphertext, '$.navigation') = 'ob
   else ciphertext end`.mapWith((value: string) => {
   const data: unknown = JSON.parse(value);
   const compact = v.safeParse(navigationEventSchema.pipe[1].entries.page, data);
-  return compact.success ? compact.output : v.parse(encryptedItemSchema, data);
+  return compact.success && !compact.output.navigation.purged
+    ? compact.output
+    : v.parse(encryptedItemSchema, data);
 });
 function assertHistoryAccess(
   state: { approved: unknown; ownerId: unknown; checkpoint: number | null } | undefined,
@@ -109,6 +112,13 @@ export class D1ItemRepository implements ItemRepository {
           or json_extract(previous.ciphertext, '$.deleted', '$.keyVersion', '$.navigation') is not ${navigation})
       from vaults v left join sync_events previous on previous.cursor = ${latestPageCursor(e.id)}
       where ${writableVault} and coalesce(previous.version, 0) = ${mutation.baseVersion}
+        and json_extract(previous.ciphertext, '$.navigation.purged') is not 1
+        and ${
+          e.navigation?.purged
+            ? sql`v.user_id = ${actorId} and v.kind in ('notes','workspace')
+          and ${Number(e.deleted)} = 1 and json_extract(previous.ciphertext, '$.deleted') = 1`
+            : sql`1`
+        }
         and (previous.cursor is null or (previous.user_id = v.user_id and previous.vault_id = v.id))`)
       .onConflictDoNothing({ target: schema.syncEvents.mutationId })
       .returning({
@@ -342,3 +352,4 @@ export { schema, eq };
 export { prepareErasure, authorizeErasure, commitErasure, erasureStatus } from "./erasure";
 export { drainErasure } from "./erasure-drain";
 export { reserveAttachment, finishAttachment } from "./erasure-drain";
+export { retireAttachments } from "./attachment-retirement";

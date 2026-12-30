@@ -62,8 +62,7 @@ async function uploadAttachment(c: Ctx, asset: Attachment, ownerId: string, obje
       if (current.keyVersion !== asset.keyVersion || !(await db.attachment(id))) {
         throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
       } // Another request may have registered the same immutable attachment first.
-      const repair = await storeImmutableAttachment(c, id, objectKey, asset);
-      if (repair.attempt) await finishAttachment(c.env.DB, repair.attempt);
+      await repairAttachment(c, asset, objectKey);
     }
   } finally {
     const registered = await db.attachment(id);
@@ -110,4 +109,17 @@ export async function getAttachment(c: Ctx) {
     throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
   }
   return c.json(asset);
+}
+
+async function repairAttachment(c: Ctx, asset: Attachment, objectKey: string) {
+  const { id } = asset;
+  const repair = await storeImmutableAttachment(c, id, objectKey, asset);
+  // A concurrent retirement can win between the registration check and a repair PUT.
+  const retired =
+    repair.created && (await accounts(c).attachment(id))?.objectKey !== repair.objectKey;
+  if (retired) {
+    await c.env.FILES.delete(repair.objectKey);
+  }
+  if (repair.attempt) await finishAttachment(c.env.DB, repair.attempt);
+  if (retired) throw new HTTPException(409, { message: "ATTACHMENT_RETIRED" });
 }

@@ -235,7 +235,7 @@ export const criticalTargets: CriticalTarget[] = [
     "replacement": "event.version >= current.version"
   },
   {
-    "file": "packages/storage/src/index.ts",
+    "file": "packages/storage/src/conflicts.ts",
     "snippet": "stored.item.revisionId !== event.item.revisionId",
     "mutator": "ConditionalExpression",
     "original": "event.version === stored.version &&\n    !pending &&\n    stored.item.revisionId !== event.item.revisionId",

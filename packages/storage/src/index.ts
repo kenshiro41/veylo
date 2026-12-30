@@ -11,7 +11,7 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
-import { readSaveBase } from "./conflicts";
+import { superseded, retirePage, readSaveBase } from "./conflicts";
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
   acknowledgeRevisionRecords,
@@ -28,7 +28,12 @@ import {
   type RevisionPage,
 } from "./revisions";
 export * from "./accounts";
-export { assertConflictVersion, saveConflictDraft, StaleLocalRevisionError } from "./conflicts";
+export {
+  retirePage,
+  assertConflictVersion,
+  saveConflictDraft,
+  StaleLocalRevisionError,
+} from "./conflicts";
 export {
   latestConfirmedRevision,
   pendingDraftKeyVersion,
@@ -91,21 +96,6 @@ interface Meta {
 }
 function latestVersion(...records: ({ version: number } | undefined)[]) {
   return Math.max(...records.map((record) => record?.version ?? 0));
-}
-function superseded(
-  event: SyncEvent,
-  stored: Pick<LocalItem, "id" | "item" | "version"> | undefined,
-  pending: boolean,
-) {
-  if (!stored || event.version > stored.version) return false;
-  if (
-    event.version === stored.version &&
-    !pending &&
-    stored.item.revisionId !== event.item.revisionId
-  ) {
-    throw new Error("同期データの差し替えを検出しました");
-  }
-  return true;
 }
 export class LocalStore extends Dexie {
   items!: EntityTable<LocalItem, "id">;
@@ -214,6 +204,7 @@ export class LocalStore extends Dexie {
         item.id,
         expectedRevision,
       );
+      if (previous?.item.navigation?.purged) throw new Error("完全削除されたページです");
       await this.revisions.put(
         await createPendingRevision(this.revisions, item, pending, { baseVersion, localOrder }),
       );
@@ -300,6 +291,12 @@ export class LocalStore extends Dexie {
         const applicable = await this.shouldApply(event, current);
         if (!applicable) return;
         const { known } = applicable;
+        if (current?.item.navigation?.purged) throw new Error("完全削除されたページです");
+        if (event.item.navigation?.purged) {
+          if (!event.item.deleted) throw new Error("不正な完全削除です");
+          await retirePage(this, event.item, event.version);
+          return;
+        }
         const pending = await this.queue
           .where("item.id")
           .equals(event.item.id)

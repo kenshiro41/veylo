@@ -1,7 +1,7 @@
 import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { d1 } from "../../../tests/fixtures/d1";
 import { registerFixtureHooks, accounts, register, mutation } from "./db.fixture";
-import { D1ItemRepository } from "./index";
+import { D1ItemRepository, retireAttachments } from "./index";
 registerFixtureHooks();
 it("authorizes each history page against the current session and membership", async () => {
   const owner = await register();
@@ -22,8 +22,16 @@ it("authorizes each history page against the current session and membership", as
     .run();
   const history = new D1ItemRepository(d1, member.sessionHash);
   const shared = mutation(workspaceId);
+  shared.item.deleted = true;
   const saved = await history.push(owner.bundle.id, shared, member.bundle.id);
   expect(saved).toMatchObject({ ok: true, event: { version: 1, mutationId: shared.id } });
+  const purge = mutation(workspaceId, shared.item.id, 1);
+  purge.item.deleted = true;
+  purge.item.navigation = { ...purge.item.content, purged: true };
+  expect(await history.push(owner.bundle.id, purge, member.bundle.id)).toMatchObject({
+    ok: false,
+    version: 1,
+  });
   await d1
     .prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ?")
     .bind(workspaceId)
@@ -119,4 +127,62 @@ it("updates a page without reading through its previous revisions", async () => 
   expect(details).toContain("INDEX events_item_version (item_id=?)");
   expect(details).toContain("INTEGER PRIMARY KEY (rowid=?)");
   expect(details).not.toMatch(/\bSCAN (previous|sync_events|prev|write_budgets)\b/);
+});
+
+it("only retires a matching deleted head and prevents resurrection without removing history", async () => {
+  const owner = await register();
+  const userId = owner.bundle.id;
+  const vaultId = owner.bundle.vaults[0].id;
+  const repository = new D1ItemRepository(d1, owner.sessionHash);
+  const first = mutation(vaultId);
+  first.item.deleted = false;
+  await repository.push(userId, first);
+  const id = first.item.id;
+  const purge = mutation(vaultId, id, 1);
+  purge.item.deleted = true;
+  purge.item.navigation = { ...purge.item.content, purged: true };
+  expect(await repository.push(userId, purge)).toMatchObject({ ok: false, version: 1 });
+  const trash = mutation(vaultId, id, 1);
+  trash.item.deleted = true;
+  await repository.push(userId, trash);
+  expect(await repository.push(userId, purge)).toMatchObject({ ok: false, version: 2 });
+  purge.baseVersion = 2;
+  const saved = await repository.push(userId, purge);
+  expect(saved).toMatchObject({ ok: true, event: { version: 3 } });
+  expect(await repository.push(userId, purge)).toEqual(saved);
+  assert(saved.ok);
+  const assetId = crypto.randomUUID();
+  const file = {
+    id: assetId,
+    userId,
+    vaultId,
+    objectKey: `${userId}/${assetId}/${crypto.randomUUID()}`,
+    createdAt: Date.now(),
+  };
+  await accounts.addAttachment(file);
+  const collect = (cursor: number) =>
+    retireAttachments(d1, { id: owner.sessionHash, userId }, { vaultId, cursor, ids: [assetId] });
+  expect(await collect(saved.event.cursor - 1)).toEqual([]);
+  const other = crypto.randomUUID();
+  await d1
+    .prepare(
+      "insert into devices (id,user_id,token_hash,name,status,created_at,last_seen_at) values (?,?,?,'second','approved',1,1)",
+    )
+    .bind(other, userId, crypto.randomUUID())
+    .run();
+  expect(await collect(saved.event.cursor)).toEqual([]);
+  await d1.prepare("update devices set status='revoked' where id=?").bind(other).run();
+  expect(await accounts.attachment(assetId)).toEqual(file);
+  expect(await collect(saved.event.cursor)).toEqual([{ id: assetId, objectKey: file.objectKey }]);
+  expect(await accounts.attachment(assetId)).toBeUndefined();
+  await accounts.addAttachment(file);
+  expect(await accounts.attachment(assetId)).toBeUndefined();
+  expect(await repository.push(userId, mutation(vaultId, id, 3))).toMatchObject({
+    ok: false,
+    version: 3,
+  });
+  expect((await repository.pull(userId, 0)).events).toHaveLength(3);
+  expect((await repository.pullStream(userId, 0)).events.at(-1)).toMatchObject({
+    item: purge.item,
+  });
 });

@@ -128,7 +128,7 @@ export const { watchVault, watchDevices } = features.connections;
 export const { capture: capturePageRead } = features.offline;
 export const { hydratePages } = features.sync;
 export const { checkOfflinePage, fetchOfflinePage } = features.offline;
-export const { listTrash, restoreTrash } = features.trash;
+export const { listTrash, restoreTrash, purgeTrash } = features.trash;
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();
   if (state.phase !== "open" || !state.bundle || !runtime.store) return Promise.resolve([]);

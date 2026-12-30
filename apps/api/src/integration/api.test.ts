@@ -1,4 +1,5 @@
 import { vi, expect, it } from "vite-plus/test";
+vi.mock("../sync/trash-gc", () => ({ drainTrashAttachments: vi.fn() }));
 vi.mock("@veylo/db", async () => {
   const { accounts, items } = await import("./api-mocks");
   return {

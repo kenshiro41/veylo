@@ -421,3 +421,18 @@ it("normalizes structured error codes on ApiError and checks them safely with is
     isApiErrorCode({ status: 401, data: { error: "DEVICE_REVOKED" } }, "DEVICE_REVOKED", 401),
   ).toBe(false);
 });
+
+it("posts the reference scan checkpoint and validates retired attachment IDs", async () => {
+  const body = { vaultId: crypto.randomUUID(), cursor: 7, ids: [crypto.randomUUID()] };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ removed: body.ids }))
+    .mockResolvedValueOnce(Response.json({ removed: [42] }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await api.v1.files.collect(body)).toEqual({ removed: body.ids });
+  expect(fetch.mock.calls[0]).toEqual([
+    "/api/trash/gc",
+    expect.objectContaining({ method: "POST", body: JSON.stringify(body) }) as unknown,
+  ]);
+  await expect(api.v1.files.collect(body)).rejects.toThrow();
+});

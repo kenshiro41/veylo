@@ -293,6 +293,8 @@ export const api = {
       push: async (mutation: Mutation) => v.parse(eventSchema, await request("/sync", mutation)),
     },
     files: {
+      collect: async (body: { vaultId: string; cursor: number; ids: string[] }) =>
+        v.parse(v.object({ removed: v.array(v.string()) }), await request("/trash/gc", body)),
       get: async (id: string, signal?: AbortSignal) =>
         v.parse(attachmentSchema, await get(`/files/${id}`, signal)),
       put: async (id: string, asset: Attachment) => {
