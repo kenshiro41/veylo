@@ -59,7 +59,7 @@ function prefix(type: string, props: Record<string, unknown>) {
   }
 }
 
-function attachmentPaths(files: Map<string, string>) {
+function attachmentPaths(files: Map<string, string>, source: string) {
   return function attachment(url: string, name: string) {
     const ref = url.replace(/^#file=/u, "veylo-file:");
     if (!isVeyloFileUrl(ref)) {
@@ -68,7 +68,7 @@ function attachmentPaths(files: Map<string, string>) {
     }
     const id = ref.slice("veylo-file:".length);
     const existing = files.get(id);
-    if (existing) return existing;
+    if (existing) return relativePath(source, existing);
     if (files.size >= 256) throw new RangeError();
     const base = safeName(name);
     const suffix = /\.(?:png|jpe?g|gif|webp|pdf|mp[34]|wav|mov|webm|txt)$/iu.test(base)
@@ -76,25 +76,60 @@ function attachmentPaths(files: Map<string, string>) {
       : ".bin";
     const path = "assets/" + (files.size + 1) + "-" + base + suffix;
     files.set(id, path);
-    return path;
+    return relativePath(source, path);
   };
 }
 
-export function pageMarkdown(page: Item, vaultId: string) {
-  const files = new Map<string, string>();
+export function markdownName(page: Item) {
+  return safeName(page.title || "無題のページ") + "-" + page.id;
+}
+
+function relativePath(from: string, to: string) {
+  const directory = from.split("/").slice(0, -1);
+  const target = to.split("/");
+  let common = 0;
+  while (common < directory.length && directory[common] === target[common]) common++;
+  return "../".repeat(directory.length - common) + target.slice(common).join("/");
+}
+
+function pageReference(
+  href: string,
+  vaultId: string,
+  source: string,
+  paths?: ReadonlyMap<string, string>,
+) {
+  const target = parseInternalPageTarget(href, {
+    currentWorkspaceId: vaultId,
+    baseUrl: paths && typeof location !== "undefined" ? location.href : undefined,
+  });
+  if (!target) return;
+  const destination = paths?.get(target);
+  return destination ? relativePath(source, destination) : "#page=" + target;
+}
+
+function externalLink(href: string, label: string) {
+  if (!/^https?:\/\//iu.test(href) || !URL.canParse(href)) return;
+  const url = new URL(href);
+  if (url.username || url.password) return;
+  return "[" + label + "](<" + url.href.replaceAll("|", "%7C") + ">)";
+}
+
+export function pageMarkdown(
+  page: Item,
+  vaultId: string,
+  paths?: ReadonlyMap<string, string>,
+  files = new Map<string, string>(),
+) {
+  const source = paths?.get(page.id) ?? "";
   let reduced = false;
-  const attachment = attachmentPaths(files);
+  const attachment = attachmentPaths(files, source);
   function link(href: string, label: string) {
     const path = attachment(href, "file");
     if (path) return "[" + label + "](" + path + ")";
-    const target = parseInternalPageTarget(href, { currentWorkspaceId: vaultId });
-    if (target) return "[" + label + "](#page=" + target + ")";
-    if (/^https?:\/\//iu.test(href) && URL.canParse(href)) {
-      const url = new URL(href);
-      if (!url.username && !url.password) {
-        return "[" + label + "](<" + url.href.replaceAll("|", "%7C") + ">)";
-      }
-    }
+    const reference = pageReference(href, vaultId, source, paths);
+    if (reference) return "[" + label + "](" + reference + ")";
+    const external = externalLink(href, label);
+    if (external) return external;
     reduced = true;
     return label;
   }
@@ -151,5 +186,5 @@ export function pageMarkdown(page: Item, vaultId: string) {
   }
   const title = page.title || "無題のページ";
   const markdown = "# " + literal(title) + "\n\n" + blocks(page.blocks, 0) + "\n";
-  return { markdown, files, reduced, name: safeName(title) + "-" + page.id };
+  return { markdown, files, reduced, name: markdownName(page) };
 }

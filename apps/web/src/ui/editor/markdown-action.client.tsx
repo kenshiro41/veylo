@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { downloadMarkdown } from "@/application/pages/markdown-download.client";
+import type { MarkdownRange } from "@/application/pages/markdown-paths";
 import { Button } from "@/ui/primitives/button.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
@@ -7,6 +8,7 @@ import styles from "./document.module.css";
 
 function useMarkdownDownload(pageId: string, close: () => void) {
   const active = useRef<AbortController | null>(null);
+  const [range, setRange] = useState<MarkdownRange>("page");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   useEffect(() => () => active.current?.abort(), []);
@@ -21,7 +23,9 @@ function useMarkdownDownload(pageId: string, close: () => void) {
     setBusy(true);
     setMessage("");
     try {
-      const reduced = await downloadMarkdown(pageId, controller);
+      const reduced = await downloadMarkdown(pageId, controller, range, (done, total) =>
+        setMessage(done === total ? "ZIP を作成中…" : `${done} / ${total} ページを変換しました`),
+      );
       if (reduced) setMessage("一部のリンクやブロックを省略してダウンロードを開始しました。");
       else close();
     } catch (error) {
@@ -39,13 +43,31 @@ function useMarkdownDownload(pageId: string, close: () => void) {
       setBusy(false);
     }
   };
-  return { busy, message, cancel, start };
+  const changeRange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const value = event.currentTarget.value;
+    if (value === "page" || value === "subtree" || value === "workspace") setRange(value);
+    setMessage("");
+  };
+  return { range, changeRange, busy, message, cancel, start };
 }
 function MarkdownDialog({ pageId, close }: { pageId: string; close: () => void }) {
-  const { busy, message, cancel, start } = useMarkdownDownload(pageId, close);
+  const { range, changeRange, busy, message, cancel, start } = useMarkdownDownload(pageId, close);
   return (
     <Dialog title="Markdownを書き出す" close={cancel}>
-      <p>このページだけを暗号化されていない平文で保存します。添付がある場合は ZIP にまとめます。</p>
+      <label className={styles.sharing}>
+        書き出す範囲
+        <select disabled={busy} value={range} onChange={changeRange}>
+          <option value="page">このページのみ</option>
+          <option value="subtree">このページとすべての子ページ</option>
+          <option value="workspace">ワークスペース全体</option>
+        </select>
+      </label>
+      <p>
+        暗号化されていない平文で保存します。
+        {range === "page"
+          ? "添付がある場合は ZIP にまとめます。"
+          : "添付を含めて ZIP にまとめます。"}
+      </p>
       <p>一部の書式やリンクは失われます。復元には暗号化バックアップを使ってください。</p>
       {message && <output>{message}</output>}
       <div className={styles.actions}>

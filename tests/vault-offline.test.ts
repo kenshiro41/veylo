@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import { assert, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import { downloadMarkdown } from "@/application/pages/markdown-download.client";
@@ -22,6 +23,21 @@ import { currentDb, initial, mockApi, registerFixtureHooks } from "./vault.fixtu
 
 registerFixtureHooks();
 
+async function reopenWithSocket(vaultId: string) {
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  const session = testSession();
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const socket = new VaultSocket(
+    { session, changed: vi.fn(), status: vi.fn(), failed: vi.fn(), accessChanged: vi.fn() },
+    vaultId,
+  );
+  socket.selective = true;
+  socket.read = async (cursor) => ({ events: [], more: false, cursor });
+  runtime.socket = socket;
+  return session;
+}
+
 async function remotePage() {
   const vaultId = initial.bundle.vaults[0].id;
   const key = requireValue(initial.keys.get(vaultId));
@@ -39,17 +55,7 @@ async function remotePage() {
     await encryptPage(key, { id, vaultId, keyVersion: 1, deleted: false }, page),
   );
   await currentDb().apply(event);
-  await lockVault();
-  await openVault(initial.recoveryKey);
-  const session = testSession();
-  vi.stubGlobal("WebSocket", FakeSocket);
-  const socket = new VaultSocket(
-    { session, changed: vi.fn(), status: vi.fn(), failed: vi.fn(), accessChanged: vi.fn() },
-    vaultId,
-  );
-  socket.selective = true;
-  socket.read = async (cursor) => ({ events: [], more: false, cursor });
-  runtime.socket = socket;
+  const session = await reopenWithSocket(vaultId);
   useVault.setState({ session });
   const controller = new AbortController();
   const check = () => checkOfflinePage(id, controller.signal);
@@ -210,5 +216,115 @@ it("does not download an incomplete archive when offline", async () => {
   });
   const create = vi.spyOn(URL, "createObjectURL");
   await expect(downloadMarkdown(id, controller)).rejects.toThrow();
+  expect(create).not.toHaveBeenCalled();
+});
+
+async function remoteHierarchy() {
+  const vaultId = initial.bundle.vaults[0].id;
+  const key = requireValue(initial.keys.get(vaultId));
+  const parent = { ...createItem(), title: "Parent" };
+  const attachment = await encryptAttachment(key, vaultId, 1, new Uint8Array([7, 8, 9]));
+  const child = {
+    ...createItem(parent.id),
+    title: "Child",
+    blocks: [
+      { type: "paragraph", content: "child body" },
+      {
+        type: "paragraph",
+        content: [{ type: "link", href: `#page=${parent.id}`, content: "parent" }],
+      },
+      { type: "file", props: { name: "child.txt", url: "veylo-file:" + attachment.id } },
+    ],
+  };
+  const excluded = {
+    ...createItem(),
+    title: "Excluded",
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "link",
+            href: `${location.origin}/${vaultId}/pages/${child.id}`,
+            content: "child",
+          },
+        ],
+      },
+    ],
+  };
+  const events = await Promise.all(
+    [parent, child, excluded].map(async (page, index) =>
+      syncEvent(
+        await encryptPage(key, { id: page.id, vaultId, keyVersion: 1, deleted: false }, page),
+        1,
+        index + 1,
+      ),
+    ),
+  );
+  for (const event of events) await currentDb().apply(event);
+  const session = await reopenWithSocket(vaultId);
+  useVault.setState({
+    session,
+    selected: parent.id,
+    workspaceId: vaultId,
+    items: [parent, child, excluded],
+  });
+  return { parent, child, excluded, attachment };
+}
+
+it("exports a selected page subtree as a hierarchy ZIP and excludes sibling roots", async () => {
+  const { parent, child, attachment } = await remoteHierarchy();
+  mockApi(() => attachment);
+  const create = vi.spyOn(URL, "createObjectURL");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const result = await downloadMarkdown(parent.id, new AbortController(), "subtree");
+  expect(result).toBe(false);
+  expect(click).toHaveBeenCalledTimes(1);
+  const file = create.mock.calls[0]?.[0];
+  assert(file instanceof File);
+  expect(file.name).toBe(`Parent-${parent.id}.zip`);
+  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  expect(Object.keys(entries).toSorted()).toEqual(
+    [
+      `Parent-${parent.id}.md`,
+      `Parent-${parent.id}/Child-${child.id}.md`,
+      "assets/1-child.txt",
+    ].toSorted(),
+  );
+  const childMarkdown = new TextDecoder().decode(
+    entries[`Parent-${parent.id}/Child-${child.id}.md`],
+  );
+  expect(childMarkdown).toContain("child body");
+  expect(childMarkdown).toContain(`../Parent-${parent.id}.md`);
+  expect(childMarkdown).toContain("(../assets/1-child.txt)");
+  expect(entries["assets/1-child.txt"]).toEqual(new Uint8Array([7, 8, 9]));
+});
+
+it("exports every page in the workspace while preserving hierarchy", async () => {
+  const { parent, child, excluded, attachment } = await remoteHierarchy();
+  mockApi(() => attachment);
+  const create = vi.spyOn(URL, "createObjectURL");
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await downloadMarkdown(parent.id, new AbortController(), "workspace");
+  const file = create.mock.calls[0]?.[0];
+  assert(file instanceof File);
+  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  const outside = new TextDecoder().decode(entries[`Excluded-${excluded.id}.md`]);
+  expect(outside).toContain(`[child](Parent-${parent.id}/Child-${child.id}.md)`);
+  expect(Object.keys(entries)).toEqual(
+    expect.arrayContaining([
+      `Parent-${parent.id}.md`,
+      `Parent-${parent.id}/Child-${child.id}.md`,
+      `Excluded-${excluded.id}.md`,
+    ]),
+  );
+});
+
+it("never publishes a partial ZIP when a child body is unavailable offline", async () => {
+  const { parent, child } = await remoteHierarchy();
+  runtime.socket = undefined;
+  useVault.setState({ uncachedPages: new Set([child.id]) });
+  const create = vi.spyOn(URL, "createObjectURL");
+  await expect(downloadMarkdown(parent.id, new AbortController(), "subtree")).rejects.toThrow();
   expect(create).not.toHaveBeenCalled();
 });

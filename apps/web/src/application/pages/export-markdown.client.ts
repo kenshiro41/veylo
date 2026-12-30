@@ -6,39 +6,68 @@ import {
   exportAttachment,
   hydratePages,
   pageDocument,
+  useVault,
 } from "@/application/vault.client";
+import { requireValue } from "@veylo/shared";
+import { markdownPaths, type MarkdownRange } from "./markdown-paths";
 import { pageDeleted, readPage } from "./page-crdt.client";
 import { pageMarkdown } from "./page-markdown";
 
 type ReadScope = ReturnType<typeof capturePageRead>;
+type Entries = Record<string, Uint8Array<ArrayBuffer>>;
 
-async function packagePage(output: ReturnType<typeof pageMarkdown>, scope: ReadScope) {
-  const { name, markdown, files } = output;
-  const text = new TextEncoder().encode(markdown);
-  const entries: Record<string, Uint8Array<ArrayBuffer>> = { [name + ".md"]: text };
-  let size = text.length;
+function archiveFile(entries: Entries, name: string) {
+  const archive = zipSync(entries, { level: 0 });
   try {
-    if (size > 5 * 1024 * 1024) throw new RangeError();
-    if (!files.size) return new File([text], name + ".md", { type: "text/markdown;charset=utf-8" });
-    for (const [id, path] of files) {
-      scope.assertCurrent();
-      const bytes = await exportAttachment(id, scope);
-      entries[path] = bytes;
-      size += bytes.length;
-      if (size > 32 * 1024 * 1024) throw new RangeError();
-    }
-    scope.assertCurrent();
-    const archive = zipSync(entries, { level: 0 });
-    try {
-      return new File([archive], name + ".zip", { type: "application/zip" });
-    } finally {
-      archive.fill(0);
-    }
+    return new File([archive], name + ".zip", { type: "application/zip" });
   } finally {
-    for (const bytes of Object.values(entries)) bytes.fill(0);
+    archive.fill(0);
   }
 }
 
+async function packagePages(
+  scope: ReadScope,
+  paths: Map<string, string>,
+  entries: Entries,
+  { range, progress }: { range: MarkdownRange; progress?: (done: number, total: number) => void },
+) {
+  const files = new Map<string, string>();
+  let size = 0;
+  let reduced = false;
+  let done = 0;
+
+  for (const [id, path] of paths) {
+    scope.assertCurrent();
+    const page = await ensurePageDocument(id);
+    scope.assertCurrent();
+    if (pageDeleted(page)) throw new Error("削除済みのページです");
+    const output = pageMarkdown(
+      readPage(page),
+      scope.vaultId,
+      range === "page" ? undefined : paths,
+      files,
+    );
+    reduced ||= output.reduced;
+    const bytes = new TextEncoder().encode(output.markdown);
+    entries[path] = bytes;
+    size += bytes.length;
+    if (bytes.length > 5 * 1024 * 1024 || size > 32 * 1024 * 1024) throw new RangeError();
+    if (range === "page" && !files.size) {
+      return { file: new File([bytes], path, { type: "text/markdown;charset=utf-8" }), reduced };
+    }
+    progress?.(++done, paths.size);
+  }
+  for (const [id, path] of files) {
+    scope.assertCurrent();
+    const bytes = await exportAttachment(id, scope);
+    entries[path] = bytes;
+    size += bytes.length;
+    if (size > 32 * 1024 * 1024) throw new RangeError();
+  }
+  scope.assertCurrent();
+  const name = range === "workspace" ? "workspace" : requireValue(paths.get(scope.id)).slice(0, -3);
+  return { file: archiveFile(entries, name), reduced };
+}
 function download(file: File) {
   const link = document.createElement("a");
   link.download = file.name;
@@ -55,18 +84,41 @@ function download(file: File) {
   }
 }
 
-export async function exportMarkdown(scope: ReadScope) {
+export async function exportMarkdown(
+  scope: ReadScope,
+  range: MarkdownRange,
+  progress?: (done: number, total: number) => void,
+) {
   const { id, assertCurrent } = scope;
   assertCurrent();
-  await hydratePages([id]);
+  const paths = markdownPaths(useVault.getState().items, id, range);
+  await hydratePages([...paths.keys()]);
   assertCurrent();
-  const page = await ensurePageDocument(id);
+  const selected = await ensurePageDocument(id);
   assertCurrent();
-  if (pageDeleted(page)) throw new Error("削除済みのページです");
-  const output = pageMarkdown(readPage(page), scope.vaultId);
-  const file = await packagePage(output, scope);
-  assertCurrent();
-  if (pageDocument(id) !== page || pageDeleted(page)) throw new Error("ページが変更されました");
-  download(file);
-  return output.reduced;
+  const entries: Entries = {};
+  try {
+    const { file, reduced } = await packagePages(scope, paths, entries, { range, progress });
+    assertCurrent();
+    const state = useVault.getState();
+    const current = markdownPaths(state.items, id, range);
+    if (pageDocument(id) !== selected || paths.size !== current.size) {
+      throw new Error("ページ一覧が変更されました");
+    }
+    for (const [target, path] of paths) {
+      // Idle documents can be evicted while reading a large workspace.
+      const page = runtime.pageDocuments.get(target);
+      if (
+        current.get(target) !== path ||
+        state.uncachedPages.has(target) ||
+        (page && pageDeleted(page))
+      ) {
+        throw new Error("ページが変更されました");
+      }
+    }
+    download(file);
+    return reduced;
+  } finally {
+    for (const bytes of Object.values(entries)) bytes.fill(0);
+  }
 }
