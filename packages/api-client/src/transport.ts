@@ -13,9 +13,7 @@ export type TurnstileWait =
       manualRetry: boolean;
     };
 
-export type RequestOptions =
-  | AbortSignal
-  | { signal?: AbortSignal; retryDeadline?: number; cache?: "no-cache" };
+export type RequestOptions = AbortSignal | { signal?: AbortSignal; retryDeadline?: number };
 type TurnstileHandler = (sitekey: string, wait: TurnstileWait) => Promise<void>;
 
 let turnstileHandler: TurnstileHandler | undefined;
@@ -132,15 +130,43 @@ function normalizeOptions(options?: RequestOptions) {
   return options instanceof AbortSignal ? { signal: options, retryDeadline: undefined } : options;
 }
 
+// Share immutable ciphertext only. Session, authorization and sync reads need fresh responses.
+const fileReads = new Map<string, Promise<unknown>>();
+let writes = 0;
+
 export async function request(
   path: string,
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
   options?: RequestOptions,
 ): Promise<unknown> {
-  const { signal, retryDeadline, cache } = normalizeOptions(options) ?? {};
+  if (method === "GET") return performRequest(path, body, method, options);
+  // A write can change the session (including logout) or remove a file.
+  fileReads.clear();
+  writes++;
+  try {
+    return await performRequest(path, body, method, options);
+  } finally {
+    writes--;
+  }
+}
+
+async function performRequest(
+  path: string,
+  body: unknown,
+  method: string,
+  options?: RequestOptions,
+) {
+  const { signal, retryDeadline } = normalizeOptions(options) ?? {};
   const init = requestInit(body, method);
-  if (cache) init.cache = cache;
+  if (
+    method === "GET" &&
+    (path.startsWith("/files/") ||
+      path.startsWith("/account/avatar/") ||
+      /^\/workspaces\/[^/]+\/members\/[^/]+\/avatar\//.test(path))
+  ) {
+    init.cache = "no-cache";
+  }
   let result = await send(path, init, signal);
   let sitekey = requiredSitekey(path, result);
   let replayed = false;
@@ -161,8 +187,14 @@ export async function request(
   return result.data;
 }
 export function get(path: string, signal?: AbortSignal): Promise<unknown> {
-  return request(path, undefined, "GET", signal);
-}
-export function getAttachment(path: string, signal?: AbortSignal): Promise<unknown> {
-  return request(path, undefined, "GET", { signal, cache: "no-cache" });
+  if (signal || writes || !path.startsWith("/files/")) {
+    return request(path, undefined, "GET", signal);
+  }
+  const pending = fileReads.get(path);
+  if (pending) return pending;
+  const read = request(path).finally(() => {
+    if (fileReads.get(path) === read) fileReads.delete(path);
+  });
+  fileReads.set(path, read);
+  return read;
 }

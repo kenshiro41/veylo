@@ -90,10 +90,6 @@ function tamperPushEvent<
   return event;
 }
 
-function otherItem<T extends { id: string }>(firstId: string, a: T, b: T): T {
-  return firstId === a.id ? b : a;
-}
-
 function createFlakyPaginatedPull<T extends { revisionId: string }>(a: T, b: T, cursors: number[]) {
   let fail = true;
   return async (cursor: number) => {
@@ -217,22 +213,26 @@ it("rejects an acknowledgement for an inconsistent queued revision", async () =>
 });
 it("skips a queued snapshot superseded by an edit before its turn to send", async () => {
   const db = store();
-  const a = encrypted();
-  const b = encrypted();
-  await db.save(a);
-  await db.save(b);
-  const first = (await db.queue.toArray())[0];
-  const second = otherItem(first.item.id, a, b);
-  const edited = { ...second, revisionId: crypto.randomUUID() };
+  for (let i = 0; i < 5; i++) await db.save(encrypted());
+  const pending = await db.queue.toArray();
+  const edited = { ...pending[4].item, revisionId: crypto.randomUUID() };
   const transport = server();
+  let edit: ReturnType<typeof db.save> | undefined;
+  let active = 0;
+  let peak = 0;
   await synchronize(db, {
     ...transport,
     async push(m) {
-      await db.save(edited);
-      return transport.push(m);
+      peak = Math.max(peak, ++active);
+      edit ??= db.save(edited);
+      await edit;
+      const event = await transport.push(m);
+      active--;
+      return event;
     },
   });
-  expect(transport.events).toHaveLength(1);
+  expect(peak).toBe(4);
+  expect(transport.events).toHaveLength(4);
   expect((await db.queue.toArray())[0].item).toStrictEqual(edited);
   await synchronize(db, transport);
   expect(transport.events.at(-1)?.item).toStrictEqual(edited);

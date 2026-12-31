@@ -498,6 +498,24 @@ it("calls versioned auth, account, and device endpoints with validation", async 
   await api.v1.sessions.revoke();
 });
 
+it("shares only simultaneous file reads without caller signals and forgets them on logout", async () => {
+  const { fileId, asset } = createEndpointFixtures();
+  const first = Promise.withResolvers<Response>();
+  const fetch = vi.fn(async () => Response.json(asset)).mockReturnValueOnce(first.promise);
+  vi.stubGlobal("fetch", fetch);
+  const files = api.v1.files;
+  const reads = [files.get(fileId), files.get(fileId)];
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await files.get(fileId, new AbortController().signal)).toStrictEqual(asset);
+  await api.v1.logout();
+  expect(await files.get(fileId)).toStrictEqual(asset);
+  expect(fetch).toHaveBeenCalledTimes(4);
+  first.resolve(Response.json({}, { status: 404 }));
+  for (const read of reads) await expect(read).rejects.toMatchObject({ status: 404 });
+  expect(await files.get(fileId)).toStrictEqual(asset);
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
 it("calls versioned file and workspace endpoints and rejects invalid payloads or aborted signals", async () => {
   const f = createEndpointFixtures();
   const signal = new AbortController().signal;
