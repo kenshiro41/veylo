@@ -504,6 +504,10 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   stubApiRoutes(f);
 
   expect(await api.v1.files.get(f.fileId, signal)).toStrictEqual(f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/files/${f.fileId}`,
+    expect.objectContaining({ cache: "no-cache" }),
+  );
   await api.v1.files.put(f.fileId, f.asset);
   expect(await api.v1.workspaces.list(signal)).toStrictEqual([f.workspace]);
   await api.v1.workspaces.create(f.workspace);

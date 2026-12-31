@@ -15,6 +15,7 @@ vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).weba
 import { tokenHash } from "@veylo/auth";
 import { encryptedItem } from "../../../../tests/fixtures/encrypted"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import {
+  storedFile,
   registerFixtureHooks,
   accounts,
   webauthn,
@@ -61,13 +62,13 @@ it("rejects old-generation file writes and fences metadata registration against 
   expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(422);
   expect(files.put).toHaveBeenCalledWith(
     expect.stringMatching(new RegExp(`^${userId}/${asset.id}/2/[0-9a-f-]{36}$`)) as unknown,
-    expect.any(String) as unknown,
+    expect.any(Uint8Array) as unknown,
     expect.any(Object) as unknown,
   );
   accounts.attachment.mockResolvedValueOnce({ objectKey: `${userId}/${asset.id}` });
   expect((await call(`/files/${asset.id}`, { ...asset, keyVersion: 2 }, "PUT")).status).toBe(409);
 });
-it("validates attachment ownership, path identity and stored JSON before returning bytes", async () => {
+it("validates attachment ownership, path identity and conditional streaming", async () => {
   const item = encryptedItem();
   const asset = {
     id: item.id,
@@ -90,17 +91,17 @@ it("validates attachment ownership, path identity and stored JSON before returni
     status: 404,
     body: { error: "ATTACHMENT_NOT_FOUND" },
   });
-  accounts.attachment.mockResolvedValue({
+  accounts.readableAttachment.mockResolvedValue({
     vaultId: asset.vaultId,
     objectKey: `${userId}/${asset.id}`,
   });
-  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
   expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
     status: 200,
     body: asset,
   });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
-  accounts.vault.mockImplementationOnce(async () => {});
+  accounts.readableAttachment.mockResolvedValueOnce(undefined);
   expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
     status: 404,
     body: { error: "ATTACHMENT_NOT_FOUND" },
@@ -111,8 +112,22 @@ it("validates attachment ownership, path identity and stored JSON before returni
     body: { error: "ATTACHMENT_STORAGE_MISSING" },
   });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
-  files.get.mockResolvedValueOnce({ text: async () => "{" });
-  expect((await call(`/files/${asset.id}`)).status).toBe(400);
+  const path = `/files/${asset.id}`;
+  const raw = JSON.stringify(asset, null, 2);
+  files.get.mockResolvedValueOnce(storedFile(raw));
+  const streamed = await call(path, undefined, "GET", { "If-None-Match": '"other"' });
+  expect(streamed.headers.get("Cache-Control")).toBe("private, no-cache");
+  expect(streamed.headers.get("ETag")).toBe('"etag"');
+  expect(streamed.headers.get("Content-Type")).toContain("application/json");
+  expect(await streamed.text()).toBe(raw);
+  for (const tag of ['"etag"', '"other", W/"etag"', "*"]) {
+    files.get.mockResolvedValueOnce(storedFile(raw));
+    const cached = await call(path, undefined, "GET", { "If-None-Match": tag });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get("ETag")).toBe('"etag"');
+    expect(cached.headers.get("Cache-Control")).toBe("private, no-cache");
+    expect(cached.body).toBeNull();
+  }
   expect((await call("/files/invalid")).status).toBe(400);
 });
 it("issues single-use registration challenges with secure production cookie attributes", async () => {

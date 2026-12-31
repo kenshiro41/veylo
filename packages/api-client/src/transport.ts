@@ -13,7 +13,9 @@ export type TurnstileWait =
       manualRetry: boolean;
     };
 
-export type RequestOptions = AbortSignal | { signal?: AbortSignal; retryDeadline?: number };
+export type RequestOptions =
+  | AbortSignal
+  | { signal?: AbortSignal; retryDeadline?: number; cache?: "no-cache" };
 type TurnstileHandler = (sitekey: string, wait: TurnstileWait) => Promise<void>;
 
 let turnstileHandler: TurnstileHandler | undefined;
@@ -136,8 +138,9 @@ export async function request(
   method = body === undefined ? "GET" : "POST",
   options?: RequestOptions,
 ): Promise<unknown> {
-  const { signal, retryDeadline } = normalizeOptions(options) ?? {};
+  const { signal, retryDeadline, cache } = normalizeOptions(options) ?? {};
   const init = requestInit(body, method);
+  if (cache) init.cache = cache;
   let result = await send(path, init, signal);
   let sitekey = requiredSitekey(path, result);
   let replayed = false;
@@ -159,4 +162,7 @@ export async function request(
 }
 export function get(path: string, signal?: AbortSignal): Promise<unknown> {
   return request(path, undefined, "GET", signal);
+}
+export function getAttachment(path: string, signal?: AbortSignal): Promise<unknown> {
+  return request(path, undefined, "GET", { signal, cache: "no-cache" });
 }

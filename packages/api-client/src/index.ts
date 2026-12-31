@@ -73,6 +73,7 @@ import { shares } from "./shares";
 import {
   ApiError,
   get,
+  getAttachment,
   isApiErrorCode,
   isTurnstileFailure,
   request,
@@ -197,7 +198,7 @@ export const api = {
           await request("/account/display-name", body);
         },
       },
-      avatar: createAccountAvatarApi({ get, request }),
+      avatar: createAccountAvatarApi({ get: getAttachment, request }),
       recoveryKey: {
         options: async () =>
           v.parse(deviceChallengeSchema, await request("/account/recovery-key/options", {})),
@@ -296,7 +297,7 @@ export const api = {
       collect: async (body: { vaultId: string; cursor: number; ids: string[] }) =>
         v.parse(v.object({ removed: v.array(v.string()) }), await request("/trash/gc", body)),
       get: async (id: string, signal?: AbortSignal) =>
-        v.parse(attachmentSchema, await get(`/files/${id}`, signal)),
+        v.parse(attachmentSchema, await getAttachment(`/files/${id}`, signal)),
       put: async (id: string, asset: Attachment) => {
         await request(`/files/${id}`, asset, "PUT");
       },
@@ -349,7 +350,7 @@ export const api = {
         await request("/workspaces/join", body);
       },
       profile: {
-        update: createWorkspaceProfileApi({ get, request }).update,
+        update: createWorkspaceProfileApi({ get: getAttachment, request }).update,
       },
       members: {
         list: async (workspaceId: string, signal?: AbortSignal) =>
@@ -357,7 +358,7 @@ export const api = {
             v.array(workspaceMemberSchema),
             await get(`/workspaces/${workspaceId}/members`, signal),
           ),
-        avatar: createWorkspaceProfileApi({ get, request }).avatar,
+        avatar: createWorkspaceProfileApi({ get: getAttachment, request }).avatar,
         update: async (workspaceId: string, memberId: string, body: WorkspaceMemberUpdateBody) => {
           await request(`/workspaces/${workspaceId}/members/${memberId}`, body, "PUT");
         },
