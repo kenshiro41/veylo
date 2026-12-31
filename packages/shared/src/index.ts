@@ -171,7 +171,7 @@ export const workspaceAccessSchema = checkedObject({
   wrappedKey: envelopeSchema,
 });
 export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
-export const workspaceMemberProfileSchema = checkedObject({
+const workspaceMemberProfileSchema = checkedObject({
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   revision: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   ciphertext: workspaceProfileEnvelopeSchema,

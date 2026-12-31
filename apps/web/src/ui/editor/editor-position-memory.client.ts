@@ -5,7 +5,7 @@ import { type QuickOpenScopeBoundary, quickOpenScopeChanged } from "@/ui/panel";
 
 const MAX_REMEMBERED_PAGES = 64;
 
-export type EditorPositionScope = QuickOpenScopeBoundary & {
+type EditorPositionScope = QuickOpenScopeBoundary & {
   phase: string;
 };
 
@@ -125,7 +125,7 @@ export function createEditorPositionMemory(): EditorPositionMemory {
   };
 }
 
-export const editorPositionMemory = createEditorPositionMemory();
+const editorPositionMemory = createEditorPositionMemory();
 
 let lifecycleBound = false;
 
@@ -142,12 +142,12 @@ function ensureLifecycleBound() {
   }
 }
 
-export function savePageEditorPosition(pageId: string, position: SavedEditorPosition): void {
+function savePageEditorPosition(pageId: string, position: SavedEditorPosition): void {
   ensureLifecycleBound();
   editorPositionMemory.save(pageId, position, useVault.getState());
 }
 
-export function readPageEditorPosition(pageId: string): SavedEditorPosition | null {
+function readPageEditorPosition(pageId: string): SavedEditorPosition | null {
   ensureLifecycleBound();
   return editorPositionMemory.read(pageId, useVault.getState());
 }
