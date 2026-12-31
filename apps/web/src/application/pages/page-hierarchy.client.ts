@@ -36,7 +36,7 @@ export function copyPage(
 ) {
   const state = useVault.getState();
   const page = runtime.pageDocuments.get(id);
-  if ((mode !== "useTemplate" && state.selected !== id) || state.uncachedPages.has(id) || !page) {
+  if ((mode === "saveTemplate" && state.selected !== id) || state.uncachedPages.has(id) || !page) {
     throw new Error("ページ本文を読み込んでから複製してください");
   }
   const source = requireValue(runtime.crdt).readPage(page);
@@ -89,7 +89,7 @@ export function stageHierarchy(
   scope: { vault: VaultTarget; assertScope: () => void },
   { changes, deletedId }: { changes: Item[]; deletedId?: string },
 ) {
-  const { items } = useVault.getState();
+  const { items, selected } = useVault.getState();
   const previous = new Map(items.map((page) => [page.id, page]));
   const replacements = new Map(changes.map((page) => [page.id, page]));
   const removal = deletedId && changes.length > 1 ? new Set(replacements.keys()) : undefined;
@@ -112,7 +112,13 @@ export function stageHierarchy(
   const next = items
     .filter((page) => page.id !== deletedId)
     .map((page) => replacements.get(page.id) ?? page);
-  useVault.setState({ items: next, ...(deletedId ? { selected: next.at(0)?.id ?? null } : {}) });
+  const keepSelected = Boolean(
+    selected && selected !== deletedId && next.some((page) => page.id === selected),
+  );
+  useVault.setState({
+    items: next,
+    ...(deletedId && !keepSelected ? { selected: next.at(0)?.id ?? null } : {}),
+  });
   return entries;
 }
 
@@ -150,14 +156,14 @@ export async function afterPageFlush(
       throw new Error("保管庫はロックされています");
     }
   };
+  await runtime.flushWrites();
+  assertScope();
   if (loadBody) {
     await actions.sync.hydratePages([id]);
     assertScope();
     await actions.reading.ensurePageDocument(id);
     assertScope();
   }
-  await runtime.flushWrites();
-  assertScope();
   if (runtime.changingWorkspace) throw new Error("ワークスペースの処理中です");
   assertWorkspaceWritable();
   const current = useVault.getState();

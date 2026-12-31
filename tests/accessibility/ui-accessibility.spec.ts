@@ -519,6 +519,19 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     test("ゴミ箱の一覧・復元・削除確認ダイアログを検査する", async ({ page }, info) => {
       await createVault(page);
+      const rowMenuTrigger = page.getByRole("button", {
+        name: "ページ操作メニュー",
+        exact: true,
+      });
+      await rowMenuTrigger.focus();
+      await page.keyboard.press("Enter");
+      const rowMenu = page.getByRole("menu", { name: "使い方の操作メニュー", exact: true });
+      await expect(rowMenu).toBeVisible();
+      await checkAccessibility(page, info, "page-tree-row-menu", colorScheme);
+      await page.keyboard.press("Escape");
+      await expect(rowMenu).toBeHidden();
+      await expect(rowMenuTrigger).toBeFocused();
+
       await page.getByRole("button", { name: "削除", exact: true }).click();
       const deleteDialog = page.getByRole("dialog", {
         name: "このページを削除しますか？",

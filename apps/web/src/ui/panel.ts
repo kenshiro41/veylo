@@ -19,8 +19,8 @@ export type Panel =
   | null;
 
 export type PanelFocus = RefObject<HTMLElement | null>;
-export type PanelReturn = { origin: HTMLElement };
-export type SidebarPanel = (panel: Panel, origin: HTMLButtonElement) => void;
+export type PanelReturn = { origin: HTMLElement; targetPageId?: string };
+export type SidebarPanel = (panel: Panel, origin: HTMLButtonElement, targetPageId?: string) => void;
 export type OpenPanel = (panel: Panel, returnTo?: PanelReturn) => void;
 
 export type SessionBoundary = Pick<Session, "userId" | "deviceId" | "approved">;
@@ -74,7 +74,10 @@ export function resetPanelOnChange(
     return current === "restore" ? current : null;
   }
   if (
-    (current === "quick-open" || current === "trash" || current === "offline") &&
+    (current === "quick-open" ||
+      current === "trash" ||
+      current === "offline" ||
+      current === "delete") &&
     quickOpenScopeChanged(previous, state)
   ) {
     return null;

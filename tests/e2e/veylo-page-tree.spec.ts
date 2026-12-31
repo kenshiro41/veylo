@@ -7,6 +7,7 @@ import {
   unlockPasskey,
 } from "../fixtures/browser/veylo.fixture";
 import { notionZip } from "../fixtures/notion-export";
+import { requireValue } from "../fixtures/required";
 registerFixtureHooks();
 test("階層を開閉し、親子関係を保ってページ順を変更・保存する", async ({ page }) => {
   await createVault(page);
@@ -110,4 +111,123 @@ test("Notion ZIPをオフラインで取り込み、階層・内部リンク・�
   await page.locator('[data-testid="page-link"]').filter({ hasText: "取り込み後の編集" }).click();
   await expect(page.locator(".bn-editor table")).toContainText("タスク, 1");
   await context.setOffline(false);
+});
+
+test("ページツリー行の操作メニューから子ページ作成・お気に入り・複製・ゴミ箱へ移動を実行できる", async ({
+  page,
+}) => {
+  await createVault(page);
+  const title = page.getByLabel("ページタイトル");
+  const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  await title.fill("対象ページ");
+  await editor.click();
+  await page.keyboard.type("複製対象の本文");
+  await expect(editor).toContainText("複製対象の本文");
+
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  await title.fill("閲覧中ページ");
+  await expect(title).toHaveValue("閲覧中ページ");
+
+  const pageRow = (name: string) =>
+    page
+      .locator('[data-testid="page-row"]')
+      .filter({ has: page.getByTestId("page-link-title").getByText(name, { exact: true }) });
+  const targetRow = pageRow("対象ページ");
+  const targetMenuTrigger = targetRow.getByRole("button", {
+    name: "ページ操作メニュー",
+    exact: true,
+  });
+
+  // Hover reveals row menu and toggles favorite without switching away from 閲覧中ページ.
+  await targetRow.hover();
+  await expect(targetMenuTrigger).toHaveCSS("opacity", "1");
+  await targetMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "お気に入りに追加", exact: true }).click();
+  await expect(title).toHaveValue("閲覧中ページ");
+  await page.getByRole("button", { name: "お気に入り", exact: true }).click();
+  await expect(page.locator('[data-testid="page-link-title"]')).toHaveText([
+    "使い方",
+    "対象ページ",
+  ]);
+  await page.getByRole("button", { name: /すべてのメモ/ }).click();
+
+  // Keyboard open duplicates non-selected page with its body.
+  await targetMenuTrigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("menu", { name: "対象ページの操作メニュー", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("menuitem", { name: "複製", exact: true }).click();
+  await expect(title).toHaveValue("対象ページのコピー");
+  await expect(editor).toContainText("複製対象の本文");
+
+  // Create child page directly from 対象ページ's row menu.
+  await targetRow.hover();
+  await targetMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "子ページを作成", exact: true }).click();
+  await expect(title).toHaveValue("無題のページ");
+  await title.fill("メニュー作成の子");
+  await expect(page.getByRole("button", { name: /^親ページ / })).toHaveText("対象ページ");
+
+  // Move non-selected 対象ページのコピー to trash via row menu; cancel preserves row, confirm deletes without changing active page.
+  const copyRow = pageRow("対象ページのコピー");
+  const copyMenuTrigger = copyRow.getByRole("button", {
+    name: "ページ操作メニュー",
+    exact: true,
+  });
+  await copyRow.hover();
+  await copyMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "ゴミ箱へ移動", exact: true }).click();
+  const deleteDialog = page.getByRole("dialog", { name: "このページを削除しますか？" });
+  await expect(deleteDialog).toContainText("「対象ページのコピー」をゴミ箱に移動し");
+  await deleteDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect(deleteDialog).toHaveCount(0);
+  await expect(copyMenuTrigger).toBeFocused();
+  await expect(copyRow).toBeVisible();
+
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "ゴミ箱へ移動", exact: true }).click();
+  await deleteDialog.getByRole("button", { name: "削除する", exact: true }).click();
+  await expect(deleteDialog).toHaveCount(0);
+  await expect(copyRow).toHaveCount(0);
+  await expect(title).toHaveValue("メニュー作成の子");
+
+  // Persist across lock/unlock.
+  await page.getByRole("button", { name: "ロック", exact: true }).click();
+  await unlockPasskey(page);
+  await expect(page.locator('[data-testid="page-link-title"]')).toHaveText([
+    "使い方",
+    "対象ページ",
+    "メニュー作成の子",
+    "閲覧中ページ",
+  ]);
+});
+
+test.describe("モバイル幅でのページツリー行メニュー", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("ホバーなしで44px操作ボタンからページ操作を実行できる", async ({ page }) => {
+    await createVault(page);
+    await page.getByRole("button", { name: "メニュー", exact: true }).click();
+    const sidebar = page.getByRole("dialog", { name: "サイドバー" });
+    const link = sidebar.locator('[data-testid="page-link"]').first();
+    const trigger = sidebar
+      .getByRole("button", { name: "ページ操作メニュー", exact: true })
+      .first();
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveCSS("opacity", "1");
+
+    const linkBox = requireValue(await link.boundingBox());
+    const triggerBox = requireValue(await trigger.boundingBox());
+    expect(triggerBox.width).toBeGreaterThanOrEqual(44);
+    expect(triggerBox.height).toBeGreaterThanOrEqual(44);
+    expect(triggerBox.x).toBeGreaterThanOrEqual(linkBox.x + linkBox.width - 1);
+
+    await trigger.tap();
+    const menu = page.getByRole("menu", { name: "使い方の操作メニュー", exact: true });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "子ページを作成", exact: true }).tap();
+    await expect(sidebar.locator('[data-testid="page-link"]')).toHaveCount(2);
+  });
 });

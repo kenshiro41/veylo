@@ -7,6 +7,7 @@ import {
   type Backup,
   type EncryptedItem,
   type Attachment,
+  type Envelope,
   type Workspace,
 } from "@veylo/shared";
 import { checkedObject } from "@veylo/shared/validation";
@@ -135,13 +136,23 @@ export async function decryptAttachment(keys: Unlocked, asset: Attachment) {
     raw.fill(0);
   }
 }
+function sameEnvelope(a?: Envelope, b?: Envelope) {
+  return a?.v === b?.v && a?.iv === b?.iv && a?.data === b?.data;
+}
+
 function assertBackupConfirmedPage(draft: EncryptedItem, confirmed: EncryptedItem) {
   if (confirmed.id !== draft.id || confirmed.vaultId !== draft.vaultId) {
     throw new Error("バックアップの確定ページ情報が不正です");
   }
   if (
     confirmed.revisionId === draft.revisionId &&
-    JSON.stringify(confirmed) !== JSON.stringify(draft)
+    (confirmed.keyVersion !== draft.keyVersion ||
+      confirmed.updatedAt !== draft.updatedAt ||
+      confirmed.deleted !== draft.deleted ||
+      confirmed.navigation?.purged !== draft.navigation?.purged ||
+      !sameEnvelope(confirmed.navigation, draft.navigation) ||
+      !sameEnvelope(confirmed.wrappedKey, draft.wrappedKey) ||
+      !sameEnvelope(confirmed.content, draft.content))
   ) {
     throw new Error("バックアップの確定ページ情報が不正です");
   }
@@ -264,6 +275,18 @@ function backupArchive(segments: Backup["history"]) {
     },
   };
 }
+const BACKUP_BATCH_SIZE = 4;
+
+async function verifyBatches<T>(entries: T[], verify: (entry: T) => Promise<void>) {
+  for (let i = 0; i < entries.length; i += BACKUP_BATCH_SIZE) {
+    // Wait for every in-flight decryption to finish its cleanup before rejecting.
+    const results = await Promise.allSettled(entries.slice(i, i + BACKUP_BATCH_SIZE).map(verify));
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+}
+
 export async function verifyBackup(input: unknown, recoveryKey: string) {
   const backup = v.parse(backupSchema, input);
   const archive = backupArchive(backup.history);
@@ -284,11 +307,15 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
     throw new Error("バックアップの改ざんを検出しました");
   }
   assertBackupPendingPages(backup);
-  for (const item of backup.items) await decryptItem(itemKey(keys, item), item);
-  for (const { confirmed } of backup.pendingPages ?? []) {
+  await verifyBatches(backup.items, async (item) => {
+    await decryptItem(itemKey(keys, item), item);
+  });
+  await verifyBatches(backup.pendingPages ?? [], async ({ confirmed }) => {
     if (confirmed) await decryptItem(itemKey(keys, confirmed.item), confirmed.item);
-  }
-  for (const asset of backup.attachments) (await decryptAttachment(keys, asset)).fill(0);
+  });
+  await verifyBatches(backup.attachments, async (asset) => {
+    (await decryptAttachment(keys, asset)).fill(0);
+  });
   return { backup, keys };
 }
 export * from "./device-migration";
