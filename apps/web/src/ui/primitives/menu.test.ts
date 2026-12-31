@@ -659,7 +659,7 @@ it("does not seed a safe triangle from stale mouse coordinates after keyboard re
     x: Math.round(betaRect.right - 12),
     y: Math.round(betaRect.top + betaRect.height / 2),
   };
-  await moveMouse(gammaPoint, betaRightPoint, 2);
+  await moveMouse(gammaPoint, betaRightPoint, 3);
   expect(betaMouseMoves).toBeGreaterThanOrEqual(1);
   await expect.element(alpha1).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
