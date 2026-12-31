@@ -46,7 +46,17 @@ const beforeAllFixture1 = async () => {
   bucket = await requireValue(runtime).getR2Bucket("FILES");
   env = {
     DB: db,
-    FILES: bucket,
+    FILES: {
+      async get(key) {
+        const file = await bucket.get(key);
+        if (!file) return null;
+        // Miniflare exposes R2 streams through a cross-runtime proxy in Bun.
+        const blob = new Blob([await file.arrayBuffer()]);
+        return { body: blob.stream(), httpEtag: file.httpEtag, text: () => blob.text() };
+      },
+      put: (key, value, options) => bucket.put(key, value, options),
+      delete: (key) => bucket.delete(key),
+    },
     APP_ORIGIN: origin,
     RP_ID: new URL(origin).hostname,
     TURNSTILE_SITE_KEY: "0x4audit-site-key",

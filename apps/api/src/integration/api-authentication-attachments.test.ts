@@ -1,6 +1,15 @@
 import { vi, expect, it } from "vite-plus/test";
 import { encryptedItem } from "../../../../tests/fixtures/encrypted";
-import { registerFixtureHooks, accounts, bundle, userId, files, call, result } from "./api.fixture";
+import {
+  storedFile,
+  registerFixtureHooks,
+  accounts,
+  bundle,
+  userId,
+  files,
+  call,
+  result,
+} from "./api.fixture";
 
 vi.mock("@veylo/db", async () => (await import("./api-mocks")).repositories);
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
@@ -21,7 +30,7 @@ it.for([
       wrappedKey: item.wrappedKey,
       content: item.content,
     };
-    accounts.assertAuthorized.mockRejectedValueOnce(new Error(error));
+    accounts.attachmentForUpload.mockRejectedValueOnce(new Error(error));
     expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toStrictEqual({
       status,
       body: { error },
@@ -42,7 +51,7 @@ it("accepts an identical concurrently registered attachment and preserves its R2
   const objectKey = `${userId}/${item.id}`;
   accounts.attachment.mockResolvedValue({ vaultId: item.vaultId, objectKey });
   accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
-  files.get.mockResolvedValue({ text: async () => JSON.stringify(asset) });
+  files.get.mockResolvedValue(storedFile(JSON.stringify(asset)));
   expect((await call(`/files/${item.id}`, asset, "PUT")).status).toBe(200);
   expect(files.put).not.toHaveBeenCalled();
   expect(files.delete).not.toHaveBeenCalled();

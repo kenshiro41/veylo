@@ -3,19 +3,20 @@ import * as v from "valibot";
 import { finishAttachment, reserveAttachment } from "@veylo/db";
 import { type Attachment, attachmentSchema, idSchema } from "@veylo/shared";
 import { erasureEnabled } from "../account/erasure";
+import { attachmentEncoder, downloadAttachment } from "../attachment-storage";
 import { currentSession, type Ctx, accounts } from "../context";
 
 async function storeImmutableAttachment(c: Ctx, objectKey: string, asset: Attachment) {
   const db = accounts(c);
-  await db.assertAuthorized(currentSession(c).userId);
-  const registered = await db.attachment(asset.id);
+  const registered = await db.attachmentForUpload(currentSession(c).userId, asset.id);
   if (registered && registered.vaultId !== asset.vaultId) {
     throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
   }
   const currentObjectKey = registered?.objectKey ?? `${objectKey}/${crypto.randomUUID()}`;
   const serialized = JSON.stringify(asset);
-  const bytes = new TextEncoder().encode(serialized).byteLength;
-  const existing = await c.env.FILES.get(currentObjectKey);
+  const encoded = attachmentEncoder.encode(serialized);
+  const bytes = encoded.byteLength;
+  const existing = registered && (await c.env.FILES.get(currentObjectKey));
   if (existing && (await existing.text()) !== serialized) {
     throw new HTTPException(409, { message: "IMMUTABLE_FILE" });
   }
@@ -26,7 +27,7 @@ async function storeImmutableAttachment(c: Ctx, objectKey: string, asset: Attach
     attempt = await reserveAttachment(c.env.DB, objectKey.split("/")[0], currentObjectKey);
   }
   try {
-    const stored = await c.env.FILES.put(currentObjectKey, serialized, {
+    const stored = await c.env.FILES.put(currentObjectKey, encoded, {
       httpMetadata: { contentType: "application/octet-stream" },
       onlyIf: { etagDoesNotMatch: "*" },
     });
@@ -118,17 +119,5 @@ export async function getAttachment(c: Ctx) {
   const id = v.parse(idSchema, c.req.param("id"));
   const db = accounts(c);
   const userId = currentSession(c).userId;
-  const attachment = await db.attachment(id);
-  if (!attachment || !(await db.vault(userId, attachment.vaultId))) {
-    throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
-  }
-  const file = await c.env.FILES.get(attachment.objectKey);
-  if (!file) throw new HTTPException(502, { message: "ATTACHMENT_STORAGE_MISSING" });
-  const asset = v.parse(attachmentSchema, JSON.parse(await file.text()));
-  await db.assertAuthorized(userId);
-  const current = await db.vault(userId, attachment.vaultId);
-  if (!current || current.deleted) {
-    throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
-  }
-  return c.json(asset);
+  return downloadAttachment(c, () => db.readableAttachment(userId, id));
 }

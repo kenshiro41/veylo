@@ -1,9 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { deleteAttachmentObject, finishAttachment, reserveAttachment } from "@veylo/db";
-import { attachmentSchema, idSchema } from "@veylo/shared";
+import { idSchema } from "@veylo/shared";
 import { type AvatarAttachment, workspaceProfileUpdateSchema } from "@veylo/shared/requests";
 import { erasureEnabled } from "../account/erasure";
+import { attachmentEncoder, downloadAttachment } from "../attachment-storage";
 import { accounts, currentSession, type Ctx } from "../context";
 
 export async function cleanupOrphanedProfileAvatars(
@@ -32,8 +33,8 @@ async function uploadProfileAvatar(
   params: { workspaceId: string; userId: string; ownerId: string; avatar: AvatarAttachment },
 ) {
   const { workspaceId, userId, ownerId, avatar } = params;
-  const serialized = JSON.stringify(avatar);
-  const bytes = new TextEncoder().encode(serialized).byteLength;
+  const serialized = attachmentEncoder.encode(JSON.stringify(avatar));
+  const bytes = serialized.byteLength;
   await accounts(c).checkAttachmentBudget(userId, workspaceId, bytes);
   const objectKey = `${ownerId}/profile-avatar/${workspaceId}/${userId}/${avatar.id}/${crypto.randomUUID()}`;
   const attempt = erasureEnabled(c)
@@ -83,7 +84,7 @@ export async function updateWorkspaceProfileHandler(c: Ctx) {
   if (input.avatar && input.avatar.vaultId !== workspaceId) {
     throw new HTTPException(400, { message: "WORKSPACE_MISMATCH" });
   }
-  const profileBytes = new TextEncoder().encode(JSON.stringify(input.ciphertext)).byteLength;
+  const profileBytes = attachmentEncoder.encode(JSON.stringify(input.ciphertext)).byteLength;
   const uploaded = input.avatar
     ? await uploadProfileAvatar(c, {
         workspaceId,
@@ -127,23 +128,7 @@ export async function getWorkspaceMemberAvatarHandler(c: Ctx) {
   const avatarId = v.parse(idSchema, c.req.param("avatarId"));
   const actorId = currentSession(c).userId;
   const db = accounts(c);
-  const record = await db.workspaceMemberAvatarAttachment(
-    actorId,
-    workspaceId,
-    targetUserId,
-    avatarId,
+  return downloadAttachment(c, () =>
+    db.workspaceMemberAvatarAttachment(actorId, workspaceId, targetUserId, avatarId),
   );
-  if (!record) throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
-  const file = await c.env.FILES.get(record.objectKey);
-  if (!file) throw new HTTPException(502, { message: "ATTACHMENT_STORAGE_MISSING" });
-  const asset = v.parse(attachmentSchema, JSON.parse(await file.text()));
-  await db.assertAuthorized(actorId);
-  const stillValid = await db.workspaceMemberAvatarAttachment(
-    actorId,
-    workspaceId,
-    targetUserId,
-    avatarId,
-  );
-  if (!stillValid) throw new HTTPException(404, { message: "ATTACHMENT_NOT_FOUND" });
-  return c.json(asset);
 }

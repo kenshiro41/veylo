@@ -18,7 +18,15 @@ vi.mock("@veylo/db", async () => {
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 import { finishAttachment } from "@veylo/db";
 import { type Envelope } from "@veylo/shared";
-import { accounts, call, env, files, registerFixtureHooks, session } from "./api.fixture";
+import {
+  accounts,
+  call,
+  env,
+  files,
+  storedFile,
+  registerFixtureHooks,
+  session,
+} from "./api.fixture";
 
 registerFixtureHooks();
 
@@ -170,14 +178,24 @@ it("validates account avatar upload, retrieval, and deletion with R2 cleanup and
   });
   files.get.mockResolvedValueOnce(null);
   expect((await call(`/account/avatar/${asset.id}`, undefined, "GET")).status).toBe(502);
-  accounts.accountAvatarAttachment.mockResolvedValueOnce({
+  accounts.accountAvatarAttachment.mockResolvedValue({
     objectKey: `${userId}/avatar/${asset.id}`,
     vaultId: notesVaultId,
   });
-  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
   const fetched = await call(`/account/avatar/${asset.id}`, undefined, "GET");
   expect(fetched.status).toBe(200);
   expect(await fetched.json()).toStrictEqual(asset);
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
+  expect(
+    (await call(`/account/avatar/${asset.id}`, undefined, "GET", { "If-None-Match": '"etag"' }))
+      .status,
+  ).toBe(304);
+  accounts.accountAvatarAttachment.mockResolvedValueOnce({ objectKey: "old" });
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
+  expect(
+    (await call(`/account/avatar/${asset.id}`, undefined, "GET", { "If-None-Match": "*" })).status,
+  ).toBe(404);
 });
 
 it("enforces workspace profile authorization, CAS conflicts, generation checks, and avatar boundaries", async () => {
@@ -352,7 +370,7 @@ it("enforces workspace profile authorization, CAS conflicts, generation checks, 
   accounts.workspaceMemberAvatarAttachment
     .mockResolvedValueOnce({ objectKey: `${ownerId}/profile-avatar/${asset.id}` })
     .mockResolvedValueOnce({ objectKey: `${ownerId}/profile-avatar/${asset.id}` });
-  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
   const avatarResp = await call(
     `/workspaces/${workspaceId}/members/${targetUserId}/avatar/${asset.id}`,
     undefined,
@@ -430,6 +448,6 @@ it("distinguishes missing storage from membership lost during an avatar read", a
     .mockResolvedValueOnce(record)
     .mockResolvedValueOnce(undefined);
   expect((await call(path)).status).toBe(502);
-  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(avatar) });
-  expect((await call(path)).status).toBe(404);
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(avatar)));
+  expect((await call(path, undefined, "GET", { "If-None-Match": "*" })).status).toBe(404);
 });

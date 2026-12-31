@@ -82,7 +82,12 @@ it("binds writes and replay authorization to the current actor session", async (
   const change = mutation(vault.id);
   await items.push(user.bundle.id, change);
   await scoped.assertAuthorized(user.bundle.id);
+  const fileId = crypto.randomUUID();
+  expect(await scoped.attachmentForUpload(user.bundle.id, fileId)).toBeNull();
   await accounts.removeSession(user.sessionHash);
+  await expect(scoped.attachmentForUpload(user.bundle.id, fileId)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
   await assertSessionWriteRejections({
     scoped,
     user,
