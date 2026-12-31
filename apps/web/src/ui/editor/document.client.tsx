@@ -9,13 +9,16 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { DocumentActions } from "@/ui/editor/document-actions.client";
+import { DocumentOutlinePanel } from "@/ui/editor/document-outline.client";
 import { PageProperties } from "@/ui/editor/document-properties.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
 import type { EditorBodyHandle } from "@/ui/editor/editor-desktop-hooks.client";
 import { useDocumentPositionMemory } from "@/ui/editor/editor-position-memory.client";
 import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
+import { useDocumentOutline } from "@/ui/editor/use-document-outline.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
 import { run } from "@/ui/hooks/use-async-action";
+import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { type OpenPanel } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
@@ -68,6 +71,7 @@ export default function Document({
   panel: OpenPanel;
 }) {
   const workspaceReadOnly = useVault(isWorkspaceReadOnly);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   if (!item) return <EmptyDocument missing={missing} readOnly={workspaceReadOnly} />;
   return (
     <DocumentView
@@ -76,18 +80,34 @@ export default function Document({
       dark={dark}
       panel={panel}
       workspaceReadOnly={workspaceReadOnly}
+      outlineOpen={outlineOpen}
+      setOutlineOpen={setOutlineOpen}
     />
   );
 }
 
-function useDocumentViewModel(item: DocumentItem, workspaceReadOnly: boolean) {
+const floatingOutlineQuery = "(max-width: 1199px)";
+
+function useDocumentViewModel({
+  item,
+  workspaceReadOnly,
+  outlineOpen,
+  setOutlineOpen,
+}: {
+  item: DocumentItem;
+  workspaceReadOnly: boolean;
+  outlineOpen: boolean;
+  setOutlineOpen: (next: boolean) => void;
+}) {
   const changeTitle = usePageTitle(item);
   const loading = useVault((state) => state.uncachedPages.has(item.id));
   const workspaceWritable = !workspaceReadOnly && !loading;
   const readOnly = !workspaceWritable || item.locked;
   const docReady = usePageDocumentReady(item.id, loading);
+  const floatingOutline = useMediaQuery(floatingOutlineQuery);
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const outlineTriggerRef = useRef<HTMLButtonElement>(null);
   const bodyHandleRef = useRef<EditorBodyHandle | null>(null);
   const search = useDocumentSearch({
     title: item.title,
@@ -95,6 +115,12 @@ function useDocumentViewModel(item: DocumentItem, workspaceReadOnly: boolean) {
     onCommitTitle: readOnly ? undefined : changeTitle,
     titleInputRef,
     triggerRef: searchTriggerRef,
+  });
+  const outline = useDocumentOutline({
+    open: outlineOpen,
+    setOpen: setOutlineOpen,
+    triggerRef: outlineTriggerRef,
+    floating: floatingOutline,
   });
   const { onBodySelectionChange } = useDocumentPositionMemory({
     itemId: item.id,
@@ -115,9 +141,12 @@ function useDocumentViewModel(item: DocumentItem, workspaceReadOnly: boolean) {
     workspaceWritable,
     readOnly,
     docReady,
+    floatingOutline,
     titleInputRef,
     searchTriggerRef,
+    outlineTriggerRef,
     search,
+    outline,
     onBodySelectionChange,
     handleBodyHandleChange,
     focusBodyFromTitle,
@@ -151,78 +180,107 @@ function DocumentSearchOverlay({ search }: { search: ReturnType<typeof useDocume
   );
 }
 
+type DocumentViewProps = {
+  item: DocumentItem;
+  dark: boolean;
+  panel: OpenPanel;
+  workspaceReadOnly: boolean;
+  outlineOpen: boolean;
+  setOutlineOpen: (next: boolean) => void;
+};
+
+function DocumentReadOnlyFooter({
+  workspaceReadOnly,
+  loading,
+}: {
+  workspaceReadOnly: boolean;
+  loading: boolean;
+}) {
+  return (
+    <div className={styles.footer} data-testid="document-readonly-footer">
+      <Icon name="lock" size={14} />
+      <span>{workspaceReadOnly || loading ? "閲覧のみ" : "ロック中（閲覧のみ）"}</span>
+    </div>
+  );
+}
+
 function DocumentView({
   item,
   dark,
   panel,
   workspaceReadOnly,
-}: {
-  item: DocumentItem;
-  dark: boolean;
-  panel: OpenPanel;
-  workspaceReadOnly: boolean;
-}) {
-  const locked = item.locked;
-  const {
-    changeTitle,
-    loading,
-    workspaceWritable,
-    readOnly,
-    docReady,
-    titleInputRef,
-    searchTriggerRef,
-    search,
-    onBodySelectionChange,
-    handleBodyHandleChange,
-    focusBodyFromTitle,
-  } = useDocumentViewModel(item, workspaceReadOnly);
+  outlineOpen,
+  setOutlineOpen,
+}: DocumentViewProps) {
+  const vm = useDocumentViewModel({ item, workspaceReadOnly, outlineOpen, setOutlineOpen });
+  const dockedOutlineOpen = vm.outline.open && !vm.floatingOutline;
 
   return (
-    <article className={styles.document} data-testid="document" data-locked={locked || undefined}>
-      <DocumentSearchOverlay search={search} />
-      <div className={styles.headerRow}>
-        <PageIcon item={item} readOnly={readOnly} />
-        <DocumentActions
-          item={item}
-          panel={panel}
-          readOnly={readOnly}
-          workspaceWritable={workspaceWritable}
-          docReady={docReady}
-          searchOpen={search.open}
-          searchTriggerRef={searchTriggerRef}
-          onToggleSearch={search.toggleSearch}
-        />
-      </div>
-      <PageTitleInput
-        title={item.title}
-        readOnly={readOnly}
-        onCommit={changeTitle}
-        onFocusBody={focusBodyFromTitle}
-        inputRef={titleInputRef}
-        matches={search.titleMatches}
-        activeMatch={search.activeMatch}
-      />
-      <PageProperties item={item} readOnly={readOnly} />
-      <hr className={styles.rule} data-testid="document-rule" />
-      <DocumentBodySection
-        item={item}
-        dark={dark}
-        loading={loading}
-        docReady={docReady}
-        readOnly={readOnly}
-        onSearchTargetChange={search.setSearchTarget}
-        onReplaceTargetChange={search.setReplaceTarget}
-        onBodyHandleChange={handleBodyHandleChange}
-        onBodySelectionChange={onBodySelectionChange}
-      />
-      <PageBacklinks pageId={item.id} />
-      {readOnly && (
-        <div className={styles.footer} data-testid="document-readonly-footer">
-          <Icon name="lock" size={14} />
-          <span>{workspaceReadOnly || loading ? "閲覧のみ" : "ロック中（閲覧のみ）"}</span>
+    <div
+      className={styles.documentShell}
+      data-outline-docked={dockedOutlineOpen ? "true" : undefined}
+    >
+      <article
+        className={styles.document}
+        data-testid="document"
+        data-locked={item.locked || undefined}
+      >
+        <DocumentSearchOverlay search={vm.search} />
+        <div className={styles.headerRow}>
+          <PageIcon item={item} readOnly={vm.readOnly} />
+          <DocumentActions
+            item={item}
+            panel={panel}
+            readOnly={vm.readOnly}
+            workspaceWritable={vm.workspaceWritable}
+            docReady={vm.docReady}
+            searchOpen={vm.search.open}
+            searchTriggerRef={vm.searchTriggerRef}
+            onToggleSearch={vm.search.toggleSearch}
+            outlineOpen={vm.outline.open}
+            outlineTriggerRef={vm.outlineTriggerRef}
+            onToggleOutline={vm.outline.toggleOutline}
+          />
         </div>
+        <PageTitleInput
+          title={item.title}
+          readOnly={vm.readOnly}
+          onCommit={vm.changeTitle}
+          onFocusBody={vm.focusBodyFromTitle}
+          inputRef={vm.titleInputRef}
+          matches={vm.search.titleMatches}
+          activeMatch={vm.search.activeMatch}
+        />
+        <PageProperties item={item} readOnly={vm.readOnly} />
+        <hr className={styles.rule} data-testid="document-rule" />
+        <DocumentBodySection
+          item={item}
+          dark={dark}
+          loading={vm.loading}
+          docReady={vm.docReady}
+          readOnly={vm.readOnly}
+          onSearchTargetChange={vm.search.setSearchTarget}
+          onReplaceTargetChange={vm.search.setReplaceTarget}
+          onOutlineTargetChange={vm.outline.setOutlineTarget}
+          onBodyHandleChange={vm.handleBodyHandleChange}
+          onBodySelectionChange={vm.onBodySelectionChange}
+        />
+        <PageBacklinks pageId={item.id} />
+        {vm.readOnly && (
+          <DocumentReadOnlyFooter workspaceReadOnly={workspaceReadOnly} loading={vm.loading} />
+        )}
+      </article>
+      {vm.outline.open && (
+        <DocumentOutlinePanel
+          headings={vm.outline.headings}
+          activeId={vm.outline.activeId}
+          onSelect={vm.outline.selectHeading}
+          onClose={vm.outline.closeOutline}
+          floating={vm.floatingOutline}
+          triggerRef={vm.outlineTriggerRef}
+        />
       )}
-    </article>
+    </div>
   );
 }
 
@@ -234,6 +292,7 @@ function DocumentBodySection({
   readOnly,
   onSearchTargetChange,
   onReplaceTargetChange,
+  onOutlineTargetChange,
   onBodyHandleChange,
   onBodySelectionChange,
 }: {
@@ -244,6 +303,7 @@ function DocumentBodySection({
   readOnly: boolean;
   onSearchTargetChange: ComponentProps<typeof Editor>["onSearchTargetChange"];
   onReplaceTargetChange: ComponentProps<typeof Editor>["onReplaceTargetChange"];
+  onOutlineTargetChange: ComponentProps<typeof Editor>["onOutlineTargetChange"];
   onBodyHandleChange: ComponentProps<typeof Editor>["onBodyHandleChange"];
   onBodySelectionChange: ComponentProps<typeof Editor>["onBodySelectionChange"];
 }) {
@@ -261,6 +321,7 @@ function DocumentBodySection({
             readOnly={readOnly}
             onSearchTargetChange={onSearchTargetChange}
             onReplaceTargetChange={onReplaceTargetChange}
+            onOutlineTargetChange={onOutlineTargetChange}
             onBodyHandleChange={onBodyHandleChange}
             onBodySelectionChange={onBodySelectionChange}
           />

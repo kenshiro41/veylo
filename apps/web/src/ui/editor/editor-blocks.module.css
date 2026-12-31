@@ -2,6 +2,7 @@
 :is(:global(.veylo-editor), .blocks) :global(.bn-editor [data-content-type="heading"]) {
   --level: 1.75rem;
   line-height: 1.45;
+  scroll-margin-top: calc(48px + var(--safe-area-top, 0px) + var(--space-4));
 }
 
 :is(:global(.veylo-editor), .blocks)

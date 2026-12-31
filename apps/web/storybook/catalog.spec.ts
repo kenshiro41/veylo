@@ -478,6 +478,38 @@ for (const viewport of [
       await expect(page.getByRole("button", { name: "次の一致へ" })).toBeDisabled();
       await checkAccessibility(page);
     });
+
+    test(`document outline panel supports active selection, empty state, and contrast: ${viewport.width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      const story =
+        viewport.width === 390
+          ? "editor-documentoutline--floating"
+          : "editor-documentoutline--default";
+      await page.goto(storyUrl(story, theme));
+      const panel = page.getByTestId("document-outline");
+      await expect(panel).toBeVisible();
+      if (viewport.width === 390 && theme === "dark") {
+        const { paper } = await themeColors(page.locator(".story-canvas"));
+        await checkControlContrast(panel, paper, "borderTopColor");
+      }
+      const nextHeading = panel.getByRole("button", { name: "検証と運用チェック（見出し2）" });
+      await nextHeading.click();
+      await expect(nextHeading).toHaveAttribute("aria-current", "location");
+      await checkAccessibility(page);
+
+      await page.goto(storyUrl("editor-documentoutline--long-japanese", theme));
+      await expect(page.getByTestId("document-outline")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "同じ名前の見出し（見出し3・2）", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page);
+
+      await page.goto(storyUrl("editor-documentoutline--empty", theme));
+      await expect(page.getByText("見出し（H1〜H3）がありません", { exact: true })).toBeVisible();
+      await checkAccessibility(page);
+    });
   }
 }
 
