@@ -15,7 +15,12 @@ function syncHint(pageId: string, cursor: number) {
   return { type: "sync" as const, pageId, cursor };
 }
 
-async function authorizeBroadcast(env: Env, source: Connection, ids: string[], fromHttp: boolean) {
+export async function authorizeBroadcast(
+  env: Env,
+  source: Connection,
+  ids: string[],
+  fromHttp: boolean,
+) {
   return new Map(
     (
       await new D1AccountRepository(env.DB).approvedRoomRecipients(
@@ -27,7 +32,7 @@ async function authorizeBroadcast(env: Env, source: Connection, ids: string[], f
   );
 }
 
-function canDeliver(
+export function canDeliver(
   socket: RoomSocket,
   connection: Connection,
   source: Connection,

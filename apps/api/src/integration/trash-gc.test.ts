@@ -33,16 +33,51 @@ it("retires only the owner's registration and retries failed R2 cleanup without 
   const id = crypto.randomUUID();
   const objectKey = `${userId}/${id}/${crypto.randomUUID()}`;
   await accounts.addAttachment({ userId, vaultId, id, objectKey, createdAt: Date.now() });
-  const body = { vaultId, ids: [id], cursor: saved.event.cursor };
+  const secondId = crypto.randomUUID();
+  const secondKey = `${userId}/${secondId}/${crypto.randomUUID()}`;
+  await accounts.addAttachment({
+    userId,
+    vaultId,
+    id: secondId,
+    objectKey: secondKey,
+    createdAt: Date.now(),
+  });
+  const body = { vaultId, ids: [id, secondId], cursor: saved.event.cursor };
   expect((await call("/trash/gc", { ...body, ids: [id, id] })).status).toBe(400);
   files.delete.mockRejectedValueOnce(new Error("unavailable"));
-  expect(await result(await call("/trash/gc", body))).toStrictEqual({
-    status: 200,
-    body: { removed: [id] },
-  });
+  const response = await result(await call("/trash/gc", body));
+  expect(response.status).toBe(200);
+  expect(response.body).toHaveProperty("removed", expect.arrayContaining(body.ids));
+  const failedKey = files.delete.mock.calls[0][0];
   expect(await accounts.attachment(id)).toBeUndefined();
   expect(files.delete).toHaveBeenCalledWith(objectKey);
+  expect(files.delete).toHaveBeenCalledWith(secondKey);
+  files.delete.mockReset();
   await drainTrashAttachments(env);
   await drainTrashAttachments(env);
-  expect(files.delete).toHaveBeenCalledTimes(2);
+  expect(files.delete).toHaveBeenCalledTimes(1);
+  expect(files.delete).toHaveBeenCalledWith(failedKey);
+});
+
+it("keeps a replacement receipt pending when the old deletion finishes", async () => {
+  env.DB = d1;
+  const { bundle } = await register();
+  const id = crypto.randomUUID();
+  const key = `${bundle.id}/${id}/original`;
+  const replacement = `${bundle.id}/${id}/replacement`;
+  await d1
+    .prepare(
+      "insert into attachment_retirements (id,user_id,vault_id,object_key,created_at) values (?,?,?,?,0)",
+    )
+    .bind(id, bundle.id, bundle.vaults[0].id, key)
+    .run();
+  files.delete.mockImplementationOnce(async () => {
+    await d1
+      .prepare("update attachment_retirements set object_key=? where id=?")
+      .bind(replacement, id)
+      .run();
+  });
+  await drainTrashAttachments(env);
+  await drainTrashAttachments(env);
+  expect(files.delete.mock.calls).toStrictEqual([[key], [replacement]]);
 });

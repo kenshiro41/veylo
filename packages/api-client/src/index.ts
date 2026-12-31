@@ -70,17 +70,7 @@ import type {
 } from "@veylo/shared/requests";
 import { createAccountAvatarApi, createWorkspaceProfileApi } from "./profile-api";
 import { shares } from "./shares";
-import {
-  ApiError,
-  get,
-  isApiErrorCode,
-  isTurnstileFailure,
-  request,
-  type RequestOptions,
-  setTurnstileHandler,
-  type TurnstileWait,
-  TurnstileWaitError,
-} from "./transport";
+import { get, request, type RequestOptions } from "./transport";
 
 export {
   ApiError,
@@ -90,7 +80,7 @@ export {
   setTurnstileHandler,
   type TurnstileWait,
   TurnstileWaitError,
-};
+} from "./transport";
 
 export const api = {
   v1: {
@@ -269,8 +259,15 @@ export const api = {
     sessions: {
       list: async (signal?: AbortSignal) =>
         v.parse(sessionListSchema, await get("/sessions", signal)),
-      events: async (signal?: AbortSignal) =>
-        v.parse(securityEventsSchema, await get("/sessions/events", signal)),
+      events: async (signal?: AbortSignal, page?: { before?: number; limit?: number }) => {
+        const query = new URLSearchParams();
+        if (page?.before !== undefined) query.set("before", String(page.before));
+        if (page?.limit !== undefined) query.set("limit", String(page.limit));
+        return v.parse(
+          securityEventsSchema,
+          await get(`/sessions/events${query.size ? `?${query}` : ""}`, signal),
+        );
+      },
       revokeOne: async (managementId: string) => {
         await request(`/sessions/${encodeURIComponent(managementId)}/revoke`, {});
       },

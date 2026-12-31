@@ -1,5 +1,12 @@
 import { users, vaults } from "./vault-schema";
-export { users, vaults, shares, attachmentRetirements } from "./vault-schema";
+export {
+  users,
+  vaults,
+  shares,
+  vaultKeys,
+  attachments,
+  attachmentRetirements,
+} from "./vault-schema";
 import { sql } from "drizzle-orm";
 import {
   sqliteTable,
@@ -81,21 +88,6 @@ export const sessions = sqliteTable(
     index("sessions_family").on(t.familyId),
   ],
 );
-export const vaultKeys = sqliteTable(
-  "vault_keys",
-  {
-    id: text().primaryKey(),
-    vaultId: text()
-      .notNull()
-      .references(() => vaults.id),
-    keyVersion: integer().notNull(),
-    master: text({ mode: "json" }).$type<Envelope>().notNull(),
-    recovery: text({ mode: "json" }).$type<Envelope>().notNull(),
-    cryptoVersion: integer().notNull().default(1),
-    updatedAt: integer().notNull(),
-  },
-  (t) => [uniqueIndex("vault_keys_version").on(t.vaultId, t.keyVersion)],
-);
 export const keyHistorySegments = sqliteTable(
   "key_history_segments",
   {
@@ -130,29 +122,33 @@ export const syncEvents = sqliteTable(
     uniqueIndex("events_item_version").on(t.itemId, t.version),
   ],
 );
-export const challenges = sqliteTable("auth_challenges", {
-  id: text().primaryKey(),
-  challenge: text().notNull(),
-  purpose: text({
-    enum: [
-      "register",
-      "login",
-      "reauth",
-      "erasure",
-      "add-passkey",
-      "device-grant",
-      "workspace-grant",
-      "device-approval-request",
-      "device-recover",
-      "device-enroll",
-      "register-recovery",
-    ],
-  }).notNull(),
-  userId: text(),
-  sessionId: text(),
-  deviceId: text().notNull(),
-  expiresAt: integer().notNull(),
-});
+export const challenges = sqliteTable(
+  "auth_challenges",
+  {
+    id: text().primaryKey(),
+    challenge: text().notNull(),
+    purpose: text({
+      enum: [
+        "register",
+        "login",
+        "reauth",
+        "erasure",
+        "add-passkey",
+        "device-grant",
+        "workspace-grant",
+        "device-approval-request",
+        "device-recover",
+        "device-enroll",
+        "register-recovery",
+      ],
+    }).notNull(),
+    userId: text(),
+    sessionId: text(),
+    deviceId: text().notNull(),
+    expiresAt: integer().notNull(),
+  },
+  (t) => [index("auth_challenges_expiry").on(t.expiresAt)],
+);
 export const registrationKeyHistory = sqliteTable(
   "registration_key_history",
   {
@@ -207,28 +203,23 @@ export const deviceApprovalRequests = sqliteTable(
   },
   (t) => [index("device_approval_requests_expiry").on(t.expiresAt)],
 );
-export const attachments = sqliteTable("attachments", {
-  id: text().primaryKey(),
-  userId: text().notNull(),
-  vaultId: text()
-    .notNull()
-    .references(() => vaults.id),
-  objectKey: text().notNull(),
-  createdAt: integer().notNull(),
-});
-export const workspaces = sqliteTable("workspaces", {
-  id: text()
-    .primaryKey()
-    .references(() => vaults.id),
-  ownerId: text()
-    .notNull()
-    .references(() => users.id),
-  metadata: text({ mode: "json" }).$type<Envelope>(),
-  rotationPending: integer({ mode: "boolean" }).notNull().default(false),
-  lastRotationCommit: text(),
-  lastRotationDigest: text(),
-  lastRotationCheckpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>(),
-});
+export const workspaces = sqliteTable(
+  "workspaces",
+  {
+    id: text()
+      .primaryKey()
+      .references(() => vaults.id),
+    ownerId: text()
+      .notNull()
+      .references(() => users.id),
+    metadata: text({ mode: "json" }).$type<Envelope>(),
+    rotationPending: integer({ mode: "boolean" }).notNull().default(false),
+    lastRotationCommit: text(),
+    lastRotationDigest: text(),
+    lastRotationCheckpoint: text({ mode: "json" }).$type<WorkspaceCheckpoint>(),
+  },
+  (t) => [index("workspaces_owner").on(t.ownerId)],
+);
 export const workspaceRotationCheckpoints = sqliteTable(
   "workspace_rotation_checkpoints",
   {
@@ -268,6 +259,7 @@ export const workspaceKeyGrants = sqliteTable(
   },
   (t) => [
     uniqueIndex("workspace_key_grants_target").on(t.workspaceId, t.targetDeviceId),
+    index("workspace_key_grants_target_user").on(t.targetUserId, t.workspaceId),
     index("workspace_key_grants_membership").on(t.workspaceId, t.membershipId),
   ],
 );
@@ -309,21 +301,31 @@ export const workspaceMemberProfiles = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.userId] }),
+    index("workspace_member_profiles_avatar")
+      .on(t.avatarId)
+      .where(sql`avatar_id is not null`),
     index("workspace_member_profiles_user").on(t.userId),
   ],
 );
-export const workspaceInvitations = sqliteTable("workspace_invitations", {
-  id: text().primaryKey(),
-  workspaceId: text()
-    .notNull()
-    .references(() => workspaces.id),
-  tokenHash: text().notNull(),
-  encryptedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
-  expiresAt: integer().notNull(),
-  role: text({ enum: ["viewer", "editor"] })
-    .notNull()
-    .default("editor"),
-});
+export const workspaceInvitations = sqliteTable(
+  "workspace_invitations",
+  {
+    id: text().primaryKey(),
+    workspaceId: text()
+      .notNull()
+      .references(() => workspaces.id),
+    tokenHash: text().notNull(),
+    encryptedKey: text({ mode: "json" }).$type<Envelope>().notNull(),
+    expiresAt: integer().notNull(),
+    role: text({ enum: ["viewer", "editor"] })
+      .notNull()
+      .default("editor"),
+  },
+  (t) => [
+    index("workspace_invitations_workspace_expiry").on(t.workspaceId, t.expiresAt),
+    index("workspace_invitations_expiry").on(t.expiresAt),
+  ],
+);
 export const authFailureLimits = sqliteTable(
   "auth_failure_limits",
   {

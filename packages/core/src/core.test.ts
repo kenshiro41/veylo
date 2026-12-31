@@ -173,8 +173,8 @@ it("orders orphaned and cyclic input once per page without changing the input", 
 });
 
 it("breaks equal ordering ties by ID regardless of input order", () => {
-  const a = { ...createItem(), id: "00000000-0000-4000-8000-000000000001" };
-  const b = { ...createItem(), id: "00000000-0000-4000-8000-000000000002" };
+  const a = { ...createItem(), id: "B0000000-0000-4000-8000-000000000001" };
+  const b = { ...createItem(), id: "a0000000-0000-4000-8000-000000000002" };
   expect(orderedPages([b, a])).toStrictEqual([a, b]);
 });
 

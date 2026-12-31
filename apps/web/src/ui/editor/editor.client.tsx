@@ -166,6 +166,7 @@ function createEditorSaveScheduler(editor: SaveableEditor, doc: Y.Doc, itemId: s
   let pendingEdit = false;
   let composing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let maxWait: ReturnType<typeof setTimeout> | undefined;
   const isEditorTarget = (target: EventTarget | null) => {
     const dom = editor.prosemirrorView?.dom;
     return !dom || (target instanceof Node && dom.contains(target));
@@ -175,39 +176,38 @@ function createEditorSaveScheduler(editor: SaveableEditor, doc: Y.Doc, itemId: s
     if (editor.prosemirrorView?.composing === false) composing = false;
     return composing;
   };
-  const submit = () => {
-    if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return false;
+  const cancelTimers = () => {
+    clearTimeout(timer);
+    clearTimeout(maxWait);
+    maxWait = undefined;
+  };
+  const flush = () => {
+    composing = false;
+    cancelTimers();
+    if (!pendingEdit || doc.isDestroyed || useVault.getState().phase !== "open") return;
     pendingEdit = false;
     try {
       // VaultPages owns submitted writes, failure reporting and retries.
       saveEditorBody(itemId, doc).catch(() => {});
-      return true;
     } catch (error) {
       pendingEdit = true;
       report(error);
-      return false;
     }
-  };
-  const flush = () => {
-    composing = false;
-    clearTimeout(timer);
-    timer = undefined;
-    submit();
   };
   const saveBatch = () => {
     if (isComposing()) {
+      cancelTimers();
       timer = setTimeout(saveBatch, 450);
       return;
     }
-    timer = submit() ? setTimeout(saveBatch, 450) : undefined;
+    flush();
   };
   const markDirty = () => {
     if (doc.isDestroyed || useVault.getState().phase !== "open") return;
     pendingEdit = true;
     markPageDirty(itemId);
-    if (timer !== undefined) return;
-    // Hold pre-edit IME text until commit or teardown, while saving non-IME edits immediately.
-    if (!isComposing()) queueMicrotask(submit);
+    clearTimeout(timer);
+    maxWait ??= setTimeout(saveBatch, 2000);
     timer = setTimeout(saveBatch, 450);
   };
   const startComposition = (event: CompositionEvent) => {

@@ -28,16 +28,24 @@ export async function drainTrashAttachments(env: Ctx["env"]) {
 }
 
 async function removeObjects(env: Ctx["env"], rows: { id: string; objectKey: string }[]) {
-  for (const row of rows) {
-    try {
+  const results = await Promise.allSettled(
+    rows.map(async (row) => {
       await env.FILES.delete(row.objectKey);
-      await env.DB.prepare(
-        "update attachment_retirements set deleted_at=? where id=? and deleted_at is null",
-      )
-        .bind(Date.now(), row.id)
-        .run();
-    } catch {
-      // Keep it pending for the next scheduled attempt.
-    }
+      return row;
+    }),
+  );
+  const removed = results.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : [],
+  );
+  if (!removed.length) return;
+  try {
+    await env.DB.prepare(
+      `update attachment_retirements set deleted_at=? where deleted_at is null
+        and (id, object_key) in (select json_extract(value, '$.id'), json_extract(value, '$.objectKey') from json_each(?))`,
+    )
+      .bind(Date.now(), JSON.stringify(removed))
+      .run();
+  } catch {
+    // R2 deletion is idempotent. Pending receipts will be retried together.
   }
 }

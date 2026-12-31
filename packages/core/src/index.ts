@@ -37,7 +37,9 @@ export function createItem(parentId: string | null = null): Item {
   };
 }
 export const pageMetadata = checkedObject(v.omit(itemSchema.pipe[1], ["blocks"]).entries);
-const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
+export function compareOrder(a: Item, b: Item) {
+  return a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
 function findChainRoot(
   start: Item,
   pages: ReadonlyMap<string, Item>,
@@ -129,23 +131,30 @@ export function reorderPages(
   targetId: string,
   placement: "before" | "after",
 ) {
-  const item = items.find((page) => page.id === id);
   const target = items.find((page) => page.id === targetId);
-  if (!item || !target || id === targetId) return [];
+  if (!target || id === targetId) return [];
+  let item: Item | undefined;
+  // Only the neighbour on the insertion side matters unless ranks are exhausted.
+  const after = placement === "after";
+  const direction = after ? 1 : -1;
+  let neighbour: Item | undefined;
+  for (const page of items) {
+    if (page.id === id) item ??= page;
+    if (page.parentId !== target.parentId || direction * compareOrder(page, target) <= 0) continue;
+    if (!neighbour || direction * compareOrder(page, neighbour) < 0) neighbour = page;
+  }
+  if (!item || neighbour === item) return [];
   if (item.parentId !== target.parentId) throw new Error("同じ階層のページに移動してください");
-  const original = items.filter((page) => page.parentId === item.parentId).toSorted(compareOrder);
-  const siblings = original.filter((page) => page.id !== id);
-  const index =
-    siblings.findIndex((page) => page.id === targetId) + (placement === "after" ? 1 : 0);
-  siblings.splice(index, 0, item);
-  if (siblings.every((page, i) => page.id === original[i].id)) return [];
-  const previous = siblings[index - 1]?.order;
-  const next = siblings[index + 1]?.order;
+  const previous = after ? target.order : neighbour?.order;
+  const next = after ? neighbour?.order : target.order;
   const order = insertionOrder(previous, next);
-  if (isBetween(order, previous, next)) return [{ ...item, order }]; // 旧データの同順位や浮動小数点の桁不足がある場合だけ、兄弟ページの順位を振り直す。
-  return siblings
-    .map((candidatePage, candidateOrder) => ({ ...candidatePage, order: candidateOrder }))
-    .filter((page, i) => page.order !== siblings[i].order);
+  if (isBetween(order, previous, next)) return [{ ...item, order }];
+
+  const siblings = items
+    .filter((page) => page.parentId === target.parentId && page.id !== id)
+    .toSorted(compareOrder);
+  siblings.splice(siblings.indexOf(target) + Number(after), 0, item);
+  return siblings.flatMap((page, rank) => (page.order === rank ? [] : [{ ...page, order: rank }]));
 }
 export function assertParent(item: Item, items: Item[]) {
   if (!item.parentId) return;

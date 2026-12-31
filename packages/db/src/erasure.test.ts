@@ -20,6 +20,11 @@ import {
   D1AccountRepository,
 } from "./index";
 registerFixtureHooks();
+function failDeletionOf(objectKey: string) {
+  return async (key: string) => {
+    if (key === objectKey) throw new Error("offline");
+  };
+}
 async function maxCursor() {
   return (await d1.prepare("select max(cursor) as c from sync_events").all<{ c: number }>())
     .results[0].c;
@@ -44,6 +49,14 @@ it("revokes immediately, resumes after an R2 failure and never reuses a publishe
   const id = crypto.randomUUID();
   const objectKey = userId + "/" + id;
   await accounts.addAttachment({ id, userId, vaultId, objectKey, createdAt: Date.now() });
+  const secondId = crypto.randomUUID();
+  await accounts.addAttachment({
+    id: secondId,
+    userId,
+    vaultId,
+    objectKey: userId + "/" + secondId,
+    createdAt: Date.now(),
+  });
   await items.push(userId, mutation(vaultId));
   const share = crypto.randomUUID();
   expect(
@@ -67,7 +80,9 @@ it("revokes immediately, resumes after an R2 failure and never reuses a publishe
   ).rejects.toThrow("SESSION_EXPIRED");
   expect(await erasureStatus(d1, input.requestId, "wrong")).toBeNull();
   await expect(
-    drainErasure(d1, { delete: () => Promise.reject(new Error("offline")) }),
+    drainErasure(d1, {
+      delete: failDeletionOf(objectKey),
+    }),
   ).rejects.toThrow("offline");
   expect(await erasureStatus(d1, input.requestId, input.secretHash)).toBe("pending");
   await d1.prepare("update erasures set retry_at=0 where user_id=?").bind(userId).run();

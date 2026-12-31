@@ -153,8 +153,6 @@ export async function deleteAllAccountStores(): Promise<void> {
   for (const entry of readAccountRegistry().accounts) {
     targets.add(accountDbName(entry.id));
   }
-  for (const name of targets) {
-    await Dexie.delete(name);
-  }
+  await Promise.all(Array.from(targets, (name) => Dexie.delete(name)));
   clearAccountRegistry();
 }

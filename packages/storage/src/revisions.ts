@@ -159,7 +159,14 @@ export async function assertConfirmedRevisionIdentity(
   target: { itemId: string; revisionId: string; version: number },
 ): Promise<LocalRevision | undefined> {
   const { itemId, revisionId, version } = target;
-  const known = await revisions.get(revisionId);
+  // The pending flag separates confirmed versions from drafts with the same baseVersion.
+  const [known, confirmed] = await Promise.all([
+    revisions.get(revisionId),
+    revisions
+      .where("historyOrder")
+      .between([itemId, version, 0], [itemId, version, 1], true, false)
+      .primaryKeys(),
+  ]);
   if (known?.version && known.version !== version) {
     throw new Error("過去の暗号文の再送を検出しました");
   }
@@ -170,11 +177,6 @@ export async function assertConfirmedRevisionIdentity(
   ) {
     throw new Error("未送信ページの基準版と同期応答が一致しません");
   }
-  // The pending flag separates confirmed versions from drafts with the same baseVersion.
-  const confirmed = await revisions
-    .where("historyOrder")
-    .between([itemId, version, 0], [itemId, version, 1], true, false)
-    .primaryKeys();
   if (confirmed.some((id) => id !== revisionId)) {
     throw new Error("同期データの差し替えを検出しました");
   }

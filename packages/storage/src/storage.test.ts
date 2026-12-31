@@ -441,6 +441,14 @@ it("caches verified attachments, clears quarantine, and preserves unsent outbox 
     uploaded: 0,
   });
 });
+it("quarantines malformed attachment data only if it still matches", async () => {
+  const id = crypto.randomUUID();
+  const asset = { id, content: ["invalid"] };
+  await db.table("attachments").put({ id, asset, uploaded: 1 });
+  expect(await db.quarantineAttachment(id, { id, content: ["different"] }, "corrupt")).toBe(false);
+  expect(await db.quarantineAttachment(id, asset, "corrupt")).toBe(true);
+  expect(await db.quarantinedAttachments()).toMatchObject([{ id, asset, reason: "corrupt" }]);
+});
 it("quarantines only matching uploaded remote caches and leaves outbox rows untouched", async () => {
   const pending = fakeAttachment();
   await db.attachments.put({ id: pending.id, asset: pending, uploaded: 0 });
@@ -453,11 +461,14 @@ it("quarantines only matching uploaded remote caches and leaves outbox rows unto
 
   const remote = fakeAttachment();
   await db.attachments.put({ id: remote.id, asset: remote, uploaded: 1 });
-  const mismatch = fakeAttachment({ id: remote.id });
+  const mismatch = { ...remote, content: { ...remote.content, data: "changed" } };
   expect(await db.quarantineAttachment(remote.id, mismatch, "corrupt")).toBe(false);
   expect(await db.attachments.get(remote.id)).toBeDefined();
 
-  expect(await db.quarantineAttachment(remote.id, remote, "foreign-vault")).toBe(true);
+  const { content, ...rest } = remote;
+  expect(await db.quarantineAttachment(remote.id, { content, ...rest }, "foreign-vault")).toBe(
+    true,
+  );
   expect(await db.attachments.get(remote.id)).toBeUndefined();
   const quarantined = await db.quarantinedAttachments();
   expect(quarantined).toMatchObject([{ id: remote.id, asset: remote, reason: "foreign-vault" }]);
@@ -883,6 +894,7 @@ it("preserves version 3 outbox and attachment data when adding the pending attac
   expect(await db.hasPendingForVaults([item.vaultId])).toBe(true);
   expect(await db.hasPendingForVaults([pending.vaultId])).toBe(true);
   expect(await db.hasPendingForVaults([uploaded.vaultId])).toBe(false);
+  expect(await db.hasPendingForVaults([uploaded.vaultId, pending.vaultId])).toBe(true);
   expect(await db.hasPendingForVaults([])).toBe(false);
 });
 

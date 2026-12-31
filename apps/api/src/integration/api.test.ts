@@ -16,6 +16,7 @@ import { jsonBody } from "../../../../tests/fixtures/http";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { scheduled } from "../index";
 import {
+  storedFile,
   registerFixtureHooks,
   accounts,
   items,
@@ -250,7 +251,7 @@ it("keeps account erasure disabled by default, and rejects restored sessions wit
     expect((await call(path, {})).status).toBe(404);
   }
   env.ACCOUNT_ERASURE = "review";
-  env.ERASURE_LEDGER = { ...env.FILES, get: async () => ({ text: async () => "closed" }) };
+  env.ERASURE_LEDGER = { ...env.FILES, get: async () => storedFile("closed") };
   expect((await call("/me")).status).toBe(401);
   expect((await call("/keys")).status).toBe(401);
 });

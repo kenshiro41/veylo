@@ -65,17 +65,40 @@ async function removeObjects(db: D1Database, files: Files, user: string) {
  from targets limit 8`);
   for (const { key, unsafe } of rows) {
     if (unsafe || !key.startsWith(user + "/")) throw new Error("ERASURE_OWNERSHIP");
-    await files.delete(key);
+  }
+  const keys = new Set(rows.map(({ key }) => key));
+  const results = await Promise.allSettled(
+    Array.from(keys, async (key) => {
+      await files.delete(key);
+      return key;
+    }),
+  );
+  const removed = results.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : [],
+  );
+  if (removed.length) {
+    const json = JSON.stringify(removed);
+    // Deleting avatars queues receipts via trigger, so clear attempts last.
     await db.batch([
       db
-        .prepare("delete from attachment_retirements where user_id=? and object_key=?")
-        .bind(user, key),
-      db.prepare("delete from attachments where user_id=? and object_key=?").bind(user, key),
+        .prepare(
+          "delete from attachment_retirements where user_id=? and object_key in (select value from json_each(?))",
+        )
+        .bind(user, json),
       db
-        .prepare("delete from attachment_attempts where user_id=? and object_key=?")
-        .bind(user, key),
+        .prepare(
+          "delete from attachments where user_id=? and object_key in (select value from json_each(?))",
+        )
+        .bind(user, json),
+      db
+        .prepare(
+          "delete from attachment_attempts where user_id=? and object_key in (select value from json_each(?))",
+        )
+        .bind(user, json),
     ]);
   }
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
   return rows.length > 0;
 }
 

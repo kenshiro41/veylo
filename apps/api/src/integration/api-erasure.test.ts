@@ -10,7 +10,7 @@ import {
 } from "../../../../packages/db/src/db.fixture";
 import { d1 } from "../../../../tests/fixtures/d1";
 import { processErasures } from "../account/erasure";
-import { registerFixtureHooks, call, env, files, result } from "./api.fixture";
+import { storedFile, registerFixtureHooks, call, env, files, result } from "./api.fixture";
 
 registerD1();
 registerFixtureHooks();
@@ -170,6 +170,6 @@ it("keeps access blocked when reconciliation is unavailable", async () => {
   vi.spyOn(database, "cancelAuthorizedErasure").mockRejectedValueOnce(new Error("offline"));
   expect((await submit()).status).toBe(500);
   expect(files.delete).not.toHaveBeenCalled();
-  files.get.mockResolvedValue({ text: async () => request.requestId });
+  files.get.mockResolvedValue(storedFile(request.requestId));
   expect((await call("/me", undefined, "GET", headers)).status).toBe(401);
 });

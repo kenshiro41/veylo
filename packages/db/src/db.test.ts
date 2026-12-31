@@ -104,6 +104,10 @@ it("assigns the invitation role at join and gates storage writes on the current 
   expect(await accounts.changeWorkspaceRole(owner.id, id, row.id, "editor")).toBe(true);
   expect(await items.push(owner.id, page, member.id)).toMatchObject({ ok: true });
   expect((await accounts.addAttachment(asset, 1, member.id)).meta.changes).toBe(1);
+  expect(await accounts.attachmentForUpload(member.id, asset.id)).toStrictEqual(asset);
+  expect(await accounts.readableAttachment(member.id, asset.id)).toStrictEqual({
+    objectKey: asset.objectKey,
+  });
   const fileScope = "file:vault:" + id;
   await d1
     .prepare("update write_budgets set used = capacity where scope = ?")
@@ -131,6 +135,7 @@ it("assigns the invitation role at join and gates storage writes on the current 
   expect(await accounts.leaveWorkspace(owner.id, id, row.id)).toBe(false);
   expect(await accounts.listWorkspaceInvitations(owner.id, id)).toHaveLength(1);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(true);
+  expect(await accounts.readableAttachment(member.id, asset.id)).toBeUndefined();
   expect(await accounts.listWorkspaceInvitations(owner.id, id)).toStrictEqual([]);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(false);
   const remaining = (await accounts.listWorkspaces(owner.id)).find((entry) => entry.id === id);
@@ -279,6 +284,9 @@ it("checks session ownership and live access when authorizing a page room", asyn
   expect(
     await accounts.approvedRoomRecipients(ownerScope, fullRoom, owner.sessionHash),
   ).toStrictEqual([{ id: null, membershipId: null }, ownerRecipient]);
+  await d1.prepare("update vaults set deleted=1 where id=?").bind(workspace.id).run();
+  expect(await accounts.approvedRoomRecipients(ownerScope, ids)).toStrictEqual([]);
+  await d1.prepare("update vaults set deleted=0 where id=?").bind(workspace.id).run();
   const personalScope = { userId: outsider.bundle.id };
   const personalRecipient = { id: outsider.sessionHash };
   expect(await accounts.approvedRoomRecipients(personalScope, ids)).toStrictEqual([

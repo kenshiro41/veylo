@@ -39,6 +39,9 @@ export let pages: {
 };
 export let rateLimit: ReturnType<typeof vi.fn<NonNullable<Env["RATE_LIMITER"]>["limit"]>>;
 export let authLimit: ReturnType<typeof vi.fn<NonNullable<Env["AUTH_LIMITER"]>["limit"]>>;
+export function storedFile(text: string) {
+  return { body: new Blob([text]).stream(), httpEtag: '"etag"', text: async () => text };
+}
 export let files: {
   get: ReturnType<typeof vi.fn<Env["FILES"]["get"]>>;
   put: ReturnType<typeof vi.fn<Env["FILES"]["put"]>>;
@@ -119,6 +122,9 @@ const beforeEachFixture2 = () => {
   accounts.createWorkspace.mockResolvedValue(true);
   accounts.renameWorkspace.mockResolvedValue(true);
   accounts.addInvitation.mockResolvedValue({ meta: { changes: 1 } });
+  accounts.attachmentForUpload.mockImplementation((_userId: string, id: string) =>
+    accounts.attachment(id),
+  );
   accounts.addAttachment.mockResolvedValue({ meta: { changes: 1 } });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], deleted: false, userId, writable: true });
 };

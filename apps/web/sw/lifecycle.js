@@ -33,6 +33,30 @@ async function notifyInstallFailure(error) {
   }
 }
 
+async function committedShellCaches() {
+  const names = await caches.keys().catch(() => []);
+  const shells = await Promise.all(
+    names.filter(isShellCacheName).map((name) => readCacheInstalledAt(name).catch(() => null)),
+  );
+  return shells
+    .filter((shell) => shell?.committed)
+    .toSorted((a, b) => b.installedAt - a.installedAt)
+    .map((shell) => shell.cache);
+}
+
+async function loadInstallAsset(pathname, shells) {
+  if (pathname.startsWith("/assets/")) {
+    for (const cache of shells) {
+      const entry = await cache
+        .match(pathname, { ignoreVary: true })
+        .then((res) => validateAssetResponse(pathname, res))
+        .catch(() => null);
+      if (entry) return entry;
+    }
+  }
+  return fetchValidatedAsset(pathname);
+}
+
 async function installGeneration() {
   const stagingName =
     STAGING_PREFIX + GENERATION + "-" + Date.now() + "-" + Math.random().toString(16).slice(2, 10);
@@ -41,16 +65,17 @@ async function installGeneration() {
     staging = await caches.open(stagingName);
     const htmlEntry = await fetchValidatedHtml();
     await staging.put("/", createResponse(htmlEntry.bytes, htmlEntry.headers));
+    const shells = await committedShellCaches();
     await runBounded(ASSETS, 6, async (pathname) => {
-      const entry = await fetchValidatedAsset(pathname);
+      const entry = await loadInstallAsset(pathname, shells);
       await staging.put(pathname, createResponse(entry.bytes, entry.headers));
     });
     const target = await caches.open(CACHE);
-    for (const pathname of ASSETS) {
+    await runBounded(ASSETS, 6, async (pathname) => {
       const staged = await staging.match(pathname, { ignoreVary: true });
       if (!staged) throw new Error("STAGING_MISSING:" + pathname);
       await target.put(pathname, staged);
-    }
+    });
     const stagedRoot = await staging.match("/", { ignoreVary: true });
     if (!stagedRoot) throw new Error("STAGING_MISSING:/");
     const commitHeaders = new Headers(stagedRoot.headers);

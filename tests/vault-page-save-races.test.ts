@@ -15,6 +15,7 @@ import {
   remove,
   retryLocalSaves,
   save,
+  saveEditorBody,
   switchWorkspace,
   syncNow,
   updatePage,
@@ -57,6 +58,46 @@ function blockText(item: ReturnType<typeof createItem>) {
   const span = v.parse(recordSchema, content[0]);
   return typeof span.text === "string" ? span.text : "";
 }
+
+it("reuses a direct editor snapshot until the persisted revision diverges", async () => {
+  const item = { ...createItem(), blocks: [paragraph("p1", "base")] };
+  await save(item);
+  const page = pageDocument(item.id);
+  prepareBody(page);
+  const original = requireValue(runtime.crdt);
+  const load = vi.fn(original.loadPage);
+  runtime.crdt = { ...original, loadPage: load };
+  try {
+    await saveEditorBody(item.id, page.doc);
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    runtime.crdt = original;
+  }
+
+  const store = currentDb();
+  const base = requireValue(await store.items.get(item.id));
+  const remote = loadPage(await decryptItem(vaultKey(), base.item), base.item.revisionId);
+  try {
+    editPage(remote, { ...readPage(remote), title: "remote" });
+    const encrypted = await encryptItem(
+      vaultKey(),
+      base.item.vaultId,
+      1,
+      item.id,
+      snapshotPage(remote),
+    );
+    await store.save(encrypted, base.item.revisionId);
+  } finally {
+    remote.doc.destroy();
+  }
+  editPage(page, { ...readPage(page), blocks: [paragraph("p1", "local")] });
+  await saveEditorBody(item.id, page.doc);
+  const saved = requireValue(await store.items.get(item.id));
+  const merged = v.parse(itemSchema, await decryptItem(vaultKey(), saved.item));
+  expect(merged.title).toBe("remote");
+  expect(blockText(merged)).toBe("local");
+  expect(readPage(page)).toStrictEqual(merged);
+});
 
 it("keeps remote additions across two queued local body snapshots", async () => {
   const vault = initial.bundle.vaults[0];

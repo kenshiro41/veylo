@@ -225,7 +225,8 @@ it("a selective save acknowledges only the version and routes a title independen
 it("encrypted workspace changes refresh an approved scope and ignore outdated sessions", async () => {
   const selective = socket("approved", Date.now() + 3600000, false, { subscribedPage: pageId });
   const expired = socket("approved", Date.now() - 1, false, {});
-  room = scopedRoom([selective, expired, peer]);
+  const stale = socket("revoked", Date.now() + 3600000, false, {});
+  room = scopedRoom([selective, expired, peer, stale]);
   const notify = (sessionId: string) =>
     room.fetch(
       new Request("https://internal/scope", {
@@ -248,6 +249,9 @@ it("encrypted workspace changes refresh an approved scope and ignore outdated se
     workspaceList: workspaces,
   });
   expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+  expect(stale.send).not.toHaveBeenCalled();
+  expect(stale.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+  expect(approvedRoomRecipients).toHaveBeenCalledTimes(1);
   expect(peer.send).not.toHaveBeenCalled();
 });
 const mutation = () => {
@@ -403,7 +407,9 @@ it("rejects cross-page writes, expired sessions, malformed frames and oversized 
   expect(revoked.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   await room.webSocketMessage(sender, "{");
   expect(parseError(requireValue(sender.send.mock.calls.at(-1))[0]).status).toBe(400);
-  await room.webSocketMessage(sender, "あ".repeat(400000));
+  await room.webSocketMessage(sender, "あ".repeat(366666) + "ab");
+  expect(sender.close).not.toHaveBeenCalled();
+  await room.webSocketMessage(sender, "あ".repeat(366667));
   expect(sender.close).toHaveBeenCalledWith(1009, "MESSAGE_TOO_LARGE");
 });
 it("revalidates idle sessions on ping and rate limits WebSocket frames", async () => {

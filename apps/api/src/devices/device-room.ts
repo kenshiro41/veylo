@@ -73,11 +73,11 @@ function closeDeviceSocket(socket: Pick<RoomSocket, "close">, code: number, reas
 
 function sendDeviceMessage(
   socket: Pick<RoomSocket, "send" | "close">,
-  message: DeviceSocketMessage,
+  message: DeviceSocketMessage | string,
   appOrigin?: string,
 ) {
   try {
-    socket.send(JSON.stringify(message));
+    socket.send(typeof message === "string" ? message : JSON.stringify(message));
   } catch {
     logFailure("WS_CONNECTION_FAILED", { appOrigin });
     closeDeviceSocket(socket, 1011, "CONNECTION_FAILED");
@@ -119,8 +119,19 @@ function pendingOutcomeForNotification(
   return null;
 }
 
+const revokedStatus = JSON.stringify({
+  type: "status",
+  role: "approved",
+  status: "revoked",
+} satisfies DeviceSocketMessage);
+const approvalMessages = {
+  approved: JSON.stringify({ type: "approval", status: "approved" } satisfies DeviceSocketMessage),
+  rejected: JSON.stringify({ type: "approval", status: "rejected" } satisfies DeviceSocketMessage),
+  revoked: JSON.stringify({ type: "approval", status: "revoked" } satisfies DeviceSocketMessage),
+};
+
 function closeRevokedApprovedSocket(socket: RoomSocket, appOrigin?: string) {
-  sendDeviceMessage(socket, { type: "status", role: "approved", status: "revoked" }, appOrigin);
+  sendDeviceMessage(socket, revokedStatus, appOrigin);
   closeDeviceSocket(socket, 1008, "DEVICE_REVOKED");
 }
 
@@ -148,12 +159,13 @@ async function notifyApprovedSockets(
   const repo = new D1AccountRepository(env.DB);
   const ids = [...new Set(sockets.map(({ connection }) => connection.sessionId))];
   const hasPending = await repo.hasPendingDevices(userId);
+  const payload = JSON.stringify({ type: "devices", hasPending } satisfies DeviceSocketMessage);
   // Keep the recipient check adjacent to dispatch, before any revocation lookup.
   const authorizedRows = await repo.approvedSessions(userId, ids);
   const authorized = new Set(authorizedRows.map((row) => row.id));
   for (const { socket, connection } of sockets) {
     if (authorized.has(connection.sessionId)) {
-      sendDeviceMessage(socket, { type: "devices", hasPending }, env.APP_ORIGIN);
+      sendDeviceMessage(socket, payload, env.APP_ORIGIN);
     }
   }
   const unauthorized = sockets.filter(({ connection }) => !authorized.has(connection.sessionId));
@@ -165,24 +177,27 @@ async function notifyPendingSockets(
   notification: DeviceRoomNotification,
   sockets: { socket: RoomSocket; connection: DeviceConnection }[],
 ) {
-  for (const { socket, connection } of sockets) {
-    const outcome = pendingOutcomeForNotification(notification, connection.deviceId);
-    if (!outcome) continue;
-    if (outcome === "approved") {
-      const row = await new D1AccountRepository(env.DB).deviceRoomSession(
-        connection.sessionId,
-        connection.userId,
-        connection.deviceId,
-      );
-      if (row?.status !== "approved") {
-        closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
-        continue;
+  const repo = new D1AccountRepository(env.DB);
+  await Promise.all(
+    sockets.map(async ({ socket, connection }) => {
+      const outcome = pendingOutcomeForNotification(notification, connection.deviceId);
+      if (!outcome) return;
+      if (outcome === "approved") {
+        const row = await repo.deviceRoomSession(
+          connection.sessionId,
+          connection.userId,
+          connection.deviceId,
+        );
+        if (row?.status !== "approved") {
+          closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
+          return;
+        }
       }
-    }
-    sendDeviceMessage(socket, { type: "approval", status: outcome }, env.APP_ORIGIN);
-    if (outcome === "approved") closeDeviceSocket(socket, 1000, "APPROVED");
-    else closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
-  }
+      sendDeviceMessage(socket, approvalMessages[outcome], env.APP_ORIGIN);
+      if (outcome === "approved") closeDeviceSocket(socket, 1000, "APPROVED");
+      else closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
+    }),
+  );
 }
 
 async function handleDeviceRoomNotify(ctx: RoomContext, env: Env, request: RoomRequest) {
@@ -219,7 +234,7 @@ function acceptDeviceSocket(
       env.APP_ORIGIN,
     );
   } else if (sessionRow.status === "approved") {
-    sendDeviceMessage(pair[1], { type: "approval", status: "approved" }, env.APP_ORIGIN);
+    sendDeviceMessage(pair[1], approvalMessages.approved, env.APP_ORIGIN);
     closeDeviceSocket(pair[1], 1000, "APPROVED");
   } else {
     sendDeviceMessage(
@@ -273,7 +288,7 @@ async function handlePendingMissingSession(
 ) {
   const device = await repo.deviceById(connection.userId, connection.deviceId);
   if (device && (device.status === "rejected" || device.status === "revoked")) {
-    sendDeviceMessage(socket, { type: "approval", status: device.status }, appOrigin);
+    sendDeviceMessage(socket, approvalMessages[device.status], appOrigin);
   }
   closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
 }
@@ -317,12 +332,12 @@ async function handlePingStatus(env: Env, socket: RoomSocket, connection: Device
     return;
   }
   if (row.status === "approved") {
-    sendDeviceMessage(socket, { type: "approval", status: "approved" }, env.APP_ORIGIN);
+    sendDeviceMessage(socket, approvalMessages.approved, env.APP_ORIGIN);
     closeDeviceSocket(socket, 1000, "APPROVED");
     return;
   }
   if (row.status !== "pending") {
-    sendDeviceMessage(socket, { type: "approval", status: row.status }, env.APP_ORIGIN);
+    sendDeviceMessage(socket, approvalMessages[row.status], env.APP_ORIGIN);
     closeDeviceSocket(socket, 1008, "SESSION_EXPIRED");
     return;
   }

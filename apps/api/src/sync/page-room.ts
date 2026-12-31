@@ -28,7 +28,7 @@ import {
   isDeviceSocketAttachment,
 } from "../devices/device-room";
 import { correlationId, logFailure, logOperation } from "../observability/log-failure";
-import { broadcast } from "./page-room-broadcast";
+import { authorizeBroadcast, broadcast, canDeliver } from "./page-room-broadcast";
 import { saveMutation } from "./page-room-mutation";
 import {
   type Connection,
@@ -49,6 +49,9 @@ import {
 } from "./page-room-protocol";
 declare const Response: typeof WorkerResponse;
 declare const WebSocketPair: typeof WorkerWebSocketPair;
+
+const MAX_MESSAGE_BYTES = 1_100_000;
+const encoder = new TextEncoder();
 
 export class PageRoom {
   constructor(
@@ -124,29 +127,39 @@ export class PageRoom {
     if (!this.validConnection(source)) return new Response(null, { status: 403 });
     const authorization = source.memberLeft ? { ...source, workspaceId: undefined } : source;
     if (!(await this.authorized(authorization))) return new Response(null, { status: 403 });
-    for (const socket of this.ctx.getWebSockets()) {
+    const recipients = this.ctx.getWebSockets().flatMap((socket) => {
       const connection = recipientConnection(socket);
-      if (!connection) continue;
+      if (!connection) return [];
       if (connection.sessionExpiresAt <= Date.now()) {
         socket.close(1008, "SESSION_EXPIRED");
-        continue;
+        return [];
       }
-      if (connection.selective) {
-        await this.checkStatus(socket, connection, true);
-      } else if (!(await this.authorized(connection))) {
-        closeAccess(socket, connection);
+      return [{ socket, connection }];
+    });
+    if (recipients.length) {
+      const updates = await Promise.all(
+        recipients.map(async ({ socket, connection }) => ({
+          socket,
+          connection,
+          status: connection.selective ? await this.readStatus(connection, true) : undefined,
+        })),
+      );
+      // Revalidate all memberships after the asynchronous reads, immediately before dispatch.
+      const ids = [...new Set(recipients.map(({ connection }) => connection.sessionId))];
+      const sessions = await authorizeBroadcast(this.env, source, ids, false);
+      for (const { socket, connection, status } of updates) {
+        if (!canDeliver(socket, connection, source, sessions) || !connection.selective) continue;
+        if (status) this.reply(socket, status);
+        else closeAccess(socket, connection);
       }
     }
     return new Response(null, { status: 204 });
   }
-  private async checkStatus(socket: RoomSocket, connection: Connection, includeWorkspaces = false) {
+  private async readStatus(connection: Connection, includeWorkspaces = false) {
     const { sessionId, userId, workspaceId } = connection;
     const accounts = new D1AccountRepository(this.env.DB);
     const account = await accounts.roomAccount(sessionId, userId, workspaceId);
-    if (!account) {
-      closeAccess(socket, connection);
-      return;
-    }
+    if (!account) return;
     const repository = new D1ItemRepository(this.env.DB);
     const [list, cursor, keys, version] = await Promise.all([
       accounts.listWorkspaces(userId, account),
@@ -163,11 +176,7 @@ export class PageRoom {
     const workspaceList = v.parse(v.array(workspaceSchema), list);
     const workspaces = await workspaceFingerprint(workspaceList);
     const page = connection.subscribedPage ? { id: connection.subscribedPage, version } : undefined;
-    if (!(await this.authorized(connection))) {
-      closeAccess(socket, connection);
-      return;
-    }
-    this.reply(socket, {
+    return {
       type: "status",
       selective: connection.selective || undefined,
       cursor,
@@ -175,7 +184,7 @@ export class PageRoom {
       workspaces,
       page,
       workspaceList: includeWorkspaces ? workspaceList : undefined,
-    });
+    };
   }
 
   private async acceptMessage(
@@ -187,7 +196,12 @@ export class PageRoom {
       socket.close(1008, "SESSION_EXPIRED");
       return null;
     }
-    if (typeof message !== "string" || new TextEncoder().encode(message).length > 1_100_000) {
+    // Each UTF-16 code unit contributes at most three UTF-8 bytes.
+    if (
+      typeof message !== "string" ||
+      message.length > MAX_MESSAGE_BYTES ||
+      (message.length * 3 > MAX_MESSAGE_BYTES && encoder.encode(message).length > MAX_MESSAGE_BYTES)
+    ) {
       socket.close(1009, "MESSAGE_TOO_LARGE");
       return null;
     }
@@ -355,7 +369,12 @@ export class PageRoom {
     }
   }
   private async ping(socket: RoomSocket, connection: Connection) {
-    if (connection.pageId === scopeRoom) return this.checkStatus(socket, connection);
+    if (connection.pageId === scopeRoom) {
+      const status = await this.readStatus(connection);
+      if (status && (await this.authorized(connection))) this.reply(socket, status);
+      else closeAccess(socket, connection);
+      return;
+    }
     if (await this.authorized(connection)) socket.send("pong");
     else closeAccess(socket, connection);
   }
