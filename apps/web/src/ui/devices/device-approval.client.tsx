@@ -11,6 +11,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { ApprovalCamera } from "@/ui/devices/approval-camera.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
@@ -320,7 +321,7 @@ function PendingDeviceOption({
       />
       <strong>{device.name}</strong>
       <small>
-        {device.id.slice(0, 8)} · {new Date(device.createdAt).toLocaleString("ja-JP")}
+        {device.id.slice(0, 8)} · {formatDateTime(device.createdAt)}
       </small>
     </label>
   );

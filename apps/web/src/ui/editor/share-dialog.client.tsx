@@ -2,6 +2,7 @@ import { type ChangeEvent, type FocusEvent, type MouseEvent, useEffect, useState
 import { publishShare, ExternalFileError } from "@/application/pages/share-snapshot.client";
 import { type VaultState } from "@/application/vault-state.client";
 import { useVault } from "@/application/vault.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
@@ -177,9 +178,9 @@ export function ShareDialog({
 export function ShareDates({ row }: { row: Share }) {
   return (
     <span>
-      {new Date(row.createdAt).toLocaleString()} 発行 · {row.id.slice(0, 8)}
+      {formatDateTime(row.createdAt)} 発行 · {row.id.slice(0, 8)}
       <br />
-      {row.expiresAt ? new Date(row.expiresAt).toLocaleString() + " まで" : "無期限"}
+      {row.expiresAt ? formatDateTime(row.expiresAt) + " まで" : "無期限"}
     </span>
   );
 }

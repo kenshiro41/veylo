@@ -6,6 +6,7 @@ import {
   invitationHashPrefix,
   parseWorkspaceInvitation,
 } from "@/application/workspaces/workspace-invitation.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -78,11 +79,6 @@ function useWorkspaceInvitations({ workspaceId, perform }: InvitationProps) {
     cancel,
   };
 }
-
-const invitationExpiry = new Intl.DateTimeFormat("ja-JP", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 export function WorkspaceInvitations(props: InvitationProps) {
   const { connected, busy } = props;
@@ -167,7 +163,7 @@ function PendingWorkspaceInvitations(props: PendingInvitationProps) {
         {rows.map(({ id, role, expiresAt, cancel }) => (
           <li key={id} className={styles.invitationRow}>
             <span>
-              {roleLabels[role]} · 有効期限 {invitationExpiry.format(expiresAt)}
+              {roleLabels[role]} · 有効期限 {formatDateTime(expiresAt)}
               <span className={surface.muted}> · {id}</span>
             </span>
             <Button

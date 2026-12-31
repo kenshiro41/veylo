@@ -131,7 +131,7 @@ it("一覧で削除済み・未同期ページも選択でき、一括停止に�
   const first = {
     id: crypto.randomUUID(),
     pageId: requireValue(fixture.state.items[0]).id,
-    createdAt: 1000,
+    createdAt: new Date(2026, 0, 2, 3, 4, 5).getTime(),
     expiresAt: null,
   };
   const missing = { ...first, id: crypto.randomUUID(), pageId: crypto.randomUUID() };
@@ -148,7 +148,7 @@ it("一覧で削除済み・未同期ページも選択でき、一括停止に�
     await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(2));
     expect(host.textContent).toContain("現在のタイトル");
     expect(host.textContent).toContain("無期限");
-    expect(host.textContent).toContain(new Date(first.createdAt).toLocaleString());
+    expect(host.textContent).toContain("2026/01/02 03:04:05 発行");
     for (const input of host.querySelectorAll("input")) input.click();
     await vi.waitFor(() => expect(host.textContent).toContain("選択した2件"));
     requireValue(

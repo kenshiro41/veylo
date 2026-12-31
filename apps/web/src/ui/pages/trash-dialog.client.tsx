@@ -7,6 +7,7 @@ import {
   restoreTrash,
   useVault,
 } from "@/application/vault.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
@@ -16,10 +17,6 @@ import surface from "@/ui/primitives/surface.module.css";
 
 type Entry = Awaited<ReturnType<typeof listTrash>>[number];
 type Target = { action: "restore" | "purge"; entries: Entry[] };
-const date = new Intl.DateTimeFormat("ja-JP", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 
 function useTrashModel() {
   const readOnly = useVault(isWorkspaceReadOnly);
@@ -183,7 +180,7 @@ function TrashRow({
         {entry.title || "無題"}
         {entry.deletedAt !== undefined && (
           <time className={surface.sectionMeta} dateTime={new Date(entry.deletedAt).toISOString()}>
-            {date.format(entry.deletedAt)}
+            {formatDateTime(entry.deletedAt)}
           </time>
         )}
       </div>

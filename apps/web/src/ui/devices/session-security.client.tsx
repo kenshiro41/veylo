@@ -1,3 +1,4 @@
+import { formatDateTime } from "@/ui/format-date-time";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Icon } from "@/ui/primitives/icon";
@@ -40,7 +41,7 @@ export function SessionRows({
                 {session.deviceName ?? "不明な端末"}
                 {session.current ? " · このセッション" : ""}
               </strong>
-              <small>開始 {new Date(session.createdAt).toLocaleString("ja-JP")}</small>
+              <small>開始 {formatDateTime(session.createdAt)}</small>
             </div>
             {!session.current && (
               <Button label="終了" size="sm" busy={busy} onClick={session.end} />
@@ -75,7 +76,7 @@ export function SecurityEvents({
     <div key={event.id} className={deviceStyles.row}>
       <div className={deviceStyles.body}>
         <strong>{securityEventLabel(event.kind)}</strong>
-        <small>{new Date(event.createdAt).toLocaleString("ja-JP")}</small>
+        <small>{formatDateTime(event.createdAt)}</small>
       </div>
     </div>
   ));

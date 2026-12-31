@@ -8,6 +8,7 @@ import {
   restoreRevision as restorePageRevision,
   useVault,
 } from "@/application/vault.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import type { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { PagePreview } from "@/ui/page-preview.client";
 import { describeConflictDifferences, displayPageTitle, revisionScope } from "@/ui/panel";
@@ -198,7 +199,7 @@ function HistoryContent({
         <section aria-label="選択した履歴">
           <h3>選択した履歴</h3>
           <time dateTime={new Date(model.selected.date).toISOString()}>
-            {new Date(model.selected.date).toLocaleString("ja-JP")}
+            {formatDateTime(model.selected.date)}
           </time>
           <PagePreview key={model.selected.id} item={model.selected.item} />
           {model.restoreFailed && (
@@ -233,7 +234,7 @@ function HistoryRow({
 }) {
   const { revision, select } = row;
   const title = displayPageTitle(revision.item.title);
-  const dateLabel = new Date(revision.date).toLocaleString("ja-JP");
+  const dateLabel = formatDateTime(revision.date);
   return (
     <div className={panelStyles.historyRow}>
       <div>

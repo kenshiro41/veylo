@@ -1,6 +1,7 @@
 import { type ChangeEvent, useState } from "react";
 import * as v from "valibot";
 import { workspaceAdmissionActions } from "@/application/vault.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -176,7 +177,7 @@ function AdmissionPeer({ peer }: { peer: NonNullable<ReturnType<typeof inspect>>
   return (
     <p style={wrap}>
       ワークスペース {peer.offer.workspaceId} ／ {roleLabels[peer.offer.role]} ／ 期限{" "}
-      {new Date(peer.offer.expiresAt).toLocaleString()}
+      {formatDateTime(peer.offer.expiresAt)}
       <br />
       相手 {peer.account}
       <br />
