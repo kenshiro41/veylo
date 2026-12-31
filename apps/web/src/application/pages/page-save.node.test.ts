@@ -76,10 +76,13 @@ describe("PageEditStaging", () => {
         () => {},
       );
     };
+    const loadPage = vi.fn(crdt.loadPage);
+    runtime.crdt = { ...crdt, loadPage };
     const first = stageCapture();
     const second = stageCapture();
     expect((await first.ready).directCapture).toBeDefined();
     expect((await second.ready).directCapture).toBeDefined();
+    expect(loadPage).not.toHaveBeenCalled();
     staging.stage(
       { item: { ...item, title: "queued" }, previous: item, deleted: false, mode: "edit" },
       vault,

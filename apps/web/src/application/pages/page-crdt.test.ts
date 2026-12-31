@@ -255,6 +255,11 @@ function randomToken(bytes: number) {
   }
   return encode(raw);
 }
+it("rejects a compressible snapshot that exceeds the decompression limit", () => {
+  const page = load(createItem(), crypto.randomUUID());
+  page.doc.getText("extra").insert(0, "x".repeat(MAX_ITEM_PLAINTEXT_BYTES));
+  expect(() => snapshotPage(page)).toThrow("大きすぎ");
+});
 it("rejects a merge exceeding the encrypted snapshot limit before changing the live document", () => {
   const [a, b] = forks();
   a.doc.getMap("extra").set("a", randomToken(400_000));

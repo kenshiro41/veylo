@@ -160,7 +160,11 @@ export function pageDeleted(page: PageDocument) {
   return page.doc.getMap("page").get("deleted") === true;
 }
 function snapshotState(page: PageDocument) {
-  return encode(compressBytes(Y.encodeStateAsUpdateV2(page.doc)));
+  // Direct saves skip loadPage, so enforce its size limits before persistence.
+  const raw = Y.encodeStateAsUpdateV2(page.doc);
+  if (raw.byteLength > MAX_ITEM_PLAINTEXT_BYTES) return;
+  const state = encode(compressBytes(raw));
+  if (state.length <= maxContentLength) return state;
 }
 
 // A state vector alone misses deletion-only transactions.
@@ -172,12 +176,15 @@ export function matchesSnapshot(page: PageDocument, value: ReturnType<typeof sna
   );
 }
 export function snapshotPage(page: PageDocument) {
+  const item = readPage(page);
+  const state = snapshotState(page);
+  if (!state) throw new Error("CRDT のページが大きすぎます。複数のページに分けてください");
   return {
-    ...readPage(page),
+    ...item,
     crdt: {
       v: 2 as const,
       base: page.base,
-      state: snapshotState(page),
+      state,
     },
   };
 }

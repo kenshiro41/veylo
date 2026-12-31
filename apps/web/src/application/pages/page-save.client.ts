@@ -251,35 +251,32 @@ function includedEditor(runtime: VaultRuntime, source: Snapshot) {
 
 async function prepareWrite(write: PageWrite, source: Snapshot, unchanged: boolean) {
   const { runtime, store, key, vault, assertScope } = write;
-  const page = openSnapshot(runtime, source);
+  assertScope();
+  const id = source.value.id;
+  let page = unchanged ? undefined : openSnapshot(runtime, source);
   try {
-    assertScope();
-    const live = runtime.pageDocuments.get(page.id);
-    if (!unchanged && source.liveDoc && live?.doc === source.liveDoc) {
+    const live = runtime.pageDocuments.get(id);
+    if (page && source.liveDoc && live?.doc === source.liveDoc) {
       requireValue(runtime.crdt).mergePage(page, live);
     }
-    const row = await store.items.get(page.id);
+    const row = await store.items.get(id);
     assertScope();
-    const conflict =
-      row &&
-      row.item.revisionId !== source.revision &&
-      !(await mergePersistedPage(write, page, row))
-        ? row
-        : undefined;
-    const current =
-      unchanged && (!row || row.item.revisionId === source.revision)
-        ? source
-        : snapshot(runtime, page);
+    let conflict: LocalItem | undefined;
+    if (row && row.item.revisionId !== source.revision) {
+      page ??= openSnapshot(runtime, source);
+      if (!(await mergePersistedPage(write, page, row))) conflict = row;
+    }
+    const current = page ? snapshot(runtime, page) : source;
     const encrypted = await encryptPage(
       key,
-      { vaultId: vault.id, keyVersion: vault.keyVersion, id: page.id, deleted: current.deleted },
+      { vaultId: vault.id, keyVersion: vault.keyVersion, id, deleted: current.deleted },
       current.value,
       row?.item,
     );
     assertScope();
     return { source: current, encrypted, expectedRevision: row?.item.revisionId ?? null, conflict };
   } finally {
-    page.doc.destroy();
+    page?.doc.destroy();
   }
 }
 

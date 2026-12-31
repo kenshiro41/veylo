@@ -22,7 +22,8 @@ import { Icon } from "@/ui/primitives/icon";
 import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/document.module.css";
 
-const Editor = lazy(() => import("@/ui/editor/editor.client"));
+const loadEditor = () => import("@/ui/editor/editor.client");
+const Editor = lazy(loadEditor);
 export type DocumentItem = Pick<
   Item,
   "id" | "title" | "icon" | "favorite" | "locked" | "template" | "parentId"
@@ -41,6 +42,7 @@ function usePageDocumentReady(itemId: string, loading: boolean) {
   useEffect(() => {
     if (loading || docReady) return;
     let active = true;
+    loadEditor().catch(() => {});
     ensurePageDocument(itemId)
       .then(() => {
         if (active) setTick((value) => value + 1);
