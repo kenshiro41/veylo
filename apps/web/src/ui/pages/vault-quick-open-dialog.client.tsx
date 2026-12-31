@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { matchesVaultPageSearch, pruneVaultPageSearch, useVault } from "@/application/vault.client";
+import { matchesVaultPageSearch, useVault } from "@/application/vault.client";
 import { QuickOpenDialog } from "@/ui/pages/quick-open-dialog.client";
 import { type PanelFocus } from "@/ui/panel";
 
@@ -17,10 +17,6 @@ function useVaultQuickOpenModel(close: () => void, finalFocus?: PanelFocus) {
       return useVault.getState().phase === "open" ? (finalFocusRef.current?.current ?? null) : null;
     },
   }));
-
-  useEffect(() => {
-    pruneVaultPageSearch(new Set(items.map((item) => item.id)));
-  }, [items]);
 
   const handleSelect = (id: string) => {
     const state = useVault.getState();

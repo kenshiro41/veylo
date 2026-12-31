@@ -4,7 +4,6 @@ import {
   incomingApproval,
   receiveApprovalPayload,
 } from "@/application/devices/approval-secret.client";
-import { scanApprovalCamera } from "@/application/devices/device-approval-camera.client";
 import { useVault } from "@/application/vault.client";
 import { Button } from "@/ui/primitives/button.client";
 import { Notice } from "@/ui/primitives/notice.client";
@@ -50,6 +49,9 @@ function useApprovalCamera() {
     setError("");
     setScanning(true);
     try {
+      const { scanApprovalCamera } =
+        await import("@/application/devices/device-approval-camera.client");
+      operation.signal.throwIfAborted();
       const result = await scanApprovalCamera(video.current, operation.signal);
       if (owner.current === operation && !operation.signal.aborted) {
         requestId.current = result.requestId;
