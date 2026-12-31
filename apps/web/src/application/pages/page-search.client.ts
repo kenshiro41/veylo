@@ -17,10 +17,9 @@ function attachmentText(node: Record<string, unknown>): string[] {
   }
   return text;
 }
-function pageMentionText(
-  node: Record<string, unknown>,
-  pageTitles?: ReadonlyMap<string, string>,
-): string {
+type TitleLookup = Pick<ReadonlyMap<string, string>, "get">;
+
+function pageMentionText(node: Record<string, unknown>, pageTitles?: TitleLookup): string {
   if (node.type !== "pageMention" || !isRecord(node.props)) return "";
   const pageId = typeof node.props.pageId === "string" ? node.props.pageId : "";
   const liveTitle = pageId && pageTitles ? pageTitles.get(pageId) : undefined;
@@ -33,7 +32,7 @@ function mathLatexText(node: Record<string, unknown>): string {
   return typeof node.props.latex === "string" ? node.props.latex : "";
 }
 
-function searchableText(value: unknown, pageTitles?: ReadonlyMap<string, string>): string {
+function searchableText(value: unknown, pageTitles?: TitleLookup): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map((entry) => searchableText(entry, pageTitles)).join("");
   if (!isRecord(value)) return "";
@@ -57,7 +56,7 @@ function searchableText(value: unknown, pageTitles?: ReadonlyMap<string, string>
   return text.join("\n");
 }
 
-function pageSearchText(item: Item, pageTitles?: ReadonlyMap<string, string>): string {
+function pageSearchText(item: Item, pageTitles?: TitleLookup): string {
   return `${item.title} ${item.tags.join(" ")} ${item.blocks.map((block) => searchableText(block, pageTitles)).join("\n")}`.toLowerCase();
 }
 
@@ -80,6 +79,17 @@ export function buildPageTitleLookup(items: readonly Item[]): ReadonlyMap<string
   return titles;
 }
 
+function sameMentionTitles(
+  mentions?: ReadonlyMap<string, string | undefined>,
+  titles?: ReadonlyMap<string, string>,
+) {
+  if (!mentions) return true;
+  for (const [id, title] of mentions) {
+    if (titles?.get(id) !== title) return false;
+  }
+  return true;
+}
+
 /**
  * Unlocked-memory search text cache keyed by item id and validated by `Item` object identity.
  * Any edit, sync update, or body hydration replaces the `Item` reference and invalidates that entry.
@@ -87,7 +97,7 @@ export function buildPageTitleLookup(items: readonly Item[]): ReadonlyMap<string
 export class PageSearchIndex {
   private entries = new Map<
     string,
-    { item: Item; titlesRef: ReadonlyMap<string, string> | undefined; text: string }
+    { item: Item; mentions?: Map<string, string | undefined>; text: string }
   >();
 
   get size(): number {
@@ -97,11 +107,19 @@ export class PageSearchIndex {
   matches(item: Item, search: string, pageTitles?: ReadonlyMap<string, string>): boolean {
     if (!search) return true;
     const cached = this.entries.get(item.id);
-    if (cached && cached.item === item && cached.titlesRef === pageTitles) {
+    if (cached && cached.item === item && sameMentionTitles(cached.mentions, pageTitles)) {
       return cached.text.includes(search);
     }
-    const text = pageSearchText(item, pageTitles);
-    this.entries.set(item.id, { item, titlesRef: pageTitles, text });
+    let mentions: Map<string, string | undefined> | undefined;
+    const text = pageSearchText(item, {
+      get(id) {
+        const title = pageTitles?.get(id);
+        mentions ??= new Map();
+        mentions.set(id, title);
+        return title;
+      },
+    });
+    this.entries.set(item.id, { item, mentions, text });
     return text.includes(search);
   }
 

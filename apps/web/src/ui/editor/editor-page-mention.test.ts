@@ -3,7 +3,7 @@ import { SuggestionMenu } from "@blocknote/core/extensions";
 import { ja } from "@blocknote/core/locales";
 import { withCollaboration } from "@blocknote/core/yjs";
 import { BlockNoteViewRaw, ComponentsContext } from "@blocknote/react";
-import { createElement } from "react";
+import { createElement, Profiler } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -52,6 +52,7 @@ import {
 import css from "@/styles.css?inline";
 import styles from "@/ui/editor/editor.module.css";
 
+const onMentionRender = vi.fn();
 let root: Root;
 let container: HTMLDivElement;
 let styleSheet: HTMLStyleElement;
@@ -112,7 +113,11 @@ function MountedWorkspaceHarness({
         !readOnly
           ? [
               createElement(EditorSlashMenuController, { key: "slash" }),
-              createElement(EditorPageMentionController, { key: "mention" }),
+              createElement(
+                Profiler,
+                { key: "mention", id: "mention", onRender: onMentionRender },
+                createElement(EditorPageMentionController),
+              ),
               createElement(EditorInsertMenuController, { key: "insert" }),
             ]
           : createElement(ReadOnlyLinkToolbarController),
@@ -175,7 +180,7 @@ describe("@ page mention insertion, IME/email/code guards, and lock teardown", (
       phase: "open",
       accountId: "acc-1",
       workspaceId: wsId,
-      items: [current, target],
+      items: [current],
       selected: current.id,
     });
 
@@ -192,6 +197,10 @@ describe("@ page mention insertion, IME/email/code guards, and lock teardown", (
       ),
     );
     await waitForUi();
+
+    onMentionRender.mockClear();
+    flushSync(() => useVault.setState({ items: [current, target] }));
+    expect(onMentionRender).not.toHaveBeenCalled();
 
     // 1. Email address `user@` must NOT trigger the @ mention menu
     const first = editor.document[0];

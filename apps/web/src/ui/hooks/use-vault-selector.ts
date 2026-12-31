@@ -57,9 +57,10 @@ export function sameTreeItems(
   includeTags: boolean,
 ) {
   if (previous === next) return true;
-  if (includeBlocks || previous.length !== next.length) return false;
+  if (previous.length !== next.length) return false;
   for (let index = 0; index < previous.length; index++) {
-    if (!sameTreeItem(previous[index], next[index], includeTags)) return false;
+    if (previous[index] === next[index]) continue;
+    if (includeBlocks || !sameTreeItem(previous[index], next[index], includeTags)) return false;
   }
   return true;
 }

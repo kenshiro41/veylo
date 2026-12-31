@@ -1,10 +1,10 @@
-import { shallow } from "@tanstack/react-store";
 import { type BacklinkEntry, type BacklinksSummary } from "@/application/pages/page-links-model";
 import { deriveVaultPageBacklinks, useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
 import styles from "@/ui/editor/page-backlinks.module.css";
 
 function sameBacklinksSummary(a: BacklinksSummary, b: BacklinksSummary): boolean {
+  if (a === b) return true;
   if (a.uncachedCount !== b.uncachedCount || a.entries.length !== b.entries.length) {
     return false;
   }
@@ -76,16 +76,10 @@ export function PageBacklinksSectionView({
 }
 
 export function PageBacklinks({ pageId }: { pageId: string }) {
-  const summary = useVault(
-    (state) => {
-      if (state.phase !== "open") return { entries: [], uncachedCount: 0 };
-      const baseUrl = typeof window !== "undefined" ? window.location.href : undefined;
-      return deriveVaultPageBacklinks(pageId, baseUrl);
-    },
-    { compare: sameBacklinksSummary },
-  );
-  const phase = useVault((state) => state.phase, { compare: shallow });
-  if (phase !== "open") return null;
+  const baseUrl = typeof window !== "undefined" ? window.location.href : undefined;
+  const summary = useVault((state) => deriveVaultPageBacklinks(state, pageId, baseUrl), {
+    compare: sameBacklinksSummary,
+  });
   return (
     <PageBacklinksSectionView entries={summary.entries} uncachedCount={summary.uncachedCount} />
   );

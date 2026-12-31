@@ -184,14 +184,24 @@ export function formatAncestorPath(
   return names.toReversed().join(" / ");
 }
 
+const backlinkPages = new WeakMap<
+  readonly Item[],
+  { ordered: Item[]; pageById: Map<string, Item> }
+>();
+
 function buildBacklinksFromLookup(
   items: readonly Item[],
   uncachedIds: ReadonlySet<string>,
   targetPageId: string,
   hasTarget: (item: Item) => boolean,
 ): BacklinksSummary {
-  const ordered = orderedPages([...items]);
-  const pageById = new Map(ordered.map((item) => [item.id, item]));
+  let pages = backlinkPages.get(items);
+  if (!pages) {
+    const ordered = orderedPages([...items]);
+    pages = { ordered, pageById: new Map(ordered.map((item) => [item.id, item])) };
+    backlinkPages.set(items, pages);
+  }
+  const { ordered, pageById } = pages;
   let uncachedCount = 0;
   const entries: BacklinkEntry[] = [];
   for (const item of ordered) {
@@ -246,6 +256,14 @@ export function canTriggerMentionAtSelection(context: {
   return !/[A-Za-z0-9._%+-]$/.test(context.charBefore);
 }
 
+type BacklinkInput = {
+  items: readonly Item[];
+  uncachedIds: ReadonlySet<string>;
+  targetPageId: string;
+  currentWorkspaceId: string | null;
+  baseUrl?: string;
+};
+
 /**
  * Unlocked-memory outgoing link cache keyed by item ID and validated by `Item` object identity.
  * Cleared on lock, workspace switch, and account switch alongside `PageSearchIndex`.
@@ -253,7 +271,7 @@ export function canTriggerMentionAtSelection(context: {
 export class PageBacklinkIndex {
   private entries = new Map<
     string,
-    { item: Item; workspaceId: string | null; outgoing: Set<string> }
+    { item: Item; workspaceId: string | null; baseUrl?: string; outgoing: Set<string> }
   >();
 
   get size(): number {
@@ -262,42 +280,58 @@ export class PageBacklinkIndex {
 
   outgoing(item: Item, workspaceId: string | null, baseUrl?: string): ReadonlySet<string> {
     const cached = this.entries.get(item.id);
-    if (cached && cached.item === item && cached.workspaceId === workspaceId) {
+    if (
+      cached &&
+      cached.item === item &&
+      cached.workspaceId === workspaceId &&
+      cached.baseUrl === baseUrl
+    ) {
       return cached.outgoing;
     }
     const outgoing = extractOutgoingPageIds(item.blocks, {
       currentWorkspaceId: workspaceId,
       baseUrl,
     });
-    this.entries.set(item.id, { item, workspaceId, outgoing });
+    this.entries.set(item.id, { item, workspaceId, baseUrl, outgoing });
     return outgoing;
   }
 
-  derive(input: {
-    items: readonly Item[];
-    uncachedIds: ReadonlySet<string>;
-    targetPageId: string;
-    currentWorkspaceId: string | null;
-    baseUrl?: string;
-  }): BacklinksSummary {
+  private last?: BacklinkInput & { summary: BacklinksSummary };
+
+  derive(input: BacklinkInput): BacklinksSummary {
     const { items, uncachedIds, targetPageId, currentWorkspaceId, baseUrl } = input;
+    const last = this.last;
+    if (
+      last &&
+      last.items === items &&
+      last.uncachedIds === uncachedIds &&
+      last.targetPageId === targetPageId &&
+      last.currentWorkspaceId === currentWorkspaceId &&
+      last.baseUrl === baseUrl
+    ) {
+      return last.summary;
+    }
     const normalizedTarget = targetPageId.toLowerCase();
-    return buildBacklinksFromLookup(items, uncachedIds, targetPageId, (item) =>
+    const summary = buildBacklinksFromLookup(items, uncachedIds, targetPageId, (item) =>
       this.outgoing(item, currentWorkspaceId, baseUrl).has(normalizedTarget),
     );
+    this.last = { ...input, summary };
+    return summary;
   }
 
   delete(id: string): void {
+    this.last = undefined;
     this.entries.delete(id);
   }
 
   prune(validIds: ReadonlyMap<string, unknown> | ReadonlySet<string>): void {
     for (const id of this.entries.keys()) {
-      if (!validIds.has(id)) this.entries.delete(id);
+      if (!validIds.has(id)) this.delete(id);
     }
   }
 
   clear(): void {
+    this.last = undefined;
     this.entries.clear();
   }
 }

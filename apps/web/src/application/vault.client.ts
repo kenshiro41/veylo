@@ -7,7 +7,7 @@ import { handleLockChannelEvent } from "@/application/lifecycle/lock-channel.cli
 import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
 import { createVaultFeatures } from "@/application/vault-features.client";
 import { runtime } from "@/application/vault-runtime.client";
-import { useVault } from "@/application/vault-state.client";
+import { useVault, type VaultState } from "@/application/vault-state.client";
 import {
   copyHeldWorkspaceDraftsToPersonal as copyHeldDrafts,
   listHeldWorkspaceDrafts as listHeldDrafts,
@@ -218,9 +218,10 @@ export function pruneVaultPageSearch(
   runtime.pageBacklinkIndex.prune(validIds);
 }
 
-export const deriveVaultPageBacklinks = (targetPageId: string, baseUrl?: string) => {
-  const s = useVault.getState();
-  if (s.phase !== "open") return { entries: [], uncachedCount: 0 };
+const EMPTY_BACKLINKS = { entries: [], uncachedCount: 0 };
+
+export const deriveVaultPageBacklinks = (s: VaultState, targetPageId: string, baseUrl?: string) => {
+  if (s.phase !== "open") return EMPTY_BACKLINKS;
   return runtime.pageBacklinkIndex.derive({
     items: s.items,
     uncachedIds: s.uncachedPages,
