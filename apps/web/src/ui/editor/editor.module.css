@@ -25,6 +25,17 @@
   caret-color: var(--ink);
 }
 
+:is(:global(.veylo-editor), .root)[data-empty-starter="true"]:global(.bn-container),
+:is(:global(.veylo-editor), .root)[data-empty-starter="true"]:global(.bn-container)
+  > :global(div:has(> .bn-editor)) {
+  flex: 0 0 auto;
+}
+
+:is(:global(.veylo-editor), .root)[data-empty-starter="true"] :global(.bn-editor) {
+  flex: 0 0 auto;
+  padding-bottom: var(--space-1);
+}
+
 :is(:global(.veylo-editor), .root) :global(.bn-editor :is(p, h1, h2, h3, h4, h5, h6, li)) {
   min-width: 2px;
   margin: 0;

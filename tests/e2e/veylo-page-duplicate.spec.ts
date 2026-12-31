@@ -66,3 +66,28 @@ test("テンプレートを保存し、一覧から編集・新規作成・削�
   await expect(pages.getByRole("button", { name: /今週$/ })).toBeVisible();
   await expect(pages.getByRole("button", { name: /原本$/ })).toBeVisible();
 });
+
+test("新規ページ作成後に標準テンプレートを選択すると見出しとチェックリストが挿入される", async ({
+  page,
+}) => {
+  await createVault(page);
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+
+  const title = page.getByLabel("ページタイトル");
+  await expect(title).toHaveValue("無題のページ");
+  const starter = page.getByRole("region", { name: "標準テンプレート", exact: true });
+  await expect(starter).toBeVisible();
+
+  await starter.getByRole("button", { name: "日報テンプレート", exact: true }).click();
+  await expect(starter).toHaveCount(0);
+  await expect(title).toHaveValue("日報");
+
+  const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+  await expect(editor.getByRole("heading", { name: "今日やったこと", exact: true })).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "気づき・課題", exact: true })).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "明日の予定", exact: true })).toBeVisible();
+  await expect(editor.getByRole("checkbox")).toHaveCount(2);
+
+  await page.keyboard.type("テンプレート選択UIの実装");
+  await expect(editor).toContainText("テンプレート選択UIの実装");
+});

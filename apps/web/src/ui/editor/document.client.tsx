@@ -1,6 +1,12 @@
-import { type ComponentProps, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  cloneStandardTemplateBlocks,
+  deriveStandardTemplateMetadataChanges,
+  type StandardPageTemplate,
+} from "@/application/pages/standard-templates";
 import {
   add,
+  createFromStandardTemplate,
   ensurePageDocument,
   hasPageDocument,
   isWorkspaceReadOnly,
@@ -15,6 +21,7 @@ import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.c
 import type { EditorBodyHandle } from "@/ui/editor/editor-desktop-hooks.client";
 import { useDocumentPositionMemory } from "@/ui/editor/editor-position-memory.client";
 import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
+import { PageTemplateStarter } from "@/ui/editor/page-template-starter.client";
 import { useDocumentOutline } from "@/ui/editor/use-document-outline.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
 import { run } from "@/ui/hooks/use-async-action";
@@ -32,6 +39,8 @@ export type DocumentItem = Pick<
   "id" | "title" | "icon" | "favorite" | "locked" | "template" | "parentId"
 >;
 const createPage = () => run(() => add());
+const createStandardTemplatePage = (template: StandardPageTemplate) =>
+  run(() => createFromStandardTemplate(template.id));
 
 function usePageTitle(item: DocumentItem) {
   return (title: string) => {
@@ -106,6 +115,7 @@ function useDocumentViewModel({
   const workspaceWritable = !workspaceReadOnly && !loading;
   const readOnly = !workspaceWritable || item.locked;
   const docReady = usePageDocumentReady(item.id, loading);
+  const [emptyBody, setEmptyBody] = useState(false);
   const floatingOutline = useMediaQuery(floatingOutlineQuery);
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -137,12 +147,27 @@ function useDocumentViewModel({
   const focusBodyFromTitle = () => {
     bodyHandleRef.current?.focusStart();
   };
+  const emptyStarterVisible = !readOnly && !item.template && emptyBody;
+  const applyStandardTemplate = (template: StandardPageTemplate) => {
+    const applied = bodyHandleRef.current?.replaceEmptyBody(cloneStandardTemplateBlocks(template));
+    if (!applied) return;
+    window.dispatchEvent(new Event("veylo:flush"));
+    const changes = deriveStandardTemplateMetadataChanges(item, template);
+    if (changes.title !== undefined || changes.icon !== undefined) {
+      run(() =>
+        updatePage(item.id, (current) => deriveStandardTemplateMetadataChanges(current, template)),
+      );
+    }
+  };
   return {
     changeTitle,
     loading,
     workspaceWritable,
     readOnly,
     docReady,
+    emptyStarterVisible,
+    setEmptyBody,
+    applyStandardTemplate,
     floatingOutline,
     titleInputRef,
     searchTriggerRef,
@@ -216,7 +241,6 @@ function DocumentView({
 }: DocumentViewProps) {
   const vm = useDocumentViewModel({ item, workspaceReadOnly, outlineOpen, setOutlineOpen });
   const dockedOutlineOpen = vm.outline.open && !vm.floatingOutline;
-
   return (
     <div
       className={styles.documentShell}
@@ -255,18 +279,7 @@ function DocumentView({
         />
         <PageProperties item={item} readOnly={vm.readOnly} />
         <hr className={styles.rule} data-testid="document-rule" />
-        <DocumentBodySection
-          item={item}
-          dark={dark}
-          loading={vm.loading}
-          docReady={vm.docReady}
-          readOnly={vm.readOnly}
-          onSearchTargetChange={vm.search.setSearchTarget}
-          onReplaceTargetChange={vm.search.setReplaceTarget}
-          onOutlineTargetChange={vm.outline.setOutlineTarget}
-          onBodyHandleChange={vm.handleBodyHandleChange}
-          onBodySelectionChange={vm.onBodySelectionChange}
-        />
+        <DocumentBodySection dark={dark} item={item} vm={vm} />
         <PageBacklinks pageId={item.id} />
         {vm.readOnly && (
           <DocumentReadOnlyFooter workspaceReadOnly={workspaceReadOnly} loading={vm.loading} />
@@ -289,44 +302,37 @@ function DocumentView({
 function DocumentBodySection({
   item,
   dark,
-  loading,
-  docReady,
-  readOnly,
-  onSearchTargetChange,
-  onReplaceTargetChange,
-  onOutlineTargetChange,
-  onBodyHandleChange,
-  onBodySelectionChange,
+  vm,
 }: {
   item: DocumentItem;
   dark: boolean;
-  loading: boolean;
-  docReady: boolean;
-  readOnly: boolean;
-  onSearchTargetChange: ComponentProps<typeof Editor>["onSearchTargetChange"];
-  onReplaceTargetChange: ComponentProps<typeof Editor>["onReplaceTargetChange"];
-  onOutlineTargetChange: ComponentProps<typeof Editor>["onOutlineTargetChange"];
-  onBodyHandleChange: ComponentProps<typeof Editor>["onBodyHandleChange"];
-  onBodySelectionChange: ComponentProps<typeof Editor>["onBodySelectionChange"];
+  vm: ReturnType<typeof useDocumentViewModel>;
 }) {
   return (
     <>
       <output className={styles.statusText}>
-        {loading ? "ページ本文の同期を待っています…" : !docReady ? "エディタを開いています…" : ""}
+        {vm.loading
+          ? "ページ本文の同期を待っています…"
+          : !vm.docReady
+            ? "エディタを開いています…"
+            : ""}
       </output>
-      {!loading && docReady && (
+      {!vm.loading && vm.docReady && (
         <Suspense fallback={<output className={styles.statusText}>エディタを開いています…</output>}>
           <Editor
             key={item.id}
             item={item}
             dark={dark}
-            readOnly={readOnly}
-            onSearchTargetChange={onSearchTargetChange}
-            onReplaceTargetChange={onReplaceTargetChange}
-            onOutlineTargetChange={onOutlineTargetChange}
-            onBodyHandleChange={onBodyHandleChange}
-            onBodySelectionChange={onBodySelectionChange}
+            readOnly={vm.readOnly}
+            emptyStarterVisible={vm.emptyStarterVisible}
+            onEmptyBodyChange={vm.setEmptyBody}
+            onSearchTargetChange={vm.search.setSearchTarget}
+            onReplaceTargetChange={vm.search.setReplaceTarget}
+            onOutlineTargetChange={vm.outline.setOutlineTarget}
+            onBodyHandleChange={vm.handleBodyHandleChange}
+            onBodySelectionChange={vm.onBodySelectionChange}
           />
+          {vm.emptyStarterVisible && <PageTemplateStarter onSelect={vm.applyStandardTemplate} />}
         </Suspense>
       )}
     </>
@@ -375,12 +381,15 @@ function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: bool
             : "ページを作成してメモを追加できます。"}
       </p>
       {!readOnly && (
-        <Button
-          label="ページを作成"
-          variant="primary"
-          icon={<Icon name="plus" />}
-          onClick={createPage}
-        />
+        <>
+          <Button
+            label="ページを作成"
+            variant="primary"
+            icon={<Icon name="plus" />}
+            onClick={createPage}
+          />
+          {!missing && <PageTemplateStarter align="center" onSelect={createStandardTemplatePage} />}
+        </>
       )}
     </div>
   );

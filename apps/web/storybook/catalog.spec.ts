@@ -532,6 +532,34 @@ for (const viewport of [
       await expect(page.getByText("見出し（H1〜H3）がありません", { exact: true })).toBeVisible();
       await checkAccessibility(page);
     });
+
+    test(`page template starter supports selection, long Japanese wrap, and dark contrast: ${viewport.width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto(storyUrl("editor-pagetemplatestarter--default", theme));
+      const starter = page.getByTestId("page-template-starter");
+      await expect(starter).toBeVisible();
+      const meeting = starter.getByRole("button", { name: "議事録テンプレート", exact: true });
+      await expect(meeting).toBeVisible();
+      if (theme === "dark") {
+        const { paper } = await themeColors(page.locator(".story-canvas"));
+        await checkControlContrast(meeting, paper, "borderTopColor");
+        await meeting.focus();
+        await expect(meeting).toHaveCSS("outline-style", "solid");
+        await checkControlContrast(meeting, paper, "outlineColor");
+      }
+      await checkAccessibility(page);
+      await meeting.click();
+      await expect(page.getByText("選択したテンプレート: 議事録", { exact: true })).toBeVisible();
+
+      await page.goto(storyUrl("editor-pagetemplatestarter--long-japanese", theme));
+      await expect(page.getByTestId("page-template-starter")).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      ).toBe(true);
+      await checkAccessibility(page);
+    });
   }
 }
 
@@ -691,6 +719,16 @@ test.describe("editor mobile narrow width stories", () => {
       await page.goto(storyUrl("editor-blockandtable--table-editable", theme));
       const table = page.locator(".bn-editor table");
       await expect(table).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      ).toBe(true);
+      await checkAccessibility(page);
+
+      await page.goto(storyUrl("editor-pagetemplatestarter--default", theme));
+      const templateBtn = page.getByRole("button", { name: "議事録テンプレート", exact: true });
+      await expect(templateBtn).toBeVisible();
+      const templateBox = await templateBtn.boundingBox();
+      expect(templateBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
       ).toBe(true);

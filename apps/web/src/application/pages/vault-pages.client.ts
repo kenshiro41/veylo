@@ -5,6 +5,7 @@ import {
   assertCompleteRemovals,
   nextItemsList,
   newSibling,
+  newStandardTemplatePage,
   copyPage,
   afterPageFlush,
   prepareSaveItem,
@@ -21,6 +22,7 @@ import {
   resolveStagedWriteTarget,
   type SaveMode,
 } from "@/application/pages/page-save.client";
+import { type StandardTemplateId } from "@/application/pages/standard-templates";
 import { type VaultPagesDependencies } from "@/application/vault-dependencies.client";
 import {
   type VaultRuntime,
@@ -263,6 +265,13 @@ export class VaultPages {
   add = async (parentId: string | null = null) => {
     window.dispatchEvent(new Event("veylo:flush"));
     await this.saveItem(newSibling(parentId), false, true);
+  };
+  createFromStandardTemplate = async (
+    templateId: StandardTemplateId,
+    parentId: string | null = null,
+  ) => {
+    window.dispatchEvent(new Event("veylo:flush"));
+    await this.saveItem(newStandardTemplatePage(templateId, parentId), false, true);
   };
   movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {
     assertWorkspaceWritable();

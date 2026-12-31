@@ -442,6 +442,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await checkAccessibility(page, info, "locked-editor", colorScheme);
       await unlockButton.click();
       await expect(lockButton).toHaveAttribute("aria-pressed", "false");
+      await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+      await expect(
+        page.getByRole("region", { name: "標準テンプレート", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "empty-page-template-starter", colorScheme);
       const dialog = await openSettings(page);
       await checkAccessibility(page, info, "settings", colorScheme);
       await dialog.getByRole("button", { name: "閉じる", exact: true }).click();

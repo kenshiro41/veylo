@@ -107,6 +107,7 @@ export const {
   saveEditorBody,
   retryLocalSaves,
   add,
+  createFromStandardTemplate,
   duplicatePage,
   saveTemplate,
   createFromTemplate,

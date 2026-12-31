@@ -51,8 +51,10 @@ import {
 import {
   type EditorBodyHandle,
   useEditorBodyHandle,
+  useEditorEmptyBody,
   useEditorOutlineTarget,
   useEditorReplaceTarget,
+  useEditorSearchTarget,
 } from "@/ui/editor/editor-desktop-hooks.client";
 import {
   desktopEditingExtension,
@@ -262,59 +264,28 @@ function useEditorSave(editor: SaveableEditor, doc: Y.Doc, itemId: string, readO
   }, [doc, editor, itemId, readOnly]);
 }
 
-function useEditorSearchTarget(
-  editor: ReturnType<typeof usePageEditor>["editor"],
-  doc: Y.Doc,
-  onSearchTargetChange?: (target: EditorSearchTarget | null) => void,
-) {
-  useEffect(() => {
-    if (!onSearchTargetChange) return;
-    const target: EditorSearchTarget = {
-      getDoc: () => editor.prosemirrorState.doc,
-      domAtPos: (pos) => editor.prosemirrorView.domAtPos(pos),
-      subscribe: (listener) => {
-        let scheduled = false;
-        let active = true;
-        const notify = () => {
-          if (scheduled || !active) return;
-          scheduled = true;
-          queueMicrotask(() => {
-            scheduled = false;
-            if (active) listener();
-          });
-        };
-        const unsubscribeEditor = editor.onChange(notify, true);
-        doc.on("afterTransaction", notify);
-        return () => {
-          active = false;
-          unsubscribeEditor();
-          doc.off("afterTransaction", notify);
-        };
-      },
-    };
-    onSearchTargetChange(target);
-    return () => onSearchTargetChange(null);
-  }, [doc, editor, onSearchTargetChange]);
-}
-
 export default function Editor({
   item,
   dark,
   readOnly,
+  emptyStarterVisible,
   onSearchTargetChange,
   onReplaceTargetChange,
   onOutlineTargetChange,
   onBodyHandleChange,
   onBodySelectionChange,
+  onEmptyBodyChange,
 }: {
   item: Pick<Item, "id">;
   dark: boolean;
   readOnly: boolean;
+  emptyStarterVisible?: boolean;
   onSearchTargetChange?: (target: EditorSearchTarget | null) => void;
   onReplaceTargetChange?: (target: EditorReplaceTarget | null) => void;
   onOutlineTargetChange?: (target: EditorOutlineTarget | null) => void;
   onBodyHandleChange?: (handle: EditorBodyHandle | null) => void;
   onBodySelectionChange?: (range: { anchor: number; head: number }) => void;
+  onEmptyBodyChange?: (empty: boolean) => void;
 }) {
   const { editor, doc } = usePageEditor(item);
   useEditorSave(editor, doc, item.id, readOnly);
@@ -322,23 +293,34 @@ export default function Editor({
   useEditorReplaceTarget(editor, readOnly, onReplaceTargetChange);
   useEditorOutlineTarget(editor, doc, onOutlineTargetChange);
   useEditorBodyHandle(editor, onBodyHandleChange, onBodySelectionChange);
-  return <EditorView editor={editor} dark={dark} readOnly={readOnly} />;
+  useEditorEmptyBody(editor, doc, readOnly, onEmptyBodyChange);
+  return (
+    <EditorView
+      editor={editor}
+      dark={dark}
+      readOnly={readOnly}
+      emptyStarterVisible={emptyStarterVisible}
+    />
+  );
 }
 
 export function EditorView({
   editor,
   dark,
   readOnly,
+  emptyStarterVisible = false,
 }: {
   editor: typeof editorSchema.BlockNoteEditor;
   dark: boolean;
   readOnly: boolean;
+  emptyStarterVisible?: boolean;
 }) {
   const compact = useMediaQuery("(max-width: 960px)");
   return (
     <ComponentsContext.Provider value={editorComponents}>
       <BlockNoteViewRaw
         className={EDITOR_SURFACE_CLASS}
+        data-empty-starter={emptyStarterVisible ? "true" : undefined}
         editor={editor}
         editable={!readOnly}
         theme={dark ? "dark" : "light"}

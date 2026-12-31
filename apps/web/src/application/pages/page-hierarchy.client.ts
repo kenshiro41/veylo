@@ -5,6 +5,11 @@ import {
   type VaultTarget,
 } from "@/application/pages/page-save.client";
 import { type PageSession } from "@/application/pages/page-session.client";
+import {
+  cloneStandardTemplateBlocks,
+  findStandardTemplate,
+  type StandardTemplateId,
+} from "@/application/pages/standard-templates";
 import { type VaultReading } from "@/application/pages/vault-reading.client";
 import type { VaultPagesDependencies } from "@/application/vault-dependencies.client";
 import { errorMessage } from "@/application/vault-error.client";
@@ -26,6 +31,20 @@ export function newSibling(parentId: string | null) {
   return {
     ...createItem(parentId),
     order: Math.max(-1, ...siblings.map((page) => page.order)) + 1,
+  };
+}
+
+export function newStandardTemplatePage(
+  templateId: StandardTemplateId,
+  parentId: string | null = null,
+): Item {
+  const template = findStandardTemplate(templateId);
+  if (!template) throw new Error("テンプレートが見つかりません");
+  return {
+    ...newSibling(parentId),
+    title: template.title,
+    icon: template.icon,
+    blocks: cloneStandardTemplateBlocks(template),
   };
 }
 
