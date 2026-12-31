@@ -336,6 +336,8 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`POST /api/sessions/${managedSession.managementId}/revoke`, { ok: true }],
     ["POST /api/sessions/revoke", { ok: true }],
     [`GET /api/files/${f.fileId}`, f.asset],
+    [`GET /api/account/avatar/${f.fileId}`, f.asset],
+    [`GET /api/workspaces/${f.workspaceId}/members/${f.memberId}/avatar/${f.fileId}`, f.asset],
     [`PUT /api/files/${f.fileId}`, { id: f.fileId }],
     ["GET /api/workspaces", [f.workspace]],
     ["POST /api/workspaces", f.workspace],
@@ -526,7 +528,23 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
     `/api/files/${f.fileId}`,
     expect.objectContaining({ cache: "no-cache" }),
   );
+  expect(await api.v1.account.avatar.get(f.fileId, signal)).toStrictEqual(f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/account/avatar/${f.fileId}`,
+    expect.objectContaining({ cache: "no-cache" }),
+  );
+  expect(
+    await api.v1.workspaces.members.avatar(f.workspaceId, f.memberId, f.fileId, signal),
+  ).toStrictEqual(f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/workspaces/${f.workspaceId}/members/${f.memberId}/avatar/${f.fileId}`,
+    expect.objectContaining({ cache: "no-cache" }),
+  );
   await api.v1.files.put(f.fileId, f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/files/${f.fileId}`,
+    expect.objectContaining({ cache: "no-store" }),
+  );
   expect(await api.v1.workspaces.list(signal)).toStrictEqual([f.workspace]);
   await api.v1.workspaces.create(f.workspace);
   await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest, keyVersion: 1 });
