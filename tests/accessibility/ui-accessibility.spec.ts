@@ -62,6 +62,12 @@ async function openWorkspaceSettingsTab(page: Page) {
   return dialog;
 }
 
+async function waitForWorkspaceMembersSettled(dialog: Locator) {
+  await expect(
+    dialog.getByRole("button", { name: "メンバー一覧を更新", exact: true }),
+  ).toBeEnabled();
+}
+
 async function openRecoveryReissueIfAvailable(dialog: Locator) {
   const reissue = dialog.getByRole("button", { name: "復旧キーも再発行する", exact: true });
   if (await reissue.isVisible()) {
@@ -716,6 +722,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(inviteInput).toBeVisible();
         const inviteLink = await inviteInput.inputValue();
         expect(inviteLink).toContain("#invite=");
+        await waitForWorkspaceMembersSettled(ownerSettings);
         await checkAccessibility(page, info, "workspace-invite-issue", colorScheme);
         await ownerSettings.getByRole("button", { name: "閉じる", exact: true }).click();
 
@@ -739,12 +746,14 @@ for (const colorScheme of ["light", "dark"] as const) {
         const roleSelect = manageDialog.getByRole("combobox", { name: / の権限$/ });
         await expect(roleSelect).toBeVisible();
         await expect(manageDialog.getByLabel("メンバーを検索", { exact: true })).toBeVisible();
+        await waitForWorkspaceMembersSettled(manageDialog);
         await checkAccessibility(page, info, "workspace-member-roles", colorScheme);
 
         await roleSelect.selectOption("editor");
         await expect(
           manageDialog.getByText("メンバーの権限を変更しました", { exact: true }),
         ).toBeVisible();
+        await waitForWorkspaceMembersSettled(manageDialog);
         await checkAccessibility(page, info, "workspace-member-role-updated", colorScheme);
         await manageDialog.getByRole("button", { name: "閉じる", exact: true }).click();
       } finally {
