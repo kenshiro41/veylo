@@ -166,6 +166,7 @@ export type VaultHistoryDependencies = {
 };
 
 export type VaultOfflineDependencies = {
+  reading: Pick<VaultReading, "refresh">;
   attachments: Pick<VaultAttachments, "loadAttachment" | "hasVerifiedAttachment">;
   scope: Pick<VaultScope, "notesVault" | "personalVault">;
   sync: Pick<VaultSync, "hydratePages">;

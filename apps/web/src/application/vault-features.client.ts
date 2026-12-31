@@ -170,7 +170,7 @@ export function createVaultFeatures(runtime: VaultRuntime) {
   const content = { documents, reading, scope, sync, transition };
   const pages = new VaultPages(runtime, { ...content, errors });
   const history = new VaultHistory(runtime, content);
-  const offline = new VaultOffline(runtime, { attachments, scope, sync, transition });
+  const offline = new VaultOffline(runtime, { attachments, reading, scope, sync, transition });
   const trash = new VaultTrash(runtime, content);
   const connections = new VaultConnections(runtime, {
     approval,

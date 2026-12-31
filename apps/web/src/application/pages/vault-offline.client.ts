@@ -5,29 +5,11 @@ import { type VaultOfflineDependencies } from "@/application/vault-dependencies.
 import { useVault, type VaultRuntime } from "@/application/vault-state.client";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { navigationEventSchema, requireValue } from "@veylo/shared";
+import { withSyncLock } from "@veylo/sync";
+import { attachmentIds, offlineCache } from "./offline-cache.client";
 
 type Availability = "missing" | "stale" | "partial" | "ready";
 type Scope = ReturnType<VaultOffline["capture"]>;
-
-function attachmentId(field: string, value: unknown) {
-  if ((field !== "url" && field !== "href") || typeof value !== "string") return;
-  return /^(?:veylo-file:|#file=)([0-9a-f-]{36})$/u.exec(value)?.[1];
-}
-
-function attachmentIds(blocks: unknown[]) {
-  const ids = new Set<string>();
-  const pending = [...blocks];
-  while (pending.length) {
-    const value = pending.pop();
-    if (!value || typeof value !== "object") continue;
-    for (const [field, child] of Object.entries(value)) {
-      if (typeof child === "object" && child !== null) pending.push(child);
-      const id = attachmentId(field, child);
-      if (id) ids.add(id);
-    }
-  }
-  return ids;
-}
 
 export class VaultOffline {
   constructor(
@@ -41,8 +23,7 @@ export class VaultOffline {
     const vault = requireValue(actions.scope.notesVault());
     const { workspaceId, accountId, session, workspaces } = useVault.getState();
     const workspace = workspaces.find((w) => w.id === workspaceId);
-    const assertCurrent = () => {
-      signal.throwIfAborted();
+    const assertScope = () => {
       actions.transition.assertNotLocked(lockGeneration);
       actions.transition.assertOpenGeneration(generation);
       const state = useVault.getState();
@@ -70,8 +51,42 @@ export class VaultOffline {
         throw new Error("保管庫またはページが変更されました");
       }
     };
+    const assertCurrent = () => {
+      signal.throwIfAborted();
+      assertScope();
+    };
     assertCurrent();
-    return { id, signal, vaultId: vault.id, store: runtime.requireStore(), assertCurrent };
+    return {
+      id,
+      signal,
+      assertScope,
+      vaultId: vault.id,
+      store: runtime.requireStore(),
+      assertCurrent,
+    };
+  };
+
+  listOfflineCache = async (signal: AbortSignal) => {
+    const first = useVault.getState().items.at(0);
+    if (!first) return [];
+    return offlineCache(this.runtime, this.capture(first.id, signal));
+  };
+
+  releaseOfflineCache = async (ids: string[], signal: AbortSignal) => {
+    if (!ids.length) return;
+    const scope = this.capture(ids[0], signal);
+    await withSyncLock(async () => {
+      const released = await offlineCache(this.runtime, scope, new Set(ids));
+      scope.assertScope();
+      for (const { id } of released) {
+        if (this.runtime.dirtyPages.has(id) || this.runtime.pendingPageEdits.has(id)) continue;
+        this.runtime.pageDocuments.get(id)?.doc.destroy();
+        this.runtime.pageDocuments.delete(id);
+      }
+      if (released.length) {
+        await this.actions.reading.refresh({ ids: released.map(({ id }) => id) });
+      }
+    });
   };
 
   private async snapshot({ store, id, vaultId, assertCurrent }: Scope) {

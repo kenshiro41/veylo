@@ -130,7 +130,8 @@ export const {
 export const { watchVault, watchDevices } = features.connections;
 export const { capture: capturePageRead } = features.offline;
 export const { hydratePages } = features.sync;
-export const { checkOfflinePage, fetchOfflinePage } = features.offline;
+export const { checkOfflinePage, fetchOfflinePage, listOfflineCache, releaseOfflineCache } =
+  features.offline;
 export const { listTrash, restoreTrash, purgeTrash } = features.trash;
 export function listHeldWorkspaceDrafts() {
   const state = useVault.getState();

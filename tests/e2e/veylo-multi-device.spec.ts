@@ -1700,6 +1700,18 @@ test("未選択の同期メモの本文と添付を取得しオフラインで�
     await expect(dialog.getByText("本文が未取得です")).toBeVisible();
     await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
     await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    const release = dialog.getByRole("button", { name: "旅行メモのキャッシュを解放" });
+    await expect(dialog.getByRole("listitem").filter({ hasText: "旅行メモ" })).toContainText("約 ");
+    await expect(release).toBeEnabled();
+    await release.click();
+    await expect(dialog.getByText("本文が未取得です")).toBeVisible();
+    await expect(release).toHaveCount(0);
+    await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
+    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await dialog.getByRole("button", { name: "同期済みを一括解放" }).click();
+    await expect(dialog.getByText("本文が未取得です")).toBeVisible();
+    await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
+    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
     await writer.getByLabel("ページタイトル").fill("旅行メモ 更新版");
     await expect(dialog.getByText("最新化が必要です")).toBeVisible();
     await dialog.getByRole("button", { name: "本文と添付を取得" }).click();

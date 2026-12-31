@@ -1,9 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import { checkOfflinePage, fetchOfflinePage, useVault } from "@/application/vault.client";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
+import {
+  checkOfflinePage,
+  fetchOfflinePage,
+  listOfflineCache,
+  releaseOfflineCache,
+  useVault,
+} from "@/application/vault.client";
+import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
+import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { SearchSelect } from "@/ui/primitives/select.client";
 import { Modal } from "@/ui/vault-dialog.client";
+import list from "@/ui/pages/page-list.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
 const labels = {
@@ -13,13 +22,34 @@ const labels = {
   ready: "この端末で利用可能",
 };
 
-function useOfflineStatus(id: string) {
+function subscribeOffline(check: () => void) {
+  let previous = useVault.getState();
+  return useVault.subscribe((state) => {
+    if (
+      state.items !== previous.items ||
+      state.selected !== previous.selected ||
+      state.pending !== previous.pending ||
+      state.unsaved !== previous.unsaved ||
+      state.uncachedPages !== previous.uncachedPages ||
+      state.syncStatus !== previous.syncStatus ||
+      state.workspaces !== previous.workspaces ||
+      state.pendingKeys !== previous.pendingKeys ||
+      state.bundle !== previous.bundle
+    ) {
+      check();
+    }
+    previous = state;
+  });
+}
+
+function useOfflineStatus(id: string, releasing: boolean) {
   const [status, setStatus] = useState("確認中…");
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const interrupted = useRef(false);
   const checking = useRef<AbortController | null>(null);
   useEffect(() => {
+    if (releasing) return;
     const check = () => {
       if (request.current || interrupted.current) return;
       checking.current?.abort();
@@ -37,26 +67,14 @@ function useOfflineStatus(id: string) {
         });
     };
     check();
-    let previous = useVault.getState();
-    const unsubscribe = useVault.subscribe((state) => {
-      if (
-        state.items !== previous.items ||
-        state.syncStatus !== previous.syncStatus ||
-        state.workspaces !== previous.workspaces ||
-        state.pendingKeys !== previous.pendingKeys ||
-        state.bundle !== previous.bundle
-      ) {
-        check();
-      }
-      previous = state;
-    });
+    const unsubscribe = subscribeOffline(check);
     return () => {
       unsubscribe();
       checking.current?.abort();
       request.current?.abort();
       request.current = null;
     };
-  }, [id]);
+  }, [id, releasing]);
 
   const fetchPage = async () => {
     if (request.current) return;
@@ -90,8 +108,101 @@ function useOfflineStatus(id: string) {
   return { busy, status, cancel, fetchPage };
 }
 
+function useCacheEntries(busy: boolean, release: (ids: string[]) => void) {
+  const items = useVault((state) => state.items);
+  const [entries, setEntries] = useState<Awaited<ReturnType<typeof listOfflineCache>> | null>();
+  useEffect(() => {
+    if (busy) return;
+    let controller: AbortController | undefined;
+    const reload = () => {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      listOfflineCache(signal)
+        .then((result) => {
+          if (!signal.aborted) setEntries(result);
+          return;
+        })
+        .catch(() => {
+          if (!signal.aborted) setEntries(null);
+        });
+    };
+    reload();
+    const unsubscribe = subscribeOffline(reload);
+    return () => {
+      controller?.abort();
+      unsubscribe();
+    };
+  }, [busy]);
+  const eligible = entries?.filter((entry) => !entry.reason).map((entry) => entry.id) ?? [];
+  const releaseAll = () => release(eligible);
+  const releaseOne = (event: MouseEvent<HTMLButtonElement>) => release([event.currentTarget.value]);
+  return { entries, items, eligible, releaseAll, releaseOne };
+}
+
+function cacheSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+}
+
+function CacheList({ busy, release }: { busy: boolean; release: (ids: string[]) => void }) {
+  const { entries, items, eligible, releaseAll, releaseOne } = useCacheEntries(busy, release);
+  const titles = new Map(items.map((item) => [item.id, item.title]));
+  return (
+    <>
+      <SectionHeading>この端末のキャッシュ</SectionHeading>
+      {entries === undefined && <output>確認中…</output>}
+      {entries === null && <p role="alert">キャッシュを確認できません。開き直してください。</p>}
+      {entries?.length === 0 && <output>キャッシュ済みのページはありません</output>}
+      {eligible.length > 0 && (
+        <>
+          <p className={styles.muted}>解放した本文と添付を再取得するには接続が必要です。</p>
+          <Button label="同期済みを一括解放" onClick={releaseAll} disabled={busy} />
+        </>
+      )}
+      <ul className={list.list} aria-label="キャッシュ済みのページ">
+        {entries?.map(({ id, bytes, reason }) => {
+          const title = titles.get(id) || "無題";
+          return (
+            <li key={id} className={list.row}>
+              <div>
+                {title}
+                <small className={styles.sectionMeta}>
+                  約 {cacheSize(bytes)}
+                  {reason && ` · ${reason}`}
+                </small>
+              </div>
+              <Button
+                label="解放"
+                aria-label={`${title}のキャッシュを解放`}
+                value={id}
+                disabled={busy || !!reason}
+                onClick={releaseOne}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+function useRelease() {
+  const { busy: releasing, perform } = useAsyncAction();
+
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  const release = (ids: string[]) =>
+    perform(() => {
+      request.current = new AbortController();
+      return releaseOfflineCache(ids, request.current.signal);
+    });
+  return { release, releasing };
+}
 function OfflineStatus({ id }: { id: string }) {
-  const { busy, status, cancel, fetchPage } = useOfflineStatus(id);
+  const { release, releasing } = useRelease();
+  const { busy, status, cancel, fetchPage } = useOfflineStatus(id, releasing);
   const approved = useVault((state) => state.session?.approved);
   return (
     <>
@@ -100,9 +211,17 @@ function OfflineStatus({ id }: { id: string }) {
         {busy ? (
           <Button label="取得を中止" onClick={cancel} />
         ) : (
-          approved && <Button variant="primary" label="本文と添付を取得" onClick={fetchPage} />
+          approved && (
+            <Button
+              variant="primary"
+              label="本文と添付を取得"
+              onClick={fetchPage}
+              disabled={releasing}
+            />
+          )
         )}
       </div>
+      <CacheList busy={busy || releasing} release={release} />
     </>
   );
 }

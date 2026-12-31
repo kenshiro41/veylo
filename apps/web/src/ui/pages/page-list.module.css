@@ -14,7 +14,8 @@
 .row + .row {
   border-top: var(--border-width) solid var(--line);
 }
-.row time {
+.row time,
+.row small {
   display: block;
   margin-top: var(--space-1);
 }

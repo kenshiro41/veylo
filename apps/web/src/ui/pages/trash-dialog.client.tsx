@@ -11,7 +11,7 @@ import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Modal } from "@/ui/vault-dialog.client";
-import styles from "@/ui/pages/trash-dialog.module.css";
+import styles from "@/ui/pages/page-list.module.css";
 import surface from "@/ui/primitives/surface.module.css";
 
 type Entry = Awaited<ReturnType<typeof listTrash>>[number];

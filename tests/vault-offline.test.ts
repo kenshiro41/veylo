@@ -7,6 +7,8 @@ import { encryptPage } from "@/application/sync/vault-stream.client";
 import { runtime } from "@/application/vault-runtime.client";
 import {
   checkOfflinePage,
+  listOfflineCache,
+  releaseOfflineCache,
   fetchOfflinePage,
   lockVault,
   openVault,
@@ -346,4 +348,82 @@ it("never publishes a partial ZIP when a child body is unavailable offline", asy
     "ページ本文を読み込んでから操作してください",
   );
   expect(create).not.toHaveBeenCalled();
+});
+
+async function cachedPage() {
+  const page = await remotePage();
+  const { id, asset, event, controller } = page;
+  mockApi(() => asset);
+  await page.fetchPage();
+  const db = currentDb();
+  const key = `navigation:${asset.vaultId}:${id}`;
+  await db.meta.put({ key, value: navigationEvent(event) });
+  useVault.setState({ selected: null });
+  const list = async () =>
+    (await listOfflineCache(controller.signal)).find((entry) => entry.id === id);
+  const release = () => releaseOfflineCache([id], controller.signal);
+  return { ...page, db, key, list, release };
+}
+
+it("releases only cached ciphertext, preserving navigation and history for rehydration", async () => {
+  const { id, asset, event, db, key, list, release, check } = await cachedPage();
+  expect(await list()).toMatchObject({
+    bytes: event.item.content.data.length + asset.content.data.length,
+    reason: undefined,
+  });
+  await release();
+  expect(await check()).toBe("missing");
+  expect(await list()).toBeUndefined();
+  expect(await db.attachments.get(asset.id)).toBeUndefined();
+  expect(await db.meta.get(key)).toBeDefined();
+  expect(await db.revisions.get(event.item.revisionId)).toBeDefined();
+  expect(useVault.getState().uncachedPages.has(id)).toBe(true);
+});
+
+it("rechecks outbox and pending uploads after listing, including a stale release request", async () => {
+  const { id, asset, event, db, list, release } = await cachedPage();
+  expect(await list()).toBeDefined();
+  await db.attachments.update(asset.id, { uploaded: 0 });
+  expect((await list())?.reason).toContain("未送信の添付");
+  await release();
+  expect(await db.items.get(id)).toBeDefined();
+  await db.attachments.update(asset.id, { uploaded: 1 });
+  await db.queue.put({ id: event.item.revisionId, item: event.item, baseVersion: 0 });
+  expect((await list())?.reason).toContain("未送信の変更");
+  await release();
+  expect(await db.queue.get(event.item.revisionId)).toBeDefined();
+  expect(await db.items.get(id)).toBeDefined();
+  expect(await db.attachments.get(asset.id)).toBeDefined();
+});
+
+it("rolls back attachment eviction when deleting the body fails", async () => {
+  const { id, asset, db, release } = await cachedPage();
+  vi.spyOn(db.items, "bulkDelete").mockRejectedValueOnce(new Error("write failed"));
+  await expect(release()).rejects.toThrow("write failed");
+  expect(await db.items.get(id)).toBeDefined();
+  expect(await db.attachments.get(asset.id)).toBeDefined();
+});
+
+it("keeps an uploaded attachment shared with a retained page during bulk release", async () => {
+  const { id, asset, db, controller } = await cachedPage();
+  const { vaultId } = asset;
+  const other = {
+    ...createItem(),
+    blocks: [{ type: "file", props: { url: "veylo-file:" + asset.id } }],
+  };
+  const event = syncEvent(
+    await encryptPage(
+      requireValue(initial.keys.get(vaultId)),
+      { id: other.id, vaultId, keyVersion: 1, deleted: false },
+      other,
+    ),
+  );
+  await db.apply(event);
+  await db.meta.put({ key: `navigation:${vaultId}:${other.id}`, value: navigationEvent(event) });
+  const session = await reopenWithSocket(vaultId);
+  useVault.setState({ session, selected: other.id });
+  await releaseOfflineCache([id, other.id], controller.signal);
+  expect(await db.items.get(id)).toBeUndefined();
+  expect(await db.items.get(other.id)).toBeDefined();
+  expect(await db.attachments.get(asset.id)).toBeDefined();
 });
