@@ -7,6 +7,7 @@ import {
   writeAutoLockMinutes,
 } from "@/application/lifecycle/auto-lock.client";
 import {
+  switchWorkspace,
   useVault,
   backup,
   deleteLocalData,
@@ -16,6 +17,7 @@ import {
 import { SettingsUpdateAction } from "@/ui/app-update-banner.client";
 import DeviceSettings from "@/ui/devices/devices.client";
 import { RecoverySettings } from "@/ui/devices/passkeys-section.client";
+import { selectPersonalShareVaultId, selectShareVaultId } from "@/ui/editor/share-dialog.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { useAutoLockMinutes } from "@/ui/hooks/use-auto-lock";
 import { type Panel, type PanelFocus } from "@/ui/panel";
@@ -98,7 +100,7 @@ export default function SettingsPanel({
               ) : id === "general" ? (
                 <GeneralSettings open={open} close={close} />
               ) : (
-                <SecuritySettings />
+                <SecuritySettings open={open} />
               ))}
           </TabPanel>
         ))}
@@ -252,13 +254,23 @@ function BackupSizeEstimate() {
 const changeAutoLock: NonNullable<ComponentProps<"select">["onChange"]> = (event) => {
   writeAutoLockMinutes(parseAutoLockMinutes(event.target.value));
 };
-function useSecuritySettingsModel() {
+function useSecuritySettingsModel(open: (panel: Panel) => void) {
   const action = useAsyncAction();
   const autoLockMinutes = useAutoLockMinutes();
-  return { action, autoLockMinutes };
+  const personal = useVault(selectPersonalShareVaultId);
+  const current = useVault(selectShareVaultId);
+  const manage = () =>
+    action.perform(async () => {
+      if (personal && !current) await switchWorkspace(personal);
+      const state = useVault.getState();
+      if (state.phase === "open" && personal && selectShareVaultId(state) === personal) {
+        open("shares");
+      }
+    });
+  return { action, autoLockMinutes, personal, current, manage };
 }
-function SecuritySettings() {
-  const { action, autoLockMinutes } = useSecuritySettingsModel();
+function SecuritySettings({ open }: { open: (panel: Panel) => void }) {
+  const { action, autoLockMinutes, personal, current, manage } = useSecuritySettingsModel(open);
   return (
     <>
       <Banner title="自動ロック" icon={<Icon name="shield" size={24} />}>
@@ -272,6 +284,13 @@ function SecuritySettings() {
           </select>
         </Field>
       </Banner>
+      {personal && (
+        <Button
+          label={current ? "発行済みの閲覧リンク" : "個人保管庫に切り替えて閲覧リンクを管理"}
+          disabled={action.busy}
+          onClick={manage}
+        />
+      )}
       <SectionHeading>アクセスの復旧</SectionHeading>
       <p>復旧キーは安全な場所に保管してください。</p>
       <RecoverySettings />

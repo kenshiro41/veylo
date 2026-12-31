@@ -9,15 +9,18 @@ import { IconButton } from "@/ui/primitives/icon-button.client";
 import { api } from "@veylo/api-client";
 import styles from "./document.module.css";
 
-export function selectShareVaultId(
-  state: Pick<VaultState, "session" | "bundle" | "pendingKeys" | "workspaceId">,
+export function selectPersonalShareVaultId(
+  state: Pick<VaultState, "session" | "bundle" | "pendingKeys">,
 ): string | undefined {
   if (!state.session?.approved || state.session.userId !== state.bundle?.id || state.pendingKeys) {
     return undefined;
   }
-  return state.bundle.vaults.find(
-    (vault) => vault.kind === "notes" && vault.id === state.workspaceId,
-  )?.id;
+  return state.bundle.vaults.find((vault) => vault.kind === "notes")?.id;
+}
+
+export function selectShareVaultId(state: VaultState) {
+  const id = selectPersonalShareVaultId(state);
+  return id === state.workspaceId ? id : undefined;
 }
 
 function useShareAction() {
@@ -38,10 +41,8 @@ export function ShareAction({ pageId }: { pageId: string }) {
 }
 
 type Share = Awaited<ReturnType<typeof api.v1.shares.list>>[number];
-function useShares(vaultId: string, pageId: string) {
+export function useShareList(vaultId: string, pageId?: string) {
   const [shares, setShares] = useState<Share[]>([]);
-  const [link, setLink] = useState<{ id: string; url: string }>();
-  const [days, setDays] = useState("7");
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -62,6 +63,13 @@ function useShares(vaultId: string, pageId: string) {
       active = false;
     };
   }, [vaultId, pageId]);
+  return { shares, setShares, busy, setBusy, message, setMessage };
+}
+
+function useShares(vaultId: string, pageId: string) {
+  const { shares, setShares, busy, setBusy, message, setMessage } = useShareList(vaultId, pageId);
+  const [link, setLink] = useState<{ id: string; url: string }>();
+  const [days, setDays] = useState("7");
   const change = async (remove?: string) => {
     setBusy(true);
     setMessage("");
@@ -75,7 +83,7 @@ function useShares(vaultId: string, pageId: string) {
         const expiresAt = days ? createdAt + Number(days) * 86_400_000 : null;
         const result = await publishShare(vaultId, pageId, expiresAt);
         setLink(result);
-        setShares((rows) => [{ id: result.id, createdAt, expiresAt }, ...rows]);
+        setShares((rows) => [{ id: result.id, pageId, createdAt, expiresAt }, ...rows]);
       }
     } catch (error) {
       setMessage(
@@ -151,11 +159,7 @@ export function ShareDialog({
         {message && <output>{message}</output>}
         {shares.map((row) => (
           <div key={row.id}>
-            <span>
-              {new Date(row.createdAt).toLocaleString()} 発行 · {row.id.slice(0, 8)}
-              <br />
-              {row.expiresAt ? new Date(row.expiresAt).toLocaleString() + " まで" : "無期限"}
-            </span>
+            <ShareDates row={row} />
             <Button
               label="共有を停止"
               variant="destructive"
@@ -167,5 +171,15 @@ export function ShareDialog({
         ))}
       </div>
     </Dialog>
+  );
+}
+
+export function ShareDates({ row }: { row: Share }) {
+  return (
+    <span>
+      {new Date(row.createdAt).toLocaleString()} 発行 · {row.id.slice(0, 8)}
+      <br />
+      {row.expiresAt ? new Date(row.expiresAt).toLocaleString() + " まで" : "無期限"}
+    </span>
   );
 }

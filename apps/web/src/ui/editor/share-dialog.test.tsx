@@ -7,6 +7,7 @@ import {
   snapshotSchema,
   ExternalFileError,
 } from "@/application/pages/share-snapshot.client";
+import { ShareListDialog } from "@/ui/settings/share-list-dialog.client";
 import { decryptShare } from "@veylo/crypto";
 import { envelopeSchema, idSchema, requireValue } from "@veylo/shared";
 import { ShareAction } from "./share-dialog.client";
@@ -18,6 +19,7 @@ const fixture = vi.hoisted(() => {
     bundle: { id: "user", vaults: [vault] },
     workspaceId: vault.id,
     phase: "open",
+    items: [{ id: crypto.randomUUID(), title: "現在のタイトル" }],
   };
   return {
     state,
@@ -124,3 +126,48 @@ function createShareDialogFetch(onPost: (body: unknown) => void) {
     return Promise.resolve(Response.json({ shares: [] }));
   });
 }
+
+it("一覧で削除済み・未同期ページも選択でき、一括停止に失敗したリンクを残す", async () => {
+  const first = {
+    id: crypto.randomUUID(),
+    pageId: requireValue(fixture.state.items[0]).id,
+    createdAt: 1000,
+    expiresAt: null,
+  };
+  const missing = { ...first, id: crypto.randomUUID(), pageId: crypto.randomUUID() };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ shares: [first, missing] }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", fetch);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<ShareListDialog close={vi.fn()} />));
+    await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(2));
+    expect(host.textContent).toContain("現在のタイトル");
+    expect(host.textContent).toContain("無期限");
+    expect(host.textContent).toContain(new Date(first.createdAt).toLocaleString());
+    for (const input of host.querySelectorAll("input")) input.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("選択した2件"));
+    requireValue(
+      [...host.querySelectorAll("button")].find((button) =>
+        button.textContent.includes("選択した2件"),
+      ),
+    ).click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("停止できなかった"),
+    );
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).toContain("削除済み・未同期のページ");
+    expect(host.textContent).not.toContain("現在のタイトル");
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/shares/${missing.id}`,
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+});

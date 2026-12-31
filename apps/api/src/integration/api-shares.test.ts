@@ -66,6 +66,12 @@ it("rejects expired publications and hides unavailable links from management", a
     status: 200,
     body: { shares: [] },
   });
+  accounts.listShares.mockResolvedValueOnce([{ id, pageId, createdAt: 1, expiresAt: null }]);
+  expect(await result(await call(`/shares?vaultId=${vaultId}`))).toStrictEqual({
+    status: 200,
+    body: { shares: [{ id, pageId, createdAt: 1, expiresAt: null }] },
+  });
+  expect((await call(`/shares?vaultId=${vaultId}&pageId=`)).ok).toBe(false);
   accounts.deleteShare.mockResolvedValueOnce(false);
   expect((await call(`/shares/${id}`, {}, "DELETE")).status).toBe(404);
 });

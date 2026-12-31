@@ -30,7 +30,7 @@ shareRoutes.post("/api/shares", async (c) => {
 });
 shareRoutes.get("/api/shares", async (c) => {
   const vaultId = v.parse(idSchema, c.req.query("vaultId"));
-  const pageId = v.parse(idSchema, c.req.query("pageId"));
+  const pageId = v.parse(v.optional(idSchema), c.req.query("pageId"));
   return c.json({
     shares: await accounts(c).listShares(currentSession(c).userId, vaultId, pageId),
   });

@@ -63,9 +63,29 @@ test("未ログインで発行時のメモだけを閲覧でき、停止後は�
   expect(requests.filter((request) => new URL(request).pathname.startsWith("/api/"))).toEqual([
     `${url.origin}/api/shares/${url.pathname.slice(3)}`,
   ]);
-  await manage.click();
+  await page.getByRole("button", { name: "ページを追加", exact: true }).click();
+  const settings = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+  const security = page.getByRole("tab", { name: "セキュリティと復旧" });
+  await settings.click();
+  await security.click();
+  await page.getByRole("button", { name: "発行済みの閲覧リンク" }).click();
+  const dialog = page.getByRole("dialog", { name: "発行済みの閲覧リンク" });
+  await expect(dialog).toContainText("まで");
+  await dialog.getByRole("button", { name: "後から編集" }).click();
+  await expect(page.getByLabel("ページタイトル")).toHaveValue("後から編集");
+  await settings.click();
+  await page.getByRole("tab", { name: "ワークスペース", exact: true }).click();
+  await page.getByLabel("新しいワークスペース名").fill("チームA");
+  await page.getByRole("button", { name: "ワークスペースを作成", exact: true }).click();
+  await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+    "チームA",
+  );
+  await security.click();
+  await page.getByRole("button", { name: "個人保管庫に切り替えて閲覧リンクを管理" }).click();
+  await expect(dialog).toContainText("後から編集");
   await page.getByRole("button", { name: "共有を停止" }).click();
   await expect(page.getByRole("button", { name: "共有を停止" })).toHaveCount(0);
+  await expect(dialog).toContainText("有効な閲覧リンクはありません");
   await guest.goto(link);
 
   await expect(guest.getByRole("alert")).toContainText("開けません");

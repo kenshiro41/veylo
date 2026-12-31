@@ -3,13 +3,15 @@ import { type Envelope, envelopeSchema, idSchema } from "@veylo/shared";
 import { get, request } from "./transport";
 
 export const shares = {
-  list: async (vaultId: string, pageId: string) => {
-    const query = new URLSearchParams({ vaultId, pageId });
+  list: async (vaultId: string, pageId?: string) => {
+    const query = new URLSearchParams({ vaultId });
+    if (pageId !== undefined) query.set("pageId", pageId);
     const result = v.parse(
       v.object({
         shares: v.array(
           v.object({
             id: idSchema,
+            pageId: idSchema,
             createdAt: v.number(),
             expiresAt: v.nullable(v.number()),
           }),

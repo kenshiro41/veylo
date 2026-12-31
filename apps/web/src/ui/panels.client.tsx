@@ -14,6 +14,7 @@ import type RevisionPanel from "@/ui/revision-panel.client";
 import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
+import { ShareListDialog } from "@/ui/settings/share-list-dialog.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import styles from "@/ui/primitives/surface.module.css";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
@@ -54,6 +55,7 @@ export default function Panels({
   if (panel === "export-markdown") {
     return <MarkdownPanel close={close} finalFocus={finalFocus} />;
   }
+  if (panel === "shares") return <ShareListDialog close={close} finalFocus={finalFocus} />;
   if (panel === "share") {
     return <SharePanel close={close} finalFocus={finalFocus} />;
   }

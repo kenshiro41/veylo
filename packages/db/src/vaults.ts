@@ -1,5 +1,5 @@
 import { type D1Database } from "@cloudflare/workers-types";
-import { type SQL, and, eq, exists, getTableColumns, ne, sql } from "drizzle-orm";
+import { type SQL, and, desc, eq, exists, getTableColumns, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Envelope, requireValue, type Workspace, type WorkspaceRole } from "@veylo/shared";
 import { readableAttachment, attachmentForUpload } from "./attachment-queries";
@@ -194,20 +194,26 @@ export class D1VaultRepository {
       .catch(handleBudgetError);
     return result.meta.changes > 0;
   }
-  listShares(userId: string, vaultId: string, pageId: string) {
+  listShares(userId: string, vaultId: string, pageId?: string) {
     return this.db
-      .select({ id: shares.id, createdAt: shares.createdAt, expiresAt: shares.expiresAt })
+      .select({
+        id: shares.id,
+        pageId: shares.pageId,
+        createdAt: shares.createdAt,
+        expiresAt: shares.expiresAt,
+      })
       .from(shares)
       .where(
         and(
           eq(shares.userId, userId),
           eq(shares.vaultId, vaultId),
-          eq(shares.pageId, pageId),
+          pageId === undefined ? undefined : eq(shares.pageId, pageId),
           this.authorized(userId),
           sql`${shares.envelope} is not null`,
           sql`(${shares.expiresAt} is null or ${shares.expiresAt} > ${Date.now()})`,
         ),
-      );
+      )
+      .orderBy(desc(shares.createdAt));
   }
   share(id: string) {
     return this.db.select().from(shares).where(eq(shares.id, id)).get();
