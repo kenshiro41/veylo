@@ -62,5 +62,18 @@ it("exposes only public session fields and ends one owned session after token ro
   expect(await db.session(nextId)).toBeUndefined();
   expect(await (await call("/sessions")).json()).toStrictEqual([current]);
   const events = v.parse(securityEventsSchema, await (await call("/sessions/events")).json());
+  expect(await (await call("/sessions/events?limit=2")).json()).toStrictEqual(events.slice(0, 2));
+  expect(await (await call(`/sessions/events?before=${events[1].id}`)).json()).toStrictEqual(
+    events.slice(2),
+  );
+  for (const query of [
+    "before=0",
+    "before=1.5",
+    "before=9007199254740992",
+    "limit=101",
+    "limit=0",
+  ]) {
+    expect((await call(`/sessions/events?${query}`)).status).toBe(400);
+  }
   expect(events.map((row) => row.kind)).toStrictEqual(["login", "login", "passkey_added"]);
 });

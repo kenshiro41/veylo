@@ -333,6 +333,7 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     ["POST /api/devices/recover/verify", { approved: true, revokedOtherDevices: true }],
     ["GET /api/sessions", [managedSession]],
     ["GET /api/sessions/events", [securityEvent]],
+    ["GET /api/sessions/events?before=2&limit=1", [securityEvent]],
     [`POST /api/sessions/${managedSession.managementId}/revoke`, { ok: true }],
     ["POST /api/sessions/revoke", { ok: true }],
     [`GET /api/files/${f.fileId}`, f.asset],
@@ -494,6 +495,9 @@ it("calls versioned auth, account, and device endpoints with validation", async 
   ).toStrictEqual({ approved: true, revokedOtherDevices: true });
   expect(await api.v1.sessions.list(signal)).toStrictEqual([managedSession]);
   expect(await api.v1.sessions.events(signal)).toStrictEqual([securityEvent]);
+  expect(await api.v1.sessions.events(signal, { before: 2, limit: 1 })).toStrictEqual([
+    securityEvent,
+  ]);
   await api.v1.sessions.revokeOne(managedSession.managementId);
   await api.v1.sessions.revoke();
 });

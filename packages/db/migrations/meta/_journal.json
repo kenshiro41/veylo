@@ -225,6 +225,20 @@
       "when": 1798566954898,
       "tag": "0031_attachment_retirements",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1798622746000,
+      "tag": "0032_avatar_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1798694972719,
+      "tag": "0033_maintenance_indexes",
+      "breakpoints": true
     }
   ]
 }

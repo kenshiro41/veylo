@@ -292,6 +292,26 @@ it("broadcasts pending notifications only to authorized approved sockets and out
   expect(pendingOther.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
 });
 
+it("checks each pending session on the same device before sending approval", async () => {
+  const active = makeSocket("pending", "active");
+  const expired = makeSocket("pending", "expired");
+  const sessions = new Map([["active", { status: "approved" }]]);
+  deviceRoomSession.mockImplementation(async (id: string) => sessions.get(id));
+  const response = await createRoom([active, expired]).fetch({
+    url: "https://page.internal/devices",
+    method: "POST",
+    headers: new Headers(),
+    json: async () => ({ userId, event: "approved", targetDeviceId: pendingDeviceId }),
+  });
+  expect(response.status).toBe(204);
+  expect(parseDeviceMsg(active.send.mock.calls[0][0])).toStrictEqual({
+    type: "approval",
+    status: "approved",
+  });
+  expect(expired.send).not.toHaveBeenCalled();
+  expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+});
+
 it("continues broadcasting when expired, pending, and unauthorized sockets throw on close", async () => {
   const expired = makeSocket("approved", "expired", approvedDeviceId, Date.now() - 10);
   const pendingBroken = makeSocket("pending", "pending-broken");
