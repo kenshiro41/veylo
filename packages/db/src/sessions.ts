@@ -17,6 +17,7 @@ import {
   erasures,
   passkeys,
   sessions,
+  vaults,
   workspaceMembers,
 } from "./schema";
 import { D1WorkspaceGrantRepository } from "./workspace-grants";
@@ -142,8 +143,11 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
           eq(workspaceMembers.workspaceId, workspaceId),
         ),
       )
+      .innerJoin(vaults, eq(vaults.id, workspaceMembers.workspaceId))
       .where(
         and(
+          eq(vaults.kind, "workspace"),
+          eq(vaults.deleted, false),
           liveSession,
           eq(devices.status, "approved"),
           sessionIds && sessionIdsCondition(sessionIds),

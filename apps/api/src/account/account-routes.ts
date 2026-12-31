@@ -27,9 +27,18 @@ accountRoutes.post("/api/account/erasure/commit", async (c) =>
   c.json(await erasure.commit(c, await c.req.json())),
 );
 
-accountRoutes.get("/api/sessions/events", async (c) =>
-  c.json(await accounts(c).securityEvents(currentSession(c).userId)),
+const eventParam = v.pipe(
+  v.string(),
+  v.regex(/^\d{1,16}$/),
+  v.transform(Number),
+  v.safeInteger(),
+  v.minValue(1),
 );
+accountRoutes.get("/api/sessions/events", async (c) => {
+  const before = v.parse(v.optional(eventParam), c.req.query("before"));
+  const limit = v.parse(v.optional(v.pipe(eventParam, v.maxValue(100))), c.req.query("limit"));
+  return c.json(await accounts(c).securityEvents(currentSession(c).userId, before, limit));
+});
 
 accountRoutes.get("/api/keys", async (c) => {
   const row = await accounts(c).account(currentSession(c).userId);

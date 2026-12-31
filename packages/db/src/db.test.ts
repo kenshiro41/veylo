@@ -284,6 +284,9 @@ it("checks session ownership and live access when authorizing a page room", asyn
   expect(
     await accounts.approvedRoomRecipients(ownerScope, fullRoom, owner.sessionHash),
   ).toStrictEqual([{ id: null, membershipId: null }, ownerRecipient]);
+  await d1.prepare("update vaults set deleted=1 where id=?").bind(workspace.id).run();
+  expect(await accounts.approvedRoomRecipients(ownerScope, ids)).toStrictEqual([]);
+  await d1.prepare("update vaults set deleted=0 where id=?").bind(workspace.id).run();
   const personalScope = { userId: outsider.bundle.id };
   const personalRecipient = { id: outsider.sessionHash };
   expect(await accounts.approvedRoomRecipients(personalScope, ids)).toStrictEqual([

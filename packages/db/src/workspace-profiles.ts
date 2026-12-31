@@ -237,14 +237,13 @@ export async function removeOrphanedProfileAttachmentRows(
   workspaceId: string,
   attachmentIds: string[],
 ) {
-  for (const id of attachmentIds) {
-    await db.delete(attachments).where(
-      and(
-        eq(attachments.id, id),
-        eq(attachments.vaultId, workspaceId),
-        sql`not exists (select 1 from workspace_member_profiles p
-          where p.workspace_id = ${workspaceId} and p.avatar_id = ${id})`,
-      ),
-    );
-  }
+  if (!attachmentIds.length) return;
+  await db.delete(attachments).where(
+    and(
+      sql`${attachments.id} in (select value from json_each(${JSON.stringify(attachmentIds)}))`,
+      eq(attachments.vaultId, workspaceId),
+      sql`not exists (select 1 from workspace_member_profiles p
+        where p.workspace_id = ${workspaceId} and p.avatar_id = ${attachments.id})`,
+    ),
+  );
 }

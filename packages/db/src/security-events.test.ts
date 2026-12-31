@@ -53,5 +53,6 @@ it("bounds retained notifications independently per account", async () => {
   const events = await accounts.securityEvents(user.bundle.id);
   expect(events).toHaveLength(100);
   expect(events[0]).toMatchObject({ id: 102, kind: "passkey_added" });
+  expect(await accounts.securityEvents(user.bundle.id, 3)).toStrictEqual([]);
   expect(await accounts.securityEvents(other.bundle.id)).toHaveLength(2);
 });

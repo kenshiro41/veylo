@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, lt, lte, sql } from "drizzle-orm";
 import { type KeyBundle } from "@veylo/shared";
 import { type KeyHistorySegment } from "@veylo/shared/key-history";
 import {
@@ -42,7 +42,7 @@ function canChangeDevice(status: string, action: "approve" | "revoke") {
   );
 }
 export class D1AccountRepository extends D1SessionRepository {
-  securityEvents(userId: string) {
+  securityEvents(userId: string, before?: number, limit = 100) {
     return this.db
       .select({
         id: securityEvents.id,
@@ -50,8 +50,15 @@ export class D1AccountRepository extends D1SessionRepository {
         createdAt: securityEvents.createdAt,
       })
       .from(securityEvents)
-      .where(and(eq(securityEvents.userId, userId), this.authorized(userId)))
-      .orderBy(desc(securityEvents.id));
+      .where(
+        and(
+          eq(securityEvents.userId, userId),
+          this.authorized(userId),
+          before === undefined ? undefined : lt(securityEvents.id, before),
+        ),
+      )
+      .orderBy(desc(securityEvents.id))
+      .limit(limit);
   }
   async addChallenge(input: typeof challenges.$inferInsert) {
     const result = await this.db
