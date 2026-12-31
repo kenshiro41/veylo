@@ -3,6 +3,8 @@
   "workspaces": {
     ".": {
       "entry": [
+        "apps/verification/cloudflare.config.ts",
+        "apps/verification/vite.config.ts",
         "mutator.config.ts",
         "scripts/**/*.test.ts",
         "scripts/benchmark-hierarchy.ts",
@@ -39,7 +41,7 @@
       "storybook": {
         "config": ["storybook/main.ts"]
       },
-      "entry": ["storybook/*.stories.tsx", "storybook/*.spec.ts"],
+      "entry": ["storybook/*.spec.ts", "storybook/*.stories.tsx"],
       "project": ["src/**/*.{ts,tsx,mdx}", "*.ts", "storybook/*.{ts,tsx,mdx}"]
     },
     "packages/*": {

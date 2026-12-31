@@ -76,7 +76,7 @@ expect "$output" dependencies false
 expect "$output" workflows true
 expect "$output" performance false
 for path in apps/api/src/index.ts apps/web/src/example.test.ts \
-  packages/db/migrations/001.sql apps/web/wrangler.prod.jsonc \
+  packages/db/migrations/001.sql apps/web/cloudflare.config.ts \
   scripts/deploy-config.ts .oxlintrc.json tests/fixtures/example.ts \
   scripts/security-audit.test.ts scripts/worker-runtime.test.ts tests/e2e/example.test.ts \
   apps/web/src/application/account/passkey-mock.ts packages/crypto/src/crypto.fixture.ts \

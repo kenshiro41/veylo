@@ -20,10 +20,10 @@
 
 ### Wrangler 設定
 
-| 環境 | 設定ファイル                                                    | `observability` 設定                                                                                                                                    |
-| ---- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| dev  | [apps/web/wrangler.dev.jsonc](../apps/web/wrangler.dev.jsonc)   | `enabled: true`、`redact_query_string: true`、`logs.head_sampling_rate: 1`、`traces.head_sampling_rate: 1`                                              |
-| prod | [apps/web/wrangler.prod.jsonc](../apps/web/wrangler.prod.jsonc) | `enabled: true`、`redact_query_string: true`、`logs: { enabled: true, head_sampling_rate: 1, invocation_logs: true }`、`traces.head_sampling_rate: 0.1` |
+| 環境 | 設定ファイル                                                          | `observability` 設定                                                                                                                             |
+| ---- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| dev  | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs.headSamplingRate: 1`、`traces.headSamplingRate: 1`                                             |
+| prod | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs: { enabled: true, headSamplingRate: 1, invocationLogs: true }`、`traces.headSamplingRate: 0.1` |
 
 `redact_query_string: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
 
@@ -95,7 +95,7 @@
   - Workers Logs は Free **3 日間**、Paid **7 日間**（無料枠・保持期間・料金体系は変更され得るため、運用時は公式ドキュメントの最新仕様を確認してください）。[Workers Logs の料金と保持期間](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#pricing)
 - **監視・課金管理**:
   - Cloudflare ダッシュボードの **Workers & Pages → Observability** で `error_code != null`、`operation`、`app_version`、`duration_ms` をクエリして障害と同期遅延を確認します。
-  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `wrangler.prod.jsonc` の `traces.head_sampling_rate`（現在 `0.1`）の引き下げまたは `logs.invocation_logs: false` への変更で調整します。
+  - **Workers & Pages → Plans / Usage**（Paid プラン利用時は **Billing → Billing Notifications**）で使用量アラートを設定し、イベント量が増加した場合は `apps/web/deployment-settings.ts` の `traces.headSamplingRate`（現在 `0.1`）の引き下げまたは `logs.invocationLogs: false` への変更で調整します。
 
 ### PostHog Error Tracking
 

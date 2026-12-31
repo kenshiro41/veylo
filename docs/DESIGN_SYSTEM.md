@@ -66,7 +66,7 @@ Storybook は `http://127.0.0.1:6006` で起動し、静的出力は `apps/web/s
 
 Story のデータは架空の値とローカル状態に限定する。認証・ストレージ・同期・ネットワークへの接続は行わない。Autodocs と a11y パネルは単体の確認、Storybook 用 Playwright はカタログの実際の描画・テーマ・操作・axe の検証を担当する。アプリの状態遷移や統合操作は既存 Browser Mode / E2E を正本とし、同じケースを Story に網羅的に複製しない。PR 標準 CI には Storybook 検証を含めず、カタログ変更時に上記コマンドと関連テスト・本番ビルドを個別に実行する。
 
-本番への混入確認では、Storybook のビルド前後の通常の本番ビルドで `apps/web/dist/client` の JS / CSS と PWA 資産を比較し、Storybook の静的成果物やランタイムが含まれないことを確認する。
+本番への混入確認では、Storybook のビルド前後の通常の本番ビルドで `apps/web/.cloudflare/output/v1/workers/default/assets` の JS / CSS と PWA 資産を比較し、Storybook の静的成果物やランタイムが含まれないことを確認する。
 
 ## CSS Modules
 
@@ -78,7 +78,7 @@ Story のデータは架空の値とローカル状態に限定する。認証�
 
 配信サイズを比較する場合は、変更前後のコミットを同じ Bun・ブラウザ・環境変数で通常の本番ビルドを実行して計測する。依存関係は各コミット自身のロックファイルを使用する。性能プロファイル専用ビルドは通常の配信サイズ比較に用いない。
 
-- `dist/client` の JS・CSS ファイルの raw、gzip、Brotli バイト数と合計を記録する。
+- `.cloudflare/output/v1/workers/default/assets` の JS・CSS ファイルの raw、gzip、Brotli バイト数と合計を記録する。
 - HTML からの初期ロードと動的 import を含むエディタ読み込みを区別し、ブラウザのネットワーク記録で実際の取得対象を特定する。
 - 独立した再ビルド、SSR とクライアントのクラス対応、異なるモジュール間の衝突を検査する。
 - 架空データでライト・ダークおよびモバイル・デスクトップのスクリーンショットを比較する。
@@ -95,7 +95,7 @@ bun run test:preview --project=production tests/production/design-baseline.spec.
 初期画面と保管庫作成から編集可能になるまでの操作は独立したブラウザコンテキストで実行する。各 viewport の 2 つの `loaded-assets` 添付を HTML レポートから保存し、同じビルドの成果物と照合する。
 
 ```sh
-bun scripts/measure-web-assets.ts apps/web/dist/client initial.json editor.json
+bun scripts/measure-web-assets.ts apps/web/.cloudflare/output/v1/workers/default/assets initial.json editor.json
 ```
 
 `initial` は初期画面、`editorJourney` は新規ローカル保管庫の作成と編集画面まで、`additional` は後者で取得した資産から前者の集合を除いたものを表す。追加分は認証・作成フローを含むため、エディタ単体のサイズとは区別する。各ファイルの圧縮後サイズを合計した値であり、実際の HTTP 転送量ではない。テストでは Service Worker を無効化するため、PWA のプリキャッシュ転送と更新は別途検証する。比較では同一条件を維持する。
@@ -105,11 +105,11 @@ bun scripts/measure-web-assets.ts apps/web/dist/client initial.json editor.json
 ```sh
 audit_dir="$(mktemp -d)"
 VEYLO_CSS_MODULES_AUDIT="$audit_dir/first.jsonl" bun run build
-cp -R apps/web/dist/client "$audit_dir/first-client"
+cp -R apps/web/.cloudflare/output/v1/workers/default/assets "$audit_dir/first-client"
 rm -rf apps/web/dist
 VEYLO_CSS_MODULES_AUDIT="$audit_dir/second.jsonl" bun run build
 bun scripts/verify-css-build.ts "$audit_dir/first.jsonl" "$audit_dir/first-client" \
-  "$audit_dir/second.jsonl" apps/web/dist/client
+  "$audit_dir/second.jsonl" apps/web/.cloudflare/output/v1/workers/default/assets
 ```
 
 監査ファイルは絶対パスの新規ファイルを使用し、配信ディレクトリの外に置く。異なる環境間の衝突、同一クラスの不一致、再ビルド間のクラス対応と成果物の差異を検査する。

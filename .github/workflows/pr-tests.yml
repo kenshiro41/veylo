@@ -423,7 +423,7 @@ jobs:
           if [[ "$PWA" == true ]]; then projects+=(--project=pwa); fi
           if [[ "$PREVIEW" == true ]]; then projects+=(--project=production); fi
           bun run test:preview "${projects[@]}" --update-snapshots=none
-      - run: bun run cf deploy --dry-run
+      - run: bun run cf deploy --dry-run --prebuilt
         if: needs.prepare.outputs.preview == 'true'
       - name: Preserve failed preview diagnostics
         if: ${{ failure() }}

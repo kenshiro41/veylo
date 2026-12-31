@@ -19,7 +19,7 @@ const CONTENT_TYPES: Record<string, string> = {
 test("warm SW reload serves shell and core assets from Cache Storage without origin asset fetches", async ({
   browser,
 }) => {
-  const clientDir = resolve("apps/web/dist/client");
+  const clientDir = resolve("apps/web/.cloudflare/output/v1/workers/default/assets");
   const requestedPaths: string[] = [];
   const server = createServer((req, res) => {
     const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
@@ -91,7 +91,7 @@ test("warm SW reload serves shell and core assets from Cache Storage without ori
 });
 
 test("precache asset budget excludes optional emoji locales and stays bounded", () => {
-  const clientDir = resolve("apps/web/dist/client");
+  const clientDir = resolve("apps/web/.cloudflare/output/v1/workers/default/assets");
   const swSource = readFileSync(join(clientDir, "sw.js"), "utf8");
   const assetsMatch = swSource.match(/const ASSETS = (\[.*?\]);/u);
   const optionalMatch = swSource.match(/const OPTIONAL_ASSETS = (\[.*?\]);/u);

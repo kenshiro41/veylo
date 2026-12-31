@@ -280,7 +280,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
 test("PWA cache generation update evicts old synthetic cache, switches controller, applies new CSS, and unlocks offline", async ({
   browser,
 }) => {
-  const currentClientDir = resolvePath("apps/web/dist/client");
+  const currentClientDir = resolvePath("apps/web/.cloudflare/output/v1/workers/default/assets");
   const { previousDir, currentStylesPath, legacyStylesPath } =
     createSyntheticPreviousGeneration(currentClientDir);
   const server = await startSwitchableStaticServer(previousDir);
@@ -481,7 +481,7 @@ self.addEventListener('fetch', event => {
 test("network-first legacy worker serves the updated approval receipt document online", async ({
   browser,
 }) => {
-  const clientDir = resolvePath("apps/web/dist/client");
+  const clientDir = resolvePath("apps/web/.cloudflare/output/v1/workers/default/assets");
   const { previousDir } = createSyntheticPreviousGeneration(clientDir);
   const swPath = join(previousDir, "sw.js");
   writeFileSync(swPath, renderLegacyNetworkFirstWorker(readFileSync(swPath, "utf8")));

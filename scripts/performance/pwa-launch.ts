@@ -285,7 +285,7 @@ async function main() {
   const mode = modeArg ? modeArg.split("=")[1] : "cache";
   const trialsArg = process.argv.find((arg) => arg.startsWith("--trials="));
   const trials = trialsArg ? Number(trialsArg.split("=")[1]) : 7;
-  const clientDir = resolve("apps/web/dist/client");
+  const clientDir = resolve("apps/web/.cloudflare/output/v1/workers/default/assets");
   const baseSw = readFileSync(join(clientDir, "sw.js"), "utf8");
   const server = await startBenchServer(clientDir);
   const browser = await chromium.launch();

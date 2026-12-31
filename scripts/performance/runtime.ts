@@ -18,7 +18,7 @@ import {
   type EncryptedItem,
 } from "../../packages/shared/src/index";
 import * as v from "valibot";
-import { workerRuntimeConfigSchema } from "../deploy-config";
+import { clientOutputRelativePath, deploymentSettings } from "../../apps/web/deployment-settings.ts";
 import { humanCookie } from "../../tests/fixtures/human";
 
 export const origin = "http://localhost:4318";
@@ -79,22 +79,19 @@ export async function createRuntime(
   metrics: Metric[],
   port = 4318,
 ) {
-  const config = v.parse(
-    workerRuntimeConfigSchema,
-    Bun.JSONC.parse(await Bun.file("apps/web/wrangler.dev.jsonc").text()),
-  );
+  const config = deploymentSettings(false);
   const main = {
     config: {
       name: "performance",
-      compatibilityDate: config.compatibility_date,
-      compatibilityFlags: config.compatibility_flags,
+      compatibilityDate: config.compatibilityDate,
+      compatibilityFlags: config.compatibilityFlags,
       manifest: {
         mainModule: "worker.js",
         modules: { "worker.js": { type: "esm" as const, contents: worker } },
       },
       exports: { PageRoom: { type: "durable-object" as const, storage: "sqlite" as const } },
       assets: {
-        directory: "apps/web/dist/client",
+        directory: `apps/web/${clientOutputRelativePath}`,
         hasUserWorker: true,
         notFoundHandling: "single-page-application" as const,
         runWorkerFirst: ["/api/*"],
@@ -110,11 +107,11 @@ export async function createRuntime(
         FILES: { type: "r2" as const, name: "performance" },
         PAGES: { type: "durable-object" as const, worker: "performance", exportName: "PageRoom" },
         ...Object.fromEntries(
-          config.ratelimits.map((binding) => [
+          config.rateLimits.map((binding) => [
             binding.name,
             {
               type: "rate-limit" as const,
-              namespace: binding.namespace_id,
+              namespace: binding.namespace,
               simple: binding.simple,
             },
           ]),
@@ -136,7 +133,7 @@ export async function createRuntime(
       {
         config: {
           name: "performance-tail",
-          compatibilityDate: config.compatibility_date,
+          compatibilityDate: config.compatibilityDate,
           manifest: {
             mainModule: "tail.js",
             modules: {

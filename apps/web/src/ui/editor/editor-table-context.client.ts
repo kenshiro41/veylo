@@ -1,4 +1,4 @@
-import { TableHandlesExtension } from "@blocknote/core/extensions";
+import { TableBehaviorExtension } from "@blocknote/core/extensions";
 import {
   canMergeRect,
   canMergeWithNeighbor,
@@ -78,8 +78,8 @@ function findTableBlockIdAndCoord(
 ): { blockId: string; coord: CellCoord; selected: CellCoord[] } | null {
   const block = editor.getTextCursorPosition().block;
   if (block.type !== "table") return null;
-  const handles = editor.getExtension(TableHandlesExtension);
-  const cellSel = handles?.getCellSelection();
+  const behavior = editor.getExtension(TableBehaviorExtension);
+  const cellSel = behavior?.getCellSelection();
   if (!cellSel) return null;
   return { blockId: block.id, coord: cellSel.from, selected: cellSel.cells };
 }

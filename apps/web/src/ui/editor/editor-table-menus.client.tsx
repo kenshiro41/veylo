@@ -35,32 +35,36 @@ function useHandleState() {
   const editor: VeyloEditor = useBlockNoteEditor();
   const state = useExtensionState(TableHandlesExtension, {
     editor,
-    selector: (current) => ({
-      block: current?.block,
-      rowIndex: current?.rowIndex,
-      colIndex: current?.colIndex,
-    }),
+    selector: (current) => {
+      const cell = current && current.kind !== "resize" ? current.cell : undefined;
+      return {
+        blockId: current?.blockId,
+        rowIndex: cell?.row,
+        colIndex: cell?.col,
+      };
+    },
   });
   return { editor, state };
 }
 
 function useHandleTarget() {
   const { editor, state } = useHandleState();
-  const block = state.block;
+  const block = state.blockId !== undefined ? editor.getBlock(state.blockId) : undefined;
   const rowIndex = state.rowIndex ?? 0;
   const colIndex = state.colIndex ?? 0;
-  const ctx = block
-    ? buildTableBlockContext(block.id, block.content, { row: rowIndex, col: colIndex })
-    : null;
+  const ctx =
+    block?.type === "table"
+      ? buildTableBlockContext(block.id, block.content, { row: rowIndex, col: colIndex })
+      : null;
   return { editor, ctx };
 }
 
 function useRowHandleTarget() {
   const { editor, state } = useHandleState();
-  const block = state.block;
+  const block = state.blockId !== undefined ? editor.getBlock(state.blockId) : undefined;
   const rowIndex = state.rowIndex;
   const ctx =
-    block && rowIndex !== undefined
+    block?.type === "table" && rowIndex !== undefined
       ? buildTableRowHandleContext(block.id, block.content, rowIndex)
       : null;
   return { editor, ctx };

@@ -123,14 +123,14 @@ bun install --lockfile-only --ignore-scripts
 
 ## デプロイ
 
-Wrangler 設定は開発用と本番用で分離しています。
+Cloudflare 設定は [apps/web/cloudflare.config.ts](apps/web/cloudflare.config.ts) と [apps/web/deployment-settings.ts](apps/web/deployment-settings.ts) で開発用と本番用を分離しています。
 
-| 環境 | 設定ファイル                                                 | Worker / D1 / R2                                 | 公開先                    |
-| ---- | ------------------------------------------------------------ | ------------------------------------------------ | ------------------------- |
-| dev  | [apps/web/wrangler.dev.jsonc](apps/web/wrangler.dev.jsonc)   | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
-| prod | [apps/web/wrangler.prod.jsonc](apps/web/wrangler.prod.jsonc) | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
+| 環境 | モード        | Worker / D1 / R2                                 | 公開先                    |
+| ---- | ------------- | ------------------------------------------------ | ------------------------- |
+| dev  | デフォルト    | `veylo-dev` / `veylo-db-dev` / `veylo-files-dev` | `http://localhost:4317`   |
+| prod | `--mode prod` | `veylo` / `veylo-db` / `veylo-files`             | `https://veylo.ken41.com` |
 
-`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定、`bun run deploy` と Cloudflare Workers Builds の本番公開は prod 設定を使用します。Wrangler を直接実行する場合は `bun run cf <コマンド> --config wrangler.dev.jsonc` のように対象設定を明示してください。
+`bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定、`bun run deploy` と Cloudflare Workers Builds の本番公開は prod 設定を使用します。`cf` CLI を直接実行する場合は `bun run cf <コマンド>`（本番設定は `--mode prod`）を使用してください。
 
 ### 初回準備と公開手順
 
@@ -143,11 +143,11 @@ bun install --frozen-lockfile
 bun run deploy
 ```
 
-- **デプロイ処理**: 既存の D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します（`wrangler.prod.jsonc` に D1 ID が指定済みなら優先）。続いて本番ビルド → 未適用 D1 マイグレーション → Worker / 静的ファイル / Durable Objects 公開を順に実行し、途中失敗時は停止します（DB 移行後に公開が失敗した場合、適用済み移行は残存）。
-- **Turnstile 設定**: `bun run deploy` は専用ホスト `verify-veylo.ken41.com` 用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `wrangler.deploy.jsonc` へ出力、秘密キーは権限を制限した一時ファイルから `wrangler deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。保管庫の公開前に [専用 Worker](apps/verification/wrangler.jsonc) をデプロイします。専用ホストのカスタムドメイン・証明書と Widget の枠が必要です。ホスト変更時は専用 Worker の routes と APP_ORIGIN を合わせ、保管庫ホストの先頭に `verify-` を付けた別ホストを使います。旧 Widget の署名 Cookie はキー切替時に再確認が必要です。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
-- **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`routes` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/wrangler.deploy.jsonc` へ出力し（元の dev / prod ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
-  - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/wrangler.deploy.jsonc" bun run deploy:check`。
-  - 公開時は Cloudflare Vite plugin が生成するアセット付き設定へのリダイレクトを使うため、`wrangler deploy --config wrangler.prod.jsonc` で迂回しないでください。DB 移行のみの再実行は `bun run db:migrate:remote` を使用します。
+- **デプロイ処理**: 既存の D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します（`deployment-settings.ts` に D1 ID が指定済みなら優先）。続いて本番ビルド → 未適用 D1 マイグレーション → Worker / 静的ファイル / Durable Objects 公開を順に実行し、途中失敗時は停止します（DB 移行後に公開が失敗した場合、適用済み移行は残存）。
+- **Turnstile 設定**: `bun run deploy` は専用ホスト `verify-veylo.ken41.com` 用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `apps/web/cloudflare.deploy.json` へ出力、秘密キーは権限を制限した一時ファイルから `cf deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。保管庫の公開前に [専用 Worker](apps/verification/cloudflare.config.ts) をデプロイします。専用ホストのカスタムドメイン・証明書と Widget の枠が必要です。ホスト変更時は専用 Worker の routes と APP_ORIGIN を合わせ、保管庫ホストの先頭に `verify-` を付けた別ホストを使います。旧 Widget の署名 Cookie はキー切替時に再確認が必要です。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+- **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`routes` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/cloudflare.deploy.json` へ出力し（元の設定ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
+  - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/cloudflare.deploy.json" bun run build --mode prod && VEYLO_DEPLOY_CONFIG="$PWD/apps/web/cloudflare.deploy.json" bun run cf deploy --dry-run --prebuilt --mode prod --no-provision`。
+  - 公開時は `cf` の Build Output（`.cloudflare/output/v1/`）を `--prebuilt` でデプロイします。DB 移行のみの再実行は `bun run db:migrate:remote` を使用します。
 
 ### Cloudflare Workers Builds による CI/CD
 
@@ -190,13 +190,13 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 ### 同期基盤・マイグレーション上の運用事項
 
 - **Durable Objects (`PageRoom`)**: `PAGES` binding と `page-rooms-v1` SQLite クラス移行で作成し、Web と同一 Worker から export します。WebSocket は Hibernation API を使用し、暗号化スナップショットと再送履歴は D1 に永続化します（サーバーは CRDT を復号・統合しない）。HTTP 保存は D1 成功時点で ACK を返して DO へ直接通知し、通知欠落は WebSocket 再接続や 60 秒ごとの照合で D1 履歴から回復します。
-- **旧通知 Queue Consumer の整理**: 旧構成からの更新時は Worker が旧通知バッチを受領済みにします。v0.1.69 公開後、`Queues: Edit` 権限で `bun run cf queues consumer worker remove veylo-sync-notifications veylo --config wrangler.prod.jsonc` を 1 度実行すると consumer 登録を解除できます。[Consumer の解除](https://developers.cloudflare.com/queues/reference/how-queues-works/#remove-a-consumer)
+- **旧通知 Queue Consumer の整理**: 旧構成からの更新時は Worker が旧通知バッチを受領済みにします。v0.1.69 公開後、`Queues: Edit` 権限で `bun run cf queues consumer delete veylo-sync-notifications` を 1 度実行すると consumer 登録を解除できます。[Consumer の解除](https://developers.cloudflare.com/queues/reference/how-queues-works/#remove-a-consumer)
 - **CRDT 移行**: 既存ページは初回編集時に CRDT 状態を追加し、同一旧リビジョンから移行した端末同士は統合できます（共通 CRDT 履歴のない旧形式との競合は手動選択を維持）。古いクライアントは CRDT 状態を保持しないため同期端末をまとめて更新してください。CRDT 履歴も既存のページ暗号文サイズ上限に含まれます。
 - **D1 マイグレーション `0008_medical_human_torch.sql`**: 既存暗号文とカーソルを `sync_events` へ移行し旧同期テーブルを削除します。旧 Worker の同期書き込みは移行後に失敗するため、適用と新版 Worker への切り替えは同一メンテナンス時間帯に行います。
 
 ### Cloudflare の実行環境と Free プラン
 
-本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)）。公開シェルは TanStack Start の SPA モードで `dist/client/index.html` へ事前生成して Workers Static Assets から配信し、生成 `_headers` でインラインスクリプトの SHA-256 を許可します。`/api` と `/api/*` は `run_worker_first` により SPA HTML へ置き換わりません（`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読み込みを検証可能）。
+本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)）。公開シェルは TanStack Start の SPA モードで `.cloudflare/output/v1/workers/default/assets/index.html` へ事前生成して Workers Static Assets から配信し、生成 `_headers` でインラインスクリプトの SHA-256 を許可します。`/api` と `/api/*` は `run_worker_first` により SPA HTML へ置き換わりません（`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読み込みを検証可能）。
 
 Free プランへもデプロイ可能ですが、**全機能が常に無料枠内で動作する保証はありません**。Passkey 検証、大きなページ、最大 5 MB 添付 JSON の検証・変換は Free の CPU 上限を超える可能性があるため、最大サイズを含む本番運用は Workers Paid を推奨します（ローカル workerd は本番 CPU 上限を再現しないため、Free 利用時は公開先で CPU 時間と `exceededCpu` を確認してください。[Workers の制限](https://developers.cloudflare.com/workers/platform/limits/)）。
 

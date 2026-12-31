@@ -140,7 +140,7 @@ function loadGenerations() {
       cleanupAll: () => {},
     };
   }
-  const baseDir = resolvePath("apps/web/dist/client");
+  const baseDir = resolvePath("apps/web/.cloudflare/output/v1/workers/default/assets");
   const legacy = createSyntheticGeneration(baseDir, "gen0", { legacy: true });
   const gen1: GenerationBundle = {
     dir: baseDir,

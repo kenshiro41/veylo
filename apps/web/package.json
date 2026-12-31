@@ -37,7 +37,7 @@
     "yjs": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.2.3",
+    "@cloudflare/vite-plugin": "catalog:",
     "@storybook/addon-a11y": "11.1.0",
     "@storybook/addon-docs": "11.1.0",
     "@storybook/react-vite": "11.1.0",
