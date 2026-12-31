@@ -85,7 +85,7 @@
 | クライアント・同期 | オフライン残存端末の世代追随、応答喪失と添付の再送、失効側の未送信下書き、再参加、PRF 非対応、履歴・添付、個人保管庫と別ワークスペース、ロック／ログアウト／切替／端末失効、バックアップ／復元、旧 PWA。                                                                                                                                                                                                                                                                                                                                                                                 |
 | 設定と統合         | 既存の 4 タブと [#210 の操作導線](https://github.com/kenshiro41/veylo/pull/210) を基準にする。端末承認・パスキー追加は必要時に展開し、デバイスとパスキーの管理、アカウント切替、選択中ワークスペースの招待・メンバー・脱退を目的別に配置する。PC／モバイルと両テーマでスクロール、操作数、発見性、確認・再認証の中断、通信失敗、フォーカス復帰、Escape、幅変更を比較する。[#217](https://github.com/kenshiro41/veylo/issues/217) と [#113](https://github.com/kenshiro41/veylo/issues/113) の設定遷移、[#187](https://github.com/kenshiro41/veylo/issues/187) の残条件と結果を照合する。 |
 
-[VERIFICATION](VERIFICATION.md) に従い、該当する静的検査、UT／Integration、Browser Mode、workerd、E2E、axe／Storybook、重要変異、ビルドと dry-run を実装差分に対して行う。現行の全員失効、個人保管庫、端末承認、鍵管理、同期、バックアップの回帰を対象にする。実機・本番受入は [#18](https://github.com/kenshiro41/veylo/issues/18) で追跡する。
+[VERIFICATION](VERIFICATION.md) に従い、該当する静的検査、UT／Integration、Browser Mode、workerd、E2E、axe／Storybook、重要変異、ビルドと dry-run を実装差分に対して行う。現行の全員失効、個人保管庫、端末承認、鍵管理、同期、バックアップの回帰を対象にする。実機・本番での手動受入は完了・公開の必須条件としない（オーナーの任意確認扱い）。
 
 ## 実装レビューで確認する判断
 

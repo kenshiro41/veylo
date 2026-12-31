@@ -31,6 +31,7 @@ import {
 } from "@/application/vault.client";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
 import { codeHighlightExtension } from "@/ui/editor/code-highlight-plugin.client";
+import { type EditorOutlineTarget } from "@/ui/editor/document-outline-dom.client";
 import { attachmentDropExtension } from "@/ui/editor/editor-attachment-drop.client";
 import { EditorAttachmentPreviewController } from "@/ui/editor/editor-attachment-preview.client";
 import { bindEditorAttachmentUploader } from "@/ui/editor/editor-attachment-queue.client";
@@ -50,6 +51,7 @@ import {
 import {
   type EditorBodyHandle,
   useEditorBodyHandle,
+  useEditorOutlineTarget,
   useEditorReplaceTarget,
 } from "@/ui/editor/editor-desktop-hooks.client";
 import {
@@ -301,6 +303,7 @@ export default function Editor({
   readOnly,
   onSearchTargetChange,
   onReplaceTargetChange,
+  onOutlineTargetChange,
   onBodyHandleChange,
   onBodySelectionChange,
 }: {
@@ -309,6 +312,7 @@ export default function Editor({
   readOnly: boolean;
   onSearchTargetChange?: (target: EditorSearchTarget | null) => void;
   onReplaceTargetChange?: (target: EditorReplaceTarget | null) => void;
+  onOutlineTargetChange?: (target: EditorOutlineTarget | null) => void;
   onBodyHandleChange?: (handle: EditorBodyHandle | null) => void;
   onBodySelectionChange?: (range: { anchor: number; head: number }) => void;
 }) {
@@ -316,6 +320,7 @@ export default function Editor({
   useEditorSave(editor, doc, item.id, readOnly);
   useEditorSearchTarget(editor, doc, onSearchTargetChange);
   useEditorReplaceTarget(editor, readOnly, onReplaceTargetChange);
+  useEditorOutlineTarget(editor, doc, onOutlineTargetChange);
   useEditorBodyHandle(editor, onBodyHandleChange, onBodySelectionChange);
   return <EditorView editor={editor} dark={dark} readOnly={readOnly} />;
 }

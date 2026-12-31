@@ -14,6 +14,7 @@ import {
 import { deriveWorkspaceProfileKey, workspaceProfileKeySlot } from "./account-profile";
 import { openKeyHistory, sealKeyHistorySegment } from "./key-history";
 import {
+  decoder,
   encoder,
   random,
   aes,
@@ -175,7 +176,7 @@ export async function decryptWorkspaceName(
     try {
       return v.parse(
         workspaceNameSchema,
-        new TextDecoder().decode(
+        decoder.decode(
           await open(
             index === 0 ? key : previous[index - 1],
             workspace.metadata,

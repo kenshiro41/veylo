@@ -746,3 +746,42 @@ it("renders pageBreak and table headerCols in PagePreview", async () => {
   expect(table.querySelector('th[scope="row"]')?.textContent).toBe("RowHead");
   expect(table.querySelector("td")?.textContent).toBe("BodyCell");
 });
+
+it("deletes targetPageId instead of the selected page and blocks deletion when target is locked", async () => {
+  const selected = { ...createItem(), title: "Selected Page" };
+  const target = { ...createItem(), title: "Sidebar Target" };
+  const locked = { ...createItem(), title: "Locked Target", locked: true };
+  useVault.setState({ items: [selected, target, locked], selected: selected.id });
+  mocks.remove.mockResolvedValue(undefined);
+  const close = vi.fn();
+
+  flushSync(() =>
+    root.render(
+      createElement(Panels, {
+        panel: "delete",
+        targetPageId: target.id,
+        close,
+        open: vi.fn(),
+      }),
+    ),
+  );
+  const dialog = page.getByRole("dialog", { name: "このページを削除しますか？" });
+  await expect.element(dialog).toMatchTextContent(/「Sidebar Target」をゴミ箱に移動し/);
+  await dialog.getByRole("button", { name: "削除する", exact: true }).click();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(target);
+
+  mocks.remove.mockClear();
+  flushSync(() =>
+    root.render(
+      createElement(Panels, {
+        panel: "delete",
+        targetPageId: locked.id,
+        close: vi.fn(),
+        open: vi.fn(),
+      }),
+    ),
+  );
+  await expect.element(page.getByRole("button", { name: "削除する", exact: true })).toBeDisabled();
+  expect(mocks.remove).not.toHaveBeenCalled();
+});

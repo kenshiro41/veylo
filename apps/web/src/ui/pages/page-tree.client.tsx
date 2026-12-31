@@ -1,22 +1,17 @@
-import { Popover, PopoverDisclosure, PopoverProvider } from "@ariakit/react";
 import {
   type Dispatch,
   type SetStateAction,
   useEffect,
+  useId,
   useRef,
   useState,
   type CSSProperties,
   type ComponentProps,
 } from "react";
-import {
-  useVault,
-  movePage,
-  matchesVaultPageSearch,
-  pruneVaultPageSearch,
-} from "@/application/vault.client";
-import { run } from "@/ui/hooks/use-async-action";
+import { useVault, matchesVaultPageSearch, pruneVaultPageSearch } from "@/application/vault.client";
 import { sameTreeItems, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { usePageDrag } from "@/ui/pages/page-tree-drag";
+import { moveSibling, PageOrderMenu, PageTreeRowMenu } from "@/ui/pages/page-tree-menu.client";
 import {
   type PageTreeNode,
   buildPageTree,
@@ -24,11 +19,10 @@ import {
   siblingTargets,
 } from "@/ui/pages/page-tree-model";
 import { usePageTreeWindow } from "@/ui/pages/page-tree-window";
-import { Button } from "@/ui/primitives/button.client";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { IconTooltip } from "@/ui/primitives/tooltip.client";
-import { orderedPages, type Item } from "@veylo/core";
+import { type Item } from "@veylo/core";
 import styles from "@/ui/pages/page-tree.module.css";
 
 type PageTreeProps = {
@@ -39,6 +33,7 @@ type PageTreeProps = {
   tag: string;
   choose: (item: Item) => void;
   onAddPage: () => void;
+  onDeletePage: (item: Item, origin: HTMLButtonElement) => void;
 };
 type ButtonEvents = ComponentProps<"button">;
 
@@ -52,59 +47,6 @@ function ancestors(item: Item | undefined, pageById: Map<string, Item>) {
     parent = page.parentId;
   }
   return ids;
-}
-
-function siblingTarget(pages: readonly Item[], id: string, direction: number) {
-  const item = pages.find((page) => page.id === id);
-  if (!item) return;
-  const siblings = pages.filter((page) => page.parentId === item.parentId);
-  const index = siblings.findIndex((page) => page.id === id) + direction;
-  return siblings[index];
-}
-
-function moveSibling(id: string, direction: number) {
-  const target = siblingTarget(orderedPages(useVault.getState().items), id, direction);
-  if (target) {
-    run(() => movePage(id, target.id, direction < 0 ? "before" : "after"));
-  }
-}
-
-function usePageOrderControls(id: string) {
-  const up = () => moveSibling(id, -1);
-  const down = () => moveSibling(id, 1);
-  return { up, down };
-}
-
-function PageOrderMenu({
-  id,
-  hasPrev,
-  hasNext,
-}: {
-  id: string;
-  hasPrev: boolean;
-  hasNext: boolean;
-}) {
-  const { up, down } = usePageOrderControls(id);
-  return (
-    <PopoverProvider placement="bottom-end">
-      <PopoverDisclosure
-        render={<IconButton name="order" size="sm" label="選択ページの並べ替え" />}
-      />
-      <Popover
-        aria-label="選択ページの並べ替え"
-        className={styles.orderPopup}
-        portal={false}
-        fixed
-        gutter={4}
-        unmountOnHide
-      >
-        <div className={styles.orderActions}>
-          <Button size="sm" label="上へ移動" aria-disabled={!hasPrev} onClick={up} />
-          <Button size="sm" label="下へ移動" aria-disabled={!hasNext} onClick={down} />
-        </div>
-      </Popover>
-    </PopoverProvider>
-  );
 }
 
 const move: ButtonEvents["onKeyDown"] = (event) => {
@@ -136,13 +78,14 @@ function toPageTreeRow(
   node: PageTreeNode,
   context: {
     collapsed: ReadonlySet<string>;
+    uncachedPages: ReadonlySet<string>;
     filtering: boolean;
     selected: string | null;
     drag: ReturnType<typeof usePageDrag>;
   },
 ) {
   const { item, depth, hasChildren } = node;
-  const { collapsed, filtering, selected, drag } = context;
+  const { collapsed, uncachedPages, filtering, selected, drag } = context;
   const style: CSSProperties & { "--page-depth": number } = {
     "--page-depth": Math.min(8, depth),
   };
@@ -153,6 +96,7 @@ function toPageTreeRow(
     expanded: !collapsed.has(item.id),
     hasChildren: !filtering && hasChildren,
     current: selected === item.id,
+    uncached: uncachedPages.has(item.id),
     dragging: drag.dragged === item.id || undefined,
     placement: drag.drop?.id === item.id ? drag.drop.placement : undefined,
   };
@@ -160,6 +104,7 @@ function toPageTreeRow(
 
 function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const selected = useVault((state) => state.selected);
+  const uncachedPages = useVault((state) => state.uncachedPages);
   const treeItems = useVaultSelector(
     (state) => state.items,
     (previous, next) => sameTreeItems(previous, next, Boolean(query), Boolean(tag)),
@@ -198,7 +143,7 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   });
   const rows = visible
     .slice(windowRange.start, windowRange.end)
-    .map((node) => toPageTreeRow(node, { collapsed, filtering, selected, drag }));
+    .map((node) => toPageTreeRow(node, { collapsed, uncachedPages, filtering, selected, drag }));
   const hasHierarchy = !filtering && visible.some((node) => node.hasChildren || node.depth > 0);
   const toggle: ButtonEvents["onClick"] = (event) => {
     const id = event.currentTarget.value;
@@ -265,55 +210,89 @@ function PageSectionHeading({
   );
 }
 
+function PageTreeRowLink({
+  row,
+  titleId,
+  readOnly,
+  drag,
+  navigate,
+}: {
+  row: ReturnType<typeof toPageTreeRow>;
+  titleId: string;
+  readOnly: boolean;
+  drag: ReturnType<typeof usePageDrag>;
+  navigate: ButtonEvents["onClick"];
+}) {
+  const { item, title, current, dragging, placement } = row;
+  return (
+    <button
+      type="button"
+      className={`${styles.link} ${current ? styles.linkSelected : ""} ${readOnly ? "" : styles.linkEditable}`}
+      data-testid="page-link"
+      aria-current={current ? "page" : undefined}
+      value={item.id}
+      draggable={!readOnly}
+      title={readOnly ? title : `${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
+      data-dragging={dragging}
+      data-drop={placement}
+      onDragStart={drag.start}
+      onDragOver={drag.over}
+      onDragLeave={drag.leave}
+      onDrop={drag.finish}
+      onDragEnd={drag.clear}
+      onKeyDown={readOnly ? undefined : move}
+      onClick={navigate}
+    >
+      <span className={styles.icon}>{item.icon}</span>
+      <span id={titleId} className={styles.title} data-testid="page-link-title">
+        {title}
+      </span>
+      {item.locked && (
+        <span className={styles.lockedIcon} aria-hidden="true">
+          <Icon name="lock" size={14} />
+        </span>
+      )}
+      {item.favorite && (
+        <span className={styles.favoriteIcon} aria-hidden="true">
+          <Icon name="star" size={14} />
+        </span>
+      )}
+    </button>
+  );
+}
+
 function PageTreeRow({
   row,
   readOnly,
   drag,
   navigate,
   toggle,
+  onDeletePage,
 }: {
   row: ReturnType<typeof toPageTreeRow>;
   readOnly: boolean;
   drag: ReturnType<typeof usePageDrag>;
   navigate: ButtonEvents["onClick"];
   toggle: ButtonEvents["onClick"];
+  onDeletePage: (item: Item, origin: HTMLButtonElement) => void;
 }) {
-  const { item, style, title, expanded, hasChildren, current, dragging, placement } = row;
+  const { item, style, title, expanded, hasChildren, current, uncached } = row;
+  const titleId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className={styles.entry} style={style}>
-      <button
-        type="button"
-        className={`${styles.link} ${current ? styles.linkSelected : ""}`}
-        data-testid="page-link"
-        aria-current={current ? "page" : undefined}
-        value={item.id}
-        draggable={!readOnly}
-        title={readOnly ? title : `${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
-        data-dragging={dragging}
-        data-drop={placement}
-        onDragStart={drag.start}
-        onDragOver={drag.over}
-        onDragLeave={drag.leave}
-        onDrop={drag.finish}
-        onDragEnd={drag.clear}
-        onKeyDown={readOnly ? undefined : move}
-        onClick={navigate}
-      >
-        <span className={styles.icon}>{item.icon}</span>
-        <span className={styles.title} data-testid="page-link-title">
-          {title}
-        </span>
-        {item.locked && (
-          <span className={styles.lockedIcon} aria-hidden="true">
-            <Icon name="lock" size={14} />
-          </span>
-        )}
-        {item.favorite && (
-          <span className={styles.favoriteIcon} aria-hidden="true">
-            <Icon name="star" size={14} />
-          </span>
-        )}
-      </button>
+    <div
+      className={`${styles.entry} ${readOnly ? "" : styles.entryEditable}`}
+      style={style}
+      data-testid="page-row"
+      data-menu-open={menuOpen || undefined}
+    >
+      <PageTreeRowLink
+        row={row}
+        titleId={titleId}
+        readOnly={readOnly}
+        drag={drag}
+        navigate={navigate}
+      />
       {hasChildren && (
         <button
           type="button"
@@ -325,6 +304,18 @@ function PageTreeRow({
         >
           <Icon name="chevron" size={14} />
         </button>
+      )}
+      {!readOnly && (
+        <PageTreeRowMenu
+          item={item}
+          title={title}
+          titleId={titleId}
+          current={current}
+          uncached={uncached}
+          open={menuOpen}
+          setOpen={setMenuOpen}
+          onDelete={onDeletePage}
+        />
       )}
     </div>
   );
@@ -399,6 +390,7 @@ export function PageTree(props: PageTreeProps) {
             drag={drag}
             navigate={navigate}
             toggle={toggle}
+            onDeletePage={props.onDeletePage}
           />
         ))}
       </div>
