@@ -302,3 +302,14 @@
     min-height: var(--control-touch);
   }
 }
+
+.templateRow {
+  display: flex;
+  align-items: center;
+  padding-inline-start: var(--space-2);
+}
+
+.templateRow > .navButton {
+  flex: 1;
+  min-width: 0;
+}

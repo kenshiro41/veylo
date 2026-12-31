@@ -6,8 +6,13 @@ import {
 } from "@/application/pages/page-save.client";
 import { type PageSession } from "@/application/pages/page-session.client";
 import { type VaultReading } from "@/application/pages/vault-reading.client";
+import type { VaultPagesDependencies } from "@/application/vault-dependencies.client";
 import { errorMessage } from "@/application/vault-error.client";
-import { useVault, type VaultRuntime } from "@/application/vault-state.client";
+import {
+  assertWorkspaceWritable,
+  useVault,
+  type VaultRuntime,
+} from "@/application/vault-state.client";
 import { createItem, assertParent, itemSchema, type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
 
@@ -24,17 +29,23 @@ export function newSibling(parentId: string | null) {
   };
 }
 
-export function duplicateSelectedPage(runtime: VaultRuntime, id: string) {
+export function copyPage(
+  runtime: VaultRuntime,
+  id: string,
+  mode: "duplicate" | "saveTemplate" | "useTemplate",
+) {
   const state = useVault.getState();
   const page = runtime.pageDocuments.get(id);
-  if (state.selected !== id || state.uncachedPages.has(id) || !page) {
+  if ((mode !== "useTemplate" && state.selected !== id) || state.uncachedPages.has(id) || !page) {
     throw new Error("ページ本文を読み込んでから複製してください");
   }
   const source = requireValue(runtime.crdt).readPage(page);
-  const suffix = "のコピー";
+  if (mode === "useTemplate" && !source.template) throw new Error("テンプレートが見つかりません");
+  const suffix = mode === "duplicate" ? "のコピー" : "";
   const title = source.title.slice(0, 300 - suffix.length).replace(/[\uD800-\uDBFF]$/, "");
   return {
-    ...newSibling(source.parentId),
+    ...newSibling(mode === "duplicate" ? source.parentId : null),
+    ...(mode === "saveTemplate" ? { template: true as const } : {}),
     title: title + suffix,
     icon: source.icon,
     tags: source.tags,
@@ -118,4 +129,46 @@ export function assertCompleteRemovals(
       throw new Error("ページの削除を保存できていません。保存を再試行してください");
     }
   }
+}
+
+export async function afterPageFlush(
+  runtime: VaultRuntime,
+  actions: VaultPagesDependencies,
+  { id, loadBody }: { id: string; loadBody?: boolean },
+  apply: () => Promise<void>,
+) {
+  assertWorkspaceWritable();
+  const state = useVault.getState();
+  const { generation, accountGeneration, lockGeneration } = runtime;
+  if (state.phase !== "open" || !state.items.some((page) => page.id === id)) {
+    throw new Error("ページが見つかりません");
+  }
+  const assertScope = () => {
+    actions.transition.assertOpenGeneration(generation);
+    actions.transition.assertNotLocked(lockGeneration);
+    if (runtime.accountGeneration !== accountGeneration) {
+      throw new Error("保管庫はロックされています");
+    }
+  };
+  if (loadBody) {
+    await actions.sync.hydratePages([id]);
+    assertScope();
+    await actions.reading.ensurePageDocument(id);
+    assertScope();
+  }
+  await runtime.flushWrites();
+  assertScope();
+  if (runtime.changingWorkspace) throw new Error("ワークスペースの処理中です");
+  assertWorkspaceWritable();
+  const current = useVault.getState();
+  if (
+    current.accountId !== state.accountId ||
+    current.workspaceId !== state.workspaceId ||
+    current.selected !== state.selected ||
+    !current.items.some((page) => page.id === id)
+  ) {
+    throw new Error("対象のページが変更されました");
+  }
+  actions.documents.assertSaved();
+  return apply();
 }

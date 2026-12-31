@@ -108,6 +108,8 @@ export const {
   retryLocalSaves,
   add,
   duplicatePage,
+  saveTemplate,
+  createFromTemplate,
   movePage,
   importNotion,
   remove,

@@ -5,7 +5,8 @@ import {
   assertCompleteRemovals,
   nextItemsList,
   newSibling,
-  duplicateSelectedPage,
+  copyPage,
+  afterPageFlush,
   prepareSaveItem,
   removalChanges,
   stageHierarchy,
@@ -189,32 +190,10 @@ export class VaultPages {
       return this.rejectBeforeWrite(id, error);
     }
   };
-  private async afterPageFlush(id: string, apply: () => Promise<void>) {
-    assertWorkspaceWritable();
-    const state = useVault.getState();
-    const { generation, accountGeneration, lockGeneration } = this.runtime;
-    if (state.phase !== "open" || !state.items.some((page) => page.id === id)) {
-      throw new Error("ページが見つかりません");
-    }
-    await this.runtime.flushWrites();
-    this.assertWriteGeneration(generation, accountGeneration);
-    this.actions.transition.assertNotLocked(lockGeneration);
-    if (this.runtime.changingWorkspace) throw new Error("ワークスペースの処理中です");
-    assertWorkspaceWritable();
-    const current = useVault.getState();
-    if (
-      current.accountId !== state.accountId ||
-      current.workspaceId !== state.workspaceId ||
-      current.selected !== state.selected ||
-      !current.items.some((page) => page.id === id)
-    ) {
-      throw new Error("対象のページが変更されました");
-    }
-    this.actions.documents.assertSaved();
-    return apply();
-  }
   restoreRevision = (item: Item) =>
-    this.afterPageFlush(item.id, () => this.saveItem(item, false, false, "restore"));
+    afterPageFlush(this.runtime, this.actions, { id: item.id }, () =>
+      this.saveItem(item, false, false, "restore"),
+    );
   updatePage = (id: string, changes: PageChanges | ((item: Item) => PageChanges)) => {
     try {
       const state = useVault.getState();
@@ -270,8 +249,16 @@ export class VaultPages {
     }
   };
   duplicatePage = (id: string) =>
-    this.afterPageFlush(id, () =>
-      this.saveItem(duplicateSelectedPage(this.runtime, id), false, true),
+    afterPageFlush(this.runtime, this.actions, { id }, () =>
+      this.saveItem(copyPage(this.runtime, id, "duplicate"), false, true),
+    );
+  saveTemplate = (id: string) =>
+    afterPageFlush(this.runtime, this.actions, { id }, () =>
+      this.saveItem(copyPage(this.runtime, id, "saveTemplate"), false, true),
+    );
+  createFromTemplate = (id: string) =>
+    afterPageFlush(this.runtime, this.actions, { id, loadBody: true }, () =>
+      this.saveItem(copyPage(this.runtime, id, "useTemplate"), false, true),
     );
   add = async (parentId: string | null = null) => {
     await this.saveItem(newSibling(parentId), false, true);

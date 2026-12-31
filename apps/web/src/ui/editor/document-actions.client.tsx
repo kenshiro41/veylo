@@ -1,5 +1,5 @@
 import type { ComponentProps, RefObject } from "react";
-import { duplicatePage, updatePage } from "@/application/vault.client";
+import { duplicatePage, saveTemplate, updatePage } from "@/application/vault.client";
 import type { DocumentItem } from "@/ui/editor/document.client";
 import { MarkdownAction } from "@/ui/editor/markdown-action.client";
 import { ShareAction } from "@/ui/editor/share-dialog.client";
@@ -18,8 +18,9 @@ function useDocumentActionsModel(item: DocumentItem, panel: OpenPanel) {
   const history: NonNullable<ComponentProps<"button">["onClick"]> = (event) =>
     panel("history", { origin: event.currentTarget });
   const duplicate = () => run(() => duplicatePage(item.id));
+  const saveAsTemplate = () => run(() => saveTemplate(item.id));
   const remove = () => panel("delete");
-  return { favorite, toggleLock, history, duplicate, remove };
+  return { favorite, toggleLock, history, duplicate, saveAsTemplate, remove };
 }
 
 export function DocumentActions({
@@ -41,14 +42,11 @@ export function DocumentActions({
   searchTriggerRef: RefObject<HTMLButtonElement | null>;
   onToggleSearch: () => void;
 }) {
-  const { favorite, toggleLock, history, duplicate, remove } = useDocumentActionsModel(item, panel);
+  const { favorite, toggleLock, history, duplicate, saveAsTemplate, remove } =
+    useDocumentActionsModel(item, panel);
   return (
     <div className={styles.actions}>
-      {item.locked && (
-        <span className={styles.lockBadge} data-testid="page-lock-badge">
-          ロック中
-        </span>
-      )}
+      <DocumentBadges item={item} />
       <IconButton
         ref={searchTriggerRef}
         name="search"
@@ -77,6 +75,15 @@ export function DocumentActions({
             aria-pressed={item.favorite}
             onClick={favorite}
           />
+          {!item.template && (
+            <IconButton
+              name="template"
+              size="row"
+              label="テンプレートとして保存"
+              disabled={!docReady}
+              onClick={saveAsTemplate}
+            />
+          )}
           <IconButton
             name="copy"
             size="row"
@@ -91,5 +98,18 @@ export function DocumentActions({
       <IconButton name="history" size="row" label="変更履歴" onClick={history} />
       {!readOnly && <IconButton name="trash" size="row" label="削除" onClick={remove} />}
     </div>
+  );
+}
+
+function DocumentBadges({ item }: { item: DocumentItem }) {
+  return (
+    <>
+      {item.template && <span className={styles.lockBadge}>テンプレート</span>}
+      {item.locked && (
+        <span className={styles.lockBadge} data-testid="page-lock-badge">
+          ロック中
+        </span>
+      )}
+    </>
   );
 }

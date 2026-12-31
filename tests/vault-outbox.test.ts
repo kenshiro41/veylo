@@ -12,7 +12,10 @@ import {
   connectKeys,
   createLocalVault,
   duplicatePage,
+  saveTemplate,
+  createFromTemplate,
   pageDocument,
+  remove,
   generateRecoveryKey,
   history,
   initialize,
@@ -151,6 +154,49 @@ it("duplicates only the selected locked page into an independent encrypted sibli
     favorite: false,
   });
   expect((await history(copy)).items[0].item.blocks).toMatchObject(source.blocks);
+});
+it("rejects stale template actions after selection changes or deletion without writing a copy", async () => {
+  await add();
+  const source = requireValue(useVault.getState().selected);
+  await saveTemplate(source);
+  const template = requireValue(useVault.getState().items.find((item) => item.template));
+  await expect(saveTemplate(source)).rejects.toThrow("ページ本文を読み込んでから複製してください");
+  await remove(template);
+  await expect(createFromTemplate(template.id)).rejects.toThrow("ページが見つかりません");
+  expect(useVault.getState().items.map((item) => item.id)).toStrictEqual([source]);
+});
+it("reopens a saved template and creates an unlocked independent page from its stored body", async () => {
+  await add();
+  const source = requireValue(useVault.getState().items[0]);
+  await save({
+    ...source,
+    title: "weekly",
+    locked: true,
+    favorite: true,
+    tags: ["work"],
+    blocks: [{ type: "paragraph", content: "private body" }],
+  });
+  await expect(createFromTemplate(source.id)).rejects.toThrow("テンプレートが見つかりません");
+  await saveTemplate(source.id);
+  const template = requireValue(useVault.getState().items.find((item) => item.template));
+  expect(template.id).not.toBe(source.id);
+  expect(template.locked).toBe(false);
+  await save({ ...template, title: "edited", locked: true });
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().items.find((item) => item.template)?.id).toBe(template.id);
+  await createFromTemplate(template.id);
+  const { items, selected } = useVault.getState();
+  expect(items).toHaveLength(3);
+  expect(items.filter((item) => item.template)).toHaveLength(1);
+  expect(selected).not.toBe(template.id);
+  expect(selected).not.toBe(source.id);
+  const copy = requireValue(items.find((item) => item.id === selected));
+  expect(copy).toMatchObject({ title: "edited", locked: false, favorite: false, tags: ["work"] });
+  expect((await history(copy.id)).items[0].item.blocks).toStrictEqual(
+    (await history(source.id)).items[0].item.blocks,
+  );
+  expect(JSON.stringify(await currentDb().queue.toArray())).not.toContain("private body");
 });
 it("persists reordering and treats already ordered moves as a no-op", async () => {
   await add();
