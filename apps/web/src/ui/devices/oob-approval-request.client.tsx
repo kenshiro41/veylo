@@ -1,7 +1,6 @@
 import { useSelector } from "@tanstack/react-store";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatOobApprovalPayload } from "@/application/devices/device-approval-payload.client";
-import { createQrCodeDataUrl } from "@/application/qr-code.client";
 import { runtime } from "@/application/vault-runtime.client";
 import {
   confirmDeviceApproval,
@@ -16,8 +15,29 @@ import { Disclosure } from "@/ui/primitives/disclosure.client";
 import { Notice } from "@/ui/primitives/notice.client";
 import { type OobApprovalPayload } from "@veylo/shared";
 
-function qrImage(payload: OobApprovalPayload) {
-  return createQrCodeDataUrl(formatOobApprovalPayload(location.origin, payload));
+function ApprovalQrImage({ payload }: { payload: OobApprovalPayload }) {
+  const [src, setSrc] = useState<string | null>();
+  useEffect(() => {
+    let active = true;
+    import("@/application/qr-code.client")
+      .then(({ createQrCodeDataUrl }) => {
+        if (active) setSrc(createQrCodeDataUrl(formatOobApprovalPayload(location.origin, payload)));
+        return;
+      })
+      .catch(() => {
+        if (active) setSrc(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [payload]);
+  if (src === null) {
+    return (
+      <Notice variant="error">QRコードを表示できませんでした。承認リンクを使用できます。</Notice>
+    );
+  }
+  if (!src) return null;
+  return <img src={src} alt="新しい端末の承認QRコード" width={260} height={260} />;
 }
 
 function useOobRequest() {
@@ -90,7 +110,7 @@ export function OobApprovalRequest() {
   return (
     <>
       <p>承認済み端末の端末管理からQRコードを読み取って承認してください。</p>
-      <img src={qrImage(active)} alt="新しい端末の承認QRコード" width={260} height={260} />
+      <ApprovalQrImage key={active.requestId} payload={active} />
       <Disclosure summary="QRコードを読み取れない場合">
         <p>承認リンクは信頼できる共有方法で、承認済みの端末にだけ渡してください。</p>
         <Button label="承認リンクをコピー" onClick={copyLink} busy={busy} />

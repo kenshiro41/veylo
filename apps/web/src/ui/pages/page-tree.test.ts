@@ -14,7 +14,7 @@ import {
   save,
   useVault,
 } from "@/application/vault.client";
-import { sortedTags } from "@/ui/hooks/use-vault-selector";
+import { sameTreeItems, sortedTags } from "@/ui/hooks/use-vault-selector";
 import { VIRTUALIZE_THRESHOLD } from "@/ui/pages/page-tree-window";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { createItem, type Item } from "@veylo/core";
@@ -716,4 +716,11 @@ it("keeps tag selection, switching, and clearing reachable without pushing down 
   expect(scrollEl.scrollHeight).toBeGreaterThan(30000);
   await expect.element(nav).toMatchTextContent(/Scale Page 0000/);
   await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
+});
+
+it("reuses search results for copied lists but observes changed pages", () => {
+  const items = [createItem(), createItem()];
+  expect(sameTreeItems(items, [...items], true, false)).toBe(true);
+  const edited = { ...items[1], blocks: [{ type: "paragraph", content: "new" }] };
+  expect(sameTreeItems(items, [items[0], edited], true, false)).toBe(false);
 });

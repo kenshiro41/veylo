@@ -13,7 +13,7 @@ import {
   useEditorDOMElement,
   useExtensionState,
 } from "@blocknote/react";
-import { type MouseEvent, useEffect, useRef } from "react";
+import { type MouseEvent, useEffect, useReducer, useRef } from "react";
 import { currentDirectory, memberMention } from "@/application/pages/member-mention.client";
 import { canTriggerMentionAtSelection } from "@/application/pages/page-links-model";
 import { useVault } from "@/application/vault.client";
@@ -268,38 +268,47 @@ function shouldOpenMentionMenu(
   return canTriggerMentionAtSelection({ inCodeBlock, activeMarkNames, charBefore });
 }
 
-function useVaultDismissMentionScope(editor: VeyloEditor, isOpen: boolean) {
+function useMentionScope(editor: VeyloEditor, isOpen: boolean) {
+  const [, refreshCandidates] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (!isOpen) return;
     const initial = useVault.getState();
     const initialAccountId = initial.accountId;
     const initialWorkspaceId = initial.workspaceId;
-    let hadMembers = Boolean(currentDirectory(initial));
+    let previous = initial;
     return useVault.subscribe((next) => {
-      const hasMembers = Boolean(currentDirectory(next));
+      const directory = currentDirectory(next);
       if (
-        (hadMembers && !hasMembers) ||
+        (currentDirectory(previous) && !directory) ||
         next.phase !== "open" ||
         next.accountId !== initialAccountId ||
         next.workspaceId !== initialWorkspaceId
       ) {
         editor.getExtension(SuggestionMenu)?.closeMenu();
+      } else if (
+        previous.items !== next.items ||
+        previous.selected !== next.selected ||
+        currentDirectory(previous) !== directory
+      ) {
+        // BlockNote reloads the current query when getItems changes.
+        refreshCandidates();
       }
-      hadMembers = hasMembers;
+      previous = next;
     });
   }, [editor, isOpen]);
 }
 
 function useInlineMentionHandlers(editor: VeyloEditor) {
-  const items = useVault((state) => (state.phase === "open" ? state.items : []));
-  const directory = useVault(currentDirectory);
-  const selectedId = useVault((state) => (state.phase === "open" ? state.selected : null));
-
   const getItems = async (query: string): Promise<MentionCandidateView[]> => {
     const live = useVault.getState();
-    if (live.phase !== "open") return [];
-    const pages = buildPageMentionCandidates({ items, selectedId, query }).candidates;
-    if (!directory || directory !== currentDirectory(live)) return pages;
+    if (live.phase !== "open" || !editor.isEditable) return [];
+    const pages = buildPageMentionCandidates({
+      items: live.items,
+      selectedId: live.selected,
+      query,
+    }).candidates;
+    const directory = currentDirectory(live);
+    if (!directory) return pages;
     return [...buildMemberMentionCandidates(directory, query), ...pages];
   };
 
@@ -345,7 +354,7 @@ export function EditorPageMentionController() {
     if (isMentionOpen) closeEditorInsertMenu(editor);
   }, [editor, isMentionOpen]);
 
-  useVaultDismissMentionScope(editor, isMentionOpen);
+  useMentionScope(editor, isMentionOpen);
   const { getItems, handleItemClick } = useInlineMentionHandlers(editor);
 
   return (
