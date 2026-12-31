@@ -249,10 +249,12 @@ export function DevicePairing() {
 export function DeviceApprovalBanner({
   pendingDevices,
   onReview,
+  onDefer,
   reviewRef,
 }: {
   pendingDevices: Device[];
   onReview: () => void;
+  onDefer: () => void;
   reviewRef?: RefObject<HTMLButtonElement | null>;
 }) {
   if (!pendingDevices.length) return null;
@@ -270,6 +272,7 @@ export function DeviceApprovalBanner({
         <strong>{title}</strong>
         <small>{detail}</small>
       </div>
+      <Button label="後で対応" size="sm" onClick={onDefer} />
       <Button ref={reviewRef} label="確認する" variant="primary" size="sm" onClick={onReview} />
     </output>
   );

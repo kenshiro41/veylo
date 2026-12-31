@@ -356,6 +356,7 @@ function AppShell() {
           <DeviceApprovalBanner
             pendingDevices={notifications.pendingDevices}
             onReview={notifications.openModal}
+            onDefer={notifications.defer}
             reviewRef={refs.reviewRef}
           />
         )}

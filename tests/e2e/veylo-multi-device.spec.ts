@@ -159,17 +159,24 @@ test("synced passkey multi-device login, rejection, mutual approval, per-device 
   browser,
 }) => {
   const { auth: initialAuth } = await createSyncedAccount(page, true);
-  await page.getByLabel("ページタイトル").fill("既存暗号化メモ");
-  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
-
   const rejected = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(rejected.auth, initialAuth);
-  await rejectPendingDevice(page, rejected.deviceId);
-  expect((await api(rejected.page, "/me")).status).toBe(401);
-  await rejected.ctx.close();
+  const banner = page.getByRole("status").filter({ hasText: "新しい端末の承認リクエスト" });
+  await banner.getByRole("button", { name: "後で対応" }).click();
+  await expect(banner).toHaveCount(0);
+  await page.getByLabel("ページタイトル").fill("既存暗号化メモ");
+  await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
+  await expect(banner).toHaveCount(0);
 
   const device2 = await openNewDeviceContext(browser, initialAuth, false);
   await copyCredentials(device2.auth, initialAuth);
+  await expect(banner.getByText("新しい端末の承認リクエスト", { exact: true })).toBeVisible();
+  await banner.getByRole("button", { name: "後で対応" }).click();
+  await rejectPendingDevice(page, rejected.deviceId);
+  expect((await api(rejected.page, "/me")).status).toBe(401);
+  await rejected.ctx.close();
+  await expect(banner).toHaveCount(0);
+
   const confirmation = await approveDeviceRequest(page, device2);
   await copyCredentials(initialAuth, device2.auth);
   await confirmDeviceApproval(device2.page, confirmation);

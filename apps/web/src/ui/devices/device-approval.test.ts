@@ -311,7 +311,11 @@ it("renders the in-app approval banner and clears the request when the selected 
 
   const onReview = vi.fn();
   renderWithQuery(
-    createElement(DeviceApprovalBanner, { pendingDevices: [pending1, pending2], onReview }),
+    createElement(DeviceApprovalBanner, {
+      pendingDevices: [pending1, pending2],
+      onReview,
+      onDefer: vi.fn(),
+    }),
   );
   await expect
     .element(page.getByText("新しい端末の承認リクエスト（2件）", { exact: true }))

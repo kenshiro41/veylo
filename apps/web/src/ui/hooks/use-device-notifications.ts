@@ -62,6 +62,7 @@ export function useDeviceNotifications(queryClient: QueryClient) {
   const [fetchScope, setFetchScope] = useState<string | null>(null);
   // Consecutive socket events can arrive before React commits the new scope.
   const fetchScopeRef = useRef<string | null>(null);
+  const [deferredIds, setDeferredIds] = useState<Set<string>>(() => new Set());
   const [modalScope, setModalScope] = useState<string | null>(null);
 
   useEffect(() => {
@@ -119,13 +120,17 @@ export function useDeviceNotifications(queryClient: QueryClient) {
     }
   };
 
+  const defer = () => setDeferredIds(new Set(pendingDevices.map((device) => device.id)));
+
   const reset = () => {
+    setDeferredIds(new Set());
     setModalScope(null);
     updateFetchScope(null);
   };
 
   return {
-    pendingDevices,
+    pendingDevices: pendingDevices.filter((device) => !deferredIds.has(device.id)),
+    defer,
     modalOpen: Boolean(scope && modalScope === scope),
     openModal,
     closeModal,

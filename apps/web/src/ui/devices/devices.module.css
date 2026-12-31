@@ -166,6 +166,12 @@ body:has([data-sidebar-modal-open]) .approvalBanner {
     right: calc(var(--space-3) + var(--safe-area-right, 0px));
     bottom: calc(var(--space-4) + var(--safe-area-bottom, 0px));
     max-width: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .approvalBannerBody {
+    flex-basis: calc(100% - var(--control-row) - var(--space-3));
   }
 }
 

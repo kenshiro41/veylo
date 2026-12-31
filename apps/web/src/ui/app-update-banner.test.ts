@@ -226,6 +226,7 @@ it.for(notificationViewports)(
                 },
               ],
               onReview,
+              onDefer: vi.fn(),
             }),
           ),
         ),
