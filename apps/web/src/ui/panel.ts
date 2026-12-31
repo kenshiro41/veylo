@@ -14,6 +14,7 @@ export type Panel =
   | "offline"
   | "trash"
   | "tags"
+  | "duplicate"
   | "delete"
   | "import"
   | "export-markdown"
@@ -82,6 +83,7 @@ export function resetPanelOnChange(
       current === "trash" ||
       current === "tags" ||
       current === "offline" ||
+      current === "duplicate" ||
       current === "delete" ||
       current === "export-markdown" ||
       current === "shares" ||
@@ -92,7 +94,8 @@ export function resetPanelOnChange(
   }
   if (
     state.selected !== previous.selected &&
-    (current === "delete" ||
+    (current === "duplicate" ||
+      current === "delete" ||
       current === "history" ||
       current === "export-markdown" ||
       current === "share")

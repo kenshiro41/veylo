@@ -249,9 +249,9 @@ export class VaultPages {
       await this.saveItem(item, mode.captured.deleted, false, mode);
     }
   };
-  duplicatePage = (id: string) =>
+  duplicatePage = (id: string, placement: "sibling" | "child" = "sibling") =>
     afterPageFlush(this.runtime, this.actions, { id, loadBody: true }, () =>
-      this.saveItem(copyPage(this.runtime, id, "duplicate"), false, true),
+      this.saveItem(copyPage(this.runtime, id, placement), false, true),
     );
   saveTemplate = (id: string) =>
     afterPageFlush(this.runtime, this.actions, { id }, () =>

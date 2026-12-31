@@ -138,3 +138,9 @@
     align-items: flex-start;
   }
 }
+
+@media (pointer: coarse) {
+  label.actionsCompact {
+    min-height: var(--control-touch);
+  }
+}

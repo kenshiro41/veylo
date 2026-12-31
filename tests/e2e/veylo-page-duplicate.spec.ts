@@ -22,7 +22,11 @@ test("ページを複製すると本文・タグを引き継ぎ、複製先だ�
   await expect(locked).toBeVisible();
   await page.getByRole("button", { name: "ページを複製", exact: true }).click();
 
+  const dialog = page.getByRole("dialog", { name: "このページをコピーしますか？" });
+  await dialog.getByRole("checkbox", { name: "このページの子ページにする" }).check();
+  await dialog.getByRole("button", { name: "コピーする" }).click();
   await expect(title).toHaveValue("複製元のコピー");
+  await expect(page.getByRole("button", { name: /^親ページ / })).toContainText("複製元");
   await expect(editor).toContainText("複製される本文");
   await expect(page.getByRole("button", { name: /^タグ / })).toContainText("仕事");
   await expect(page.getByRole("button", { name: "ページをロック", exact: true })).toBeVisible();
@@ -101,6 +105,7 @@ test("タグの使用件数を確認し、ロック中のページを除いて�
   await page.getByLabel("ページタイトル").click();
   await button("ページをロック").click();
   await button("ページを複製").click();
+  await button("コピーする").click();
   await expect(button("ページをロック")).toBeVisible();
   await button("タグ").click();
   await button("タグを管理").click();

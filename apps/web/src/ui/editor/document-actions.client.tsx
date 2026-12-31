@@ -1,5 +1,5 @@
 import type { ComponentProps, RefObject } from "react";
-import { duplicatePage, saveTemplate, updatePage } from "@/application/vault.client";
+import { saveTemplate, updatePage } from "@/application/vault.client";
 import type { DocumentItem } from "@/ui/editor/document.client";
 import { MarkdownAction } from "@/ui/editor/markdown-action.client";
 import { ShareAction } from "@/ui/editor/share-dialog.client";
@@ -31,7 +31,7 @@ function useDocumentActionsModel(item: DocumentItem, panel: OpenPanel) {
   };
   const history: NonNullable<ComponentProps<"button">["onClick"]> = (event) =>
     panel("history", { origin: event.currentTarget });
-  const duplicate = () => run(() => duplicatePage(item.id));
+  const duplicate = () => panel("duplicate");
   const saveAsTemplate = () => run(() => saveTemplate(item.id));
   const remove = () => panel("delete");
   return { favorite, toggleLock, history, duplicate, saveAsTemplate, remove };

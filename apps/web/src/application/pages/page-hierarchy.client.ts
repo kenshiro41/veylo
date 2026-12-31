@@ -52,7 +52,7 @@ export function newStandardTemplatePage(
 export function copyPage(
   runtime: VaultRuntime,
   id: string,
-  mode: "duplicate" | "saveTemplate" | "useTemplate",
+  mode: "sibling" | "child" | "saveTemplate" | "useTemplate",
 ) {
   const state = useVault.getState();
   const page = runtime.pageDocuments.get(id);
@@ -61,10 +61,10 @@ export function copyPage(
   }
   const source = requireValue(runtime.crdt).readPage(page);
   if (mode === "useTemplate" && !source.template) throw new Error("テンプレートが見つかりません");
-  const suffix = mode === "duplicate" ? "のコピー" : "";
+  const suffix = mode === "sibling" || mode === "child" ? "のコピー" : "";
   const title = source.title.slice(0, 300 - suffix.length).replace(/[\uD800-\uDBFF]$/, "");
   return {
-    ...newSibling(mode === "duplicate" ? source.parentId : null),
+    ...newSibling(mode === "child" ? id : mode === "sibling" ? source.parentId : null),
     ...(mode === "saveTemplate" ? { template: true as const } : {}),
     title: title + suffix,
     icon: source.icon,

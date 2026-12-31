@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { isWorkspaceReadOnly, useVault, remove } from "@/application/vault.client";
+import { duplicatePage, isWorkspaceReadOnly, useVault, remove } from "@/application/vault.client";
 import { MarkdownDialog } from "@/ui/editor/markdown-action.client";
 import { ShareDialog, selectShareVaultId } from "@/ui/editor/share-dialog.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
@@ -72,6 +72,7 @@ export default function Panels({
   if (panel === "rotation") {
     return <RevocationRotationPanel close={close} open={open} finalFocus={finalFocus} />;
   }
+  if (panel === "duplicate") return <DuplicateDialog close={close} finalFocus={finalFocus} />;
   if (panel === "delete") {
     return <DeleteDialog close={close} finalFocus={finalFocus} targetPageId={targetPageId} />;
   }
@@ -186,6 +187,46 @@ function RevisionPanelContent({
           画面を読み込めませんでした。接続を確認して、必要に応じてページを再読み込みしてください。
         </Notice>
       )}
+    </Modal>
+  );
+}
+
+function useDuplicateDialogModel(close: () => void) {
+  const pageId = useVault((state) => state.selected);
+  const readOnly = useVault(isWorkspaceReadOnly);
+  const [asChild, setAsChild] = useState(false);
+  const { busy, perform } = useAsyncAction();
+  const toggleChild = () => setAsChild((checked) => !checked);
+  const copy = () => {
+    if (!pageId || readOnly) return;
+    return perform(() => duplicatePage(pageId, asChild ? "child" : "sibling"), "", close);
+  };
+  return { asChild, toggleChild, busy, copy, disabled: !pageId || readOnly };
+}
+
+function DuplicateDialog({ close, finalFocus }: { close: () => void; finalFocus?: PanelFocus }) {
+  const { asChild, toggleChild, busy, copy, disabled } = useDuplicateDialogModel(close);
+  return (
+    <Modal
+      title="このページをコピーしますか？"
+      close={close}
+      finalFocus={finalFocus}
+      dismissible={!busy}
+    >
+      <label className={styles.actionsCompact}>
+        <input type="checkbox" checked={asChild} disabled={busy} onChange={toggleChild} />
+        このページの子ページにする
+      </label>
+      <div className={styles.actions}>
+        <Button label="キャンセル" disabled={busy} onClick={close} />
+        <Button
+          label="コピーする"
+          variant="primary"
+          disabled={disabled}
+          busy={busy}
+          onClick={copy}
+        />
+      </div>
     </Modal>
   );
 }

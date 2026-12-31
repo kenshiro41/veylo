@@ -27,6 +27,25 @@ it("accepts a corrected 40-character tag at the 20-tag limit and persists it", a
     name,
   ]);
 });
+it("cancels a page copy and resets the destination to the same level on reopen", async () => {
+  const { a, b } = await workspace();
+  await page.getByRole("button", { name: /Beta$/ }).click();
+  const duplicate = page.getByRole("button", { name: "ページを複製" });
+  const dialog = page.getByRole("dialog", { name: "このページをコピーしますか？" });
+  const child = dialog.getByRole("checkbox", { name: "このページの子ページにする" });
+  await duplicate.click();
+  await child.click();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(useVault.getState().items).toHaveLength(2);
+  expect(useVault.getState().selected).toBe(b.id);
+  await duplicate.click();
+  await expect.element(child).not.toBeChecked();
+  await dialog.getByRole("button", { name: "コピーする" }).click();
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Betaのコピー");
+  const { items, selected } = useVault.getState();
+  expect(items.find((item) => item.id === selected)?.parentId).toBe(a.id);
+});
 it("loads history, cancels deletion, and confirms deletion without losing child pages", async () => {
   const { a, b } = await workspace();
   await page.getByLabelText("ページタイトル").fill("Updated Alpha");
