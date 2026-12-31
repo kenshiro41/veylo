@@ -26,11 +26,12 @@ import {
   save,
   syncNow,
   syncInBackground,
+  updateTag,
   uploadAttachment,
   useVault,
 } from "@/application/vault.client";
 import { createItem, orderedPages } from "../packages/core/src/index";
-import { encryptItem, unlock } from "../packages/crypto/src/index";
+import { decryptItem, encryptItem, unlock } from "../packages/crypto/src/index";
 import { type Mutation, type SyncEvent, mutationSchema } from "../packages/shared/src/index";
 import { deleteAllAccountStores, withHistoryOrder } from "../packages/storage/src/index";
 import { synchronize } from "../packages/sync/src/index";
@@ -250,6 +251,84 @@ it("reopens a saved template and creates an unlocked independent page from its s
   );
   expect(JSON.stringify(await currentDb().queue.toArray())).not.toContain("private body");
 });
+it("merges tags in the encrypted outbox and deletes only editable page tags", async () => {
+  const first = { ...createItem(), tags: ["keep", "draft"] };
+  const second = { ...createItem(), tags: ["draft", "project"] };
+  const locked = { ...createItem(), tags: ["draft", "project"], locked: true };
+  const other = { ...createItem(), tags: ["keep"] };
+  for (const item of [first, second, locked, other]) await save(item);
+  const db = currentDb();
+  const before = await db.queue.toArray();
+
+  await expect(updateTag("draft", "project")).resolves.toStrictEqual({ updated: 2, skipped: 1 });
+  const queued = await db.queue.toArray();
+  expect(queued).toHaveLength(4);
+  const key = requireValue(initial.keys.get(initial.bundle.vaults[0].id));
+  const queuedPage = (id: string) =>
+    decryptItem(key, requireValue(queued.find(({ item }) => item.id === id)).item);
+  await expect(queuedPage(first.id)).resolves.toMatchObject({ tags: ["keep", "project"] });
+  await expect(queuedPage(second.id)).resolves.toMatchObject({ tags: ["project"] });
+  expect(JSON.stringify(queued)).not.toContain("project");
+
+  await expect(updateTag("project", null)).resolves.toStrictEqual({ updated: 2, skipped: 1 });
+  const after = await db.queue.toArray();
+  for (const page of [locked, other]) {
+    expect(after.find(({ item }) => item.id === page.id)).toStrictEqual(
+      before.find(({ item }) => item.id === page.id),
+    );
+  }
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  expect(useVault.getState().items).toStrictEqual(
+    expect.arrayContaining([{ ...first, tags: ["keep"] }, { ...second, tags: [] }, locked, other]),
+  );
+});
+
+it("leaves the entire batch untouched when a body is unavailable and skips viewer pages", async () => {
+  const cached = { ...createItem(), tags: ["draft"] };
+  const uncached = { ...createItem(), tags: ["draft"] };
+  await save(cached);
+  await save(uncached);
+  const before = await currentDb().queue.toArray();
+  useVault.setState({ uncachedPages: new Set([uncached.id]) });
+  await expect(updateTag("draft", "final")).rejects.toThrow("ページ本文");
+  expect(useVault.getState().items).toStrictEqual([cached, uncached]);
+
+  const id = requireValue(useVault.getState().workspaceId);
+  useVault.setState({
+    workspaces: [{ id, ownerId: "owner", metadata: null, name: "Shared", role: "viewer" }],
+  });
+  await expect(updateTag("draft", null)).resolves.toStrictEqual({ updated: 0, skipped: 2 });
+  expect(useVault.getState().items).toStrictEqual([cached, uncached]);
+  expect(await currentDb().queue.toArray()).toStrictEqual(before);
+});
+
+it("rejects ambiguous tag names and aborts a pending rename when the workspace changes", async () => {
+  const item = { ...createItem(), tags: ["draft"] };
+  await save(item);
+  const before = await currentDb().queue.toArray();
+  for (const name of ["  ", "draft ", "one,two"]) {
+    await expect(updateTag("draft", name)).rejects.toThrow("別のタグ名");
+  }
+  await expect(updateTag("draft", "a".repeat(41))).rejects.toThrow("40文字");
+  const changing = updateTag("draft", "final");
+  useVault.setState({ workspaceId: crypto.randomUUID() });
+  await expect(changing).rejects.toThrow("保管庫が変更されました");
+  expect(useVault.getState().items).toStrictEqual([item]);
+  expect(await currentDb().queue.toArray()).toStrictEqual(before);
+});
+
+it("rejects stale page removal requests after deletion or vault lock", async () => {
+  const item = createItem();
+  await save(item);
+  await remove(item);
+  const before = await currentDb().queue.toArray();
+  await expect(remove(item)).rejects.toThrow("ページが見つかりません");
+  expect(await currentDb().queue.toArray()).toStrictEqual(before);
+  await lockVault();
+  await expect(remove(item)).rejects.toThrow("保管庫はロックされています");
+});
+
 it("persists reordering and treats already ordered moves as a no-op", async () => {
   await add();
   await add();

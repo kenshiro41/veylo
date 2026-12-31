@@ -91,3 +91,32 @@ test("新規ページ作成後に標準テンプレートを選択すると見�
   await page.keyboard.type("テンプレート選択UIの実装");
   await expect(editor).toContainText("テンプレート選択UIの実装");
 });
+
+test("タグの使用件数を確認し、ロック中のページを除いて変更・統合・削除する", async ({ page }) => {
+  await createVault(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: /^タグ / }).click();
+  await page.getByRole("combobox", { name: "タグを検索", exact: true }).fill("仕事, 個人");
+  await page.getByRole("option", { name: /を追加/ }).click();
+  await page.getByLabel("ページタイトル").click();
+  await button("ページをロック").click();
+  await button("ページを複製").click();
+  await expect(button("ページをロック")).toBeVisible();
+  await button("タグ").click();
+  await button("タグを管理").click();
+  const dialog = page.getByRole("dialog", { name: "タグを管理" });
+  await dialog.getByRole("button", { name: /仕事.*2ページ/ }).click();
+  const input = dialog.getByLabel("新しいタグ名");
+  await input.fill("業務");
+  await button("名前を変更").click();
+  await expect(dialog).toContainText("1ページをスキップしました");
+  await dialog.getByRole("button", { name: /業務.*1ページ/ }).click();
+  await input.fill("個人");
+  await button("統合").click();
+  await dialog.getByRole("button", { name: /個人.*2ページ/ }).click();
+  await dialog.getByRole("button", { name: "削除", exact: true }).click();
+  await button("削除する").click();
+  await expect(dialog.getByRole("button", { name: /個人.*1ページ/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(button("タグ")).toBeFocused();
+});

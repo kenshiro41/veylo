@@ -39,6 +39,9 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
   const clearTag = () => setTag("");
   const tagTriggerRef = useRef<HTMLButtonElement>(null);
   const allNotesRef = useRef<HTMLButtonElement>(null);
+  const manageTags = () => {
+    if (tagTriggerRef.current) panel("tags", tagTriggerRef.current);
+  };
   const clearActiveTag = () => {
     (tagTriggerRef.current ?? allNotesRef.current)?.focus();
     clearTag();
@@ -69,6 +72,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     setTag,
     clearTag,
     tagTriggerRef,
+    manageTags,
     allNotesRef,
     clearActiveTag,
     openOffline,
@@ -162,6 +166,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     setTag,
     clearTag,
     tagTriggerRef,
+    manageTags,
     allNotesRef,
     clearActiveTag,
     openOffline,
@@ -191,7 +196,13 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
             allNotesRef={allNotesRef}
           />
           <TemplateList choose={choose} panel={panel} readOnly={readOnly} />
-          <SidebarTags tag={tag} setTag={setTag} clearTag={clearTag} triggerRef={tagTriggerRef} />
+          <SidebarTags
+            manage={manageTags}
+            tag={tag}
+            setTag={setTag}
+            clearTag={clearTag}
+            triggerRef={tagTriggerRef}
+          />
         </div>
         <ActiveTagBar tag={tag} clearTag={clearActiveTag} />
         <PageTree

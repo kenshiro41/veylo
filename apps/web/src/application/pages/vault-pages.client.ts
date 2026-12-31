@@ -8,9 +8,12 @@ import {
   newStandardTemplatePage,
   copyPage,
   afterPageFlush,
+  afterPagesFlush,
+  type WriteScope,
   prepareSaveItem,
   removalChanges,
-  stageHierarchy,
+  tagChanges,
+  stagePages,
 } from "@/application/pages/page-hierarchy.client";
 import { refreshPendingCount } from "@/application/pages/page-pending-counts.client";
 import {
@@ -37,10 +40,6 @@ const set = useVault.setState;
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
 type StagedWrite = Pick<ReturnType<PageEditStaging["stage"]>, "ready" | "release" | "removal"> & {
   sequence: number;
-};
-type WriteScope = Parameters<typeof persistEditedPages>[0] & {
-  epoch: number;
-  accountEpoch: number;
 };
 export class VaultPages {
   private staging: PageEditStaging;
@@ -293,14 +292,14 @@ export class VaultPages {
         .then(() => this.movePage(id, targetId, placement));
     }
     const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
-    return this.saveHierarchy(
+    return this.savePages(
       { runtime: this.runtime, store, key, vault, assertScope, epoch, accountEpoch },
       changes,
     );
   };
 
-  private saveHierarchy(scope: WriteScope, changes: Item[], deletedId?: string) {
-    const entries = stageHierarchy(this.actions, this.staging, scope, { changes, deletedId });
+  private savePages(scope: WriteScope, changes: Item[], deletedId?: string) {
+    const entries = stagePages(this.actions, this.staging, scope, { changes, deletedId });
     return this.enqueueStagedWrites(scope, entries, { pageSave: !!deletedId });
   }
   importNotion = (data: NotionImport) => {
@@ -367,40 +366,31 @@ export class VaultPages {
       }
     });
   };
-  remove = async ({ id }: Item) => {
-    assertWorkspaceWritable();
-    const { generation: epoch, accountGeneration: accountEpoch, lockGeneration } = this.runtime;
-    const vault = this.actions.scope.notesVault();
-    const state = useVault.getState();
-    if (!vault || state.phase !== "open") throw new Error("保管庫はロックされています");
-    await this.runtime.flushWrites();
-    const assertScope = () => this.assertWriteGeneration(epoch, accountEpoch);
-    const assertTarget = () => {
-      assertScope();
-      this.actions.transition.assertNotLocked(lockGeneration);
-      assertWorkspaceWritable();
-      if (
-        this.runtime.changingWorkspace ||
-        useVault.getState().workspaceId !== state.workspaceId ||
-        this.actions.scope.notesVault()?.id !== vault.id
-      ) {
-        throw new Error("保管庫が変更されました");
-      }
-    };
-    assertTarget();
-    const targets = useVault
-      .getState()
-      .items.filter((page) => page.id === id || page.parentId === id);
-    await this.actions.sync.hydratePages(targets.map((page) => page.id));
-    assertTarget();
-    this.actions.documents.assertSaved();
-    const changes = removalChanges(id);
-    const store = this.runtime.requireStore();
-    const key = requireValue(this.runtime.keys.get(vault.id));
-    return this.saveHierarchy(
-      { runtime: this.runtime, store, key, vault, assertScope, epoch, accountEpoch },
-      changes,
-      id,
+  remove = ({ id }: Item) =>
+    afterPagesFlush(
+      this.runtime,
+      this.actions,
+      (page) => page.id === id || page.parentId === id,
+      (scope) => this.savePages(scope, removalChanges(id), id),
     );
+
+  updateTag = async (source: string, replacement: string | null) => {
+    const state = useVault.getState();
+    const matches = (page: Item) => page.tags.includes(source);
+    const targets = state.items.filter(matches);
+    if (isWorkspaceReadOnly(state) || targets.every((page) => page.locked)) {
+      return { updated: 0, skipped: targets.length };
+    }
+    const editable = (page: Item) => matches(page) && !page.locked;
+    return afterPagesFlush(this.runtime, this.actions, editable, async (scope) => {
+      const current = useVault.getState().items.filter(matches);
+      const pages = tagChanges(
+        current.filter((page) => !page.locked),
+        source,
+        replacement,
+      );
+      if (pages.length) await this.savePages(scope, pages);
+      return { updated: pages.length, skipped: current.length - pages.length };
+    });
   };
 }

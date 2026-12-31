@@ -4,6 +4,7 @@ import { MarkdownDialog } from "@/ui/editor/markdown-action.client";
 import { ShareDialog, selectShareVaultId } from "@/ui/editor/share-dialog.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { OfflineDialog } from "@/ui/pages/offline-dialog.client";
+import { TagDialog } from "@/ui/pages/tag-dialog.client";
 import { TrashDialog } from "@/ui/pages/trash-dialog.client";
 import { VaultQuickOpenDialog } from "@/ui/pages/vault-quick-open-dialog.client";
 import { displayPageTitle, revisionScope, type Panel, type PanelFocus } from "@/ui/panel";
@@ -36,6 +37,7 @@ export default function Panels({
   toggleDark?: () => void;
 }) {
   if (panel === "offline") return <OfflineDialog close={close} finalFocus={finalFocus} />;
+  if (panel === "tags") return <TagDialog close={close} finalFocus={finalFocus} />;
   if (panel === "trash") return <TrashDialog close={close} finalFocus={finalFocus} />;
   if (panel === "quick-open") {
     return (

@@ -1,6 +1,6 @@
 import { useComboboxContext } from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
-import { type RefObject } from "react";
+import { type RefObject, useEffect } from "react";
 import { useVault } from "@/application/vault.client";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { SearchSelect } from "@/ui/primitives/select.client";
@@ -23,21 +23,21 @@ export function ActiveTagBar({ tag, clearTag }: { tag: string; clearTag: () => v
   );
 }
 
-function useClearTagAction(clearTag: () => void) {
+function TagFooter({ clearTag, manage }: { clearTag?: () => void; manage: () => void }) {
   const combobox = useComboboxContext();
-  const handleClear = () => {
+  const select = (action: () => void) => () => {
     combobox?.hide();
-    clearTag();
+    action();
   };
-  return handleClear;
-}
-
-function ClearTagFooter({ clearTag }: { clearTag: () => void }) {
-  const handleClear = useClearTagAction(clearTag);
   return (
     <div className={styles.tagsFooter}>
-      <button type="button" className={styles.tagsFooterAction} onClick={handleClear}>
-        タグフィルターを解除
+      {clearTag && (
+        <button type="button" className={styles.tagsFooterAction} onClick={select(clearTag)}>
+          タグフィルターを解除
+        </button>
+      )}
+      <button type="button" className={styles.tagsFooterAction} onClick={select(manage)}>
+        タグを管理
       </button>
     </div>
   );
@@ -48,13 +48,18 @@ export function SidebarTags({
   setTag,
   clearTag,
   triggerRef,
+  manage,
 }: {
+  manage: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
   tag: string;
   setTag: (tag: string) => void;
   clearTag: () => void;
 }) {
   const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
+  useEffect(() => {
+    if (tag && !tags.includes(tag)) setTag("");
+  }, [tag, tags, setTag]);
   if (!tags.length) return null;
   const options = tags.map((value) => ({ value, label: value }));
   const leading = (
@@ -67,7 +72,7 @@ export function SidebarTags({
       {tags.length}
     </small>
   );
-  const footer = tag ? <ClearTagFooter clearTag={clearTag} /> : undefined;
+  const footer = <TagFooter clearTag={tag ? clearTag : undefined} manage={manage} />;
   return (
     <SearchSelect
       className={styles.tagsSelect}

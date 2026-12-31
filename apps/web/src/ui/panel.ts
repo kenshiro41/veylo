@@ -13,6 +13,7 @@ export type Panel =
   | "restore"
   | "offline"
   | "trash"
+  | "tags"
   | "delete"
   | "import"
   | "export-markdown"
@@ -78,6 +79,7 @@ export function resetPanelOnChange(
   if (
     (current === "quick-open" ||
       current === "trash" ||
+      current === "tags" ||
       current === "offline" ||
       current === "delete" ||
       current === "export-markdown" ||

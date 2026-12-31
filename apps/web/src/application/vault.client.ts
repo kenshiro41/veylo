@@ -104,6 +104,7 @@ export const {
   save,
   restoreRevision,
   updatePage,
+  updateTag,
   saveEditorBody,
   retryLocalSaves,
   add,

@@ -12,6 +12,7 @@ import {
   openVault,
   remove,
   save,
+  updateTag,
   useVault,
 } from "@/application/vault.client";
 import { sameTreeItems, sortedTags } from "@/ui/hooks/use-vault-selector";
@@ -716,6 +717,19 @@ it("keeps tag selection, switching, and clearing reachable without pushing down 
   expect(scrollEl.scrollHeight).toBeGreaterThan(30000);
   await expect.element(nav).toMatchTextContent(/Scale Page 0000/);
   await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
+});
+
+it("clears the active filter when the last use is renamed and keeps it clear if the name returns", async () => {
+  await seedUnlockedVault([{ ...createItem(), tags: ["draft"] }]);
+  mountSidebar();
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("option", { name: "draft" }).click();
+  const filter = page.getByTestId("active-tag-filter");
+  await expect.element(filter).toBeVisible();
+  await updateTag("draft", "final");
+  await expect.element(filter).not.toBeInTheDocument();
+  await updateTag("final", "draft");
+  await expect.element(filter).not.toBeInTheDocument();
 });
 
 it("reuses search results for copied lists but observes changed pages", () => {

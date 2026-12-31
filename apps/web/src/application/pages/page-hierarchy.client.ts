@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import {
   type PageEditStaging,
+  type persistEditedPages,
   type PendingPageEdit,
   type VaultTarget,
 } from "@/application/pages/page-save.client";
@@ -102,7 +103,21 @@ export function removalChanges(id: string) {
   return changes;
 }
 
-export function stageHierarchy(
+export function tagChanges(pages: Item[], source: string, replacement: string | null) {
+  const { items, uncachedPages } = useVault.getState();
+  const name = replacement?.trim();
+  if (replacement !== null && (!name || name.includes(",") || name === source)) {
+    throw new Error("別のタグ名を1つ入力してください");
+  }
+  return pages.map((page) => {
+    if (uncachedPages.has(page.id)) throw new Error("ページ本文を読み込んでから操作してください");
+    const tags = page.tags.filter((tag) => tag !== source);
+    if (name && !tags.includes(name)) tags.splice(page.tags.indexOf(source), 0, name);
+    return prepareSaveItem({ ...page, tags }, false, items);
+  });
+}
+
+export function stagePages(
   actions: Dependencies,
   staging: PageEditStaging,
   scope: { vault: VaultTarget; assertScope: () => void },
@@ -196,4 +211,48 @@ export async function afterPageFlush(
   }
   actions.documents.assertSaved();
   return apply();
+}
+
+export type WriteScope = Parameters<typeof persistEditedPages>[0] & {
+  epoch: number;
+  accountEpoch: number;
+};
+
+export async function afterPagesFlush<T>(
+  runtime: VaultRuntime,
+  actions: VaultPagesDependencies,
+  matches: (page: Item) => boolean,
+  apply: (scope: WriteScope) => Promise<T>,
+) {
+  assertWorkspaceWritable();
+  const { generation: epoch, accountGeneration: accountEpoch, lockGeneration } = runtime;
+  const vault = actions.scope.notesVault();
+  const state = useVault.getState();
+  if (!vault || state.phase !== "open") throw new Error("保管庫はロックされています");
+  await runtime.flushWrites();
+  const assertScope = () => {
+    actions.transition.assertOpenGeneration(epoch);
+    if (runtime.accountGeneration !== accountEpoch) throw new Error("保管庫はロックされています");
+  };
+  const assertTarget = () => {
+    assertScope();
+    actions.transition.assertNotLocked(lockGeneration);
+    assertWorkspaceWritable();
+    if (
+      runtime.changingWorkspace ||
+      useVault.getState().workspaceId !== state.workspaceId ||
+      actions.scope.notesVault()?.id !== vault.id
+    ) {
+      throw new Error("保管庫が変更されました");
+    }
+  };
+  assertTarget();
+  const targets = useVault.getState().items.filter(matches);
+  await actions.sync.hydratePages(targets.map((page) => page.id));
+  assertTarget();
+  actions.documents.assertSaved();
+
+  const store = runtime.requireStore();
+  const key = requireValue(runtime.keys.get(vault.id));
+  return apply({ runtime, store, key, vault, assertScope, epoch, accountEpoch });
 }
