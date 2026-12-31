@@ -155,6 +155,58 @@ it("duplicates only the selected locked page into an independent encrypted sibli
   });
   expect((await history(copy)).items[0].item.blocks).toMatchObject(source.blocks);
 });
+it("duplicates a non-selected unloaded page and deletes a non-selected page without changing selection", async () => {
+  await add();
+  const activeId = requireValue(useVault.getState().selected);
+  await save({
+    ...requireValue(useVault.getState().items.find((item) => item.id === activeId)),
+    title: "Active Page",
+  });
+  await add();
+  const otherId = requireValue(useVault.getState().selected);
+  await save({
+    ...requireValue(useVault.getState().items.find((item) => item.id === otherId)),
+    title: "Other Locked",
+    icon: "💡",
+    tags: ["sidebar"],
+    favorite: true,
+    locked: true,
+    blocks: [{ type: "paragraph", content: "non-selected body" }],
+  });
+  const childOfOther = { ...createItem(otherId), title: "Other Child" };
+  await save(childOfOther);
+
+  // Reopen vault so Other Locked is not loaded in memory and Active Page is selected.
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  useVault.setState({ selected: activeId });
+
+  await duplicatePage(otherId);
+  const copyId = requireValue(useVault.getState().selected);
+  expect(copyId).not.toBe(otherId);
+  expect(copyId).not.toBe(activeId);
+  expect(useVault.getState().items.find((item) => item.id === copyId)).toMatchObject({
+    title: "Other Lockedのコピー",
+    parentId: null,
+    icon: "💡",
+    tags: ["sidebar"],
+    favorite: false,
+    locked: false,
+  });
+  expect((await history(copyId)).items[0].item.blocks).toStrictEqual([
+    { type: "paragraph", content: "non-selected body" },
+  ]);
+
+  // Deleting a non-selected page keeps the current selection intact and promotes children.
+  useVault.setState({ selected: activeId });
+  const target = requireValue(useVault.getState().items.find((item) => item.id === otherId));
+  await remove(target);
+  expect(useVault.getState().selected).toBe(activeId);
+  expect(useVault.getState().items.some((item) => item.id === otherId)).toBe(false);
+  expect(
+    useVault.getState().items.find((item) => item.id === childOfOther.id)?.parentId,
+  ).toBeNull();
+});
 it("rejects stale template actions after selection changes or deletion without writing a copy", async () => {
   await add();
   const source = requireValue(useVault.getState().selected);

@@ -249,7 +249,7 @@ export class VaultPages {
     }
   };
   duplicatePage = (id: string) =>
-    afterPageFlush(this.runtime, this.actions, { id }, () =>
+    afterPageFlush(this.runtime, this.actions, { id, loadBody: true }, () =>
       this.saveItem(copyPage(this.runtime, id, "duplicate"), false, true),
     );
   saveTemplate = (id: string) =>
@@ -261,6 +261,7 @@ export class VaultPages {
       this.saveItem(copyPage(this.runtime, id, "useTemplate"), false, true),
     );
   add = async (parentId: string | null = null) => {
+    window.dispatchEvent(new Event("veylo:flush"));
     await this.saveItem(newSibling(parentId), false, true);
   };
   movePage = (id: string, targetId: string, placement: "before" | "after"): Promise<void> => {

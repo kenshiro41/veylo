@@ -210,6 +210,7 @@ function usePanelRequest(recentHistory: RecentPageHistory) {
     panel: Panel;
     finalFocus?: PanelFocus;
     recentPageIds?: string[];
+    targetPageId?: string;
   }>({ panel: null });
   const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
     setRequest((current) => {
@@ -219,6 +220,7 @@ function usePanelRequest(recentHistory: RecentPageHistory) {
         panel,
         finalFocus: panel ? current.finalFocus : undefined,
         recentPageIds: panel === "quick-open" ? current.recentPageIds : undefined,
+        targetPageId: panel === "delete" ? current.targetPageId : undefined,
       };
     });
   };
@@ -227,6 +229,7 @@ function usePanelRequest(recentHistory: RecentPageHistory) {
       panel,
       finalFocus: panel ? resolvePanelFocus(returnTo, navigationFocus) : undefined,
       recentPageIds: panel === "quick-open" ? recentHistory.ids(useVault.getState()) : undefined,
+      targetPageId: panel === "delete" ? returnTo?.targetPageId : undefined,
     });
   };
   return { ...request, setPanel, openPanel, navigationFocus };
@@ -242,7 +245,7 @@ function useAppModel(queryClient: QueryClient) {
   const accountId = useVault((state) => state.accountId);
   const workspaceId = useVault((state) => state.workspaceId);
   const recentHistory = useRecentPageHistory();
-  const { panel, finalFocus, recentPageIds, setPanel, openPanel, navigationFocus } =
+  const { panel, finalFocus, recentPageIds, targetPageId, setPanel, openPanel, navigationFocus } =
     usePanelRequest(recentHistory);
   const reviewRef = useRef<HTMLButtonElement>(null);
   const [approvalFinalFocus] = useState<PanelFocus>(() => ({
@@ -284,6 +287,7 @@ function useAppModel(queryClient: QueryClient) {
       setPanel,
       openPanel,
       recentPageIds,
+      targetPageId,
       phase,
       overlay,
       panelKey: panelCacheKey(overlay.currentPanel, accountId, workspaceId),
@@ -340,6 +344,7 @@ function AppShell() {
             open={state.setPanel}
             finalFocus={refs.finalFocus}
             recentPageIds={state.recentPageIds}
+            targetPageId={state.targetPageId}
           />
         )}
         {activeLink && (

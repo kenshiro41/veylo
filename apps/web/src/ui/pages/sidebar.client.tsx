@@ -53,6 +53,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
   const openTrash: ButtonClick = (event) => panel("trash", event.currentTarget);
   const openSettings: ButtonClick = (event) => panel("settings", event.currentTarget);
   const openDevices: ButtonClick = (event) => panel("devices", event.currentTarget);
+  const deletePage = (item: Item, origin: HTMLButtonElement) => panel("delete", origin, item.id);
   return {
     shared,
     readOnly,
@@ -74,6 +75,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     openTrash,
     openSettings,
     openDevices,
+    deletePage,
   };
 }
 
@@ -166,6 +168,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     openTrash,
     openSettings,
     openDevices,
+    deletePage,
   } = useSidebarModel({ choose, panel });
   return (
     <>
@@ -199,6 +202,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
           readOnly={readOnly}
           choose={choose}
           onAddPage={createPage}
+          onDeletePage={deletePage}
         />
       </div>
       <SidebarFooter
