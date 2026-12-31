@@ -226,7 +226,6 @@ export async function deploy(root: string, settings = deploymentSettings(true)) 
     });
     await run("build", "--mode", "prod");
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
-    await run("deploy:verification");
     await run(
       "cf",
       "deploy",

@@ -173,7 +173,6 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect((await commands()).map(({ task, args }): unknown => [task, args])).toEqual([
     ["build", ["--mode", "prod"]],
     ["migrate", []],
-    ["verification", []],
     [
       "cf",
       [
@@ -426,7 +425,7 @@ test("an unavailable configured database ID never falls back to a new empty data
   expect(await commands()).toEqual([]);
 });
 
-const deploymentSteps = ["build", "migrate", "verification"];
+const deploymentSteps = ["build", "migrate"];
 test.each(deploymentSteps)("a failed %s stops before vault deployment", async (task) => {
   await Bun.write(`${root}/fail-task`, task);
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("failed (1)"));
