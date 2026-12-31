@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { PQ_REVIEW } from "@veylo/shared";
+import { PQ_REVIEW, requireValue } from "@veylo/shared";
 import { decode, encode, encoder } from "./primitives";
 
 export const ECDSA_ALGO = { name: "ECDSA", namedCurve: "P-256" } as const;
@@ -54,6 +54,29 @@ export async function deriveLegacyRecoveryAuthKeyPair(recoveryKey: string, userI
   }
 }
 
+const MAX_VERIFICATION_KEYS = 64;
+const verificationKeys = new Map<string, CryptoKey>();
+
+async function verificationKey(publicKey: string, recovery: boolean) {
+  const id = recovery ? `Ed25519:${publicKey}` : `P-256:${publicKey}`;
+  const cached = verificationKeys.get(id);
+  const key =
+    cached ??
+    (await crypto.subtle.importKey(
+      recovery ? "raw" : "spki",
+      decode(publicKey),
+      recovery ? "Ed25519" : ECDSA_ALGO,
+      false,
+      ["verify"],
+    ));
+  verificationKeys.delete(id);
+  verificationKeys.set(id, key);
+  if (verificationKeys.size > MAX_VERIFICATION_KEYS) {
+    verificationKeys.delete(requireValue(verificationKeys.keys().next().value));
+  }
+  return key;
+}
+
 export async function verifyClassical(
   publicKey: string,
   signature: string,
@@ -62,13 +85,7 @@ export async function verifyClassical(
 ) {
   const sig = decode(signature);
   if (sig.length !== 64) return false;
-  const key = await crypto.subtle.importKey(
-    recovery ? "raw" : "spki",
-    decode(publicKey),
-    recovery ? "Ed25519" : ECDSA_ALGO,
-    false,
-    ["verify"],
-  );
+  const key = await verificationKey(publicKey, recovery);
   return crypto.subtle.verify(
     recovery ? "Ed25519" : ECDSA_SIGN,
     key,

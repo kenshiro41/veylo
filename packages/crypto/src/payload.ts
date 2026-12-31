@@ -1,9 +1,11 @@
 import { Inflate, deflateSync } from "fflate";
-import { encoder } from "./primitives";
+import { encryptedItemSchema } from "@veylo/shared";
+import { decoder, encoder } from "./primitives";
 
-const decoder = new TextDecoder();
 const COMPRESSION_MARKER = 0x00;
 const DEFLATE_FORMAT = 0x01;
+const maxContentLength =
+  encryptedItemSchema.pipe[1].entries.content.pipe[1].entries.data.pipe[1].requirement;
 const MIN_COMPRESS_BYTES = 256;
 export const MAX_ITEM_PLAINTEXT_BYTES = 4 * 1024 * 1024;
 
@@ -63,7 +65,12 @@ export function encodeItemPayload(value: unknown): Uint8Array {
     throw new Error("ページが大きすぎます。複数のページに分けてください。");
   }
   if (json.byteLength < MIN_COMPRESS_BYTES) return json;
-  const compressed = compressBytes(json);
+  let compressed: Uint8Array = deflateSync(json, { level: 3 });
+  // Retry at the original level if framing and the AES-GCM tag would exceed the wire limit.
+  if (compressed.length + 2 + 16 > (maxContentLength * 3) / 4) {
+    compressed.fill(0);
+    compressed = compressBytes(json);
+  }
   if (compressed.byteLength + 2 >= json.byteLength) {
     compressed.fill(0);
     return json;

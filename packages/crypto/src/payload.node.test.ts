@@ -33,6 +33,17 @@ it("round-trips small payloads uncompressed and larger payloads with deflate fra
   expect(decodeItemPayload(encodedLarge)).toStrictEqual(large);
 });
 
+it("keeps previously compressible pages within the encrypted content limit", () => {
+  let state = 42;
+  const page = Array.from({ length: 440_000 }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state % 1023;
+  });
+  const payload = encodeItemPayload(page);
+  expect(payload.length + 16).toBeLessThanOrEqual(750_000);
+  expect(JSON.stringify(decodeItemPayload(payload))).toBe(JSON.stringify(page));
+});
+
 it("round-trips high-entropy payloads and raw incompressible byte buffers", () => {
   const randomPayload = { data: incompressibleString(260) };
   const rawJson = new TextEncoder().encode(JSON.stringify(randomPayload));
