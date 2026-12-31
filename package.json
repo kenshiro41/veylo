@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.161",
+  "version": "0.1.163",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -9,13 +9,13 @@
   "type": "module",
   "scripts": {
     "dev:verification": "bun apps/verification/dev.ts",
-    "dev": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web vp dev",
-    "build": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web vp build",
-    "preview": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web vp preview",
+    "dev": "bun run --cwd apps/web vp dev",
+    "build": "bun run --cwd apps/web vp build",
+    "preview": "bun run --cwd apps/web vp preview",
     "storybook": "bun run --cwd apps/web storybook",
     "build:storybook": "bun run --cwd apps/web build:storybook",
     "test:storybook": "bun run --cwd apps/web test:storybook",
-    "cf": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun --cwd apps/web wrangler",
+    "cf": "cd apps/web && cf",
     "typecheck": "bun check",
     "test": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun vp test run --config vite.config.ts",
     "test:coverage": "bun run test --coverage",
@@ -36,7 +36,7 @@
     "check:unused": "knip-bun --config knip.json",
     "check:duplicates": "jscpd --config .jscpd.json",
     "check:duplicates:tests": "jscpd --config .jscpd-tests.json",
-    "check:release": "bun run ci && bun audit && bun run check:unused && bun run check:duplicates && bun run check:duplicates:tests && bun run test:coverage && bun run test:e2e && bun run test:ui:a11y && bun run test:release:preview && bun run cf deploy --dry-run",
+    "check:release": "bun run ci && bun audit && bun run check:unused && bun run check:duplicates && bun run check:duplicates:tests && bun run test:coverage && bun run test:e2e && bun run test:ui:a11y && bun run test:release:preview && bun run cf deploy --dry-run --prebuilt",
     "ci": "bun run check:static && bun run test:mutation:runner && bun run test:deploy && bun run test:cloudflare && bun run test:security-audit && bun run test:performance:report",
     "test:e2e": "bun run --bun playwright test --project=e2e",
     "test:e2e:webkit": "bun run --bun playwright test --project=e2e-webkit",
@@ -44,10 +44,10 @@
     "test:pwa": "bun run build && bun run test:preview --project=pwa",
     "test:release:preview": "bun run build && bun run test:preview --update-snapshots=none",
     "db:generate": "bun run --bun drizzle-kit generate",
-    "db:migrate": "bun run cf d1 migrations apply DB --local --config wrangler.dev.jsonc",
-    "db:migrate:remote": "bun run cf d1 migrations apply DB --remote --config wrangler.deploy.jsonc",
-    "deploy:check": "bun run build && bun run cf deploy --dry-run && bun run deploy:verification --dry-run",
-    "deploy:verification": "bun run --bun wrangler deploy --config apps/verification/wrangler.jsonc",
+    "db:migrate": "bun run cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local --dir ../../packages/db/migrations",
+    "db:migrate:remote": "bun scripts/migrate-remote.ts",
+    "deploy:check": "bun run build && bun run cf deploy --dry-run --prebuilt && bun run deploy:verification --dry-run",
+    "deploy:verification": "bun run build:verification && cd apps/verification && cf deploy --prebuilt",
     "deploy": "bun scripts/deploy.ts",
     "test:deploy": "bun test scripts/deploy.test.ts",
     "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/worker-runtime*.test.ts",
@@ -58,10 +58,12 @@
     "test:visual:update": "bun run build && bun run test:preview --project=visual --update-snapshots=all",
     "test:visual:rebaseline": "bun scripts/visual-rebaseline.ts",
     "test:preview": "bun run --bun playwright test --config=playwright.preview.config.ts",
-    "test:production": "bun run build && bun run test:preview --project=production"
+    "test:production": "bun run build && bun run test:preview --project=production",
+    "build:verification": "bun run --cwd apps/verification vp build"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
+    "@cloudflare/vite-plugin": "catalog:",
     "@cloudflare/workers-types": "5.20261217.1",
     "@mizchi/mutator": "0.5.14",
     "@playwright/test": "1.66.1",
@@ -73,6 +75,7 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "@vitest/coverage-v8": "catalog:",
+    "cf": "1.4.0",
     "drizzle-kit": "0.31.11",
     "eslint-plugin-sonarjs": "4.2.3",
     "fast-check": "5.0.1",
@@ -85,7 +88,6 @@
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:",
-    "wrangler": "4.177.0",
     "yjs": "catalog:"
   },
   "overrides": {
@@ -110,9 +112,10 @@
     "@simplewebauthn/browser": "14.2.0",
     "fflate": "0.8.4",
     "valibot": "1.6.0",
-    "yjs": "13.6.33"
+    "yjs": "13.6.33",
+    "@cloudflare/vite-plugin": "2.2.3"
   },
   "patchedDependencies": {
-    "@blocknote/core@0.58.0": "patches/@blocknote%2Fcore@0.58.0.patch"
+    "@blocknote/core@0.59.0": "patches/@blocknote%2Fcore@0.59.0.patch"
   }
 }

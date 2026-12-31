@@ -13,7 +13,7 @@ Veylo のシステム境界、モジュール責務、永続化設計、同期�
 
 Veylo は正常なクライアント JS 配信を前提に、暗号化・復号・CRDT 統合をブラウザ内で完結させます。復号済み本文・検索インデックス・VMK・一時利用の VAK・OOB 端末承認の共有秘密はブラウザメモリのみに存在します。一方、IndexedDB の `meta` には暗号文・ラップ済み鍵束に加え、エクスポート不可（`extractable: false`）な端末秘密鍵（`DeviceKeyPair`）・未照合マーカー・端末ピンを永続化します。
 
-承認リンク（`/device-approval` 等）は `apps/web/src/client.tsx` がルーターや監視の起動前に URL fragment を除去（除去失敗時は起動停止）して共有秘密をメモリへ移したうえでアプリを動的ロードし、Service Worker も `/device-approval` を汎用キャッシュフォールバック対象外とします。通常の初回端末追加では独立経路での真正性確認・受取側の鍵束/Grant 検証・ローカル照合（未照合マーカー消費）の確定が必須であり、サーバー承認や Passkey PRF 単独では解除・同期に進みません（代替経路として QR / 承認リンクの MAC 相互照合と手動の双方向照合があり、全端末喪失時は復旧キーによる別経路の復旧を使用。OOB 共有秘密の搬送前提・ロック後の再認証境界・旧配布世代の保証範囲は [SECURITY.md](SECURITY.md) / [AUTHENTICATION.md](AUTHENTICATION.md) を参照）。Cloudflare 側のレート制限値・Cron・バインディング名は `apps/web/wrangler.*.jsonc` を正本とします。
+承認リンク（`/device-approval` 等）は `apps/web/src/client.tsx` がルーターや監視の起動前に URL fragment を除去（除去失敗時は起動停止）して共有秘密をメモリへ移したうえでアプリを動的ロードし、Service Worker も `/device-approval` を汎用キャッシュフォールバック対象外とします。通常の初回端末追加では独立経路での真正性確認・受取側の鍵束/Grant 検証・ローカル照合（未照合マーカー消費）の確定が必須であり、サーバー承認や Passkey PRF 単独では解除・同期に進みません（代替経路として QR / 承認リンクの MAC 相互照合と手動の双方向照合があり、全端末喪失時は復旧キーによる別経路の復旧を使用。OOB 共有秘密の搬送前提・ロック後の再認証境界・旧配布世代の保証範囲は [SECURITY.md](SECURITY.md) / [AUTHENTICATION.md](AUTHENTICATION.md) を参照）。Cloudflare 側のレート制限値・Cron・バインディング名は `apps/web/deployment-settings.ts` / `apps/web/cloudflare.config.ts` を正本とします。
 
 ```mermaid
 flowchart TB

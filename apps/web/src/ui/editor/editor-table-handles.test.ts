@@ -53,7 +53,7 @@ async function mountDesktopHandlesEditor() {
   const root = createRoot(container);
   container.style.padding = "48px";
   onTestFinished(async () => {
-    editor.getExtension(TableHandlesExtension)?.unfreezeHandles();
+    editor.getExtension(TableHandlesExtension)?.dismissHandles();
     flushSync(() => root.unmount());
     doc.destroy();
     await page.viewport(prevW, prevH);
@@ -137,25 +137,19 @@ async function openForcedRowMenu(
 ) {
   await waitMenusClosed();
   const block = requireTableBlock(editor, "t-row-menu");
-  const tbody = container.querySelector("tbody");
-  if (!tbody) throw new Error("Missing table tbody");
-  const rect = tbody.getBoundingClientRect();
-  const widgetContainer =
-    container.querySelector<HTMLElement>(".table-widgets-container") ?? undefined;
-  handles.freezeHandles();
   handles.store.setState({
-    show: true,
-    showAddOrRemoveRowsButton: false,
-    showAddOrRemoveColumnsButton: false,
-    referencePosCell: rect,
-    referencePosTable: rect,
-    block,
-    rowIndex,
-    colIndex: undefined,
-    draggingState: undefined,
-    widgetContainer,
+    kind: "menu",
+    blockId: block.id,
+    cell: { row: rowIndex, col: 0 },
+    activeMenu: "row",
+    session: Symbol("row"),
   });
-  await expect.poll(() => handles.store.state?.rowIndex).toBe(rowIndex);
+  await expect
+    .poll(() => {
+      const current = handles.store.state;
+      return current && current.kind !== "resize" ? current.cell?.row : undefined;
+    })
+    .toBe(rowIndex);
   await expect.element(rowHandle).toBeVisible();
   await userEvent.click(rowHandle);
 }

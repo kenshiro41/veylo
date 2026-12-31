@@ -2,7 +2,7 @@ import { createExtension } from "@blocknote/core";
 import { YUndoExtension } from "@blocknote/core/yjs";
 import { yUndoPluginKey } from "y-prosemirror";
 import type * as Y from "yjs";
-import { stripBlockIds, type VeyloBlock } from "@/ui/editor/editor-block-clone";
+import { isVeyloBlock, stripBlockIds } from "@/ui/editor/editor-block-clone";
 
 export const restoreYUndoOnRemount = createExtension(({ editor }) => {
   let history:
@@ -169,7 +169,8 @@ export const desktopEditingExtension = createExtension({
       );
       const anchor = targets.at(-1);
       if (!anchor) return false;
-      const clones = targets.map((block) => stripBlockIds(block as VeyloBlock));
+      const clones = targets.filter(isVeyloBlock).map(stripBlockIds);
+      if (clones.length === 0) return false;
       const inserted = editor.insertBlocks(clones, anchor, "after");
       const lastInserted = inserted.at(-1);
       if (lastInserted) editor.setTextCursorPosition(lastInserted.id, "end");

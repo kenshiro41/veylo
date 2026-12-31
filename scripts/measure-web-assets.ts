@@ -58,7 +58,7 @@ function measureStages(assets: Asset[], initialPath?: string, editorPath?: strin
 }
 
 const [directoryArg, initialPath, editorPath] = process.argv.slice(2);
-const directory = resolve(directoryArg ?? "apps/web/dist/client");
+const directory = resolve(directoryArg ?? "apps/web/.cloudflare/output/v1/workers/default/assets");
 const files = [...new Bun.Glob("**/*.{js,css}").scanSync({ cwd: directory })].toSorted();
 if (files.length === 0) throw new Error("No JS or CSS assets found. Build first.");
 

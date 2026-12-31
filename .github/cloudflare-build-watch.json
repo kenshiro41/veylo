@@ -23,7 +23,6 @@
     "*.stories.ts",
     "*.stories.tsx",
     "apps/web/storybook/*",
-    "apps/web/wrangler.dev.jsonc",
     "packages/db/migrations/meta/*"
   ]
 }

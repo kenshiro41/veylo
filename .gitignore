@@ -1,7 +1,8 @@
 node_modules/
 .tools/
+.cloudflare/
 .wrangler/
-wrangler.deploy.jsonc
+cloudflare.deploy.json
 .env
 .env.*
 !.env.example
@@ -15,3 +16,4 @@ coverage/
 .mutator/
 .tanstack/
 *.tsbuildinfo
+wrangler.deploy.jsonc

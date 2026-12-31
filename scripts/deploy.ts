@@ -3,8 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as v from "valibot";
+import { deploymentSettings } from "../apps/web/deployment-settings.ts";
 import { turnstileOrigin } from "../packages/shared/src/turnstile";
-import { deploymentConfigSchema } from "./deploy-config";
+import type { DeploymentConfig } from "./deploy-config";
+
 const widgetSchema = v.object({
   name: v.string(),
   sitekey: v.string(),
@@ -18,12 +20,7 @@ const databaseSchema = v.pipe(
   ),
   databaseFieldsSchema,
 );
-type Config = {
-  name: string;
-  vars: { APP_ORIGIN: string; RP_ID: string; TURNSTILE_SITE_KEY?: string };
-  d1_databases: { binding: string; database_name: string; database_id?: string }[];
-  r2_buckets: { binding: string; bucket_name: string }[];
-};
+
 function cloudflareApi(accountId: string, token: string) {
   return async function api<TSchema extends v.GenericSchema>(
     path: string,
@@ -56,6 +53,7 @@ function cloudflareApi(accountId: string, token: string) {
   };
 }
 type CloudflareApi = ReturnType<typeof cloudflareApi>;
+
 function productionOrigin(appOrigin: string) {
   const origin = new URL(appOrigin);
   if (
@@ -69,6 +67,7 @@ function productionOrigin(appOrigin: string) {
     );
   return origin;
 }
+
 async function findTurnstileWidget(api: CloudflareApi, hostname: string) {
   for (let page = 1; ; page++) {
     const widgets = await api(
@@ -82,6 +81,7 @@ async function findTurnstileWidget(api: CloudflareApi, hostname: string) {
     if (existing || widgets.length < 100) return existing;
   }
 }
+
 async function turnstileWidget(api: CloudflareApi, hostname: string) {
   const existing = await findTurnstileWidget(api, hostname);
   const widget = existing
@@ -96,6 +96,7 @@ async function turnstileWidget(api: CloudflareApi, hostname: string) {
     throw new Error("本番用 Turnstile のキーと許可ドメインを確認してください。");
   return widget;
 }
+
 async function findDatabase(api: CloudflareApi, name: string) {
   for (let page = 1; ; page++) {
     const databases = await api(
@@ -107,17 +108,22 @@ async function findDatabase(api: CloudflareApi, name: string) {
     if (db || databases.length < 100) return db;
   }
 }
-async function provisionDatabase(api: CloudflareApi, binding: Config["d1_databases"][number]) {
-  const id = binding.database_id?.startsWith("00000000-") ? undefined : binding.database_id;
+
+async function provisionDatabase(
+  api: CloudflareApi,
+  binding: DeploymentConfig["databases"][number],
+) {
+  const id = binding.id?.startsWith("00000000-") ? undefined : binding.id;
   let db = id ? await api(`d1/database/${encodeURIComponent(id)}`, databaseSchema) : undefined;
   if (!db && id)
     throw new Error(`設定済みの D1 ${id} が見つかりません。既存 DB の設定を確認してください。`);
-  if (!id) db = await findDatabase(api, binding.database_name);
-  if (!db) db = await api("d1/database", databaseSchema, { name: binding.database_name });
-  if (!db?.uuid) throw new Error(`D1 ${binding.database_name} の ID を取得できませんでした。`);
+  if (!id) db = await findDatabase(api, binding.name);
+  if (!db) db = await api("d1/database", databaseSchema, { name: binding.name });
+  if (!db?.uuid) throw new Error(`D1 ${binding.name} の ID を取得できませんでした。`);
   return db.uuid;
 }
-export async function deploy(root: string) {
+
+export async function deploy(root: string, settings = deploymentSettings(true)) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !token)
@@ -126,24 +132,22 @@ export async function deploy(root: string) {
     );
   if (!existsSync(`${root}/node_modules`)) throw new Error("Run bun install first.");
   const api = cloudflareApi(accountId, token);
-  const config = v.parse(
-    deploymentConfigSchema,
-    Bun.JSONC.parse(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()),
-  );
+  const config = structuredClone(settings);
   const origin = productionOrigin(config.vars.APP_ORIGIN);
   const appOrigin = origin.origin;
   config.vars = { ...config.vars, APP_ORIGIN: appOrigin, RP_ID: origin.hostname };
+  config.domains = [origin.hostname];
   const turnstileHost = new URL(turnstileOrigin(appOrigin)).hostname;
   const widget = await turnstileWidget(api, turnstileHost);
   config.vars.TURNSTILE_SITE_KEY = widget.sitekey;
-  for (const binding of config.d1_databases) {
-    binding.database_id = await provisionDatabase(api, binding);
+  for (const binding of config.databases) {
+    binding.id = await provisionDatabase(api, binding);
   }
-  for (const binding of config.r2_buckets) {
-    if (!(await api(`r2/buckets/${encodeURIComponent(binding.bucket_name)}`, v.unknown())))
-      await api("r2/buckets", v.unknown(), { name: binding.bucket_name });
+  for (const binding of config.buckets) {
+    if (!(await api(`r2/buckets/${encodeURIComponent(binding.name)}`, v.unknown())))
+      await api("r2/buckets", v.unknown(), { name: binding.name });
   } // Vite と CSP 生成に同じ本番設定を渡し、ローカル用の設定は書き換えない。
-  const configPath = `${root}/apps/web/wrangler.deploy.jsonc`;
+  const configPath = `${root}/apps/web/cloudflare.deploy.json`;
   await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
   async function run(...args: string[]) {
     const child = Bun.spawn([process.execPath, "run", ...args], {
@@ -162,15 +166,25 @@ export async function deploy(root: string) {
     await writeFile(secretPath, JSON.stringify({ TURNSTILE_SECRET_KEY: widget.secret }), {
       mode: 0o600,
     });
-    await run("build");
+    await run("build", "--mode", "prod");
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
     await run("deploy:verification");
-    await run("cf", "deploy", "--secrets-file", secretPath);
+    await run(
+      "cf",
+      "deploy",
+      "--secrets-file",
+      secretPath,
+      "--prebuilt",
+      "--mode",
+      "prod",
+      "--no-provision",
+    );
   } finally {
     await rm(secretDir, { recursive: true, force: true });
   }
   console.log(`Deployed: ${appOrigin}\n`);
 }
+
 if (import.meta.main) {
   try {
     await deploy(resolve(import.meta.dir, ".."));

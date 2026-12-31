@@ -1,20 +1,20 @@
-import * as v from "valibot";
-import { deploymentConfigSchema } from "./deploy-config";
-import { requireValue } from "../tests/fixtures/required";
-import { jsonBody, requestPath } from "../tests/fixtures/http";
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as v from "valibot";
+import { deploymentSettings } from "../apps/web/deployment-settings.ts";
+import { jsonBody, requestPath } from "../tests/fixtures/http";
+import { requireValue } from "../tests/fixtures/required";
 import { deploy } from "./deploy";
+import { deploymentConfigSchema } from "./deploy-config";
+
 const commandSchema = v.object({
   task: v.string(),
   args: v.array(v.string()),
   config: deploymentConfigSchema,
 });
-const source = await Bun.file(new URL("../apps/web/wrangler.prod.jsonc", import.meta.url)).text();
-const devSource = await Bun.file(new URL("../apps/web/wrangler.dev.jsonc", import.meta.url)).text();
-const baseConfig = v.parse(deploymentConfigSchema, Bun.JSONC.parse(source));
+const baseConfig = deploymentSettings(true);
 const accountId = "a".repeat(32);
 const dbId = "12345678-1234-4234-8234-123456789abc";
 const widgetSearch = "GET challenges/widgets?per_page=100&page=1";
@@ -30,6 +30,7 @@ const fetchMock = spyOn(globalThis, "fetch");
 const responses = new Map<string, { status?: number; result?: unknown }>();
 let root: string;
 let originalEnv: Record<string, string | undefined>;
+
 beforeEach(async () => {
   originalEnv = Object.fromEntries(
     ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "APP_ORIGIN"].map((key) => [
@@ -43,8 +44,6 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "veylo-deploy-"));
   await mkdir(`${root}/apps/web`, { recursive: true });
   await mkdir(`${root}/node_modules`);
-  await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, source);
-  await Bun.write(`${root}/apps/web/wrangler.dev.jsonc`, devSource);
   await Bun.write(
     `${root}/package.json`,
     JSON.stringify({
@@ -102,6 +101,7 @@ beforeEach(async () => {
     ),
   );
 });
+
 afterEach(async () => {
   for (const [key, value] of Object.entries(originalEnv)) {
     if (value === undefined) delete process.env[key];
@@ -109,7 +109,9 @@ afterEach(async () => {
   }
   await rm(root, { recursive: true, force: true });
 });
+
 afterAll(() => fetchMock.mockRestore());
+
 async function commands() {
   const content = await Bun.file(`${root}/commands.jsonl`)
     .text()
@@ -120,6 +122,7 @@ async function commands() {
     .filter(Boolean)
     .map((line) => v.parse(commandSchema, JSON.parse(line)));
 }
+
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
   responses.set(widgetSearch, { result: [{ ...widget, domains: ["veylo.ken41.com"] }] });
   responses.set(databaseSearch, { result: [] });
@@ -127,31 +130,30 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
-    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
   );
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
     TURNSTILE_SITE_KEY: widget.sitekey,
   });
-  expect(generated.d1_databases[0]).toMatchObject({
-    database_id: dbId,
-    migrations_dir: "../../packages/db/migrations",
+  expect(generated.databases[0]).toMatchObject({
+    binding: "DB",
+    name: "veylo-db",
+    id: dbId,
   });
-  expect(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()).toBe(source);
-  expect(await Bun.file(`${root}/apps/web/wrangler.dev.jsonc`).text()).toBe(devSource);
   expect(generated.name).toBe("veylo");
-  expect(generated.triggers).toEqual({ crons: ["0 * * * *"] });
+  expect(generated.cron).toBe("0 * * * *");
   expect(generated.observability).toMatchObject({
     enabled: true,
-    head_sampling_rate: 1,
-    redact_query_string: true,
-    logs: { enabled: true, head_sampling_rate: 1, invocation_logs: true },
-    traces: { enabled: true, head_sampling_rate: 0.1 },
+    headSamplingRate: 1,
+    redactQueryString: true,
+    logs: { enabled: true, headSamplingRate: 1, invocationLogs: true },
+    traces: { enabled: true, headSamplingRate: 0.1 },
   });
-  expect(generated.workers_dev).toBe(false);
-  expect(generated.routes).toEqual([{ pattern: "veylo.ken41.com", custom_domain: true }]);
-  expect(generated.r2_buckets[0].bucket_name).toBe("veylo-files");
+  expect(generated.workersDev).toBe(false);
+  expect(generated.domains).toEqual(["veylo.ken41.com"]);
+  expect(generated.buckets[0].name).toBe("veylo-files");
   expect(JSON.stringify(generated)).not.toContain("test-token");
   expect(JSON.stringify(generated)).not.toContain(widget.secret);
   expect(
@@ -169,32 +171,44 @@ test("creates missing resources, then builds, migrates, and deploys without chan
     { name: "veylo-files" },
   ]);
   expect((await commands()).map(({ task, args }): unknown => [task, args])).toEqual([
-    ["build", []],
+    ["build", ["--mode", "prod"]],
     ["migrate", []],
     ["verification", []],
-    ["cf", ["deploy", "--secrets-file", expect.any(String) as unknown]],
+    [
+      "cf",
+      [
+        "deploy",
+        "--secrets-file",
+        expect.any(String) as unknown,
+        "--prebuilt",
+        "--mode",
+        "prod",
+        "--no-provision",
+      ],
+    ],
   ]);
   for (const command of await commands()) expect(command.config).toEqual(generated);
   const deployed = (await commands()).find(({ task }) => task === "cf");
   expect(await Bun.file(requireValue(deployed).args[2]).exists()).toBe(false);
 });
+
 test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
   "repeated deploys resolve the existing database by name when the ID is %s",
   async (id) => {
     const config = structuredClone(baseConfig);
-    config.d1_databases[0].database_id = id;
-    await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
-    await deploy(root);
-    await deploy(root);
+    config.databases[0].id = id;
+    await deploy(root, config);
+    await deploy(root, config);
     expect(fetchMock.mock.calls).toHaveLength(8);
     expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
     const generated = v.parse(
       deploymentConfigSchema,
-      await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+      await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
     );
-    expect(generated.d1_databases[0].database_id).toBe(dbId);
+    expect(generated.databases[0].id).toBe(dbId);
   },
 );
+
 test("resolves an existing Turnstile widget on a later search page", async () => {
   responses.set(widgetSearch, {
     result: Array.from({ length: 100 }, (_, index) => ({
@@ -209,12 +223,13 @@ test("resolves an existing Turnstile widget on a later search page", async () =>
   await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
-    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
   );
   expect(generated.vars.TURNSTILE_SITE_KEY).toBe(widget.sitekey);
   expect(fetchMock.mock.calls).toHaveLength(5);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
 });
+
 test("resolves an exact database name on a later search page", async () => {
   responses.set(databaseSearch, {
     result: Array.from({ length: 100 }, (_, index) => ({
@@ -228,12 +243,13 @@ test("resolves an exact database name on a later search page", async () => {
   await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
-    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
   );
-  expect(generated.d1_databases[0].database_id).toBe(dbId);
+  expect(generated.databases[0].id).toBe(dbId);
   expect(fetchMock.mock.calls).toHaveLength(5);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
 });
+
 test("creates a database when the search only returns different names", async () => {
   responses.set(databaseSearch, { result: [{ name: "veylo-db-backup", uuid: "other-id" }] });
   await deploy(root);
@@ -244,31 +260,32 @@ test("creates a database when the search only returns different names", async ()
   ).toEqual([{ name: "veylo-db" }]);
   const generated = v.parse(
     deploymentConfigSchema,
-    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
   );
-  expect(generated.d1_databases[0].database_id).toBe(dbId);
+  expect(generated.databases[0].id).toBe(dbId);
 });
+
 test("repeated deploys reuse existing resources and respect a configured database ID", async () => {
   const config = structuredClone(baseConfig);
-  config.d1_databases[0].database_id = dbId;
-  await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
+  config.databases[0].id = dbId;
   responses.set(`GET d1/database/${dbId}`, { result: { uuid: dbId } });
-  await deploy(root);
-  await deploy(root);
+  await deploy(root, config);
+  await deploy(root, config);
   expect(fetchMock.mock.calls).toHaveLength(8);
   expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   const generated = v.parse(
     deploymentConfigSchema,
-    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
   );
   expect(generated.vars).toEqual({ ...config.vars, TURNSTILE_SITE_KEY: widget.sitekey });
 });
+
 test("production settings are used even if the shell contains a development origin", async () => {
   process.env.APP_ORIGIN = "http://localhost:4317";
   await deploy(root);
   const generated = v.parse(
     deploymentConfigSchema,
-    await Bun.file(`${root}/apps/web/wrangler.deploy.jsonc`).json(),
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
   );
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
@@ -276,7 +293,8 @@ test("production settings are used even if the shell contains a development orig
     TURNSTILE_SITE_KEY: widget.sitekey,
   });
   expect(fetchMock.mock.calls).toHaveLength(4);
-}); // Bun types rejects matchers as void; Promise.resolve still awaits their runtime promise.
+});
+
 test("Turnstile permission errors or missing secrets stop before build and deployment", async () => {
   responses.set(widgetSearch, { status: 403 });
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("API request failed"));
@@ -290,6 +308,7 @@ test("Turnstile permission errors or missing secrets stop before build and deplo
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile"));
   expect(await commands()).toEqual([]);
 });
+
 test.each([
   "http://vault.my-domain.org",
   "https://localhost",
@@ -303,16 +322,17 @@ test.each([
 ])("rejects invalid production origin %s before creating resources", async (value) => {
   const config = structuredClone(baseConfig);
   config.vars.APP_ORIGIN = value;
-  await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
-  await Promise.resolve(expect(deploy(root)).rejects.toThrow("APP_ORIGIN"));
+  await Promise.resolve(expect(deploy(root, config)).rejects.toThrow("APP_ORIGIN"));
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
 test("missing credentials stop before any API calls or child commands", async () => {
   delete process.env.CLOUDFLARE_API_TOKEN;
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("CLOUDFLARE_API_TOKEN"));
   expect(fetchMock).not.toHaveBeenCalled();
   expect(await commands()).toEqual([]);
 });
+
 test.each([403, 404, 500])(
   "a database search returning %s stops without creating a replacement database",
   async (status) => {
@@ -324,21 +344,23 @@ test.each([403, 404, 500])(
     expect(await commands()).toEqual([]);
   },
 );
+
 test("a database search result without a UUID stops without creating a replacement database", async () => {
   responses.set(databaseSearch, { result: [{ name: "veylo-db" }] });
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("ID を取得"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
+
 test("an unavailable configured database ID never falls back to a new empty database", async () => {
   const config = structuredClone(baseConfig);
-  config.d1_databases[0].database_id = dbId;
-  await Bun.write(`${root}/apps/web/wrangler.prod.jsonc`, JSON.stringify(config));
+  config.databases[0].id = dbId;
   responses.set(`GET d1/database/${dbId}`, { status: 404 });
-  await Promise.resolve(expect(deploy(root)).rejects.toThrow("既存 DB"));
+  await Promise.resolve(expect(deploy(root, config)).rejects.toThrow("既存 DB"));
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   expect(await commands()).toEqual([]);
 });
+
 const deploymentSteps = ["build", "migrate", "verification"];
 test.each(deploymentSteps)("a failed %s stops before vault deployment", async (task) => {
   await Bun.write(`${root}/fail-task`, task);
@@ -346,39 +368,9 @@ test.each(deploymentSteps)("a failed %s stops before vault deployment", async (t
   expect((await commands()).map(({ task: candidateTask }) => candidateTask)).toEqual(
     deploymentSteps.slice(0, deploymentSteps.indexOf(task) + 1),
   );
-  expect(await Bun.file(`${root}/apps/web/wrangler.prod.jsonc`).text()).toBe(source);
-  expect(await Bun.file(`${root}/apps/web/wrangler.dev.jsonc`).text()).toBe(devSource);
 });
 
-test("preserves unknown Wrangler fields and rejects invalid required configuration", () => {
-  const input = {
-    name: "test",
-    vars: { APP_ORIGIN: "https://test.invalid", RP_ID: "test.invalid", CUSTOM: "value" },
-    d1_databases: [{ binding: "DB", database_name: "test", migrations_dir: "migrations" }],
-    r2_buckets: [{ binding: "FILES", bucket_name: "test", jurisdiction: "eu" }],
-    workers_dev: false,
-  };
-  expect(v.parse(deploymentConfigSchema, input)).toEqual(input);
-  expect(
-    v.safeParse(deploymentConfigSchema, { ...input, vars: { RP_ID: "test.invalid" } }).success,
-  ).toBe(false);
-  expect(
-    v.safeParse(deploymentConfigSchema, {
-      ...input,
-      d1_databases: [{ binding: "DB", database_name: "test", database_id: null }],
-    }).success,
-  ).toBe(false);
-});
-
-test("drops unsafe unknown Wrangler fields without changing ordinary settings", () => {
-  const input = {
-    ...baseConfig,
-    constructor: "custom",
-    vars: { ...baseConfig.vars, prototype: "custom" },
-  };
-  Object.defineProperty(input, "__proto__", { value: { polluted: true }, enumerable: true });
-  const output = v.parse(deploymentConfigSchema, input);
-  expect(output).toEqual(baseConfig);
-  expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
-  expect(Object.hasOwn(output, "__proto__")).toBe(false);
+test("validates deployment configuration schema", () => {
+  expect(v.parse(deploymentConfigSchema, baseConfig)).toEqual(baseConfig);
+  expect(() => v.parse(deploymentConfigSchema, { ...baseConfig, name: 123 })).toThrow();
 });

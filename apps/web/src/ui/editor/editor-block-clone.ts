@@ -1,5 +1,6 @@
 import type { Block, PartialBlock } from "@blocknote/core";
 import type { editorSchema } from "@/ui/editor/checklist-accessibility.client";
+import { isRecord } from "@veylo/shared";
 
 export type VeyloBlock = Block<
   typeof editorSchema.blockSchema,
@@ -119,4 +120,14 @@ export function stripBlockIds(block: VeyloBlock): VeyloPartialBlock {
     props: structuredClone(block.props),
     ...children,
   };
+}
+
+export function isVeyloBlock(value: unknown): value is VeyloBlock {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.type === "string" &&
+    isRecord(value.props) &&
+    Array.isArray(value.children)
+  );
 }
