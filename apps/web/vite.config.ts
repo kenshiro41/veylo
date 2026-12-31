@@ -64,10 +64,14 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
-            // Keep small shared styles together without eagerly loading the editor or history.
+            // Bound precache requests without pulling the editor or history into the shell.
+            {
+              name: "react-runtime",
+              test: /\/node_modules\/(?:react|react-dom|use-sync-external-store|@tanstack\/(?:react-store|store))\//u,
+            },
             {
               name: "shell-ui",
-              test: /\/ui\/(?:brand|loading|settings\/settings|primitives\/(?:button|field|icon-button|member-avatar|surface|tooltip))\.module\.css$/u,
+              test: /\/ui\/(?:(?:brand|primitives\/(?:icon|(?:notice|disclosure|button|field)\.client))\.tsx|(?:brand|loading|settings\/settings|primitives\/(?:button|field|icon-button|member-avatar|surface|tooltip))\.module\.css)$/u,
             },
           ],
         },
