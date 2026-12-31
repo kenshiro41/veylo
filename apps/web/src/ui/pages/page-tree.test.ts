@@ -724,3 +724,176 @@ it("reuses search results for copied lists but observes changed pages", () => {
   const edited = { ...items[1], blocks: [{ type: "paragraph", content: "new" }] };
   expect(sameTreeItems(items, [items[0], edited], true, false)).toBe(false);
 });
+
+function rowMenuTrigger(name: string) {
+  return page
+    .getByTestId("page-row")
+    .filter({ has: page.getByTestId("page-link-title").getByText(name, { exact: true }) })
+    .getByRole("button", { name: "ページ操作メニュー", exact: true });
+}
+
+it("executes child creation, favorite, lock, duplicate, and trash request from row context menu", async () => {
+  const parent = { ...createItem(), title: "Parent", order: 0 };
+  const existingChild = { ...createItem(parent.id), title: "Existing Child", order: 0 };
+  const other = {
+    ...createItem(),
+    title: "Other Page",
+    order: 1,
+    tags: ["memo"],
+    blocks: [{ type: "paragraph", content: "Other body text" }],
+  };
+  await seedUnlockedVault([parent, existingChild, other]);
+  const panel = vi.fn();
+  flushSync(() =>
+    root.render(
+      createElement(
+        "div",
+        {
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            width: "272px",
+            height: "640px",
+          },
+        },
+        createElement(Sidebar, {
+          ...sidebarSlot,
+          choose: vi.fn(),
+          panel,
+          dark: false,
+          toggleDark: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await flushFrames();
+
+  // Collapse Parent before testing non-selected actions on Other Page.
+  await page.getByRole("button", { name: "Parentの子ページを折りたたむ", exact: true }).click();
+  expect(container.textContent).not.toContain("Existing Child");
+
+  const otherMenuTrigger = rowMenuTrigger("Other Page");
+
+  // Toggle favorite on non-selected page without changing selection.
+  await otherMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "お気に入りに追加", exact: true }).click();
+  await expect
+    .poll(() => useVault.getState().items.find((item) => item.id === other.id)?.favorite)
+    .toBe(true);
+  expect(useVault.getState().selected).toBe(parent.id);
+
+  await otherMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "お気に入りから外す", exact: true }).click();
+  await expect
+    .poll(() => useVault.getState().items.find((item) => item.id === other.id)?.favorite)
+    .toBe(false);
+
+  // Lock page -> Trash item is aria-disabled and does not invoke panel("delete"), then unlock -> Trash invokes panel.
+  await otherMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "ページをロック", exact: true }).click();
+  await expect
+    .poll(() => useVault.getState().items.find((item) => item.id === other.id)?.locked)
+    .toBe(true);
+
+  await otherMenuTrigger.click();
+  const disabledTrash = page.getByRole("menuitem", { name: "ゴミ箱へ移動", exact: true });
+  await expect.element(disabledTrash).toHaveAttribute("aria-disabled", "true");
+  await disabledTrash.click({ force: true });
+  expect(panel).not.toHaveBeenCalled();
+
+  await page.getByRole("menuitem", { name: "ページのロックを解除", exact: true }).click();
+  await expect
+    .poll(() => useVault.getState().items.find((item) => item.id === other.id)?.locked)
+    .toBe(false);
+
+  await otherMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "ゴミ箱へ移動", exact: true }).click();
+  expect(panel).toHaveBeenCalledExactlyOnceWith("delete", otherMenuTrigger.element(), other.id);
+
+  // Duplicate non-selected page creates unlocked sibling copy.
+  await otherMenuTrigger.click();
+  await page.getByRole("menuitem", { name: "複製", exact: true }).click();
+  await expect
+    .poll(() => useVault.getState().items.some((item) => item.title === "Other Pageのコピー"))
+    .toBe(true);
+  const duplicated = useVault.getState().items.find((item) => item.title === "Other Pageのコピー");
+  assert(duplicated);
+  expect(duplicated.parentId).toBeNull();
+  expect(duplicated.tags).toStrictEqual(["memo"]);
+  expect(duplicated.locked).toBe(false);
+
+  // Create child under collapsed Parent automatically reveals the parent subtree.
+  await rowMenuTrigger("Parent").click();
+  await page.getByRole("menuitem", { name: "子ページを作成", exact: true }).click();
+  await expect
+    .poll(() => useVault.getState().items.filter((item) => item.parentId === parent.id).length)
+    .toBe(2);
+  await flushFrames();
+  expect(container.textContent).toContain("Existing Child");
+});
+
+it("supports keyboard access to row context menu and enforces uncached and readOnly guards", async () => {
+  const alpha = { ...createItem(), title: "Alpha", order: 0 };
+  const beta = { ...createItem(), title: "Beta", order: 1 };
+  await seedUnlockedVault([alpha, beta]);
+  useVault.setState({ uncachedPages: new Set([beta.id]) });
+  mountSidebar();
+  await flushFrames();
+
+  // Keyboard Tab from page link reaches the row context menu trigger and reveals it.
+  const alphaLink = container.querySelector<HTMLButtonElement>(
+    `button[data-testid="page-link"][value="${alpha.id}"]`,
+  );
+  assert(alphaLink);
+  alphaLink.focus();
+  await userEvent.keyboard("{Tab}");
+  const alphaMenuTrigger = rowMenuTrigger("Alpha");
+  await expect.element(alphaMenuTrigger).toHaveFocus();
+  await expect.element(alphaMenuTrigger).toHaveAccessibleDescription("Alpha");
+  expect(getComputedStyle(alphaMenuTrigger.element()).opacity).toBe("1");
+
+  // Open via Enter, navigate items with ArrowDown, close via Escape restoring focus to trigger.
+  await userEvent.keyboard("{Enter}");
+  const menu = page.getByRole("menu", { name: "Alphaの操作メニュー", exact: true });
+  await expect.element(menu).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "子ページを作成", exact: true }))
+    .toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect
+    .element(page.getByRole("menuitem", { name: "お気に入りに追加", exact: true }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(menu).not.toBeInTheDocument();
+  await expect.element(alphaMenuTrigger).toHaveFocus();
+
+  // Uncached row disables metadata mutations (favorite / lock) while keeping menu accessible.
+  await rowMenuTrigger("Beta").click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "お気に入りに追加", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(page.getByRole("menuitem", { name: "ページをロック", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Escape}");
+
+  // Viewer permission (readOnly) hides all row context menu triggers.
+  const workspaceId = useVault.getState().workspaceId;
+  assert(workspaceId);
+  flushSync(() =>
+    useVault.setState({
+      workspaceId,
+      workspaces: [
+        {
+          id: workspaceId,
+          ownerId: "owner-1",
+          metadata: null,
+          name: "Shared Viewer",
+          role: "viewer",
+        },
+      ],
+    }),
+  );
+  await flushFrames();
+  expect(container.querySelectorAll('[data-testid="page-row-menu-trigger"]')).toHaveLength(0);
+});
