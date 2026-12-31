@@ -15,6 +15,8 @@ export type Panel =
   | "trash"
   | "delete"
   | "import"
+  | "export-markdown"
+  | "share"
   | "quick-open"
   | null;
 
@@ -77,12 +79,20 @@ export function resetPanelOnChange(
     (current === "quick-open" ||
       current === "trash" ||
       current === "offline" ||
-      current === "delete") &&
+      current === "delete" ||
+      current === "export-markdown" ||
+      current === "share") &&
     quickOpenScopeChanged(previous, state)
   ) {
     return null;
   }
-  if (state.selected !== previous.selected && (current === "delete" || current === "history")) {
+  if (
+    state.selected !== previous.selected &&
+    (current === "delete" ||
+      current === "history" ||
+      current === "export-markdown" ||
+      current === "share")
+  ) {
     return null;
   }
   return current;

@@ -417,6 +417,219 @@ it("preserves non-favorite MRU page order across dialog toggles and AppShell re-
   await expect.element(options.nth(3)).toMatchTextContent(/Page Four/);
 });
 
+it("searches and executes commands via '>' prefix and mixed page/command sections", async () => {
+  const { a } = await workspace();
+  const titleInput = page.getByLabelText("ページタイトル");
+  await titleInput.click();
+
+  // '>' command mode toggles theme and restores focus to the previous element
+  await userEvent.keyboard("{Control>}k{/Control}");
+  const dialog = page.getByRole("dialog", { name: "ページへ移動" });
+  const search = page.getByRole("combobox", { name: "移動先のページを検索" });
+  await search.fill("> テーマ");
+  const list = page.getByRole("listbox", { name: "移動先のページ" });
+  await expect.element(list.getByRole("option", { name: "ダークテーマに切り替え" })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(localStorage.getItem("veylo-theme")).toBe("dark");
+  await expect.element(titleInput).toHaveFocus();
+
+  // Full-width '＞' toggles page lock and hides delete command while locked
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("＞ページをロック");
+  await expect.element(list.getByRole("option", { name: "ページをロック" })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("page-lock-badge")).toBeVisible();
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.locked).toBe(true);
+
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("> ゴミ箱");
+  await expect.element(list.getByRole("option", { name: "ゴミ箱を開く" })).toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: "ページをゴミ箱へ移動" }))
+    .not.toBeInTheDocument();
+
+  // Unlock page via command palette
+  await search.fill("> ロックを解除");
+  await expect.element(list.getByRole("option", { name: "ページのロックを解除" })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByTestId("page-lock-badge")).not.toBeInTheDocument();
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.locked).toBe(false);
+
+  // Regular query without '>' separates matching pages and commands into groups
+  await save({ ...a, title: "設定ガイド" });
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("設定");
+  const pageGroup = list.getByRole("group", { name: "ページ" });
+  const commandGroup = list.getByRole("group", { name: "コマンド" });
+  await expect.element(pageGroup.getByRole("option", { name: /設定ガイド/ })).toBeVisible();
+  await expect
+    .element(commandGroup.getByRole("option", { name: "設定とセキュリティを開く" }))
+    .toBeVisible();
+  await commandGroup.getByRole("option", { name: "設定とセキュリティを開く" }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "設定とセキュリティ" });
+  await expect.element(settingsDialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settingsDialog).not.toBeInTheDocument();
+  await expect.element(titleInput).toHaveFocus();
+
+  // Open Markdown export dialog via command palette
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("> markdown");
+  await list.getByRole("option", { name: "Markdownを書き出す" }).click();
+  const markdownDialog = page.getByRole("dialog", { name: "Markdownを書き出す" });
+  await expect.element(markdownDialog).toBeVisible();
+  await markdownDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await expect.element(markdownDialog).not.toBeInTheDocument();
+
+  // Open Trash dialog via command palette
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("> ごみばこ");
+  await list.getByRole("option", { name: "ゴミ箱を開く" }).click();
+  const trashDialog = page.getByRole("dialog", { name: "ゴミ箱" });
+  await expect.element(trashDialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trashDialog).not.toBeInTheDocument();
+
+  // Create a new page via command palette and focus its title
+  const beforeCount = useVault.getState().items.length;
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("> 新しいページ");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.poll(() => useVault.getState().items.length).toBe(beforeCount + 1);
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("無題のページ");
+  await expect.element(page.getByLabelText("ページタイトル")).toHaveFocus();
+
+  // Non-matching command query announces empty command message
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill("> 存在しないコマンド");
+  await expect
+    .element(dialog.getByRole("status", { name: "検索結果" }))
+    .toHaveTextContent("該当するコマンドが見つかりません");
+  await userEvent.keyboard("{Escape}");
+});
+
+it("enforces read-only, shared workspace, and personal workspace command permissions", async () => {
+  await workspace();
+  const wsId = activeWorkspaceId();
+  const baseSession = {
+    userId: initial.bundle.id,
+    deviceId: "device-1",
+    approved: true,
+    csrfToken: "csrf-1",
+    expiresAt: Date.now() + 60_000,
+  };
+
+  const sharedAccess = {
+    vaultId: wsId,
+    keyVersion: 1,
+    wrappedKey: { v: 1 as const, iv: "iv", data: "data" },
+  };
+
+  // Viewer workspace hides write/delete/import/share commands while allowing read/app commands
+  flushSync(() => {
+    useVault.setState({
+      session: baseSession,
+      workspaces: [
+        {
+          id: wsId,
+          ownerId: crypto.randomUUID(),
+          name: "Viewer Shared",
+          metadata: null,
+          access: sharedAccess,
+          role: "viewer",
+        },
+      ],
+      workspaceId: wsId,
+    });
+  });
+
+  await userEvent.keyboard("{Control>}k{/Control}");
+  const dialog = page.getByRole("dialog", { name: "ページへ移動" });
+  const search = page.getByRole("combobox", { name: "移動先のページを検索" });
+  const list = page.getByRole("listbox", { name: "移動先のページ" });
+  await search.fill(">");
+  await expect.element(list.getByRole("option", { name: "Markdownを書き出す" })).toBeVisible();
+  await expect.element(list.getByRole("option", { name: "ゴミ箱を開く" })).toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: "共有ワークスペースの設定を開く" }))
+    .toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: "新しいページを作成" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(list.getByRole("option", { name: "ページをロック" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(list.getByRole("option", { name: "ページをゴミ箱へ移動" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(list.getByRole("option", { name: "Markdown・Obsidian・Notionからインポート" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(list.getByRole("option", { name: "閲覧リンクを管理" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  // Shared editable workspace allows creation/locking but keeps personal-only share link hidden
+  const sharedWsId = crypto.randomUUID();
+  flushSync(() => {
+    useVault.setState({
+      session: baseSession,
+      workspaces: [
+        {
+          id: sharedWsId,
+          ownerId: initial.bundle.id,
+          name: "Team Editable",
+          metadata: null,
+          access: { ...sharedAccess, vaultId: sharedWsId },
+          role: "editor",
+        },
+      ],
+      workspaceId: sharedWsId,
+    });
+  });
+
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill(">");
+  await expect.element(list.getByRole("option", { name: "新しいページを作成" })).toBeVisible();
+  await expect.element(list.getByRole("option", { name: "ページをロック" })).toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: "共有ワークスペースの設定を開く" }))
+    .toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: "閲覧リンクを管理" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+
+  // Personal approved workspace exposes share-link management
+  flushSync(() => {
+    useVault.setState({
+      session: baseSession,
+      workspaces: [
+        {
+          id: wsId,
+          ownerId: initial.bundle.id,
+          name: "Personal",
+          metadata: null,
+        },
+      ],
+      workspaceId: wsId,
+    });
+  });
+
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await search.fill(">");
+  await expect.element(list.getByRole("option", { name: "閲覧リンクを管理" })).toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: "ワークスペースの設定を開く" }))
+    .toBeVisible();
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+});
+
 function activeWorkspaceId() {
   return useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
 }

@@ -1,21 +1,27 @@
 import { type ChangeEvent, type FocusEvent, type MouseEvent, useEffect, useState } from "react";
 import { publishShare, ExternalFileError } from "@/application/pages/share-snapshot.client";
+import { type VaultState } from "@/application/vault-state.client";
 import { useVault } from "@/application/vault.client";
+import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { api } from "@veylo/api-client";
 import styles from "./document.module.css";
 
+export function selectShareVaultId(
+  state: Pick<VaultState, "session" | "bundle" | "pendingKeys" | "workspaceId">,
+): string | undefined {
+  if (!state.session?.approved || state.session.userId !== state.bundle?.id || state.pendingKeys) {
+    return undefined;
+  }
+  return state.bundle.vaults.find(
+    (vault) => vault.kind === "notes" && vault.id === state.workspaceId,
+  )?.id;
+}
+
 function useShareAction() {
-  const vaultId = useVault(
-    (state) =>
-      state.session?.approved &&
-      state.session.userId === state.bundle?.id &&
-      !state.pendingKeys &&
-      state.bundle.vaults.find((vault) => vault.kind === "notes" && vault.id === state.workspaceId)
-        ?.id,
-  );
+  const vaultId = useVault(selectShareVaultId);
   const [open, setOpen] = useState(false);
   return { vaultId, open, show: () => setOpen(true), hide: () => setOpen(false) };
 }
@@ -99,21 +105,23 @@ function useShares(vaultId: string, pageId: string) {
 }
 
 const selectLink = (event: FocusEvent<HTMLInputElement>) => event.target.select();
-function ShareDialog({
+export function ShareDialog({
   vaultId,
   pageId,
   close,
+  finalFocus,
 }: {
   vaultId: string;
   pageId: string;
   close: () => void;
+  finalFocus?: PanelFocus;
 }) {
   const { shares, link, days, busy, message, publish, revoke, expiry, copy } = useShares(
     vaultId,
     pageId,
   );
   return (
-    <Dialog title="閲覧リンクを管理" close={close}>
+    <Dialog title="閲覧リンクを管理" close={close} finalFocus={finalFocus}>
       <div className={styles.sharing}>
         <p>
           リンクを知る全員が、発行時のタイトル・本文・添付を閲覧できます。編集や削除は反映されません。削除前に共有を停止してください。SNS

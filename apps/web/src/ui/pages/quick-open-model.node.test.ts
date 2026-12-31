@@ -1,6 +1,13 @@
 import { expect, it } from "vite-plus/test";
 import { matchesPageSearch } from "@/application/pages/page-search.client";
 import {
+  buildQuickOpenCommands,
+  filterQuickOpenCommands,
+  isQuickOpenCommandAllowed,
+  parseQuickOpenQuery,
+  type QuickOpenCommandContext,
+} from "@/ui/pages/quick-open-commands";
+import {
   buildQuickOpenResults,
   createRecentPageHistory,
   isQuickOpenShortcut,
@@ -247,4 +254,189 @@ it("matches only unmodified Ctrl+K or Cmd+K keyboard shortcuts", () => {
   expect(isQuickOpenShortcut(makeShortcutEvent({ ctrlKey: true, metaKey: true }))).toBe(false);
   expect(isQuickOpenShortcut(makeShortcutEvent({ key: "k" }))).toBe(false);
   expect(isQuickOpenShortcut(makeShortcutEvent({ ctrlKey: true, key: "p" }))).toBe(false);
+});
+
+function makeCommandContext(
+  overrides: Partial<QuickOpenCommandContext> = {},
+): QuickOpenCommandContext {
+  return {
+    readOnly: false,
+    sharedWorkspace: false,
+    dark: false,
+    selectedItem: makePage({ id: "selected-page", title: "Current" }),
+    selectedUncached: false,
+    canShareLink: true,
+    ...overrides,
+  };
+}
+
+it.for([
+  { query: "", expected: { mode: "pages", search: "" } },
+  { query: "  roadmap ", expected: { mode: "pages", search: "roadmap" } },
+  { query: ">", expected: { mode: "commands", search: "" } },
+  { query: "  >  テーマ ", expected: { mode: "commands", search: "テーマ" } },
+  { query: "＞ロック", expected: { mode: "commands", search: "ロック" } },
+])("parses quick open query '$query' into mode and search text", ({ query, expected }) => {
+  expect(parseQuickOpenQuery(query)).toStrictEqual(expected);
+});
+
+it("filters executable commands by workspace permissions, lock state, uncached body, and personal/shared scope", () => {
+  const personalEditable = makeCommandContext();
+  const personalIds = buildQuickOpenCommands(personalEditable).map((command) => command.id);
+  expect(personalIds).toStrictEqual([
+    "new-page",
+    "toggle-lock-page",
+    "toggle-favorite-page",
+    "duplicate-page",
+    "delete-page",
+    "export-markdown",
+    "page-history",
+    "share-link",
+    "import-markdown",
+    "open-trash",
+    "open-offline",
+    "open-settings",
+    "open-workspaces",
+    "toggle-theme",
+    "lock-vault",
+  ]);
+
+  const lockedFavoriteDark = makeCommandContext({
+    dark: true,
+    selectedItem: makePage({ id: "locked", title: "Locked", locked: true, favorite: true }),
+  });
+  const lockedCommands = buildQuickOpenCommands(lockedFavoriteDark);
+  expect(lockedCommands.map((command) => command.id)).not.toContain("delete-page");
+  expect(isQuickOpenCommandAllowed("delete-page", lockedFavoriteDark)).toBe(false);
+  expect(lockedCommands.find((command) => command.id === "toggle-lock-page")?.label).toBe(
+    "ページのロックを解除",
+  );
+  expect(lockedCommands.find((command) => command.id === "toggle-favorite-page")?.label).toBe(
+    "お気に入りから外す",
+  );
+  expect(lockedCommands.find((command) => command.id === "toggle-theme")?.label).toBe(
+    "ライトテーマに切り替え",
+  );
+
+  const readOnlyContext = makeCommandContext({ readOnly: true, canShareLink: false });
+  expect(buildQuickOpenCommands(readOnlyContext).map((command) => command.id)).toStrictEqual([
+    "export-markdown",
+    "page-history",
+    "open-trash",
+    "open-offline",
+    "open-settings",
+    "open-workspaces",
+    "toggle-theme",
+    "lock-vault",
+  ]);
+  expect(isQuickOpenCommandAllowed("new-page", readOnlyContext)).toBe(false);
+  expect(isQuickOpenCommandAllowed("toggle-lock-page", readOnlyContext)).toBe(false);
+  expect(isQuickOpenCommandAllowed("import-markdown", readOnlyContext)).toBe(false);
+
+  const sharedContext = makeCommandContext({ sharedWorkspace: true, canShareLink: false });
+  const sharedCommands = buildQuickOpenCommands(sharedContext);
+  expect(sharedCommands.map((command) => command.id)).not.toContain("share-link");
+  expect(sharedCommands.find((command) => command.id === "open-workspaces")?.label).toBe(
+    "共有ワークスペースの設定を開く",
+  );
+
+  const uncachedContext = makeCommandContext({ selectedUncached: true });
+  expect(buildQuickOpenCommands(uncachedContext).map((command) => command.id)).toStrictEqual([
+    "new-page",
+    "export-markdown",
+    "page-history",
+    "import-markdown",
+    "open-trash",
+    "open-offline",
+    "open-settings",
+    "open-workspaces",
+    "toggle-theme",
+    "lock-vault",
+  ]);
+
+  const noSelectionContext = makeCommandContext({ selectedItem: null });
+  expect(buildQuickOpenCommands(noSelectionContext).map((command) => command.id)).toStrictEqual([
+    "new-page",
+    "import-markdown",
+    "open-trash",
+    "open-offline",
+    "open-settings",
+    "open-workspaces",
+    "toggle-theme",
+    "lock-vault",
+  ]);
+});
+
+it("matches commands across kana, NFKC width, and English aliases and separates > command mode from page search", () => {
+  const commands = buildQuickOpenCommands(makeCommandContext());
+  expect(filterQuickOpenCommands(commands, "ＭＡＲＫＤＯＷＮ").map((c) => c.id)).toStrictEqual([
+    "export-markdown",
+    "import-markdown",
+  ]);
+  expect(filterQuickOpenCommands(commands, "ごみばこ").map((c) => c.id)).toStrictEqual([
+    "open-trash",
+  ]);
+  expect(filterQuickOpenCommands(commands, "ゴミ箱").map((c) => c.id)).toStrictEqual([
+    "open-trash",
+    "delete-page",
+  ]);
+  expect(filterQuickOpenCommands(commands, "てーま").map((c) => c.id)).toStrictEqual([
+    "toggle-theme",
+  ]);
+
+  const pages = [
+    makePage({ id: "p-1", title: "設定メモ", order: 1 }),
+    makePage({ id: "p-2", title: "議事録", order: 2 }),
+  ];
+
+  // Empty query returns pages only
+  const empty = buildQuickOpenResults({
+    items: pages,
+    uncachedIds: new Set(["p-2"]),
+    selectedId: "p-1",
+    recentIds: [],
+    commands,
+    query: "",
+    matchesSearch: matchesPageSearch,
+  });
+  expect(empty.mode).toBe("pages");
+  expect(empty.entries).toHaveLength(2);
+  expect(empty.commands).toHaveLength(0);
+  expect(empty.uncachedCount).toBe(1);
+
+  // Regular query returns both matching pages and matching commands for section separation
+  const mixed = buildQuickOpenResults({
+    items: pages,
+    uncachedIds: new Set(),
+    selectedId: "p-1",
+    recentIds: [],
+    commands,
+    query: "設定",
+    matchesSearch: matchesPageSearch,
+  });
+  expect(mixed.mode).toBe("pages");
+  expect(mixed.entries.map((entry) => entry.item.id)).toStrictEqual(["p-1"]);
+  expect(mixed.commands.map((command) => command.id)).toStrictEqual([
+    "open-settings",
+    "open-workspaces",
+  ]);
+
+  // '>' prefix switches to command-only mode without page entries or uncached footer noise
+  const commandOnly = buildQuickOpenResults({
+    items: pages,
+    uncachedIds: new Set(["p-2"]),
+    selectedId: "p-1",
+    recentIds: [],
+    commands,
+    query: "> 設定",
+    matchesSearch: matchesPageSearch,
+  });
+  expect(commandOnly.mode).toBe("commands");
+  expect(commandOnly.entries).toHaveLength(0);
+  expect(commandOnly.totalMatches).toBe(0);
+  expect(commandOnly.uncachedCount).toBe(0);
+  expect(commandOnly.commands.map((command) => command.id)).toStrictEqual([
+    "open-settings",
+    "open-workspaces",
+  ]);
 });

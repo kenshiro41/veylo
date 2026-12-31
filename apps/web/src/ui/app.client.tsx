@@ -345,6 +345,8 @@ function AppShell() {
             finalFocus={refs.finalFocus}
             recentPageIds={state.recentPageIds}
             targetPageId={state.targetPageId}
+            dark={state.dark}
+            toggleDark={state.toggleDark}
           />
         )}
         {activeLink && (

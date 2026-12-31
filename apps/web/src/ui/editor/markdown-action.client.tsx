@@ -1,6 +1,7 @@
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { downloadMarkdown } from "@/application/pages/markdown-download.client";
 import type { MarkdownRange } from "@/application/pages/markdown-paths";
+import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
@@ -50,10 +51,18 @@ function useMarkdownDownload(pageId: string, close: () => void) {
   };
   return { range, changeRange, busy, message, cancel, start };
 }
-function MarkdownDialog({ pageId, close }: { pageId: string; close: () => void }) {
+export function MarkdownDialog({
+  pageId,
+  close,
+  finalFocus,
+}: {
+  pageId: string;
+  close: () => void;
+  finalFocus?: PanelFocus;
+}) {
   const { range, changeRange, busy, message, cancel, start } = useMarkdownDownload(pageId, close);
   return (
-    <Dialog title="Markdownを書き出す" close={cancel}>
+    <Dialog title="Markdownを書き出す" close={cancel} finalFocus={finalFocus}>
       <label className={styles.sharing}>
         書き出す範囲
         <select disabled={busy} value={range} onChange={changeRange}>

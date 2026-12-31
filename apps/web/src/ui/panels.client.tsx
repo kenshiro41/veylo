@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { useVault, remove } from "@/application/vault.client";
+import { isWorkspaceReadOnly, useVault, remove } from "@/application/vault.client";
+import { MarkdownDialog } from "@/ui/editor/markdown-action.client";
+import { ShareDialog, selectShareVaultId } from "@/ui/editor/share-dialog.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { OfflineDialog } from "@/ui/pages/offline-dialog.client";
 import { TrashDialog } from "@/ui/pages/trash-dialog.client";
@@ -21,6 +23,8 @@ export default function Panels({
   finalFocus,
   recentPageIds,
   targetPageId,
+  dark = false,
+  toggleDark = noop,
 }: {
   panel: Exclude<Panel, null>;
   close: () => void;
@@ -28,11 +32,28 @@ export default function Panels({
   finalFocus?: PanelFocus;
   recentPageIds?: readonly string[];
   targetPageId?: string;
+  dark?: boolean;
+  toggleDark?: () => void;
 }) {
   if (panel === "offline") return <OfflineDialog close={close} finalFocus={finalFocus} />;
   if (panel === "trash") return <TrashDialog close={close} finalFocus={finalFocus} />;
   if (panel === "quick-open") {
-    return <VaultQuickOpenDialog close={close} finalFocus={finalFocus} recentIds={recentPageIds} />;
+    return (
+      <VaultQuickOpenDialog
+        close={close}
+        open={open}
+        dark={dark}
+        toggleDark={toggleDark}
+        finalFocus={finalFocus}
+        recentIds={recentPageIds}
+      />
+    );
+  }
+  if (panel === "export-markdown") {
+    return <MarkdownPanel close={close} finalFocus={finalFocus} />;
+  }
+  if (panel === "share") {
+    return <SharePanel close={close} finalFocus={finalFocus} />;
   }
   if (panel === "import") {
     return (
@@ -62,6 +83,40 @@ export default function Panels({
     />
   );
 }
+const noop = () => {};
+
+function MarkdownPanel({ close, finalFocus }: { close: () => void; finalFocus?: PanelFocus }) {
+  const phase = useVault((state) => state.phase);
+  const pageId = useVault((state) =>
+    state.items.some((item) => item.id === state.selected) ? state.selected : null,
+  );
+  if (phase !== "open" || !pageId) return null;
+  return <MarkdownDialog key={pageId} pageId={pageId} close={close} finalFocus={finalFocus} />;
+}
+
+function SharePanel({ close, finalFocus }: { close: () => void; finalFocus?: PanelFocus }) {
+  const phase = useVault((state) => state.phase);
+  const readOnly = useVault(isWorkspaceReadOnly);
+  const vaultId = useVault(selectShareVaultId);
+  const pageId = useVault((state) =>
+    state.selected &&
+    state.items.some((item) => item.id === state.selected) &&
+    !state.uncachedPages.has(state.selected)
+      ? state.selected
+      : null,
+  );
+  if (phase !== "open" || readOnly || !vaultId || !pageId) return null;
+  return (
+    <ShareDialog
+      key={`${vaultId}:${pageId}`}
+      vaultId={vaultId}
+      pageId={pageId}
+      close={close}
+      finalFocus={finalFocus}
+    />
+  );
+}
+
 type RevisionModuleState =
   | { status: "loading" }
   | { status: "ready"; Panel: typeof RevisionPanel }

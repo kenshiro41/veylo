@@ -1,4 +1,10 @@
 import { buildPageTree } from "@/ui/pages/page-tree-model";
+import {
+  filterQuickOpenCommands,
+  parseQuickOpenQuery,
+  type QuickOpenCommand,
+  type QuickOpenQueryMode,
+} from "@/ui/pages/quick-open-commands";
 import { type QuickOpenScopeBoundary, quickOpenScopeChanged, sessionInvalidated } from "@/ui/panel";
 import { type Item } from "@veylo/core";
 
@@ -14,7 +20,9 @@ export type QuickOpenEntry = {
 };
 
 export type QuickOpenResult = {
+  mode: QuickOpenQueryMode;
   entries: QuickOpenEntry[];
+  commands: QuickOpenCommand[];
   totalMatches: number;
   uncachedCount: number;
 };
@@ -120,15 +128,26 @@ export function buildQuickOpenResults(input: {
   recentIds: readonly string[];
   query: string;
   matchesSearch: (item: Item, search: string) => boolean;
+  commands?: readonly QuickOpenCommand[];
 }): QuickOpenResult {
-  const { items, uncachedIds, selectedId, recentIds, query, matchesSearch } = input;
+  const { items, uncachedIds, selectedId, recentIds, query, matchesSearch, commands = [] } = input;
+  const parsed = parseQuickOpenQuery(query);
+  if (parsed.mode === "commands") {
+    return {
+      mode: "commands",
+      entries: [],
+      commands: filterQuickOpenCommands(commands, parsed.search),
+      totalMatches: 0,
+      uncachedCount: 0,
+    };
+  }
   const tree = buildPageTree(items);
   const recentRank = buildRecentRank(recentIds, tree.pageById);
   let uncachedCount = 0;
   for (const item of items) {
     if (uncachedIds.has(item.id)) uncachedCount++;
   }
-  const search = query.trim().toLowerCase();
+  const search = parsed.search.toLowerCase();
   const ranked = rankNodes(tree.nodes, {
     search,
     selectedId,
@@ -143,8 +162,11 @@ export function buildQuickOpenResults(input: {
     current: item.id === selectedId,
     recent: recentRank.has(item.id),
   }));
+  const matchedCommands = parsed.search ? filterQuickOpenCommands(commands, parsed.search) : [];
   return {
+    mode: "pages",
     entries,
+    commands: matchedCommands,
     totalMatches: ranked.length,
     uncachedCount,
   };

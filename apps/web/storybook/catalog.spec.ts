@@ -387,6 +387,28 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog).toBeHidden();
       await expect(page.getByText("現在のページ: キーボード移動の仕様")).toBeVisible();
 
+      await trigger.click();
+      await search.fill("> テーマ");
+      await expect(
+        dialog.getByRole("option", { name: "ダークテーマに切り替え", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page);
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+      await expect(page.getByText("最後に実行したコマンド: ダークテーマに切り替え")).toBeVisible();
+
+      await page.goto(storyUrl("pages-quickopendialog--read-only-commands", theme));
+      await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
+      const readOnlyDialog = page.getByRole("dialog", { name: "ページへ移動" });
+      await readOnlyDialog.getByRole("combobox", { name: "移動先のページを検索" }).fill(">");
+      await expect(
+        readOnlyDialog.getByRole("option", { name: "Markdownを書き出す", exact: true }),
+      ).toBeVisible();
+      await expect(
+        readOnlyDialog.getByRole("option", { name: "新しいページを作成", exact: true }),
+      ).toHaveCount(0);
+      await checkAccessibility(page);
+
       await page.goto(storyUrl("pages-quickopendialog--uncached-bodies", theme));
       await page.getByRole("button", { name: "ページへ移動を開く", exact: true }).click();
       await expect(

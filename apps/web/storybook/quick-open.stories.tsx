@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type ComponentProps, useRef, useState } from "react";
 import { fn } from "storybook/test";
 import { matchesPageSearch } from "@/application/pages/page-search.client";
+import { buildQuickOpenCommands, type QuickOpenCommandId } from "@/ui/pages/quick-open-commands";
 import { QuickOpenDialog } from "@/ui/pages/quick-open-dialog.client";
 import { Button } from "@/ui/primitives/button.client";
 import { type Item } from "@veylo/core";
@@ -83,9 +84,28 @@ const manyQuickOpenItems: Item[] = Array.from({ length: 18 }, (_, index) =>
   }),
 );
 
+const defaultCommands = buildQuickOpenCommands({
+  readOnly: false,
+  sharedWorkspace: false,
+  dark: false,
+  selectedItem: defaultItems[0],
+  selectedUncached: false,
+  canShareLink: true,
+});
+
+const readOnlyCommands = buildQuickOpenCommands({
+  readOnly: true,
+  sharedWorkspace: true,
+  dark: false,
+  selectedItem: defaultItems[0],
+  selectedUncached: false,
+  canShareLink: false,
+});
+
 function useQuickOpenStory(args: ComponentProps<typeof QuickOpenDialog>) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(args.selectedId ?? null);
+  const [lastCommand, setLastCommand] = useState<string>("なし");
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const show = () => setOpen(true);
@@ -98,22 +118,31 @@ function useQuickOpenStory(args: ComponentProps<typeof QuickOpenDialog>) {
     args.onSelect(id);
     setOpen(false);
   };
-  return { open, selectedId, triggerRef, show, close, onSelect };
+  const onExecuteCommand = (id: QuickOpenCommandId) => {
+    const label = args.commands?.find((command) => command.id === id)?.label ?? id;
+    setLastCommand(label);
+    args.onExecuteCommand?.(id);
+    setOpen(false);
+  };
+  return { open, selectedId, lastCommand, triggerRef, show, close, onSelect, onExecuteCommand };
 }
 
 function QuickOpenExample(args: ComponentProps<typeof QuickOpenDialog>) {
-  const { open, selectedId, triggerRef, show, close, onSelect } = useQuickOpenStory(args);
+  const { open, selectedId, lastCommand, triggerRef, show, close, onSelect, onExecuteCommand } =
+    useQuickOpenStory(args);
   const currentTitle = args.items.find((item) => item.id === selectedId)?.title ?? "未選択";
 
   return (
     <div className="story-stack">
       <p>現在のページ: {currentTitle}</p>
+      <p>最後に実行したコマンド: {lastCommand}</p>
       <Button ref={triggerRef} label="ページへ移動を開く" onClick={show} />
       {open && (
         <QuickOpenDialog
           {...args}
           selectedId={selectedId}
           onSelect={onSelect}
+          onExecuteCommand={onExecuteCommand}
           close={close}
           finalFocus={triggerRef}
         />
@@ -131,8 +160,10 @@ const meta = {
     uncachedIds: new Set<string>(),
     selectedId: "page-root",
     recentIds: ["page-recent", "page-root"],
+    commands: defaultCommands,
     matchesSearch: matchesPageSearch,
     onSelect: fn(),
+    onExecuteCommand: fn(),
     close: fn(),
   },
   render: QuickOpenExample,
@@ -140,7 +171,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "キーボード中心のクイックページ移動ダイアログ。最近開いたページ・お気に入り・階層パス・未取得本文の範囲明示・IME 制御を確認する。",
+          "キーボード中心のクイックページ移動・コマンドパレット。最近開いたページ・お気に入り・階層パス・`>` コマンド実行・権限によるコマンド制御・IME 制御を確認する。",
       },
     },
   },
@@ -175,5 +206,10 @@ export const CompactScrollableList: Story = {
     uncachedIds: new Set(["many-page-3", "many-page-4"]),
     selectedId: "many-page-1",
     recentIds: ["many-page-2", "many-page-1"],
+  },
+};
+export const ReadOnlyCommands: Story = {
+  args: {
+    commands: readOnlyCommands,
   },
 };
