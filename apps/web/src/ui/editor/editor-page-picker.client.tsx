@@ -97,21 +97,19 @@ export function EditorPagePickerView({
   const { inputRef, composing, startComposition, endComposition, onKeyDown } =
     useInsertComboboxFocusAndKeys({ editor, returnFocusTo: state.returnFocusTo });
 
-  const phase = useVault((s) => s.phase);
-  const items = useVault((s) => (s.phase === "open" ? s.items : []));
+  const items = useVault((s) => (s.phase === "open" ? s.items : null));
   const selectedId = useVault((s) => (s.phase === "open" ? s.selected : null));
 
   useVaultDismissPagePicker(editor);
   const onPick = usePagePickHandler(editor, state);
-  const { candidates, totalMatches } =
-    phase === "open"
-      ? buildPageMentionCandidates({ items, selectedId, query })
-      : { candidates: [], totalMatches: 0 };
+  const { candidates, totalMatches } = items
+    ? buildPageMentionCandidates({ items, selectedId, query })
+    : { candidates: [], totalMatches: 0 };
 
   const emptyText =
     composing || candidates.length > 0
       ? ""
-      : items.length === 0 && !query.trim()
+      : !items?.length && !query.trim()
         ? "ページがありません"
         : "一致するページがありません";
 
