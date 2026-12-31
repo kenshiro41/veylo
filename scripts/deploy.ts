@@ -12,7 +12,10 @@ const widgetSchema = v.object({
   sitekey: v.string(),
   secret: v.optional(v.string()),
   domains: v.array(v.string()),
+  mode: v.optional(v.string()),
+  clearance_level: v.optional(v.string()),
 });
+type TurnstileWidget = v.InferOutput<typeof widgetSchema>;
 const databaseFieldsSchema = v.object({ uuid: v.optional(v.string()), name: v.optional(v.string()) });
 const databaseSchema = v.pipe(
   v.custom<v.InferInput<typeof databaseFieldsSchema>>(
@@ -21,16 +24,30 @@ const databaseSchema = v.pipe(
   databaseFieldsSchema,
 );
 
+class CloudflareApiError extends Error {
+  readonly status: number;
+  readonly path: string;
+  readonly method: string;
+  constructor(method: string, path: string, status: number, detail: string) {
+    super(`Cloudflare ${path}: ${detail}`);
+    this.name = "CloudflareApiError";
+    this.status = status;
+    this.path = path;
+    this.method = method;
+  }
+}
+
 function cloudflareApi(accountId: string, token: string) {
   return async function api<TSchema extends v.GenericSchema>(
     path: string,
     schema: TSchema,
     body?: Record<string, unknown>,
+    method: "GET" | "POST" | "PUT" = body ? "POST" : "GET",
   ): Promise<v.InferOutput<TSchema> | null> {
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${accountId}/${path}`,
       {
-        method: body ? "POST" : "GET",
+        method,
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(30000),
@@ -45,10 +62,11 @@ function cloudflareApi(accountId: string, token: string) {
       }),
       await response.json(),
     );
-    if (!response.ok || !data.success)
-      throw new Error(
-        `Cloudflare ${path}: ${data.errors?.map((error) => error.message).join(", ") || response.status}`,
-      );
+    if (!response.ok || !data.success) {
+      const detail =
+        data.errors?.map((error) => error.message).join(", ") || String(response.status);
+      throw new CloudflareApiError(method, path, response.status, detail);
+    }
     return v.parse(schema, data.result);
   };
 }
@@ -68,30 +86,70 @@ function productionOrigin(appOrigin: string) {
   return origin;
 }
 
-async function findTurnstileWidget(api: CloudflareApi, hostname: string) {
+async function findTurnstileWidget(
+  api: CloudflareApi,
+  hostname: string,
+): Promise<{ exact?: TurnstileWidget; named?: TurnstileWidget }> {
+  let named: TurnstileWidget | undefined;
   for (let page = 1; ; page++) {
     const widgets = await api(
       `challenges/widgets?per_page=100&page=${page}`,
       v.array(widgetSchema),
     );
     if (!widgets) throw new Error("Turnstile Widget の一覧取得に失敗しました。");
-    const existing = widgets.find(
+    const exact = widgets.find(
       (widget) => widget.name === "Veylo" && widget.domains.includes(hostname),
     );
-    if (existing || widgets.length < 100) return existing;
+    if (exact) return { exact };
+    named ??= widgets.find((widget) => widget.name === "Veylo");
+    if (widgets.length < 100) return { named };
+  }
+}
+
+async function ensureTurnstileWidget(
+  api: CloudflareApi,
+  hostname: string,
+  named: TurnstileWidget | undefined,
+) {
+  try {
+    if (named) {
+      const updated = await api(
+        `challenges/widgets/${encodeURIComponent(named.sitekey)}`,
+        widgetSchema,
+        {
+          name: named.name,
+          domains: [...named.domains, hostname],
+          mode: named.mode ?? "managed",
+          clearance_level: named.clearance_level ?? "no_clearance",
+        },
+        "PUT",
+      );
+      return updated?.secret
+        ? updated
+        : await api(`challenges/widgets/${encodeURIComponent(named.sitekey)}`, widgetSchema);
+    }
+    return await api("challenges/widgets", widgetSchema, {
+      name: "Veylo",
+      domains: [hostname],
+      mode: "managed",
+      clearance_level: "no_clearance",
+    });
+  } catch (error) {
+    if (error instanceof CloudflareApiError && (error.status === 401 || error.status === 403)) {
+      const guidance = named
+        ? `Cloudflare ダッシュボードで既存の「Veylo」Turnstile Widget の許可ドメインに ${hostname} を追加するか、CLOUDFLARE_API_TOKEN に Turnstile: Edit 権限を付与してください。`
+        : `Cloudflare ダッシュボードで許可ドメイン ${hostname} の「Veylo」Turnstile Widget を作成するか、CLOUDFLARE_API_TOKEN に Turnstile: Edit 権限を付与してください。`;
+      throw new Error(`${error.message}。${guidance}`);
+    }
+    throw error;
   }
 }
 
 async function turnstileWidget(api: CloudflareApi, hostname: string) {
-  const existing = await findTurnstileWidget(api, hostname);
-  const widget = existing
-    ? await api(`challenges/widgets/${encodeURIComponent(existing.sitekey)}`, widgetSchema)
-    : await api("challenges/widgets", widgetSchema, {
-        name: "Veylo",
-        domains: [hostname],
-        mode: "managed",
-        clearance_level: "no_clearance",
-      });
+  const { exact, named } = await findTurnstileWidget(api, hostname);
+  const widget = exact
+    ? await api(`challenges/widgets/${encodeURIComponent(exact.sitekey)}`, widgetSchema)
+    : await ensureTurnstileWidget(api, hostname, named);
   if (!widget?.sitekey || !widget.secret || !widget.domains.includes(hostname))
     throw new Error("本番用 Turnstile のキーと許可ドメインを確認してください。");
   return widget;
@@ -168,7 +226,6 @@ export async function deploy(root: string, settings = deploymentSettings(true)) 
     });
     await run("build", "--mode", "prod");
     await run("db:migrate:remote"); // 公開するコードと同時に秘密鍵を設定し、設定欠落による停止を避ける。
-    await run("deploy:verification");
     await run(
       "cf",
       "deploy",

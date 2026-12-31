@@ -27,7 +27,7 @@ const widget = {
 };
 const preconnect = globalThis.fetch.preconnect;
 const fetchMock = spyOn(globalThis, "fetch");
-const responses = new Map<string, { status?: number; result?: unknown }>();
+const responses = new Map<string, { status?: number; result?: unknown; error?: string }>();
 let root: string;
 let originalEnv: Record<string, string | undefined>;
 
@@ -92,7 +92,7 @@ beforeEach(async () => {
           {
             success: status < 400,
             result: response.result,
-            errors: status >= 400 ? [{ message: "API request failed" }] : [],
+            errors: status >= 400 ? [{ message: response.error ?? "API request failed" }] : [],
           },
           { status },
         );
@@ -124,7 +124,7 @@ async function commands() {
 }
 
 test("creates missing resources, then builds, migrates, and deploys without changing local config", async () => {
-  responses.set(widgetSearch, { result: [{ ...widget, domains: ["veylo.ken41.com"] }] });
+  responses.set(widgetSearch, { result: [] });
   responses.set(databaseSearch, { result: [] });
   responses.set("GET r2/buckets/veylo-files", { status: 404 });
   await deploy(root);
@@ -173,7 +173,6 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect((await commands()).map(({ task, args }): unknown => [task, args])).toEqual([
     ["build", ["--mode", "prod"]],
     ["migrate", []],
-    ["verification", []],
     [
       "cf",
       [
@@ -190,6 +189,71 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   for (const command of await commands()) expect(command.config).toEqual(generated);
   const deployed = (await commands()).find(({ task }) => task === "cf");
   expect(await Bun.file(requireValue(deployed).args[2]).exists()).toBe(false);
+});
+
+test("adds the Turnstile verification hostname to an existing Veylo widget via PUT", async () => {
+  const updatedDomains = ["veylo.ken41.com", "verify-veylo.ken41.com"];
+  responses.set(widgetSearch, {
+    result: [
+      {
+        name: "Veylo",
+        sitekey: widget.sitekey,
+        domains: ["veylo.ken41.com"],
+        mode: "managed",
+        clearance_level: "no_clearance",
+      },
+    ],
+  });
+  responses.set(`PUT challenges/widgets/${widget.sitekey}`, {
+    result: {
+      name: "Veylo",
+      sitekey: widget.sitekey,
+      domains: updatedDomains,
+      mode: "managed",
+      clearance_level: "no_clearance",
+    },
+  });
+  responses.set(`GET challenges/widgets/${widget.sitekey}`, {
+    result: { ...widget, domains: updatedDomains },
+  });
+  await deploy(root);
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  expect(
+    fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "PUT")
+      .map(([, init]) => jsonBody(init)),
+  ).toEqual([
+    {
+      name: "Veylo",
+      domains: updatedDomains,
+      mode: "managed",
+      clearance_level: "no_clearance",
+    },
+  ]);
+  const generated = v.parse(
+    deploymentConfigSchema,
+    await Bun.file(`${root}/apps/web/cloudflare.deploy.json`).json(),
+  );
+  expect(generated.vars.TURNSTILE_SITE_KEY).toBe(widget.sitekey);
+});
+
+test("reports actionable guidance when Turnstile widget update or creation lacks permission", async () => {
+  responses.set(widgetSearch, {
+    result: [{ name: "Veylo", sitekey: widget.sitekey, domains: ["veylo.ken41.com"] }],
+  });
+  responses.set(`PUT challenges/widgets/${widget.sitekey}`, {
+    status: 401,
+    error: "Authentication error",
+  });
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("verify-veylo.ken41.com"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile: Edit"));
+  expect(await commands()).toEqual([]);
+
+  responses.set(widgetSearch, { result: [] });
+  responses.set("POST challenges/widgets", { status: 403, error: "Authentication error" });
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("verify-veylo.ken41.com"));
+  await Promise.resolve(expect(deploy(root)).rejects.toThrow("Turnstile: Edit"));
+  expect(await commands()).toEqual([]);
 });
 
 test.each([undefined, "00000000-0000-0000-0000-000000000001"])(
@@ -361,7 +425,7 @@ test("an unavailable configured database ID never falls back to a new empty data
   expect(await commands()).toEqual([]);
 });
 
-const deploymentSteps = ["build", "migrate", "verification"];
+const deploymentSteps = ["build", "migrate"];
 test.each(deploymentSteps)("a failed %s stops before vault deployment", async (task) => {
   await Bun.write(`${root}/fail-task`, task);
   await Promise.resolve(expect(deploy(root)).rejects.toThrow("failed (1)"));
