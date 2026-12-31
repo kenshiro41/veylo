@@ -73,7 +73,7 @@ it.for([
     expect(await quarantinedAttachments()).toMatchObject([{ id: good.id, reason }]);
     expect(await currentDb().attachments.get(good.id)).toBeUndefined();
     expect(await currentDb().attachments.count()).toBe(2);
-    expect(await currentDb().queue.toArray()).toEqual(queue);
+    expect(await currentDb().queue.toArray()).toStrictEqual(queue);
     expect(await attachmentUrl(localRef)).toBe("blob:ok");
     expect(await attachmentUrl(`veylo-file:${remoteValid.id}`)).toBe("blob:ok");
     await expect(backup(initial.recoveryKey)).rejects.toThrow();
@@ -82,13 +82,13 @@ it.for([
     const { text } = await backup(initial.recoveryKey);
     expect(text).toContain(good.id);
     expect(text).toContain(remoteValid.id);
-    expect(await quarantinedAttachments()).toEqual([]);
-    expect(await currentDb().attachments.get(good.id)).toEqual({
+    expect(await quarantinedAttachments()).toStrictEqual([]);
+    expect(await currentDb().attachments.get(good.id)).toStrictEqual({
       id: good.id,
       asset: good,
       uploaded: 1,
     });
-    expect(await currentDb().queue.toArray()).toEqual(queue);
+    expect(await currentDb().queue.toArray()).toStrictEqual(queue);
   },
 );
 
@@ -112,8 +112,8 @@ it("SA-05: supports explicit quarantine recovery and discard without losing loca
   expect(await quarantinedAttachments()).toHaveLength(1);
   served = good;
   await recoverQuarantinedAttachment(good.id, vault.id);
-  expect(await quarantinedAttachments()).toEqual([]);
-  expect(await currentDb().attachments.get(good.id)).toEqual({
+  expect(await quarantinedAttachments()).toStrictEqual([]);
+  expect(await currentDb().attachments.get(good.id)).toStrictEqual({
     id: good.id,
     asset: good,
     uploaded: 1,
@@ -123,8 +123,8 @@ it("SA-05: supports explicit quarantine recovery and discard without losing loca
   served = forged;
   await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow();
   await discardQuarantinedAttachment(good.id);
-  expect(await quarantinedAttachments()).toEqual([]);
-  expect(await currentDb().queue.toArray()).toEqual(queue);
+  expect(await quarantinedAttachments()).toStrictEqual([]);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queue);
   expect(await currentDb().attachments.count()).toBe(1);
   await expect(backup(initial.recoveryKey)).rejects.toThrow();
 });
@@ -146,17 +146,17 @@ it("SA-05: preserves newer keyVersion attachments and recovers after unlocking r
 
   await expect(attachmentUrl(`veylo-file:${v2Asset.id}`)).rejects.toThrow("鍵の更新");
   expect(await currentDb().attachments.get(v2Asset.id)).toBeUndefined();
-  expect(await quarantinedAttachments()).toEqual([]);
+  expect(await quarantinedAttachments()).toStrictEqual([]);
 
   await currentDb().attachments.put({ id: v2Asset.id, asset: v2Asset, uploaded: 1 });
   await expect(attachmentUrl(`veylo-file:${v2Asset.id}`)).rejects.toThrow("鍵の更新");
   await expect(backup(initial.recoveryKey)).rejects.toThrow("鍵の更新");
-  expect(await currentDb().attachments.get(v2Asset.id)).toEqual({
+  expect(await currentDb().attachments.get(v2Asset.id)).toStrictEqual({
     id: v2Asset.id,
     asset: v2Asset,
     uploaded: 1,
   });
-  expect(await quarantinedAttachments()).toEqual([]);
+  expect(await quarantinedAttachments()).toStrictEqual([]);
 
   await currentDb().meta.put({ key: "bundle", value: rotated });
   await lockVault();
@@ -187,12 +187,12 @@ it("SA-05: isolates attachments across workspaces and accounts without poisoning
 
   await currentDb().attachments.put({ id: sharedAsset.id, asset: sharedAsset, uploaded: 1 });
   await expect(attachmentUrl(`veylo-file:${sharedAsset.id}`)).rejects.toThrow("別のワークスペース");
-  expect(await currentDb().attachments.get(sharedAsset.id)).toEqual({
+  expect(await currentDb().attachments.get(sharedAsset.id)).toStrictEqual({
     id: sharedAsset.id,
     asset: sharedAsset,
     uploaded: 1,
   });
-  expect(await quarantinedAttachments()).toEqual([]);
+  expect(await quarantinedAttachments()).toStrictEqual([]);
 
   await switchWorkspace(shared.id);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shared");

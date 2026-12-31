@@ -60,7 +60,7 @@ it("applies .sql migrations in sorted order, ignores non-sql/empty items, and ro
   const applied = await d1
     .prepare("SELECT step FROM migration_order ORDER BY id")
     .all<{ step: string }>();
-  expect(applied.results.map((row) => row.step)).toEqual(["first", "second", "third"]);
+  expect(applied.results.map((row) => row.step)).toStrictEqual(["first", "second", "third"]);
 
   const failingDir = await createMigrationDir({
     "0001_atomic_fail.sql": `
@@ -76,7 +76,7 @@ it("applies .sql migrations in sorted order, ignores non-sql/empty items, and ro
   const afterFailure = await d1
     .prepare("SELECT step FROM migration_order ORDER BY id")
     .all<{ step: string }>();
-  expect(afterFailure.results.map((row) => row.step)).toEqual(["first", "second", "third"]);
+  expect(afterFailure.results.map((row) => row.step)).toStrictEqual(["first", "second", "third"]);
 });
 
 it("enforces the 100 bind parameter limit and d1.batch() rollback semantics", async () => {
@@ -109,5 +109,5 @@ it("enforces the 100 bind parameter limit and d1.batch() rollback semantics", as
     id: number;
     label: string;
   }>();
-  expect(rows.results).toEqual([{ id: 1, label: "committed" }]);
+  expect(rows.results).toStrictEqual([{ id: 1, label: "committed" }]);
 });

@@ -45,11 +45,11 @@ describe("math-model", () => {
   it("allows safe LaTeX including matrix line breaks and valid commands", () => {
     const matrix = "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}";
     expect(findForbiddenMathCommand(matrix)).toBeNull();
-    expect(validateMathLatex(matrix)).toEqual({ ok: true, latex: matrix, empty: false });
-    expect(validateMathLatex("   ")).toEqual({ ok: true, latex: "", empty: true });
+    expect(validateMathLatex(matrix)).toStrictEqual({ ok: true, latex: matrix, empty: false });
+    expect(validateMathLatex("   ")).toStrictEqual({ ok: true, latex: "", empty: true });
     const oversized = validateMathLatex("a".repeat(MAX_MATH_LATEX_LENGTH + 1));
     expect(oversized.ok).toBe(false);
-    expect(oversized).toEqual({
+    expect(oversized).toStrictEqual({
       ok: false,
       latex: "a".repeat(MAX_MATH_LATEX_LENGTH),
       reason: `数式が長すぎます（${MAX_MATH_LATEX_LENGTH}文字以内）`,
@@ -65,27 +65,27 @@ describe("math-model", () => {
   });
 
   it("splits valid inline math while preserving currency and escaped dollars", () => {
-    expect(splitInlineMathText("質量 $E = mc^2$ と運動量 $p = mv$ です")).toEqual([
+    expect(splitInlineMathText("質量 $E = mc^2$ と運動量 $p = mv$ です")).toStrictEqual([
       { kind: "text", value: "質量 " },
       { kind: "inlineMath", latex: "E = mc^2" },
       { kind: "text", value: " と運動量 " },
       { kind: "inlineMath", latex: "p = mv" },
       { kind: "text", value: " です" },
     ]);
-    expect(splitInlineMathText("価格は $10 と $20 です")).toEqual([
+    expect(splitInlineMathText("価格は $10 と $20 です")).toStrictEqual([
       { kind: "text", value: "価格は $10 と $20 です" },
     ]);
-    expect(splitInlineMathText("$10+$20")).toEqual([{ kind: "text", value: "$10+$20" }]);
-    expect(splitInlineMathText("escaped \\$x^2\\$ stays text")).toEqual([
+    expect(splitInlineMathText("$10+$20")).toStrictEqual([{ kind: "text", value: "$10+$20" }]);
+    expect(splitInlineMathText("escaped \\$x^2\\$ stays text")).toStrictEqual([
       { kind: "text", value: "escaped \\$x^2\\$ stays text" },
     ]);
-    expect(splitInlineMathText("$$block$$ stays untouched")).toEqual([
+    expect(splitInlineMathText("$$block$$ stays untouched")).toStrictEqual([
       { kind: "text", value: "$$block$$ stays untouched" },
     ]);
   });
 
   it("creates normalized inlineMath content payload", () => {
-    expect(createInlineMathContent("a + b\u0000")).toEqual({
+    expect(createInlineMathContent("a + b\u0000")).toStrictEqual({
       type: "inlineMath",
       props: { latex: "a + b" },
     });

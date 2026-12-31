@@ -291,7 +291,7 @@ it.for([
   await expect
     .element(page.getByRole("button", { name: "この端末を承認" }))
     .not.toBeInTheDocument();
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual(["/api/devices"]);
 });
 
 function DialogFromLocation() {
@@ -343,14 +343,14 @@ it("uses an approval link only to select the exact pending device before confirm
   await expect
     .element(page.getByText("新しい端末から直接受け取ったリンクであることを確認してください。"))
     .toBeVisible();
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/devices"]);
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual(["/api/devices"]);
   await page.getByRole("button", { name: "この端末を承認" }).click();
   const confirmation = page.getByRole("textbox", { name: "承認確認情報", exact: true });
   await expect.element(confirmation).toBeVisible();
   expect(textareaValue(confirmation.element())).toMatch(/^.+\..+\..+\..+$/);
   await expect
     .poll(() => fetch.mock.calls.map(([url]) => url))
-    .toEqual([
+    .toStrictEqual([
       "/api/devices",
       "/api/auth/reauth/options",
       "/api/auth/reauth/verify",
@@ -421,7 +421,7 @@ it("approves only the pending browser whose full request was entered, even when 
   expect(textareaValue(confirmation.element())).toMatch(/^.+\..+\..+\..+$/);
   await expect.element(input).toHaveValue("");
   await expect.element(approveFirst).toBeDisabled();
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual([
     "/api/devices",
     "/api/sessions",
     "/api/sessions/events",
@@ -451,7 +451,7 @@ it("loads approved devices and sessions without refetching on unrelated vault ch
   await expect.element(page.getByRole("button", { name: "承認", exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "失効", exact: true })).toBeVisible();
   flushSync(() => useVault.setState({ syncStatus: "同期済み", pending: 3 }));
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual([
     "/api/devices",
     "/api/sessions",
     "/api/sessions/events",
@@ -478,7 +478,7 @@ it("disables conflicting sync actions until the current session action finishes"
   await vi.waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/logout"));
   await expect.element(stop).toBeDisabled();
   await expect.element(sync).toBeDisabled();
-  expect(useVault.getState().session).toEqual(session);
+  expect(useVault.getState().session).toStrictEqual(session);
   expect(close).not.toHaveBeenCalled();
   logoutResponse.resolve(Response.json({ ok: true }));
   await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
@@ -503,7 +503,7 @@ it("lets a pending device stop cloud sync and return to reconnect or account swi
     )
     .toBeVisible();
   expect(useVault.getState()).toMatchObject({ session: null });
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/logout"]);
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual(["/api/logout"]);
 });
 
 it("ends the current browser's revoked session without refetching protected data or reporting an error", async () => {
@@ -534,7 +534,7 @@ it("ends the current browser's revoked session without refetching protected data
     session: null,
     error: "",
   });
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual([
     "/api/devices",
     "/api/sessions",
     "/api/sessions/events",
@@ -739,5 +739,5 @@ it("retries security history and ends only the selected session on the same devi
   await page.getByRole("button", { name: "終了", exact: true }).click();
   await expect.element(page.getByText("有効なセッション 1件")).toBeVisible();
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/auth/reauth/verify");
-  expect(useVault.getState().session).toEqual(session);
+  expect(useVault.getState().session).toStrictEqual(session);
 });

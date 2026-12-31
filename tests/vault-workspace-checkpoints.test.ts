@@ -103,8 +103,8 @@ it("imports authenticated successors on independent owner devices and rejects a 
     const third = await successor(second, a);
     await accept(storeA, a, third);
     await accept(storeB, b, third);
-    expect(await loadConfirmedWorkspaceCheckpoint(storeA, root.workspaceId)).toEqual(third);
-    expect(await loadConfirmedWorkspaceCheckpoint(storeB, root.workspaceId)).toEqual(third);
+    expect(await loadConfirmedWorkspaceCheckpoint(storeA, root.workspaceId)).toStrictEqual(third);
+    expect(await loadConfirmedWorkspaceCheckpoint(storeB, root.workspaceId)).toStrictEqual(third);
     await expect(accept(storeB, b, root)).rejects.toThrow("巻き戻し");
   } finally {
     await Promise.all([storeA.delete(), storeB.delete()]);
@@ -167,7 +167,7 @@ it("requires a matching local admission to establish the guest's checkpoint", as
     });
     await expect(verify()).rejects.toThrow("参加要求");
     await store.meta.put({ key, value: admission });
-    expect((await verify()).next).toEqual(next);
+    expect((await verify()).next).toStrictEqual(next);
     // A receipt must never replace an existing local anchor on a divergent branch.
     const fork = await signWorkspaceCheckpoint(a.signPrivateKey, {
       ...initial,

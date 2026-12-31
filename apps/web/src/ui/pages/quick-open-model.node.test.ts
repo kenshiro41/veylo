@@ -30,7 +30,7 @@ it("orders empty query by non-current recent pages, then favorites, then hierarc
     matchesSearch: matchesPageSearch,
   });
 
-  expect(result.entries.map((entry) => entry.item.id)).toEqual([
+  expect(result.entries.map((entry) => entry.item.id)).toStrictEqual([
     recent.id,
     fav.id,
     root.id,
@@ -50,7 +50,7 @@ it("orders empty query by non-current recent pages, then favorites, then hierarc
     query: "",
     matchesSearch: matchesPageSearch,
   });
-  expect(single.entries.map((entry) => entry.item.id)).toEqual([root.id]);
+  expect(single.entries.map((entry) => entry.item.id)).toStrictEqual([root.id]);
 });
 
 it("ranks query matches by exact title > prefix > substring > tag > body and breaks ties by recency, favorite, then tree order", () => {
@@ -75,7 +75,7 @@ it("ranks query matches by exact title > prefix > substring > tag > body and bre
     matchesSearch: matchesPageSearch,
   });
 
-  expect(result.entries.map((entry) => entry.item.id)).toEqual([
+  expect(result.entries.map((entry) => entry.item.id)).toStrictEqual([
     exactHit.id,
     prefixRecent.id,
     prefixFav.id,
@@ -149,7 +149,7 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
   history.record({ ...base, selected: "p-3" });
   history.record({ ...base, selected: "p-1" });
   history.record({ ...base, selected: "p-4" });
-  expect(history.ids(base)).toEqual(["p-4", "p-1", "p-3"]);
+  expect(history.ids(base)).toStrictEqual(["p-4", "p-1", "p-3"]);
 
   // Same user but deviceId change invalidates session and clears history synchronously
   const otherDevice = {
@@ -157,13 +157,13 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
     selected: "p-4",
     session: { userId: "acc-1", deviceId: "dev-2", approved: true },
   };
-  expect(history.ids(otherDevice)).toEqual([]);
+  expect(history.ids(otherDevice)).toStrictEqual([]);
   history.record(otherDevice);
-  expect(history.ids(otherDevice)).toEqual([]);
+  expect(history.ids(otherDevice)).toStrictEqual([]);
   history.record(otherDevice);
-  expect(history.ids(otherDevice)).toEqual([]);
+  expect(history.ids(otherDevice)).toStrictEqual([]);
   history.record({ ...otherDevice, selected: "p-5" });
-  expect(history.ids(otherDevice)).toEqual(["p-5"]);
+  expect(history.ids(otherDevice)).toStrictEqual(["p-5"]);
 
   // Same user and device but approved true -> false invalidates session and clears history synchronously
   const revoked = {
@@ -171,9 +171,9 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
     selected: "p-5",
     session: { userId: "acc-1", deviceId: "dev-2", approved: false },
   };
-  expect(history.ids(revoked)).toEqual([]);
+  expect(history.ids(revoked)).toStrictEqual([]);
   history.record(revoked);
-  expect(history.ids(revoked)).toEqual([]);
+  expect(history.ids(revoked)).toStrictEqual([]);
 
   // Same user and device becoming approved (false -> true) does not drop newly recorded history
   history.record({ ...revoked, selected: "p-6" });
@@ -183,19 +183,19 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
     session: { userId: "acc-1", deviceId: "dev-2", approved: true },
   };
   history.record(reapproved);
-  expect(history.ids(reapproved)).toEqual(["p-6"]);
+  expect(history.ids(reapproved)).toStrictEqual(["p-6"]);
 
   // Dropping session to null while open clears history synchronously
   const signedOut = { ...reapproved, session: null };
-  expect(history.ids(signedOut)).toEqual([]);
+  expect(history.ids(signedOut)).toStrictEqual([]);
   history.record(signedOut);
-  expect(history.ids(signedOut)).toEqual([]);
+  expect(history.ids(signedOut)).toStrictEqual([]);
 
   // Workspace switch resets history immediately
   const ws2 = { ...base, workspaceId: "ws-2", selected: "p-9" };
-  expect(history.ids(ws2)).toEqual([]);
+  expect(history.ids(ws2)).toStrictEqual([]);
   history.record(ws2);
-  expect(history.ids(ws2)).toEqual(["p-9"]);
+  expect(history.ids(ws2)).toStrictEqual(["p-9"]);
 
   // Account switch resets history
   const acc2 = {
@@ -204,19 +204,19 @@ it("tracks unlocked recent page IDs and clears them on lock, workspace switch, a
     session: { userId: "acc-2", deviceId: "dev-9", approved: true },
     selected: "p-10",
   };
-  expect(history.ids(acc2)).toEqual([]);
+  expect(history.ids(acc2)).toStrictEqual([]);
   history.record(acc2);
-  expect(history.ids(acc2)).toEqual(["p-10"]);
+  expect(history.ids(acc2)).toStrictEqual(["p-10"]);
 
   // Lock clears history
   history.record({ ...acc2, phase: "locked", selected: null });
-  expect(history.ids(acc2)).toEqual([]);
+  expect(history.ids(acc2)).toStrictEqual([]);
 
   // Explicit clear empties history
   history.record(base);
-  expect(history.ids(base)).toEqual(["p-1"]);
+  expect(history.ids(base)).toStrictEqual(["p-1"]);
   history.clear();
-  expect(history.ids(base)).toEqual([]);
+  expect(history.ids(base)).toStrictEqual([]);
 });
 
 function makeShortcutEvent(init: Partial<QuickOpenShortcutEvent> = {}): QuickOpenShortcutEvent {

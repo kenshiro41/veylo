@@ -375,7 +375,7 @@ it("invalidates an open V1 page from an independent app iframe executing connect
         phase: useVault.getState().phase,
         pendingVersion: useVault.getState().pendingKeys?.version,
       }))
-      .toEqual({ phase: "locked", pendingVersion: 2 });
+      .toStrictEqual({ phase: "locked", pendingVersion: 2 });
     expect(await isEditorLockAvailable()).toBe(true);
 
     const readStarted = createDeferred();

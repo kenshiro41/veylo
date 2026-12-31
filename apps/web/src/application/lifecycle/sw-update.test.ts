@@ -160,7 +160,7 @@ it("surfaces waiting worker as available without skipping waiting or reloading",
   });
 
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({
+    expect(useAppUpdate.getState()).toStrictEqual({
       status: "available",
       targetGeneration: gen2,
       controllerSwitched: false,
@@ -233,7 +233,7 @@ it("defers reload when unsaved changes, save failures, or mid-flush re-edits occ
   });
   await vi.waitFor(() => expect(useAppUpdate.getState().status).toBe("available"));
   expect(await applyAppUpdate()).toBe(false);
-  expect(useAppUpdate.getState()).toEqual({
+  expect(useAppUpdate.getState()).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: false,
@@ -244,7 +244,7 @@ it("defers reload when unsaved changes, save failures, or mid-flush re-edits occ
   expect(lockForReload).not.toHaveBeenCalled();
 
   vault.patch({ unsaved: 0, saveFailed: false });
-  expect(useAppUpdate.getState()).toEqual({
+  expect(useAppUpdate.getState()).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: false,
@@ -256,7 +256,7 @@ it("defers reload when unsaved changes, save failures, or mid-flush re-edits occ
     storage.editSequence += 1;
   });
   expect(await applyAppUpdate()).toBe(false);
-  expect(useAppUpdate.getState()).toEqual({
+  expect(useAppUpdate.getState()).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: false,
@@ -288,13 +288,13 @@ it("does not reload on another tab's controllerchange and auto-aligns when waiti
   });
   await vi.waitFor(() => expect(sw.controller).toBe(waitingMatching));
   expect(reload).not.toHaveBeenCalled();
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 
   // External tab activates gen3 while this tab is still on gen2.
   const external = new MockWorker(gen3, "activated");
   sw.switchController(external);
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({
+    expect(useAppUpdate.getState()).toStrictEqual({
       status: "available",
       targetGeneration: gen3,
       controllerSwitched: true,
@@ -325,7 +325,7 @@ it("reports install failures online and tracks consecutive updates without false
   reg.installing = null;
   failedWorker.setState("redundant");
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
+    expect(useAppUpdate.getState()).toStrictEqual({ status: "failed", dismissed: false }),
   );
   expect(reportError).toHaveBeenCalledWith(
     expect.any(Error),
@@ -345,7 +345,7 @@ it("reports install failures online and tracks consecutive updates without false
   reg.waiting = waitingGen2;
   waitingGen2.setState("installed");
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({
+    expect(useAppUpdate.getState()).toStrictEqual({
       status: "available",
       targetGeneration: gen2,
       controllerSwitched: false,
@@ -362,7 +362,7 @@ it("reports install failures online and tracks consecutive updates without false
   reg.waiting = waitingGen3;
   waitingGen3.setState("installed");
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({
+    expect(useAppUpdate.getState()).toStrictEqual({
       status: "available",
       targetGeneration: gen3,
       controllerSwitched: false,
@@ -395,7 +395,7 @@ it("handles activation timeout safely and cancels reload if user edits before co
   await vi.waitFor(() => expect(useAppUpdate.getState().status).toBe("available"));
   await applyAppUpdate();
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
+    expect(useAppUpdate.getState()).toStrictEqual({ status: "failed", dismissed: false }),
   );
   expect(reportError).toHaveBeenCalledTimes(1);
   expect(reload).not.toHaveBeenCalled();
@@ -415,7 +415,7 @@ it("handles activation timeout safely and cancels reload if user edits before co
   };
   await applyAppUpdate();
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({
+    expect(useAppUpdate.getState()).toStrictEqual({
       status: "available",
       targetGeneration: gen2,
       controllerSwitched: true,
@@ -450,7 +450,7 @@ it("safely ignores an undefined navigator.serviceWorker property (e.g., blocked 
   stop = startServiceWorkerUpdates({ reportError, onRegisterError });
   expect(reportError).not.toHaveBeenCalled();
   expect(onRegisterError).not.toHaveBeenCalled();
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 });
 
 function createDeferred<T>() {
@@ -491,7 +491,7 @@ it("safely ignores register() resolving to undefined without reporting an error"
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(reportError).not.toHaveBeenCalled();
   expect(onRegisterError).not.toHaveBeenCalled();
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 });
 
 it.for([
@@ -548,7 +548,7 @@ it.for([
       }),
     );
     expect(sw.register).toHaveBeenCalledTimes(1);
-    expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+    expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 
     dispatch();
 
@@ -556,7 +556,7 @@ it.for([
     expect(onRegisterError).toHaveBeenCalledTimes(1);
     expect(reload).not.toHaveBeenCalled();
     expect(lockForReload).not.toHaveBeenCalled();
-    expect(vault.getState()).toEqual({ phase: "open", unsaved: 1, saveFailed: false });
+    expect(vault.getState()).toStrictEqual({ phase: "open", unsaved: 1, saveFailed: false });
 
     // Once registered, recovery events trigger update() instead of re-registering.
     currentTime += 60_000;
@@ -574,7 +574,7 @@ it.for([
     reg.waiting = nextWorker;
     nextWorker.setState("installed");
     await vi.waitFor(() =>
-      expect(useAppUpdate.getState()).toEqual({
+      expect(useAppUpdate.getState()).toStrictEqual({
         status: "available",
         targetGeneration: gen2,
         controllerSwitched: false,
@@ -764,7 +764,7 @@ it("does not retry or attach listeners after monitoring is stopped", async () =>
   lateReg.waiting = nextWorker;
   nextWorker.setState("installed");
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 
   const failingSw = new MockSwContainer(new MockRegistration(), current);
   const pendingReject = createDeferred<MockRegistration>();
@@ -815,7 +815,7 @@ it("does not repeat register() after register() resolves to undefined", async ()
   expect(register).toHaveBeenCalledTimes(1);
   expect(reportError).not.toHaveBeenCalled();
   expect(onRegisterError).not.toHaveBeenCalled();
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 });
 
 it("recovers from failed state on retry when active worker is current or switched, and keeps failed when no active worker exists", async () => {
@@ -850,7 +850,7 @@ it("recovers from failed state on retry when active worker is current or switche
   reg.installing = null;
   failedWorker.setState("redundant");
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
+    expect(useAppUpdate.getState()).toStrictEqual({ status: "failed", dismissed: false }),
   );
   expect(reportError).toHaveBeenCalledWith(
     expect.objectContaining({ message: "SW_INSTALL_REDUNDANT:HTML_GENERATION_MISMATCH" }),
@@ -859,7 +859,7 @@ it("recovers from failed state on retry when active worker is current or switche
 
   // Retry when server no longer has a newer SW and active worker matches document generation -> idle.
   await checkForAppUpdate();
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 
   // Retry when failed and active worker has already moved to a newer generation -> available (reload).
   useAppUpdate.setState({ status: "failed", dismissed: false });
@@ -867,7 +867,7 @@ it("recovers from failed state on retry when active worker is current or switche
   reg.active = switched;
   sw.controller = switched;
   await checkForAppUpdate();
-  expect(useAppUpdate.getState()).toEqual({
+  expect(useAppUpdate.getState()).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: true,
@@ -879,7 +879,7 @@ it("recovers from failed state on retry when active worker is current or switche
   reg.active = null;
   sw.controller = null;
   await checkForAppUpdate();
-  expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "failed", dismissed: false });
 });
 
 it("avoids false install failure when worker transitions straight to activating, ignores invalid error reasons, and handles waiting workers after hard reload", async () => {
@@ -907,7 +907,7 @@ it("avoids false install failure when worker transitions straight to activating,
     storage: createStorageMock(),
   });
   await vi.waitFor(() => expect(sw.controller).toBe(waitingMatching));
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 
   // Worker skips "installed" callback and reaches "activating" before becoming redundant -> not a failure.
   const fastWorker = new MockWorker(gen3, "installing");
@@ -918,7 +918,7 @@ it("avoids false install failure when worker transitions straight to activating,
   fastWorker.setState("redundant");
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(reportError).not.toHaveBeenCalled();
-  expect(useAppUpdate.getState()).toEqual({ status: "idle" });
+  expect(useAppUpdate.getState()).toStrictEqual({ status: "idle" });
 
   // Invalid characters in VEYLO_SW_INSTALL_ERROR reason are ignored and fall back to SW_INSTALL_REDUNDANT.
   const badWorker = new MockWorker(gen3, "installing");
@@ -933,7 +933,7 @@ it("avoids false install failure when worker transitions straight to activating,
   reg.installing = null;
   badWorker.setState("redundant");
   await vi.waitFor(() =>
-    expect(useAppUpdate.getState()).toEqual({ status: "failed", dismissed: false }),
+    expect(useAppUpdate.getState()).toStrictEqual({ status: "failed", dismissed: false }),
   );
   expect(reportError).toHaveBeenCalledWith(
     expect.objectContaining({ message: "SW_INSTALL_REDUNDANT" }),

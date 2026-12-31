@@ -56,16 +56,16 @@ function mockDoc(
 
 describe("findTextMatches", () => {
   it("matches ASCII case-insensitively and Japanese substrings without overlap", () => {
-    expect(findTextMatches("Veylo veylo VEYLO", "veylo")).toEqual([
+    expect(findTextMatches("Veylo veylo VEYLO", "veylo")).toStrictEqual([
       { start: 0, end: 5 },
       { start: 6, end: 11 },
       { start: 12, end: 17 },
     ]);
-    expect(findTextMatches("ああああ", "ああ")).toEqual([
+    expect(findTextMatches("ああああ", "ああ")).toStrictEqual([
       { start: 0, end: 2 },
       { start: 2, end: 4 },
     ]);
-    expect(findTextMatches("暗号化ノートと暗号鍵", "暗号")).toEqual([
+    expect(findTextMatches("暗号化ノートと暗号鍵", "暗号")).toStrictEqual([
       { start: 0, end: 2 },
       { start: 7, end: 9 },
     ]);
@@ -74,13 +74,13 @@ describe("findTextMatches", () => {
   it("handles Unicode characters whose lowercase expands UTF-16 length without out-of-bounds offsets", () => {
     const text = "\u0130stanbul alpha";
     const matches = findTextMatches(text, "alpha");
-    expect(matches).toEqual([{ start: 9, end: 14 }]);
+    expect(matches).toStrictEqual([{ start: 9, end: 14 }]);
     expect(text.slice(matches[0].start, matches[0].end)).toBe("alpha");
   });
 
   it("returns empty array for empty query or empty text", () => {
-    expect(findTextMatches("abc", "")).toEqual([]);
-    expect(findTextMatches("", "abc")).toEqual([]);
+    expect(findTextMatches("abc", "")).toStrictEqual([]);
+    expect(findTextMatches("", "abc")).toStrictEqual([]);
   });
 });
 
@@ -93,7 +93,7 @@ describe("findBodyMatches and findPageMatches", () => {
         node: textblockNode([textNode("暗号"), textNode("化ノート")]),
       },
     ]);
-    expect(findBodyMatches(doc, "暗号化")).toEqual([
+    expect(findBodyMatches(doc, "暗号化")).toStrictEqual([
       { kind: "body", from: 11, to: 14, replaceable: true },
     ]);
   });
@@ -105,8 +105,8 @@ describe("findBodyMatches and findPageMatches", () => {
         node: textblockNode([textNode("foo"), inlineBreakNode(), textNode("bar")]),
       },
     ]);
-    expect(findBodyMatches(doc, "foobar")).toEqual([]);
-    expect(findBodyMatches(doc, "bar")).toEqual([
+    expect(findBodyMatches(doc, "foobar")).toStrictEqual([]);
+    expect(findBodyMatches(doc, "bar")).toStrictEqual([
       { kind: "body", from: 10, to: 13, replaceable: true },
     ]);
   });
@@ -126,7 +126,7 @@ describe("findBodyMatches and findPageMatches", () => {
       },
     ]);
     // "詳細は " has length 4, so mentionNode is at contentStart (11) + 4 = 15..16
-    expect(findBodyMatches(doc, "最新ガイド", resolvePageTitle)).toEqual([
+    expect(findBodyMatches(doc, "最新ガイド", resolvePageTitle)).toStrictEqual([
       { kind: "body", from: 15, to: 16, replaceable: false },
     ]);
   });
@@ -137,7 +137,7 @@ describe("findBodyMatches and findPageMatches", () => {
       { pos: 20, node: textblockNode([textNode("詳細設計")]) },
     ]);
     const matches = findPageMatches("設計レビュー", doc, "設計");
-    expect(matches).toEqual([
+    expect(matches).toStrictEqual([
       { kind: "title", start: 0, end: 2 },
       { kind: "body", from: 2, to: 4, replaceable: true },
       { kind: "body", from: 23, to: 25, replaceable: true },
@@ -175,7 +175,7 @@ describe("navigation and title highlight splitting", () => {
   it("splits title text into plain, match, and active segments", () => {
     const title = "検索テストと検索結果";
     const matches = findTitleMatches(title, "検索");
-    expect(splitTitleHighlights(title, matches, matches[1])).toEqual([
+    expect(splitTitleHighlights(title, matches, matches[1])).toStrictEqual([
       { key: 0, text: "検索", state: "match" },
       { key: 2, text: "テストと", state: "plain" },
       { key: 6, text: "検索", state: "active" },

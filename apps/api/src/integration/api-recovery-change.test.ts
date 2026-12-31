@@ -89,7 +89,7 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
   env.WORKSPACE_KEY_DISTRIBUTION = "review";
   expect((await withWraps(wrap, wrap)).status).toBe(400);
   expect((await withWraps(wrap)).status).toBe(403);
-  expect(await result(await call(path))).toEqual({ status: 200, body: null });
+  expect(await result(await call(path))).toStrictEqual({ status: 200, body: null });
   expect((await call(path, { expectedUserId: crypto.randomUUID() })).status).toBe(400);
   expect((await call(path, start)).status).toBe(200);
   expect((await call("/keys", rotation)).status).toBe(400);
@@ -157,7 +157,7 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
   ).toBe(true);
 
   const responses = await Promise.all([call("/keys", body), call("/keys", body)]);
-  expect(responses.map((r) => r.status).toSorted((a, b) => a - b)).toEqual([200, 409]);
+  expect(responses.map((r) => r.status).toSorted((a, b) => a - b)).toStrictEqual([200, 409]);
   expect(await db.consumeChallenge(challengeId, "device-recover")).toBeUndefined();
   expect(
     await db.recoverPendingDevice(userId, pending, {
@@ -170,8 +170,8 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
   expect((await db.deviceById(userId, pending))?.status).toBe("pending");
   const current = await db.account(userId);
   expect(current).toMatchObject({ recoveryPublicKey, bundleVersion: 2, accessKeyVersion: 2 });
-  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
-  expect(await result(await call(path))).toEqual({
+  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toStrictEqual(grant);
+  expect(await result(await call(path))).toStrictEqual({
     status: 200,
     body: {
       userId,
@@ -183,7 +183,9 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
   });
   const committed = requireValue(current).bundle;
   await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
-  expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toEqual(next.vakBytes);
+  expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toStrictEqual(
+    next.vakBytes,
+  );
 
   const attempt = async (key: string) => {
     const raw = crypto.randomUUID();
@@ -223,11 +225,11 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
       ),
     );
   };
-  expect(await attempt(recoveryKey)).toEqual({
+  expect(await attempt(recoveryKey)).toStrictEqual({
     status: 400,
     body: { error: "RECOVERY_KEY_INVALID" },
   });
-  expect(await attempt(nextRecoveryKey)).toEqual({
+  expect(await attempt(nextRecoveryKey)).toStrictEqual({
     status: 200,
     body: { approved: true, revokedOtherDevices: false },
   });

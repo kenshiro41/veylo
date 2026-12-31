@@ -145,7 +145,7 @@ it("keeps page availability after empty selection history when backup receives b
   await expect.poll(() => cursors).toContain(1);
   await runtime.syncDone;
   expect(useVault.getState().uncachedPages.has(remote.id)).toBe(false);
-  expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toEqual(
+  expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toStrictEqual(
     remote.blocks,
   );
 });
@@ -161,7 +161,7 @@ it("keeps page availability after empty selection history when backup misses bod
   await expect.poll(() => cursors).toContain(0);
   await runtime.syncDone;
   expect(useVault.getState().uncachedPages.has(remote.id)).toBe(true);
-  expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toEqual([]);
+  expect(useVault.getState().items.find(({ id }) => id === remote.id)?.blocks).toStrictEqual([]);
 });
 
 it("stops backup when the vault locks during the last pull", async () => {
@@ -176,7 +176,7 @@ it("stops backup when the vault locks during the last pull", async () => {
   });
   try {
     await expect(backup(initial.recoveryKey)).rejects.toThrow("保管庫はロックされています");
-    expect(useVault.getState().items).toEqual([]);
+    expect(useVault.getState().items).toStrictEqual([]);
     expect(runtime.socket).toBeUndefined();
     expect(runtime.stopWatching).toBeUndefined();
   } finally {
@@ -210,12 +210,12 @@ it("pulls durable history for changes missed by notifications and ignores older 
   const { send, stop } = watch();
   try {
     send(await status(4, [personalWorkspace()]));
-    await expect.poll(() => useVault.getState().items).toEqual([item]);
+    await expect.poll(() => useVault.getState().items).toStrictEqual([item]);
     send({ type: "sync", pageId: item.id, cursor: 4 });
     send({ type: "sync", pageId: item.id, cursor: 2 });
     send(await status(4, [personalWorkspace()]));
     await expect.poll(async () => (await currentDb().meta.get("cursor"))?.value).toBe(4);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/sync?cursor=0"]);
+    expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/sync?cursor=0"]);
   } finally {
     stop();
   }
@@ -234,7 +234,7 @@ it("refreshes only the changed key bundle and rejects a later key-version rollba
     send(await status(0, [personalWorkspace()]));
     await expect.poll(() => useVault.getState().error).toContain("巻き戻し");
     expect((await currentDb().meta.get("keyVersion"))?.value).toBe(2);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/keys"]);
+    expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/keys", "/api/keys"]);
     version = 2;
     await syncNow();
   } finally {
@@ -247,13 +247,15 @@ it("flushes before revocation without sending the draft", async () => {
   onTestFinished(cleanup);
   send(await status(0, [personalWorkspace()]));
   await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
-  expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([personalWorkspace().id]);
-  expect(useVault.getState().items).toEqual([]);
+  expect(useVault.getState().workspaces.map((entry) => entry.id)).toStrictEqual([
+    personalWorkspace().id,
+  ]);
+  expect(useVault.getState().items).toStrictEqual([]);
   const queue = await currentDb().queue.toArray();
   expect(queue).toHaveLength(1);
   expect(queue[0].item.vaultId).toBe(workspace.id);
   expect(await decryptItem(key, queue[0].item)).toMatchObject({ title: "Offline draft" });
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/workspaces"]);
 });
 
 it("flushes before revocation without sending the draft on quota failure", async () => {
@@ -261,12 +263,14 @@ it("flushes before revocation without sending the draft on quota failure", async
   onTestFinished(cleanup);
   send(await status(0, [personalWorkspace()]));
   await expect.poll(() => useVault.getState().workspaceId).toBe(personalWorkspace().id);
-  expect(useVault.getState().workspaces.map((entry) => entry.id)).toEqual([personalWorkspace().id]);
-  expect(useVault.getState().items).toEqual([]);
+  expect(useVault.getState().workspaces.map((entry) => entry.id)).toStrictEqual([
+    personalWorkspace().id,
+  ]);
+  expect(useVault.getState().items).toStrictEqual([]);
   const queue = await currentDb().queue.toArray();
-  expect(queue).toEqual(previous);
+  expect(queue).toStrictEqual(previous);
   expect(useVault.getState().error).toContain("破棄");
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces"]);
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/workspaces"]);
 });
 
 it("checks history when a saved ACK is newer than the server head and the pull cursor", async () => {
@@ -280,7 +284,7 @@ it("checks history when a saved ACK is newer than the server head and the pull c
     send(await status(0, [personalWorkspace()]));
     await expect.poll(() => useVault.getState().error).toContain("同期履歴の欠落");
     expect(await currentDb().meta.get("cursor")).toBeUndefined();
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/sync?cursor=0"]);
+    expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/sync?cursor=0"]);
   } finally {
     stop();
   }
@@ -308,7 +312,7 @@ it.for([false, true])(
       await expect
         .poll(async () => (await currentDb().attachments.get(asset.id))?.uploaded)
         .toBe(1);
-      expect(uploaded).toEqual([`/api/files/${asset.id}`]);
+      expect(uploaded).toStrictEqual([`/api/files/${asset.id}`]);
       await expect.poll(() => useVault.getState().pending).toBe(0);
     } finally {
       stop();
@@ -378,7 +382,7 @@ it.for([false, true])(
       await expect
         .poll(async () => (await currentDb().attachments.get(viewerAsset.id))?.uploaded)
         .toBe(1);
-      expect(uploaded).toEqual([`/api/files/${viewerAsset.id}`]);
+      expect(uploaded).toStrictEqual([`/api/files/${viewerAsset.id}`]);
       expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(0);
     } finally {
       stop();
@@ -424,17 +428,17 @@ it.for([false, true])(
     await save(fresh);
     await syncStatus(heartbeat, current.id, current.id);
     await runtime.syncDone;
-    expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
+    expect(events.map(({ item }) => item.id)).toStrictEqual([fresh.id]);
     expect(fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`)).toHaveLength(0);
-    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
-      old.id,
-    ]);
+    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toStrictEqual(
+      [old.id],
+    );
     expect((await currentDb().attachments.get(asset.id))?.uploaded).toBe(0);
     const newScope = workspaceDraftScope(
       { ...current, membershipId: crypto.randomUUID() },
       initial.bundle.id,
     );
-    expect(await pendingWorkspaceAttachments(currentDb(), current.id, newScope)).toEqual([
+    expect(await pendingWorkspaceAttachments(currentDb(), current.id, newScope)).toStrictEqual([
       { id: asset.id, asset, uploaded: 0 },
     ]);
   },

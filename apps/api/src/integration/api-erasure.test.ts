@@ -82,7 +82,7 @@ it("requires the matching account, a dedicated rotation and exact targets before
         false,
       ),
     ),
-  ).toEqual({ status: 200, body: { status: "complete" } });
+  ).toStrictEqual({ status: 200, body: { status: "complete" } });
 });
 it("fails closed without a separate recovery ledger", async () => {
   await setup();

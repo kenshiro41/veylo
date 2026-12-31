@@ -9,7 +9,7 @@ it("round-trips every byte through unpadded URL-safe base64 including empty inpu
     Uint8Array.from({ length: 256 }, (_, i) => i),
   ]) {
     expect(encode(bytes)).toMatch(/^[A-Za-z0-9_-]*$/);
-    expect(decode(encode(bytes))).toEqual(bytes);
+    expect(decode(encode(bytes))).toStrictEqual(bytes);
   }
   expect(encode(new Uint8Array([251, 255]))).toBe("-_8");
 });

@@ -96,7 +96,7 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   expect(item.revisionId).toBe(pending.id);
   expect(item.deleted).toBe(true);
   const current = requireValue(runtime.keys.get(vaultId));
-  expect(await decryptItem(current, item)).toEqual(page);
+  expect(await decryptItem(current, item)).toStrictEqual(page);
   await expect(decryptItem(old, item)).rejects.toThrow();
   const ref = { ...item, navigation: requireValue(item.navigation) };
   expect(await decryptPageMetadata(current, ref)).toMatchObject({ id: page.id });
@@ -119,8 +119,10 @@ it("preserves a concurrent local edit and does not report migration complete", a
     { ...migration, validate: () => store.save(draft, head.item.revisionId) },
     async () => {},
   );
-  expect((await store.items.get(page.id))?.item).toEqual(draft);
-  expect((await store.queueByVault(vaultId)).map((row) => row.id)).toEqual([draft.revisionId]);
+  expect((await store.items.get(page.id))?.item).toStrictEqual(draft);
+  expect((await store.queueByVault(vaultId)).map((row) => row.id)).toStrictEqual([
+    draft.revisionId,
+  ]);
   expect(await store.meta.get(marker)).toBeDefined();
 });
 

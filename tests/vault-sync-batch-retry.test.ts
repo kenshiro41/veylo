@@ -64,15 +64,15 @@ it.for(["HTTP", "WebSocket"] as const)(
       runtime.socket = undefined;
     });
     await expect(syncNow()).rejects.toThrow("interrupted");
-    expect(completed).toEqual([]);
+    expect(completed).toStrictEqual([]);
     await syncNow();
-    expect(cursors).toEqual([2, 5, 5]);
-    expect(completed[0]).toEqual(["A", "B", "Updated"]);
+    expect(cursors).toStrictEqual([2, 5, 5]);
+    expect(completed[0]).toStrictEqual(["A", "B", "Updated"]);
     expect(useVault.getState().syncStatus).toBe("同期済み");
 
     const fullRead = vi.spyOn(db, "itemsByVault");
     await syncNow();
-    expect(cursors).toEqual([2, 5, 5, 6]);
+    expect(cursors).toStrictEqual([2, 5, 5, 6]);
     expect(fullRead).not.toHaveBeenCalled();
   },
 );

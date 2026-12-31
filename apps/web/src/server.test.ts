@@ -25,7 +25,7 @@ it.for(["/api", "/api/me"])("delegates %s with the original bindings and context
   const request = new Request(`https://vault.example.org${path}`);
   const bindings = env("https://vault.example.org");
   const response = await server.fetch(request, bindings, context);
-  expect(await response.json()).toEqual({ ok: true });
+  expect(await response.json()).toStrictEqual({ ok: true });
   expect(handlers.api).toHaveBeenCalledExactlyOnceWith(request, bindings, context);
   expect(handlers.html).not.toHaveBeenCalled();
 });

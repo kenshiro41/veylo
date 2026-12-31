@@ -117,7 +117,7 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   expect(await target.currentApprovalRequestId(session)).toBeNull();
   expect(await target.registerApprovalRequest(session, input)).toBe(true);
   expect(await target.currentApprovalRequestId(session)).toBe(id);
-  expect(await approver.approvalRequest(userId, id)).toEqual({
+  expect(await approver.approvalRequest(userId, id)).toStrictEqual({
     request: input.request,
     requestMac: input.requestMac,
   });
@@ -136,7 +136,7 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   const grant = await target.getDeviceGrant(userId, deviceId);
   const receipt = await target.approvalReceipt(session, id);
   expect(receipt?.receipt?.grantId).toBe(grant?.grant.id);
-  expect(await target.approvalReceipt(session, id)).toEqual(receipt);
+  expect(await target.approvalReceipt(session, id)).toStrictEqual(receipt);
   const next = {
     ...rotation(f.user),
     deviceId,
@@ -146,7 +146,7 @@ it("commits one QR/link request with a single grant and resumes receipt reads af
   expect(await target.rotateSession(next)).toBe(true);
   expect(await target.approvalReceipt(session, id)).toBeUndefined();
   const fresh = new D1AccountRepository(d1, next.nextId);
-  expect(await fresh.approvalReceipt({ ...session, id: next.nextId }, id)).toEqual(receipt);
+  expect(await fresh.approvalReceipt({ ...session, id: next.nextId }, id)).toStrictEqual(receipt);
   expect(await approver.approvalRequest(userId, id)).toBeUndefined();
   expect(await approver.approveDevice(userId, deviceId, approval(f, id, true))).toBe(false);
 });
@@ -163,7 +163,7 @@ it("reissues an approved but unverified target and invalidates old receipts and 
   expect(await target.registerApprovalRequest(session, registration(f, second, null))).toBe(false);
   const renewal = registration(f, second, first);
   expect(await target.registerApprovalRequest(session, renewal)).toBe(true);
-  expect(await approver.approvalRequest(userId, second)).toEqual({
+  expect(await approver.approvalRequest(userId, second)).toStrictEqual({
     request: renewal.request,
     requestMac: renewal.requestMac,
   });
@@ -199,7 +199,7 @@ it("rejects stale target sessions, expired requests, and substituted keys", asyn
   const duplicate = registration(f, id, id);
   duplicate.requestMac = "C".repeat(42) + "A";
   expect(await target.registerApprovalRequest(session, duplicate)).toBe(false);
-  expect(await approver.approvalRequest(userId, id)).toEqual({
+  expect(await approver.approvalRequest(userId, id)).toStrictEqual({
     request: initial.request,
     requestMac: initial.requestMac,
   });

@@ -221,7 +221,7 @@ it("keeps a concurrent edit deleted until explicit restore and resends the resto
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(requireValue(events.at(-1)).item.deleted).toBe(true);
-  expect(useVault.getState().items).toEqual([]);
+  expect(useVault.getState().items).toStrictEqual([]);
   await restoreTrash(requireValue((await listTrash())[0]));
   drop = true;
   await expect(syncNow()).rejects.toThrow("Simulated network drop");
@@ -333,7 +333,7 @@ it("quarantines corrupt compressed payloads, unknown versions, and decompression
     mockApi(createSingleEventHandler(ev));
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect((await currentDb().items.get(item.id))?.item).toEqual(baseRow.item);
+    expect((await currentDb().items.get(item.id))?.item).toStrictEqual(baseRow.item);
     expect(useVault.getState().error).toContain("隔離");
   }
 
@@ -410,7 +410,7 @@ it("upgrades queued v2 items during key rotation and restores mixed v2/legacy ba
   expect(restored.keyVersion).toBe(2);
   expect(await decryptItem(k2, restored)).toMatchObject({ title: itemLegacy.title });
   const titles = useVault.getState().items.map((page) => page.title);
-  expect(titles).toEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));
+  expect(titles).toStrictEqual(expect.arrayContaining(["v2 page", "legacy page", "v2 rotated"]));
   rotatedKeys.clear();
 });
 

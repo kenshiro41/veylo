@@ -72,7 +72,7 @@ it("checks the vault on open and routes hints across pages without a Turnstile p
   expect(connection?.ready).toBe(true);
   socket.message({ type: "sync", pageId: crypto.randomUUID(), cursor: 100 });
   socket.message({ type: "sync", pageId: crypto.randomUUID(), cursor: 101 });
-  expect(changed.mock.calls).toEqual([[100], [101]]);
+  expect(changed.mock.calls).toStrictEqual([[100], [101]]);
   await vi.advanceTimersByTimeAsync(59000);
   expect(socket.send).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(1000);
@@ -86,7 +86,7 @@ it("transports encrypted mutations and validates the acknowledgement ID", async 
   const sent = requireValue(connection).push(mutation);
   expect(socket.send).toHaveBeenCalledWith(JSON.stringify(expectedMutationPayload(mutation)));
   socket.message({ type: "ack", mutationId: mutation.id, event });
-  await expect(sent).resolves.toEqual(event);
+  await expect(sent).resolves.toStrictEqual(event);
   expect(changed).not.toHaveBeenCalled();
 });
 it("preserves conflict errors for automatic CRDT reconciliation", async () => {
@@ -120,7 +120,7 @@ it("retries an unacknowledged edit over HTTP during a required socket restart", 
   socket.close(1012, "SYNC_REQUIRED");
   await rejected;
   vi.mocked(fetch).mockResolvedValueOnce(Response.json(event));
-  await expect(requireValue(connection).push(mutation)).resolves.toEqual(event);
+  await expect(requireValue(connection).push(mutation)).resolves.toStrictEqual(event);
   expect(fetch).toHaveBeenCalledWith(
     "/api/sync",
     expect.objectContaining({
@@ -171,7 +171,7 @@ it("retries rate-limited changes after the limit period without reporting an aut
   const retried = requireValue(connection).push(mutation);
   expect(reconnected.send).toHaveBeenCalledWith(JSON.stringify(expectedMutationPayload(mutation)));
   reconnected.message({ type: "ack", mutationId: mutation.id, event });
-  await expect(retried).resolves.toEqual(event);
+  await expect(retried).resolves.toStrictEqual(event);
   expect(failed).not.toHaveBeenCalled();
 });
 it("cancels a rate-limit retry when the page closes", async () => {
@@ -418,7 +418,7 @@ it("keeps the socket usable and retries the same mutation after a budget rejecti
   await expect(sent).rejects.toMatchObject({ status: 429, code: "WRITE_BUDGET_EXCEEDED" });
   const retry = requireValue(connection).push(mutation);
   socket.message({ type: "ack", mutationId: mutation.id, event });
-  await expect(retry).resolves.toEqual(event);
+  await expect(retry).resolves.toStrictEqual(event);
   expect(failed).not.toHaveBeenCalled();
 });
 

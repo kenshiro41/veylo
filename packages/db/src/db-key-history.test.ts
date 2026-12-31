@@ -31,7 +31,7 @@ it("pages personal key history by generation and checks current approval on ever
     return { vaultId: vault.id, keyVersion, segment: historySegment(vault.id, keyVersion) };
   });
 
-  expect(await repository.personalKeyHistory(userId, vault.id, vault.keyVersion)).toEqual([]);
+  expect(await repository.personalKeyHistory(userId, vault.id, vault.keyVersion)).toStrictEqual([]);
   await db.batch([
     db.insert(schema.keyHistorySegments).values(rows.slice(0, 32)),
     db.insert(schema.keyHistorySegments).values(rows.slice(32)),
@@ -39,21 +39,25 @@ it("pages personal key history by generation and checks current approval on ever
 
   const descending = rows.toReversed().map(({ segment }) => segment);
   const first = await repository.personalKeyHistory(userId, vault.id, vault.keyVersion);
-  expect(first).toEqual(descending.slice(0, 32));
-  expect(await repository.personalKeyHistory(userId, vault.id, 9)).toEqual(descending.slice(32));
-  expect(await repository.personalKeyHistory(userId, vault.id, 1)).toEqual([]);
-  expect(await accounts.personalKeyHistory(userId, vault.id, vault.keyVersion)).toEqual([]);
+  expect(first).toStrictEqual(descending.slice(0, 32));
+  expect(await repository.personalKeyHistory(userId, vault.id, 9)).toStrictEqual(
+    descending.slice(32),
+  );
+  expect(await repository.personalKeyHistory(userId, vault.id, 1)).toStrictEqual([]);
+  expect(await accounts.personalKeyHistory(userId, vault.id, vault.keyVersion)).toStrictEqual([]);
   const otherRepository = new D1AccountRepository(d1, other.sessionHash);
-  expect(await otherRepository.personalKeyHistory(userId, vault.id, vault.keyVersion)).toEqual([]);
+  expect(
+    await otherRepository.personalKeyHistory(userId, vault.id, vault.keyVersion),
+  ).toStrictEqual([]);
   expect(
     await otherRepository.personalKeyHistory(other.bundle.id, vault.id, vault.keyVersion),
-  ).toEqual([]);
+  ).toStrictEqual([]);
 
   await db
     .update(schema.devices)
     .set({ status: "revoked" })
     .where(eq(schema.devices.id, owner.deviceId));
-  expect(await repository.personalKeyHistory(userId, vault.id, 9)).toEqual([]);
+  expect(await repository.personalKeyHistory(userId, vault.id, 9)).toStrictEqual([]);
 });
 
 it("excludes a shared vault even from its owner's personal key history", async () => {
@@ -74,7 +78,7 @@ it("excludes a shared vault even from its owner's personal key history", async (
     keyVersion: 2,
     segment: { ...historySegment(id, 2), kind: "workspace" },
   });
-  expect(await repository.personalKeyHistory(userId, id, 2)).toEqual([]);
+  expect(await repository.personalKeyHistory(userId, id, 2)).toStrictEqual([]);
 });
 
 it("publishes the history and generation together across concurrent, stale and failed updates", async () => {
@@ -98,13 +102,13 @@ it("publishes the history and generation together across concurrent, stale and f
   expect(
     await repository.updateKeys(bundle.id, { ...next, vaults: [incomplete, ...remaining] }, 1),
   ).toBeUndefined();
-  expect(await repository.personalKeyHistory(bundle.id, before.id, 102)).toEqual([]);
+  expect(await repository.personalKeyHistory(bundle.id, before.id, 102)).toStrictEqual([]);
   const outcomes = await Promise.all([
     repository.updateKeys(bundle.id, next, 1),
     repository.updateKeys(bundle.id, next, 1),
   ]);
   expect(outcomes.filter(Boolean)).toHaveLength(1);
-  expect(await repository.personalKeyHistory(bundle.id, before.id, 102)).toEqual([archive]);
+  expect(await repository.personalKeyHistory(bundle.id, before.id, 102)).toStrictEqual([archive]);
   expect(await repository.updateKeys(bundle.id, bundle, 2)).toBeUndefined();
 
   const head = historySegment(before.id, 103);
@@ -115,9 +119,12 @@ it("publishes the history and generation together across concurrent, stale and f
   const slot = { vaultId: before.id, keyVersion: 103, segment: head };
   await db.insert(schema.keyHistorySegments).values(slot);
   await expect(repository.updateKeys(bundle.id, following, 2)).rejects.toThrow();
-  expect((await repository.account(bundle.id))?.bundle).toEqual(next);
+  expect((await repository.account(bundle.id))?.bundle).toStrictEqual(next);
   expect((await repository.vault(bundle.id, before.id))?.keyVersion).toBe(102);
   await db.delete(schema.keyHistorySegments).where(eq(schema.keyHistorySegments.keyVersion, 103));
   expect((await repository.updateKeys(bundle.id, following, 2))?.bundleVersion).toBe(3);
-  expect(await repository.personalKeyHistory(bundle.id, before.id, 103)).toEqual([head, archive]);
+  expect(await repository.personalKeyHistory(bundle.id, before.id, 103)).toStrictEqual([
+    head,
+    archive,
+  ]);
 });

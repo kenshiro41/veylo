@@ -60,8 +60,8 @@ async function setup(legacy = false, keyVersion = 1) {
     request,
   );
   const unchanged = async () => {
-    expect((await store.items.get(item.id))?.item).toEqual(local);
-    expect((await store.queueByVault(vault.id)).map((m) => m.id)).toEqual([local.revisionId]);
+    expect((await store.items.get(item.id))?.item).toStrictEqual(local);
+    expect((await store.queueByVault(vault.id)).map((m) => m.id)).toStrictEqual([local.revisionId]);
     expect(request).not.toHaveBeenCalled();
     expect(runtime.syncAgain).toBe(false);
   };
@@ -70,7 +70,7 @@ async function setup(legacy = false, keyVersion = 1) {
 
 it("replaces a compatible conflict with a mutation based on the remote version", async () => {
   const { conflicts, conflict, request, vault } = await setup();
-  expect(await conflicts.mergeConflicts()).toEqual(new Set([conflict.id]));
+  expect(await conflicts.mergeConflicts()).toStrictEqual(new Set([conflict.id]));
   expect(await store.conflicts.count()).toBe(0);
   expect(await store.queueByVault(vault.id)).toMatchObject([
     { baseVersion: 1, item: { id: conflict.id } },
@@ -87,7 +87,7 @@ it.for(["generation", "accountGeneration"] as const)(
     });
     await conflicts.mergeConflicts();
     expect(runtime[field]).toBe(1);
-    expect(await store.conflicts.get(conflict.id)).toEqual(conflict);
+    expect(await store.conflicts.get(conflict.id)).toStrictEqual(conflict);
     await unchanged();
   },
 );
@@ -108,15 +108,15 @@ it.for([
       await store.conflicts.put(replacement);
     });
     await expect(conflicts.mergeConflicts()).rejects.toThrow(message);
-    expect(await store.conflicts.get(conflict.id)).toEqual(replacement);
+    expect(await store.conflicts.get(conflict.id)).toStrictEqual(replacement);
     await unchanged();
   },
 );
 
 it("leaves a legacy snapshot for explicit conflict recovery", async () => {
   const { conflicts, conflict, unchanged } = await setup(true);
-  expect(await conflicts.mergeConflicts()).toEqual(new Set([conflict.id]));
-  expect(await store.conflicts.get(conflict.id)).toEqual(conflict);
+  expect(await conflicts.mergeConflicts()).toStrictEqual(new Set([conflict.id]));
+  expect(await store.conflicts.get(conflict.id)).toStrictEqual(conflict);
   await unchanged();
 });
 
@@ -140,6 +140,6 @@ it.for([
       },
     ],
   });
-  expect(await conflicts.mergeConflicts()).toEqual(new Set());
+  expect(await conflicts.mergeConflicts()).toStrictEqual(new Set());
   await unchanged();
 });

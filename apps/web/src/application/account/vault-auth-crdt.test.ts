@@ -44,7 +44,7 @@ it("unlocks a vault whose first page contains legacy media previews", async () =
   await lockVault();
   await openVault(initial.recoveryKey);
   expect(useVault.getState().phase).toBe("open");
-  expect(readPage(pageDocument(item.id)).blocks).toEqual(snapshot.blocks);
+  expect(readPage(pageDocument(item.id)).blocks).toStrictEqual(snapshot.blocks);
 });
 it("releases temporary CRDT documents when unrelated conflict histories cannot merge", async () => {
   const item = createItem();

@@ -57,12 +57,16 @@ describe("attachment verification", () => {
     await expect(
       verifyAttachment(id, legacy, { ...context, keys: new Map() }),
     ).resolves.toMatchObject({ ok: false, kind: "key-unavailable" });
-    await expect(verifyAttachment(id, legacy, fallback)).resolves.toEqual({
+    await expect(verifyAttachment(id, legacy, fallback)).resolves.toStrictEqual({
       ok: true,
       asset: legacy,
       bytes,
     });
-    await expect(verifyAttachment(id, asset, context)).resolves.toEqual({ ok: true, asset, bytes });
+    await expect(verifyAttachment(id, asset, context)).resolves.toStrictEqual({
+      ok: true,
+      asset,
+      bytes,
+    });
   });
 
   it("distinguishes a failed authentication tag from an unusable decryption key", async () => {

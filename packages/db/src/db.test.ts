@@ -26,12 +26,16 @@ it("indexes body versions separately from workspace navigation and preserves leg
     expect(await items.push(bundle.id, entry)).toMatchObject({ ok: true });
   }
   const list = await items.pullStream(bundle.id, 0);
-  expect(list.events.map(streamEventId)).toEqual([legacy.item.id, first.item.id, first.item.id]);
+  expect(list.events.map(streamEventId)).toStrictEqual([
+    legacy.item.id,
+    first.item.id,
+    first.item.id,
+  ]);
   expect(list.events[0]).toMatchObject({ item: legacy.item });
   expect(list.events[1]).not.toHaveProperty("item");
   expect(await items.head(bundle.id, undefined, "navigation")).toBe(list.cursor);
   const history = await items.pullStream(bundle.id, 1, undefined, first.item.id);
-  expect(history.events.map(({ version }) => version)).toEqual([2, 3]);
+  expect(history.events.map(({ version }) => version)).toStrictEqual([2, 3]);
   expect(await items.head(bundle.id, undefined, { pageId: first.item.id })).toBe(3);
   await expect(items.pullStream(bundle.id, 99, undefined, first.item.id)).rejects.toThrow(
     "SYNC_ROLLBACK",
@@ -55,14 +59,14 @@ it("lists and idempotently cancels pending invitations in an owned workspace", a
     expiresAt,
     role: "editor",
   });
-  expect(await accounts.listWorkspaceInvitations(outsider.id, id)).toEqual([]);
+  expect(await accounts.listWorkspaceInvitations(outsider.id, id)).toStrictEqual([]);
   await accounts.cancelWorkspaceInvitation(outsider.id, id, inviteId);
-  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toStrictEqual([
     { id: inviteId, role: "editor", expiresAt },
   ]);
   await accounts.cancelWorkspaceInvitation(owner.id, id, inviteId);
   await accounts.cancelWorkspaceInvitation(owner.id, id, inviteId);
-  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([]);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toStrictEqual([]);
 });
 it("assigns the invitation role at join and gates storage writes on the current role", async () => {
   const owner = (await register()).bundle;
@@ -85,7 +89,7 @@ it("assigns the invitation role at join and gates storage writes on the current 
   ).toBe(true);
   const row = requireValue((await accounts.listWorkspaceMembers(owner.id, id))[0]);
   expect(row).toMatchObject({ userId: member.id, role: "viewer" });
-  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([row]);
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toStrictEqual([row]);
   expect(await accounts.changeWorkspaceRole(member.id, id, row.id, "editor")).toBe(false);
   const page = mutation(id);
   await expect(items.push(owner.id, page, member.id)).rejects.toThrow("WORKSPACE_READ_ONLY");
@@ -121,17 +125,17 @@ it("assigns the invitation role at join and gates storage writes on the current 
         .bind("file:actor:" + owner.id, "file:actor:" + member.id)
         .all()
     ).results,
-  ).toEqual([{ scope: "file:actor:" + member.id, used: 8192 }]);
+  ).toStrictEqual([{ scope: "file:actor:" + member.id, used: 8192 }]);
   const pending = { ...invite, id: crypto.randomUUID(), tokenHash: "pending" };
   await accounts.addInvitation(pending);
   expect(await accounts.leaveWorkspace(owner.id, id, row.id)).toBe(false);
   expect(await accounts.listWorkspaceInvitations(owner.id, id)).toHaveLength(1);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(true);
-  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toEqual([]);
+  expect(await accounts.listWorkspaceInvitations(owner.id, id)).toStrictEqual([]);
   expect(await accounts.leaveWorkspace(member.id, id, row.id)).toBe(false);
   const remaining = (await accounts.listWorkspaces(owner.id)).find((entry) => entry.id === id);
   expect(remaining).toMatchObject({ rotationPending: true, keyVersion: 1 });
-  expect(await accounts.listWorkspaceMembers(member.id, id)).toEqual([]);
+  expect(await accounts.listWorkspaceMembers(member.id, id)).toStrictEqual([]);
   await expect(items.push(owner.id, mutation(id))).rejects.toThrow("WORKSPACE_READ_ONLY");
 });
 it("isolates workspaces, grants membership once, and keeps account key rotation independent", async () => {
@@ -188,7 +192,7 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
     kind: "workspace",
   });
   expect(await accounts.vault(member.bundle.id, other.id)).toBeUndefined();
-  expect(await accounts.approvedWorkspaceSessions(workspace.id)).toEqual(
+  expect(await accounts.approvedWorkspaceSessions(workspace.id)).toStrictEqual(
     expect.arrayContaining([{ id: owner.sessionHash }, { id: member.sessionHash }]) as unknown,
   );
   const stale = new D1ItemRepository(d1, member.sessionHash, crypto.randomUUID());
@@ -210,12 +214,12 @@ it("isolates workspaces, grants membership once, and keeps account key rotation 
     items.push(owner.bundle.id, { ...shared, item: { ...shared.item, vaultId: other.id } }),
   ).rejects.toThrow("ITEM_NOT_FOUND");
   await items.push(owner.bundle.id, mutation(other.id));
-  expect((await items.pull(owner.bundle.id, 0)).events.map((e) => e.item.id)).toEqual([
+  expect((await items.pull(owner.bundle.id, 0)).events.map((e) => e.item.id)).toStrictEqual([
     personal.item.id,
   ]);
-  expect((await items.pull(owner.bundle.id, 0, workspace.id)).events.map((e) => e.item.id)).toEqual(
-    [shared.item.id],
-  );
+  expect(
+    (await items.pull(owner.bundle.id, 0, workspace.id)).events.map((e) => e.item.id),
+  ).toStrictEqual([shared.item.id]);
   await expect(
     items.push(owner.bundle.id, mutation(workspace.id, personal.item.id)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
@@ -263,7 +267,7 @@ it("checks session ownership and live access when authorizing a page room", asyn
   });
   expect(
     await accounts.roomMutationVault(outsider.sessionHash, outsider.bundle.id, workspace.id),
-  ).toEqual({
+  ).toStrictEqual({
     approved: 1,
     vault: null,
   });
@@ -271,22 +275,22 @@ it("checks session ownership and live access when authorizing a page room", asyn
     await accounts.approvedRoomMembership(owner.sessionHash, owner.bundle.id, workspace.id),
   );
   const ownerRecipient = { id: owner.sessionHash, membershipId };
-  expect(await accounts.approvedRoomRecipients(ownerScope, ids)).toEqual([ownerRecipient]);
-  expect(await accounts.approvedRoomRecipients(ownerScope, fullRoom, owner.sessionHash)).toEqual([
-    { id: null, membershipId: null },
-    ownerRecipient,
-  ]);
+  expect(await accounts.approvedRoomRecipients(ownerScope, ids)).toStrictEqual([ownerRecipient]);
+  expect(
+    await accounts.approvedRoomRecipients(ownerScope, fullRoom, owner.sessionHash),
+  ).toStrictEqual([{ id: null, membershipId: null }, ownerRecipient]);
   const personalScope = { userId: outsider.bundle.id };
   const personalRecipient = { id: outsider.sessionHash };
-  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([personalRecipient]);
+  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toStrictEqual([
+    personalRecipient,
+  ]);
   // HTTP notifications require an authorized source even when a valid recipient is connected.
-  expect(await accounts.approvedRoomRecipients(personalScope, ids, outsider.sessionHash)).toEqual([
-    { id: null },
-    personalRecipient,
-  ]);
-  expect(await accounts.approvedRoomRecipients(personalScope, ids, owner.sessionHash)).toEqual([
-    personalRecipient,
-  ]);
+  expect(
+    await accounts.approvedRoomRecipients(personalScope, ids, outsider.sessionHash),
+  ).toStrictEqual([{ id: null }, personalRecipient]);
+  expect(
+    await accounts.approvedRoomRecipients(personalScope, ids, owner.sessionHash),
+  ).toStrictEqual([personalRecipient]);
   await d1
     .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
     .bind(Date.now() - 1, outsider.sessionHash)
@@ -298,7 +302,7 @@ it("checks session ownership and live access when authorizing a page room", asyn
       outsider.bundle.vaults[0].id,
     ),
   ).toMatchObject({ approved: 0 });
-  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toEqual([]);
+  expect(await accounts.approvedRoomRecipients(personalScope, ids)).toStrictEqual([]);
   await accounts.removeSession(owner.sessionHash);
   expect(await accounts.approvedRoomSession(owner.sessionHash, owner.bundle.id, workspace.id)).toBe(
     false,
@@ -308,7 +312,9 @@ it("checks session ownership and live access when authorizing a page room", asyn
   ).toMatchObject({
     approved: 0,
   });
-  expect(await accounts.approvedRoomRecipients(ownerScope, ids, owner.sessionHash)).toEqual([]);
+  expect(await accounts.approvedRoomRecipients(ownerScope, ids, owner.sessionHash)).toStrictEqual(
+    [],
+  );
 });
 it("checks cursor gaps and rollback within the requested workspace", async () => {
   const { bundle } = await register();
@@ -328,8 +334,8 @@ it("checks cursor gaps and rollback within the requested workspace", async () =>
   const update = mutation(workspaceId, shared.item.id, 1);
   await items.push(bundle.id, update);
   const page = await items.pull(bundle.id, cursor, workspaceId);
-  expect(page.events.map((event) => event.mutationId)).toEqual([update.id]);
-  expect(await items.pull(bundle.id, page.cursor, workspaceId)).toEqual({
+  expect(page.events.map((event) => event.mutationId)).toStrictEqual([update.id]);
+  expect(await items.pull(bundle.id, page.cursor, workspaceId)).toStrictEqual({
     events: [],
     cursor: page.cursor,
     more: false,
@@ -389,9 +395,9 @@ it("atomically stops sharing, rejects stale rotations and invitations, and fence
   ).toBe(false);
   expect(
     (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata,
-  ).toEqual(current.metadata);
+  ).toStrictEqual(current.metadata);
   expect(await accounts.vault(member.bundle.id, workspace.id)).toBeUndefined();
-  expect(await accounts.approvedWorkspaceSessions(workspace.id)).toEqual([
+  expect(await accounts.approvedWorkspaceSessions(workspace.id)).toStrictEqual([
     { id: owner.sessionHash },
   ]);
   expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeUndefined();
@@ -436,7 +442,7 @@ it("renames personal and shared workspaces only for their owner", async () => {
     metadata: vault.master,
     keyVersion: 1,
   });
-  expect((await accounts.listWorkspaces(owner.bundle.id)).map((w) => w.metadata)).toEqual([
+  expect((await accounts.listWorkspaces(owner.bundle.id)).map((w) => w.metadata)).toStrictEqual([
     vault.master,
     vault.master,
   ]);
@@ -446,7 +452,7 @@ it("renames personal and shared workspaces only for their owner", async () => {
   });
   expect(
     (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id)?.metadata,
-  ).toEqual(vault.master);
+  ).toStrictEqual(vault.master);
 });
 it("consumes a workspace invitation atomically when two accounts join concurrently", async () => {
   const owner = await register();
@@ -507,7 +513,7 @@ it("keeps an invitation available when a join inserts no member row", async () =
   const recipientId = crypto.randomUUID();
   expect(await join(recipient, pending.id, pending.tokenHash, recipientId)).toBe(true);
   expect(await accounts.invitation(pending.id, pending.tokenHash)).toBeUndefined();
-  expect(await accounts.listWorkspaceMembers(owner.id, workspaceId)).toEqual(
+  expect(await accounts.listWorkspaceMembers(owner.id, workspaceId)).toStrictEqual(
     expect.arrayContaining([
       expect.objectContaining({ userId: member.id, id: memberId }),
       expect.objectContaining({ userId: recipient.id, id: recipientId }),
@@ -662,7 +668,7 @@ async function assertRotatedWorkspaceWrites({
   );
   expect(
     (await accounts.listWorkspaces(owner.bundle.id)).find((w) => w.id === workspace.id),
-  ).toEqual(current);
+  ).toStrictEqual(current);
   const renewed = { ...pending, id: crypto.randomUUID() };
   await accounts.addInvitation(renewed, 2);
   expect(await accounts.stopSharing(owner.bundle.id, current, 1)).toBe(false);
@@ -693,7 +699,7 @@ it("admits one last concurrent save, preserves replay and isolates other actors 
         .bind("event:vault:" + vault)
         .all()
     ).results,
-  ).toEqual([{ used: 8192 }]);
+  ).toStrictEqual([{ used: 8192 }]);
   const other = await register();
   expect(await items.push(other.bundle.id, mutation(other.bundle.vaults[0].id))).toMatchObject({
     ok: true,
@@ -720,7 +726,7 @@ it("charges the full encrypted payload and propagates unrelated batch failures w
   await items.push(bundle.id, page);
   expect(
     (await d1.prepare("select used from write_budgets where scope = ?").bind(scope).all()).results,
-  ).toEqual([{ used: JSON.stringify(page.item).length }]);
+  ).toStrictEqual([{ used: JSON.stringify(page.item).length }]);
 });
 
 function streamEventId(event: { page: { id: string } } | { item: { id: string } }) {

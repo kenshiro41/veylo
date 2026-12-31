@@ -56,7 +56,7 @@ it.for([
   "rejects unverified requests to %s even when a valid session cookie is present",
   async ([path, method, body]) => {
     const response = await call(path, body, method, {}, false);
-    expect(await result(response)).toEqual({
+    expect(await result(response)).toStrictEqual({
       status: 403,
       body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
     });
@@ -77,7 +77,7 @@ it.for([
   "rejects anonymous unverified requests to %s before storage or authentication",
   async ([path, method, body]) => {
     const response = await call(path, body, method, { Cookie: "" }, false);
-    expect(await result(response)).toEqual({
+    expect(await result(response)).toStrictEqual({
       status: 403,
       body: { error: "TURNSTILE_REQUIRED", sitekey: env.TURNSTILE_SITE_KEY },
     });
@@ -115,7 +115,7 @@ it("allows valid authenticated sessions on data and reauth APIs without Turnstil
   webauthn.generateAuthenticationOptions.mockResolvedValueOnce({ challenge: "reauth-challenge" });
   expect((await call("/auth/reauth/options", {}, "POST", headers, false)).status).toBe(200);
   accounts.session.mockResolvedValueOnce(null);
-  expect(await result(await call("/me", undefined, "GET", headers, false))).toEqual({
+  expect(await result(await call("/me", undefined, "GET", headers, false))).toStrictEqual({
     status: 401,
     body: { error: "SESSION_EXPIRED" },
   });
@@ -123,7 +123,7 @@ it("allows valid authenticated sessions on data and reauth APIs without Turnstil
     session: { id: "s", userId: "u", deviceId: "d", reauthAt: 0, expiresAt: Date.now() + 60000 },
     device: { id: "d", status: "approved" },
   });
-  expect(await result(await call("/sessions/revoke", {}, "POST", headers, false))).toEqual({
+  expect(await result(await call("/sessions/revoke", {}, "POST", headers, false))).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -145,10 +145,10 @@ it("validates Turnstile on the server and grants a signed Secure cookie without 
         false,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   const payload = jsonBody(fetch.mock.calls[0][1]);
   expect(fetch.mock.calls[0][0]).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
-  expect(payload).toEqual({
+  expect(payload).toStrictEqual({
     secret: env.TURNSTILE_SECRET_KEY,
     response: "valid-token",
     remoteip: "192.0.2.1",
@@ -183,7 +183,7 @@ it.for([
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(verification));
     expect(
       await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
-    ).toEqual({ status: 403, body: { error: "TURNSTILE_INVALID" } });
+    ).toStrictEqual({ status: 403, body: { error: "TURNSTILE_INVALID" } });
     expect(cookies()).toBe("");
   },
 );
@@ -195,7 +195,7 @@ it("fails closed when Siteverify is unavailable or its response is malformed", a
   for (let attempt = 0; attempt < 3; attempt++) {
     expect(
       await result(await call("/turnstile/verify", { token: "token" }, "POST", {}, false)),
-    ).toEqual({ status: 503, body: { error: "TURNSTILE_UNAVAILABLE" } });
+    ).toStrictEqual({ status: 503, body: { error: "TURNSTILE_UNAVAILABLE" } });
   }
   expect(cookies()).toBe("");
 });

@@ -226,7 +226,7 @@ it("zeroes decrypted attachment plaintext bytes even when locked mid-decryption"
   await expect(attachmentUrl(ref)).rejects.toThrow("ロック");
   const plaintextBuffer = getPlaintextBuffer();
   assert(plaintextBuffer, "Expected second decrypt buffer to be captured");
-  expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
+  expect(Array.from(new Uint8Array(plaintextBuffer))).toStrictEqual(
     Array.from({ length: plaintextBuffer.byteLength }, () => 0),
   );
 });
@@ -271,7 +271,7 @@ it("keeps Account A local data and outbox intact when a foreign account is rejec
   expect(await currentDb().queue.count()).toBe(1);
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items).toEqual([itemA]);
+  expect(useVault.getState().items).toStrictEqual([itemA]);
 });
 
 it("persists offline edits across lock and offline unlock", async () => {
@@ -695,12 +695,12 @@ it("deletes using the latest hierarchy and edits after loading an uncached child
       await store.queue.clear();
     });
     await actions.pages.remove(parent);
-    expect(useVault.getState().items).toEqual([
+    expect(useVault.getState().items).toStrictEqual([
       root,
       { ...child, title: "loaded title", parentId: root.id },
       { ...moved, parentId: null },
     ]);
-    expect((await store.queue.toArray()).map(({ item }) => item.id).toSorted()).toEqual(
+    expect((await store.queue.toArray()).map(({ item }) => item.id).toSorted()).toStrictEqual(
       [child.id, parent.id].toSorted(),
     );
   } finally {

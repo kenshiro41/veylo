@@ -43,7 +43,7 @@ describe("sidebar-swipe-model", () => {
         timeStamp: 100,
         drawerWidth: 320,
       }),
-    ).toEqual(createIdleSwipeState());
+    ).toStrictEqual(createIdleSwipeState());
 
     expect(
       startSidebarSwipe({
@@ -54,7 +54,7 @@ describe("sidebar-swipe-model", () => {
         timeStamp: 100,
         drawerWidth: 320,
       }),
-    ).toEqual(createIdleSwipeState());
+    ).toStrictEqual(createIdleSwipeState());
 
     expect(
       startSidebarSwipe({
@@ -65,7 +65,7 @@ describe("sidebar-swipe-model", () => {
         timeStamp: 100,
         drawerWidth: 0,
       }),
-    ).toEqual(createIdleSwipeState());
+    ).toStrictEqual(createIdleSwipeState());
   });
 
   it("opens on a clear rightward swipe and tracks clamped offset and progress", () => {
@@ -205,7 +205,7 @@ describe("sidebar-swipe-model", () => {
     });
     expect(
       moveSidebarSwipe(verticalStart, { pointerId: 1, clientX: 24, clientY: 220, timeStamp: 30 }),
-    ).toEqual(createIdleSwipeState());
+    ).toStrictEqual(createIdleSwipeState());
 
     const wrongDirStart = startSidebarSwipe({
       menuOpen: false,
@@ -217,7 +217,7 @@ describe("sidebar-swipe-model", () => {
     });
     expect(
       moveSidebarSwipe(wrongDirStart, { pointerId: 1, clientX: 4, clientY: 200, timeStamp: 30 }),
-    ).toEqual(createIdleSwipeState());
+    ).toStrictEqual(createIdleSwipeState());
 
     const longPressStart = startSidebarSwipe({
       menuOpen: false,
@@ -234,7 +234,7 @@ describe("sidebar-swipe-model", () => {
         clientY: 200,
         timeStamp: SIDEBAR_SWIPE_LONG_PRESS_MS + 1,
       }),
-    ).toEqual(createIdleSwipeState());
+    ).toStrictEqual(createIdleSwipeState());
   });
 
   it("closes an open sidebar on leftward swipe from anywhere and ignores mismatched pointers", () => {

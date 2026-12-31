@@ -67,7 +67,7 @@ it("manages the common account registry safely and recovers from corrupt storage
   const accountA = crypto.randomUUID();
   const accountB = crypto.randomUUID();
   localStorage.setItem(ACCOUNT_REGISTRY_KEY, "{invalid-json");
-  expect(readAccountRegistry()).toEqual({
+  expect(readAccountRegistry()).toStrictEqual({
     v: 1,
     activeAccountId: null,
     pendingLogoutAccountId: null,
@@ -92,10 +92,10 @@ it("manages the common account registry safely and recovers from corrupt storage
   registry = readAccountRegistry();
   expect(registry.activeAccountId).toBeNull();
   expect(registry.pendingLogoutAccountId).toBeNull();
-  expect(registry.accounts.map((entry) => entry.id)).toEqual([accountB]);
+  expect(registry.accounts.map((entry) => entry.id)).toStrictEqual([accountB]);
 
   clearAccountRegistry();
-  expect(readAccountRegistry().accounts).toEqual([]);
+  expect(readAccountRegistry().accounts).toStrictEqual([]);
 });
 
 it("returns null when legacy DB is absent or empty and deletes empty legacy DB", async () => {
@@ -252,5 +252,5 @@ it("deletes all account stores and clears registry via deleteAllAccountStores", 
   await deleteAllAccountStores();
   expect(await Dexie.exists(accountDbName(idA))).toBe(false);
   expect(await Dexie.exists(accountDbName(idB))).toBe(false);
-  expect(readAccountRegistry().accounts).toEqual([]);
+  expect(readAccountRegistry().accounts).toStrictEqual([]);
 });

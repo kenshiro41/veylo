@@ -72,11 +72,15 @@ it("checks authenticated storage without network or blobs and detects a newer na
   expect(await fetchPage()).toBe("ready");
   expect(blob).not.toHaveBeenCalled();
   const db = currentDb();
-  expect(await db.attachments.get(asset.id)).toEqual({ id: asset.id, asset, uploaded: 1 });
+  expect(await db.attachments.get(asset.id)).toStrictEqual({ id: asset.id, asset, uploaded: 1 });
   const damaged = { ...asset, content: { ...asset.content, data: asset.wrappedKey.data } };
   await db.attachments.put({ id: asset.id, asset: damaged, uploaded: 0 });
   expect(await check()).toBe("partial");
-  expect(await db.attachments.get(asset.id)).toEqual({ id: asset.id, asset: damaged, uploaded: 0 });
+  expect(await db.attachments.get(asset.id)).toStrictEqual({
+    id: asset.id,
+    asset: damaged,
+    uploaded: 0,
+  });
   await db.meta.put({
     key: `navigation:${asset.vaultId}:${id}`,
     value: navigationEvent({ ...event, version: 2, cursor: 2 }),
@@ -171,10 +175,14 @@ it("round trips only the selected page and verified attachment without sending o
   expect(imported.pages).toHaveLength(1);
   expect(imported.pages[0]?.title).toBe("非公開のメモ");
   expect(JSON.stringify(imported.pages[0]?.blocks)).toContain("非公開の本文");
-  expect(imported.attachments.map((entry) => Array.from(entry.bytes))).toEqual([[1, 2, 3]]);
+  expect(imported.attachments.map((entry) => Array.from(entry.bytes))).toStrictEqual([[1, 2, 3]]);
   expect(network).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(network.mock.calls)).not.toMatch(/非公開|資料/u);
-  expect(await currentDb().attachments.get(asset.id)).toEqual({ id: asset.id, asset, uploaded: 1 });
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual({
+    id: asset.id,
+    asset,
+    uploaded: 1,
+  });
   expect(JSON.stringify(await currentDb().items.get(id))).not.toContain("非公開");
 });
 
@@ -284,7 +292,7 @@ it("exports a selected page subtree as a hierarchy ZIP and excludes sibling root
   assert(file instanceof File);
   expect(file.name).toBe(`Parent-${parent.id}.zip`);
   const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
-  expect(Object.keys(entries).toSorted()).toEqual(
+  expect(Object.keys(entries).toSorted()).toStrictEqual(
     [
       `Parent-${parent.id}.md`,
       `Parent-${parent.id}/Child-${child.id}.md`,
@@ -297,7 +305,7 @@ it("exports a selected page subtree as a hierarchy ZIP and excludes sibling root
   expect(childMarkdown).toContain("child body");
   expect(childMarkdown).toContain(`../Parent-${parent.id}.md`);
   expect(childMarkdown).toContain("(../assets/1-child.txt)");
-  expect(entries["assets/1-child.txt"]).toEqual(new Uint8Array([7, 8, 9]));
+  expect(entries["assets/1-child.txt"]).toStrictEqual(new Uint8Array([7, 8, 9]));
 });
 
 it("exports every page in the workspace while preserving hierarchy", async () => {
@@ -311,7 +319,7 @@ it("exports every page in the workspace while preserving hierarchy", async () =>
   const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
   const outside = new TextDecoder().decode(entries[`Excluded-${excluded.id}.md`]);
   expect(outside).toContain(`[child](Parent-${parent.id}/Child-${child.id}.md)`);
-  expect(Object.keys(entries)).toEqual(
+  expect(Object.keys(entries)).toStrictEqual(
     expect.arrayContaining([
       `Parent-${parent.id}.md`,
       `Parent-${parent.id}/Child-${child.id}.md`,

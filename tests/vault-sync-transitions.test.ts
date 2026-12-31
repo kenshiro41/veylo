@@ -124,7 +124,7 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
       await expect.poll(() => useVault.getState().pending).toBe(0);
       // Bounded negative observation window: assert no redundant HTTP pull or conflict scan fires after convergence.
       await new Promise((r) => setTimeout(r, 40));
-      expect(httpPaths).toEqual([]);
+      expect(httpPaths).toStrictEqual([]);
       expect(conflictsSpy.mock.calls).toHaveLength(1);
 
       let online = false;
@@ -139,10 +139,10 @@ it("reconciles offline edits over WS with zero redundant HTTP calls and runs 1 i
       await expect.poll(() => useVault.getState().pending).toBe(0);
       // Bounded negative observation window: assert reconnect sync triggers zero redundant HTTP calls or extra conflict scans.
       await new Promise((r) => setTimeout(r, 40));
-      expect(httpPaths).toEqual([]);
+      expect(httpPaths).toStrictEqual([]);
       expect(events.at(-1)?.mutationId).toBe(offlineMutationId);
       expect(conflictsSpy.mock.calls).toHaveLength(1);
-      expect(socketErrors).toEqual([]);
+      expect(socketErrors).toStrictEqual([]);
     },
   );
 });
@@ -169,7 +169,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     await switchWorkspace(w2.id);
     // Bounded negative observation window: assert workspace switch triggers zero redundant HTTP requests.
     await new Promise((r) => setTimeout(r, 60));
-    expect(httpPaths).toEqual([]);
+    expect(httpPaths).toStrictEqual([]);
 
     const sentBefore = latestSocket().sent.length;
     useVault.setState({ selected: "" });
@@ -178,7 +178,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     const reads = latestSocket()
       .sent.slice(sentBefore)
       .filter((frame) => frame.includes('"type":"read"'));
-    expect(reads).toEqual([]);
+    expect(reads).toStrictEqual([]);
 
     const beforeApproval = requireValue(syncSockets().at(-1));
     const countBeforeApproval = syncSockets().length;
@@ -205,7 +205,7 @@ it("avoids redundant HTTP sync on workspace switch and ignores empty selected pa
     useVault.setState({ session });
     await expect.poll(() => syncSockets().length).toBe(countBeforeLock + 1);
     await expect.poll(() => requireValue(syncSockets().at(-1)).readyState).toBe(1);
-    expect(socketErrors).toEqual([]);
+    expect(socketErrors).toStrictEqual([]);
   });
 });
 
@@ -269,7 +269,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
     const forged = { ...remoteV2, revisionId: crypto.randomUUID() };
     sock.deliver({ type: "update", event: syncEvent(forged, 3, 4), previous: 3 });
     await expect.poll(() => useVault.getState().error).toContain("隔離");
-    expect((await currentDb().items.get(item.id))?.item).toEqual(remoteV2);
+    expect((await currentDb().items.get(item.id))?.item).toStrictEqual(remoteV2);
 
     await updatePage(item.id, { title: "Merged local title" });
     await expect.poll(() => useVault.getState().pending).toBe(0);
@@ -277,7 +277,7 @@ it("isolates invalid WS updates, handles out-of-order/duplicate navigation, and 
       title: "Merged local title",
       favorite: true,
     });
-    expect(socketErrors).toEqual([]);
+    expect(socketErrors).toStrictEqual([]);
   });
 });
 
@@ -393,13 +393,13 @@ it("recovers from 422 during hydratePages on remove and preserves outbox across 
     sock.close(1008, "SESSION_EXPIRED");
     await expect.poll(() => useVault.getState().session).toBeNull();
     expect(useVault.getState().syncStatus).toBe("この端末に保存");
-    expect(await currentDb().queue.toArray()).toEqual(savedQueue);
+    expect(await currentDb().queue.toArray()).toStrictEqual(savedQueue);
 
     expect(savedQueue).toHaveLength(1);
     await lockVault();
     await openVault(initial.recoveryKey);
-    expect(await currentDb().queue.toArray()).toEqual(savedQueue);
-    expect(socketErrors).toEqual([]);
+    expect(await currentDb().queue.toArray()).toStrictEqual(savedQueue);
+    expect(socketErrors).toStrictEqual([]);
   });
 });
 

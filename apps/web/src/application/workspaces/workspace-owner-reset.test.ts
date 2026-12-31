@@ -73,7 +73,7 @@ it("uses only a confirmed roster for departures and rejects a session change dur
   await store.meta.put({ key, value: checkpoint });
   expect(await ownerRecoveryActions.code(id)).toBe(await workspaceCheckpointDigest(checkpoint));
   const list = vi.spyOn(api.v1.workspaces.members, "list").mockResolvedValue([]);
-  expect(await departedWorkspaceMembers(id)).toEqual(
+  expect(await departedWorkspaceMembers(id)).toStrictEqual(
     checkpoint.members.filter((m) => m.userId === member.id),
   );
   list.mockImplementationOnce(async () => {
@@ -113,8 +113,8 @@ it("requires independent confirmation and retains an owner-only rotation after a
   await expect(restore(wrap.checkpointDigest)).rejects.toThrow("offline");
   const staged = requireValue(await loadStagedWorkspaceRotation(store, id));
   expect(staged.checkpoint.ownerReset).toBe(true);
-  expect(staged.checkpoint.recipients.map((r) => r.deviceId)).toEqual([identity.deviceId]);
-  expect(staged.removedMembershipIds).toEqual(
+  expect(staged.checkpoint.recipients.map((r) => r.deviceId)).toStrictEqual([identity.deviceId]);
+  expect(staged.removedMembershipIds).toStrictEqual(
     checkpoint.members.filter((m) => m.userId !== checkpoint.ownerId).map((m) => m.membershipId),
   );
   expect(runtime.keys.has(id)).toBe(false);

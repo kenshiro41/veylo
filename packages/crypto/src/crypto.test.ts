@@ -182,7 +182,7 @@ it("preserves fixed v1 ciphertext when unlock reads a bundle without key history
   for (const vault of bundle.vaults) Reflect.deleteProperty(vault, "previous");
   const before = structuredClone(bundle);
   const keys = await unlock(bundle, legacyRecoveryKey);
-  expect(bundle).toEqual(before);
+  expect(bundle).toStrictEqual(before);
   const values = await Promise.all(
     legacyBackup.items.map((item) => decryptItem(itemKey(keys, item), item)),
   );
@@ -209,7 +209,7 @@ it("rotates a v1 bundle without key history and preserves an offline device's ol
   const keys = await unlock(next, initial.recoveryKey);
   expect(await decryptItem(itemKey(keys, offline), offline)).toBe("offline");
   expect(next.vaults[0].keyVersion).toBe(2);
-  expect(bundle).toEqual(before);
+  expect(bundle).toStrictEqual(before);
 });
 it("preserves the retired vault and its fixed ciphertext when migrating and rotating legacy notes", async () => {
   const bundle = parse(keyBundleSchema, legacyBackup.bundle);
@@ -227,7 +227,7 @@ it("preserves the retired vault and its fixed ciphertext when migrating and rota
   vakBytes.fill(0);
   const nextRetired = requireValue(next.vaults.find((v) => v.id === retired.id));
   expect(nextRetired.id).toBe(retired.id);
-  expect(nextRetired.recovery).toEqual(retired.recovery);
+  expect(nextRetired.recovery).toStrictEqual(retired.recovery);
   expect(next.vaults.find((v) => v.id === notes.id)?.keyVersion).toBe(notes.keyVersion + 1);
   const keys = await unlock(next, legacyRecoveryKey);
   try {

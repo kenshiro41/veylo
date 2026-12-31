@@ -57,7 +57,7 @@ it("keeps previous generations and recovery backups readable and migrates legacy
     title: "旧メモ",
   });
   const backup = await createBackup(rotated.bundle, restoredKeys, [historical], []);
-  expect((await verifyBackup(backup, legacyRecoveryKey)).backup).toEqual(backup);
+  expect((await verifyBackup(backup, legacyRecoveryKey)).backup).toStrictEqual(backup);
   await expect(unlockWithPasskey(rotated.bundle, first)).rejects.toThrow("開けません");
 });
 
@@ -72,7 +72,7 @@ it("removes spare passkey wraps while forbidding removing the last credential, a
     created.keys,
   );
   const removed = await removePasskeyWrap(added, first.id);
-  expect(removed.passkeyAccess?.credentials.map((entry) => entry.id)).toEqual([second.id]);
+  expect(removed.passkeyAccess?.credentials.map((entry) => entry.id)).toStrictEqual([second.id]);
   await expect(unlockWithPasskey(removed, first)).rejects.toThrow("開けません");
   await expect(unlockWithPasskey(removed, second)).resolves.toBeInstanceOf(Map);
   assert(removed.passkeyAccess, "passkeyAccess missing");
@@ -88,7 +88,9 @@ it("removes spare passkey wraps while forbidding removing the last credential, a
     replaceCredentials: true,
   });
   replaced.vakBytes.fill(0);
-  expect(replaced.bundle.passkeyAccess?.credentials.map((entry) => entry.id)).toEqual([third.id]);
+  expect(replaced.bundle.passkeyAccess?.credentials.map((entry) => entry.id)).toStrictEqual([
+    third.id,
+  ]);
   await expect(unlockWithPasskey(replaced.bundle, second)).rejects.toThrow("開けません");
   await expect(unlockWithPasskey(replaced.bundle, third)).resolves.toBeInstanceOf(Map);
   created.vakBytes.fill(0);

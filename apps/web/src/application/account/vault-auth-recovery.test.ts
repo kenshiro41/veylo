@@ -112,11 +112,11 @@ it("rolls back both local key records after a failed rotation save and recovers 
 
   currentDb().close();
   await currentDb().open();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
-  expect(useVault.getState().bundle).toEqual(initial.bundle);
+  expect(useVault.getState().bundle).toStrictEqual(initial.bundle);
   await syncNow();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState()).toMatchObject({
     phase: "locked",
@@ -124,7 +124,7 @@ it("rolls back both local key records after a failed rotation save and recovers 
   });
   await openVault(initial.recoveryKey);
   expect(useVault.getState().phase).toBe("open");
-  expect(await currentDb().bundle()).toEqual(server.getPublished());
+  expect(await currentDb().bundle()).toStrictEqual(server.getPublished());
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
 });
 
@@ -154,11 +154,11 @@ it("rolls back both local key records after a failed sync save and recovers thro
 
   currentDb().close();
   await currentDb().open();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
-  expect(useVault.getState().bundle).toEqual(initial.bundle);
+  expect(useVault.getState().bundle).toStrictEqual(initial.bundle);
   await syncNow();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState()).toMatchObject({
     phase: "locked",
@@ -166,7 +166,7 @@ it("rolls back both local key records after a failed sync save and recovers thro
   });
   await openVault(initial.recoveryKey);
   expect(useVault.getState().phase).toBe("open");
-  expect(await currentDb().bundle()).toEqual(server.getPublished());
+  expect(await currentDb().bundle()).toStrictEqual(server.getPublished());
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
 });
 
@@ -199,7 +199,7 @@ it("keeps the local vault usable if a new recovery wrap opens to a different vau
   );
   await syncNow();
   await expect(openVault(badRecoveryKey)).rejects.toThrow();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   await currentDb().meta.delete("pendingKeys");
   useVault.setState({ pendingKeys: undefined });
   await openVault(initial.recoveryKey);
@@ -251,7 +251,7 @@ it("clears reopened page state when synchronization fails after key rotation", a
     rotate(initial.bundle.vaults[0].id, initial.recoveryKey, await rotationRecipients()),
   ).rejects.toThrow("sync unavailable");
   expect(stateBeforeFailure).toMatchObject({ phase: "open", items: [item] });
-  expect(pageBeforeFailure).toEqual(item);
+  expect(pageBeforeFailure).toStrictEqual(item);
   expect(() => pageDocument(item.id)).toThrow("ページが見つかりません");
   expect(page?.doc.isDestroyed).toBe(true);
   expect(close).toHaveBeenCalledTimes(1);

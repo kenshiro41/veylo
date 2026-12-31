@@ -110,7 +110,7 @@ it("switches safely across Account A -> rejected Account B -> Account A while pr
   expect(await currentDb().queue.count()).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items).toEqual([itemA]);
+  expect(useVault.getState().items).toStrictEqual([itemA]);
 });
 
 it("handles unbundled Account A -> Account B -> Account A session transitions cleanly", async () => {

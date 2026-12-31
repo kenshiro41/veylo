@@ -45,8 +45,8 @@ it("retains offline data when a downloaded history is incomplete and opens it af
         async (load) => ({ opened: await unlock(second.bundle, recoveryKey, load) }),
       );
     await expect(attempt()).rejects.toThrow();
-    expect(await store.bundle()).toEqual(bundle);
-    expect(await store.queue.toArray()).toEqual(original);
+    expect(await store.bundle()).toStrictEqual(bundle);
+    expect(await store.queue.toArray()).toStrictEqual(original);
     expect(await store.meta.where("key").startsWith("keyHistory:").count()).toBe(0);
 
     const received = await attempt();
@@ -63,10 +63,10 @@ it("retains offline data when a downloaded history is incomplete and opens it af
       { local: committed, next: committed, pending: false },
       async (load) => ({ opened: await unlock(committed, recoveryKey, load) }),
     );
-    expect(await decryptItem(itemKey(offline.opened, draft), draft)).toEqual({
+    expect(await decryptItem(itemKey(offline.opened, draft), draft)).toStrictEqual({
       title: "offline draft",
     });
-    expect(await store.queue.toArray()).toEqual(original);
+    expect(await store.queue.toArray()).toStrictEqual(original);
     expect(history).toHaveBeenCalledTimes(2);
   } finally {
     history.mockRestore();

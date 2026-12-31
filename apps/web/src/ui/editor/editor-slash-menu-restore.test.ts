@@ -165,7 +165,10 @@ describe("all-codeBlock insert menu contract", () => {
     editor.setTextCursorPosition(codeB, "end");
     flushSync(() => openEditorInsertMenu(editor, codeB.id));
     await waitForMenu();
-    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: codeB.id });
+    expect(getEditorInsertMenuState(editor)).toStrictEqual({
+      kind: "commands",
+      targetBlockId: codeB.id,
+    });
     expect(container.querySelector('[role="listbox"]')).not.toBeNull();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("ブロックを検索");
     tracker.expectUnchanged();
@@ -180,7 +183,7 @@ describe("all-codeBlock insert menu contract", () => {
     flushSync(() => findOption("区切り線").click());
     await waitForMenu();
 
-    expect(editor.document.map((b) => b.type)).toEqual([
+    expect(editor.document.map((b) => b.type)).toStrictEqual([
       "codeBlock",
       "codeBlock",
       "divider",
@@ -217,7 +220,7 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
     await waitForMenu();
     flushSync(() => findOption("絵文字").click());
     await waitForMenu();
-    expect(getEditorInsertMenuState(editor)).toEqual({
+    expect(getEditorInsertMenuState(editor)).toStrictEqual({
       kind: "emoji",
       targetBlockId: codeB.id,
       mode: "after",
@@ -225,7 +228,7 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
     tracker.expectUnchanged();
     const tailBlock = editor.getBlock(tail.id);
     assert(tailBlock);
-    expect(tailBlock.content).toEqual([{ type: "text", text: "tail", styles: {} }]);
+    expect(tailBlock.content).toStrictEqual([{ type: "text", text: "tail", styles: {} }]);
 
     const searchInput = container.querySelector('input[aria-label="絵文字を検索"]');
     assert(searchInput instanceof HTMLInputElement);
@@ -244,15 +247,17 @@ describe("emoji command honors targetBlockId without mutating adjacent blocks", 
     await waitForMenu();
 
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
-    expect(editor.document.map((b) => b.type)).toEqual([
+    expect(editor.document.map((b) => b.type)).toStrictEqual([
       "paragraph",
       "codeBlock",
       "codeBlock",
       "paragraph",
       "paragraph",
     ]);
-    expect(editor.document[3].content).toEqual([{ type: "text", text: chosenEmoji, styles: {} }]);
-    expect(editor.document[4].content).toEqual([{ type: "text", text: "tail", styles: {} }]);
+    expect(editor.document[3].content).toStrictEqual([
+      { type: "text", text: chosenEmoji, styles: {} },
+    ]);
+    expect(editor.document[4].content).toStrictEqual([{ type: "text", text: "tail", styles: {} }]);
     doc.destroy();
   });
 });
@@ -328,7 +333,7 @@ describe("remote target invalidation prevents fallback mutations", () => {
       editor1.setTextCursorPosition(blockA, "end");
       flushSync(() => openEditorInsertMenu(editor1, blockB.id));
       await waitForMenu();
-      expect(getEditorInsertMenuState(editor1)).toEqual({
+      expect(getEditorInsertMenuState(editor1)).toStrictEqual({
         kind: "commands",
         targetBlockId: blockB.id,
       });
@@ -343,7 +348,9 @@ describe("remote target invalidation prevents fallback mutations", () => {
       commitEditorEmojiInsert(editor1, "🎉", blockB.id, "after");
       commitEditorEmojiInsert(editor1, "🎉", blockB.id, "inline");
       expect(editor1.document).toHaveLength(1);
-      expect(editor1.document[0].content).toEqual([{ type: "text", text: "anchor-A", styles: {} }]);
+      expect(editor1.document[0].content).toStrictEqual([
+        { type: "text", text: "anchor-A", styles: {} },
+      ]);
       tracker.expectUnchanged();
 
       // Inline emoji must also abort when cursor no longer points at the explicit target block
@@ -354,8 +361,12 @@ describe("remote target invalidation prevents fallback mutations", () => {
       )[0];
       editor1.setTextCursorPosition(blockC, "end");
       commitEditorEmojiInsert(editor1, "🔥", blockA.id, "inline");
-      expect(editor1.document[0].content).toEqual([{ type: "text", text: "anchor-A", styles: {} }]);
-      expect(editor1.document[1].content).toEqual([{ type: "text", text: "target-C", styles: {} }]);
+      expect(editor1.document[0].content).toStrictEqual([
+        { type: "text", text: "anchor-A", styles: {} },
+      ]);
+      expect(editor1.document[1].content).toStrictEqual([
+        { type: "text", text: "target-C", styles: {} },
+      ]);
 
       // 2. Remote reparenting invalidates open insert menu anchored to the moved block
       Y.applyUpdate(doc2, Y.encodeStateAsUpdate(doc1));
@@ -412,7 +423,7 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     tracker.expectUnchanged();
     const originalBlock = editor.getBlock(blockA.id);
     assert(originalBlock);
-    expect(originalBlock.content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(originalBlock.content).toStrictEqual([{ type: "text", text: "keep-text", styles: {} }]);
 
     await userEvent.keyboard("{ArrowDown}");
     await waitForMenu();
@@ -426,7 +437,9 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     await userEvent.keyboard("{Enter}");
     await waitForMenu();
     expect(getEditorInsertMenuState(editor).kind).toBe("closed");
-    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[0].content).toStrictEqual([
+      { type: "text", text: "keep-text", styles: {} },
+    ]);
     const heading = editor.document[1];
     expect(heading).toMatchObject({ type: "heading", props: { level: 2 }, content: [] });
     expect(editor.isFocused()).toBe(true);
@@ -434,17 +447,21 @@ describe("insert menu owns keyboard focus and ARIA combobox contract", () => {
     assert(undoManager);
     undoManager.stopCapturing();
     await userEvent.keyboard("edit-probe");
-    expect(editor.document[1].content).toEqual([{ type: "text", text: "edit-probe", styles: {} }]);
+    expect(editor.document[1].content).toStrictEqual([
+      { type: "text", text: "edit-probe", styles: {} },
+    ]);
     const modifier = undoModifierKey();
     await userEvent.keyboard(`{${modifier}>}z{/${modifier}}`);
-    expect(editor.document[0].content).toEqual([{ type: "text", text: "keep-text", styles: {} }]);
+    expect(editor.document[0].content).toStrictEqual([
+      { type: "text", text: "keep-text", styles: {} },
+    ]);
     expect(editor.document).toHaveLength(2);
     expect(editor.document[1]).toMatchObject({
       id: heading.id,
       type: "heading",
       props: { level: 2 },
     });
-    expect(editor.document[1].content).toEqual([]);
+    expect(editor.document[1].content).toStrictEqual([]);
 
     doc.destroy();
   });

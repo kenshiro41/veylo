@@ -392,17 +392,17 @@ describe("multi-block selection, desktop shortcuts, and title-body focus", () =>
     expect(getSelectedTopLevelBlocks(editor)).toHaveLength(2);
 
     duplicateEditorBlock(editor);
-    expect(blockTexts(editor)).toEqual(["One", "Two", "One", "Two", "Three"]);
+    expect(blockTexts(editor)).toStrictEqual(["One", "Two", "One", "Two", "Three"]);
 
     expect(editor.undo()).toBe(true);
-    expect(blockTexts(editor)).toEqual(["One", "Two", "Three"]);
+    expect(blockTexts(editor)).toStrictEqual(["One", "Two", "Three"]);
 
     editor.setSelection(editor.document[0].id, editor.document[1].id);
     deleteEditorBlock(editor);
-    expect(blockTexts(editor)).toEqual(["Three"]);
+    expect(blockTexts(editor)).toStrictEqual(["Three"]);
 
     expect(editor.undo()).toBe(true);
-    expect(blockTexts(editor)).toEqual(["One", "Two", "Three"]);
+    expect(blockTexts(editor)).toStrictEqual(["One", "Two", "Three"]);
   });
 
   it("moves focus from the start of the first block up to the end of the page title on ArrowUp", () => {
@@ -431,7 +431,7 @@ describe("multi-block selection, desktop shortcuts, and title-body focus", () =>
     editor.prosemirrorView.dom.dispatchEvent(
       new KeyboardEvent("keydown", { key: "d", ...mod, bubbles: true, cancelable: true }),
     );
-    expect(blockTexts(editor)).toEqual(["First", "First", "Second"]);
+    expect(blockTexts(editor)).toStrictEqual(["First", "First", "Second"]);
 
     editor.prosemirrorView.dom.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -442,7 +442,7 @@ describe("multi-block selection, desktop shortcuts, and title-body focus", () =>
         cancelable: true,
       }),
     );
-    expect(blockTexts(editor)).toEqual(["First", "Second"]);
+    expect(blockTexts(editor)).toStrictEqual(["First", "Second"]);
 
     editor.prosemirrorView.dom.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -453,7 +453,7 @@ describe("multi-block selection, desktop shortcuts, and title-body focus", () =>
         cancelable: true,
       }),
     );
-    expect(blockTexts(editor)).toEqual(["Second"]);
+    expect(blockTexts(editor)).toStrictEqual(["Second"]);
   });
 
   it("exposes useEditorReplaceTarget and useEditorBodyHandle with readOnly and bounds guards", () => {
@@ -639,10 +639,10 @@ describe("gated Find & Replace and shortcut separation", () => {
     requireElement(uiHost, 'button[aria-label="すべて置換"]', HTMLButtonElement).click();
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(blockTexts(editor)).toEqual(["OMEGA beta OMEGA", "OMEGA gamma"]);
+    expect(blockTexts(editor)).toStrictEqual(["OMEGA beta OMEGA", "OMEGA gamma"]);
 
     expect(editor.undo()).toBe(true);
-    expect(blockTexts(editor)).toEqual(["alpha beta alpha", "alpha gamma"]);
+    expect(blockTexts(editor)).toStrictEqual(["alpha beta alpha", "alpha gamma"]);
 
     flushSync(() =>
       root.render(
@@ -674,7 +674,7 @@ describe("editor position memory lifecycle", () => {
       { scrollY: 420, focusTarget: "body", bodyAnchor: 24, bodyHead: 24 },
       scopeA,
     );
-    expect(memory.read("page-1", scopeA)).toEqual({
+    expect(memory.read("page-1", scopeA)).toStrictEqual({
       scrollY: 420,
       focusTarget: "body",
       bodyAnchor: 24,
@@ -705,7 +705,7 @@ describe("editor position memory lifecycle", () => {
     }
     expect(memory.size()).toBe(64);
     expect(memory.read("p-0", scopeA)).toBeNull();
-    expect(memory.read("p-69", scopeA)).toEqual({ scrollY: 69, focusTarget: "none" });
+    expect(memory.read("p-69", scopeA)).toStrictEqual({ scrollY: 69, focusTarget: "none" });
 
     memory.syncScope({ ...scopeA, phase: "locked" });
     expect(memory.size()).toBe(0);

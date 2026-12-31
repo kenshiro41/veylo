@@ -119,7 +119,7 @@ it("rejects unknown signers, forks and resurrection of retired devices", async (
   });
   expect(await verifyWorkspaceTransition(root, fork)).toBe(false);
   const next = await successor(root, a, [recipient(a)]);
-  expect(next.retiredDeviceIds).toEqual([b.deviceId]);
+  expect(next.retiredDeviceIds).toStrictEqual([b.deviceId]);
   expect(await verifyWorkspaceTransition(root, next)).toBe(true);
   const resurrected = await successor(next, a, [recipient(a), recipient(b)]);
   expect(await verifyWorkspaceTransition(next, resurrected)).toBe(false);

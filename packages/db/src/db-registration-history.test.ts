@@ -45,7 +45,7 @@ it("stages only exact pages for the active challenge and expires abandoned ciphe
     accounts.stageRegistrationHistory(userId, challengeId, [first, second]),
     accounts.stageRegistrationHistory(userId, challengeId, [second]),
   ]);
-  expect(attempts).toEqual([true, true]);
+  expect(attempts).toStrictEqual([true, true]);
   expect(await accounts.stageRegistrationHistory(userId, challengeId, [first, second])).toBe(true);
   const conflict = { ...second, envelope: { ...second.envelope, data: "B".repeat(64) } };
   expect(await accounts.stageRegistrationHistory(userId, challengeId, [conflict, third])).toBe(
@@ -55,12 +55,12 @@ it("stages only exact pages for the active challenge and expires abandoned ciphe
   const staging = schema.registrationKeyHistory;
   expect(
     (await db.select().from(staging).orderBy(staging.keyVersion)).map(({ segment }) => segment),
-  ).toEqual([first, second]);
+  ).toStrictEqual([first, second]);
   await accounts.consumeChallenge(challengeId, "register");
   expect(await accounts.stageRegistrationHistory(userId, challengeId, [second])).toBe(false);
   await db.update(staging).set({ expiresAt: Date.now() - 1000 });
   await accounts.removeExpiredAuthData();
-  expect(await db.select().from(staging)).toEqual([]);
+  expect(await db.select().from(staging)).toStrictEqual([]);
 });
 
 it("publishes a complete paged archive with the account and rolls back a failed registration", async () => {
@@ -124,8 +124,10 @@ it("publishes a complete paged archive with the account and rolls back a failed 
   ).toBe(true);
   const repository = new D1AccountRepository(d1, retry.sessionHash);
   const ordered = segments.toReversed();
-  expect(await repository.personalKeyHistory(userId, vaultId, 35)).toEqual(ordered.slice(0, 32));
-  expect(await repository.personalKeyHistory(userId, vaultId, 3)).toEqual(ordered.slice(32));
+  expect(await repository.personalKeyHistory(userId, vaultId, 35)).toStrictEqual(
+    ordered.slice(0, 32),
+  );
+  expect(await repository.personalKeyHistory(userId, vaultId, 3)).toStrictEqual(ordered.slice(32));
   expect(await db.select().from(staging).where(eq(staging.challengeId, retryId))).toHaveLength(0);
 });
 

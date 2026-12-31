@@ -172,7 +172,7 @@ it("scrolls minimally when caret is hidden behind mobile toolbars or sticky topb
   fakeCaret = { top: 180, bottom: 204 };
   env.setViewport({ offsetTop: 0 }, "scroll");
   await waitAnimationFrame();
-  expect(env.scrollDeltas).toEqual([]);
+  expect(env.scrollDeltas).toStrictEqual([]);
 
   // Hidden above sticky topbar (caretTop 32 < safeTop 58): scrolls up by -26px.
   fakeCaret = { top: 32, bottom: 54 };
@@ -198,7 +198,7 @@ it("tracks live DOM selection during IME composition and skips non-collapsed nat
   env.scrollDeltas.length = 0;
   env.setViewport({ height: 500 }, "resize");
   await waitAnimationFrame();
-  expect(env.scrollDeltas).toEqual([]);
+  expect(env.scrollDeltas).toStrictEqual([]);
 
   // Now simulate active IME composition (`composing = true`) with real DOM layout positioned behind the bottom toolbar.
   const editorDom = editor.domElement;
@@ -260,7 +260,7 @@ it("skips caret scrolling while a modal dialog is open or an external auxiliary 
   env.scrollDeltas.length = 0;
   env.setViewport({ height: 500 }, "resize");
   await waitAnimationFrame();
-  expect(env.scrollDeltas).toEqual([]);
+  expect(env.scrollDeltas).toStrictEqual([]);
   modal.remove();
 
   // Auxiliary input outside editor holds activeElement while editor.isFocused() is stubbed true -> skip.
@@ -277,7 +277,7 @@ it("skips caret scrolling while a modal dialog is open or an external auxiliary 
   env.scrollDeltas.length = 0;
   env.setViewport({ height: 500 }, "resize");
   await waitAnimationFrame();
-  expect(env.scrollDeltas).toEqual([]);
+  expect(env.scrollDeltas).toStrictEqual([]);
 });
 
 function stubNullViewportAndScroll() {
@@ -343,7 +343,7 @@ it("falls back to DOM selection bounds and clientHeight when coordsAtPos fails o
   deltas.length = 0;
   window.dispatchEvent(new Event("resize"));
   await waitAnimationFrame();
-  expect(deltas).toEqual([]);
+  expect(deltas).toStrictEqual([]);
 
   const outsideText = document.createTextNode("外部ノード");
   document.body.append(outsideText);
@@ -354,5 +354,5 @@ it("falls back to DOM selection bounds and clientHeight when coordsAtPos fails o
   sel?.addRange(outsideRange);
   window.dispatchEvent(new Event("resize"));
   await waitAnimationFrame();
-  expect(deltas).toEqual([]);
+  expect(deltas).toStrictEqual([]);
 });

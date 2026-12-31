@@ -32,7 +32,7 @@ it("restores the observed deletion as a durable revision without reclaiming chil
   expect(entry).toMatchObject({ id: a.id, title: a.title });
   expect(entry.deletedAt).toBeGreaterThan(0);
   await restoreTrash(entry);
-  expect(await listTrash()).toEqual([]);
+  expect(await listTrash()).toStrictEqual([]);
   const db = currentDb();
   const restored = requireValue(await db.items.get(a.id)).item;
   expect(restored.deleted).toBe(false);
@@ -40,7 +40,9 @@ it("restores the observed deletion as a durable revision without reclaiming chil
   expect(await db.queue.get(restored.revisionId)).toMatchObject({ item: restored });
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items).toEqual(expect.arrayContaining([a, { ...b, parentId: null }]));
+  expect(useVault.getState().items).toStrictEqual(
+    expect.arrayContaining([a, { ...b, parentId: null }]),
+  );
   await remove(a);
   await expect(restoreTrash(entry)).rejects.toThrow();
   await expect(purgeTrash([entry])).rejects.toThrow();
@@ -57,7 +59,7 @@ it("falls back to root for a deleted parent, preserving the deletion on failed s
   await expect(restoreTrash(entry)).rejects.toThrow("disk full");
   expect((await db.items.get(b.id))?.item.deleted).toBe(true);
   await restoreTrash(entry);
-  expect(useVault.getState().items).toEqual([{ ...b, parentId: null }]);
+  expect(useVault.getState().items).toStrictEqual([{ ...b, parentId: null }]);
 });
 
 it("rejects a viewer, a missing body and a locked vault", async () => {
@@ -122,7 +124,7 @@ it("keeps a cancelled page in trash and restores it under its live parent", asyn
   const restore = dialog.getByRole("button", { name: "復元", exact: true });
   await restore.click();
   await dialog.getByRole("button", { name: "キャンセル" }).click();
-  expect((await listTrash()).map((entry) => entry.id)).toEqual([b.id]);
+  expect((await listTrash()).map((entry) => entry.id)).toStrictEqual([b.id]);
   await restore.click();
   await dialog.getByRole("button", { name: "復元する" }).click();
   await expect.element(dialog.getByText("ゴミ箱は空です")).toBeVisible();
@@ -142,7 +144,7 @@ it("permanently removes only confirmed local trash and its revision and outbox r
   await dialog.getByRole("button", { name: "ゴミ箱を空にする" }).click();
   await dialog.getByRole("button", { name: "完全に削除する" }).click();
   await expect.element(dialog.getByText("ゴミ箱は空です")).toBeVisible();
-  expect(await listTrash()).toEqual([]);
+  expect(await listTrash()).toStrictEqual([]);
   const db = currentDb();
   for (const { id } of entries) {
     expect(await db.items.get(id)).toBeUndefined();
@@ -280,10 +282,10 @@ it("requires an approved owner and a matching hydrated trash version and ACK bef
   await expect(trash.purgeTrash([{ id: note.id, revisionId: "nav:stale" }])).rejects.toThrow();
   expect(push).not.toHaveBeenCalled();
   await expect(trash.purgeTrash(entries)).rejects.toThrow();
-  expect((await store.items.get(note.id))?.item).toEqual(item);
+  expect((await store.items.get(note.id))?.item).toStrictEqual(item);
   await trash.purgeTrash([{ id: note.id, revisionId: item.revisionId }]);
   expect((await store.items.get(note.id))?.item.navigation?.purged).toBe(true);
-  expect(await trash.listTrash()).toEqual([]);
+  expect(await trash.listTrash()).toStrictEqual([]);
   await expect(trash.restoreTrash(entries[0])).rejects.toThrow();
 });
 

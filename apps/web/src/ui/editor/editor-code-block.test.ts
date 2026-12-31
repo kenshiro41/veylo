@@ -117,7 +117,7 @@ describe("code block enhancements", () => {
 
     doc.off("update", onUpdate);
     expect(yUpdates).toBe(0);
-    expect(getEditorHistoryState(editor)).toEqual(historyBefore);
+    expect(getEditorHistoryState(editor)).toStrictEqual(historyBefore);
 
     editor.unmount();
     activeEditor = undefined;

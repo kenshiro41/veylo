@@ -148,8 +148,8 @@ it("allows only the owner to set member permissions in the workspace settings", 
   await expect.element(permission).toHaveValue("viewer");
   await permission.selectOptions("editor");
   await expect.element(permission).toHaveValue("editor");
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([path, `${path}/${member.id}`]);
-  expect(jsonBody(fetch.mock.calls[1][1])).toEqual({ role: "editor" });
+  expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual([path, `${path}/${member.id}`]);
+  expect(jsonBody(fetch.mock.calls[1][1])).toStrictEqual({ role: "editor" });
 });
 
 it.for([
@@ -425,7 +425,7 @@ it("reports held drafts queued for sync without an acknowledgement and keeps ori
   await expect.poll(() => useVault.getState().syncStatus).toBe("同期を再試行します");
   expect(fetch).toHaveBeenCalledWith("/api/sync", expect.objectContaining({ method: "POST" }));
   const queued = await requireValue(activeStore()).queueByVault(created.id);
-  expect(queued.map(({ item }) => ({ id: item.id, keyVersion: item.keyVersion }))).toEqual([
+  expect(queued.map(({ item }) => ({ id: item.id, keyVersion: item.keyVersion }))).toStrictEqual([
     { id: draft.id, keyVersion: 2 },
   ]);
   await expect.element(page.getByText(/「旧チーム」に未送信の下書き/)).not.toBeInTheDocument();
@@ -483,8 +483,8 @@ it("reports zero copies when the only held draft is a deletion", async () => {
   await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
   await expect.element(page.getByText("個人保管庫へのコピーは 0 件でした。")).toBeVisible();
   await expect.element(page.getByText(/個人保管庫へコピーしました/)).not.toBeInTheDocument();
-  expect(await store.itemsByVault(personalVaultId)).toEqual(previous);
-  expect((await store.queueByVault(created.id)).map((draft) => draft.item)).toEqual([item]);
+  expect(await store.itemsByVault(personalVaultId)).toStrictEqual(previous);
+  expect((await store.queueByVault(created.id)).map((draft) => draft.item)).toStrictEqual([item]);
 });
 
 it("requires a selection and offers a keyboard-cancellable confirmation for batch removal", async () => {

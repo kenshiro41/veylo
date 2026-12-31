@@ -80,7 +80,7 @@ it("authenticates a complete backup including encrypted attachments", async () =
   const key = requireValue(initial.keys.get(v.id));
   const item = await encryptItem(key, v.id, 1, crypto.randomUUID(), "backup");
   const asset = await encryptAttachment(key, v.id, 1, new Uint8Array([1, 2, 3]));
-  expect(await decryptAttachment(initial.keys, asset)).toEqual(new Uint8Array([1, 2, 3]));
+  expect(await decryptAttachment(initial.keys, asset)).toStrictEqual(new Uint8Array([1, 2, 3]));
   const confirmed = await encryptItem(key, v.id, 1, item.id, "confirmed");
   const synced = await encryptItem(key, v.id, 1, crypto.randomUUID(), "synced");
   const unsynced = await encryptItem(key, v.id, 1, crypto.randomUUID(), "unsynced");
@@ -100,8 +100,8 @@ it("authenticates a complete backup including encrypted attachments", async () =
   );
   const verified = await verifyBackup(JSON.parse(JSON.stringify(backup)), initial.recoveryKey);
   expect(verified.keys).toBeInstanceOf(Map);
-  expect(verified.backup.pendingPages).toEqual(pendingPages);
-  expect(verified.backup.confirmedVersions).toEqual(confirmedVersions);
+  expect(verified.backup.pendingPages).toStrictEqual(pendingPages);
+  expect(verified.backup.confirmedVersions).toStrictEqual(confirmedVersions);
   await expect(verifyBackup({ ...backup, items: [] }, initial.recoveryKey)).rejects.toThrow();
   await expect(
     verifyBackup(
@@ -229,7 +229,7 @@ it("authenticates pending draft key provenance and rejects impossible generation
   const entry = { id: item.revisionId, baseVersion: 0, draftKeyVersion: 1 };
   const backup = await createBackup(initial.bundle, initial.keys, [item], [], [], [entry]);
   const verified = await verifyBackup(backup, initial.recoveryKey);
-  expect(verified.backup.pendingPages).toEqual([entry]);
+  expect(verified.backup.pendingPages).toStrictEqual([entry]);
   await expect(
     verifyBackup(
       { ...backup, pendingPages: [{ id: entry.id, baseVersion: entry.baseVersion }] },
@@ -252,7 +252,7 @@ it("preserves existing two-vault encrypted backups and recovery migration to pas
   migrated.vakBytes.fill(0);
   const reopened = await unlock(migrated.bundle, legacyRecoveryKey);
   for (let i = 0; i < backup.items.length; i++) {
-    expect(await decryptItem(itemKey(reopened, backup.items[i]), backup.items[i])).toEqual(
+    expect(await decryptItem(itemKey(reopened, backup.items[i]), backup.items[i])).toStrictEqual(
       values[i],
     );
   }

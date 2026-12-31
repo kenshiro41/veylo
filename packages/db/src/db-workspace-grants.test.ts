@@ -195,10 +195,12 @@ it("commits a shared rotation exactly once and keeps per-device grants available
   const f = await setupSharedFixture();
   const ownerId = f.owner.bundle.id;
   const recipients = await f.ownerDb.listWorkspaceRecipients(ownerId, f.workspaceId);
-  expect(recipients.map(({ deviceId }) => deviceId).toSorted()).toEqual(
+  expect(recipients.map(({ deviceId }) => deviceId).toSorted()).toStrictEqual(
     [f.owner.deviceId, f.member.deviceId].toSorted(),
   );
-  expect(await f.memberDb.listWorkspaceRecipients(f.member.bundle.id, f.workspaceId)).toEqual([]);
+  expect(await f.memberDb.listWorkspaceRecipients(f.member.bundle.id, f.workspaceId)).toStrictEqual(
+    [],
+  );
   const history = makeHistorySegment(f.workspaceId, 1);
   const rotation = makeRotation(f, recipients, history);
   const rotate = (input: RotateWorkspaceMembersInput = rotation) =>
@@ -235,7 +237,10 @@ it("commits a shared rotation exactly once and keeps per-device grants available
     }),
   ).toBe("conflict");
 
-  expect((await Promise.all([rotate(), rotate()])).toSorted()).toEqual(["committed", "replayed"]);
+  expect((await Promise.all([rotate(), rotate()])).toSorted()).toStrictEqual([
+    "committed",
+    "replayed",
+  ]);
   expect(await rotate()).toBe("replayed");
   expect(await rotate({ ...rotation, requestDigest: "Z".repeat(43) })).toBe("conflict");
   expect(await f.secondDb.vault(f.secondMember.bundle.id, f.workspaceId)).toBeUndefined();
@@ -248,14 +253,14 @@ it("commits a shared rotation exactly once and keeps per-device grants available
     const entry = list.find((w) => w.id === f.workspaceId);
     expect(entry).toMatchObject({ grantRequired: true, keyVersion: 2 });
     expect(entry?.access).toBeUndefined();
-    expect(await repository.workspaceCheckpointAt(account.bundle.id, f.workspaceId, 2)).toEqual(
-      rotation.checkpoint,
-    );
+    expect(
+      await repository.workspaceCheckpointAt(account.bundle.id, f.workspaceId, 2),
+    ).toStrictEqual(rotation.checkpoint);
     const grant = rotation.grants.find((g) => g.targetDeviceId === account.deviceId);
     for (let attempt = 0; attempt < 2; attempt++) {
       expect(
         await repository.claimWorkspaceKeyGrant(account.bundle.id, account.deviceId, f.workspaceId),
-      ).toEqual({ ...grant, checkpoint: rotation.checkpoint });
+      ).toStrictEqual({ ...grant, checkpoint: rotation.checkpoint });
     }
   }
   expect(
@@ -364,7 +369,7 @@ it("pauses writes when a recipient device is revoked without removing the member
     .select()
     .from(schema.workspaceKeyGrants)
     .where(eq(schema.workspaceKeyGrants.workspaceId, f.workspaceId));
-  expect(grants.map(({ targetDeviceId }) => targetDeviceId).toSorted()).toEqual(
+  expect(grants.map(({ targetDeviceId }) => targetDeviceId).toSorted()).toStrictEqual(
     [f.owner.deviceId, f.member.deviceId].toSorted(),
   );
   expect(
@@ -419,7 +424,9 @@ it("pauses writes on recovery revocation and resumes after rotation following de
     .select()
     .from(schema.workspaceKeyGrants)
     .where(eq(schema.workspaceKeyGrants.workspaceId, f.workspaceId));
-  expect(remainingGrants.map(({ targetDeviceId }) => targetDeviceId)).toEqual([f.owner.deviceId]);
+  expect(remainingGrants.map(({ targetDeviceId }) => targetDeviceId)).toStrictEqual([
+    f.owner.deviceId,
+  ]);
   expect(await recoveryRepo.leaveWorkspace(f.member.bundle.id, f.workspaceId, f.membership1)).toBe(
     true,
   );
@@ -464,8 +471,8 @@ it("pauses writes on recovery revocation and resumes after rotation following de
     }),
   ).toBe("conflict");
   const result = await f.ownerDb.rotateWorkspaceMembers(ownerId, f.workspaceId, candidate);
-  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 2)).toEqual(previous);
-  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 3)).toEqual(
+  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 2)).toStrictEqual(previous);
+  expect(await f.ownerDb.workspaceCheckpointAt(ownerId, f.workspaceId, 3)).toStrictEqual(
     candidate.checkpoint,
   );
   expect(result).toBe("committed");
@@ -552,7 +559,7 @@ it("requires an owner checkpoint after personal recovery and invalidates progres
   const userId = member.bundle.id;
   await ownerDb.startCompromise(ownerId);
   await memberDb.startCompromise(userId);
-  expect((await ownerDb.compromiseStatus(ownerId))?.workspaces).toEqual([
+  expect((await ownerDb.compromiseStatus(ownerId))?.workspaces).toStrictEqual([
     { id: workspaceId, owner: true, keyVersion: 1, requiredKeyVersion: 2, complete: false },
   ]);
   expect(await ownerDb.compromiseStatus(userId)).toBeNull();
@@ -560,7 +567,7 @@ it("requires an owner checkpoint after personal recovery and invalidates progres
   const history = makeHistorySegment(workspaceId, 1);
   const early = makeRotation(f, recipients, history);
   expect(await ownerDb.rotateWorkspaceMembers(ownerId, workspaceId, early)).toBe("committed");
-  expect((await memberDb.compromiseStatus(userId))?.workspaces).toEqual([
+  expect((await memberDb.compromiseStatus(userId))?.workspaces).toStrictEqual([
     { id: workspaceId, owner: false, keyVersion: 2, requiredKeyVersion: 2, complete: false },
   ]);
   const [notes, ...remaining] = member.bundle.vaults;
@@ -715,7 +722,7 @@ it("cleans up only the departing member's grants even if the session expires dur
   await expect(expired.leaveWorkspace(userId, workspaceId, membership1)).rejects.toThrow(
     "SESSION_EXPIRED",
   );
-  expect(await grants()).toEqual([ownerId, userId].toSorted());
+  expect(await grants()).toStrictEqual([ownerId, userId].toSorted());
   expect(
     await db.select().from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId)).get(),
   ).toMatchObject({ rotationPending: false });
@@ -733,7 +740,7 @@ it("cleans up only the departing member's grants even if the session expires dur
     await d1.prepare("DROP TRIGGER expire_during_leave").run();
   }
   await expect(memberDb.assertAuthorized(userId)).rejects.toThrow("SESSION_EXPIRED");
-  expect(await grants()).toEqual([ownerId]);
+  expect(await grants()).toStrictEqual([ownerId]);
   expect(await ownerDb.listWorkspaces(ownerId)).toContainEqual(
     expect.objectContaining({ id: workspaceId, rotationPending: true }),
   );
@@ -764,8 +771,8 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
   expect(await rotate({ ...wrap, recoveryVersion: 2 })).toBe("conflict");
   expect(await rotate(wrap)).toBe("committed");
   expect(await rotate(wrap)).toBe("replayed");
-  expect(await memberDb.ownerRecoveryWraps(id)).toEqual([]);
-  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+  expect(await memberDb.ownerRecoveryWraps(id)).toStrictEqual([]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([wrap]);
 
   const replacement = {
     ...wrap,
@@ -806,7 +813,7 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
   expect(await reissue([])).toBeUndefined();
   expect(await reissue([{ ...replacement, keyVersion: 3 }])).toBeUndefined();
   expect(await reissue([{ ...replacement, wrappedKey: wrap.wrappedKey }])).toBeUndefined();
-  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([wrap]);
   await d1
     .prepare(`CREATE TRIGGER fail_rewrap BEFORE UPDATE ON workspace_recovery
     BEGIN SELECT RAISE(ABORT, 'rewrap failed'); END`)
@@ -815,11 +822,11 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
     await d1.prepare("DROP TRIGGER IF EXISTS fail_rewrap").run();
   });
   await expect(reissue([replacement])).rejects.toThrow();
-  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([wrap]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([wrap]);
   await d1.prepare("DROP TRIGGER fail_rewrap").run();
   expect((await reissue([replacement]))?.bundleVersion).toBe(2);
   expect((await ownerDb.getDeviceGrant(id, owner.deviceId))?.grant.accessKeyVersion).toBe(2);
-  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([replacement]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([replacement]);
   const later = makeRotation(f, recipients, {
     ...makeHistorySegment(workspaceId, 2, "H"),
     previous: history.head,
@@ -843,14 +850,14 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
       recovery: { wrap: newer, publicKey: "C".repeat(43) },
     }),
   ).toBe("conflict");
-  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([replacement]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([replacement]);
   expect(
     await ownerDb.rotateWorkspaceMembers(id, workspaceId, {
       ...later,
       recovery: { wrap: newer, publicKey: "C".repeat(43) },
     }),
   ).toBe("committed");
-  expect(await ownerDb.ownerRecoveryWraps(id)).toEqual([newer]);
+  expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([newer]);
 });
 
 function withMemberRole<T extends { membershipId: string; role: string }>(

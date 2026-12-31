@@ -96,18 +96,18 @@ it.for([
     );
     const expected = ["third save", "second save", item.title];
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toStrictEqual(expected);
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual(expected);
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toStrictEqual(expected);
     expect(await currentDb().queue.count()).toBe(0);
     clock.mockReturnValue(50);
     await save({ ...item, title: "fourth save" });
-    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toStrictEqual([
       "fourth save",
       ...expected,
     ]);
     await synchronize(currentDb(), transport);
-    expect((await history(item.id)).items.map((entry) => entry.item.title)).toEqual([
+    expect((await history(item.id)).items.map((entry) => entry.item.title)).toStrictEqual([
       "fourth save",
       ...expected,
     ]);
@@ -161,7 +161,10 @@ it("persists reordering and treats already ordered moves as a no-op", async () =
   await movePage(b.id, a.id, "before");
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(orderedPages(useVault.getState().items).map((item) => item.id)).toEqual([b.id, a.id]);
+  expect(orderedPages(useVault.getState().items).map((item) => item.id)).toStrictEqual([
+    b.id,
+    a.id,
+  ]);
   expect(await currentDb().revisions.count()).toBe(3);
 });
 it("rejects an incorrect recovery key and clears decrypted state after encountering corrupted stored data", async () => {
@@ -201,11 +204,11 @@ it.for([
   await currentDb().items.put({ id: item.id, item: encrypted, version: 0, localOrder: 0 });
   await lockVault();
   await expect(openVault(initial.recoveryKey)).rejects.toThrow(expectedError);
-  expect(useVault.getState().items).toEqual([]);
+  expect(useVault.getState().items).toStrictEqual([]);
 });
 it("keeps an existing vault when creation is requested again", async () => {
   await expect(createLocalVault(generateRecoveryKey())).rejects.toThrow("既に作成");
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect(useVault.getState().phase).toBe("locked");
 });
 it.for(["meta", "items", "queue", "revisions"] as const)(
@@ -262,7 +265,7 @@ it.for(["meta", "items", "queue", "revisions"] as const)(
     });
     await lockVault();
     await openVault(recoveryKey);
-    expect(useVault.getState().items).toEqual([
+    expect(useVault.getState().items).toStrictEqual([
       expect.objectContaining({ title: "使い方" }) as unknown,
     ]);
   },
@@ -296,7 +299,7 @@ it("loads remote keys, rejects rollback and substitution, and locks after a key 
   };
   mockApi(() => ({ bundle: changed, version: 2 }));
   await expect(connectKeys()).rejects.toThrow("差し替え");
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   mockApi(() => ({ bundle: changed, version: 3 }));
   await connectKeys();
   expect(useVault.getState()).toMatchObject({
@@ -312,14 +315,14 @@ it("rejects a key update that would invalidate an already issued recovery key", 
   damaged.vaults[0].recovery = damaged.vaults[0].master;
   mockApi(() => ({ bundle: damaged, version: 2 }));
   await expect(connectKeys()).rejects.toThrow("復旧キー");
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect(await currentDb().meta.get("pendingKeys")).toBeUndefined();
 });
 it("leaves the local key bundle alone when the server responds with an empty bundle", async () => {
   const fetch = mockApi(() => ({ bundle: null, version: 0 }));
   await expect(connectKeys()).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps the vault unlocked when remote keys differ only in JSON property order", async () => {
@@ -344,7 +347,7 @@ it("stages a first remote bundle and commits it only when the new device can unl
   await expect(openVault("incorrect recovery key")).rejects.toThrow();
   expect(await currentDb().bundle()).toBeUndefined();
   await openVault(initial.recoveryKey);
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect(useVault.getState()).toMatchObject({
     phase: "open",
     bundle: initial.bundle,
@@ -380,7 +383,7 @@ it("uploads attachments before page mutations, acknowledges edits, and retries n
   useVault.setState({ session: testSession() });
   const fetch = mockApi(createAttachmentUploadSyncHandler(attachment.slice(11)));
   await syncNow();
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual([
     "/api/keys",
     "/api/workspaces",
     `/api/files/${attachment.slice(11)}`,
@@ -433,12 +436,12 @@ it("rolls back a late ACK abort and retries the same mutation", async () => {
   );
   await expect(syncNow()).rejects.toMatchObject({ name: "AbortError" });
   expect(useVault.getState().syncStatus).toBe("同期を再試行します");
-  expect(await db.queue.toArray()).toEqual(queue);
-  expect(await db.items.get(item.id)).toEqual(previous);
-  expect(await db.meta.get("cursor")).toEqual(cursor);
-  expect(await db.meta.get(head)).toEqual(before);
+  expect(await db.queue.toArray()).toStrictEqual(queue);
+  expect(await db.items.get(item.id)).toStrictEqual(previous);
+  expect(await db.meta.get("cursor")).toStrictEqual(cursor);
+  expect(await db.meta.get(head)).toStrictEqual(before);
   await syncNow();
-  expect(sent).toEqual([queue[0].id, queue[0].id]);
+  expect(sent).toStrictEqual([queue[0].id, queue[0].id]);
   expect(await db.queue.count()).toBe(0);
   expect(useVault.getState().syncStatus).toBe("同期済み");
 });

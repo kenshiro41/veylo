@@ -37,7 +37,7 @@ describe("code-languages", () => {
     expect(filterCodeLanguages("たいぷすくりぷと").map((lang) => lang.id)).toContain("typescript");
     expect(filterCodeLanguages("ｔｓ").map((lang) => lang.id)).toContain("typescript");
     expect(filterCodeLanguages("しぇる").map((lang) => lang.id)).toContain("bash");
-    expect(filterCodeLanguages("存在しない言語")).toEqual([]);
+    expect(filterCodeLanguages("存在しない言語")).toStrictEqual([]);
     expect(getCodeLanguageLabel(undefined)).toBe("プレーンテキスト");
     expect(getCodeLanguageLabel("no-such-lang")).toBe("プレーンテキスト");
   });
@@ -117,9 +117,9 @@ describe("tokenizeCode", () => {
   });
 
   it("returns empty tokens for plain text and unknown languages", () => {
-    expect(tokenizeCode("const a = 1;", "text")).toEqual([]);
-    expect(tokenizeCode("const a = 1;", "brainfuck")).toEqual([]);
-    expect(tokenizeCode("", "typescript")).toEqual([]);
+    expect(tokenizeCode("const a = 1;", "text")).toStrictEqual([]);
+    expect(tokenizeCode("const a = 1;", "brainfuck")).toStrictEqual([]);
+    expect(tokenizeCode("", "typescript")).toStrictEqual([]);
   });
 
   it("handles unterminated strings, block comments, edge HTML/CSS/YAML/Markdown constructs", () => {

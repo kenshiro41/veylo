@@ -18,16 +18,16 @@ it("merges partial updates, supports functional updaters, resets optional fields
   expect(useVault.getState().pending).toBe(3);
 
   useVault.setState((prev) => prev);
-  expect(seen).toEqual([1, 3]);
+  expect(seen).toStrictEqual([1, 3]);
 
   useVault.reset({ phase: "setup" });
   expect(useVault.getState()).toMatchObject({ phase: "setup", pending: 0 });
   expect("approvalNotice" in useVault.getState()).toBe(false);
-  expect(seen).toEqual([1, 3, 0]);
+  expect(seen).toStrictEqual([1, 3, 0]);
 
   unsubscribe();
   useVault.setState({ pending: 99 });
-  expect(seen).toEqual([1, 3, 0]);
+  expect(seen).toStrictEqual([1, 3, 0]);
 });
 
 it("isolates uncachedPages Set instances across reset calls", () => {

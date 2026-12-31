@@ -695,7 +695,7 @@ it("rejects deleteLocalData when an external holder owns veylo-editor and keeps 
   await external.acquired;
   try {
     await expect(deleteLocalData()).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
-    expect(useVault.getState().session).toEqual(approvedSession);
+    expect(useVault.getState().session).toStrictEqual(approvedSession);
     expect(await accountStoreExists(accountId)).toBe(true);
     expect(readAccountRegistry().accounts.some((entry) => entry.id === accountId)).toBe(true);
     expect(await isEditorLockAvailable()).toBe(false);
@@ -1600,14 +1600,20 @@ it("preserves pendingKeys V2 when a delayed GET /api/keys V1 completes after fen
 
     // 2. Fence returns V2 (version 2), persists pendingKeys=V2, and clears pendingRotation.
     await connectKeys({ bundle: v2Bundle, version: 2 });
-    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+      bundle: v2Bundle,
+      version: 2,
+    });
     expect(await readPendingRotation(store)).toBeUndefined();
 
     // 3. Delayed GET V1 now enters connectKeys transaction: MUST NOT delete pendingKeys V2.
     delayedGetGate.resolve();
     await delayedGet;
-    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
-    expect(useVault.getState().pendingKeys).toEqual({ bundle: v2Bundle, version: 2 });
+    expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+      bundle: v2Bundle,
+      version: 2,
+    });
+    expect(useVault.getState().pendingKeys).toStrictEqual({ bundle: v2Bundle, version: 2 });
 
     // 4. Same-version content mismatch (version 2 with different bundle) MUST be rejected.
     await expect(connectKeys({ bundle: v1Bundle, version: 2 })).rejects.toThrow(
@@ -1648,7 +1654,10 @@ it("blocks restoring a V1 backup into an account with unapplied V2 pendingKeys e
   );
   expect(useVault.getState().phase).toBe("locked");
   expect(await isEditorLockAvailable()).toBe(true);
-  expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+  expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+    bundle: v2Bundle,
+    version: 2,
+  });
   expect((await store.bundle())?.vaults[0].keyVersion).toBe(1);
 });
 
@@ -1685,14 +1694,20 @@ it("rejects a delayed rotate V2 response after connectKeys persisted a newer V3 
 
     // 2. Another device commits V3, and normal connectKeys persists pendingKeys=V3 (clearing pendingRotation).
     await connectKeys();
-    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v3Bundle, version: 3 });
+    expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+      bundle: v3Bundle,
+      version: 3,
+    });
     expect(await readPendingRotation(store)).toBeUndefined();
 
     // 3. Delayed V2 response arrives: rotate MUST fail and MUST NOT overwrite or delete V3 pendingKeys.
     delayedV2Response.resolve();
     expect(await rotating).toBeInstanceOf(Error);
     expect(useVault.getState().phase).toBe("locked");
-    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v3Bundle, version: 3 });
+    expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+      bundle: v3Bundle,
+      version: 3,
+    });
     expect((await store.bundle())?.vaults[0].keyVersion).toBe(1);
     expect((await store.meta.get("keyVersion"))?.value).toBe(1);
     expect(await isEditorLockAvailable()).toBe(true);
@@ -1741,7 +1756,10 @@ it("invalidates in-flight restore and openVault when connectKeys persists V2 pen
     expect(await restoring).toBeInstanceOf(Error);
     await syncingDuringRestore;
     expect(useVault.getState().phase).toBe("locked");
-    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+      bundle: v2Bundle,
+      version: 2,
+    });
     expect(await isEditorLockAvailable()).toBe(true);
 
     // 2. Clear pendingKeys, then pause openVault before activation commit and complete connectKeys V2.
@@ -1766,7 +1784,10 @@ it("invalidates in-flight restore and openVault when connectKeys persists V2 pen
 
     expect(await opening).toBeInstanceOf(Error);
     expect(useVault.getState().phase).toBe("locked");
-    expect((await store.meta.get("pendingKeys"))?.value).toEqual({ bundle: v2Bundle, version: 2 });
+    expect((await store.meta.get("pendingKeys"))?.value).toStrictEqual({
+      bundle: v2Bundle,
+      version: 2,
+    });
     expect(await isEditorLockAvailable()).toBe(true);
   } finally {
     vi.unstubAllGlobals();

@@ -94,7 +94,7 @@ it("invalidates each query once for a live notification batched with initial sta
     socket.receive({ type: "devices", hasPending: true });
   });
 
-  expect(invalidate.mock.calls).toEqual([
+  expect(invalidate.mock.calls).toStrictEqual([
     [{ queryKey: queryKeys.devices(session.userId, session.deviceId) }],
     [
       {

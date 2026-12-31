@@ -61,7 +61,7 @@ describe("table utilities", () => {
       ],
     });
     expect(normalized.headerRows).toBe(1);
-    expect(normalized.columnWidths).toEqual([140, undefined]);
+    expect(normalized.columnWidths).toStrictEqual([140, undefined]);
     expect(extractInlineText(normalized.rows[0].cells[0].content)).toBe("見出し");
     expect(normalized.rows[1].cells[0].props).toMatchObject({
       colspan: 1,
@@ -87,7 +87,7 @@ describe("table utilities", () => {
     expect(canMoveRow(basic, 0, "up")).toBe(false);
     expect(canMoveRow(basic, 1, "down")).toBe(false);
     const movedRow = moveTableRowData(basic, 0, "down");
-    expect(gridText(movedRow)).toEqual([
+    expect(gridText(movedRow)).toStrictEqual([
       ["A2", "B2"],
       ["A1", "B1"],
     ]);
@@ -95,11 +95,11 @@ describe("table utilities", () => {
     expect(canMoveColumn(basic, 0, "left")).toBe(false);
     expect(canMoveColumn(basic, 1, "right")).toBe(false);
     const movedCol = moveTableColumnData(basic, 0, "right");
-    expect(gridText(movedCol)).toEqual([
+    expect(gridText(movedCol)).toStrictEqual([
       ["B1", "A1"],
       ["B2", "A2"],
     ]);
-    expect(movedCol?.columnWidths).toEqual([200, 100]);
+    expect(movedCol?.columnWidths).toStrictEqual([200, 100]);
 
     const mergedRow = mergeTableRectData(basic, { top: 0, left: 0, bottom: 2, right: 1 });
     assert(mergedRow);
@@ -120,7 +120,7 @@ describe("table utilities", () => {
     expect(canMergeWithNeighbor(table, { row: 0, col: 1 }, "right")).toBe(false);
 
     const rightRect = getNeighborMergeRect(table, { row: 0, col: 0 }, "right");
-    expect(rightRect).toEqual({ top: 0, left: 0, bottom: 1, right: 2 });
+    expect(rightRect).toStrictEqual({ top: 0, left: 0, bottom: 1, right: 2 });
     assert(rightRect);
 
     const merged = mergeTableRectData(table, rightRect);
@@ -136,7 +136,7 @@ describe("table utilities", () => {
     expect(canSplitTableCell(merged, { row: 0, col: 0 })).toBe(true);
     const split = splitTableCellData(merged, { row: 0, col: 0 });
     expect(split?.rows[0].cells).toHaveLength(2);
-    expect(gridText(split)).toEqual([
+    expect(gridText(split)).toStrictEqual([
       ["A1\nB1", ""],
       ["A2", "B2"],
     ]);
@@ -152,20 +152,20 @@ describe("table utilities", () => {
     assert(spanned);
 
     const withRow = addTableRowData(spanned, 0, "below");
-    expect(getTableDimensions(withRow)).toEqual({ rows: 3, cols: 3 });
+    expect(getTableDimensions(withRow)).toStrictEqual({ rows: 3, cols: 3 });
     expect(buildOccupancyGrid(withRow)[0][0]?.rowspan).toBe(3);
 
     const afterDeleteRow = deleteTableRowData(withRow, 0);
     assert(afterDeleteRow);
-    expect(getTableDimensions(afterDeleteRow)).toEqual({ rows: 2, cols: 3 });
+    expect(getTableDimensions(afterDeleteRow)).toStrictEqual({ rows: 2, cols: 3 });
     expect(afterDeleteRow.headerRows).toBeUndefined();
     expect(extractInlineText(afterDeleteRow.rows[0].cells[0].content)).toBe("A1\nA2");
 
     const withCol = addTableColumnData(spanned, 1, "right");
-    expect(getTableDimensions(withCol)).toEqual({ rows: 2, cols: 4 });
+    expect(getTableDimensions(withCol)).toStrictEqual({ rows: 2, cols: 4 });
     const afterDeleteCol = deleteTableColumnData(withCol, 0);
     assert(afterDeleteCol);
-    expect(getTableDimensions(afterDeleteCol)).toEqual({ rows: 2, cols: 3 });
+    expect(getTableDimensions(afterDeleteCol)).toStrictEqual({ rows: 2, cols: 3 });
     expect(afterDeleteCol.headerCols).toBeUndefined();
   });
 
@@ -184,18 +184,18 @@ describe("table utilities", () => {
       backgroundColor: "yellow",
       textColor: "red",
     });
-    expect(resetTableColumnWidths(table).columnWidths).toEqual([undefined, undefined]);
+    expect(resetTableColumnWidths(table).columnWidths).toStrictEqual([undefined, undefined]);
 
     const tsv = serializeTableToTsv([
       ["A\t1", 'B"2'],
       ["C\n3", "D"],
     ]);
-    expect(parseTsvGrid(tsv)).toEqual([
+    expect(parseTsvGrid(tsv)).toStrictEqual([
       ["A\t1", 'B"2'],
       ["C\n3", "D"],
     ]);
     expect(parseTsvGrid("plain text without tabs")).toBeNull();
-    expect(parseTsvGrid("a\tb\nc\r\n")).toEqual([
+    expect(parseTsvGrid("a\tb\nc\r\n")).toStrictEqual([
       ["a", "b"],
       ["c", ""],
     ]);
@@ -209,8 +209,8 @@ describe("table utilities", () => {
       ],
     );
     assert(expanded);
-    expect(getTableDimensions(expanded)).toEqual({ rows: 2, cols: 2 });
-    expect(gridText(expanded)).toEqual([
+    expect(getTableDimensions(expanded)).toStrictEqual({ rows: 2, cols: 2 });
+    expect(gridText(expanded)).toStrictEqual([
       ["1", "2"],
       ["3", "4"],
     ]);
@@ -220,12 +220,12 @@ describe("table utilities", () => {
     expect(extractInlineText(null)).toBe("");
     expect(extractInlineText(["a", { text: "b" }, { content: [{ text: "c" }] }])).toBe("abc");
 
-    expect(parseTsvGrid('a\t"unterminated')).toEqual([["a", "unterminated"]]);
-    expect(parseTsvGrid("a\tb\rc\r")).toEqual([
+    expect(parseTsvGrid('a\t"unterminated')).toStrictEqual([["a", "unterminated"]]);
+    expect(parseTsvGrid("a\tb\rc\r")).toStrictEqual([
       ["a", "b"],
       ["c", ""],
     ]);
-    expect(parseTsvGrid("a\tb\r\nc\td\r")).toEqual([
+    expect(parseTsvGrid("a\tb\r\nc\td\r")).toStrictEqual([
       ["a", "b"],
       ["c", "d"],
     ]);
@@ -253,12 +253,12 @@ describe("table utilities", () => {
 
     const merged = mergeTableRectData(base, { top: 0, left: 0, bottom: 2, right: 2 });
     assert(merged);
-    expect(extractTableTextGrid(merged)).toEqual([
+    expect(extractTableTextGrid(merged)).toStrictEqual([
       ["A1\nB1\nA2\nB2", ""],
       ["", ""],
       ["A3", "B3"],
     ]);
-    expect(extractTableTextGrid(merged, { top: 2, left: 0, bottom: 3, right: 2 })).toEqual([
+    expect(extractTableTextGrid(merged, { top: 2, left: 0, bottom: 3, right: 2 })).toStrictEqual([
       ["A3", "B3"],
     ]);
     expect(applyTsvGridToTable(merged, { row: 0, col: 0 }, [["new", "value"]])).toBeNull();
@@ -281,11 +281,11 @@ describe("table utilities", () => {
       [["p", "q"]],
     );
     assert(offsetApplied);
-    expect(getTableDimensions(offsetApplied)).toEqual({ rows: 2, cols: 3 });
-    expect(gridText(offsetApplied)[1]).toEqual(["", "p", "q"]);
+    expect(getTableDimensions(offsetApplied)).toStrictEqual({ rows: 2, cols: 3 });
+    expect(gridText(offsetApplied)[1]).toStrictEqual(["", "p", "q"]);
 
     const normalizedBad = normalizeTableContent("not-an-object");
-    expect(getTableDimensions(normalizedBad)).toEqual({ rows: 0, cols: 0 });
+    expect(getTableDimensions(normalizedBad)).toStrictEqual({ rows: 0, cols: 0 });
   });
 
   it("moves columns containing rowspan cells cleanly without introducing undefined slots", () => {
@@ -305,10 +305,10 @@ describe("table utilities", () => {
     for (const row of movedLeft.rows) {
       expect(row.cells).not.toContain(undefined);
     }
-    expect(movedLeft.columnWidths).toEqual([100, 140, 120]);
+    expect(movedLeft.columnWidths).toStrictEqual([100, 140, 120]);
     expect(movedLeft.headerRows).toBe(1);
     expect(movedLeft.headerCols).toBe(1);
-    expect(gridText(movedLeft)).toEqual([
+    expect(gridText(movedLeft)).toStrictEqual([
       ["A1", "C1\nC2", "B1"],
       ["A2", "", "B2"],
     ]);
@@ -320,11 +320,11 @@ describe("table utilities", () => {
 
     const movedBack = moveTableColumnData(movedLeft, 1, "right");
     assert(movedBack);
-    expect(gridText(movedBack)).toEqual([
+    expect(gridText(movedBack)).toStrictEqual([
       ["A1", "B1", "C1\nC2"],
       ["A2", "B2", ""],
     ]);
-    expect(movedBack.columnWidths).toEqual([100, 120, 140]);
+    expect(movedBack.columnWidths).toStrictEqual([100, 120, 140]);
   });
 
   it("does not mutate the input table when applyTsvGridToTable needs no expansion", () => {
@@ -333,11 +333,11 @@ describe("table utilities", () => {
     });
     const updated = applyTsvGridToTable(original, { row: 0, col: 0 }, [["X1", "Y1"]]);
     assert(updated);
-    expect(gridText(updated)).toEqual([
+    expect(gridText(updated)).toStrictEqual([
       ["X1", "Y1"],
       ["A2", "B2"],
     ]);
-    expect(gridText(original)).toEqual([
+    expect(gridText(original)).toStrictEqual([
       ["A1", "B1"],
       ["A2", "B2"],
     ]);
@@ -356,7 +356,7 @@ describe("table utilities", () => {
     const inserted = addTableRowData(fullySpanned, 1, "above");
     expect(inserted.rows).toHaveLength(3);
     expect(inserted.rows[1]?.cells).toHaveLength(0);
-    expect(getTableDimensions(inserted)).toEqual({ rows: 3, cols: 2 });
+    expect(getTableDimensions(inserted)).toStrictEqual({ rows: 3, cols: 2 });
     expect(inserted.rows[0]?.cells[0]?.props.rowspan).toBe(3);
     expect(inserted.rows[0]?.cells[1]?.props.rowspan).toBe(3);
     const grid = buildOccupancyGrid(inserted);

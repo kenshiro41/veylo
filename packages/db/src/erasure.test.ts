@@ -79,7 +79,7 @@ it("revokes immediately, resumes after an R2 failure and never reuses a publishe
       },
     });
   }
-  expect(deleted).toEqual([objectKey]);
+  expect(deleted).toStrictEqual([objectKey]);
   expect(await erasureStatus(d1, input.requestId, input.secretHash)).toBe("complete");
   expect(await accounts.account(userId)).toBeUndefined();
   await new D1AccountRepository(d1, other.sessionHash).assertAuthorized(other.bundle.id);
@@ -98,7 +98,7 @@ it("requires exact owner confirmation and rejects concurrent invitations", async
     access: { vaultId: vault.id, keyVersion: 1, wrappedKey: vault.master },
   });
   const input = await prepare(user);
-  expect(input.workspaceIds).toEqual([id]);
+  expect(input.workspaceIds).toStrictEqual([id]);
   expect(await commitErasure(d1, { ...input, workspaceIds: [] })).toBe(false);
   await accounts.addInvitation({
     id: crypto.randomUUID(),
@@ -155,7 +155,7 @@ it("protects a former member's contributions until the owner confirms erasure", 
     },
   };
   await drainErasure(d1, files);
-  expect(removed).toEqual([]);
+  expect(removed).toStrictEqual([]);
   expect(await accounts.attachment(asset.id)).toBeDefined();
   const input = await prepare(owner);
   const attempt = await reserveAttachment(d1, userId, asset.objectKey);
@@ -166,7 +166,7 @@ it("protects a former member's contributions until the owner confirms erasure", 
   for (let i = 0; i < 4; i++) {
     await drainErasure(d1, files);
   }
-  expect(removed).toEqual([asset.objectKey]);
+  expect(removed).toStrictEqual([asset.objectKey]);
   expect(await erasureStatus(d1, input.requestId, input.secretHash)).toBe("complete");
 });
 
@@ -225,7 +225,7 @@ it("reclaims a finished PUT after registration inspection failed without waiting
       },
     }),
   ).toBe(true);
-  expect(removed).toEqual([key]);
+  expect(removed).toStrictEqual([key]);
   await drainErasure(d1, { delete: async () => {} });
 });
 
@@ -268,6 +268,6 @@ it("drains failed avatar deletions immediately and forgets successful ones", asy
     },
   };
   for (let i = 0; i < 5; i++) await drainErasure(d1, files);
-  expect(removed).toEqual([keys[0]]);
+  expect(removed).toStrictEqual([keys[0]]);
   expect(await erasureStatus(d1, input.requestId, input.secretHash)).toBe("complete");
 });

@@ -303,10 +303,10 @@ it("isolates Account A and B storage while preserving device, pins, outbox, atta
   expect(storeB.name).toBe(accountDbName(accountB.id));
   expect(accountB.id).not.toBe(accountA.id);
   expect(useVault.getState().items.some((entry) => entry.title.includes("Account A"))).toBe(false);
-  expect((await loadDeviceTrust(storeB, accountB.id)).pins).toEqual([]);
+  expect((await loadDeviceTrust(storeB, accountB.id)).pins).toStrictEqual([]);
   expect(await storeB.attachments.count()).toBe(0);
   expect(await storeB.revisions.count()).toBe(1);
-  expect(useVault.getState().items.map((entry) => entry.title)).toEqual(["使い方"]);
+  expect(useVault.getState().items.map((entry) => entry.title)).toStrictEqual(["使い方"]);
 
   const itemB = { ...createItem(), title: "Account B Private Note" };
   await save(itemB);
@@ -336,7 +336,9 @@ it("isolates Account A and B storage while preserving device, pins, outbox, atta
   const reopenedItemA = useVault.getState().items.find((entry) => entry.id === itemA.id);
   expect(reopenedItemA?.title).toBe("Account A Offline Draft");
   expect((await history(itemA.id)).items.length).toBeGreaterThanOrEqual(2);
-  expect((await loadDeviceTrust(reopenedStoreA, accountA.id)).pins).toEqual([devicePin(peerPairA)]);
+  expect((await loadDeviceTrust(reopenedStoreA, accountA.id)).pins).toStrictEqual([
+    devicePin(peerPairA),
+  ]);
   expect(await reopenedStoreA.attachments.count()).toBe(1);
   // Outbox preserved & flushed during connect("login") -> syncInBackground, using incremental cursor (no cursor=0 full pull)!
   await expect
@@ -484,7 +486,7 @@ it("handles explicit deleteLocalData, local-only account switching, and backup r
   await deleteLocalData();
   expect(await accountStoreExists(localBId)).toBe(false);
   expect(await accountStoreExists(localId)).toBe(true);
-  expect(readAccountRegistry().accounts.map((entry) => entry.id)).toEqual([localId]);
+  expect(readAccountRegistry().accounts.map((entry) => entry.id)).toStrictEqual([localId]);
   expect(useVault.getState()).toMatchObject({ phase: "setup", hasLocalVault: true, items: [] });
 
   // Delete A as well, verify restore() from "setup" gate works on an empty browser state

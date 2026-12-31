@@ -49,7 +49,7 @@ it("builds and logs structured failure entries with default and explicit operati
     d1Writes: 1,
     reconnect: false,
   });
-  expect(entry).toEqual({
+  expect(entry).toStrictEqual({
     level: "error",
     operation: "api_request",
     error_code: "API_REQUEST_FAILED",
@@ -61,7 +61,7 @@ it("builds and logs structured failure entries with default and explicit operati
     d1_writes: 1,
     reconnect: false,
   });
-  expect(JSON.parse(String(errSpy.mock.calls[0]?.[0]))).toEqual(entry);
+  expect(JSON.parse(String(errSpy.mock.calls[0]?.[0]))).toStrictEqual(entry);
   const minimal = logFailure("WS_SYNC_FAILED");
   expect(minimal.operation).toBe("ws_push");
   expect(minimal.error_code).toBe("WS_SYNC_FAILED");

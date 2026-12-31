@@ -217,7 +217,7 @@ it("auto-propagates display name and avatar across multiple shared workspaces wi
 
   await updateAccountDisplayName("佐藤 花子");
   const status = await syncWorkspaceProfiles();
-  expect(status).toEqual({ state: "synced", syncedCount: 2, totalCount: 2, failedCount: 0 });
+  expect(status).toStrictEqual({ state: "synced", syncedCount: 2, totalCount: 2, failedCount: 0 });
   const ws1Body = mock.savedProfiles.get(ws1.id);
   const ws2Body = mock.savedProfiles.get(ws2.id);
   assert(ws1Body);
@@ -241,7 +241,12 @@ it("auto-propagates display name and avatar across multiple shared workspaces wi
   mock.setFailWs2(true);
   await removeAccountAvatar();
   const partial = await syncWorkspaceProfiles();
-  expect(partial).toEqual({ state: "partial", syncedCount: 1, totalCount: 2, failedCount: 1 });
+  expect(partial).toStrictEqual({
+    state: "partial",
+    syncedCount: 1,
+    totalCount: 2,
+    failedCount: 1,
+  });
   expect(useVault.getState().accountAvatarUrl).toBeUndefined();
 
   mock.setFailWs2(false);
@@ -251,7 +256,12 @@ it("auto-propagates display name and avatar across multiple shared workspaces wi
 
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const recovered = await syncWorkspaceProfiles();
-  expect(recovered).toEqual({ state: "synced", syncedCount: 2, totalCount: 2, failedCount: 0 });
+  expect(recovered).toStrictEqual({
+    state: "synced",
+    syncedCount: 2,
+    totalCount: 2,
+    failedCount: 0,
+  });
 
   const rotatedWs1 = await rotateWorkspace(setup.bundle, runtime.keys, ws1);
   await unlockWorkspaces(runtime.keys, setup.bundle, [rotatedWs1]);
@@ -309,7 +319,7 @@ it("renders decrypted member names, duplicate-name guidance, client-side search,
       },
       1,
     ),
-  ).toEqual({
+  ).toStrictEqual({
     displayName: "山田 太郎",
     avatarId: memberAvatarId,
     avatarMime: processedAvatar.mimeType,

@@ -20,7 +20,7 @@ it("computes visual viewport metrics with offsetTop, offsetLeft, width, height, 
       scale: 1.25,
     },
   });
-  expect(metrics).toEqual({
+  expect(metrics).toStrictEqual({
     top: 72,
     left: 18,
     width: 320,
@@ -38,7 +38,7 @@ it("falls back cleanly to innerWidth and innerHeight when visualViewport is unav
     innerHeight: 844,
     visualViewport: null,
   });
-  expect(metrics).toEqual({
+  expect(metrics).toStrictEqual({
     top: 0,
     left: 0,
     width: 390,
@@ -121,7 +121,7 @@ it("preserves portrait baseline across Android minor innerWidth wobble while zoo
       visualViewport: { offsetTop: 40, offsetLeft: 30, width: 260, height: 562, scale: 1.5 },
     }),
   ).toBe(false);
-  expect(baseline).toEqual({ width: 390, height: 844 });
+  expect(baseline).toStrictEqual({ width: 390, height: 844 });
 
   // Opening the keyboard while zoomed still detects the real height drop.
   expect(
@@ -135,7 +135,7 @@ it("preserves portrait baseline across Android minor innerWidth wobble while zoo
 });
 
 it("sanitizes non-finite viewport inputs and provides safe SSR defaults when window is absent", () => {
-  expect(readVisualViewportMetrics()).toEqual({
+  expect(readVisualViewportMetrics()).toStrictEqual({
     top: 0,
     left: 0,
     width: 1024,
@@ -160,7 +160,7 @@ it("sanitizes non-finite viewport inputs and provides safe SSR defaults when win
       scale: 0,
     },
   });
-  expect(sanitized).toEqual({
+  expect(sanitized).toStrictEqual({
     top: 0,
     left: 0,
     width: 320,

@@ -169,7 +169,7 @@ it.for(["1", "invalid", "Infinity", "-Infinity"])(
       );
     }
     await sw.request(optional[2]);
-    expect([...entries.keys()]).toEqual([known, optional[0], optional[2]]);
+    expect([...entries.keys()]).toStrictEqual([known, optional[0], optional[2]]);
   },
 );
 
@@ -233,14 +233,14 @@ it("commits verified HTML after retrying a stale chunk with reload and clears st
   const sw = runtime();
   sw.fetch.mockResolvedValueOnce(plain(html)).mockResolvedValueOnce(js("stale"));
   await sw.install();
-  expect(sw.fetch.mock.calls.map(([request]) => request.cache)).toEqual([
+  expect(sw.fetch.mock.calls.map(([request]) => request.cache)).toStrictEqual([
     "reload",
     "default",
     "reload",
   ]);
-  expect([...sw.storage.keys()]).toEqual([active]);
+  expect([...sw.storage.keys()]).toStrictEqual([active]);
   const entries = sw.cache(active).entries;
-  expect([...entries.keys()]).toEqual([known, "/"]);
+  expect([...entries.keys()]).toStrictEqual([known, "/"]);
   expect(entries.get("/")?.headers.get("x-veylo-sw-committed")).toBe("1");
   expect(await entries.get(known)?.text()).toBe("asset");
 });
@@ -279,7 +279,7 @@ it.for([
   const pruning = sw.prune();
   await vi.advanceTimersByTimeAsync(300);
   await pruning;
-  expect([...sw.storage.keys()].toSorted()).toEqual([shell(3), shell(4), shell(5), active]);
+  expect([...sw.storage.keys()].toSorted()).toStrictEqual([shell(3), shell(4), shell(5), active]);
   expect(postMessage).toHaveBeenCalledTimes(calls);
 });
 it.for([
@@ -297,7 +297,7 @@ it.for([
     sw.seed(shell(4), 0, false);
     sw.cache(staging + "old");
     await sw.prune();
-    expect([...sw.storage.keys()]).toEqual([active, ...protectedNames]);
+    expect([...sw.storage.keys()]).toStrictEqual([active, ...protectedNames]);
   },
 );
 it("preserves staging during install but caps protected shells at six including the active one", async () => {
@@ -306,7 +306,7 @@ it("preserves staging during install but caps protected shells at six including 
   sw.cache(staging + "new");
   for (const id of [2, 3, 4, 5, 6, 7, 8]) sw.seed(shell(id), id);
   await sw.prune();
-  expect([...sw.storage.keys()]).toEqual([
+  expect([...sw.storage.keys()]).toStrictEqual([
     active,
     staging + "new",
     shell(4),

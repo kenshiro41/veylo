@@ -374,7 +374,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
         .poll(() => container.querySelector<HTMLImageElement>('img[alt="legit.png"]')?.src)
         .toMatch(/^blob:/u);
 
-      expect(collectUntrustedDomArtifacts(container)).toEqual({
+      expect(collectUntrustedDomArtifacts(container)).toStrictEqual({
         scripts: 0,
         eventHandlers: 0,
         externalResources: [],
@@ -427,7 +427,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
       await expect
         .poll(() => container.querySelectorAll(".bn-attachment-blocked").length)
         .toBeGreaterThanOrEqual(5);
-      expect(collectUntrustedDomArtifacts(container).externalResources).toEqual([]);
+      expect(collectUntrustedDomArtifacts(container).externalResources).toStrictEqual([]);
 
       // 5. Local collaborative editing still works cleanly after untrusted peer updates.
       mounted.editor.insertBlocks(
@@ -440,7 +440,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
       expect(Reflect.get(window, "__xss")).toBeUndefined();
       expect(alertSpy).not.toHaveBeenCalled();
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(getEvilResourceRequests(startTime)).toEqual([]);
+      expect(getEvilResourceRequests(startTime)).toStrictEqual([]);
     } finally {
       mounted.cleanup();
       localPage.doc.destroy();
@@ -479,7 +479,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
           await expect
             .poll(() => container.querySelectorAll(".bn-attachment-blocked").length)
             .toBeGreaterThanOrEqual(4);
-          expect(collectUntrustedDomArtifacts(container)).toEqual({
+          expect(collectUntrustedDomArtifacts(container)).toStrictEqual({
             scripts: 0,
             eventHandlers: 0,
             externalResources: [],
@@ -499,7 +499,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
         flushSync(() => {
           root.render(createElement(PagePreview, { item: itemSnapshot }));
         });
-        expect(collectUntrustedDomArtifacts(container)).toEqual({
+        expect(collectUntrustedDomArtifacts(container)).toStrictEqual({
           scripts: 0,
           eventHandlers: 0,
           externalResources: [],
@@ -519,7 +519,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
 
     expect(Reflect.get(window, "__xss")).toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(getEvilResourceRequests(startTime)).toEqual([]);
+    expect(getEvilResourceRequests(startTime)).toStrictEqual([]);
   });
 
   it("blocks script execution and external fetches when pasting untrusted blocknote/html clipboard payloads", async () => {
@@ -562,7 +562,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
       );
 
       await expect.poll(() => container.textContent).toContain("bad-bn-link");
-      expect(collectUntrustedDomArtifacts(container)).toEqual({
+      expect(collectUntrustedDomArtifacts(container)).toStrictEqual({
         scripts: 0,
         eventHandlers: 0,
         externalResources: [],
@@ -573,7 +573,7 @@ describe("authenticated-but-untrusted CRDT sync/decrypt/merge to BlockNote XSS r
       ).toBe(true);
       expect(Reflect.get(window, "__xss")).toBeUndefined();
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(getEvilResourceRequests(startTime)).toEqual([]);
+      expect(getEvilResourceRequests(startTime)).toStrictEqual([]);
     } finally {
       mounted.cleanup();
       page.doc.destroy();

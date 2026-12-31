@@ -290,7 +290,7 @@ async function setupIntermediateAttachmentScenario() {
   useVault.reset({ phase: "setup" });
   await restore(text, initial.recoveryKey);
   await switchWorkspace(workspace.id);
-  expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual(row);
 
   const fresh = createItem();
   await save(fresh);
@@ -739,11 +739,11 @@ it.for([
       current,
     );
     const queue = await currentDb().queueByVault(workspace.id);
-    expect(queue.map(({ item }) => [item.revisionId, item.keyVersion])).toEqual([
+    expect(queue.map(({ item }) => [item.revisionId, item.keyVersion])).toStrictEqual([
       [queuedPage.revisionId, queuedPage.keyVersion],
     ]);
     expect((await currentDb().conflicts.get(page.id))?.remote.revisionId).toBe(incoming.revisionId);
-    expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+    expect(await currentDb().attachments.get(asset.id)).toStrictEqual(row);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/sync");
     const attachmentCalls = fetch.mock.calls.filter(([path]) => path === `/api/files/${asset.id}`);
     expect(attachmentCalls.length > 0).toBe(expectsAttachmentCheck);
@@ -786,8 +786,8 @@ it("syncs unrelated current drafts while preserving a rejoined member's old draf
   );
   await currentDb().attachments.put({ id: newAsset.id, asset: newAsset, uploaded: 0 });
   await syncNow();
-  expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
-  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+  expect(events.map(({ item }) => item.id)).toStrictEqual([fresh.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toStrictEqual([
     old.id,
   ]);
   expect((await currentDb().attachments.get(oldAsset.id))?.uploaded).toBe(0);
@@ -824,7 +824,7 @@ it("keeps pending attachments when the registered contents differ or the local r
   );
   useVault.setState({ session: testSession() });
   await expect(publishHeldWorkspaceDrafts(workspace.id)).rejects.toThrow("添付データの差し替え");
-  expect(await currentDb().attachments.get(row.id)).toEqual(row);
+  expect(await currentDb().attachments.get(row.id)).toStrictEqual(row);
   const currentAsset = await encryptAttachment(key, workspace.id, 2, bytes, row.id);
   for (const other of [
     replacement,
@@ -833,19 +833,19 @@ it("keeps pending attachments when the registered contents differ or the local r
   ]) {
     registered = other;
     await expect(syncNow()).rejects.toThrow("添付データの差し替え");
-    expect(await currentDb().attachments.get(row.id)).toEqual(row);
+    expect(await currentDb().attachments.get(row.id)).toStrictEqual(row);
   }
   registered = currentAsset;
   changeDuringFetch = true;
   await expect(syncNow()).rejects.toThrow("添付が更新されました");
-  expect(await currentDb().attachments.get(row.id)).toEqual({ ...row, asset: replacement });
+  expect(await currentDb().attachments.get(row.id)).toStrictEqual({ ...row, asset: replacement });
 
   changeDuringFetch = false;
   registered = different;
   const pending = { ...row, asset: currentAsset };
   await currentDb().attachments.put(pending);
   await expect(syncNow()).rejects.toMatchObject({ status: 409 });
-  expect(await currentDb().attachments.get(row.id)).toEqual(pending);
+  expect(await currentDb().attachments.get(row.id)).toStrictEqual(pending);
 });
 
 it.for([
@@ -926,21 +926,21 @@ it.for([
         .slice(1)
         .map(({ item }) => item.id)
         .toSorted(),
-    ).toEqual([page.id, fresh.id].toSorted());
-    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
-      held.id,
-    ]);
-    expect(await currentDb().attachments.get(registered.id)).toEqual({
+    ).toStrictEqual([page.id, fresh.id].toSorted());
+    expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toStrictEqual(
+      [held.id],
+    );
+    expect(await currentDb().attachments.get(registered.id)).toStrictEqual({
       id: registered.id,
       asset: serverAsset,
       uploaded: 1,
     });
-    expect(await currentDb().attachments.get(unregistered.id)).toEqual({
+    expect(await currentDb().attachments.get(unregistered.id)).toStrictEqual({
       id: unregistered.id,
       asset: unregistered,
       uploaded: 0,
     });
-    expect(uploaded).toEqual([]);
+    expect(uploaded).toStrictEqual([]);
   },
 );
 
@@ -961,7 +961,7 @@ it("recovers intermediate-generation attachments from a restored backup via auto
   for (const invalid of invalidAssets) {
     setServerAsset(invalid);
     await expect(syncNow()).rejects.toThrow("添付データの差し替え");
-    expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+    expect(await currentDb().attachments.get(asset.id)).toStrictEqual(row);
   }
   setServerAsset(registered);
   const missingKey = new Map(initial.keys);
@@ -969,17 +969,17 @@ it("recovers intermediate-generation attachments from a restored backup via auto
   await expect(recoverRegisteredAttachment(missingKey, row, 3)).rejects.toThrow(
     "鍵の更新が必要です",
   );
-  expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual(row);
 
   await syncNow();
-  expect(await currentDb().attachments.get(asset.id)).toEqual({
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual({
     id: asset.id,
     asset: registered,
     uploaded: 1,
   });
-  expect(uploaded).toEqual([]);
-  expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
-  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+  expect(uploaded).toStrictEqual([]);
+  expect(events.map(({ item }) => item.id)).toStrictEqual([fresh.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toStrictEqual([
     page.id,
   ]);
 });
@@ -1001,7 +1001,7 @@ it("recovers intermediate-generation attachments from a restored backup via manu
   for (const invalid of invalidAssets) {
     setServerAsset(invalid);
     await expect(publishHeldWorkspaceDrafts(workspace.id)).rejects.toThrow("添付データの差し替え");
-    expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+    expect(await currentDb().attachments.get(asset.id)).toStrictEqual(row);
   }
   setServerAsset(registered);
   const missingKey = new Map(initial.keys);
@@ -1009,21 +1009,25 @@ it("recovers intermediate-generation attachments from a restored backup via manu
   await expect(recoverRegisteredAttachment(missingKey, row, 3)).rejects.toThrow(
     "鍵の更新が必要です",
   );
-  expect(await currentDb().attachments.get(asset.id)).toEqual(row);
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual(row);
 
-  expect(await publishHeldWorkspaceDrafts(workspace.id)).toEqual({
+  expect(await publishHeldWorkspaceDrafts(workspace.id)).toStrictEqual({
     publishedPages: 1,
     publishedAttachments: 1,
   });
   await syncNow();
-  expect(await currentDb().attachments.get(asset.id)).toEqual({
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual({
     id: asset.id,
     asset: registered,
     uploaded: 1,
   });
-  expect(uploaded).toEqual([]);
-  expect(events.map(({ item }) => item.id).toSorted()).toEqual([page.id, fresh.id].toSorted());
-  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([]);
+  expect(uploaded).toStrictEqual([]);
+  expect(events.map(({ item }) => item.id).toSorted()).toStrictEqual(
+    [page.id, fresh.id].toSorted(),
+  );
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toStrictEqual(
+    [],
+  );
 });
 
 it("preserves rejoined draft provenance across an authenticated backup and clean restore", async () => {
@@ -1064,8 +1068,8 @@ it("preserves rejoined draft provenance across an authenticated backup and clean
   await save(fresh);
   useVault.setState({ session: testSession() });
   await syncNow();
-  expect(events.map(({ item }) => item.id)).toEqual([fresh.id]);
-  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toEqual([
+  expect(events.map(({ item }) => item.id)).toStrictEqual([fresh.id]);
+  expect((await currentDb().queueByVault(workspace.id)).map(({ item }) => item.id)).toStrictEqual([
     old.id,
   ]);
 });
@@ -1094,7 +1098,7 @@ it.for([
     useVault.setState({ session: testSession() });
     await expect(createWorkspace("Unconfirmed team")).rejects.toThrow(expectedError);
     expect(useVault.getState().workspaceId).toBe(personal);
-    expect(useVault.getState().workspaces.map((w) => w.id)).toEqual([personal]);
+    expect(useVault.getState().workspaces.map((w) => w.id)).toStrictEqual([personal]);
     expect(fetch.mock.calls.filter(isWorkspacePostCall)).toHaveLength(1);
   },
 );
@@ -1125,7 +1129,7 @@ it("downloads the confirmed version after a downgrade while preserving the unsen
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(useVault.getState().items[0]?.title).toBe("Latest remote");
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   expect(fetch.mock.calls.some(isSyncOrFileCall)).toBe(false);
   await expect(async () => updatePage(page.id, { title: "Another edit" })).rejects.toThrow(
     "閲覧のみ",
@@ -1165,8 +1169,8 @@ it("returns to personal notes when the last shared workspace has an unreadable n
   expect(useVault.getState().error).toContain("個人ワークスペースを開きました");
   expect(useVault.getState().workspaces.find((w) => w.id === broken.id)?.name).toBe("Broken team");
   expect((await currentDb().meta.get("workspaceId"))?.value).toBe(personal);
-  expect((await currentDb().items.get(badItem.id))?.item).toEqual(badItem);
-  expect((await currentDb().revisions.get(badItem.revisionId))?.item).toEqual(badItem);
+  expect((await currentDb().items.get(badItem.id))?.item).toStrictEqual(badItem);
+  expect((await currentDb().revisions.get(badItem.revisionId))?.item).toStrictEqual(badItem);
   expect(await currentDb().queue.where("item.id").equals(badItem.id).count()).toBe(0);
   await updatePage(item.id, { title: "Still editable" });
   expect((await currentDb().items.get(item.id))?.item.vaultId).toBe(personal);
@@ -1180,9 +1184,9 @@ it("returns to personal notes when the last shared workspace has an unreadable n
   await switchWorkspace(healthy.id);
   const sharedItem = { ...createItem(), title: "Healthy shared notes" };
   await save(sharedItem);
-  expect(useVault.getState().items).toEqual([sharedItem]);
+  expect(useVault.getState().items).toStrictEqual([sharedItem]);
   await switchWorkspace(personal);
-  expect(useVault.getState().items).toEqual([{ ...item, title: "Still editable" }]);
+  expect(useVault.getState().items).toStrictEqual([{ ...item, title: "Still editable" }]);
 });
 it("stays locked and clears shared notes when the personal fallback also cannot be read", async () => {
   const personal = requireValue(useVault.getState().workspaceId);
@@ -1220,7 +1224,7 @@ it("stays locked and clears shared notes when the personal fallback also cannot 
   await currentDb().items.delete(badItem.id);
   await openVault(initial.recoveryKey);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([sharedItem]);
+  expect(useVault.getState().items).toStrictEqual([sharedItem]);
 });
 it("opens personal and healthy shared notes when a cached shared name cannot be decrypted", async () => {
   const personal = requireValue(useVault.getState().workspaceId);
@@ -1253,9 +1257,9 @@ it("opens personal and healthy shared notes when a cached shared name cannot be 
   await save(sharedItem);
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items).toEqual([sharedItem]);
+  expect(useVault.getState().items).toStrictEqual([sharedItem]);
   await switchWorkspace(personal);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
 });
 it("keeps authenticated cached names through bad cloud metadata and accepts repaired names", async () => {
   const personal = requireValue(useVault.getState().workspaceId);
@@ -1294,7 +1298,7 @@ it("keeps authenticated cached names through bad cloud metadata and accepts repa
     v.array(workspaceSchema),
     requireValue(await currentDb().meta.get("workspaces")).value,
   );
-  expect(cached).toEqual([workspace, healthy, remote[2]]);
+  expect(cached).toStrictEqual([workspace, healthy, remote[2]]);
   expect(JSON.stringify(cached)).not.toContain("Last good name");
   await lockVault();
   await openVault(initial.recoveryKey);
@@ -1317,7 +1321,7 @@ it("keeps authenticated cached names through bad cloud metadata and accepts repa
   expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.name).toBe(
     "Repaired name",
   );
-  expect(requireValue(await currentDb().meta.get("workspaces")).value).toEqual(remote);
+  expect(requireValue(await currentDb().meta.get("workspaces")).value).toStrictEqual(remote);
 });
 it("does not replace cached workspace names with unverified cloud metadata while locked", async () => {
   const workspace = await newWorkspace(initial.bundle, initial.keys, "Last good name");
@@ -1334,7 +1338,7 @@ it("does not replace cached workspace names with unverified cloud metadata while
   );
   useVault.setState({ session: testSession() });
   await syncNow();
-  expect(requireValue(await currentDb().meta.get("workspaces")).value).toEqual([workspace]);
+  expect(requireValue(await currentDb().meta.get("workspaces")).value).toStrictEqual([workspace]);
   await openVault(initial.recoveryKey);
   expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.name).toBe(
     "Last good name",
@@ -1374,7 +1378,9 @@ it("does not consume an invitation when its workspace metadata cannot be authent
   await expect(
     joinWorkspace(`${location.origin}/#invite=${id}.${token}.${secret}`),
   ).rejects.toThrow();
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/workspaces/invitations/preview"]);
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual([
+    "/api/workspaces/invitations/preview",
+  ]);
   expect(useVault.getState().workspaces).toHaveLength(1);
 });
 
@@ -1429,7 +1435,7 @@ it("retries an interrupted segmented invitation and opens its old draft after lo
   useVault.setState({ session: testSession() });
   await expect(joinWorkspace(code)).rejects.toThrow("history transfer interrupted");
   expect(joinBody).toBeUndefined();
-  expect(await currentDb().queue.toArray()).toEqual(outbox);
+  expect(await currentDb().queue.toArray()).toStrictEqual(outbox);
   interrupted = false;
   await joinWorkspace(code);
   expect(joinBody).toMatchObject({
@@ -1452,7 +1458,7 @@ it("creates ordered siblings and children, selects new pages, and preserves edit
   await add(root.id);
   await add();
   const state = useVault.getState();
-  expect(state.items.map((item) => item.order)).toEqual([0, 0, 1]);
+  expect(state.items.map((item) => item.order)).toStrictEqual([0, 0, 1]);
   expect(state.selected).toBe(state.items[2].id);
   const edited = {
     ...root,
@@ -1519,8 +1525,8 @@ it("rolls back failed offline renames on reconnect (prior pending name: false)",
     "cached workspace write failed",
   );
   put.mockRestore();
-  expect(await db.meta.get("workspaceNamePending")).toEqual(beforePending);
-  expect(await db.meta.get("workspaces")).toEqual(beforeList);
+  expect(await db.meta.get("workspaceNamePending")).toStrictEqual(beforePending);
+  expect(await db.meta.get("workspaces")).toStrictEqual(beforeList);
   online.mockReturnValue(true);
   const workspaceRef = {
     current: v.parse(workspaceSchema, {
@@ -1550,8 +1556,8 @@ it("rolls back failed offline renames on reconnect (prior pending name: true)", 
     "cached workspace write failed",
   );
   put.mockRestore();
-  expect(await db.meta.get("workspaceNamePending")).toEqual(beforePending);
-  expect(await db.meta.get("workspaces")).toEqual(beforeList);
+  expect(await db.meta.get("workspaceNamePending")).toStrictEqual(beforePending);
+  expect(await db.meta.get("workspaces")).toStrictEqual(beforeList);
   online.mockReturnValue(true);
   const workspaceRef = {
     current: v.parse(workspaceSchema, {
@@ -1595,7 +1601,7 @@ it("publishes a personal name saved offline under the current generation after r
   });
   useVault.setState({ session: testSession() });
   await syncNow();
-  expect(keyVersions).toEqual([2]);
+  expect(keyVersions).toStrictEqual([2]);
   expect(fetch.mock.calls.some((call) => isWorkspacePutCall(notes.id, call))).toBe(true);
   expect(
     await decryptWorkspaceName(requireValue(currentKeys.get(notes.id)), workspaceRef.current),
@@ -1719,7 +1725,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   );
   useVault.setState({ session: testSession() });
   await expect(publishHeldWorkspaceDrafts(created.id)).rejects.toThrow("下書きが更新されました");
-  expect((await currentDb().queueByVault(created.id)).map(({ id }) => id)).toEqual([
+  expect((await currentDb().queueByVault(created.id)).map(({ id }) => id)).toStrictEqual([
     newer.revisionId,
   ]);
   expect(await currentDb().attachments.get(ackLostAsset.id)).toMatchObject({
@@ -1729,7 +1735,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const deleted = createItem();
   await currentDb().save(await encryptItem(v1Key, created.id, 1, deleted.id, deleted, true));
 
-  expect(await publishHeldWorkspaceDrafts(created.id)).toEqual({
+  expect(await publishHeldWorkspaceDrafts(created.id)).toStrictEqual({
     publishedPages: 2,
     publishedAttachments: 3,
   });
@@ -1759,7 +1765,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     uploaded: 1,
     asset: ackLostAsset,
   });
-  expect(uploadedFiles).toEqual([`/api/files/${oldAsset.id}`]);
+  expect(uploadedFiles).toStrictEqual([`/api/files/${oldAsset.id}`]);
   expect(await currentDb().attachments.get(sharedAsset.id)).toMatchObject({
     uploaded: 1,
     asset: registeredAsset,
@@ -1768,7 +1774,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     uploaded: 1,
     asset: concurrentAsset,
   });
-  expect(await listHeldWorkspaceDrafts()).toEqual([]);
+  expect(await listHeldWorkspaceDrafts()).toStrictEqual([]);
 
   // 2) Test copyHeldWorkspaceDraftsToPersonal when revoked.
   await unlockWorkspaces(initial.keys, initial.bundle, [rejoined]);
@@ -1832,12 +1838,12 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   await currentDb().meta.put({ key: "workspaces", value: [{ ...rejoined, revoked: true }] });
   const personalId = initial.bundle.vaults[0].id;
   await switchWorkspace(personalId);
-  expect(await copyHeldWorkspaceDraftsToPersonal(created.id)).toEqual({
+  expect(await copyHeldWorkspaceDraftsToPersonal(created.id)).toStrictEqual({
     copiedPages: 2,
     copiedAttachments: 2,
   });
   expect(await listHeldWorkspaceDrafts()).toMatchObject([{ revoked: true, draftCount: 3 }]);
-  expect(await currentDb().queueByVault(created.id)).toEqual(sourceQueue);
+  expect(await currentDb().queueByVault(created.id)).toStrictEqual(sourceQueue);
   const personal = requireValue(
     useVault.getState().items.find((item) => item.title === revokedPage.title),
   );
@@ -1847,7 +1853,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   expect(personal.id).not.toBe(parent.id);
   expect(copiedChild.id).not.toBe(child.id);
   expect(copiedChild.parentId).toBe(personal.id);
-  expect(personal.blocks.slice(1)).toEqual([
+  expect(personal.blocks.slice(1)).toStrictEqual([
     {
       type: "paragraph",
       children: [
@@ -1856,14 +1862,16 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
     },
     ...unchanged,
   ]);
-  expect(copiedChild.blocks).toEqual([{ type: "paragraph", content: [draftLink(personal.id)] }]);
+  expect(copiedChild.blocks).toStrictEqual([
+    { type: "paragraph", content: [draftLink(personal.id)] },
+  ]);
   const content = JSON.stringify(personal.blocks);
   expect(content).not.toContain(ackLostAsset.id);
   expect(content).not.toContain(revokedAsset.id);
   const ref = requireValue(/#file=([0-9a-f-]{36})/.exec(content)?.[1]);
   const copiedAsset = requireValue(await currentDb().attachments.get(ref)).asset;
   expect(copiedAsset.vaultId).toBe(personalId);
-  expect(await decryptAttachment(initial.keys, copiedAsset)).toEqual(new Uint8Array([5, 6]));
+  expect(await decryptAttachment(initial.keys, copiedAsset)).toStrictEqual(new Uint8Array([5, 6]));
 });
 
 it("rotates shared keys idempotently with WebAuthn and verifies workspace device codes", async () => {
@@ -2021,7 +2029,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   });
   const rejectedDeviceRotation = requireValue(state.postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
-  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
+  expect(
+    (await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value,
+  ).toStrictEqual({
     membershipIds: [],
     deviceIds: [secondMemberDevice.deviceId],
   });
@@ -2030,8 +2040,8 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   await rotateWorkspaceKeys(created.id);
   const deviceRotation = requireValue(state.postedRotations.at(-1));
   expect(deviceRotation.rotationId).not.toBe(rejectedDeviceRotation.rotationId);
-  expect(deviceRotation.removedMembershipIds).toEqual([]);
-  expect(deviceRotation.grants.map((grant) => grant.targetDeviceId).toSorted()).toEqual(
+  expect(deviceRotation.removedMembershipIds).toStrictEqual([]);
+  expect(deviceRotation.grants.map((grant) => grant.targetDeviceId).toSorted()).toStrictEqual(
     [ownerDeviceId, memberDevice.deviceId].toSorted(),
   );
   expect(deviceRotation.checkpoint.retiredDeviceIds).toContain(secondMemberDevice.deviceId);
@@ -2053,7 +2063,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   });
   const rejectedRemoval = requireValue(state.postedRotations.at(-1));
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
-  expect((await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value).toEqual({
+  expect(
+    (await currentDb().meta.get(`workspace-rotation-removals:${created.id}`))?.value,
+  ).toStrictEqual({
     membershipIds: [membershipB],
     deviceIds: [memberDevice.deviceId, secondMemberDevice.deviceId].toSorted(),
   });
@@ -2103,13 +2115,13 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   const uncertain = requireValue(state.postedRotations.at(-1));
   // Reopening settings must not require a second signature or change the approved role.
   const retry = await workspaceAdmissionActions.invite(created.id, "editor");
-  expect(retry).toEqual({ offer, responses });
+  expect(retry).toStrictEqual({ offer, responses });
   state.loseAck = true;
   await workspaceAdmissionActions.approve(JSON.stringify(retry.offer), retry.responses);
-  expect(state.postedRotations.at(-1)).toEqual(uncertain);
+  expect(state.postedRotations.at(-1)).toStrictEqual(uncertain);
   const joined = requireValue(state.postedRotations.at(-1));
-  expect(joined.checkpoint.admission).toEqual({ ...reply, additional: [secondReply] });
-  expect(joined.grants.map((g) => g.membershipId).toSorted()).toEqual(
+  expect(joined.checkpoint.admission).toStrictEqual({ ...reply, additional: [secondReply] });
+  expect(joined.grants.map((g) => g.membershipId).toSorted()).toStrictEqual(
     [ownerMembershipId, offer.requestId, offer.requestId].toSorted(),
   );
   expect(await currentDb().meta.get(`workspace-rotation:${created.id}`)).toBeUndefined();
@@ -2223,7 +2235,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
   await syncNow();
   expect(useVault.getState().workspaceId).toBe(created.id);
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
-  expect(grantState.sharedPulls).toEqual([]);
+  expect(grantState.sharedPulls).toStrictEqual([]);
   expect(useVault.getState().items.map(({ id }) => id)).not.toContain(personalPage.id);
   const ownerCode = formatWorkspaceVerificationCode({
     workspaceId: created.id,
@@ -2237,7 +2249,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
     keyPending: true,
   });
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
-  expect(grantState.sharedPulls).toEqual([]);
+  expect(grantState.sharedPulls).toStrictEqual([]);
   grantState.returnBadGrant = false;
   await syncNow();
   const recoveredEntry = requireValue(
@@ -2307,7 +2319,7 @@ it("auto-claims pending grants via syncNow and fails closed per workspace on inv
 
   grantState.sharedPulls.length = 0;
   await syncNow();
-  expect(grantState.sharedPulls).toEqual([]);
+  expect(grantState.sharedPulls).toStrictEqual([]);
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyPending).toBe(true);
   expect(useVault.getState().syncStatus).toBe("共有鍵の受領待ち");
   const cached = v.parse(

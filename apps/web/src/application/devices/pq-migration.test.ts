@@ -196,7 +196,7 @@ it("requires a directly paired response and verifies the migrated grant before p
     const reply = await exchangeCode(peer, b, "reply", start);
     await exchangeCode(coordinator, a, "collect", reply);
     const recipients = await targets();
-    expect(recipients.targets).toEqual([devicePin(a.next), devicePin(b.next)]);
+    expect(recipients.targets).toStrictEqual([devicePin(a.next), devicePin(b.next)]);
     const rotated = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, {
       recoveryKey,
       nextRecoveryKey,
@@ -233,10 +233,10 @@ it("requires a directly paired response and verifies the migrated grant before p
       .mockResolvedValue(claim);
     await expect(reconcilePqIdentity(peer, deviceId, b.next.fingerprint)).rejects.toThrow();
     expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.previous.fingerprint);
-    expect((await loadDeviceTrust(peer, userId)).pins).toEqual([devicePin(a.previous)]);
+    expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([devicePin(a.previous)]);
     await reconcilePqIdentity(peer, deviceId, b.next.fingerprint);
     expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.next.fingerprint);
-    expect((await loadDeviceTrust(peer, userId)).pins).toEqual([devicePin(a.next)]);
+    expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([devicePin(a.next)]);
     vi.mocked(api.v1.devices.grant.options).mockResolvedValue({
       deviceId: a.next.deviceId,
       challenge: crypto.randomUUID(),
@@ -248,7 +248,7 @@ it("requires a directly paired response and verifies the migrated grant before p
       targetEncryptPublicKey: a.next.encryptPublicKey,
     });
     await reconcilePqIdentity(coordinator, a.next.deviceId, a.next.fingerprint);
-    expect((await loadDeviceTrust(coordinator, userId)).pins).toEqual([devicePin(b.next)]);
+    expect((await loadDeviceTrust(coordinator, userId)).pins).toStrictEqual([devicePin(b.next)]);
   } finally {
     vi.restoreAllMocks();
     await coordinator.delete();
@@ -336,7 +336,7 @@ it("requires independent verification of the upgraded owner even with pinned cla
       }),
       assertScope: () => {},
     });
-    expect((await receive()).next).toEqual(next);
+    expect((await receive()).next).toStrictEqual(next);
   } finally {
     await store.delete();
   }

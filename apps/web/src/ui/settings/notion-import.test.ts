@@ -60,7 +60,7 @@ it.for([
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(close).not.toHaveBeenCalled();
     expect(container.textContent).toBe("Another dialog");
-    expect(actions.report.mock.calls).toEqual(expectedCalls);
+    expect(actions.report.mock.calls).toStrictEqual(expectedCalls);
   },
 );
 

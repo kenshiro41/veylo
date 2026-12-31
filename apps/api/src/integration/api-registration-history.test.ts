@@ -40,7 +40,7 @@ it("reads one authenticated personal history page and rejects invalid cursors", 
     expect((await call(`/keys/history/${vaultId}/${generation}`)).status).toBe(400);
   }
   expect((await call("/keys/history/invalid/2")).status).toBe(400);
-  expect(await result(await call(`/keys/history/${vaultId}/2`))).toEqual({
+  expect(await result(await call(`/keys/history/${vaultId}/2`))).toStrictEqual({
     status: 200,
     body: [page],
   });
@@ -91,7 +91,7 @@ it("publishes only an authenticated first segment extending every legacy recover
     await toSegmented(4, [1, 2, 3], [1, 2, 3]),
     { ...migrated, vaults: [{ ...initial, history: badDigest }] },
   ]) {
-    expect(await result(await call("/keys", { bundle: candidate, baseVersion: 1 }))).toEqual({
+    expect(await result(await call("/keys", { bundle: candidate, baseVersion: 1 }))).toStrictEqual({
       status: 400,
       body: { error: "VAULT_IDENTITY_MISMATCH" },
     });
@@ -115,7 +115,7 @@ it("requires human clearance and a registration cookie for every history page", 
   );
   const body = { bundleId: userId, segments: [segment] };
   expect((await call(path, body, "POST", headers, false)).status).toBe(403);
-  expect(await result(await call(path, body))).toEqual({
+  expect(await result(await call(path, body))).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_MISSING" },
   });
@@ -131,7 +131,7 @@ it("requires human clearance and a registration cookie for every history page", 
   expect(accounts.stageRegistrationHistory).not.toHaveBeenCalled();
   expect(authLimit).not.toHaveBeenCalled();
   accounts.stageRegistrationHistory.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-  expect(await result(await call(path, body, "POST", headers))).toEqual({
+  expect(await result(await call(path, body, "POST", headers))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -140,7 +140,7 @@ it("requires human clearance and a registration cookie for every history page", 
     await tokenHash("registration-token"),
     [segment],
   );
-  expect(await result(await call(path, body, "POST", headers))).toEqual({
+  expect(await result(await call(path, body, "POST", headers))).toStrictEqual({
     status: 409,
     body: { error: "KEY_HISTORY_REGISTRATION_CONFLICT" },
   });

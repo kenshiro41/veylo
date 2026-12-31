@@ -45,11 +45,11 @@ it("retries a failed grant on refresh but never reclaims a revoked membership", 
       isCurrent: () => true,
     });
   const pending = await refresh([]);
-  expect(pending).toEqual([{ ...workspace, keyPending: true }]);
+  expect(pending).toStrictEqual([{ ...workspace, keyPending: true }]);
   expect(claim).toHaveBeenCalledTimes(1);
-  expect(await refresh(pending)).toEqual(pending);
+  expect(await refresh(pending)).toStrictEqual(pending);
   expect(claim).toHaveBeenCalledTimes(2);
-  expect(await refresh([{ ...workspace, revoked: true }])).toEqual(pending);
+  expect(await refresh([{ ...workspace, revoked: true }])).toStrictEqual(pending);
   expect(claim).toHaveBeenCalledTimes(2);
   expect(verified.size).toBe(0);
 });
@@ -74,7 +74,7 @@ it("holds only drafts originating below the join version until membership is rev
   await store.save(await encryptItem(key, created.id, 2, old.id, old));
   await store.save(await encryptItem(key, created.id, 2, current.id, current));
   await store.meta.put({ key: "workspaces", value: [workspace] });
-  expect(await list()).toEqual([]);
+  expect(await list()).toStrictEqual([]);
   const revision = requireValue(await store.items.get(old.id)).item.revisionId;
   await store.revisions.update(revision, { draftKeyVersion: 1 });
   expect(await list()).toMatchObject([

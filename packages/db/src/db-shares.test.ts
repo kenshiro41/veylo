@@ -22,10 +22,10 @@ it("個人保管庫の所有者だけが共有を管理でき、停止・期限�
   };
   expect(await accounts.createShare({ ...input, userId: other })).toBe(false);
   expect(await accounts.createShare(input)).toBe(true);
-  expect(await accounts.listShares(other, vaultId, pageId)).toEqual([]);
+  expect(await accounts.listShares(other, vaultId, pageId)).toStrictEqual([]);
   expect(await accounts.deleteShare(id, other)).toBe(false);
-  expect((await accounts.share(id))?.envelope).toEqual(input.envelope);
-  expect(await accounts.listShares(userId, vaultId, pageId)).toEqual([
+  expect((await accounts.share(id))?.envelope).toStrictEqual(input.envelope);
+  expect(await accounts.listShares(userId, vaultId, pageId)).toStrictEqual([
     { id, createdAt: input.createdAt, expiresAt: null },
   ]);
   expect(await accounts.deleteShare(id, userId)).toBe(true);
@@ -33,7 +33,7 @@ it("個人保管庫の所有者だけが共有を管理でき、停止・期限�
   expect(await accounts.createShare(input)).toBe(false);
   const expired = { ...input, id: crypto.randomUUID(), expiresAt: Date.now() - 1 };
   expect(await accounts.createShare(expired)).toBe(true);
-  expect(await accounts.listShares(userId, vaultId, pageId)).toEqual([]);
+  expect(await accounts.listShares(userId, vaultId, pageId)).toStrictEqual([]);
   await accounts.removeExpiredAuthData();
   expect((await accounts.share(expired.id))?.envelope).toBeNull();
   expect(await accounts.createShare({ ...expired, expiresAt: null })).toBe(false);

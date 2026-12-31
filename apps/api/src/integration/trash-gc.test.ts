@@ -36,7 +36,7 @@ it("retires only the owner's registration and retries failed R2 cleanup without 
   const body = { vaultId, ids: [id], cursor: saved.event.cursor };
   expect((await call("/trash/gc", { ...body, ids: [id, id] })).status).toBe(400);
   files.delete.mockRejectedValueOnce(new Error("unavailable"));
-  expect(await result(await call("/trash/gc", body))).toEqual({
+  expect(await result(await call("/trash/gc", body))).toStrictEqual({
     status: 200,
     body: { removed: [id] },
   });

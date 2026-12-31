@@ -35,10 +35,10 @@ it.for([id.slice(1), uuid + "/other.md", id + ".md.zip"])(
 
 it("resolves decoded NFC paths and literal malformed escapes but cannot traverse above the archive", () => {
   const { resolve, warnings, page } = fixture("folder/100%.png");
-  expect(resolve("../cafe%CC%81.md?q=1#section", false)).toEqual({ url: "#page=" + page.id });
+  expect(resolve("../cafe%CC%81.md?q=1#section", false)).toStrictEqual({ url: "#page=" + page.id });
   expect(resolve("./100%.png", true)).toMatchObject({ name: "100%.png" });
   expect(resolve("../%2e%2e/café.md", false)).toBeUndefined();
-  expect([...warnings]).toEqual(["参照先が見つかりません: ../%2e%2e/café.md"]);
+  expect([...warnings]).toStrictEqual(["参照先が見つかりません: ../%2e%2e/café.md"]);
 });
 
 it.for(["javascript:alert(1)", "data:text/html,x", "/root", "//host/path", "\\host", "http://["])(
@@ -46,21 +46,21 @@ it.for(["javascript:alert(1)", "data:text/html,x", "/root", "//host/path", "\\ho
   (url) => {
     const { resolve, warnings } = fixture();
     expect(resolve(url, false)).toBeUndefined();
-    expect([...warnings]).toEqual(["安全でないリンクを除去しました。"]);
+    expect([...warnings]).toStrictEqual(["安全でないリンクを除去しました。"]);
   },
 );
 
 it.for(["mailto:user@example.com", "tel:123"])("allows %s only as a link", (url) => {
   const { resolve, warnings } = fixture();
-  expect(resolve(url, false)).toEqual({ url });
+  expect(resolve(url, false)).toStrictEqual({ url });
   expect(warnings.size).toBe(0);
   expect(resolve(url, true)).toBeUndefined();
-  expect([...warnings]).toEqual(["安全でないリンクを除去しました。"]);
+  expect([...warnings]).toStrictEqual(["安全でないリンクを除去しました。"]);
 });
 
 it.for(["notion.so", "team.notion.site", "www.notion.com"])("maps imported pages on %s", (host) => {
   const { resolve, page } = fixture();
-  expect(resolve("https://" + host + "/title-" + id + "?x", false)).toEqual({
+  expect(resolve("https://" + host + "/title-" + id + "?x", false)).toStrictEqual({
     url: "#page=" + page.id,
   });
 });
@@ -68,11 +68,13 @@ it.for(["notion.so", "team.notion.site", "www.notion.com"])("maps imported pages
 it("retains external media as a link even with a misleading Notion suffix", () => {
   const { rewrite, warnings } = fixture();
   const url = "https://othernotion.so/" + id;
-  expect(rewrite({ type: "image", props: { url, name: "photo" } })).toEqual({
+  expect(rewrite({ type: "image", props: { url, name: "photo" } })).toStrictEqual({
     type: "paragraph",
     content: [{ type: "link", href: url, content: [{ type: "text", text: "photo", styles: {} }] }],
   });
-  expect([...warnings]).toEqual(["外部の画像・動画は自動取得せず、リンクとして取り込みました。"]);
+  expect([...warnings]).toStrictEqual([
+    "外部の画像・動画は自動取得せず、リンクとして取り込みました。",
+  ]);
 });
 
 it.for([
@@ -85,7 +87,7 @@ it.for([
   const { rewrite, resolve } = fixture("folder/" + url);
   const link = resolve(url, false);
   expect(link?.url).toMatch(/^#file=.+/);
-  expect(rewrite({ type, props: { url, name: "safe.png" } })).toEqual({
+  expect(rewrite({ type, props: { url, name: "safe.png" } })).toStrictEqual({
     type: expected,
     props: { name: url, url: link?.url.replace("#file=", "veylo-file:") },
   });
@@ -93,7 +95,7 @@ it.for([
 
 it("replaces unresolved media with plain text", () => {
   const { rewrite } = fixture();
-  expect(rewrite({ type: "video", props: { url: "missing" } })).toEqual({
+  expect(rewrite({ type: "video", props: { url: "missing" } })).toStrictEqual({
     type: "paragraph",
     content: [{ type: "text", text: "参照先が見つからない添付ファイル", styles: {} }],
   });
@@ -110,7 +112,7 @@ it("flattens wiki text, stripped links and unresolved mentions while remapping k
       { type: "pageMention", props: { pageId: crypto.randomUUID(), fallbackTitle: "missing" } },
       { type: "pageMention", props: { pageId: uuid, fallbackTitle: " " } },
     ]),
-  ).toEqual([
+  ).toStrictEqual([
     text("see "),
     { type: "link", href: "#page=" + page.id, content: [text("here")] },
     text("label"),

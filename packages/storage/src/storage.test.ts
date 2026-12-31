@@ -40,7 +40,9 @@ it("preserves pending generation provenance and resets it after confirmation", a
   const next = { ...upgraded, revisionId: crypto.randomUUID(), keyVersion: 3 };
   await db.save(next);
   expect((await db.revisions.get(next.revisionId))?.draftKeyVersion).toBe(3);
-  expect(await db.queue.toArray()).toEqual([{ id: next.revisionId, baseVersion: 0, item: next }]);
+  expect(await db.queue.toArray()).toStrictEqual([
+    { id: next.revisionId, baseVersion: 0, item: next },
+  ]);
 });
 
 it("recovers provenance for older revision rows without a draft marker", async () => {
@@ -60,7 +62,7 @@ it("loads absent and persisted bundles", async () => {
   expect(await db.bundle()).toBeUndefined();
   const value = v.parse(keyBundleSchema, legacy.bundle);
   await db.meta.put({ key: "bundle", value });
-  expect(await db.bundle()).toEqual(value);
+  expect(await db.bundle()).toStrictEqual(value);
 });
 function rejectWithFallback(reject: (reason?: unknown) => void, error: unknown, message: string) {
   reject(error ?? new Error(message));
@@ -93,10 +95,10 @@ it.for([
     };
     const foreign = { ...item, vaultId: crypto.randomUUID(), revisionId: crypto.randomUUID() };
     await expect(run(db, foreign)).rejects.toThrow("保管庫");
-    expect(await db.items.toArray()).toEqual(before.items);
-    expect(await db.queue.toArray()).toEqual(before.queue);
-    expect(await db.revisions.toArray()).toEqual(before.revisions);
-    expect(await db.meta.toArray()).toEqual(before.meta);
+    expect(await db.items.toArray()).toStrictEqual(before.items);
+    expect(await db.queue.toArray()).toStrictEqual(before.queue);
+    expect(await db.revisions.toArray()).toStrictEqual(before.revisions);
+    expect(await db.meta.toArray()).toStrictEqual(before.meta);
     expect(await db.conflicts.count()).toBe(0);
   },
 );
@@ -107,14 +109,14 @@ it("keeps only the latest rejected snapshot and ignores stale events for a quara
   await db.quarantine(item, 1, 1);
   await db.quarantine(later, 2, 2);
   await db.quarantine(item, 1, 1);
-  expect((await db.meta.get(key))?.value).toEqual({ item: later, version: 2 });
+  expect((await db.meta.get(key))?.value).toStrictEqual({ item: later, version: 2 });
   expect(await db.meta.where("key").startsWith("quarantine:").count()).toBe(1);
   await db.apply(syncEvent(item));
   expect(await db.items.count()).toBe(0);
   expect(await db.revisions.count()).toBe(0);
   const repaired = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(repaired, 3));
-  expect((await db.items.get(item.id))?.item).toEqual(repaired);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(repaired);
   expect(await db.meta.get(key)).toBeUndefined();
 });
 it("retains a newer valid conflict when an older rejected event arrives", async () => {
@@ -125,7 +127,7 @@ it("retains a newer valid conflict when an older rejected event arrives", async 
   await db.apply(syncEvent(remote, 3));
   const before = await db.conflicts.get(item.id);
   await db.quarantine({ ...item, revisionId: crypto.randomUUID() }, 2, 2);
-  expect(await db.conflicts.get(item.id)).toEqual(before);
+  expect(await db.conflicts.get(item.id)).toStrictEqual(before);
   expect((await db.items.get(item.id))?.version).toBe(1);
   expect(await db.meta.get(`quarantine:${item.vaultId}:${item.id}`)).toBeUndefined();
 });
@@ -149,7 +151,7 @@ it.for([
     await db.save(edited);
     const rejected = { ...item, revisionId: crypto.randomUUID() };
     await db.quarantine(rejected, rejectedVersion, rejectedVersion);
-    expect(await db.queue.toArray()).toEqual([
+    expect(await db.queue.toArray()).toStrictEqual([
       { id: edited.revisionId, baseVersion: expectedBase, item: edited },
     ]);
     expect((await db.items.get(item.id))?.version).toBe(rejectedVersion);
@@ -160,7 +162,7 @@ it.for([
     expect(await db.conflicts.count()).toBe(0);
     const next = { ...edited, revisionId: crypto.randomUUID() };
     await db.save(next);
-    expect(await db.queue.toArray()).toEqual([
+    expect(await db.queue.toArray()).toStrictEqual([
       { id: next.revisionId, baseVersion: expectedBase, item: next },
     ]);
     expect((await db.revisions.get(next.revisionId))?.baseVersion).toBe(expectedBase);
@@ -179,9 +181,9 @@ it("rolls back quarantine and version changes if rebasing the pending edit fails
   } finally {
     db.queue.hook("updating").unsubscribe(fail);
   }
-  expect(await db.items.get(item.id)).toEqual(before);
-  expect(await db.queue.toArray()).toEqual(queued);
-  expect(await db.meta.toArray()).toEqual([]);
+  expect(await db.items.get(item.id)).toStrictEqual(before);
+  expect(await db.queue.toArray()).toStrictEqual(queued);
+  expect(await db.meta.toArray()).toStrictEqual([]);
 });
 it("coalesces only the edited item, retains history, and uses its acknowledged base version", async () => {
   const a = encryptedItem();
@@ -192,8 +194,13 @@ it("coalesces only the edited item, retains history, and uses its acknowledged b
   await db.save(edited);
   const final = { ...edited, revisionId: crypto.randomUUID(), deleted: true };
   await db.save(final);
-  expect(await db.items.get(a.id)).toEqual({ id: a.id, item: final, version: 7, localOrder: 2 });
-  expect(await db.queue.toArray()).toEqual(
+  expect(await db.items.get(a.id)).toStrictEqual({
+    id: a.id,
+    item: final,
+    version: 7,
+    localOrder: 2,
+  });
+  expect(await db.queue.toArray()).toStrictEqual(
     expect.arrayContaining([
       { id: final.revisionId, baseVersion: 7, item: final },
       { id: b.revisionId, baseVersion: 0, item: b },
@@ -209,7 +216,7 @@ it("keeps a restored mutation base separate from the received version while savi
   await db.queue.put({ id: pending.revisionId, baseVersion: 3, item: pending });
   const edited = { ...pending, revisionId: crypto.randomUUID() };
   await db.save(edited);
-  expect(await db.queue.toArray()).toEqual([
+  expect(await db.queue.toArray()).toStrictEqual([
     { id: edited.revisionId, baseVersion: 3, item: edited },
   ]);
   expect((await db.revisions.get(edited.revisionId))?.baseVersion).toBe(3);
@@ -218,17 +225,17 @@ it("keeps a restored mutation base separate from the received version while savi
   const older = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(older, 2));
   await db.apply(syncEvent(item, 3));
-  expect(await db.items.get(item.id)).toEqual({
+  expect(await db.items.get(item.id)).toStrictEqual({
     id: item.id,
     item: edited,
     version: 3,
     localOrder: 1,
   });
   expect(await db.conflicts.count()).toBe(0);
-  expect(await db.queue.toArray()).toEqual([
+  expect(await db.queue.toArray()).toStrictEqual([
     { id: edited.revisionId, baseVersion: 3, item: edited },
   ]);
-  expect((await db.revisionsPage(item.id)).revisions.map(({ id }) => id)).toEqual([
+  expect((await db.revisionsPage(item.id)).revisions.map(({ id }) => id)).toStrictEqual([
     edited.revisionId,
     item.revisionId,
     older.revisionId,
@@ -236,7 +243,7 @@ it("keeps a restored mutation base separate from the received version while savi
 
   const newer = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(newer, 4));
-  expect(await db.conflicts.get(item.id)).toEqual({
+  expect(await db.conflicts.get(item.id)).toStrictEqual({
     id: item.id,
     local: edited,
     remote: newer,
@@ -253,9 +260,9 @@ it("rolls back items, revisions, and pending mutations together on a failed tran
       throw new Error("disk failure");
     }),
   ).rejects.toThrow("disk failure");
-  expect((await db.items.get(item.id))?.item).toEqual(item);
-  expect(await db.queue.toArray()).toEqual([{ id: item.revisionId, baseVersion: 0, item }]);
-  expect(await db.revisions.toArray()).toEqual([
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
+  expect(await db.queue.toArray()).toStrictEqual([{ id: item.revisionId, baseVersion: 0, item }]);
+  expect(await db.revisions.toArray()).toStrictEqual([
     expect.objectContaining({
       id: item.revisionId,
       itemId: item.id,
@@ -270,7 +277,7 @@ it("rejects substitution at an acknowledged version without changing stored data
   await db.apply(syncEvent(item, 3));
   const forged = { ...item, revisionId: crypto.randomUUID() };
   await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
-  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
   expect(await db.revisions.get(forged.revisionId)).toBeUndefined();
 });
 it("rejects a substituted confirmed version while preserving a pending edit", async () => {
@@ -282,9 +289,11 @@ it("rejects a substituted confirmed version while preserving a pending edit", as
   const forged = { ...confirmed, revisionId: crypto.randomUUID() };
   const before = await db.revisions.toArray();
   await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
-  expect(await db.revisions.toArray()).toEqual(before);
-  expect((await db.items.get(confirmed.id))?.item).toEqual(draft);
-  expect(await db.queue.toArray()).toEqual([{ id: draft.revisionId, baseVersion: 3, item: draft }]);
+  expect(await db.revisions.toArray()).toStrictEqual(before);
+  expect((await db.items.get(confirmed.id))?.item).toStrictEqual(draft);
+  expect(await db.queue.toArray()).toStrictEqual([
+    { id: draft.revisionId, baseVersion: 3, item: draft },
+  ]);
   expect(await db.conflicts.count()).toBe(0);
 });
 it("accepts exact repeated events and ignores stale events", async () => {
@@ -292,7 +301,12 @@ it("accepts exact repeated events and ignores stale events", async () => {
   await db.apply(syncEvent(item, 3));
   await db.apply(syncEvent(item, 3));
   await db.apply(syncEvent({ ...item, revisionId: crypto.randomUUID() }, 2));
-  expect(await db.items.get(item.id)).toEqual({ id: item.id, item, version: 3, localOrder: 0 });
+  expect(await db.items.get(item.id)).toStrictEqual({
+    id: item.id,
+    item,
+    version: 3,
+    localOrder: 0,
+  });
   expect(await db.revisions.count()).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
 });
@@ -303,14 +317,14 @@ it("retains local and remote edits when pull discovers a concurrent revision", a
   const remote = { ...item, revisionId: crypto.randomUUID() };
   await db.save(local);
   await db.apply(syncEvent(remote, 2));
-  expect(await db.conflicts.get(item.id)).toEqual({ id: item.id, local, remote, version: 2 });
-  expect(await db.items.get(item.id)).toEqual({
+  expect(await db.conflicts.get(item.id)).toStrictEqual({ id: item.id, local, remote, version: 2 });
+  expect(await db.items.get(item.id)).toStrictEqual({
     id: item.id,
     item: local,
     version: 1,
     localOrder: 1,
   });
-  expect((await db.queue.toArray())[0].item).toEqual(local);
+  expect((await db.queue.toArray())[0].item).toStrictEqual(local);
   expect((await db.revisions.get(remote.revisionId))?.version).toBe(2);
 });
 it("keeps the newest conflict across duplicates and reversed delivery, and rejects substitution", async () => {
@@ -322,9 +336,9 @@ it("keeps the newest conflict across duplicates and reversed delivery, and rejec
   await db.save(local);
   await db.apply(syncEvent(newer, 3));
   await db.apply(syncEvent(older, 2));
-  expect((await db.conflicts.get(item.id))?.remote).toEqual(newer);
+  expect((await db.conflicts.get(item.id))?.remote).toStrictEqual(newer);
   await db.apply(syncEvent(newer, 3));
-  expect(await db.conflicts.get(item.id)).toEqual({
+  expect(await db.conflicts.get(item.id)).toStrictEqual({
     id: item.id,
     local,
     remote: newer,
@@ -332,9 +346,9 @@ it("keeps the newest conflict across duplicates and reversed delivery, and rejec
   });
   const forged = { ...item, revisionId: crypto.randomUUID() };
   await expect(db.apply(syncEvent(forged, 3))).rejects.toThrow("差し替え");
-  expect((await db.conflicts.get(item.id))?.remote).toEqual(newer);
-  expect((await db.items.get(item.id))?.item).toEqual(local);
-  expect((await db.queue.toArray())[0].item).toEqual(local);
+  expect((await db.conflicts.get(item.id))?.remote).toStrictEqual(newer);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(local);
+  expect((await db.queue.toArray())[0].item).toStrictEqual(local);
   expect(await db.revisions.get(forged.revisionId)).toBeUndefined();
 });
 it("rolls back the received checkpoint and conflict when saving its revision fails", async () => {
@@ -352,19 +366,24 @@ it("rolls back the received checkpoint and conflict when saving its revision fai
   expect((await db.meta.get(`sync-head:${item.vaultId}`))?.value).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
   expect(await db.revisions.get(remote.revisionId)).toBeUndefined();
-  expect((await db.items.get(item.id))?.item).toEqual(local);
-  expect((await db.queue.toArray())[0].item).toEqual(local);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(local);
+  expect((await db.queue.toArray())[0].item).toStrictEqual(local);
 });
 it("does not conflict with its own pending revision or another item's pending edit", async () => {
   const item = encryptedItem();
   await db.save(item);
   await db.save(encryptedItem());
   await db.apply(syncEvent(item));
-  expect(await db.items.get(item.id)).toEqual({ id: item.id, item, version: 1, localOrder: 1 });
+  expect(await db.items.get(item.id)).toStrictEqual({
+    id: item.id,
+    item,
+    version: 1,
+    localOrder: 1,
+  });
   expect(await db.conflicts.count()).toBe(0);
   const next = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(next, 2));
-  expect((await db.conflicts.get(item.id))?.remote).toEqual(next);
+  expect((await db.conflicts.get(item.id))?.remote).toStrictEqual(next);
 });
 it("keeps a newer local edit when the same acknowledged version is pulled again", async () => {
   const item = encryptedItem();
@@ -372,7 +391,7 @@ it("keeps a newer local edit when the same acknowledged version is pulled again"
   const local = { ...item, revisionId: crypto.randomUUID() };
   await db.save(local);
   await db.apply(syncEvent(item));
-  expect((await db.items.get(item.id))?.item).toEqual(local);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(local);
   expect(await db.conflicts.count()).toBe(0);
 });
 it("applies remote updates while retaining pending changes for other pages", async () => {
@@ -385,14 +404,14 @@ it("applies remote updates while retaining pending changes for other pages", asy
   await db.queue.bulkAdd(pending);
   const next = { ...item, revisionId: crypto.randomUUID() };
   await db.apply(syncEvent(next, 2));
-  expect(await db.items.get(item.id)).toEqual({
+  expect(await db.items.get(item.id)).toStrictEqual({
     id: item.id,
     item: next,
     version: 2,
     localOrder: 0,
   });
   expect(await db.conflicts.count()).toBe(0);
-  expect(await db.queue.toArray()).toEqual(expect.arrayContaining(pending) as unknown);
+  expect(await db.queue.toArray()).toStrictEqual(expect.arrayContaining(pending) as unknown);
   expect(await db.queue.count()).toBe(pending.length);
 });
 const failPersistence = () => {
@@ -405,18 +424,18 @@ it("caches verified attachments, clears quarantine, and preserves unsent outbox 
     value: { id: remote.id, asset: remote, reason: "unauthenticated", quarantinedAt: 1 },
   });
   await db.cacheAttachment(remote);
-  expect(await db.attachments.get(remote.id)).toEqual({
+  expect(await db.attachments.get(remote.id)).toStrictEqual({
     id: remote.id,
     asset: remote,
     uploaded: 1,
   });
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
 
   const pending = fakeAttachment();
   await db.attachments.put({ id: pending.id, asset: pending, uploaded: 0 });
   const replacement = fakeAttachment({ id: pending.id });
   await db.cacheAttachment(replacement);
-  expect(await db.attachments.get(pending.id)).toEqual({
+  expect(await db.attachments.get(pending.id)).toStrictEqual({
     id: pending.id,
     asset: pending,
     uploaded: 0,
@@ -426,7 +445,7 @@ it("quarantines only matching uploaded remote caches and leaves outbox rows unto
   const pending = fakeAttachment();
   await db.attachments.put({ id: pending.id, asset: pending, uploaded: 0 });
   expect(await db.quarantineAttachment(pending.id, pending, "unauthenticated")).toBe(false);
-  expect(await db.attachments.get(pending.id)).toEqual({
+  expect(await db.attachments.get(pending.id)).toStrictEqual({
     id: pending.id,
     asset: pending,
     uploaded: 0,
@@ -444,7 +463,7 @@ it("quarantines only matching uploaded remote caches and leaves outbox rows unto
   expect(quarantined).toMatchObject([{ id: remote.id, asset: remote, reason: "foreign-vault" }]);
 
   await db.clearQuarantinedAttachment(remote.id);
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
 
   await db.meta.put({
     key: `${QUARANTINED_ATTACHMENT_PREFIX}${remote.id}`,
@@ -515,24 +534,24 @@ it("upgrades v1 IndexedDB stores to v2 vault indexes and executes vault-scoped q
   const upgraded = new LocalStore(name);
   try {
     await upgraded.open();
-    expect(await upgraded.itemsByVault(vaultA)).toEqual([
+    expect(await upgraded.itemsByVault(vaultA)).toStrictEqual([
       { id: itemA.id, item: itemA, version: 1, localOrder: 0 },
     ]);
-    expect(await upgraded.itemsByVault(vaultB)).toEqual([
+    expect(await upgraded.itemsByVault(vaultB)).toStrictEqual([
       { id: itemB.id, item: itemB, version: 2, localOrder: 0 },
     ]);
-    expect(await upgraded.itemsByIds([])).toEqual([]);
-    expect(await upgraded.itemsByIds([itemB.id])).toEqual([
+    expect(await upgraded.itemsByIds([])).toStrictEqual([]);
+    expect(await upgraded.itemsByIds([itemB.id])).toStrictEqual([
       { id: itemB.id, item: itemB, version: 2, localOrder: 0 },
     ]);
-    expect(new Set(await upgraded.itemVaultIds())).toEqual(new Set([vaultA, vaultB]));
-    expect(await upgraded.queueByVault(vaultA)).toEqual([
+    expect(new Set(await upgraded.itemVaultIds())).toStrictEqual(new Set([vaultA, vaultB]));
+    expect(await upgraded.queueByVault(vaultA)).toStrictEqual([
       { id: itemA.revisionId, baseVersion: 1, item: itemA },
     ]);
-    expect(await upgraded.conflictsByVault(vaultA)).toEqual([
+    expect(await upgraded.conflictsByVault(vaultA)).toStrictEqual([
       { id: itemA.id, local: itemA, remote: itemA, version: 2 },
     ]);
-    expect(await upgraded.conflictsByVault(vaultB)).toEqual([]);
+    expect(await upgraded.conflictsByVault(vaultB)).toStrictEqual([]);
     expect(await upgraded.conflictCountByVault(vaultA)).toBe(1);
     expect(await upgraded.conflictCountByVault(vaultB)).toBe(0);
   } finally {
@@ -653,7 +672,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
     await upgraded.open();
     const first = await upgraded.revisionsPage(itemId, { limit: 2 });
     expect(first.hasMore).toBe(true);
-    expect(first.revisions.map((r) => r.id)).toEqual([
+    expect(first.revisions.map((r) => r.id)).toStrictEqual([
       draftV2Second.revisionId,
       draftV2First.revisionId,
     ]);
@@ -663,7 +682,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
       cursor: first.nextCursor,
     });
     expect(second.hasMore).toBe(true);
-    expect(second.revisions.map((r) => r.id)).toEqual([
+    expect(second.revisions.map((r) => r.id)).toStrictEqual([
       confirmedV2.revisionId,
       confirmedV1.revisionId,
     ]);
@@ -675,7 +694,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
     });
     expect(third.hasMore).toBe(true);
     expect(third.reset).toBe(false);
-    expect(third.revisions.map((r) => r.id)).toEqual([
+    expect(third.revisions.map((r) => r.id)).toStrictEqual([
       legacySameC.revisionId,
       legacySameB.revisionId,
     ]);
@@ -687,7 +706,7 @@ it("upgrades v2 revisions to v3 historyOrder, preserves ordering fallback, and c
     expect(fourth.hasMore).toBe(false);
     expect(fourth.nextCursor).toBeNull();
     expect(fourth.reset).toBe(false);
-    expect(fourth.revisions.map((r) => r.id)).toEqual([
+    expect(fourth.revisions.map((r) => r.id)).toStrictEqual([
       legacySameA.revisionId,
       legacyOlder.revisionId,
     ]);
@@ -714,7 +733,7 @@ it("paginates revisions stably across concurrent saves, rejects foreign cursors,
 
   const page1 = await db.revisionsPage(base.id, { limit: 2 });
   expect(page1.hasMore).toBe(true);
-  expect(page1.revisions.map((r) => r.id)).toEqual([revIds[4], revIds[3]]);
+  expect(page1.revisions.map((r) => r.id)).toStrictEqual([revIds[4], revIds[3]]);
 
   // Saving a newer revision while paging must not shift or duplicate older pages.
   const concurrent = { ...base, revisionId: crypto.randomUUID(), updatedAt: 2000 };
@@ -727,7 +746,7 @@ it("paginates revisions stably across concurrent saves, rejects foreign cursors,
     cursor: page1.nextCursor,
   });
   expect(page2.hasMore).toBe(true);
-  expect(page2.revisions.map((r) => r.id)).toEqual([revIds[2], revIds[1]]);
+  expect(page2.revisions.map((r) => r.id)).toStrictEqual([revIds[2], revIds[1]]);
 
   assert(page2.nextCursor);
   const page3 = await db.revisionsPage(base.id, {
@@ -736,7 +755,7 @@ it("paginates revisions stably across concurrent saves, rejects foreign cursors,
   });
   expect(page3.hasMore).toBe(false);
   expect(page3.nextCursor).toBeNull();
-  expect(page3.revisions.map((r) => r.id)).toEqual([revIds[0]]);
+  expect(page3.revisions.map((r) => r.id)).toStrictEqual([revIds[0]]);
 
   await expect(
     db.revisionsPage(crypto.randomUUID(), { limit: 2, cursor: page1.nextCursor }),
@@ -858,8 +877,8 @@ it("preserves version 3 outbox and attachment data when adding the pending attac
     old.close();
   }
   await db.open();
-  expect(await db.queue.get(queued.id)).toEqual(queued);
-  expect(await db.attachments.bulkGet(rows.map(({ id }) => id))).toEqual(rows);
+  expect(await db.queue.get(queued.id)).toStrictEqual(queued);
+  expect(await db.attachments.bulkGet(rows.map(({ id }) => id))).toStrictEqual(rows);
   expect(await db.pendingCount()).toBe(2);
   expect(await db.hasPendingForVaults([item.vaultId])).toBe(true);
   expect(await db.hasPendingForVaults([pending.vaultId])).toBe(true);
@@ -874,8 +893,8 @@ it("rejects an earlier version for a pending revision without corrupting the con
   await db.save(pending);
   const before = await db.revisions.toArray();
   await expect(db.apply(syncEvent(pending, 2))).rejects.toThrow("基準版");
-  expect(await db.revisions.toArray()).toEqual(before);
-  expect(await db.queue.toArray()).toEqual([
+  expect(await db.revisions.toArray()).toStrictEqual(before);
+  expect(await db.queue.toArray()).toStrictEqual([
     { id: pending.revisionId, baseVersion: 3, item: pending },
   ]);
   await db.apply(syncEvent(pending, 4));
@@ -897,7 +916,7 @@ it("confirms a revision directly and rejects a substituted event matching a stor
   });
   const forged = { ...local, revisionId: crypto.randomUUID() };
   await expect(db.apply(syncEvent(forged, 2))).rejects.toThrow("差し替え");
-  expect((await db.conflicts.get(local.id))?.remote).toEqual(conflictedRemote);
+  expect((await db.conflicts.get(local.id))?.remote).toStrictEqual(conflictedRemote);
 });
 
 it("preserves an existing snapshot when a different revision claims its confirmed version", async () => {
@@ -905,7 +924,7 @@ it("preserves an existing snapshot when a different revision claims its confirme
   await db.items.put({ id: item.id, item, version: 2, localOrder: 0 });
   const remote = { ...item, revisionId: crypto.randomUUID() };
   await expect(db.apply(syncEvent(remote, 2))).rejects.toThrow("差し替え");
-  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
   expect(await db.revisions.count()).toBe(0);
 });
 

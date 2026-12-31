@@ -90,12 +90,12 @@ it("waits for human verification and retries only the rejected request once", as
   vi.stubGlobal("fetch", fetch);
   const verify = vi.fn(async () => {});
   onTestFinished(setTurnstileHandler(verify));
-  expect(await request("/sync", { id: "mutation" })).toEqual({ ok: true });
+  expect(await request("/sync", { id: "mutation" })).toStrictEqual({ ok: true });
   expect(verify).toHaveBeenCalledExactlyOnceWith("sitekey", {
     kind: "challenge",
     signal: undefined,
   });
-  expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
+  expect(fetch.mock.calls[1]).toStrictEqual(fetch.mock.calls[0]);
 });
 it("does not retry mutations after verification is rejected or the retry is denied", async () => {
   const fetch = vi.fn(async () =>
@@ -116,7 +116,7 @@ it("does not retry mutations after verification is rejected or the retry is deni
 it("performs an uncached GET with same-origin credentials and no JSON body", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ value: "ok" }));
   vi.stubGlobal("fetch", fetch);
-  expect(await request("/me")).toEqual({ value: "ok" });
+  expect(await request("/me")).toStrictEqual({ value: "ok" });
   expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/me", {
     method: "GET",
     credentials: "same-origin",
@@ -131,7 +131,7 @@ it.for([null, {}, [], "", false, 0])(
   async (body) => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
     vi.stubGlobal("fetch", fetch);
-    expect(await request("/test", body)).toEqual({ ok: true });
+    expect(await request("/test", body)).toStrictEqual({ ok: true });
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       "/api/test",
       expect.objectContaining({
@@ -197,7 +197,7 @@ it("gives the retry a fresh deadline after human verification", async () => {
       first.abort(new DOMException("expired during verification", "TimeoutError"));
     }),
   );
-  await expect(request("/sync", {})).resolves.toEqual({ ok: true });
+  await expect(request("/sync", {})).resolves.toStrictEqual({ ok: true });
   expect(timeout).toHaveBeenCalledTimes(2);
   expect(fetch.mock.calls[1][1]?.signal).toBe(retry.signal);
 });
@@ -268,20 +268,24 @@ it("validates push and pull responses and retains complete sync events", async (
     .mockResolvedValueOnce(Response.json({ events: [], cursor: -1, more: false }));
   vi.stubGlobal("fetch", fetch);
   const mutation = { id: item.revisionId, baseVersion: 0, item };
-  expect(await api.v1.sync.push(mutation)).toEqual(event);
-  expect(await api.v1.sync.pull(0)).toEqual({ events: [event], cursor: 1, more: false });
-  expect(await api.v1.sync.pull(1, workspaceId)).toEqual({ events: [], cursor: 1, more: false });
-  expect(await api.v1.sync.stream({ cursor: 0, stream: "navigation" })).toEqual({
+  expect(await api.v1.sync.push(mutation)).toStrictEqual(event);
+  expect(await api.v1.sync.pull(0)).toStrictEqual({ events: [event], cursor: 1, more: false });
+  expect(await api.v1.sync.pull(1, workspaceId)).toStrictEqual({
+    events: [],
+    cursor: 1,
+    more: false,
+  });
+  expect(await api.v1.sync.stream({ cursor: 0, stream: "navigation" })).toStrictEqual({
     events: [event],
     cursor: 1,
     more: false,
   });
-  expect(await api.v1.sync.stream({ cursor: 0, stream: item.id, workspaceId })).toEqual({
+  expect(await api.v1.sync.stream({ cursor: 0, stream: item.id, workspaceId })).toStrictEqual({
     events: [],
     cursor: 0,
     more: false,
   });
-  expect(fetch.mock.calls[0]).toEqual([
+  expect(fetch.mock.calls[0]).toStrictEqual([
     "/api/sync",
     expect.objectContaining({ body: JSON.stringify(mutation) }) as unknown,
   ]);
@@ -331,7 +335,7 @@ it("replays a challenged registration within its monotonic wait budget", async (
   );
   await expect(
     request("/auth/register/verify", {}, "POST", { retryDeadline: now + 1000 }),
-  ).resolves.toEqual({ ok: true });
+  ).resolves.toStrictEqual({ ok: true });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
@@ -429,8 +433,8 @@ it("posts the reference scan checkpoint and validates retired attachment IDs", a
     .mockResolvedValueOnce(Response.json({ removed: body.ids }))
     .mockResolvedValueOnce(Response.json({ removed: [42] }));
   vi.stubGlobal("fetch", fetch);
-  expect(await api.v1.files.collect(body)).toEqual({ removed: body.ids });
-  expect(fetch.mock.calls[0]).toEqual([
+  expect(await api.v1.files.collect(body)).toStrictEqual({ removed: body.ids });
+  expect(fetch.mock.calls[0]).toStrictEqual([
     "/api/trash/gc",
     expect.objectContaining({ method: "POST", body: JSON.stringify(body) }) as unknown,
   ]);

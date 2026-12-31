@@ -250,7 +250,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   expect(firstDevice.readyState).toBe(3);
   expect(syncSockets()).toHaveLength(1);
   expect(deviceSockets()).toHaveLength(1);
-  expect(captured.client?.getQueryCache().getAll()).toEqual([]);
+  expect(captured.client?.getQueryCache().getAll()).toStrictEqual([]);
   expect(document.body.textContent).not.toContain("Confidential UI Title");
   expect(document.body.textContent).not.toContain("Secret Device Name");
 
@@ -270,7 +270,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   expect(secondDevice.readyState).toBe(3);
   expect(syncSockets()).toHaveLength(2);
   expect(deviceSockets()).toHaveLength(2);
-  expect(captured.client?.getQueryCache().getAll()).toEqual([]);
+  expect(captured.client?.getQueryCache().getAll()).toStrictEqual([]);
 });
 
 it.for(scopeTransitionCases)(
@@ -298,7 +298,7 @@ it.for(scopeTransitionCases)(
     flushSync(() => useVault.setState(nextState(userA, device1)));
     expect(clearSpy).toHaveBeenCalled();
     const queries = captured.client.getQueryCache().getAll();
-    expect(staleQueries(queries, userA, device1)).toEqual([]);
+    expect(staleQueries(queries, userA, device1)).toStrictEqual([]);
   },
 );
 
@@ -324,10 +324,10 @@ it("evicts workspace member and invitation queries on workspace switch and dialo
   await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "メンバー一覧を更新" })).toBeVisible();
   const queries = () => getWorkspaceQueries(wsA.id);
-  expect(queries().map(({ queryKey }) => queryKey[2])).toEqual(["members"]);
+  expect(queries().map(({ queryKey }) => queryKey[2])).toStrictEqual(["members"]);
   await page.getByRole("button", { name: "未使用の招待を管理" }).click();
   await expect.element(page.getByText("未使用の招待はありません。")).toBeVisible();
-  expect(queries().map(({ queryKey }) => queryKey[2])).toEqual(["members", "invitations"]);
+  expect(queries().map(({ queryKey }) => queryKey[2])).toStrictEqual(["members", "invitations"]);
 
   flushSync(() => useVault.setState({ workspaceId: wsB.id }));
   expect(queries()).toHaveLength(0);
@@ -358,7 +358,7 @@ it("does not refetch passkeys on spare registration when passkey list is collaps
 
   renderWithQuery(createElement(WorkspaceSettings, { devices: vi.fn() }));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(queryClient.getQueryCache().getAll()).toEqual([]);
+  expect(queryClient.getQueryCache().getAll()).toStrictEqual([]);
 });
 
 it("ignores post-unmount conflict resolution updates when ConflictsDialog closes mid-request", async () => {

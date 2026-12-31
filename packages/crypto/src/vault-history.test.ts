@@ -24,15 +24,15 @@ it("rotates a full legacy personal vault, restores backups and detects lost hist
   const attachment = await encryptAttachment(draftKey, vault.id, 1, new Uint8Array([1, 2]));
   const oldBackup = await createBackup(old, legacy, [draft], [attachment]);
   expect(oldBackup.version).toBe(1);
-  expect((await verifyBackup(oldBackup, recoveryKey)).backup.items).toEqual([draft]);
+  expect((await verifyBackup(oldBackup, recoveryKey)).backup.items).toStrictEqual([draft]);
 
   const migrated = await rotateVaultWithNewAccessKey(old, vault.id, recoveryKey);
   const root = requireValue(migrated.bundle.vaults[0].history);
   expect(root.keyVersions).toHaveLength(101);
   const migratedKeys = await unlock(migrated.bundle, recoveryKey);
   const inline = await createBackup(migrated.bundle, migratedKeys, [draft], [attachment]);
-  expect(inline.history).toEqual([]);
-  expect((await verifyBackup(inline, recoveryKey)).backup.items).toEqual([draft]);
+  expect(inline.history).toStrictEqual([]);
+  expect((await verifyBackup(inline, recoveryKey)).backup.items).toStrictEqual([draft]);
   await expect(
     createBackup(
       migrated.bundle,
@@ -47,13 +47,13 @@ it("rotates a full legacy personal vault, restores backups and detects lost hist
   ).rejects.toThrow("バックアップの鍵履歴の参照が不正");
   const next = await rotateVaultWithNewAccessKey(migrated.bundle, vault.id, recoveryKey);
   expect(next.bundle.vaults[0].keyVersion).toBe(103);
-  expect(next.bundle.vaults[0].history?.keyVersions).toEqual([102]);
+  expect(next.bundle.vaults[0].history?.keyVersions).toStrictEqual([102]);
 
   await expect(unlock(next.bundle, recoveryKey)).rejects.toThrow();
   await expect(unlockWithAccessKey(next.bundle, vakBytes, async () => root)).rejects.toThrow();
   const restored = await unlockWithAccessKey(next.bundle, next.vakBytes, async () => root);
-  expect(await decryptItem(itemKey(restored, draft), draft)).toEqual({ title: "draft" });
-  expect(await decryptAttachment(restored, attachment)).toEqual(new Uint8Array([1, 2]));
+  expect(await decryptItem(itemKey(restored, draft), draft)).toStrictEqual({ title: "draft" });
+  expect(await decryptAttachment(restored, attachment)).toStrictEqual(new Uint8Array([1, 2]));
   const backup = await createBackup(
     next.bundle,
     restored,
@@ -65,7 +65,7 @@ it("rotates a full legacy personal vault, restores backups and detects lost hist
     [root],
   );
   expect(backup.version).toBe(2);
-  expect((await verifyBackup(backup, recoveryKey)).backup.history).toEqual([root]);
+  expect((await verifyBackup(backup, recoveryKey)).backup.history).toStrictEqual([root]);
   await expect(verifyBackup({ ...backup, history: [] }, recoveryKey)).rejects.toThrow();
   await expect(verifyBackup({ ...backup, history: [root, root] }, recoveryKey)).rejects.toThrow();
 });
@@ -109,7 +109,7 @@ it("reissues the recovery root across the history boundary without exposing new 
     [root],
   );
   const restored = await verifyBackup(backup, replacement);
-  expect(await decryptAttachment(restored.keys, file)).toEqual(new Uint8Array([2, 3]));
+  expect(await decryptAttachment(restored.keys, file)).toStrictEqual(new Uint8Array([2, 3]));
   await expect(decryptItem(requireValue(original.get(vault.id)), fresh)).rejects.toThrow();
   for (const obsolete of [recoveryKey, nextRecoveryKey]) {
     await expect(unwrapAccessKeyWithRecovery(second.bundle, obsolete)).rejects.toThrow();

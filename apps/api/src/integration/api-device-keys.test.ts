@@ -115,7 +115,7 @@ it("rejects invalid deviceProof on login and reauth before touching credential c
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   const wrongPurpose = await makeDeviceProof("reauth", "challenge", deviceId, enrolled);
   expect(
     (
@@ -179,7 +179,7 @@ it("handles wiped local keys and revoked-race safely in login/options and login/
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.advanceCounter).not.toHaveBeenCalled();
 });
 
@@ -263,7 +263,7 @@ it("verifies verification code and signed ECDH grant when approving a pending de
         grant,
       }),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   accounts.approveDevice.mockResolvedValueOnce(true);
   expect(
     await result(
@@ -273,7 +273,7 @@ it("verifies verification code and signed ECDH grant when approving a pending de
         grant,
       }),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.approveDevice).toHaveBeenCalledWith(userId, pendingId, {
     approverDeviceId: deviceId,
     targetKeyFingerprint: pending.fingerprint,
@@ -301,7 +301,7 @@ it("verifies verification code and signed ECDH grant when approving a pending de
         grant,
       }),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
 });
 
 it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", async () => {
@@ -316,7 +316,7 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
   });
   const grant = await signedSelfGrant(pair);
   accounts.upsertSelfGrant.mockResolvedValueOnce(true);
-  expect(await result(await call("/devices/grant/self", { grant }))).toEqual({
+  expect(await result(await call("/devices/grant/self", { grant }))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -354,7 +354,7 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
   });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 200,
     body: { grant, approverSignPublicKey: pair.signPublicKey },
   });
@@ -376,10 +376,12 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
     session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
     device: { id: deviceId, status: "approved" },
   });
-  expect(await result(await call("/devices/grant/options", {}, "POST", authHeaders))).toEqual({
-    status: 403,
-    body: { error: "REAUTH_REQUIRED" },
-  });
+  expect(await result(await call("/devices/grant/options", {}, "POST", authHeaders))).toStrictEqual(
+    {
+      status: 403,
+      body: { error: "REAUTH_REQUIRED" },
+    },
+  );
 
   const { deviceProof } = await makeDeviceProof("device-grant", "claim-ch", deviceId, pair);
   accounts.session.mockResolvedValueOnce({
@@ -388,7 +390,7 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
   });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -416,7 +418,7 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
   });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 200,
     body: { grant, approverSignPublicKey: pair.signPublicKey },
   });
@@ -471,7 +473,7 @@ it("registers recovery public key once with dual proof (device + Ed25519)", asyn
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
 });
 
 it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and rejects bad signatures", async () => {
@@ -531,7 +533,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
       authHeaders,
     ),
   );
-  expect(badRes).toEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
+  expect(badRes).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
 
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,
@@ -553,7 +555,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
+  ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
 });
 
 it("enforces complete signed device grants on /api/keys when rotating accessKeyVersion", async () => {
@@ -624,19 +626,19 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
         baseVersion: 1,
       }),
     ),
-  ).toEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
   accounts.deviceById.mockResolvedValueOnce(null);
-  expect(await result(await rotate([g1]))).toEqual({
+  expect(await result(await rotate([g1]))).toStrictEqual({
     status: 403,
     body: { error: "DEVICE_KEY_MISMATCH" },
   });
-  expect(await result(await rotate([g1]))).toEqual({
+  expect(await result(await rotate([g1]))).toStrictEqual({
     status: 409,
     body: { error: "KEY_CONFLICT" },
   });
   expect(accounts.updateKeys).not.toHaveBeenCalled();
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await rotate([g1, g2]))).toEqual({ status: 200, body: { version: 2 } });
+  expect(await result(await rotate([g1, g2]))).toStrictEqual({ status: 200, body: { version: 2 } });
 });
 
 it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passkeys/verify", async () => {
@@ -684,7 +686,7 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
   accounts.addPasskey.mockResolvedValueOnce(true);
   expect(
     await result(await call("/auth/passkeys/verify", bareResponse, "POST", authHeaders)),
-  ).toEqual({ status: 201, body: { ok: true } });
+  ).toStrictEqual({ status: 201, body: { ok: true } });
   expect(webauthn.verifyRegistrationResponse).toHaveBeenLastCalledWith(
     expect.objectContaining({ response: bareResponse }),
   );
@@ -720,7 +722,7 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 201, body: { ok: true } });
+  ).toStrictEqual({ status: 201, body: { ok: true } });
   expect(accounts.addPasskey).toHaveBeenLastCalledWith(
     userId,
     expect.objectContaining({ id: "cred-named", name: "My Key", deviceType: "multiDevice" }),
@@ -1099,29 +1101,29 @@ it("binds OOB registration and cancellation to the session, device keys and sign
   };
   for (const field of ["userId", "sessionId", "deviceId"]) {
     accounts.consumeChallenge.mockResolvedValueOnce({ ...challenge, [field]: crypto.randomUUID() });
-    expect(await register()).toEqual(keyMismatch);
+    expect(await register()).toStrictEqual(keyMismatch);
   }
   accounts.session.mockResolvedValueOnce({ session, device: { id: deviceId, status: "pending" } });
-  expect(await register()).toEqual(keyMismatch);
+  expect(await register()).toStrictEqual(keyMismatch);
   for (const mismatch of [
     { targetFingerprint: other.fingerprint },
     { targetSignPublicKey: other.signPublicKey },
     { targetEncryptPublicKey: other.encryptPublicKey },
   ]) {
-    expect(await register({ ...request, ...mismatch })).toEqual(keyMismatch);
+    expect(await register({ ...request, ...mismatch })).toStrictEqual(keyMismatch);
   }
   accounts.consumeChallenge.mockResolvedValueOnce({ ...challenge, sessionId: crypto.randomUUID() });
-  expect(await cancel()).toEqual(keyMismatch);
-  expect(await cancel(randomToken())).toEqual(keyMismatch);
+  expect(await cancel()).toStrictEqual(keyMismatch);
+  expect(await cancel(randomToken())).toStrictEqual(keyMismatch);
   expect(accounts.registerApprovalRequest).not.toHaveBeenCalled();
   expect(accounts.cancelApprovalRequest).not.toHaveBeenCalled();
   accounts.registerApprovalRequest.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   accounts.cancelApprovalRequest.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const ok = { status: 200, body: { ok: true } };
-  expect(await register()).toEqual(ok);
-  expect(await register()).toEqual(approvalConflict);
-  expect(await cancel()).toEqual(ok);
-  expect(await cancel()).toEqual(approvalConflict);
+  expect(await register()).toStrictEqual(ok);
+  expect(await register()).toStrictEqual(approvalConflict);
+  expect(await cancel()).toStrictEqual(ok);
+  expect(await cancel()).toStrictEqual(approvalConflict);
 });
 
 it("scopes OOB reads to the signed-in user and receipts to the requesting session", async () => {
@@ -1142,8 +1144,8 @@ it("scopes OOB reads to the signed-in user and receipts to the requesting sessio
   expect((await call(path)).status).toBe(404);
   expect((await call(path + "/receipt")).status).toBe(404);
   expect((await call(path + "/receipt")).status).toBe(404);
-  expect(await result(await call(path))).toEqual({ status: 200, body: record });
-  expect(await result(await call(path + "/receipt"))).toEqual({ status: 200, body: receipt });
+  expect(await result(await call(path))).toStrictEqual({ status: 200, body: record });
+  expect(await result(await call(path + "/receipt"))).toStrictEqual({ status: 200, body: receipt });
   const other = {
     ...session,
     userId: crypto.randomUUID(),
@@ -1210,11 +1212,13 @@ it("renews only enrolled approved peers and notifies only after an OOB commit", 
   };
   const renew = async (input = body, id = targetId) =>
     result(await call(`/devices/${id}/approve`, input));
-  expect(await renew(body, deviceId)).toEqual(approvalConflict);
+  expect(await renew(body, deviceId)).toStrictEqual(approvalConflict);
   accounts.deviceById.mockResolvedValueOnce({ id: targetId, status: "pending" });
-  expect(await renew()).toEqual(approvalConflict);
-  expect(await renew({ ...body, targetKeyFingerprint: pair.fingerprint })).toEqual(keyMismatch);
-  expect(await renew({ ...body, expectedAccessKeyVersion: 2 })).toEqual(approvalConflict);
+  expect(await renew()).toStrictEqual(approvalConflict);
+  expect(await renew({ ...body, targetKeyFingerprint: pair.fingerprint })).toStrictEqual(
+    keyMismatch,
+  );
+  expect(await renew({ ...body, expectedAccessKeyVersion: 2 })).toStrictEqual(approvalConflict);
   for (const field of ["signPublicKey", "encryptPublicKey", "keyFingerprint"]) {
     accounts.deviceById.mockResolvedValueOnce({
       id: targetId,
@@ -1224,13 +1228,13 @@ it("renews only enrolled approved peers and notifies only after an OOB commit", 
       keyFingerprint: target.fingerprint,
       [field]: null,
     });
-    expect(await renew()).toEqual(keyMismatch);
+    expect(await renew()).toStrictEqual(keyMismatch);
   }
   expect(accounts.approveDevice).not.toHaveBeenCalled();
   accounts.approveDevice.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  expect(await renew()).toEqual(approvalConflict);
+  expect(await renew()).toStrictEqual(approvalConflict);
   expect(notifyRoom).not.toHaveBeenCalled();
-  expect(await renew()).toEqual({ status: 200, body: { ok: true } });
+  expect(await renew()).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.approveDevice).toHaveBeenLastCalledWith(
     userId,
     targetId,
@@ -1307,7 +1311,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     hasRecoveryKey: true,
   });
   expect(pages.idFromName).toHaveBeenCalledWith(`devices:${userId}`);
-  expect(await notifyRoom.mock.calls[0][0].json()).toEqual({
+  expect(await notifyRoom.mock.calls[0][0].json()).toStrictEqual({
     userId,
     event: "pending",
     targetDeviceId: pendingId,
@@ -1337,7 +1341,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     { Cookie: "veylo_challenge=x" },
   );
   expect(missingAcctLogin.status).toBe(200);
-  expect(await missingAcctLogin.json()).toEqual({
+  expect(await missingAcctLogin.json()).toStrictEqual({
     userId,
     deviceId: missingAcctPendingId,
     deviceName: "New Browser",
@@ -1350,7 +1354,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   notifyRoom.mockClear();
   accounts.rejectDevice.mockResolvedValueOnce(true);
   expect((await call(`/devices/${pendingId}/reject`, {})).status).toBe(200);
-  expect(await notifyRoom.mock.calls[0][0].json()).toEqual({
+  expect(await notifyRoom.mock.calls[0][0].json()).toStrictEqual({
     userId,
     event: "rejected",
     targetDeviceId: pendingId,
@@ -1359,7 +1363,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   notifyRoom.mockClear();
   accounts.changeDevice.mockResolvedValueOnce(true);
   expect((await call(`/devices/${pendingId}/revoke`, {})).status).toBe(200);
-  expect(await notifyRoom.mock.calls[0][0].json()).toEqual({
+  expect(await notifyRoom.mock.calls[0][0].json()).toStrictEqual({
     userId,
     event: "revoked",
     targetDeviceId: pendingId,
@@ -1399,7 +1403,7 @@ it("rejects unverified recoveryPublicKey, extra injected vaults, and invalid pre
   };
   expect(
     await result(await call("/keys", { bundle: injectedVaultBundle, baseVersion: 1 })),
-  ).toEqual({
+  ).toStrictEqual({
     status: 400,
     body: { error: "VAULT_IDENTITY_MISMATCH" },
   });
@@ -1451,7 +1455,7 @@ it("rejects unverified recoveryPublicKey, extra injected vaults, and invalid pre
 
   // Normal update without recoveryPublicKey succeeds
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toEqual({
+  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toStrictEqual({
     status: 200,
     body: { version: 2 },
   });
@@ -1490,7 +1494,7 @@ it("accepts same-version device grants on a VAK bundle with an implicit version 
   const pair = await generateDeviceKeyPair(deviceId);
   const grant = await signedSelfGrant(pair);
   const update = { baseVersion: 1, grants: [grant] };
-  expect(await result(await call("/keys", { ...update, bundle }))).toEqual({
+  expect(await result(await call("/keys", { ...update, bundle }))).toStrictEqual({
     status: 400,
     body: { error: "VAULT_IDENTITY_MISMATCH" },
   });
@@ -1516,7 +1520,7 @@ it("accepts same-version device grants on a VAK bundle with an implicit version 
   accounts.deviceById.mockResolvedValueOnce({ ...device, userId, status: "approved" });
   accounts.approvedDevicesWithKeys.mockResolvedValueOnce([device]);
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await call("/keys", { ...update, bundle: syncedBundle }))).toEqual({
+  expect(await result(await call("/keys", { ...update, bundle: syncedBundle }))).toStrictEqual({
     status: 200,
     body: { version: 2 },
   });
@@ -1561,9 +1565,9 @@ it("registers a synced account only with a recovery public key and a valid self-
         deviceGrant: { ...deviceGrant, signature: "A".repeat(86) },
       }),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   expect(accounts.register).not.toHaveBeenCalled();
-  expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toEqual({
+  expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -1645,7 +1649,7 @@ it.for([
           authHeaders,
         ),
       ),
-    ).toEqual({ status: responseStatus, body: { error } });
+    ).toStrictEqual({ status: responseStatus, body: { error } });
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
     expect(accounts.rotateSession).not.toHaveBeenCalled();
   },
@@ -1665,9 +1669,12 @@ it("reauthenticates an enrolled device only after the credential counter advance
   const reauth = () =>
     call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders);
   accounts.rotateSession.mockResolvedValueOnce(false);
-  expect(await result(await reauth())).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(await result(await reauth())).toStrictEqual({
+    status: 409,
+    body: { error: "AUTH_RETRY" },
+  });
   expect(cookies()).not.toContain("veylo_session=");
-  expect(await result(await reauth())).toEqual({ status: 200, body: { ok: true } });
+  expect(await result(await reauth())).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.rotateSession).toHaveBeenCalledWith(
     expect.objectContaining({
       userId,
@@ -1698,13 +1705,13 @@ it("reuses an enrolled login device only with a cookie for the same account", as
       Cookie: "veylo_challenge=x; veylo_device=tok",
     });
   accounts.deviceByTokenHash.mockResolvedValueOnce({ ...device, userId: crypto.randomUUID() });
-  expect(await result(await login())).toEqual({
+  expect(await result(await login())).toStrictEqual({
     status: 409,
     body: { error: "DEVICE_SWITCH_RETRY" },
   });
   expect(accounts.advanceCounter).not.toHaveBeenCalled();
   accounts.deviceByTokenHash.mockResolvedValueOnce(device);
-  expect(await result(await login())).toEqual({
+  expect(await result(await login())).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -1769,7 +1776,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
     session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
     device: { id: deviceId, status: "pending" },
   });
-  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+  expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -1779,7 +1786,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
   });
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -1790,7 +1797,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
     session: { ...session, reauthAt: Date.now() },
     device: { id: deviceId, status: "approved" },
   });
-  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+  expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
     status: 409,
     body: { error: "DEVICE_APPROVAL_CONFLICT" },
   });
@@ -1803,20 +1810,20 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
   });
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 409,
     body: { error: "DEVICE_APPROVAL_CONFLICT" },
   });
 
   // 3. Missing cookie and expired/replayed challenge rejected
-  expect(await result(await call("/devices/recover/verify", validBody))).toEqual({
+  expect(await result(await call("/devices/recover/verify", validBody))).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_MISSING" },
   });
   accounts.consumeChallenge.mockResolvedValueOnce(undefined);
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_EXPIRED" },
   });
@@ -1867,7 +1874,7 @@ it("rejects tampered proofs, tampered revokeOtherDevices, wrong keys, and cross-
       await result(
         await call("/devices/recover/verify", { ...validBody, deviceProof }, "POST", authHeaders),
       ),
-    ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+    ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   }
 
   const signedFalse = await buildRecoveryVerifyBody(pair, "rec-ch", false);
@@ -1893,7 +1900,7 @@ it("rejects tampered proofs, tampered revokeOtherDevices, wrong keys, and cross-
     mockRecoveryChallenge();
     expect(
       await result(await call("/devices/recover/verify", badBody, "POST", authHeaders)),
-    ).toEqual({
+    ).toStrictEqual({
       status: 400,
       body: { error: "RECOVERY_KEY_INVALID" },
     });
@@ -1943,7 +1950,7 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
       await result(
         await call("/devices/recover/verify", { ...validBody, grant }, "POST", authHeaders),
       ),
-    ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+    ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   }
 
   mockRecoveryChallenge();
@@ -1957,7 +1964,7 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
+  ).toStrictEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
   expect(notifyRoom).not.toHaveBeenCalled();
 
   mockRecoveryChallenge();
@@ -1971,7 +1978,7 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
+  ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
   expect(accounts.recoverPendingDevice).toHaveBeenLastCalledWith(
     userId,
     deviceId,
@@ -2033,7 +2040,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
     "POST",
     { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
   );
-  expect(await result(resReuse.clone())).toEqual({
+  expect(await result(resReuse.clone())).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -2050,7 +2057,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "DEVICE_SWITCH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "DEVICE_SWITCH_RETRY" } });
 
   // Revoked token for current user prunes only that user and preserves tokB.
   accounts.devicesByTokenHashes.mockResolvedValueOnce([rowB, { ...rowA, status: "revoked" }]);
@@ -2063,7 +2070,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(cookies()).toContain(`veylo_device=${tokB};`);
 
   // Unknown deviceProof.deviceId != ch.deviceId checks signature then returns AUTH_RETRY.
@@ -2080,7 +2087,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
 
   // Active-only revocation check in session-middleware inspects index 0 of veylo_device.
   accounts.session.mockResolvedValue(undefined);
@@ -2091,7 +2098,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         Cookie: `veylo_session=expired; veylo_device=${tokB}.${tokA}`,
       }),
     ),
-  ).toEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
+  ).toStrictEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
   expect(accounts.deviceByTokenHash).toHaveBeenLastCalledWith(hashB);
 
   // login/options multi-token filtering, revoked skipping, foreign skipping, legacy null signPublicKey reuse, knownDeviceId mismatch, and >16 token cap.

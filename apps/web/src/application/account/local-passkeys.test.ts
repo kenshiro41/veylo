@@ -193,7 +193,7 @@ it("clears challenge on cancel, rejects missing PRF on ceremony, and validates s
   await store.open();
   try {
     await saveLocalPasskeys(store, [record]);
-    expect(await loadLocalPasskeys(store)).toEqual([record]);
+    expect(await loadLocalPasskeys(store)).toStrictEqual([record]);
     await store.meta.put({ key: "localPasskeys", value: [{ id: 123 }] satisfies unknown[] });
     await expect(loadLocalPasskeys(store)).rejects.toThrow();
 

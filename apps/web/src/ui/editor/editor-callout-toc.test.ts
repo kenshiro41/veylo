@@ -137,10 +137,22 @@ describe("callout and tableOfContents blocks", () => {
         content: [{ type: "text", text: "補足メモ" }],
       },
     ]);
-    expect(inferCalloutVariantFromText("[情報] a")).toEqual({ variant: "info", stripped: "a" });
-    expect(inferCalloutVariantFromText("[ヒント] b")).toEqual({ variant: "tip", stripped: "b" });
-    expect(inferCalloutVariantFromText("[注意] c")).toEqual({ variant: "warning", stripped: "c" });
-    expect(inferCalloutVariantFromText("[警告] d")).toEqual({ variant: "danger", stripped: "d" });
+    expect(inferCalloutVariantFromText("[情報] a")).toStrictEqual({
+      variant: "info",
+      stripped: "a",
+    });
+    expect(inferCalloutVariantFromText("[ヒント] b")).toStrictEqual({
+      variant: "tip",
+      stripped: "b",
+    });
+    expect(inferCalloutVariantFromText("[注意] c")).toStrictEqual({
+      variant: "warning",
+      stripped: "c",
+    });
+    expect(inferCalloutVariantFromText("[警告] d")).toStrictEqual({
+      variant: "danger",
+      stripped: "d",
+    });
 
     editor.isEditable = false;
     await Promise.resolve();
@@ -186,7 +198,7 @@ describe("callout and tableOfContents blocks", () => {
         depth: btn.parentElement?.getAttribute("data-toc-depth"),
       }));
 
-    expect(readToc()).toEqual([
+    expect(readToc()).toStrictEqual([
       { text: "概要", label: "概要（見出し2）", depth: "0" },
       { text: "手順", label: "手順（見出し3）", depth: "1" },
       { text: "概要", label: "概要（見出し2・2）", depth: "0" },
@@ -209,12 +221,12 @@ describe("callout and tableOfContents blocks", () => {
     doc.off("update", onUpdate);
 
     expect(yUpdates).toBe(0);
-    expect(getEditorHistoryState(editor)).toEqual(historyBefore);
+    expect(getEditorHistoryState(editor)).toStrictEqual(historyBefore);
     expect(editor.getTextCursorPosition().block.id).toBe("h-2");
 
     editor.removeBlocks(["h-3"]);
     await Promise.resolve();
-    expect(readToc().map((item) => item.text)).toEqual(["はじめに", "手順"]);
+    expect(readToc().map((item) => item.text)).toStrictEqual(["はじめに", "手順"]);
 
     const markdown = editor.blocksToMarkdownLossy(editor.document);
     expect(markdown).toContain("はじめに");

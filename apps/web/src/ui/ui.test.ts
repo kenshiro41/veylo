@@ -123,7 +123,7 @@ it("downloads authenticated cloud pages immediately after unlocking an empty loc
   await page.getByRole("button", { name: "保管庫を解除", exact: true }).click();
   await expect.poll(() => useVault.getState().items[0]?.title, { timeout: 5000 }).toBe(item.title);
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue(item.title);
-  expect((await store.items.get(item.id))?.item).toEqual(encrypted);
+  expect((await store.items.get(item.id))?.item).toStrictEqual(encrypted);
 });
 it("renders untrusted page fields and rich text without executing HTML or unsafe links", async () => {
   const attack = '<img src=x onerror="alert(1)"><svg onload="alert(2)"></svg>';

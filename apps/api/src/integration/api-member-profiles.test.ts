@@ -177,7 +177,7 @@ it("validates account avatar upload, retrieval, and deletion with R2 cleanup and
   files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
   const fetched = await call(`/account/avatar/${asset.id}`, undefined, "GET");
   expect(fetched.status).toBe(200);
-  expect(await fetched.json()).toEqual(asset);
+  expect(await fetched.json()).toStrictEqual(asset);
 });
 
 it("enforces workspace profile authorization, CAS conflicts, generation checks, and avatar boundaries", async () => {
@@ -247,7 +247,7 @@ it("enforces workspace profile authorization, CAS conflicts, generation checks, 
     "PUT",
   );
   expect(updated.status).toBe(200);
-  expect(await updated.json()).toEqual({ ok: true, revision: 1, updatedAt: 1700000000000 });
+  expect(await updated.json()).toStrictEqual({ ok: true, revision: 1, updatedAt: 1700000000000 });
   expect(files.delete).toHaveBeenCalledWith(`${ownerId}/profile-avatar/old`);
 
   // Returns 409 PROFILE_CONFLICT with current revision on concurrent update
@@ -269,7 +269,7 @@ it("enforces workspace profile authorization, CAS conflicts, generation checks, 
     "PUT",
   );
   expect(conflict.status).toBe(409);
-  expect(await conflict.json()).toEqual({
+  expect(await conflict.json()).toStrictEqual({
     error: "PROFILE_CONFLICT",
     revision: 3,
     keyVersion: 2,
@@ -334,7 +334,7 @@ it("enforces workspace profile authorization, CAS conflicts, generation checks, 
   accounts.listWorkspaceMembers.mockResolvedValueOnce([memberWithProfile]);
   const memberListResp = await call(`/workspaces/${workspaceId}/members`, undefined, "GET");
   expect(memberListResp.status).toBe(200);
-  expect(await memberListResp.json()).toEqual([
+  expect(await memberListResp.json()).toStrictEqual([
     { userId: targetUserId, role: "editor", profile: memberWithProfile.profile },
   ]);
 
@@ -359,7 +359,7 @@ it("enforces workspace profile authorization, CAS conflicts, generation checks, 
     "GET",
   );
   expect(avatarResp.status).toBe(200);
-  expect(await avatarResp.json()).toEqual(asset);
+  expect(await avatarResp.json()).toStrictEqual(asset);
 });
 
 it("removes only orphaned profile avatars after departure", async () => {
@@ -378,7 +378,7 @@ it("removes only orphaned profile avatars after departure", async () => {
     stale.id,
     retained.id,
   ]);
-  expect(files.delete.mock.calls).toEqual([[stale.objectKey]]);
+  expect(files.delete.mock.calls).toStrictEqual([[stale.objectKey]]);
 });
 
 it("rolls back only uncommitted profile avatars and finishes each reservation", async () => {
@@ -417,7 +417,7 @@ it("rolls back only uncommitted profile avatars and finishes each reservation", 
   });
   expect((await update()).status).toBe(200);
   expect(finishAttachment).toHaveBeenCalledTimes(3);
-  expect(files.delete.mock.calls).toEqual([[files.put.mock.calls[2][0]]]);
+  expect(files.delete.mock.calls).toStrictEqual([[files.put.mock.calls[2][0]]]);
 });
 
 it("distinguishes missing storage from membership lost during an avatar read", async () => {

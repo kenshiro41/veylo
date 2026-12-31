@@ -42,15 +42,15 @@ import {
 it("projects independently encrypted navigation and preserves the legacy wire shape", () => {
   const item = encryptedItem();
   const legacyEvent = syncEvent(item);
-  expect(navigationEvent(legacyEvent)).toEqual(legacyEvent);
+  expect(navigationEvent(legacyEvent)).toStrictEqual(legacyEvent);
   const terminal = syncEvent({
     ...item,
     deleted: true,
     navigation: { ...item.wrappedKey, purged: true },
   });
-  expect(navigationEvent(terminal)).toEqual(terminal);
+  expect(navigationEvent(terminal)).toStrictEqual(terminal);
   const event = syncEvent({ ...item, navigation: item.wrappedKey });
-  expect(navigationEvent(event)).toEqual({
+  expect(navigationEvent(event)).toStrictEqual({
     cursor: event.cursor,
     version: event.version,
     page: {
@@ -67,10 +67,10 @@ it.for([null, undefined, "", "abc", 0, [], {}, "00000000-0000-0000-0000-00000000
   (value) => expect(v.safeParse(idSchema, value).success).toBe(false),
 );
 it("accepts an authentic legacy bundle and supplies missing key history", () => {
-  expect(v.parse(keyBundleSchema, legacy.bundle)).toEqual(legacy.bundle);
+  expect(v.parse(keyBundleSchema, legacy.bundle)).toStrictEqual(legacy.bundle);
   const { previous: _previous, ...vault } = legacy.bundle.vaults[0];
-  expect(v.parse(vaultKeySchema, vault).previous).toEqual([]);
-  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toEqual(legacy.bundle.kdf);
+  expect(v.parse(vaultKeySchema, vault).previous).toStrictEqual([]);
+  expect(v.parse(kdfSchema, legacy.bundle.kdf)).toStrictEqual(legacy.bundle.kdf);
   for (const change of [{ memory: 65535 }, { iterations: 2 }, { parallelism: 2 }]) {
     expect(v.safeParse(kdfSchema, { ...legacy.bundle.kdf, ...change }).success).toBe(false);
   }
@@ -157,8 +157,8 @@ it("accepts the page ciphertext limit and rejects one byte beyond it", () => {
 it("binds mutations and sync events to the exact revision and validates version boundaries", () => {
   const item = encryptedItem();
   const mutation = { id: item.revisionId, baseVersion: 0, item };
-  expect(v.parse(mutationSchema, mutation)).toEqual(mutation);
-  expect(v.parse(eventSchema, syncEvent(item))).toEqual(syncEvent(item));
+  expect(v.parse(mutationSchema, mutation)).toStrictEqual(mutation);
+  expect(v.parse(eventSchema, syncEvent(item))).toStrictEqual(syncEvent(item));
   for (const baseVersion of [-1, 0.5, NaN, Infinity]) {
     expect(v.safeParse(mutationSchema, { ...mutation, baseVersion }).success).toBe(false);
   }
@@ -171,12 +171,12 @@ it("binds mutations and sync events to the exact revision and validates version 
   ]) {
     expect(v.safeParse(eventSchema, { ...syncEvent(item), ...change }).success).toBe(false);
   }
-  expect(v.parse(pullSchema, { events: [], cursor: 0, more: false })).toEqual({
+  expect(v.parse(pullSchema, { events: [], cursor: 0, more: false })).toStrictEqual({
     events: [],
     cursor: 0,
     more: false,
   });
-  expect(v.parse(conflictSchema, { item, version: 1 })).toEqual({ item, version: 1 });
+  expect(v.parse(conflictSchema, { item, version: 1 })).toStrictEqual({ item, version: 1 });
   expect(v.safeParse(conflictSchema, { item, version: 0 }).success).toBe(false);
 });
 it.for([
@@ -196,7 +196,7 @@ it.for([
   ).toBe(accepted);
 });
 it("validates backup format and limits while accepting empty collections", () => {
-  expect(v.parse(backupSchema, { ...legacy, items: [], attachments: [] }).items).toEqual([]);
+  expect(v.parse(backupSchema, { ...legacy, items: [], attachments: [] }).items).toStrictEqual([]);
   for (const change of [
     { format: "other" },
     { version: 2 },
@@ -238,7 +238,7 @@ it("supports PRF-optional passkeyAccess and single-step VAK rotation in preserve
     kdf: null,
     passkeyAccess: { v: 1, keyVersion: 1, recovery: key, credentials: [] },
   });
-  expect(noPrf.passkeyAccess?.credentials).toEqual([]);
+  expect(noPrf.passkeyAccess?.credentials).toStrictEqual([]);
   const rotated = v.parse(keyBundleSchema, {
     ...noPrf,
     passkeyAccess: {
@@ -394,23 +394,25 @@ it("formats verification codes without ambiguous characters and validates device
 
   expect(
     v.parse(deviceSocketMessageSchema, { type: "status", role: "approved", hasPending: true }),
-  ).toEqual({
+  ).toStrictEqual({
     type: "status",
     role: "approved",
     hasPending: true,
   });
   expect(
     v.parse(deviceSocketMessageSchema, { type: "status", role: "pending", status: "pending" }),
-  ).toEqual({
+  ).toStrictEqual({
     type: "status",
     role: "pending",
     status: "pending",
   });
-  expect(v.parse(deviceSocketMessageSchema, { type: "devices", hasPending: false })).toEqual({
+  expect(v.parse(deviceSocketMessageSchema, { type: "devices", hasPending: false })).toStrictEqual({
     type: "devices",
     hasPending: false,
   });
-  expect(v.parse(deviceSocketMessageSchema, { type: "approval", status: "approved" })).toEqual({
+  expect(
+    v.parse(deviceSocketMessageSchema, { type: "approval", status: "approved" }),
+  ).toStrictEqual({
     type: "approval",
     status: "approved",
   });

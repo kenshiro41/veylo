@@ -60,10 +60,10 @@ it("shows the release version and fetches device data only when device settings 
     .toHaveAttribute("aria-selected", "true");
   await expect.element(page.getByRole("tabpanel", { name: "ワークスペース" })).toBeVisible();
   await expect.element(page.getByRole("heading", { name: "現在のワークスペース" })).toBeVisible();
-  expect(deviceRequests()).toEqual([]);
+  expect(deviceRequests()).toStrictEqual([]);
   await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
   await expect.element(page.getByText("有効なセッション 1件")).toBeVisible();
-  expect(deviceRequests()).toEqual(["/api/devices", "/api/sessions"]);
+  expect(deviceRequests()).toStrictEqual(["/api/devices", "/api/sessions"]);
 });
 it("maintains tabpanel targets for all tabs, roving tabindex, and arrow-key navigation", async () => {
   await workspace();
@@ -226,7 +226,7 @@ it("searches page tags, selects multiple existing tags and saves additions and r
     .element(page.getByRole("option", { name: "work", exact: true }))
     .not.toBeInTheDocument();
   await page.getByRole("option", { name: "personal", exact: true }).click();
-  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toStrictEqual([
     "work",
     "personal",
   ]);
@@ -250,11 +250,13 @@ it("searches page tags, selects multiple existing tags and saves additions and r
   await page.getByLabelText("ページタイトル").click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toStrictEqual([
     "personal",
     "新規タグ",
   ]);
-  expect(useVault.getState().items.find((item) => item.id === b.id)?.tags).toEqual(["personal"]);
+  expect(useVault.getState().items.find((item) => item.id === b.id)?.tags).toStrictEqual([
+    "personal",
+  ]);
 });
 it.for([
   {
@@ -291,7 +293,7 @@ it.for([
     const alert = page.getByRole("alert").filter({ hasText: message });
     await expect.element(alert).toBeVisible();
     await expect.element(alert).toHaveTextContent(message);
-    expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual(tags);
+    expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toStrictEqual(tags);
     expect(await currentDb().revisions.count()).toBe(revisions);
   },
 );

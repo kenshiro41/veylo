@@ -42,7 +42,7 @@ it("restricts listing and cancelling pending invitations to the workspace owner"
   expect((await call(`${path}/${invite.id}`, {}, "DELETE")).status).toBe(403);
   accounts.vault.mockResolvedValue({ userId, kind: "workspace" });
   accounts.listWorkspaceInvitations.mockResolvedValue([invite]);
-  expect(await result(await call(path))).toEqual({ status: 200, body: [invite] });
+  expect(await result(await call(path))).toStrictEqual({ status: 200, body: [invite] });
   expect((await call(`${path}/${invite.id}`, {}, "DELETE")).status).toBe(200);
   expect(accounts.cancelWorkspaceInvitation).toHaveBeenCalledWith(userId, workspaceId, invite.id);
 });
@@ -87,7 +87,7 @@ it("fences segmented stop-sharing, invitation publication, join and paged reads"
   );
 
   accounts.workspaceKeyHistory.mockResolvedValue([history]);
-  expect(await result(await call(`/workspaces/${id}/history/102`))).toEqual({
+  expect(await result(await call(`/workspaces/${id}/history/102`))).toStrictEqual({
     status: 200,
     body: [history],
   });
@@ -106,14 +106,14 @@ it("fences segmented stop-sharing, invitation publication, join and paged reads"
     (await call(`/workspaces/${id}/invitations`, { ...offer, encryptedKey: personal.master }))
       .status,
   ).toBe(201);
-  expect(accounts.addInvitation.mock.calls.at(-1)?.slice(1)).toEqual([
+  expect(accounts.addInvitation.mock.calls.at(-1)?.slice(1)).toStrictEqual([
     102,
     userId,
     history.head.digest,
   ]);
   accounts.invitationKeyHistory.mockResolvedValueOnce([history]).mockResolvedValueOnce([]);
   const page = { id: invitationId, token, keyVersion: 102, atOrBelow: 102 };
-  expect(await result(await call("/workspaces/invitations/history", page))).toEqual({
+  expect(await result(await call("/workspaces/invitations/history", page))).toStrictEqual({
     status: 200,
     body: [history],
   });
@@ -186,7 +186,7 @@ it("uses the current approved passkey session for creation without requiring ano
   });
   expect(
     await result(await call("/workspaces", { ...workspace, keyVersion: 9, role: "viewer" })),
-  ).toEqual({
+  ).toStrictEqual({
     status: 201,
     body: { ...workspace, keyVersion: 1, role: "editor" },
   });
@@ -202,14 +202,14 @@ it("reports a key conflict if a workspace wrapping generation is stale at valida
   };
   accounts.createWorkspace.mockResolvedValueOnce(false);
   const conflict = { status: 409, body: { error: "KEY_CONFLICT" } };
-  expect(await result(await call("/workspaces", workspace))).toEqual(conflict);
+  expect(await result(await call("/workspaces", workspace))).toStrictEqual(conflict);
   accounts.account.mockResolvedValueOnce({
     bundle: {
       ...bundle,
       vaults: [{ ...notes, keyVersion: notes.keyVersion + 1, previous: [notes] }],
     },
   });
-  expect(await result(await call("/workspaces", workspace))).toEqual(conflict);
+  expect(await result(await call("/workspaces", workspace))).toStrictEqual(conflict);
   expect(accounts.createWorkspace).toHaveBeenCalledExactlyOnceWith(userId, workspace);
 });
 it("requires a generation for metadata writes and invitation acceptance", async () => {
@@ -217,13 +217,13 @@ it("requires a generation for metadata writes and invitation acceptance", async 
   const path = `/workspaces/${id}`;
   const metadata = bundle.vaults[0].master;
   const upgrade = { status: 409, body: { error: "CLIENT_UPDATE_REQUIRED" } };
-  expect(await result(await call(path, { metadata }, "PUT"))).toEqual(upgrade);
-  expect(await result(await call("/workspaces/join", { id, token: "A".repeat(43) }))).toEqual(
+  expect(await result(await call(path, { metadata }, "PUT"))).toStrictEqual(upgrade);
+  expect(await result(await call("/workspaces/join", { id, token: "A".repeat(43) }))).toStrictEqual(
     upgrade,
   );
   expect(
     await result(await call("/workspaces/join", { id, token: "A".repeat(43), keyVersion: 1 })),
-  ).toEqual(upgrade);
+  ).toStrictEqual(upgrade);
   expect((await call(path, null, "PUT")).status).toBe(400);
   expect(accounts.joinWorkspace).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValue({
@@ -234,10 +234,14 @@ it("requires a generation for metadata writes and invitation acceptance", async 
     keyVersion: 2,
   });
   const conflict = { status: 409, body: { error: "KEY_CONFLICT" } };
-  expect(await result(await call(path, { metadata, keyVersion: 1 }, "PUT"))).toEqual(conflict);
+  expect(await result(await call(path, { metadata, keyVersion: 1 }, "PUT"))).toStrictEqual(
+    conflict,
+  );
   expect(accounts.renameWorkspace).not.toHaveBeenCalled();
   accounts.renameWorkspace.mockResolvedValueOnce(false);
-  expect(await result(await call(path, { metadata, keyVersion: 2 }, "PUT"))).toEqual(conflict);
+  expect(await result(await call(path, { metadata, keyVersion: 2 }, "PUT"))).toStrictEqual(
+    conflict,
+  );
   expect(notifyRoom).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValueOnce({
     id,
@@ -256,7 +260,7 @@ it("validates workspace keys and ownership for creation, renaming and invitation
     access: { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: bundle.vaults[0].master },
   };
   accounts.listWorkspaces.mockResolvedValue([workspace]);
-  expect((await result(await call("/workspaces"))).body).toEqual([workspace]);
+  expect((await result(await call("/workspaces"))).body).toStrictEqual([workspace]);
   expect((await call("/workspaces", workspace)).status).toBe(201);
   expect((await call("/workspaces", { ...workspace, ownerId: crypto.randomUUID() })).status).toBe(
     400,
@@ -361,14 +365,14 @@ it("allows members to read the roster and reserves role assignment for the owner
   expect(accounts.listWorkspaceMembers).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValue({ userId: member.userId, kind: "workspace", deleted: false });
   accounts.listWorkspaceMembers.mockResolvedValue([member]);
-  expect(await result(await call(path))).toEqual({
+  expect(await result(await call(path))).toStrictEqual({
     status: 200,
     body: [{ userId: member.userId, role: member.role }],
   });
   expect((await call(`${path}/${member.id}`, { role: "editor" }, "PUT")).status).toBe(403);
   expect(accounts.changeWorkspaceRole).not.toHaveBeenCalled();
   accounts.vault.mockResolvedValue({ userId, kind: "workspace", deleted: false });
-  expect(await result(await call(path))).toEqual({ status: 200, body: [member] });
+  expect(await result(await call(path))).toStrictEqual({ status: 200, body: [member] });
   expect((await call(`${path}/${member.id}`, { role: "owner" }, "PUT")).status).toBe(400);
   accounts.changeWorkspaceRole.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   expect((await call(`${path}/${member.id}`, { role: "editor" }, "PUT")).status).toBe(200);
@@ -394,7 +398,7 @@ it("requires recent authentication for departure and notifies only after commit"
   expect(notifyRoom).not.toHaveBeenCalled();
   expect((await call(path, {}, "DELETE")).status).toBe(200);
   expect(accounts.leaveWorkspace).toHaveBeenLastCalledWith(userId, workspaceId, membershipId);
-  expect(pages.idFromName.mock.calls.map(([room]) => room)).toEqual([
+  expect(pages.idFromName.mock.calls.map(([room]) => room)).toStrictEqual([
     `workspace:${workspaceId}`,
     `personal:${userId}`,
   ]);
@@ -457,7 +461,7 @@ it("acknowledges a durable sync event when notification delivery fails", async (
   const mutation = { id: item.revisionId, baseVersion: 0, item };
   items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
   notifyRoom.mockRejectedValueOnce(new Error("room unavailable"));
-  expect(await result(await call("/sync", mutation))).toEqual({
+  expect(await result(await call("/sync", mutation))).toStrictEqual({
     status: 200,
     body: syncEvent(item),
   });
@@ -472,7 +476,9 @@ it("routes workspace sync sockets for workspace members and rejects legacy per-p
     .mockResolvedValue(new Response(null, { status: 204 }));
   pages.get.mockReturnValue({ fetch: forward });
   const legacy = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
-  expect(await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" }))).toEqual({
+  expect(
+    await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" })),
+  ).toStrictEqual({
     status: 409,
     body: { error: "CLIENT_UPDATE_REQUIRED" },
   });
@@ -501,7 +507,9 @@ it.for([
       .mockResolvedValue(new Response(null, { status: 204 }));
     pages.get.mockReturnValue({ fetch: forward });
     const legacy = `/pages/${id}/socket?workspace=${workspaceId}&notify=cursor`;
-    expect(await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" }))).toEqual({
+    expect(
+      await result(await call(legacy, undefined, "GET", { Upgrade: "websocket" })),
+    ).toStrictEqual({
       status: 409,
       body: { error: "CLIENT_UPDATE_REQUIRED" },
     });
@@ -513,7 +521,7 @@ it.for([
 );
 it("serves public health with security headers and no storage access", async () => {
   const response = await app.request("/api/health", {}, env);
-  expect(await result(response.clone())).toEqual({ status: 200, body: { ok: true } });
+  expect(await result(response.clone())).toStrictEqual({ status: 200, body: { ok: true } });
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");

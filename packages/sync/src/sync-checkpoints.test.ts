@@ -29,7 +29,7 @@ it("detects history missing a realtime update and isolates workspace checkpoints
   );
   expect((await db.meta.get(`cursor:${workspaceId}`))?.value).toBe(12);
   expect((await db.meta.get("cursor"))?.value).toBe(0);
-  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
 });
 it("rejects another workspace's pull event without changing either sync cursor", async () => {
   const db = store();
@@ -132,7 +132,7 @@ it.for(["item", "vault"] as const)(
         async () => "unauthenticated",
       ),
     ).rejects.toThrow("一致");
-    expect((await db.items.get(item.id))?.item).toEqual(item);
+    expect((await db.items.get(item.id))?.item).toStrictEqual(item);
     expect(await db.conflicts.count()).toBe(0);
     expect(await db.meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
     expect(await db.queue.count()).toBe(1);
@@ -189,7 +189,11 @@ it.for(["mutation", "revision", "item", "version", "ciphertext", "vault"] as con
         },
       }),
     ).rejects.toThrow("一致");
-    expect((await db.queue.toArray())[0]).toEqual({ id: item.revisionId, item, baseVersion: 0 });
+    expect((await db.queue.toArray())[0]).toStrictEqual({
+      id: item.revisionId,
+      item,
+      baseVersion: 0,
+    });
     expect((await db.items.get(item.id))?.version).toBe(0);
   },
 );
@@ -208,7 +212,7 @@ it("rejects an acknowledgement for an inconsistent queued revision", async () =>
       },
     }),
   ).rejects.toThrow("一致");
-  expect(await db.queue.toArray()).toEqual([queued]);
+  expect(await db.queue.toArray()).toStrictEqual([queued]);
   expect((await db.items.get(item.id))?.version).toBe(0);
 });
 it("skips a queued snapshot superseded by an edit before its turn to send", async () => {
@@ -229,9 +233,9 @@ it("skips a queued snapshot superseded by an edit before its turn to send", asyn
     },
   });
   expect(transport.events).toHaveLength(1);
-  expect((await db.queue.toArray())[0].item).toEqual(edited);
+  expect((await db.queue.toArray())[0].item).toStrictEqual(edited);
   await synchronize(db, transport);
-  expect(transport.events.at(-1)?.item).toEqual(edited);
+  expect(transport.events.at(-1)?.item).toStrictEqual(edited);
   expect(await db.queue.count()).toBe(0);
 });
 it("rejects malformed and rolled-back conflicts and retains the local mutation", async () => {
@@ -252,8 +256,8 @@ it("rejects malformed and rolled-back conflicts and retains the local mutation",
       }),
     ).rejects.toThrow();
     expect(await db.conflicts.count()).toBe(0);
-    expect((await db.queue.toArray())[0].item).toEqual(local);
-    expect((await db.items.get(item.id))?.item).toEqual(local);
+    expect((await db.queue.toArray())[0].item).toStrictEqual(local);
+    expect((await db.items.get(item.id))?.item).toStrictEqual(local);
   }
 });
 it("consumes every page and resumes from the last committed cursor after a pull failure", async () => {
@@ -270,9 +274,9 @@ it("consumes every page and resumes from the last committed cursor after a pull 
   expect((await db.meta.get("cursor"))?.value).toBe(1);
   expect(await db.items.count()).toBe(1);
   await synchronize(db, paginated);
-  expect(cursors).toEqual([0, 1, 1]);
+  expect(cursors).toStrictEqual([0, 1, 1]);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
-  expect((await db.items.get(b.id))?.item).toEqual(b);
+  expect((await db.items.get(b.id))?.item).toStrictEqual(b);
 });
 it("validates successive revisions of an item against the earlier applied state", async () => {
   const db = store();
@@ -285,7 +289,7 @@ it("validates successive revisions of an item against the earlier applied state"
   await synchronize(db, transport, undefined, async (item) => {
     seen.push((await db.items.get(item.id))?.item.revisionId);
   });
-  expect(seen).toEqual([undefined, first.revisionId]);
-  expect((await db.items.get(first.id))?.item).toEqual(second);
+  expect(seen).toStrictEqual([undefined, first.revisionId]);
+  expect((await db.items.get(first.id))?.item).toStrictEqual(second);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
 });

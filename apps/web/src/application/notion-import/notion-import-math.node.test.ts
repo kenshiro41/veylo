@@ -14,7 +14,7 @@ describe("normalizeImportedMathBlocks", () => {
       { id: "b4", type: "paragraph", content: [{ type: "text", text: "= c^2", styles: {} }] },
       { id: "b5", type: "paragraph", content: [{ type: "text", text: "$$", styles: {} }] },
     ];
-    expect(normalizeImportedMathBlocks(blocks)).toEqual([
+    expect(normalizeImportedMathBlocks(blocks)).toStrictEqual([
       { id: "b1", type: "math", props: { latex: "E = mc^2" } },
       { id: "b2", type: "math", props: { latex: "a^2 + b^2\n= c^2" } },
     ]);
@@ -46,7 +46,7 @@ describe("normalizeImportedMathBlocks", () => {
         },
       },
     ];
-    expect(normalizeImportedMathBlocks(blocks)).toEqual([
+    expect(normalizeImportedMathBlocks(blocks)).toStrictEqual([
       {
         id: "p1",
         type: "paragraph",

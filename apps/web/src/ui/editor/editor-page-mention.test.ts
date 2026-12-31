@@ -259,7 +259,7 @@ describe("@ page mention insertion, IME/email/code guards, and lock teardown", (
     assert(chip);
     expect(chip.textContent).toBe("🚀ロードマップ");
     await userEvent.click(chip);
-    expect(chosen).toEqual([target]);
+    expect(chosen).toStrictEqual([target]);
     expect(openSpy).not.toHaveBeenCalled();
 
     // 7. Undo reverts the mention insertion cleanly
@@ -433,7 +433,7 @@ describe("live rename, icon update, deletion, restoration, Viewer mode, and back
     const backlinkAnchor = backlinksSection.querySelector<HTMLAnchorElement>("a[href]");
     assert(backlinkAnchor);
     await userEvent.click(backlinkAnchor);
-    expect(chosen).toEqual([pageB]);
+    expect(chosen).toStrictEqual([pageB]);
 
     // Live rename & icon change updates rendered pageMention chip immediately without rewriting blocks
     const chip = container.querySelector<HTMLAnchorElement>("a.bn-page-mention");
@@ -465,7 +465,7 @@ describe("live rename, icon update, deletion, restoration, Viewer mode, and back
 
     chosen.length = 0;
     await userEvent.click(chip);
-    expect(chosen).toEqual([]);
+    expect(chosen).toStrictEqual([]);
     expect(useVault.getState().error).toContain("ページが見つからないか、アクセス権限がありません");
 
     // Restoring the page with the same ID automatically reconnects the live mention
@@ -530,7 +530,7 @@ describe("CRDT encryption, PagePreview, HTML/Markdown export (#252), and Notion 
     const peer = loadPage(snapshotPage(reopened), reopened.base);
     activeDocs.push(peer.doc);
     expect(mergePage(reopened, peer)).toBe(true);
-    expect(readPage(reopened)).toEqual(readPage(peer));
+    expect(readPage(reopened)).toStrictEqual(readPage(peer));
 
     // 2. Inert history/conflict PagePreview renders live title & icon without live navigation anchor
     flushSync(() => root.render(createElement(PagePreview, { item: readPage(reopened) })));

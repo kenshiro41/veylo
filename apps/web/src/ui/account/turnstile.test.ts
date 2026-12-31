@@ -64,8 +64,8 @@ it("shares one verification between concurrent cloud requests and removes the wi
   expect(fetch).toHaveBeenCalledTimes(2);
   send("token");
   send("duplicate");
-  await expect(pending).resolves.toEqual([undefined, undefined]);
-  expect(verifyBodies).toEqual([{ token: "token" }]);
+  await expect(pending).resolves.toStrictEqual([undefined, undefined]);
+  expect(verifyBodies).toStrictEqual([{ token: "token" }]);
   expect(frame.isConnected).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(5);
 });

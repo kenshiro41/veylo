@@ -5,7 +5,7 @@ it("共有ごとに鍵を分離し、別のリンクへの差し替えと改ざ�
   const snapshot = { title: "非公開", blocks: ["本文".repeat(1000)] };
   const { id, fragment, envelope } = await encryptShare(snapshot);
   const other = await encryptShare(snapshot);
-  expect(await decryptShare(id, fragment, envelope)).toEqual(snapshot);
+  expect(await decryptShare(id, fragment, envelope)).toStrictEqual(snapshot);
   await expect(decryptShare(id, other.fragment, envelope)).rejects.toThrow();
   await expect(decryptShare(other.id, fragment, envelope)).rejects.toThrow();
   await expect(

@@ -118,18 +118,22 @@ describe("editor block actions", () => {
     const undoManager = yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager;
     undoManager?.clear();
 
-    expect(getEditorHistoryState(editor)).toEqual({ canUndo: false, canRedo: false });
+    expect(getEditorHistoryState(editor)).toStrictEqual({ canUndo: false, canRedo: false });
 
     editor.updateBlock(first, { content: "変更後" });
-    expect(getEditorHistoryState(editor)).toEqual({ canUndo: true, canRedo: false });
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "変更後", styles: {} }]);
+    expect(getEditorHistoryState(editor)).toStrictEqual({ canUndo: true, canRedo: false });
+    expect(editor.document[0]?.content).toStrictEqual([
+      { type: "text", text: "変更後", styles: {} },
+    ]);
 
     expect(runEditorUndo(editor)).toBe(true);
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "初期", styles: {} }]);
-    expect(getEditorHistoryState(editor)).toEqual({ canUndo: false, canRedo: true });
+    expect(editor.document[0]?.content).toStrictEqual([{ type: "text", text: "初期", styles: {} }]);
+    expect(getEditorHistoryState(editor)).toStrictEqual({ canUndo: false, canRedo: true });
 
     expect(runEditorRedo(editor)).toBe(true);
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "変更後", styles: {} }]);
+    expect(editor.document[0]?.content).toStrictEqual([
+      { type: "text", text: "変更後", styles: {} },
+    ]);
     doc.destroy();
   });
 
@@ -204,10 +208,10 @@ describe("editor block actions", () => {
     expect(editor.document).toHaveLength(2);
     const copy = editor.document[1];
     expect(copy.id).not.toBe(first.id);
-    expect(copy.content).toEqual([{ type: "text", text: "親", styles: { bold: true } }]);
+    expect(copy.content).toStrictEqual([{ type: "text", text: "親", styles: { bold: true } }]);
     expect(copy.children).toHaveLength(1);
     expect(copy.children[0].id).not.toBe(editor.document[0].children[0].id);
-    expect(copy.children[0].content).toEqual([{ type: "text", text: "子", styles: {} }]);
+    expect(copy.children[0].content).toStrictEqual([{ type: "text", text: "子", styles: {} }]);
 
     undoManager?.undo();
     expect(editor.document).toHaveLength(1);
@@ -294,15 +298,15 @@ describe("editor block actions", () => {
     expect(editor.document).toHaveLength(2);
 
     moveEditorBlock(editor, "up", second.id);
-    expect(editor.document.map((b) => b.id)).toEqual([second.id, first.id]);
+    expect(editor.document.map((b) => b.id)).toStrictEqual([second.id, first.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(second.id);
 
     moveEditorBlock(editor, "down", second.id);
-    expect(editor.document.map((b) => b.id)).toEqual([first.id, second.id]);
+    expect(editor.document.map((b) => b.id)).toStrictEqual([first.id, second.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(second.id);
 
     moveEditorBlock(editor, "up", second.id);
-    expect(editor.document.map((b) => b.id)).toEqual([second.id, first.id]);
+    expect(editor.document.map((b) => b.id)).toStrictEqual([second.id, first.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(second.id);
 
     turnBlockInto(editor, second.id, { type: "heading", props: { level: 2 } });
@@ -322,10 +326,10 @@ describe("editor block actions", () => {
     const [divider] = editor.insertBlocks([{ type: "divider" }], first, "after");
     editor.setTextCursorPosition(divider);
     moveEditorBlock(editor, "up", divider.id);
-    expect(editor.document.map((b) => b.id)).toEqual([divider.id, first.id]);
+    expect(editor.document.map((b) => b.id)).toStrictEqual([divider.id, first.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
     moveEditorBlock(editor, "down", divider.id);
-    expect(editor.document.map((b) => b.id)).toEqual([first.id, divider.id]);
+    expect(editor.document.map((b) => b.id)).toStrictEqual([first.id, divider.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
 
     // Deleting a block adjacent to a non-inline divider moves cursor safely without "end".
@@ -336,7 +340,7 @@ describe("editor block actions", () => {
     );
     editor.setTextCursorPosition(afterDivider, "end");
     deleteEditorBlock(editor, afterDivider.id);
-    expect(editor.document.map((b) => b.id)).toEqual([first.id, divider.id]);
+    expect(editor.document.map((b) => b.id)).toStrictEqual([first.id, divider.id]);
     expect(editor.getTextCursorPosition().block.id).toBe(divider.id);
 
     // Unknown targetBlockId is safely ignored.

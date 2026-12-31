@@ -50,8 +50,8 @@ it("stores only encrypted pages and files atomically and can retry after a faile
   await expect(importNotion(failing)).rejects.toThrow();
   expect(await currentDb().items.count()).toBe(before);
   expect(await currentDb().attachments.count()).toBe(0);
-  expect(await currentDb().queue.toArray()).toEqual(beforeQueue);
-  expect(await currentDb().revisions.toArray()).toEqual(beforeRevisions);
+  expect(await currentDb().queue.toArray()).toStrictEqual(beforeQueue);
+  expect(await currentDb().revisions.toArray()).toStrictEqual(beforeRevisions);
   expect(useVault.getState().items).toHaveLength(before);
   await lockVault();
   await openVault(recoveryKey);
@@ -72,7 +72,7 @@ it("stores only encrypted pages and files atomically and can retry after a faile
   const url = await attachmentUrl(
     v.parse(v.string(), v.parse(recordSchema, v.parse(recordSchema, image).props).url),
   );
-  expect(new Uint8Array(await (await fetch(url)).arrayBuffer())).toEqual(png);
+  expect(new Uint8Array(await (await fetch(url)).arrayBuffer())).toStrictEqual(png);
   URL.revokeObjectURL(url);
   await lockVault();
   await expect(importNotion(await prepareNotionImport(file(notionZip())))).rejects.toThrow(
@@ -108,12 +108,12 @@ it("keeps a committed import visible when counting pending changes fails", async
   expect(useVault.getState().selected).toBe(data.pages[0].id);
   expect(useVault.getState().items).toHaveLength(items + 4);
   expect(useVault.getState().pending).toBeGreaterThan(0);
-  expect(await counts()).toEqual(expected);
+  expect(await counts()).toStrictEqual(expected);
   await lockVault();
   await openVault(key);
   expect(useVault.getState().items).toHaveLength(items + 4);
   expect(useVault.getState().pending).toBe(queued + 6);
-  expect(await counts()).toEqual(expected);
+  expect(await counts()).toStrictEqual(expected);
 });
 
 it("recovers the committed list from storage if updating the in-memory view fails", async () => {

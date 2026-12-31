@@ -176,8 +176,8 @@ it("advances the personal cursor through historical retired-vault events", async
   await db.save(note);
   await synchronize(db, transport, notesId);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
-  expect((await db.items.get(note.id))?.item).toEqual(note);
-  expect((await db.items.get(retired.id))?.item).toEqual(retired);
+  expect((await db.items.get(note.id))?.item).toStrictEqual(note);
+  expect((await db.items.get(retired.id))?.item).toStrictEqual(retired);
   expect(await db.queue.count()).toBe(0);
 });
 it("keeps encrypted offline edits and coalesces pending updates without losing history", async () => {
@@ -188,11 +188,11 @@ it("keeps encrypted offline edits and coalesces pending updates without losing h
   await db.save(b);
   expect(await db.queue.count()).toBe(1);
   expect(await db.revisions.count()).toBe(2);
-  expect((await db.items.get(a.id))?.item).toEqual(b);
+  expect((await db.items.get(a.id))?.item).toStrictEqual(b);
   const transport = server();
   await synchronize(db, transport);
   expect(await db.queue.count()).toBe(0);
-  expect(transport.events[0].item).toEqual(b);
+  expect(transport.events[0].item).toStrictEqual(b);
 });
 it("retries the same mutation after a lost response without duplicate events", async () => {
   const db = store();
@@ -243,8 +243,8 @@ it("preserves both versions of simultaneous edits and blocks automatic overwrite
   await synchronize(a, transport);
   await synchronize(b, transport);
   const conflict = await b.conflicts.get(item.id);
-  expect(conflict?.local).toEqual(remote);
-  expect(conflict?.remote).toEqual(local);
+  expect(conflict?.local).toStrictEqual(remote);
+  expect(conflict?.remote).toStrictEqual(local);
   expect(await b.queue.count()).toBe(1);
   await synchronize(b, transport);
   expect(transport.events).toHaveLength(2);
@@ -269,7 +269,7 @@ it("rebases an edit made while its previous revision is in flight", async () => 
   expect(queue).toHaveLength(1);
   expect(queue[0].baseVersion).toBe(1);
   await synchronize(db, transport);
-  expect(transport.items.get(a.id)?.item).toEqual(b);
+  expect(transport.items.get(a.id)?.item).toStrictEqual(b);
 });
 it("accepts historical pull events after multiple acknowledged pushes", async () => {
   const db = store();

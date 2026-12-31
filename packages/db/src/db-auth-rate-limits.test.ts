@@ -168,5 +168,5 @@ it("enforces user foreign keys and cleans only expired rows in removeExpiredAuth
   await accounts.removeExpiredAuthData();
 
   const rows = await database(d1).select().from(schema.authFailureLimits);
-  expect(rows.map((row) => row.keyHash)).toEqual(["hash-active"]);
+  expect(rows.map((row) => row.keyHash)).toStrictEqual(["hash-active"]);
 });

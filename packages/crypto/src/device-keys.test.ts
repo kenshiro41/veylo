@@ -150,7 +150,7 @@ it("wraps and unwraps VAK across devices with the selected Grant suite and rejec
     approverPublicKey: approver.signPublicKey,
     targetDevice: target,
   });
-  expect(unwrapped).toEqual(created.vakBytes);
+  expect(unwrapped).toStrictEqual(created.vakBytes);
 
   const vault = created.bundle.vaults[0];
   const note = await encryptItem(
@@ -163,7 +163,7 @@ it("wraps and unwraps VAK across devices with the selected Grant suite and rejec
     },
   );
   const targetKeys = await unlockWithAccessKey(created.bundle, unwrapped);
-  expect(await decryptItem(itemKey(targetKeys, note), note)).toEqual({ title: "synced" });
+  expect(await decryptItem(itemKey(targetKeys, note), note)).toStrictEqual({ title: "synced" });
 
   await expect(
     unwrapVaultAccessKeyForDevice({
@@ -253,7 +253,7 @@ it("derives deterministic recovery signing keys per account and verifies recover
     approverPublicKey: pubA1,
     targetDevice: device,
   });
-  expect(unwrapped).toEqual(created.vakBytes);
+  expect(unwrapped).toStrictEqual(created.vakBytes);
 });
 
 it("supports PRF-optional passkey migration, spare PRF addition without recovery key, and VAK+VMK rotation", async () => {
@@ -270,10 +270,10 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
 
   const migrated = await enableDeviceKeyAccess(legacyBundle, legacyRecoveryKey, legacyKeys);
   expect(migrated.bundle.kdf).toBeNull();
-  expect(migrated.bundle.passkeyAccess?.credentials).toEqual([]);
+  expect(migrated.bundle.passkeyAccess?.credentials).toStrictEqual([]);
 
   const opened = await unlockWithAccessKey(migrated.bundle, migrated.vakBytes);
-  expect(await decryptItem(itemKey(opened, oldNote), oldNote)).toEqual({ title: "legacy" });
+  expect(await decryptItem(itemKey(opened, oldNote), oldNote)).toStrictEqual({ title: "legacy" });
 
   const prfCred = {
     id: "prf-cred-1",
@@ -286,21 +286,23 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
     opened,
   );
   const fromPrf = await unwrapAccessKeyWithPasskey(withPrf, prfCred);
-  expect(fromPrf).toEqual(migrated.vakBytes);
+  expect(fromPrf).toStrictEqual(migrated.vakBytes);
   expect(await unlockWithPasskey(withPrf, prfCred)).toBeInstanceOf(Map);
 
   const fromRecovery = await unwrapAccessKeyWithRecovery(withPrf, legacyRecoveryKey);
-  expect(fromRecovery).toEqual(migrated.vakBytes);
+  expect(fromRecovery).toStrictEqual(migrated.vakBytes);
 
   const rotated = await rotateVaultWithNewAccessKey(withPrf, vault.id, legacyRecoveryKey);
   expect(rotated.accessKeyVersion).toBe(2);
   expect(rotated.bundle.vaults[0].keyVersion).toBe(vault.keyVersion + 1);
-  expect(rotated.vakBytes).not.toEqual(migrated.vakBytes);
-  expect(rotated.bundle.passkeyAccess?.credentials).toEqual([]);
+  expect(rotated.vakBytes).not.toStrictEqual(migrated.vakBytes);
+  expect(rotated.bundle.passkeyAccess?.credentials).toStrictEqual([]);
   await expect(unlockWithPasskey(rotated.bundle, prfCred)).rejects.toThrow();
 
   const afterRotate = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
-  expect(await decryptItem(itemKey(afterRotate, oldNote), oldNote)).toEqual({ title: "legacy" });
+  expect(await decryptItem(itemKey(afterRotate, oldNote), oldNote)).toStrictEqual({
+    title: "legacy",
+  });
   const newNote = await encryptItem(
     itemKey(afterRotate, { vaultId: vault.id, keyVersion: vault.keyVersion + 1 }),
     vault.id,
@@ -310,7 +312,7 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
   );
   expect(() => itemKey(opened, newNote)).toThrow("鍵の更新");
   await expect(decryptItem(itemKey(opened, oldNote), newNote)).rejects.toThrow();
-  expect(await decryptItem(itemKey(afterRotate, newNote), newNote)).toEqual({
+  expect(await decryptItem(itemKey(afterRotate, newNote), newNote)).toStrictEqual({
     title: "after rotate",
   });
 });
@@ -488,7 +490,7 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
   const rotated3 = await rotateVaultWithNewAccessKey(rotated2.bundle, vaultId, recoveryKey);
   expect(rotated3.accessKeyVersion).toBe(3);
   expect(rotated3.bundle.vaults[0].keyVersion).toBe(3);
-  expect(rotated3.bundle.passkeyAccess?.credentials).toEqual([]);
+  expect(rotated3.bundle.passkeyAccess?.credentials).toStrictEqual([]);
   await expect(unlockWithPasskey(rotated3.bundle, prf2)).rejects.toThrow();
 
   const keys3 = await unlockWithAccessKey(rotated3.bundle, rotated3.vakBytes);
@@ -506,12 +508,12 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
     new Uint8Array([7, 8, 9]),
   );
 
-  expect(await decryptItem(itemKey(keys3, itemV1), itemV1)).toEqual({ title: "v1 note" });
-  expect(await decryptItem(itemKey(keys3, itemV2), itemV2)).toEqual({ title: "v2 note" });
-  expect(await decryptItem(itemKey(keys3, itemV3), itemV3)).toEqual({ title: "v3 note" });
-  expect(await decryptAttachment(keys3, assetV1)).toEqual(new Uint8Array([1, 2, 3]));
-  expect(await decryptAttachment(keys3, assetV2)).toEqual(new Uint8Array([4, 5, 6]));
-  expect(await decryptAttachment(keys3, assetV3)).toEqual(new Uint8Array([7, 8, 9]));
+  expect(await decryptItem(itemKey(keys3, itemV1), itemV1)).toStrictEqual({ title: "v1 note" });
+  expect(await decryptItem(itemKey(keys3, itemV2), itemV2)).toStrictEqual({ title: "v2 note" });
+  expect(await decryptItem(itemKey(keys3, itemV3), itemV3)).toStrictEqual({ title: "v3 note" });
+  expect(await decryptAttachment(keys3, assetV1)).toStrictEqual(new Uint8Array([1, 2, 3]));
+  expect(await decryptAttachment(keys3, assetV2)).toStrictEqual(new Uint8Array([4, 5, 6]));
+  expect(await decryptAttachment(keys3, assetV3)).toStrictEqual(new Uint8Array([7, 8, 9]));
 
   const prevKeys = rotated3.bundle.vaults[0].previous.map((v) =>
     itemKey(keys3, { vaultId, keyVersion: v.keyVersion }),
@@ -541,7 +543,7 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
   await expect(
     decryptItem(requireValue(created.keys.get(shared.id)), sharedItem),
   ).rejects.toThrow();
-  expect(await decryptItem(itemKey(keys3, sharedItem), sharedItem)).toEqual(sharedContent);
+  expect(await decryptItem(itemKey(keys3, sharedItem), sharedItem)).toStrictEqual(sharedContent);
 
   const backup = await createBackup(
     rotated3.bundle,
@@ -550,7 +552,7 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
     [assetV1, assetV2, assetV3],
     [rotatedShared],
   );
-  expect((await verifyBackup(backup, recoveryKey)).backup).toEqual(backup);
+  expect((await verifyBackup(backup, recoveryKey)).backup).toStrictEqual(backup);
 
   created.vakBytes.fill(0);
   rotated2.vakBytes.fill(0);

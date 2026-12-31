@@ -300,7 +300,7 @@ it("registers, adds spare passkey with the same display name, updates existing a
   await createSyncedVault(recovery, undefined, "  仕事用アカウント  ");
   const accountId = useVault.getState().bundle?.id;
   assert(accountId !== undefined);
-  expect(server.registerOptionBodies[0]).toEqual({
+  expect(server.registerOptionBodies[0]).toStrictEqual({
     bundleId: accountId,
     displayName: "仕事用アカウント",
   });
@@ -611,21 +611,21 @@ it("skips IDB writes and decryption on unchanged /api/me and survives IDB cache 
   server.setServerEncryptedDisplayName(nextEnvelope);
   await checkApproval();
   expect(failPut.count()).toBe(1);
-  expect(await storedDisplayName()).toEqual(beforeFail);
+  expect(await storedDisplayName()).toStrictEqual(beforeFail);
   expect(useVault.getState().accountDisplayName).toBe("IDB失敗後も反映");
 
   // 2. Unlock actually attempts to write the newer session envelope, survives the rejection, and opens cleanly.
   await lockVault();
   await openVault(recovery);
   expect(failPut.count()).toBe(2);
-  expect(await storedDisplayName()).toEqual(beforeFail);
+  expect(await storedDisplayName()).toStrictEqual(beforeFail);
   expect(useVault.getState().phase).toBe("open");
   expect(useVault.getState().accountDisplayName).toBe("IDB失敗後も反映");
 
   // 3. Server-confirmed display name update survives IDB cache failure and still updates state + Signal API.
   expect(await updateAccountDisplayName("更新時IDB失敗")).toBe("updated");
   expect(failPut.count()).toBe(3);
-  expect(await storedDisplayName()).toEqual(beforeFail);
+  expect(await storedDisplayName()).toStrictEqual(beforeFail);
   expect(useVault.getState().accountDisplayName).toBe("更新時IDB失敗");
   expect(signalMock).toHaveBeenLastCalledWith({
     rpId: "veylo.example",
@@ -713,8 +713,8 @@ it("serializes delayed post-spare GET with external rename + normal refresh and 
 
   const store = await openAccountStore(bundle.id);
   expect(useVault.getState().accountDisplayName).toBe("外部改名C");
-  expect(useVault.getState().session?.encryptedDisplayName).toEqual(externalCEnvelope);
-  expect((await store.meta.get("encryptedDisplayName"))?.value).toEqual(externalCEnvelope);
+  expect(useVault.getState().session?.encryptedDisplayName).toStrictEqual(externalCEnvelope);
+  expect((await store.meta.get("encryptedDisplayName"))?.value).toStrictEqual(externalCEnvelope);
 
   // Without any local rename D, normal refresh signals the authenticator with C as the final name.
   await vi.waitFor(() => {
@@ -766,7 +766,7 @@ it("signals authenticator for newly added passkey even when normal refresh appli
   // Normal refresh already applied B to state & IDB, yet post-spare still signals the authenticator with B.
   await vi.waitFor(() => {
     expect(useVault.getState().accountDisplayName).toBe("別端末改名B");
-    expect(useVault.getState().session?.encryptedDisplayName).toEqual(renamedBEnvelope);
+    expect(useVault.getState().session?.encryptedDisplayName).toStrictEqual(renamedBEnvelope);
     expect(signalMock).toHaveBeenCalledWith({
       rpId: "veylo.example",
       userId: encode(new TextEncoder().encode(bundle.id)),

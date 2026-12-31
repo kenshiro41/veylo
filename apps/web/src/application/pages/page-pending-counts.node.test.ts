@@ -21,7 +21,7 @@ it("waits for the current writes before reading counts", async () => {
   expect(pendingCount).not.toHaveBeenCalled();
   expect(conflictCount).not.toHaveBeenCalled();
   deferred.resolve();
-  await expect(result).resolves.toEqual({ pending: 2, conflicts: 1 });
+  await expect(result).resolves.toStrictEqual({ pending: 2, conflicts: 1 });
   expect(pendingCount).toHaveBeenCalledTimes(1);
   expect(conflictCount).toHaveBeenCalledTimes(1);
 });
@@ -40,7 +40,7 @@ it("retries both counts when a new write is queued during counting", async () =>
   const result = awaitPendingCounts(runtime, actions);
   await Promise.resolve();
   deferred.resolve();
-  await expect(result).resolves.toEqual({ pending: 3, conflicts: 2 });
+  await expect(result).resolves.toStrictEqual({ pending: 3, conflicts: 2 });
   expect(pendingCount).toHaveBeenCalledTimes(2);
   expect(conflictCount).toHaveBeenCalledTimes(2);
 });
@@ -49,7 +49,10 @@ it("reads counts after a rejected write but propagates count failures", async ()
   const runtime = new VaultRuntime();
   const { pendingCount, actions } = counts();
   runtime.writes = Promise.reject(new Error("write failed"));
-  await expect(awaitPendingCounts(runtime, actions)).resolves.toEqual({ pending: 2, conflicts: 1 });
+  await expect(awaitPendingCounts(runtime, actions)).resolves.toStrictEqual({
+    pending: 2,
+    conflicts: 1,
+  });
   pendingCount.mockRejectedValueOnce(new Error("count failed"));
   await expect(awaitPendingCounts(runtime, actions)).rejects.toThrow("count failed");
 });

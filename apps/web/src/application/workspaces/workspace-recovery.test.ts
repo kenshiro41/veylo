@@ -141,5 +141,5 @@ it("requires a fresh signed membership receipt to cross an owner reset", async (
     key: receiptKey(workspaceId, admission.recipient.membershipId),
     value: admission,
   });
-  expect((await verify()).chain.map((c) => c.keyVersion)).toEqual([2, 3, 4]);
+  expect((await verify()).chain.map((c) => c.keyVersion)).toStrictEqual([2, 3, 4]);
 });

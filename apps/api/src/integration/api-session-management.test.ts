@@ -36,7 +36,7 @@ it("exposes only public session fields and ends one owned session after token ro
   await db.startSession({ ...session, id: second });
   const list: unknown = await (await call("/sessions")).json();
   const rows = v.parse(sessionListSchema, list);
-  expect(list).toEqual(rows);
+  expect(list).toStrictEqual(rows);
   const current = requireValue(rows.find((row) => row.current));
   const target = requireValue(rows.find((row) => !row.current));
   expect(target.managementId).not.toBe(second);
@@ -60,7 +60,7 @@ it("exposes only public session fields and ends one owned session after token ro
   ).toBe(true);
   expect((await revoke(target.managementId)).status).toBe(200);
   expect(await db.session(nextId)).toBeUndefined();
-  expect(await (await call("/sessions")).json()).toEqual([current]);
+  expect(await (await call("/sessions")).json()).toStrictEqual([current]);
   const events = v.parse(securityEventsSchema, await (await call("/sessions/events")).json());
-  expect(events.map((row) => row.kind)).toEqual(["login", "login", "passkey_added"]);
+  expect(events.map((row) => row.kind)).toStrictEqual(["login", "login", "passkey_added"]);
 });

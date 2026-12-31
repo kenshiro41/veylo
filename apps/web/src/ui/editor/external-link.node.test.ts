@@ -6,15 +6,15 @@ const BASE =
 
 describe("classifyLinkUrl", () => {
   it("classifies external http and https links including protocol-relative URLs", () => {
-    expect(classifyLinkUrl("https://example.org/docs?q=1#top", BASE)).toEqual({
+    expect(classifyLinkUrl("https://example.org/docs?q=1#top", BASE)).toStrictEqual({
       kind: "external",
       href: "https://example.org/docs?q=1#top",
     });
-    expect(classifyLinkUrl("http://example.org/path", BASE)).toEqual({
+    expect(classifyLinkUrl("http://example.org/path", BASE)).toStrictEqual({
       kind: "external",
       href: "http://example.org/path",
     });
-    expect(classifyLinkUrl("//cdn.example.org/item", BASE)).toEqual({
+    expect(classifyLinkUrl("//cdn.example.org/item", BASE)).toStrictEqual({
       kind: "external",
       href: "https://cdn.example.org/item",
     });
@@ -42,11 +42,11 @@ describe("classifyLinkUrl", () => {
   });
 
   it("preserves allowed non-http schemes without expanding the allowlist", () => {
-    expect(classifyLinkUrl("mailto:user@example.org", BASE)).toEqual({
+    expect(classifyLinkUrl("mailto:user@example.org", BASE)).toStrictEqual({
       kind: "other-safe",
       href: "mailto:user@example.org",
     });
-    expect(classifyLinkUrl("tel:+819012345678", BASE)).toEqual({
+    expect(classifyLinkUrl("tel:+819012345678", BASE)).toStrictEqual({
       kind: "other-safe",
       href: "tel:+819012345678",
     });
@@ -70,7 +70,7 @@ describe("classifyLinkUrl", () => {
       "http://[invalid",
     ];
     for (const input of unsafeInputs) {
-      expect(classifyLinkUrl(input, BASE)).toEqual({ kind: "unsafe" });
+      expect(classifyLinkUrl(input, BASE)).toStrictEqual({ kind: "unsafe" });
     }
   });
 });

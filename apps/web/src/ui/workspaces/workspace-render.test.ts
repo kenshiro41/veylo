@@ -434,7 +434,9 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
   await expect.element(nav.getByRole("button", { name: "Parent page" })).toBeVisible();
   await expect.element(nav.getByRole("button", { name: "Child page" })).toBeVisible();
   const inline = nav.getByRole("list");
-  expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual(titles);
+  expect(Array.from(inline.element().children, (element) => element.textContent)).toStrictEqual(
+    titles,
+  );
   const rootButton = nav.getByRole("button", { name: "Root page" });
   const privacy = page.getByTestId("breadcrumbs").getByRole("button", { name: "プライベート" });
   privacy.element().focus();
@@ -474,7 +476,7 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
   const dialog = page.getByRole("dialog", { name: "ページ階層" });
   await expect.element(dialog).toBeVisible();
   const list = dialog.getByRole("list").element();
-  expect(Array.from(list.children, (element) => element.textContent)).toEqual(titles);
+  expect(Array.from(list.children, (element) => element.textContent)).toStrictEqual(titles);
   const popupRoot = dialog.getByRole("button", { name: "Root page" });
   await expect.element(popupRoot).toHaveFocus();
   await userEvent.keyboard("{Tab}");
@@ -502,7 +504,7 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     }),
   );
   await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toBeVisible();
-  expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual([
+  expect(Array.from(inline.element().children, (element) => element.textContent)).toStrictEqual([
     "Renamed parent",
     "Child page",
   ]);
@@ -662,7 +664,7 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   await expect.element(current).toHaveAttribute("draggable", "false");
   current.element().focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
-  expect(useVault.getState().items).toEqual(items);
+  expect(useVault.getState().items).toStrictEqual(items);
 });
 
 it("marks compact workspace with data-virtual-keyboard only when height shrinks relative to orientation baseline", async () => {

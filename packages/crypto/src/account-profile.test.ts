@@ -71,7 +71,7 @@ it("encrypts and decrypts personal avatar ref and binary with account and size b
     mimeType: "image/png",
     revision: 1,
   });
-  expect(await decryptAccountAvatarRef(first.bundle, first.keys, ref)).toEqual({
+  expect(await decryptAccountAvatarRef(first.bundle, first.keys, ref)).toStrictEqual({
     avatarId,
     mimeType: "image/png",
     revision: 1,
@@ -79,7 +79,7 @@ it("encrypts and decrypts personal avatar ref and binary with account and size b
   await expect(decryptAccountAvatarRef(second.bundle, second.keys, ref)).rejects.toThrow();
 
   const asset = await encryptAccountAvatar(first.bundle, first.keys, avatarBytes, avatarId);
-  expect(await decryptAccountAvatar(first.bundle, first.keys, asset)).toEqual(avatarBytes);
+  expect(await decryptAccountAvatar(first.bundle, first.keys, asset)).toStrictEqual(avatarBytes);
   await expect(decryptAccountAvatar(second.bundle, second.keys, asset)).rejects.toThrow();
   await expect(
     decryptAccountAvatar({ ...first.bundle, id: second.bundle.id }, first.keys, asset),
@@ -121,7 +121,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       { workspaceId: ws1.id, userId: owner.bundle.id, keyVersion: 1, revision: 1, ciphertext },
       1,
     ),
-  ).toEqual({ displayName: "田中 太郎", avatarId, avatarMime: "image/png" });
+  ).toStrictEqual({ displayName: "田中 太郎", avatarId, avatarMime: "image/png" });
 
   expect(
     await decryptWorkspaceMemberAvatar(
@@ -135,7 +135,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       },
       avatarAsset,
     ),
-  ).toEqual(avatarBytes);
+  ).toStrictEqual(avatarBytes);
 
   // Cross-workspace replay rejected
   await expect(

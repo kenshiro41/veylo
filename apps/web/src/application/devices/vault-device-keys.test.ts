@@ -140,7 +140,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, "Passkey Without PRF");
   expect(grantServer.getBundle().kdf).toBeNull();
-  expect(grantServer.getBundle().passkeyAccess?.credentials).toEqual([]);
+  expect(grantServer.getBundle().passkeyAccess?.credentials).toStrictEqual([]);
   expect(grantServer.getGrant()).toBeDefined();
   const note = { ...createItem(), title: "Zero-PRF synced note" };
   await save(note);
@@ -197,7 +197,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   }
   await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
   expect(approveServer.getApproveCalls()).toBe(1);
-  expect(approveServer.getLastPendingPins()).toEqual([devicePin(newPair)]);
+  expect(approveServer.getLastPendingPins()).toStrictEqual([devicePin(newPair)]);
   expect(approveServer.getLastRenewFlag()).toBe(false);
   expect(approveServer.getTargetStatus()).toBe("approved");
   expect(await loadDeviceTrust(store, userId)).toMatchObject({
@@ -213,7 +213,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   expect(approveServer.getApproveCalls()).toBe(1);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
-  ).toEqual([devicePin(newPair)]);
+  ).toStrictEqual([devicePin(newPair)]);
   const approvedBody = approveServer.getApprovedBody();
   expect(approvedBody).toMatchObject({
     targetKeyFingerprint: newPair.fingerprint,
@@ -392,7 +392,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
   await rotate(currentBundle.vaults[0].id, recovery, await rotationRecipients());
   expect(rotatePayload?.nextAccessKeyVersion).toBe(2);
   const grants = v.parse(v.array(deviceKeyGrantSchema), rotatePayload?.grants);
-  expect(grants.map((g) => g.targetDeviceId)).toEqual([dev1, dev2]);
+  expect(grants.map((g) => g.targetDeviceId)).toStrictEqual([dev1, dev2]);
   await expect(
     joinWorkspace(`${crypto.randomUUID()}.${"A".repeat(43)}.${"B".repeat(43)}`),
   ).rejects.toThrow("あなたが所有するワークスペース");
@@ -449,7 +449,7 @@ it("rejects server-substituted target keys/fingerprints during device approval b
       realCode,
     ),
   ).rejects.toThrow("確認コードが一致しません");
-  expect(approveCalls).toEqual([]);
+  expect(approveCalls).toStrictEqual([]);
 });
 
 it("refuses approving a pending device from a non-passkeyAccess vault", async () => {
@@ -481,7 +481,7 @@ it("refuses approving a pending device from a non-passkeyAccess vault", async ()
       approvalRequestFor(pendingPair.fingerprint, pendingId),
     ),
   ).rejects.toThrow("パスキー解除へ移行してから");
-  expect(approveCalls).toEqual([]);
+  expect(approveCalls).toStrictEqual([]);
 });
 
 it("pins self-grant approver keys and rejects version/target/recovery spoofing on claim", async () => {
@@ -622,7 +622,7 @@ it("requires a locally pinned rotation signer even when the passkey can unwrap t
   await expect(claim()).rejects.toThrow("鍵共有元の端末を直接照合");
   await saveDevicePin(store, userId, devicePin(signer));
   const opened = requireValue(await claim());
-  expect(opened).toEqual(vakBytes);
+  expect(opened).toStrictEqual(vakBytes);
   opened.fill(0);
   vakBytes.fill(0);
 
@@ -989,7 +989,7 @@ async function verifyDevice2CatchUp(params: {
   expect(await (await fetch(await attachmentUrl(att2Ref))).text()).toBe("v1-pending");
   expect(
     await (await fetch(await attachmentUrl(`veylo-file:${offlineAttId}`))).arrayBuffer(),
-  ).toEqual(new Uint8Array([9, 8, 7]).buffer);
+  ).toStrictEqual(new Uint8Array([9, 8, 7]).buffer);
   const syncedPage = requireValue(useVault.getState().items.find((i) => i.id === pageA.id));
   const blocksText = JSON.stringify(syncedPage.blocks);
   expect(blocksText).toContain("Dev1 after rotate");
@@ -1047,7 +1047,7 @@ it("stops rotation before wrapping grants when the approved device list differs 
     state.devices = devices;
     await rejected();
   }
-  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
+  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toStrictEqual([dev2]);
 });
 
 it("asks the user to revoke devices when the current recipient count exceeds the grant limit", async () => {
@@ -1076,10 +1076,10 @@ it("asks the user to revoke devices when the current recipient count exceeds the
   );
   expect(calledEcdhDeriveBits(deriveBits)).toBe(false);
   expect(calledKeysPost(fetchStub)).toBe(false);
-  expect(await currentDb().bundle()).toEqual(bundle);
-  expect(state.bundle).toEqual(bundle);
+  expect(await currentDb().bundle()).toStrictEqual(bundle);
+  expect(state.bundle).toStrictEqual(bundle);
   expect(state.version).toBe(1);
-  expect(state.grants).toEqual(grants);
+  expect(state.grants).toStrictEqual(grants);
 });
 
 it("resolves a failed approval rejected by another device without trusting a hidden recipient", async () => {
@@ -1106,7 +1106,7 @@ it("resolves a failed approval rejected by another device without trusting a hid
   state.devices = [self, target];
   const request = approvalRequestFor(peer.fingerprint, dev2);
   await expect(approveDevice(target, request)).rejects.toThrow();
-  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toEqual([]);
+  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toStrictEqual([]);
   state.devices = [self];
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   state.devices = [self, { ...target, status: "rejected" }];
@@ -1246,7 +1246,7 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(1);
   await openVault(recovery);
   expect(state.version).toBe(versionBeforeConflict + 1);
-  expect(state.bundle).toEqual(dev2V1Bundle);
+  expect(state.bundle).toStrictEqual(dev2V1Bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(state.version);
 
   // 3. Local saveKeyBundle failure after server commits v2 leaves local at v1, then connect("login") recovers
@@ -1273,7 +1273,7 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   );
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(3);
   expect((await currentDb().queue.toArray())[0]?.item.keyVersion).toBe(3);
-  expect(useVault.getState().revocationRotation).toEqual({
+  expect(useVault.getState().revocationRotation).toStrictEqual({
     ...revocationRotation,
     notesKeyVersion: 3,
   });
@@ -1652,15 +1652,15 @@ it.for([
     await expect(confirmDeviceApproval(beforeRenewal)).rejects.toThrow("承認確認情報が古い");
     expect(useVault.getState().phase).toBe("locked");
     expect(await targetStore.bundle()).toBeUndefined();
-    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toEqual([]);
+    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toStrictEqual([]);
     expect(calls).not.toContain("/api/devices/grant/self");
     expect(calls).not.toContain("/api/workspaces");
 
     const fresh = requireValue(await loadApprovalRequest(targetStore, session));
     const confirmation = await formatApprovalConfirmation(fresh, pin, grant, keys);
     await confirmDeviceApproval(confirmation);
-    expect(await targetStore.bundle()).toEqual(synced.bundle);
-    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toEqual([pin]);
+    expect(await targetStore.bundle()).toStrictEqual(synced.bundle);
+    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toStrictEqual([pin]);
     expect(await loadApprovalRequest(targetStore, session)).toBeUndefined();
     expect(calls).toContain("/api/devices/grant/self");
     expect(useVault.getState().phase).toBe("open");
@@ -1755,7 +1755,7 @@ it.for([
     expect(passkey.authentication).toHaveBeenCalledTimes(1);
     expect(approveCalls).toBe(0);
     const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
-    expect(trust.pins).toEqual([]);
+    expect(trust.pins).toStrictEqual([]);
     expect(trust.pendingPins).toBeUndefined();
   },
 );
@@ -1790,12 +1790,12 @@ it("automatically issues only one QR request when registration succeeds", async 
       },
     }),
   ).resolves.toBe(false);
-  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(marker);
 
   const active = requireValue(runtime.oobApproval);
   expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
-  expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
-  expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+  expect(registrations.at(-1)).toStrictEqual(expect.stringContaining(active.payload.requestId));
+  expect(registrations.at(-1)).not.toStrictEqual(expect.stringContaining(active.payload.secret));
 });
 
 it("automatically issues only one QR request when the first registration response is lost", async () => {
@@ -1830,7 +1830,7 @@ it("automatically issues only one QR request when the first registration respons
       },
     }),
   ).resolves.toBe(false);
-  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(marker);
 
   expect(runtime.oobApproval).toBeUndefined();
   await startOobApproval(true);
@@ -1839,8 +1839,8 @@ it("automatically issues only one QR request when the first registration respons
   expect(registrations).toHaveLength(2);
   const active = requireValue(runtime.oobApproval);
   expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
-  expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
-  expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+  expect(registrations.at(-1)).toStrictEqual(expect.stringContaining(active.payload.requestId));
+  expect(registrations.at(-1)).not.toStrictEqual(expect.stringContaining(active.payload.secret));
 });
 
 it("preserves an explicitly selected manual request even when the automatic nonce matches", async () => {
@@ -1856,7 +1856,7 @@ it("preserves an explicitly selected manual request even when the automatic nonc
       { nonce: manual.nonce, assertCurrent: vi.fn() },
     ),
   ).toBe(false);
-  expect(await loadApprovalRequest(store, session)).toEqual(manual);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(manual);
 });
 it("rolls back verified OOB approval when its deadline elapses during pin persistence", async () => {
   const target = await generateDeviceKeyPair(crypto.randomUUID());
@@ -1962,9 +1962,9 @@ it("rolls back verified OOB approval when its deadline elapses during pin persis
     clock.mockRestore();
     runtime.clearOobApproval();
   }
-  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(marker);
   expect(await store.bundle()).toBeUndefined();
-  expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);
+  expect((await loadDeviceTrust(store, session.userId)).pins).toStrictEqual([]);
   expect(useVault.getState().phase).toBe("locked");
   expect(calls).not.toContain("/api/devices/grant/self");
   expect(calls).not.toContain("/api/workspaces");

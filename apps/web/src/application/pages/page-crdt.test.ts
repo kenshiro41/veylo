@@ -73,7 +73,7 @@ it("converges concurrent character edits and independent page fields in either d
   editPage(b, { ...readPage(b), favorite: true, locked: true });
   mergePage(a, b);
   mergePage(b, a);
-  expect(readPage(a)).toEqual(readPage(b));
+  expect(readPage(a)).toStrictEqual(readPage(b));
   expect(readPage(a)).toMatchObject({ title: "new title", favorite: true, locked: true });
   expect(text(a).toString()).toBe("AbaseB");
   mergePage(a, b);
@@ -109,12 +109,12 @@ it.for(["image", "video", "audio"])(
     const snapshot = snapshotPage(page);
     const { block, props } = readLegacyMediaBlock(snapshot.blocks);
     const legacy = { ...snapshot, blocks: [{ ...block, props }] };
-    expect(snapshotPage(load(legacy, page.base))).toEqual(snapshot);
+    expect(snapshotPage(load(legacy, page.base))).toStrictEqual(snapshot);
     const { caption, ...withoutDefault } = props;
     expect(caption).toBe("");
     expect(
       readPage(load({ ...legacy, blocks: [{ ...block, props: withoutDefault }] }, page.base)),
-    ).toEqual(readPage(page));
+    ).toStrictEqual(readPage(page));
     for (const forged of [
       { ...legacy, locked: true },
       { ...legacy, blocks: [{ ...block, props: { ...props, url: "veylo-file:changed" } }] },
@@ -139,7 +139,7 @@ it("retains CRDT history across encrypted snapshot reloads and later offline edi
   mergePage(reopened, load(await decryptItem(key, offline), offline.revisionId));
   mergePage(b, reopened);
   expect(text(reopened).toString()).toBe("ase offline");
-  expect(readPage(reopened)).toEqual(readPage(b));
+  expect(readPage(reopened)).toStrictEqual(readPage(b));
 });
 it("migrates the same legacy revision on two devices without duplicating its initial blocks", () => {
   const item = { ...createItem(), blocks: [{ type: "paragraph", content: "legacy" }] };
@@ -154,7 +154,7 @@ it("migrates the same legacy revision on two devices without duplicating its ini
   mergePage(b, a);
   expect(text(a).toString()).toBe("AlegacyB");
   expect(readPage(a).blocks).toHaveLength(1);
-  expect(readPage(a)).toEqual(readPage(b));
+  expect(readPage(a)).toStrictEqual(readPage(b));
 });
 it("preserves page deletion when another device edits its text offline", () => {
   const [a, b] = forks();
@@ -176,7 +176,7 @@ it("converges conflicting metadata and supports explicit programmatic body repla
   editPage(b, { ...readPage(b), title: "b" });
   mergePage(a, b);
   mergePage(b, a);
-  expect(readPage(a)).toEqual(readPage(b));
+  expect(readPage(a)).toStrictEqual(readPage(b));
   expect(text(a).toString()).toBe("replacement");
 });
 it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state", () => {
@@ -184,7 +184,7 @@ it("rejects unrelated pages, incompatible legacy bases, and tampered CRDT state"
   const before = snapshotPage(a);
   expect(mergePage(a, load(createItem(), crypto.randomUUID()))).toBe(false);
   expect(mergePage(a, load(readPage(a), crypto.randomUUID()))).toBe(false);
-  expect(snapshotPage(a)).toEqual(before);
+  expect(snapshotPage(a)).toStrictEqual(before);
   expect(() => load({ ...before, id: crypto.randomUUID() }, a.base)).toThrow("ID");
   expect(() => load({ ...before, title: "forged" }, a.base)).toThrow("一致");
   expect(() => load({ ...before, crdt: { ...before.crdt, v: 3 } }, a.base)).toThrow("形式");
@@ -215,7 +215,7 @@ it.for([
   expect(() =>
     load({ ...before, crdt: { ...before.crdt, v: 1, state: v1State } }, page.base),
   ).toThrow();
-  expect(snapshotPage(page)).toEqual(before);
+  expect(snapshotPage(page)).toStrictEqual(before);
 });
 it.for([
   { label: "null", makeCrdt: () => null },
@@ -240,7 +240,7 @@ it.for([
     const [page] = forks();
     const before = snapshotPage(page);
     expect(() => load({ ...before, crdt: makeCrdt(before) }, page.base)).toThrow();
-    expect(snapshotPage(page)).toEqual(before);
+    expect(snapshotPage(page)).toStrictEqual(before);
   },
 );
 function randomToken(bytes: number) {
@@ -256,7 +256,7 @@ it("rejects a merge exceeding the encrypted snapshot limit before changing the l
   b.doc.getMap("extra").set("b", randomToken(400_000));
   const before = snapshotPage(a);
   expect(() => mergePage(a, b)).toThrow("大きすぎ");
-  expect(snapshotPage(a)).toEqual(before);
+  expect(snapshotPage(a)).toStrictEqual(before);
 });
 it("rejects a merge exceeding MAX_ITEM_PLAINTEXT_BYTES even when compressible", () => {
   const [a, b] = forks();
@@ -271,7 +271,7 @@ it("rejects a merge exceeding MAX_ITEM_PLAINTEXT_BYTES even when compressible", 
   });
   const before = snapshotPage(a);
   expect(() => mergePage(a, b)).toThrow("大きすぎ");
-  expect(snapshotPage(a)).toEqual(before);
+  expect(snapshotPage(a)).toStrictEqual(before);
 });
 it("converges large repetitive concurrent edits under v2 compression and encrypted round-trip", async () => {
   const [a, b] = forks();
@@ -279,7 +279,7 @@ it("converges large repetitive concurrent edits under v2 compression and encrypt
   text(b).insert(4, "い".repeat(65_000));
   mergePage(a, b);
   mergePage(b, a);
-  expect(readPage(a)).toEqual(readPage(b));
+  expect(readPage(a)).toStrictEqual(readPage(b));
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
     "decrypt",
@@ -287,7 +287,7 @@ it("converges large repetitive concurrent edits under v2 compression and encrypt
   const encrypted = await encryptItem(key, crypto.randomUUID(), 1, a.id, snapshotPage(a));
   expect(encrypted.content.data.length).toBeLessThan(20_000);
   const reopened = load(await decryptItem(key, encrypted), encrypted.revisionId);
-  expect(readPage(reopened)).toEqual(readPage(a));
+  expect(readPage(reopened)).toStrictEqual(readPage(a));
 });
 it("loads legacy v1 snapshots and converges with v2 updates in either order", () => {
   const item = {
@@ -308,7 +308,7 @@ it("loads legacy v1 snapshots and converges with v2 updates in either order", ()
   expect(mergePage(fromV1, v2After)).toBe(true);
   expect(mergePage(v2After, load(snapshotPage(fromV1), v1Seed.base))).toBe(true);
   expect(text(fromV1).toString()).toBe("V1-shared-V2");
-  expect(readPage(fromV1)).toEqual(readPage(v2After));
+  expect(readPage(fromV1)).toStrictEqual(readPage(v2After));
 });
 it("removes duplicate blocks map entry in prepareBody while converging with legacy edits", () => {
   const item = { ...createItem(), blocks: [{ type: "paragraph", content: "legacy" }] };
@@ -321,7 +321,7 @@ it("removes duplicate blocks map entry in prepareBody while converging with lega
   editPage(b, { ...readPage(b), title: "edited offline" });
   expect(mergePage(a, b)).toBe(true);
   expect(mergePage(b, a)).toBe(true);
-  expect(readPage(a)).toEqual(readPage(b));
+  expect(readPage(a)).toStrictEqual(readPage(b));
   expect(readPage(a).title).toBe("edited offline");
   expect(a.doc.getMap("page").has("blocks")).toBe(false);
 });
@@ -336,7 +336,7 @@ it("rejects corrupt v2 compressed states without altering the live document", ()
   for (const state of badStates) {
     expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow();
   }
-  expect(snapshotPage(page)).toEqual(before);
+  expect(snapshotPage(page)).toStrictEqual(before);
 });
 it("clones a page document independently of the live instance", () => {
   const [page] = forks();
@@ -374,7 +374,7 @@ it("converges three offline editors across all snapshot orders, duplicates and r
     results.push(readPage(reopened));
   }
   for (const result of results) {
-    expect(result).toEqual({ ...results[0], favorite: true, tags: ["offline"] });
+    expect(result).toStrictEqual({ ...results[0], favorite: true, tags: ["offline"] });
   }
 });
 
@@ -430,7 +430,7 @@ it("persists and merges callout and tableOfContents blocks across encrypted snap
   editPage(peer, { ...readPage(peer), title: "同期テスト" });
   expect(mergePage(reopened, peer)).toBe(true);
   expect(mergePage(peer, reopened)).toBe(true);
-  expect(readPage(reopened)).toEqual(readPage(peer));
+  expect(readPage(reopened)).toStrictEqual(readPage(peer));
   expect(readPage(reopened).title).toBe("同期テスト");
   expect(readPage(reopened).blocks[1]).toMatchObject({
     type: "callout",

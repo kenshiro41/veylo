@@ -67,8 +67,8 @@ it.for([
       await expect
         .element(page.getByRole("alert").filter({ hasText: expectedAlert }))
         .toBeVisible();
-      expect(await db.items.get(a.id)).toEqual(previous);
-      expect(await db.queue.toArray()).toEqual(queue);
+      expect(await db.items.get(a.id)).toStrictEqual(previous);
+      expect(await db.queue.toArray()).toStrictEqual(queue);
     } finally {
       db.queue.hook("creating").unsubscribe(interrupt);
     }
@@ -205,7 +205,7 @@ it("recovers a failed editor write after switching to another page", async () =>
     await openVault(initial.recoveryKey);
     const items = useVault.getState().items;
     expect(JSON.stringify(items.find((item) => item.id === a.id)?.blocks)).toContain('"text":"A"');
-    expect(items.find((item) => item.id === b.id)?.blocks).toEqual(b.blocks);
+    expect(items.find((item) => item.id === b.id)?.blocks).toStrictEqual(b.blocks);
   } finally {
     pending.resolve();
   }
@@ -327,13 +327,13 @@ it("flushes the mounted editor's pending Undo/Redo changes before restoring a re
     undo.undo();
     undo.redo();
     expect(useVault.getState().unsaved).toBeGreaterThan(0);
-    expect(useVault.getState().items.find((item) => item.id === a.id)).toEqual(selected);
+    expect(useVault.getState().items.find((item) => item.id === a.id)).toStrictEqual(selected);
     expect(JSON.stringify(readPage(live).blocks)).toContain("Pending editor body");
     const restored = restoreRevision(selected);
     vi.advanceTimersByTime(450);
     vi.useRealTimers();
     await restored;
-    expect(readPage(live)).toEqual(selected);
+    expect(readPage(live)).toStrictEqual(selected);
     expect(
       (await history(a.id)).items.some((entry) =>
         JSON.stringify(entry.item.blocks).includes("Pending editor body"),
@@ -345,7 +345,7 @@ it("flushes the mounted editor's pending Undo/Redo changes before restoring a re
     expect(useVault.getState().unsaved).toBe(0);
     await lockVault();
     await openVault(initial.recoveryKey);
-    expect(useVault.getState().items.find((item) => item.id === a.id)).toEqual(selected);
+    expect(useVault.getState().items.find((item) => item.id === a.id)).toStrictEqual(selected);
   } finally {
     vi.useRealTimers();
     undo.destroy();

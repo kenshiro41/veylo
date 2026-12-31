@@ -112,7 +112,7 @@ it.for([
       publication.indexOf(`/api/workspaces/${workspace.id}/stop-sharing`),
     );
     expect(useVault.getState().workspaces.find((w) => w.id === workspace.id)?.keyVersion).toBe(2);
-    expect(useVault.getState().items).toEqual([item]);
+    expect(useVault.getState().items).toStrictEqual([item]);
     const row = requireValue(await currentDb().items.get(item.id));
     expect(row.item.keyVersion).toBe(2);
     await expect(
@@ -121,7 +121,7 @@ it.for([
     expect(await currentDb().queue.count()).toBe(0);
     await lockVault();
     await openVault(initial.recoveryKey);
-    expect(useVault.getState().items).toEqual([item]);
+    expect(useVault.getState().items).toStrictEqual([item]);
   },
 );
 it("keeps local edits through cancelled reauthentication and a committed leave with a lost response", async () => {
@@ -167,8 +167,8 @@ it("keeps local edits through cancelled reauthentication and a committed leave w
   expect(paths.lastIndexOf("/api/workspaces")).toBeGreaterThan(paths.indexOf(deletePath));
   expect(useVault.getState().workspaceId).toBe(initial.bundle.vaults[0].id);
   expect(useVault.getState().workspaces.some(({ id }) => id === workspace.id)).toBe(false);
-  expect(await currentDb().items.get(item.id)).toEqual(local);
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().items.get(item.id)).toStrictEqual(local);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   expect((await currentDb().meta.get("workspaces"))?.value).toContainEqual(
     expect.objectContaining({ id: workspace.id, revoked: true }),
   );
@@ -206,7 +206,7 @@ it.for([
       syncStatus: "同期済み",
     });
     expect((await currentDb().meta.get("userId"))?.value).toBe(initial.bundle.id);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual([
       `/api/auth/${mode}/options`,
       `/api/auth/${mode}/verify`,
       "/api/keys",
@@ -243,7 +243,7 @@ it("returns to login after a revoked session is detected, preserves local keys, 
   vi.stubGlobal("fetch", fetch);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   await connect("login");
   expect(useVault.getState()).toMatchObject({
     session: { approved: true },
@@ -259,7 +259,7 @@ it("lets an unapproved browser log out and retry without losing its local accoun
   await disconnect();
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
   expect((await currentDb().meta.get("userId"))?.value).toBe(initial.bundle.id);
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
 });
 it("refuses erasure before requesting a challenge when local changes remain", async () => {
   const { prepareAccountErasure } = await import("./account-erasure.client");
@@ -303,18 +303,18 @@ it("recovers a lost erasure response with the same account receipt without a sec
   try {
     await expect(prepareAccountErasure(other)).rejects.toThrow();
     const receipt = await prepareAccountErasure(account);
-    expect(await prepareAccountErasure(account)).toEqual(receipt);
+    expect(await prepareAccountErasure(account)).toStrictEqual(receipt);
     expect(readErasureReceipt(other)).toBeUndefined();
     await expect(commitAccountErasure(other, workspaceIds)).rejects.toThrow();
     await expect(commitAccountErasure(account, [])).rejects.toThrow();
     await expect(commitAccountErasure(account, workspaceIds.toReversed())).rejects.toThrow(
       "処理状況",
     );
-    expect(commitWorkspaceIds).toEqual([workspaceIds]);
+    expect(commitWorkspaceIds).toStrictEqual([workspaceIds]);
     expect(submittedAccounts()).toContain(account);
     expect(readErasureReceipt(account)?.secret).toBe(receipt.secret);
     available = true;
-    expect(await accountErasureStatus(account)).toEqual({ status: "complete" });
+    expect(await accountErasureStatus(account)).toStrictEqual({ status: "complete" });
     expect(requests.filter((path) => path.endsWith("/commit"))).toHaveLength(1);
     expect(submittedAccounts()).not.toContain(account);
     await expect(accountErasureStatus(account)).rejects.toThrow("照会情報");

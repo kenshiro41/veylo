@@ -64,10 +64,10 @@ describe("workspace-grants crypto", () => {
       f.currentKeyBytes.fill(0);
       f.owner.keys.clear();
       const restored = await openOwnerWorkspaceRecovery(params, wrapped, load);
-      expect(await decryptItem(itemKey(restored, f.oldItem), f.oldItem)).toEqual({
+      expect(await decryptItem(itemKey(restored, f.oldItem), f.oldItem)).toStrictEqual({
         title: "Before rotation",
       });
-      expect(await decryptItem(itemKey(restored, currentItem), currentItem)).toEqual({
+      expect(await decryptItem(itemKey(restored, currentItem), currentItem)).toStrictEqual({
         title: "New version",
       });
       expect(requireValue(restored.get(f.workspace.id)).extractable).toBe(false);
@@ -116,7 +116,7 @@ describe("workspace-grants crypto", () => {
       const replacement = await rewrapOwnerWorkspaceRecovery(params, wrapped, changed);
       await expect(openOwnerWorkspaceRecovery(params, replacement, load)).rejects.toThrow();
       const migrated = await openOwnerWorkspaceRecovery(changed, replacement, load);
-      expect(await decryptItem(itemKey(migrated, f.oldItem), f.oldItem)).toEqual({
+      expect(await decryptItem(itemKey(migrated, f.oldItem), f.oldItem)).toStrictEqual({
         title: "Before rotation",
       });
     } finally {
@@ -153,14 +153,14 @@ describe("workspace-grants crypto", () => {
       expect(restored.workspace.access.membershipId).toBe(membershipId);
       const raw = await workspaceKeyBytes(restored.keys, params.bundle, restored.workspace);
       try {
-        expect(raw).toEqual(f.currentKeyBytes);
+        expect(raw).toStrictEqual(f.currentKeyBytes);
       } finally {
         raw.fill(0);
       }
       expect(requireValue(restored.keys.get(workspace.id))).toBe(
         restored.keys.get(`${workspace.id}:2`),
       );
-      expect(await decryptItem(itemKey(restored.keys, f.oldItem), f.oldItem)).toEqual({
+      expect(await decryptItem(itemKey(restored.keys, f.oldItem), f.oldItem)).toStrictEqual({
         title: "Before rotation",
       });
       const history = workspace.history;
@@ -237,7 +237,7 @@ describe("workspace-grants crypto", () => {
         expect(
           await decryptWorkspaceName(requireValue(f.member.keys.get(f.workspace.id)), joinedNext),
         ).toBe("Team Vault");
-        expect(await decryptItem(itemKey(f.member.keys, f.oldItem), f.oldItem)).toEqual({
+        expect(await decryptItem(itemKey(f.member.keys, f.oldItem), f.oldItem)).toStrictEqual({
           title: "Before rotation",
         });
         const v2Item = await encryptItem(
@@ -248,7 +248,7 @@ describe("workspace-grants crypto", () => {
           { title: "After rotation" },
         );
         await unlockWorkspaces(f.owner.keys, f.owner.bundle, [f.nextWorkspace]);
-        expect(await decryptItem(itemKey(f.owner.keys, v2Item), v2Item)).toEqual({
+        expect(await decryptItem(itemKey(f.owner.keys, v2Item), v2Item)).toStrictEqual({
           title: "After rotation",
         });
       } finally {
@@ -376,7 +376,7 @@ describe("workspace-grants crypto", () => {
       deviceId,
       keyFingerprint,
     });
-    expect(parseWorkspaceVerificationCode(`  ${code}  `)).toEqual({
+    expect(parseWorkspaceVerificationCode(`  ${code}  `)).toStrictEqual({
       workspaceId,
       userId,
       deviceId,

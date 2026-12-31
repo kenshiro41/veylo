@@ -65,9 +65,9 @@ it("exchanges ML-KEM-768 secrets both ways with native WebCrypto", async () => {
   ]);
   const js = ml_kem768.encapsulate(keys.publicKey);
   const opened = await subtle.decapsulateBits(kem, recipient, js.cipherText);
-  expect(new Uint8Array(opened)).toEqual(js.sharedSecret);
+  expect(new Uint8Array(opened)).toStrictEqual(js.sharedSecret);
   const native = await subtle.encapsulateBits(kem, sender);
-  expect(ml_kem768.decapsulate(new Uint8Array(native.ciphertext), keys.secretKey)).toEqual(
+  expect(ml_kem768.decapsulate(new Uint8Array(native.ciphertext), keys.secretKey)).toStrictEqual(
     new Uint8Array(native.sharedKey),
   );
 });

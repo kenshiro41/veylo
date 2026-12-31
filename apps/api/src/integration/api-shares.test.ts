@@ -15,7 +15,7 @@ it("serves an encrypted snapshot anonymously and hides expired snapshots", async
   accounts.share.mockResolvedValueOnce({ id, envelope, expiresAt: null });
   const response = await request(`/shares/${id}`);
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ envelope });
+  expect(await response.json()).toStrictEqual({ envelope });
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   accounts.share.mockResolvedValueOnce({ id, envelope, expiresAt: Date.now() - 1 });
   expect((await request(`/shares/${id}`)).status).toBe(404);
@@ -44,9 +44,9 @@ it("creates and revokes a snapshot through the owner-only repository contract", 
         expiresAt: null,
       }),
     ),
-  ).toEqual({ status: 200, body: { id } });
+  ).toStrictEqual({ status: 200, body: { id } });
   accounts.deleteShare.mockResolvedValueOnce(true);
-  expect(await result(await call(`/shares/${id}`, undefined, "DELETE"))).toEqual({
+  expect(await result(await call(`/shares/${id}`, undefined, "DELETE"))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -62,7 +62,7 @@ it("rejects expired publications and hides unavailable links from management", a
   accounts.createShare.mockResolvedValueOnce(false);
   expect((await call("/shares", { ...input, expiresAt: Date.now() + 60000 })).status).toBe(403);
   accounts.listShares.mockResolvedValueOnce([]);
-  expect(await result(await call(`/shares?vaultId=${vaultId}&pageId=${pageId}`))).toEqual({
+  expect(await result(await call(`/shares?vaultId=${vaultId}&pageId=${pageId}`))).toStrictEqual({
     status: 200,
     body: { shares: [] },
   });

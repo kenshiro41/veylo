@@ -88,8 +88,8 @@ it("updates, replaces, reads, and deletes personal account avatars within the ow
     objectKey: `${alice.bundle.id}/avatar/${firstAvatarId}`,
     bytes: 512,
   });
-  expect(first).toEqual({ updated: true, previousObjectKey: undefined });
-  expect(await aliceDb.accountAvatarAttachment(alice.bundle.id, firstAvatarId)).toEqual({
+  expect(first).toStrictEqual({ updated: true, previousObjectKey: undefined });
+  expect(await aliceDb.accountAvatarAttachment(alice.bundle.id, firstAvatarId)).toStrictEqual({
     objectKey: `${alice.bundle.id}/avatar/${firstAvatarId}`,
     vaultId: vault.id,
   });
@@ -103,21 +103,23 @@ it("updates, replaces, reads, and deletes personal account avatars within the ow
     objectKey: `${alice.bundle.id}/avatar/${secondAvatarId}`,
     bytes: 512,
   });
-  expect(second).toEqual({
+  expect(second).toStrictEqual({
     updated: true,
     previousObjectKey: `${alice.bundle.id}/avatar/${firstAvatarId}`,
   });
   expect(await aliceDb.accountAvatarAttachment(alice.bundle.id, firstAvatarId)).toBeUndefined();
-  expect(await aliceDb.accountAvatarAttachment(alice.bundle.id, secondAvatarId)).toEqual({
+  expect(await aliceDb.accountAvatarAttachment(alice.bundle.id, secondAvatarId)).toStrictEqual({
     objectKey: `${alice.bundle.id}/avatar/${secondAvatarId}`,
     vaultId: vault.id,
   });
 
   const deleted = await aliceDb.deleteAccountAvatar(alice.bundle.id);
-  expect(deleted).toEqual({ previousObjectKey: `${alice.bundle.id}/avatar/${secondAvatarId}` });
+  expect(deleted).toStrictEqual({
+    previousObjectKey: `${alice.bundle.id}/avatar/${secondAvatarId}`,
+  });
   expect(await aliceDb.accountAvatarAttachment(alice.bundle.id, secondAvatarId)).toBeUndefined();
   expect((await aliceDb.account(alice.bundle.id))?.encryptedAvatar).toBeNull();
-  expect(await aliceDb.deleteAccountAvatar(alice.bundle.id)).toEqual({
+  expect(await aliceDb.deleteAccountAvatar(alice.bundle.id)).toStrictEqual({
     previousObjectKey: undefined,
   });
 
@@ -130,7 +132,7 @@ it("updates, replaces, reads, and deletes personal account avatars within the ow
     objectKey: `${alice.bundle.id}/avatar/stale`,
     bytes: 512,
   });
-  expect(stale).toEqual({ updated: false, previousObjectKey: undefined });
+  expect(stale).toStrictEqual({ updated: false, previousObjectKey: undefined });
 
   // Revoked session is rejected on avatar delete
   await accounts.removeSession(alice.sessionHash);
@@ -199,7 +201,7 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
       avatar: null,
       bytes: 256,
     }),
-  ).toEqual({ ok: false, reason: "forbidden" });
+  ).toStrictEqual({ ok: false, reason: "forbidden" });
   expect(
     await outsiderDb.workspaceMemberAvatarAttachment(
       outsider.bundle.id,
@@ -219,7 +221,7 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
       avatar: null,
       bytes: 256,
     }),
-  ).toEqual({ ok: false, reason: "conflict", revision: 1, keyVersion: 1 });
+  ).toStrictEqual({ ok: false, reason: "conflict", revision: 1, keyVersion: 1 });
 
   // Stale keyVersion rejected
   expect(
@@ -231,7 +233,7 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
       avatar: null,
       bytes: 256,
     }),
-  ).toEqual({ ok: false, reason: "key_mismatch" });
+  ).toStrictEqual({ ok: false, reason: "key_mismatch" });
 
   // Members list returns current profiles; workspaces list returns ownerProfile
   const membersForViewer = await viewerDb.listWorkspaceMembers(viewer.bundle.id, workspace.id);
@@ -279,7 +281,7 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
       avatar: null,
       bytes: 128,
     }),
-  ).toEqual({ ok: false, reason: "forbidden" });
+  ).toStrictEqual({ ok: false, reason: "forbidden" });
 
   // Departure removes profile and pauses profile updates while rotationPending is true
   const preLeaveKeys = await ownerDb.workspaceProfileAvatarKeys(workspace.id, viewer.bundle.id);
@@ -301,7 +303,7 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
         .bind(preLeaveKeys[0].objectKey)
         .all()
     ).results,
-  ).toEqual([{ user_id: owner.bundle.id }]);
+  ).toStrictEqual([{ user_id: owner.bundle.id }]);
   expect(
     await editorDb.upsertWorkspaceMemberProfile(editor.bundle.id, workspace.id, {
       keyVersion: 1,
@@ -311,7 +313,7 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
       avatar: null,
       bytes: 256,
     }),
-  ).toEqual({ ok: false, reason: "rotation_pending" });
+  ).toStrictEqual({ ok: false, reason: "rotation_pending" });
   expect(
     await viewerDb.workspaceMemberAvatarAttachment(
       viewer.bundle.id,

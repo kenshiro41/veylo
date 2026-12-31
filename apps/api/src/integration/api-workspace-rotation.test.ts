@@ -145,13 +145,13 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
     await rotationFixture();
   const { checkpoint, grants } = rotateBody;
   accounts.listWorkspaceRecipients.mockResolvedValue([recipient]);
-  expect(await result(await call(`/workspaces/${workspaceId}/recipients`))).toEqual({
+  expect(await result(await call(`/workspaces/${workspaceId}/recipients`))).toStrictEqual({
     status: 200,
     body: [recipient],
   });
 
   accounts.workspaceCheckpointAt.mockResolvedValueOnce(checkpoint);
-  expect(await result(await call(`/workspaces/${workspaceId}/checkpoints/2`))).toEqual({
+  expect(await result(await call(`/workspaces/${workspaceId}/checkpoints/2`))).toStrictEqual({
     status: 200,
     body: checkpoint,
   });
@@ -207,14 +207,14 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   expect((await call(`/workspaces/${workspaceId}/rotate`, rotateBody)).status).toBe(409);
 
   accounts.rotateWorkspaceMembers.mockResolvedValueOnce("replayed");
-  expect(await result(await call(`/workspaces/${workspaceId}/rotate`, rotateBody))).toEqual({
+  expect(await result(await call(`/workspaces/${workspaceId}/rotate`, rotateBody))).toStrictEqual({
     status: 200,
     body: { ok: true, replayed: true },
   });
   expect(notifyRoom).not.toHaveBeenCalled();
 
   accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
-  expect(await result(await call(`/workspaces/${workspaceId}/rotate`, rotateBody))).toEqual({
+  expect(await result(await call(`/workspaces/${workspaceId}/rotate`, rotateBody))).toStrictEqual({
     status: 200,
     body: { ok: true, replayed: false },
   });
@@ -240,19 +240,19 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
       recovery: { wrap: recoveryWrap, signature },
     });
   delete env.RECOVERY_MANAGEMENT;
-  expect(await result(await rotateWith(wrap))).toEqual({
+  expect(await result(await rotateWith(wrap))).toStrictEqual({
     status: 404,
     body: { error: "NOT_FOUND" },
   });
   env.RECOVERY_MANAGEMENT = "review";
-  expect(await result(await rotateWith({ ...wrap, recoveryVersion: 2 }))).toEqual({
+  expect(await result(await rotateWith({ ...wrap, recoveryVersion: 2 }))).toStrictEqual({
     status: 409,
     body: { error: "KEY_CONFLICT" },
   });
   const invalidRecovery = { status: 400, body: { error: "RECOVERY_KEY_INVALID" } };
   accounts.account.mockResolvedValueOnce({ bundle });
-  expect(await result(await rotateWith(wrap))).toEqual(invalidRecovery);
-  expect(await result(await rotateWith({ ...wrap, keyVersion: 3 }))).toEqual(invalidRecovery);
+  expect(await result(await rotateWith(wrap))).toStrictEqual(invalidRecovery);
+  expect(await result(await rotateWith({ ...wrap, keyVersion: 3 }))).toStrictEqual(invalidRecovery);
   accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
   expect((await rotateWith(wrap)).status).toBe(200);
   expect(accounts.rotateWorkspaceMembers).toHaveBeenLastCalledWith(
@@ -261,7 +261,10 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
     expect.objectContaining({ recovery: { wrap, publicKey: recoveryPublicKey } }),
   );
   accounts.ownerRecoveryWraps.mockResolvedValue([wrap]);
-  expect(await result(await call("/workspaces/recovery"))).toEqual({ status: 200, body: [wrap] });
+  expect(await result(await call("/workspaces/recovery"))).toStrictEqual({
+    status: 200,
+    body: [wrap],
+  });
   expect(accounts.ownerRecoveryWraps).toHaveBeenCalledWith(userId);
 
   // Grant claim challenge + proof verification + missing/found handling.
@@ -301,7 +304,7 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
     });
   for (const field of ["userId", "sessionId", "deviceId"]) {
     accounts.consumeChallenge.mockResolvedValueOnce({ ...challenge, [field]: crypto.randomUUID() });
-    expect(await result(await claim())).toEqual({
+    expect(await result(await claim())).toStrictEqual({
       status: 400,
       body: { error: "INVALID_REQUEST" },
     });
@@ -309,16 +312,19 @@ it("serves recipients, rotation commits/replays/conflicts, grant claim with proo
   expect(accounts.claimWorkspaceKeyGrant).not.toHaveBeenCalled();
   accounts.consumeChallenge.mockResolvedValue(challenge);
   accounts.claimWorkspaceKeyGrant.mockResolvedValueOnce(undefined);
-  expect(await result(await claim())).toEqual({ status: 404, body: { error: "GRANT_NOT_FOUND" } });
+  expect(await result(await claim())).toStrictEqual({
+    status: 404,
+    body: { error: "GRANT_NOT_FOUND" },
+  });
   accounts.claimWorkspaceKeyGrant.mockResolvedValueOnce(grants[0]);
-  expect(await result(await claim())).toEqual({ status: 200, body: { grant: grants[0] } });
+  expect(await result(await claim())).toStrictEqual({ status: 200, body: { grant: grants[0] } });
 
   expect((await call(`/workspaces/${workspaceId}/access`, {}, "PUT")).status).toBe(404);
 });
 
 it("keeps key distribution endpoints off without the review binding", async () => {
   delete env.WORKSPACE_KEY_DISTRIBUTION;
-  expect(await result(await call("/workspaces/recovery"))).toEqual({ status: 200, body: [] });
+  expect(await result(await call("/workspaces/recovery"))).toStrictEqual({ status: 200, body: [] });
   delete env.RECOVERY_MANAGEMENT;
   expect((await call("/workspaces/recovery")).status).toBe(404);
   const route = `/workspaces/${crypto.randomUUID()}`;
@@ -365,7 +371,7 @@ it("rejects transition fields on a first checkpoint before committing", async ()
     });
     expect(
       await result(await call(path, { ...rotateBody, checkpoint: signed, grants: [] })),
-    ).toEqual({
+    ).toStrictEqual({
       status: 409,
       body: { error: "KEY_CONFLICT" },
     });
@@ -385,7 +391,7 @@ it.skipIf(PQ_REVIEW)("rejects a migration signature at the classical schema boun
         checkpoint: { ...checkpoint, migrationSignature },
       }),
     ),
-  ).toEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
+  ).toStrictEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
   expect(accounts.rotateWorkspaceMembers).not.toHaveBeenCalled();
 });
 
@@ -470,14 +476,14 @@ it("requires a previous checkpoint, recovery and a valid owner reset transition"
   const path = `/workspaces/${workspaceId}/rotate`;
   const conflict = { status: 409, body: { error: "KEY_CONFLICT" } };
   accounts.workspaceCheckpointAt.mockResolvedValueOnce(undefined).mockResolvedValue(previous);
-  expect(await result(await call(path, { ...body, recovery }))).toEqual(conflict);
-  expect(await result(await call(path, body))).toEqual(conflict);
+  expect(await result(await call(path, { ...body, recovery }))).toStrictEqual(conflict);
+  expect(await result(await call(path, body))).toStrictEqual(conflict);
   const other = await signWorkspaceCheckpoint(memberDevice.signPrivateKey, {
     ...previous,
     rotationId: crypto.randomUUID(),
   });
   accounts.workspaceCheckpointAt.mockResolvedValueOnce(other);
-  expect(await result(await call(path, { ...body, recovery }))).toEqual(conflict);
+  expect(await result(await call(path, { ...body, recovery }))).toStrictEqual(conflict);
   expect(accounts.rotateWorkspaceMembers).not.toHaveBeenCalled();
   accounts.rotateWorkspaceMembers.mockResolvedValueOnce("committed");
   expect((await call(path, { ...body, recovery })).status).toBe(200);

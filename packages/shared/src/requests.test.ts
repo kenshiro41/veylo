@@ -75,19 +75,25 @@ const access = { vaultId: bundle.vaults[0].id, keyVersion: 1, wrappedKey: manife
 const invitation = { id, token: fingerprint };
 
 it("preserves optional and explicitly null login device IDs", () => {
-  expect(v.parse(loginOptionsBodySchema, { extra: true })).toEqual({});
-  expect(v.parse(loginOptionsBodySchema, { expectedUserId: id, knownDeviceId: null })).toEqual({
+  expect(v.parse(loginOptionsBodySchema, { extra: true })).toStrictEqual({});
+  expect(
+    v.parse(loginOptionsBodySchema, { expectedUserId: id, knownDeviceId: null }),
+  ).toStrictEqual({
     expectedUserId: id,
     knownDeviceId: null,
   });
-  expect(v.parse(loginOptionsBodySchema, { knownDeviceId: id })).toEqual({ knownDeviceId: id });
+  expect(v.parse(loginOptionsBodySchema, { knownDeviceId: id })).toStrictEqual({
+    knownDeviceId: id,
+  });
   expect(v.safeParse(loginOptionsBodySchema, { expectedUserId: null }).success).toBe(false);
   expect(v.safeParse(loginOptionsBodySchema, { knownDeviceId: "invalid" }).success).toBe(false);
-  expect(v.parse(registerOptionsSchema, { bundleId: id })).toEqual({ bundleId: id });
-  expect(v.parse(registerOptionsSchema, { bundleId: id, displayName: "  仕事用  " })).toEqual({
-    bundleId: id,
-    displayName: "仕事用",
-  });
+  expect(v.parse(registerOptionsSchema, { bundleId: id })).toStrictEqual({ bundleId: id });
+  expect(v.parse(registerOptionsSchema, { bundleId: id, displayName: "  仕事用  " })).toStrictEqual(
+    {
+      bundleId: id,
+      displayName: "仕事用",
+    },
+  );
   expect(() => v.parse(passkeyOptionsBodySchema, {})).toThrow();
   expect(() => v.parse(passkeyOptionsBodySchema, { expectedUserId: id })).toThrow();
   expect(() => v.parse(passkeyOptionsBodySchema, { expectedEncryptedDisplayName: null })).toThrow();
@@ -96,14 +102,14 @@ it("preserves optional and explicitly null login device IDs", () => {
       expectedUserId: id,
       expectedEncryptedDisplayName: null,
     }),
-  ).toEqual({ expectedUserId: id, expectedEncryptedDisplayName: null });
+  ).toStrictEqual({ expectedUserId: id, expectedEncryptedDisplayName: null });
   expect(
     v.parse(passkeyOptionsBodySchema, {
       displayName: "個人用",
       expectedUserId: id,
       expectedEncryptedDisplayName: null,
     }),
-  ).toEqual({
+  ).toStrictEqual({
     displayName: "個人用",
     expectedUserId: id,
     expectedEncryptedDisplayName: null,
@@ -118,7 +124,7 @@ it("preserves optional and explicitly null login device IDs", () => {
       expectedUserId: id,
       encryptedDisplayName: displayNameEnvelope,
     }),
-  ).toEqual({
+  ).toStrictEqual({
     expectedUserId: id,
     encryptedDisplayName: displayNameEnvelope,
   });
@@ -186,7 +192,7 @@ it("preserves optional and explicitly null login device IDs", () => {
 
 it("keeps WebAuthn JSON opaque until ceremony verification", () => {
   const schema = authVerifyBodySchema<PasskeyResponse>();
-  expect(v.parse(schema, { response, deviceProof })).toEqual({ response, deviceProof });
+  expect(v.parse(schema, { response, deviceProof })).toStrictEqual({ response, deviceProof });
   expect(v.safeParse(schema, { response: {}, deviceProof }).success).toBe(true);
   for (const invalid of [null, [], "response", 0]) {
     expect(v.safeParse(schema, { response: invalid, deviceProof }).success).toBe(false);
@@ -213,7 +219,7 @@ it("preserves the registration bundle refinement and trimmed passkey name", () =
     deviceGrant: grant,
     passkeyName: " Browser ",
   };
-  expect(v.parse(schema, input)).toEqual({ ...input, passkeyName: "Browser" });
+  expect(v.parse(schema, input)).toStrictEqual({ ...input, passkeyName: "Browser" });
   expect(v.safeParse(schema, { ...input, bundle }).success).toBe(false);
   expect(v.safeParse(schema, { ...input, passkeyName: null }).success).toBe(false);
   expect(v.safeParse(schema, { ...input, passkeyName: "x".repeat(101) }).success).toBe(false);
@@ -236,15 +242,15 @@ it("preserves the registration bundle refinement and trimmed passkey name", () =
 
 it("preserves raw and wrapped passkey requests and validates unlock inputs", () => {
   const dispatch = passkeyVerifyBodySchema<PasskeyResponse>();
-  expect(v.parse(dispatch, response)).toEqual(response);
+  expect(v.parse(dispatch, response)).toStrictEqual(response);
   const input = { response, passkeyName: " Key " };
-  expect(v.parse(dispatch, input)).toEqual(input);
-  expect(v.parse(passkeyAddBodySchema<PasskeyResponse>(), input)).toEqual({
+  expect(v.parse(dispatch, input)).toStrictEqual(input);
+  expect(v.parse(passkeyAddBodySchema<PasskeyResponse>(), input)).toStrictEqual({
     response,
     passkeyName: "Key",
   });
   const unlock = passkeyUnlockBodySchema<PasskeyResponse>();
-  expect(v.parse(unlock, { response, bundle, baseVersion: 1 })).toEqual({
+  expect(v.parse(unlock, { response, bundle, baseVersion: 1 })).toStrictEqual({
     response,
     bundle,
     baseVersion: 1,
@@ -255,7 +261,7 @@ it("preserves raw and wrapped passkey requests and validates unlock inputs", () 
 
 it("keeps grant limits and optional/default device fields", () => {
   const keyUpdate = { bundle, baseVersion: 1, grants: [grant] };
-  expect(v.parse(keysUpdateSchema, keyUpdate)).toEqual(keyUpdate);
+  expect(v.parse(keysUpdateSchema, keyUpdate)).toStrictEqual(keyUpdate);
   expect(
     v.safeParse(keysUpdateSchema, {
       ...keyUpdate,
@@ -272,10 +278,10 @@ it("keeps grant limits and optional/default device fields", () => {
     v.safeParse(keysUpdateSchema, { ...keyUpdate, recoveryPublicKey: fingerprint }).success,
   ).toBe(false);
   const approval = { targetKeyFingerprint: fingerprint, grant };
-  expect(v.parse(approveBodySchema, approval)).toEqual({ ...approval, renewApproval: false });
+  expect(v.parse(approveBodySchema, approval)).toStrictEqual({ ...approval, renewApproval: false });
   expect(v.safeParse(approveBodySchema, { ...approval, renewApproval: null }).success).toBe(false);
   const recovery = { deviceProof, recoverySignature: deviceProof.signature };
-  expect(v.parse(recoverVerifySchema, recovery)).toEqual({
+  expect(v.parse(recoverVerifySchema, recovery)).toStrictEqual({
     ...recovery,
     revokeOtherDevices: false,
   });
@@ -284,35 +290,37 @@ it("keeps grant limits and optional/default device fields", () => {
   ).toBe(true);
   expect(v.safeParse(recoverVerifySchema, { ...recovery, grant: null }).success).toBe(false);
   const registerRecovery = { ...recovery, recoveryPublicKey: fingerprint };
-  expect(v.parse(registerRecoveryVerifySchema, registerRecovery)).toEqual(registerRecovery);
+  expect(v.parse(registerRecoveryVerifySchema, registerRecovery)).toStrictEqual(registerRecovery);
   expect(
     v.safeParse(registerRecoveryVerifySchema, { ...registerRecovery, recoveryPublicKey: "" })
       .success,
   ).toBe(false);
-  expect(v.parse(claimGrantSchema, { deviceProof })).toEqual({ deviceProof });
+  expect(v.parse(claimGrantSchema, { deviceProof })).toStrictEqual({ deviceProof });
   expect(v.safeParse(claimGrantSchema, {}).success).toBe(false);
-  expect(v.parse(selfGrantSchema, { grant })).toEqual({ grant });
+  expect(v.parse(selfGrantSchema, { grant })).toStrictEqual({ grant });
   expect(v.safeParse(selfGrantSchema, { grant: null }).success).toBe(false);
 });
 
 it("preserves stricter workspace requests and invitation defaults", () => {
   const workspace = { id, ownerId: id, access, metadata: manifest };
-  expect(v.parse(workspaceCreateSchema, { ...workspace, role: "viewer" })).toEqual(workspace);
+  expect(v.parse(workspaceCreateSchema, { ...workspace, role: "viewer" })).toStrictEqual(workspace);
   expect(v.safeParse(workspaceCreateSchema, { ...workspace, access: undefined }).success).toBe(
     false,
   );
   const update = { metadata: manifest, keyVersion: 2 };
-  expect(v.parse(workspaceUpdateSchema, update)).toEqual(update);
+  expect(v.parse(workspaceUpdateSchema, update)).toStrictEqual(update);
   expect(v.safeParse(workspaceUpdateSchema, { ...update, metadata: null }).success).toBe(false);
   expect(v.safeParse(workspaceUpdateSchema, { metadata: manifest }).success).toBe(false);
   const stop = { access, metadata: manifest, baseVersion: 100 };
-  expect(v.parse(workspaceStopSharingSchema, stop)).toEqual(stop);
+  expect(v.parse(workspaceStopSharingSchema, stop)).toStrictEqual(stop);
   expect(v.safeParse(workspaceStopSharingSchema, { ...stop, baseVersion: 101 }).success).toBe(
     false,
   );
-  expect(v.parse(workspaceMemberUpdateSchema, { role: "viewer" })).toEqual({ role: "viewer" });
+  expect(v.parse(workspaceMemberUpdateSchema, { role: "viewer" })).toStrictEqual({
+    role: "viewer",
+  });
   expect(v.safeParse(workspaceMemberUpdateSchema, { role: "owner" }).success).toBe(false);
-  expect(v.parse(invitationTokenSchema, invitation)).toEqual(invitation);
+  expect(v.parse(invitationTokenSchema, invitation)).toStrictEqual(invitation);
   expect(v.safeParse(invitationTokenSchema, { ...invitation, token: "" }).success).toBe(false);
   const join = {
     ...invitation,
@@ -320,7 +328,7 @@ it("preserves stricter workspace requests and invitation defaults", () => {
     access: { ...access, membershipId: id },
     keyVersion: 2,
   };
-  expect(v.parse(workspaceJoinSchema, join)).toEqual(join);
+  expect(v.parse(workspaceJoinSchema, join)).toStrictEqual(join);
   expect(
     v.safeParse(workspaceJoinSchema, { ...invitation, membershipId: id, access }).success,
   ).toBe(false);
@@ -328,7 +336,7 @@ it("preserves stricter workspace requests and invitation defaults", () => {
     false,
   );
   const create = { ...invitation, encryptedKey: manifest };
-  expect(v.parse(workspaceInvitationCreateSchema, create)).toEqual({
+  expect(v.parse(workspaceInvitationCreateSchema, create)).toStrictEqual({
     ...create,
     keyVersion: 1,
     role: "editor",
@@ -339,7 +347,7 @@ it("preserves stricter workspace requests and invitation defaults", () => {
 });
 
 it("preserves Turnstile limits and sync query scopes", () => {
-  expect(v.parse(turnstileVerifySchema, { token: "x" })).toEqual({ token: "x" });
+  expect(v.parse(turnstileVerifySchema, { token: "x" })).toStrictEqual({ token: "x" });
   expect(v.safeParse(turnstileVerifySchema, { token: "" }).success).toBe(false);
   expect(v.safeParse(turnstileVerifySchema, { token: "x".repeat(2049) }).success).toBe(false);
   expect(v.parse(syncStreamSchema, undefined)).toBeUndefined();
@@ -442,14 +450,14 @@ it("validates workspace key rotation requests, transcripts, and membership metad
     checkpoint,
     grants: [workspaceGrant],
   };
-  expect(v.parse(workspaceRotateSchema, rotateBody)).toEqual(rotateBody);
+  expect(v.parse(workspaceRotateSchema, rotateBody)).toStrictEqual(rotateBody);
   expect(
     v.safeParse(workspaceRotateSchema, {
       ...rotateBody,
       removedMembershipIds: [memberId, memberId],
     }).success,
   ).toBe(false);
-  expect(v.parse(workspaceGrantClaimSchema, { deviceProof })).toEqual({ deviceProof });
+  expect(v.parse(workspaceGrantClaimSchema, { deviceProof })).toStrictEqual({ deviceProof });
 
   const reversedCheckpoint = {
     ...checkpointBody,
@@ -492,5 +500,5 @@ it("validates workspace key rotation requests, transcripts, and membership metad
       grantRequired: true,
       grantDeviceId: deviceProof.deviceId,
     }),
-  ).toEqual({ id, ownerId: id, metadata: manifest });
+  ).toStrictEqual({ id, ownerId: id, metadata: manifest });
 });

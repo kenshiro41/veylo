@@ -430,7 +430,7 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
   await lockVault();
   expect(runtime.pageSearchIndex.size).toBe(0);
   expect(container.textContent).not.toContain("Edited Alpha");
-  expect(sortedTags(useVault.getState().items)).toEqual([]);
+  expect(sortedTags(useVault.getState().items)).toStrictEqual([]);
 });
 
 it("keeps consistent control heights and avoids horizontal overflow on narrow sidebars with deep Japanese pages", async () => {

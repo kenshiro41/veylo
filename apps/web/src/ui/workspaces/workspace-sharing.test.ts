@@ -149,8 +149,8 @@ it("clears the scoped member cache only after stop-sharing succeeds", async () =
   const key = queryKeys.workspaceMembers(session.userId, session.deviceId, workspace.id);
   await expect.element(permission).toBeVisible();
   await page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }).click();
-  expect(client.getQueryData(key)).toEqual([member]);
+  expect(client.getQueryData(key)).toStrictEqual([member]);
   request.resolve();
   await expect.element(permission).not.toBeInTheDocument();
-  expect(client.getQueryData(key)).toEqual([]);
+  expect(client.getQueryData(key)).toStrictEqual([]);
 });

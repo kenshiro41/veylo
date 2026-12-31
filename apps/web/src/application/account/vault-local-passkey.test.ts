@@ -241,7 +241,7 @@ it("migrates legacy KDF local stores & legacy backups once, supports retry after
   const { migrateLegacyLocalVault } = await import("@/application/vault.client");
   await expect(migrateLegacyLocalVault(LEGACY_RECOVERY_KEY, "Migrated")).rejects.toThrow();
   expect((await legacyStore.bundle())?.kdf).not.toBeNull();
-  expect(await loadLocalPasskeys(legacyStore)).toEqual([]);
+  expect(await loadLocalPasskeys(legacyStore)).toStrictEqual([]);
 
   await migrateLegacyLocalVault(LEGACY_RECOVERY_KEY, "Migrated", "Legacy Personal");
   expect((await legacyStore.bundle())?.kdf).toBeNull();
@@ -287,7 +287,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
 
   await addPasskey(undefined, "YubiKey");
   const list = await listLocalPasskeys();
-  expect(list.map((entry) => entry.name)).toEqual(["Laptop", "YubiKey"]);
+  expect(list.map((entry) => entry.name)).toStrictEqual(["Laptop", "YubiKey"]);
   const primaryId = list[0].id;
   const spareId = list[1].id;
 
@@ -300,7 +300,7 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
   expect(useVault.getState().phase).toBe("open");
 
   await revokePasskey(primaryId);
-  expect((await listLocalPasskeys()).map((entry) => entry.id)).toEqual([spareId]);
+  expect((await listLocalPasskeys()).map((entry) => entry.id)).toStrictEqual([spareId]);
   await expect(revokePasskey(spareId)).rejects.toThrow("最後の有効なパスキー");
 
   const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
