@@ -22,9 +22,11 @@ export async function assertConflictVersion(
   sentBaseVersion = 0,
 ): Promise<LocalItem | undefined> {
   const { item, version } = conflict;
-  const local = await store.items.get(item.id);
-  const pending = await store.queue.where("item.id").equals(item.id).first();
-  const current = await store.conflicts.get(item.id);
+  const [local, pending, current] = await Promise.all([
+    store.items.get(item.id),
+    store.queue.where("item.id").equals(item.id).first(),
+    store.conflicts.get(item.id),
+  ]);
   const floor = Math.max(
     sentBaseVersion,
     local?.version ?? 0,
@@ -99,19 +101,21 @@ export async function saveConflictDraft(store: LocalStore, item: EncryptedItem, 
 export async function retirePage(store: LocalStore, item: EncryptedItem, version: number) {
   const { id, vaultId } = item;
   const pending = await store.queue.where("item.id").equals(id).first();
-  if (pending) await store.meta.put({ key: `purged-draft:${vaultId}:${id}`, value: pending });
-  await store.queue.where("item.id").equals(id).delete();
-  await store.conflicts.delete(id);
-  await store.revisions.where("itemId").equals(id).delete();
-  await store.items.put({ id, item, version, localOrder: 0 });
-  await store.confirmRevision(item, version);
-  await store.meta.bulkDelete([
-    `quarantine:${vaultId}:${id}`,
-    `navigation:${vaultId}:${id}`,
-    `unverified-navigation:${vaultId}:${id}`,
-    `unverified:${vaultId}:${id}`,
-    `body-receipt:${vaultId}:${id}`,
+  await Promise.all([
+    pending && store.meta.put({ key: `purged-draft:${vaultId}:${id}`, value: pending }),
+    store.queue.where("item.id").equals(id).delete(),
+    store.conflicts.delete(id),
+    store.revisions.where("itemId").equals(id).delete(),
+    store.items.put({ id, item, version, localOrder: 0 }),
+    store.meta.bulkDelete([
+      `quarantine:${vaultId}:${id}`,
+      `navigation:${vaultId}:${id}`,
+      `unverified-navigation:${vaultId}:${id}`,
+      `unverified:${vaultId}:${id}`,
+      `body-receipt:${vaultId}:${id}`,
+    ]),
   ]);
+  await store.confirmRevision(item, version);
 }
 
 export function superseded(

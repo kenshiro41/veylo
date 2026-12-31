@@ -341,3 +341,17 @@ it("validates replay ACK versions against missing, confirmed, legacy, and uninit
     }),
   ).rejects.toThrow("一致");
 });
+
+it("rebases queued revisions of the same item in queue order before sending the next", async () => {
+  const db = store();
+  const transport = server();
+  const item = encrypted();
+  const revisions = [item.revisionId, crypto.randomUUID()].toSorted();
+  await db.queue.bulkPut(
+    revisions.map((id) => ({ id, baseVersion: 0, item: { ...item, revisionId: id } })),
+  );
+  await synchronize(db, { push: transport.push.bind(transport) });
+  expect(transport.events.map((event) => event.mutationId)).toStrictEqual(revisions);
+  expect(await db.queue.count()).toBe(0);
+  expect(await db.conflicts.count()).toBe(0);
+});

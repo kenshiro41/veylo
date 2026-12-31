@@ -1,6 +1,7 @@
 import { Dexie, type EntityTable } from "dexie";
 import * as v from "valibot";
 import {
+  equalRecords,
   eventSchema,
   idSchema,
   type EncryptedItem,
@@ -157,16 +158,16 @@ export class LocalStore extends Dexie {
     return queued + attachments;
   }
   async hasPendingForVaults(vaultIds: string[]): Promise<boolean> {
-    const pending = await Promise.all(
-      vaultIds.map(async (id) => {
-        const [queued, attachments] = await Promise.all([
-          this.queue.where("item.vaultId").equals(id).count(),
-          this.attachments.where("[asset.vaultId+uploaded]").equals([id, 0]).count(),
-        ]);
-        return queued > 0 || attachments > 0;
-      }),
-    );
-    return pending.some(Boolean);
+    if (!vaultIds.length) return false;
+    const [queued, attachments] = await Promise.all([
+      this.queue.where("item.vaultId").anyOf(vaultIds).limit(1).primaryKeys(),
+      this.attachments
+        .where("[asset.vaultId+uploaded]")
+        .anyOf(vaultIds.map((id) => [id, 0]))
+        .limit(1)
+        .primaryKeys(),
+    ]);
+    return queued.length > 0 || attachments.length > 0;
   }
   conflictsByVault(vaultId: string): Promise<Conflict[]> {
     return this.conflicts.where("local.vaultId").equals(vaultId).toArray();
@@ -219,31 +220,36 @@ export class LocalStore extends Dexie {
       [this.items, this.queue, this.conflicts, this.revisions, this.meta],
       async () => {
         const key = `quarantine:${item.vaultId}:${item.id}`;
-        const previous = v.parse(quarantineVersionSchema, (await this.meta.get(key))?.value);
-        const current = await this.items.get(item.id);
+        const [rejected, current, conflict] = await Promise.all([
+          this.meta.get(key),
+          this.items.get(item.id),
+          this.conflicts.get(item.id),
+          cursor !== undefined && this.rememberHead(item.vaultId, cursor),
+        ]);
+        const previous = v.parse(quarantineVersionSchema, rejected?.value);
         if (current && current.item.vaultId !== item.vaultId) {
           throw new Error("アイテムの保管庫が一致しません");
         }
-        const conflict = await this.conflicts.get(item.id);
-        if (cursor !== undefined) await this.rememberHead(item.vaultId, cursor);
         if (version <= latestVersion(current, previous, conflict)) return; // Keep only the latest rejected ciphertext per page, outside usable data and history.
         await this.meta.put({ key, value: { item, version } });
         if (current) {
-          await this.items.update(item.id, { version });
           const rebasedIds: string[] = [];
-          await this.queue
-            .where("item.id")
-            .equals(item.id)
-            .filter((mutation) => mutation.baseVersion < version)
-            .modify((mutation) => {
-              mutation.baseVersion = version;
-              rebasedIds.push(mutation.id);
-            });
+          await Promise.all([
+            this.items.update(item.id, { version }),
+            this.conflicts.delete(item.id),
+            this.queue
+              .where("item.id")
+              .equals(item.id)
+              .filter((mutation) => mutation.baseVersion < version)
+              .modify((mutation) => {
+                mutation.baseVersion = version;
+                rebasedIds.push(mutation.id);
+              }),
+          ]);
           await rebasePendingRevisionRecords(
             { revisions: this.revisions, meta: this.meta },
             { itemId: item.id, revisionIds: rebasedIds, version },
           );
-          await this.conflicts.delete(item.id);
         }
       },
     );
@@ -253,18 +259,19 @@ export class LocalStore extends Dexie {
     const head = Number((await this.meta.get(key))?.value ?? 0);
     if (cursor > head) await this.meta.put({ key, value: cursor });
   }
-  private async shouldApply(event: SyncEvent, current: LocalItem | undefined) {
-    const rejected = v.parse(
-      quarantineVersionSchema,
-      (await this.meta.get(`quarantine:${event.item.vaultId}:${event.item.id}`))?.value,
-    );
+  private async shouldApply(
+    event: SyncEvent,
+    current: LocalItem | undefined,
+    conflict: Conflict | undefined,
+    quarantine: Meta | undefined,
+  ) {
+    const rejected = v.parse(quarantineVersionSchema, quarantine?.value);
     if (rejected && event.version <= rejected.version) return false;
     const known = await assertConfirmedRevisionIdentity(this.revisions, {
       itemId: event.item.id,
       revisionId: event.item.revisionId,
       version: event.version,
     });
-    const conflict = await this.conflicts.get(event.item.id);
     const remote = conflict && {
       id: conflict.id,
       item: conflict.remote,
@@ -273,8 +280,8 @@ export class LocalStore extends Dexie {
     if (superseded(event, remote, false)) return false;
     if (!current || event.version > current.version) return { known };
     if (event.version < current.version) return false;
-    const pending = await this.queue.where("item.id").equals(event.item.id).count();
-    superseded(event, current, pending > 0);
+    const pending = await this.queue.where("item.id").equals(event.item.id).limit(1).primaryKeys();
+    superseded(event, current, pending.length > 0);
     return false;
   }
   async apply(event: SyncEvent) {
@@ -282,13 +289,17 @@ export class LocalStore extends Dexie {
       "rw",
       [this.items, this.queue, this.conflicts, this.revisions, this.meta],
       async () => {
-        await this.rememberHead(event.item.vaultId, event.cursor);
-        const current = await this.items.get(event.item.id);
+        const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
+        const [current, conflict, quarantine] = await Promise.all([
+          this.items.get(event.item.id),
+          this.conflicts.get(event.item.id),
+          this.meta.get(quarantineKey),
+          this.rememberHead(event.item.vaultId, event.cursor),
+        ]);
         if (current && current.item.vaultId !== event.item.vaultId) {
           throw new Error("アイテムの保管庫が一致しません");
         }
-        const quarantineKey = `quarantine:${event.item.vaultId}:${event.item.id}`;
-        const applicable = await this.shouldApply(event, current);
+        const applicable = await this.shouldApply(event, current, conflict, quarantine);
         if (!applicable) return;
         const { known } = applicable;
         if (current?.item.navigation?.purged) throw new Error("完全削除されたページです");
@@ -322,13 +333,10 @@ export class LocalStore extends Dexie {
             localOrder: nextAppliedLocalOrder(current, known),
           });
         }
-        await writeConfirmedRevisionRecord(
-          { revisions: this.revisions, meta: this.meta },
-          known,
-          event.item,
-          event.version,
-        );
-        await this.meta.delete(quarantineKey);
+        await Promise.all([
+          writeConfirmedRevisionRecord(this, known, event.item, event.version),
+          this.meta.delete(quarantineKey),
+        ]);
       },
     );
   }
@@ -348,7 +356,7 @@ export class LocalStore extends Dexie {
     return this.transaction("rw", [this.attachments, this.meta], async () => {
       const current = await this.attachments.get(id);
       if (!current || current.uploaded !== 1) return false;
-      if (JSON.stringify(current.asset) !== JSON.stringify(expectedAsset)) return false;
+      if (!equalRecords(current.asset, expectedAsset)) return false;
       await this.meta.put({
         key: `${QUARANTINED_ATTACHMENT_PREFIX}${id}`,
         value: { id, asset: current.asset, reason, quarantinedAt: Date.now() },

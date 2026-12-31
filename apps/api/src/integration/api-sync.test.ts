@@ -19,6 +19,7 @@ import { encryptedItem, syncEvent } from "../../../../tests/fixtures/encrypted";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import { app } from "../index";
 import {
+  storedFile,
   registerFixtureHooks,
   rateLimit,
   accounts,
@@ -168,14 +169,13 @@ it("denies an attachment read when the workspace access ends during storage retr
     wrappedKey: item.wrappedKey,
     content: item.content,
   };
-  accounts.attachment.mockResolvedValue({
-    id: asset.id,
-    vaultId: asset.vaultId,
-    objectKey: "asset",
-  });
-  accounts.vault.mockResolvedValueOnce({ kind: "workspace" }).mockResolvedValueOnce(undefined);
-  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
-  expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
+  accounts.readableAttachment
+    .mockResolvedValueOnce({ objectKey: "asset" })
+    .mockResolvedValueOnce(undefined);
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
+  expect(
+    await result(await call(`/files/${asset.id}`, undefined, "GET", { "If-None-Match": "*" })),
+  ).toStrictEqual({
     status: 404,
     body: { error: "ATTACHMENT_NOT_FOUND" },
   });
@@ -222,15 +222,20 @@ it("uploads immutable attachments under the account namespace and accepts exact 
     status: 200,
     body: { id: asset.id },
   });
+  expect(files.get).not.toHaveBeenCalled();
   expect(files.put).toHaveBeenCalledWith(
     expect.stringMatching(new RegExp(`^${userId}/${asset.id}/[0-9a-f-]{36}$`)) as unknown,
-    JSON.stringify(asset),
+    new TextEncoder().encode(JSON.stringify(asset)),
     {
       httpMetadata: { contentType: "application/octet-stream" },
       onlyIf: { etagDoesNotMatch: "*" },
     },
   );
-  files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  accounts.attachment.mockResolvedValue({
+    vaultId: asset.vaultId,
+    objectKey: files.put.mock.calls[0][0],
+  });
+  files.get.mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
   expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(200);
   expect(files.put).toHaveBeenCalledTimes(1);
   expect(accounts.addAttachment).toHaveBeenCalledWith(
@@ -246,7 +251,7 @@ it("uploads immutable attachments under the account namespace and accepts exact 
     userId,
     JSON.stringify(asset).length,
   );
-  files.get.mockResolvedValueOnce({ text: async () => "different encrypted content" });
+  files.get.mockResolvedValueOnce(storedFile("different encrypted content"));
   expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toStrictEqual({
     status: 409,
     body: { error: "IMMUTABLE_FILE" },
@@ -387,9 +392,7 @@ it("allows restoration of an already registered missing object without new stora
   accounts.attachment.mockResolvedValue({ id, vaultId, objectKey });
   accounts.checkAttachmentBudget.mockRejectedValue(new Error("WRITE_BUDGET_EXCEEDED"));
   accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
-  files.get
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
+  files.get.mockResolvedValueOnce(null).mockResolvedValueOnce(storedFile(JSON.stringify(asset)));
   expect((await call(`/files/${id}`, asset, "PUT")).status).toBe(200);
   expect(files.put.mock.calls[0][0]).toBe(objectKey);
   expect(files.delete).not.toHaveBeenCalled();

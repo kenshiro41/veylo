@@ -1,4 +1,4 @@
-import { type Item } from "@veylo/core";
+import { compareOrder, type Item } from "@veylo/core";
 
 export type PageTreeNode = {
   item: Item;
@@ -12,8 +12,6 @@ type PageTreeModel = {
   pageById: Map<string, Item>;
   childrenByParent: Map<string | null, Item[]>;
 };
-
-const compareOrder = (a: Item, b: Item) => a.order - b.order || a.id.localeCompare(b.id);
 
 function groupChildren(items: readonly Item[]): {
   pageById: Map<string, Item>;

@@ -14,10 +14,14 @@ export interface Env {
   ERASURE_LEDGER?: Env["FILES"];
   FILES: {
     list?(options: { prefix: string; limit: number }): Promise<{ objects: unknown[] }>;
-    get(key: string): Promise<{ text(): Promise<string> } | null>;
+    get(key: string): Promise<{
+      body: ReadableStream<Uint8Array>;
+      httpEtag: string;
+      text(): Promise<string>;
+    } | null>;
     put(
       key: string,
-      value: string,
+      value: string | Uint8Array,
       options: { httpMetadata: { contentType: string }; onlyIf: { etagDoesNotMatch: string } },
     ): Promise<unknown>;
     delete(key: string): Promise<void>;

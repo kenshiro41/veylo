@@ -7,6 +7,7 @@ import {
   type SyncEvent,
   conflictSchema,
   encryptedItemSchema,
+  equalRecords,
 } from "@veylo/shared";
 import {
   retirePage,
@@ -24,8 +25,10 @@ function assertAcknowledgement(queued: Mutation, event: SyncEvent) {
   if (
     event.mutationId !== queued.id ||
     event.item.revisionId !== queued.id ||
-    JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==
-      JSON.stringify(v.parse(encryptedItemSchema, queued.item))
+    !equalRecords(
+      v.parse(encryptedItemSchema, event.item),
+      v.parse(encryptedItemSchema, queued.item),
+    )
   ) {
     throw new Error("同期応答が送信した変更と一致しません");
   }
@@ -123,13 +126,24 @@ async function recordConflict(
     },
   );
 }
-function assertQueuedVault(
-  bundle: KeyBundle | undefined,
-  vault: KeyBundle["vaults"][number] | undefined,
-  vaultId: string | undefined,
-) {
-  if (bundle && !vault && !vaultId) throw new Error("不正な保管庫の同期要求を検出しました");
+const concurrency = 4;
+
+// Stop before a repeated item so its next revision observes the preceding write.
+function distinctPrefix<T extends Mutation | SyncEvent | undefined>(entries: T[]): T[] {
+  const seen = new Set<string>();
+  for (const [index, entry] of entries.entries()) {
+    if (!entry) continue;
+    if (seen.has(entry.item.id)) return entries.slice(0, index);
+    seen.add(entry.item.id);
+  }
+  return entries;
 }
+
+function unwrap<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === "rejected") throw result.reason;
+  return result.value;
+}
+
 async function pushQueue(
   db: LocalStore,
   transport: Pick<SyncTransport, "push" | "canPush">,
@@ -145,32 +159,44 @@ async function pushQueue(
     changedIds: Set<string>;
   },
 ) {
-  const pending = vaultId ? await db.queueByVault(vaultId) : await db.queue.toArray();
-  for (const mutation of pending) {
-    const vault = bundle?.vaults.find((entry) => entry.id === mutation.item.vaultId);
-    assertQueuedVault(bundle, vault, vaultId);
-    if (vault && vault.kind !== "notes") continue;
-    if (await db.conflicts.get(mutation.item.id)) continue;
-    await pushMutation(db, transport, mutation, { validate, changedIds });
+  const vaults = bundle && new Map(bundle.vaults.map((vault) => [vault.id, vault]));
+  const queue = vaultId ? db.queue.where("item.vaultId").equals(vaultId) : db.queue.toCollection();
+  const keys = await queue.primaryKeys();
+  for (let start = 0; start < keys.length;) {
+    // Read only this wave so preceding ACKs and edits can rebase or remove later entries.
+    const pending = await db.queue.bulkGet(keys.slice(start, start + concurrency));
+    const batch = distinctPrefix(pending);
+    start += batch.length;
+    const eligible = batch.filter((mutation): mutation is Mutation => {
+      if (!mutation) return false;
+      const vault = vaults?.get(mutation.item.vaultId);
+      if (vaults && !vault && !vaultId) throw new Error("不正な保管庫の同期要求を検出しました");
+      return !vault || vault.kind === "notes";
+    });
+    const conflicts = await db.conflicts.bulkGet(eligible.map((mutation) => mutation.item.id));
+    // Drain in-flight writes before releasing the browser lock, even on failure.
+    const results = await Promise.allSettled(
+      eligible.map(async (queued, i) => {
+        if (conflicts[i] || (transport.canPush && !(await transport.canPush(queued.item)))) return;
+        await pushMutation(db, transport, queued, validate);
+        changedIds.add(queued.item.id);
+      }),
+    );
+    for (const result of results) unwrap(result);
   }
 }
 async function pushMutation(
   db: LocalStore,
-  transport: Pick<SyncTransport, "push" | "canPush">,
-  mutation: Mutation,
-  options: { validate?: ValidateItem; changedIds: Set<string> },
+  transport: Pick<SyncTransport, "push">,
+  queued: Mutation,
+  validate?: ValidateItem,
 ) {
-  const { validate, changedIds } = options;
-  const queued = await db.queue.get(mutation.id);
-  if (!queued || (transport.canPush && !(await transport.canPush(queued.item)))) return;
   try {
     const event = await transport.push(queued);
     assertAcknowledgement(queued, event);
     await acknowledge(db, queued, event);
-    changedIds.add(queued.item.id);
   } catch (error) {
     await recordConflict(db, queued, error, validate);
-    changedIds.add(mutation.item.id);
   }
 }
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
@@ -190,13 +216,11 @@ async function assertHistoryHead(
   vaultId: string | undefined,
   cursor: number,
 ) {
-  const heads = await db.meta.where("key").startsWith("sync-head:").toArray();
-  if (
-    heads.some(
-      ({ key, value }) =>
-        inScope(bundle, vaultId, key.slice("sync-head:".length)) && Number(value) > cursor,
-    )
-  ) {
+  const ids = vaultId ? [vaultId] : bundle?.vaults.map((vault) => vault.id);
+  const heads = ids
+    ? await db.meta.bulkGet(ids.map((id) => `sync-head:${id}`))
+    : await db.meta.where("key").startsWith("sync-head:").toArray();
+  if (heads.some((head) => Number(head?.value) > cursor)) {
     throw new Error("確認済みの同期履歴の欠落を検出しました");
   }
 }
@@ -223,16 +247,15 @@ async function pullChanges(
   while (more) {
     const page = await pull(cursor);
     assertCursor(page, cursor);
-    const currentBundle = await db.bundle();
     cursor = await applyEvents(db, page, {
       cursor,
-      bundle: currentBundle,
+      bundle,
       sharedVaultId,
       validate,
       changedIds,
     });
     more = page.more;
-    if (!more) await assertHistoryHead(db, currentBundle, sharedVaultId, cursor);
+    if (!more) await assertHistoryHead(db, bundle, sharedVaultId, cursor);
     await db.meta.put({ key: cursorKey, value: cursor });
   }
 }
@@ -253,25 +276,33 @@ async function applyEvents(
     changedIds: Set<string>;
   },
 ) {
-  let currentCursor = cursor;
   const pending = new Map<string, ValidatedEvent>();
-  for (const event of page.events) {
-    // A later version must be validated against the state left by the earlier one.
-    if (pending.has(event.item.id)) await applyValidatedEvents(db, pending);
+  for (let start = 0; start < page.events.length;) {
+    const batch = distinctPrefix(page.events.slice(start, start + concurrency));
+    if (batch.some((event) => pending.has(event.item.id))) await applyValidatedEvents(db, pending);
+    const results = await Promise.allSettled(
+      batch.map(async (event, i) => {
+        const previous = page.events[start + i - 1]?.cursor ?? cursor;
+        if (event.cursor <= previous) throw new Error("同期イベントの順序が不正です");
+        if (event.cursor > page.cursor || !inScope(bundle, sharedVaultId, event.item.vaultId)) {
+          throw new Error("不正な同期イベント");
+        }
+        return { event, validation: await validate?.(event.item) };
+      }),
+    );
     try {
-      if (event.cursor <= currentCursor) throw new Error("同期イベントの順序が不正です");
-      if (event.cursor > page.cursor || !inScope(bundle, sharedVaultId, event.item.vaultId)) {
-        throw new Error("不正な同期イベント");
+      for (const result of results) {
+        const validated = unwrap(result);
+        const { id } = validated.event.item;
+        pending.set(id, validated);
+        changedIds.add(id);
       }
-      const validation = await validate?.(event.item);
-      pending.set(event.item.id, { event, validation });
-      changedIds.add(event.item.id);
     } catch (error) {
       // Keep the verified prefix without advancing the page checkpoint.
       await applyValidatedEvents(db, pending);
       throw error;
     }
-    currentCursor = event.cursor;
+    start += batch.length;
   }
   await applyValidatedEvents(db, pending);
   return page.cursor;

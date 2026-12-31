@@ -6,6 +6,8 @@ import {
   register,
   request,
   pendingWrite,
+  loseAccess,
+  addDevice,
 } from "./security-audit.fixture";
 import { requireValue } from "../tests/fixtures/required";
 import { expect, spyOn, test } from "bun:test";
@@ -63,4 +65,30 @@ test("SA-01: an attachment retry cannot delete another upload's registered objec
   } finally {
     gate.mockRestore();
   }
+});
+test("attachment revalidation rejects a device revoked during R2 retrieval", async () => {
+  const user = await register();
+  await addDevice(user.bundle.id, "approved");
+  const write = await pendingWrite(user, "file");
+  const put = await request(write.path, user.token, write.body, "", write.method);
+  expect((await app.request(put, undefined, env)).status).toBe(200);
+  const read = await request(write.path, user.token, undefined, "", "GET");
+  const response = await app.request(read.clone(), undefined, env);
+  expect(await response.json()).toEqual(write.body);
+  read.headers.set("If-None-Match", requireValue(response.headers.get("ETag")));
+  expect((await app.request(read.clone(), undefined, env)).status).toBe(304);
+  const revoked = await app.request(read, undefined, {
+    ...env,
+    FILES: {
+      ...env.FILES,
+      async get(key: string) {
+        const object = await env.FILES.get(key);
+        await loseAccess(user, "revoke");
+        return object;
+      },
+    },
+  });
+  expect(revoked.status).toBe(401);
+  expect(revoked.headers.has("ETag")).toBe(false);
+  expect(revoked.headers.get("Cache-Control")).toBe("no-store");
 });

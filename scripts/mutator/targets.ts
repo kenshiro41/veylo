@@ -286,10 +286,10 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "packages/sync/src/index.ts",
-    "snippet": "JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==\n      JSON.stringify(v.parse(encryptedItemSchema, queued.item))",
-    "mutator": "ConditionalExpression",
-    "original": "JSON.stringify(v.parse(encryptedItemSchema, event.item)) !==\n      JSON.stringify(v.parse(encryptedItemSchema, queued.item))",
-    "replacement": "false"
+    "snippet": "!equalRecords(\n      v.parse(encryptedItemSchema, event.item),\n      v.parse(encryptedItemSchema, queued.item),\n    )",
+    "mutator": "BooleanLiteral",
+    "original": "!equalRecords(\n      v.parse(encryptedItemSchema, event.item),\n      v.parse(encryptedItemSchema, queued.item),\n    )",
+    "replacement": "equalRecords(\n      v.parse(encryptedItemSchema, event.item),\n      v.parse(encryptedItemSchema, queued.item),\n    )"
   },
   {
     "file": "packages/sync/src/index.ts",
@@ -336,9 +336,9 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "packages/sync/src/index.ts",
-    "snippet": "event.cursor <= currentCursor",
+    "snippet": "event.cursor <= previous",
     "mutator": "ConditionalExpression",
-    "original": "event.cursor <= currentCursor",
+    "original": "event.cursor <= previous",
     "replacement": "false"
   },
   {

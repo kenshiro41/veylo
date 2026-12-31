@@ -2,6 +2,7 @@ import { type D1Database } from "@cloudflare/workers-types";
 import { type SQL, and, eq, exists, getTableColumns, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Envelope, requireValue, type Workspace, type WorkspaceRole } from "@veylo/shared";
+import { readableAttachment, attachmentForUpload } from "./attachment-queries";
 import { sessionCondition, vaultAccessCondition, workspaceRotationReady } from "./authorization";
 import {
   users,
@@ -164,6 +165,12 @@ export class D1VaultRepository {
       .batch([insert, chargeWrite(this.db, writeCost("file", actorId, input.vaultId, bytes))])
       .catch(handleBudgetError);
     return stored;
+  }
+  readableAttachment(userId: string, id: string) {
+    return readableAttachment(this.db, userId, id, this.authorized(userId));
+  }
+  attachmentForUpload(userId: string, id: string) {
+    return attachmentForUpload(this.db, id, this.authorized(userId));
   }
   attachment(id: string) {
     return this.db.select().from(attachments).where(eq(attachments.id, id)).get();

@@ -337,6 +337,8 @@ function stubApiRoutes(f: ReturnType<typeof createEndpointFixtures>) {
     [`POST /api/sessions/${managedSession.managementId}/revoke`, { ok: true }],
     ["POST /api/sessions/revoke", { ok: true }],
     [`GET /api/files/${f.fileId}`, f.asset],
+    [`GET /api/account/avatar/${f.fileId}`, f.asset],
+    [`GET /api/workspaces/${f.workspaceId}/members/${f.memberId}/avatar/${f.fileId}`, f.asset],
     [`PUT /api/files/${f.fileId}`, { id: f.fileId }],
     ["GET /api/workspaces", [f.workspace]],
     ["POST /api/workspaces", f.workspace],
@@ -502,13 +504,51 @@ it("calls versioned auth, account, and device endpoints with validation", async 
   await api.v1.sessions.revoke();
 });
 
+it("shares only simultaneous file reads without caller signals and forgets them on logout", async () => {
+  const { fileId, asset } = createEndpointFixtures();
+  const first = Promise.withResolvers<Response>();
+  const fetch = vi.fn(async () => Response.json(asset)).mockReturnValueOnce(first.promise);
+  vi.stubGlobal("fetch", fetch);
+  const files = api.v1.files;
+  const reads = [files.get(fileId), files.get(fileId)];
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await files.get(fileId, new AbortController().signal)).toStrictEqual(asset);
+  await api.v1.logout();
+  expect(await files.get(fileId)).toStrictEqual(asset);
+  expect(fetch).toHaveBeenCalledTimes(4);
+  first.resolve(Response.json({}, { status: 404 }));
+  for (const read of reads) await expect(read).rejects.toMatchObject({ status: 404 });
+  expect(await files.get(fileId)).toStrictEqual(asset);
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
 it("calls versioned file and workspace endpoints and rejects invalid payloads or aborted signals", async () => {
   const f = createEndpointFixtures();
   const signal = new AbortController().signal;
   stubApiRoutes(f);
 
   expect(await api.v1.files.get(f.fileId, signal)).toStrictEqual(f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/files/${f.fileId}`,
+    expect.objectContaining({ cache: "no-cache" }),
+  );
+  expect(await api.v1.account.avatar.get(f.fileId, signal)).toStrictEqual(f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/account/avatar/${f.fileId}`,
+    expect.objectContaining({ cache: "no-cache" }),
+  );
+  expect(
+    await api.v1.workspaces.members.avatar(f.workspaceId, f.memberId, f.fileId, signal),
+  ).toStrictEqual(f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/workspaces/${f.workspaceId}/members/${f.memberId}/avatar/${f.fileId}`,
+    expect.objectContaining({ cache: "no-cache" }),
+  );
   await api.v1.files.put(f.fileId, f.asset);
+  expect(fetch).toHaveBeenLastCalledWith(
+    `/api/files/${f.fileId}`,
+    expect.objectContaining({ cache: "no-store" }),
+  );
   expect(await api.v1.workspaces.list(signal)).toStrictEqual([f.workspace]);
   await api.v1.workspaces.create(f.workspace);
   await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest, keyVersion: 1 });
