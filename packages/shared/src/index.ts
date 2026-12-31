@@ -398,4 +398,4 @@ export function requireValue<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("必要なデータがありません");
   return value;
 }
-export { isRecord, stringRecordSchema as recordSchema } from "./validation";
+export { equalRecords, isRecord, stringRecordSchema as recordSchema } from "./validation";
