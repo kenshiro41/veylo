@@ -70,7 +70,7 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
     filterVisibleNodes(tree, {
       search: "",
       favorites: false,
-      tag: "",
+      tags: [],
       collapsed: new Set(),
       matchesSearch: matchAll,
     }),
@@ -80,7 +80,7 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
     filterVisibleNodes(tree, {
       search: "",
       favorites: false,
-      tag: "",
+      tags: [],
       collapsed: new Set([rootA.id]),
       matchesSearch: matchAll,
     }).map((n) => n.item.title),
@@ -90,7 +90,7 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
     filterVisibleNodes(tree, {
       search: "",
       favorites: false,
-      tag: "",
+      tags: [],
       collapsed: new Set([childA.id]),
       matchesSearch: matchAll,
     }).map((n) => n.item.title),
@@ -100,7 +100,7 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
     filterVisibleNodes(tree, {
       search: "grand",
       favorites: true,
-      tag: "personal",
+      tags: ["personal"],
       collapsed: new Set([rootA.id, childA.id]),
       matchesSearch: (item, query) => item.title.toLowerCase().includes(query),
     }).map((n) => n.item.title),

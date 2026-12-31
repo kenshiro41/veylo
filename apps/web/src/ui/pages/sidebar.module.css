@@ -152,7 +152,19 @@
   min-width: 0;
 }
 
+.activeTags {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-height: calc(3 * var(--control-row));
+  overflow-y: auto;
+  column-gap: var(--space-2);
+}
+
 .activeTagLabel {
+  max-width: 100%;
+  min-height: var(--control-row);
+  color: inherit;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -168,6 +180,7 @@
   flex-shrink: 0;
 }
 
+.activeTagLabel:hover .tagName,
 .clearTagButton:hover {
   text-decoration: underline;
 }

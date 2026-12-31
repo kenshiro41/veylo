@@ -126,16 +126,16 @@ function filterMatchingNodes(
   options: {
     search: string;
     favorites: boolean;
-    tag: string;
+    tags: string[];
     matchesSearch: (item: Item, search: string) => boolean;
   },
 ): PageTreeNode[] {
-  const { search, favorites, tag, matchesSearch } = options;
+  const { search, favorites, tags, matchesSearch } = options;
   const result: PageTreeNode[] = [];
   for (const node of nodes) {
     const { item } = node;
     if (favorites && !item.favorite) continue;
-    if (tag && !item.tags.includes(tag)) continue;
+    if (!tags.every((tag) => item.tags.includes(tag))) continue;
     if (search && !matchesSearch(item, search)) continue;
     result.push(node);
   }
@@ -147,15 +147,15 @@ export function filterVisibleNodes(
   options: {
     search: string;
     favorites: boolean;
-    tag: string;
+    tags: string[];
     collapsed: ReadonlySet<string>;
     matchesSearch: (item: Item, search: string) => boolean;
   },
 ): readonly PageTreeNode[] {
-  const { search, favorites, tag, collapsed, matchesSearch } = options;
-  const filtering = Boolean(search || tag || favorites);
+  const { search, favorites, tags, collapsed, matchesSearch } = options;
+  const filtering = Boolean(search || tags.length || favorites);
   if (!filtering) {
     return collapsed.size === 0 ? model.nodes : filterCollapsedNodes(model.nodes, collapsed);
   }
-  return filterMatchingNodes(model.nodes, { search, favorites, tag, matchesSearch });
+  return filterMatchingNodes(model.nodes, { search, favorites, tags, matchesSearch });
 }

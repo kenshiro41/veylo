@@ -31,24 +31,25 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
   );
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(false);
-  const [tag, setTag] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const openWorkspaces = (origin: HTMLButtonElement) => panel("workspaces", origin);
   const updateQuery: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
     setQuery(e.target.value);
   const clearQuery = () => setQuery("");
-  const clearTag = () => setTag("");
+  const clearTags = () => setTags([]);
   const tagTriggerRef = useRef<HTMLButtonElement>(null);
   const allNotesRef = useRef<HTMLButtonElement>(null);
   const manageTags = () => {
     if (tagTriggerRef.current) panel("tags", tagTriggerRef.current);
   };
-  const clearActiveTag = () => {
+  const clearActiveTag: ButtonClick = (event) => {
+    const tag = event.currentTarget.value;
     (tagTriggerRef.current ?? allNotesRef.current)?.focus();
-    clearTag();
+    setTags(tag ? tags.filter((value) => value !== tag) : []);
   };
   const showAllPages = () => {
     setFavorites(false);
-    setTag("");
+    clearTags();
     setQuery("");
   };
   const toggleFavorites = () => setFavorites(!favorites);
@@ -67,10 +68,10 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     favorites,
     showAllPages,
     toggleFavorites,
-    tag,
+    tags,
     choose,
-    setTag,
-    clearTag,
+    setTags,
+    clearTags,
     tagTriggerRef,
     manageTags,
     allNotesRef,
@@ -162,9 +163,9 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     favorites,
     showAllPages,
     toggleFavorites,
-    tag,
-    setTag,
-    clearTag,
+    tags,
+    setTags,
+    clearTags,
     tagTriggerRef,
     manageTags,
     allNotesRef,
@@ -198,17 +199,17 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
           <TemplateList choose={choose} panel={panel} readOnly={readOnly} />
           <SidebarTags
             manage={manageTags}
-            tag={tag}
-            setTag={setTag}
-            clearTag={clearTag}
+            tags={tags}
+            setTags={setTags}
+            clearTags={clearTags}
             triggerRef={tagTriggerRef}
           />
         </div>
-        <ActiveTagBar tag={tag} clearTag={clearActiveTag} />
+        <ActiveTagBar tags={tags} clearTag={clearActiveTag} />
         <PageTree
           query={query}
           favorites={favorites}
-          tag={tag}
+          tags={tags}
           shared={shared}
           readOnly={readOnly}
           choose={choose}

@@ -30,7 +30,7 @@ type PageTreeProps = {
   shared: boolean;
   query: string;
   favorites: boolean;
-  tag: string;
+  tags: string[];
   choose: (item: Item) => void;
   onAddPage: () => void;
   onDeletePage: (item: Item, origin: HTMLButtonElement) => void;
@@ -102,18 +102,18 @@ function toPageTreeRow(
   };
 }
 
-function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
+function usePageTree({ query, favorites, tags, choose }: PageTreeProps) {
   const selected = useVault((state) => state.selected);
   const uncachedPages = useVault((state) => state.uncachedPages);
   const treeItems = useVaultSelector(
     (state) => state.items,
-    (previous, next) => sameTreeItems(previous, next, Boolean(query), Boolean(tag)),
+    (previous, next) => sameTreeItems(previous, next, Boolean(query), tags.length > 0),
   );
   const tree = buildPageTree(treeItems);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const drag = usePageDrag(tree.pageById);
   const listRef = useRef<HTMLDivElement>(null);
-  const filtering = Boolean(query || tag || favorites);
+  const filtering = Boolean(query || tags.length || favorites);
   const search = query.toLowerCase();
 
   useEffect(() => {
@@ -128,14 +128,14 @@ function usePageTree({ query, favorites, tag, choose }: PageTreeProps) {
   const visible = filterVisibleNodes(tree, {
     search,
     favorites,
-    tag,
+    tags,
     collapsed,
     matchesSearch: matchesVaultPageSearch,
   });
   const selectedIndex = selected ? visible.findIndex((node) => node.item.id === selected) : -1;
   const currentItem = selectedIndex >= 0 ? visible[selectedIndex].item : undefined;
   const siblings = currentItem ? siblingTargets(tree, currentItem.id) : {};
-  const filterKey = `${favorites ? 1 : 0}:${tag}:${search}`;
+  const filterKey = JSON.stringify([favorites, tags, search]);
   const windowRange = usePageTreeWindow(listRef, {
     totalCount: visible.length,
     selectedIndex,

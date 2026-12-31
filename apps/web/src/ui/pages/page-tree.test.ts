@@ -516,7 +516,7 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
   expect(page.getByRole("listbox", { name: "タグで絞り込み" }).query()).toBeNull();
   const activeTag = page.getByTestId("active-tag-filter");
   await expect.element(activeTag).toBeVisible();
-  await activeTag.getByRole("button", { name: "解除", exact: true }).click();
+  await activeTag.getByRole("button", { name: /を解除$/ }).click();
   await expect.element(activeTag).not.toBeInTheDocument();
 });
 
@@ -631,7 +631,7 @@ it("aligns flat page rows with nav rows and streamlines search, empty state, swi
     .toBeVisible();
 });
 
-it("keeps tag selection, switching, and clearing reachable without pushing down pages even with 1000+ distinct tags and pages", async () => {
+it("keeps tag selection, individual removal, and clearing reachable without pushing down pages even with 1000+ distinct tags and pages", async () => {
   const items = Array.from({ length: 1050 }, (_, index) => ({
     ...createItem(),
     title: `Scale Page ${String(index).padStart(4, "0")}`,
@@ -708,10 +708,12 @@ it("keeps tag selection, switching, and clearing reachable without pushing down 
   await page.getByRole("combobox", { name: "タグフィルターを検索", exact: true }).fill("tag-0001");
   await page.getByRole("option", { name: "tag-0001", exact: true }).click();
   await expect.element(activeTag).toMatchTextContent(/#tag-0001/);
+  await expect.element(nav).toMatchTextContent(/見つかりませんでした/);
+  await activeTag.getByRole("button", { name: "#tag-0999 を解除" }).click();
   await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
   await expect.element(nav).not.toMatchTextContent(/Scale Page 0999/);
 
-  await activeTag.getByRole("button", { name: "解除", exact: true }).click();
+  await activeTag.getByRole("button", { name: /を解除$/ }).click();
   await expect.element(activeTag).not.toBeInTheDocument();
   await flushFrames();
   expect(scrollEl.scrollHeight).toBeGreaterThan(30000);
@@ -719,16 +721,43 @@ it("keeps tag selection, switching, and clearing reachable without pushing down 
   await expect.element(nav).toMatchTextContent(/Scale Page 0001/);
 });
 
-it("clears the active filter when the last use is renamed and keeps it clear if the name returns", async () => {
-  await seedUnlockedVault([{ ...createItem(), tags: ["draft"] }]);
+it("requires every selected tag and clears all filters together", async () => {
+  await seedUnlockedVault([
+    { ...createItem(), title: "Both", tags: ["work", "draft"] },
+    { ...createItem(), title: "Work only", tags: ["work"] },
+    { ...createItem(), title: "Draft only", tags: ["draft"] },
+  ]);
   mountSidebar();
-  await page.getByRole("button", { name: "タグ", exact: true }).click();
-  await page.getByRole("option", { name: "draft" }).click();
+  const toggle = page.getByRole("button", { name: "タグ", exact: true });
+  const nav = page.getByRole("navigation", { name: "ページ一覧" });
+  for (const name of ["work", "draft"]) {
+    await toggle.click();
+    await page.getByRole("option", { name, exact: true }).click();
+  }
+  await expect.element(nav).toMatchTextContent(/Both/);
+  await expect.element(nav).not.toMatchTextContent(/only/);
+  await page.getByTestId("active-tag-filter").getByRole("button", { name: "すべて解除" }).click();
+  await expect.element(toggle).toHaveFocus();
+  await expect.element(nav).toMatchTextContent(/Work only/);
+  await expect.element(nav).toMatchTextContent(/Draft only/);
+});
+
+it("drops only the renamed tag and keeps it cleared if the name returns", async () => {
+  await seedUnlockedVault([{ ...createItem(), tags: ["draft", "work"] }]);
+  mountSidebar();
+  const toggle = page.getByRole("button", { name: "タグ", exact: true });
+  for (const name of ["draft", "work"]) {
+    await toggle.click();
+    await page.getByRole("option", { name, exact: true }).click();
+  }
   const filter = page.getByTestId("active-tag-filter");
-  await expect.element(filter).toBeVisible();
   await updateTag("draft", "final");
-  await expect.element(filter).not.toBeInTheDocument();
+  await expect.element(filter).not.toMatchTextContent(/draft/);
   await updateTag("final", "draft");
+  await expect.element(filter).not.toMatchTextContent(/draft/);
+  await expect.element(filter).toMatchTextContent(/work/);
+  await toggle.click();
+  await page.getByRole("option", { name: "work（解除）" }).click();
   await expect.element(filter).not.toBeInTheDocument();
 });
 

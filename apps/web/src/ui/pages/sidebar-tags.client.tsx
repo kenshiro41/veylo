@@ -1,29 +1,50 @@
 import { useComboboxContext } from "@ariakit/react";
 import { shallow } from "@tanstack/react-store";
-import { type RefObject, useEffect } from "react";
+import { type ComponentProps, type RefObject, useEffect } from "react";
 import { useVault } from "@/application/vault.client";
 import { sortedTags } from "@/ui/hooks/use-vault-selector";
 import { SearchSelect } from "@/ui/primitives/select.client";
 import styles from "@/ui/pages/sidebar.module.css";
 
-export function ActiveTagBar({ tag, clearTag }: { tag: string; clearTag: () => void }) {
-  if (!tag) return null;
+export function ActiveTagBar({
+  tags,
+  clearTag,
+}: {
+  tags: string[];
+  clearTag: ComponentProps<"button">["onClick"];
+}) {
+  if (!tags.length) return null;
   return (
     <div className={styles.activeTagBar} data-testid="active-tag-filter">
-      <span className={styles.activeTagLabel} title={`#${tag}`}>
-        <span className={styles.tagHash} aria-hidden="true">
-          #
-        </span>
-        <span className={styles.tagName}>{tag}</span>
-      </span>
-      <button type="button" className={styles.clearTagButton} onClick={clearTag}>
-        解除
-      </button>
+      <div className={styles.activeTags}>
+        {tags.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            className={styles.activeTagLabel}
+            title={`#${tag}`}
+            aria-label={`#${tag} を解除`}
+            value={tag}
+            onClick={clearTag}
+          >
+            <span className={styles.tagHash} aria-hidden="true">
+              #
+            </span>
+            <span className={styles.tagName}>{tag}</span>
+            <span aria-hidden="true">×</span>
+          </button>
+        ))}
+      </div>
+      {tags.length > 1 && (
+        <button type="button" className={styles.clearTagButton} onClick={clearTag}>
+          すべて解除
+        </button>
+      )}
     </div>
   );
 }
 
-function TagFooter({ clearTag, manage }: { clearTag?: () => void; manage: () => void }) {
+function TagFooter({ clearTags, manage }: { clearTags?: () => void; manage: () => void }) {
   const combobox = useComboboxContext();
   const select = (action: () => void) => () => {
     combobox?.hide();
@@ -31,8 +52,8 @@ function TagFooter({ clearTag, manage }: { clearTag?: () => void; manage: () => 
   };
   return (
     <div className={styles.tagsFooter}>
-      {clearTag && (
-        <button type="button" className={styles.tagsFooterAction} onClick={select(clearTag)}>
+      {clearTags && (
+        <button type="button" className={styles.tagsFooterAction} onClick={select(clearTags)}>
           タグフィルターを解除
         </button>
       )}
@@ -43,25 +64,36 @@ function TagFooter({ clearTag, manage }: { clearTag?: () => void; manage: () => 
   );
 }
 
+function useTagOptions(tags: string[], setTags: (tags: string[]) => void) {
+  const available = useVault((state) => sortedTags(state.items), { compare: shallow });
+  useEffect(() => {
+    const remaining = tags.filter((tag) => available.includes(tag));
+    if (remaining.length !== tags.length) setTags(remaining);
+  }, [available, tags, setTags]);
+  const options = available.map((value) => ({
+    value,
+    label: tags.includes(value) ? `${value}（解除）` : value,
+  }));
+  const toggleTag = (tag: string) =>
+    setTags(tags.includes(tag) ? tags.filter((value) => value !== tag) : [...tags, tag]);
+  return { options, toggleTag };
+}
+
 export function SidebarTags({
-  tag,
-  setTag,
-  clearTag,
+  tags,
+  setTags,
+  clearTags,
   triggerRef,
   manage,
 }: {
   manage: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
-  tag: string;
-  setTag: (tag: string) => void;
-  clearTag: () => void;
+  tags: string[];
+  setTags: (tags: string[]) => void;
+  clearTags: () => void;
 }) {
-  const tags = useVault((state) => sortedTags(state.items), { compare: shallow });
-  useEffect(() => {
-    if (tag && !tags.includes(tag)) setTag("");
-  }, [tag, tags, setTag]);
-  if (!tags.length) return null;
-  const options = tags.map((value) => ({ value, label: value }));
+  const { options, toggleTag } = useTagOptions(tags, setTags);
+  if (!options.length) return null;
   const leading = (
     <span className={styles.tagHash} aria-hidden="true">
       #
@@ -69,10 +101,10 @@ export function SidebarTags({
   );
   const trailing = (
     <small className={styles.count} aria-hidden="true">
-      {tags.length}
+      {options.length}
     </small>
   );
-  const footer = <TagFooter clearTag={tag ? clearTag : undefined} manage={manage} />;
+  const footer = <TagFooter clearTags={tags.length ? clearTags : undefined} manage={manage} />;
   return (
     <SearchSelect
       className={styles.tagsSelect}
@@ -84,8 +116,8 @@ export function SidebarTags({
       triggerText="タグ"
       triggerTrailing={trailing}
       options={options}
-      value={tag}
-      onChange={setTag}
+      value=""
+      onChange={toggleTag}
       footer={footer}
     />
   );
