@@ -42,6 +42,7 @@ async function readCacheInstalledAt(name) {
   const parsed = raw ? Number(raw) : 0;
   return {
     name,
+    cache,
     committed: Boolean(root && root.headers.get("x-veylo-sw-committed") === "1"),
     installedAt: Number.isFinite(parsed) ? parsed : 0,
     hasRoot: Boolean(root),

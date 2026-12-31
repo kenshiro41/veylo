@@ -2,6 +2,10 @@ async function fetchValidatedAssetOnce(pathname, cacheMode) {
   const res = await fetch(
     new Request(new URL(pathname, self.location.origin).href, { cache: cacheMode }),
   );
+  return validateAssetResponse(pathname, res);
+}
+
+async function validateAssetResponse(pathname, res) {
   if (!isValidBasicResponse(res)) return null;
   if (!isValidContentType(pathname, res.headers.get("content-type"))) return null;
   const bytes = await res.arrayBuffer();
@@ -59,5 +63,12 @@ async function runBounded(items, limit, worker) {
       })(),
     );
   }
-  await Promise.all(runners);
+  try {
+    await Promise.all(runners);
+  } catch (error) {
+    // Stop assigning work and drain pending writes before staging cleanup.
+    index = items.length;
+    await Promise.allSettled(runners);
+    throw error;
+  }
 }

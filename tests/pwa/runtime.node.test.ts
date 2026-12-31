@@ -40,12 +40,14 @@ function runtime({
   clients = [],
   channel = MessageChannel,
   document = html,
+  assets = [known],
 }: {
   waiting?: Target;
   installing?: boolean;
   clients?: (Target & { id: string })[];
   channel?: typeof MessageChannel | null;
   document?: string;
+  assets?: string[];
 } = {}) {
   const storage = new Map<string, ReturnType<typeof memoryCache>>();
   function cache(name: string) {
@@ -100,10 +102,12 @@ function runtime({
     CACHE_PREFIX: "veylo-shell-",
     STAGING_PREFIX: staging,
     GENERATION: generation,
-    ASSETS: [known],
-    ASSET_SET: new Set([known]),
+    ASSETS: assets,
+    ASSET_SET: new Set(assets),
     OPTIONAL_ASSET_SET: new Set(optional),
-    ASSET_HASHES: Object.fromEntries([known, ...optional].map((path) => [path, digest("asset")])),
+    ASSET_HASHES: Object.fromEntries(
+      [...assets, ...optional].map((path) => [path, digest("asset")]),
+    ),
     SHELL_ASSET_PATH: "/shell.txt",
     SHELL_ASSETS: [known],
     HTML_HASH: digest(document),
@@ -228,6 +232,51 @@ it.for(["/device-approval", "/device-approval/token", "/api", "/api/pages", "/s/
     expect(sw.fetch).not.toHaveBeenCalled();
   },
 );
+
+it("reuses verified chunks from older committed shells without fetching them", async () => {
+  const sw = runtime();
+  sw.seed(shell(1), 1);
+  sw.seed(shell(2), 2);
+  sw.cache(shell(1)).entries.set(known, js("asset"));
+  sw.cache(shell(2)).entries.set(known, js("stale"));
+  await sw.install();
+  expect(sw.fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).toStrictEqual([
+    "/shell.txt",
+  ]);
+  expect(await sw.cache(active).entries.get(known)?.text()).toBe("asset");
+});
+
+it.for([
+  ["wrong hash", true, js("stale")],
+  ["wrong MIME", true, page("asset")],
+  ["uncommitted shell", false, js("asset")],
+] as const)("fetches a replacement for a cached chunk with %s", async ([, committed, response]) => {
+  const sw = runtime();
+  sw.seed(shell(1), 1, committed);
+  sw.cache(shell(1)).entries.set(known, response);
+  await sw.install();
+  expect(sw.fetch.mock.calls.map(([request]) => new URL(request.url).pathname)).toContain(known);
+  expect(await sw.cache(active).entries.get(known)?.text()).toBe("asset");
+});
+
+it("limits concurrent copies to six and drains failed copies without committing", async () => {
+  const assets = [known, ...Array.from({ length: 6 }, (_, i) => `/assets/chunk-${i}.js`)];
+  const sw = runtime({ assets });
+  const target = sw.cache(active);
+  const gate = Promise.withResolvers<void>();
+  const failed = Promise.withResolvers<void>();
+  target.put.mockReturnValueOnce(failed.promise).mockReturnValue(gate.promise);
+  const install = sw.install();
+  await vi.waitFor(() => expect(target.put).toHaveBeenCalledTimes(6));
+  failed.reject(new Error("quota"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect([...sw.storage.keys()].some((name) => name.startsWith(staging))).toBe(true);
+  gate.resolve();
+  await expect(install).rejects.toThrow("quota");
+  expect(target.put).toHaveBeenCalledTimes(6);
+  expect(target.put.mock.calls.map(([path]) => path)).not.toContain("/");
+  expect([...sw.storage.keys()]).toStrictEqual([active]);
+});
 
 it("commits verified HTML after retrying a stale chunk with reload and clears staging", async () => {
   const sw = runtime();
