@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { requireValue } from "@veylo/shared";
 import { buildSignedRotationFixture } from "../../../tests/fixtures/workspace-rotation";
 import {
+  computeDeviceFingerprint,
   createWorkspaceKeyGrants,
   decryptItem,
   decryptWorkspaceName,
@@ -315,12 +316,21 @@ describe("workspace-grants crypto", () => {
           recipients: [{ ...f.recipient, membershipId: crypto.randomUUID() }],
         }),
       ).toBe(false);
-      expect(
-        await verifyWorkspaceCheckpoint({
-          ...f.checkpoint,
-          recipients: [{ ...f.recipient, keyFingerprint: outsider.fingerprint }],
-        }),
-      ).toBe(false);
+      const recipients = [f.recipient];
+      for (let i = 0; i < 4; i++) {
+        const deviceId = crypto.randomUUID();
+        const keyFingerprint = await computeDeviceFingerprint(
+          deviceId,
+          f.recipient.signPublicKey,
+          f.recipient.encryptPublicKey,
+        );
+        recipients.push({ ...f.recipient, deviceId, keyFingerprint });
+      }
+      const sign = () =>
+        signWorkspaceCheckpoint(f.ownerDevice.signPrivateKey, { ...f.body, recipients });
+      expect(await verifyWorkspaceCheckpoint(await sign())).toBe(true);
+      recipients[4].keyFingerprint = outsider.fingerprint;
+      expect(await verifyWorkspaceCheckpoint(await sign())).toBe(false);
 
       await expect(
         openWorkspaceKeyGrant({

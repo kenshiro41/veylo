@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { encryptedItemSchema, type EncryptedItem, type Envelope } from "@veylo/shared";
 import { decodeItemPayload, encodeItemPayload } from "./payload";
-import { encoder, random, aes, seal, open } from "./primitives";
+import { decoder, encoder, random, aes, seal, open } from "./primitives";
 
 const itemAAD = (
   e: Pick<
@@ -47,9 +47,7 @@ export async function decryptPageMetadata(
   ref: PageMetadataRef & { navigation: Envelope & { purged?: true } },
 ): Promise<unknown> {
   return JSON.parse(
-    new TextDecoder().decode(
-      await open(key, ref.navigation, pageMetadataAAD(ref, ref.navigation.purged)),
-    ),
+    decoder.decode(await open(key, ref.navigation, pageMetadataAAD(ref, ref.navigation.purged))),
   );
 }
 export async function encryptItem(

@@ -8,6 +8,20 @@ import type { OpenPanel } from "@/ui/panel";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import styles from "@/ui/editor/document.module.css";
 
+type DocumentActionsProps = {
+  item: DocumentItem;
+  panel: OpenPanel;
+  readOnly: boolean;
+  workspaceWritable: boolean;
+  docReady: boolean;
+  searchOpen: boolean;
+  searchTriggerRef: RefObject<HTMLButtonElement | null>;
+  onToggleSearch: () => void;
+  outlineOpen: boolean;
+  outlineTriggerRef: RefObject<HTMLButtonElement | null>;
+  onToggleOutline: () => void;
+};
+
 function useDocumentActionsModel(item: DocumentItem, panel: OpenPanel) {
   const favorite = () =>
     run(() => updatePage(item.id, (current) => ({ favorite: !current.favorite })));
@@ -23,6 +37,59 @@ function useDocumentActionsModel(item: DocumentItem, panel: OpenPanel) {
   return { favorite, toggleLock, history, duplicate, saveAsTemplate, remove };
 }
 
+function WritableDocumentActions({
+  item,
+  docReady,
+  onToggleLock,
+  onFavorite,
+  onSaveAsTemplate,
+  onDuplicate,
+}: {
+  item: DocumentItem;
+  docReady: boolean;
+  onToggleLock: () => void;
+  onFavorite: () => void;
+  onSaveAsTemplate: () => void;
+  onDuplicate: () => void;
+}) {
+  return (
+    <>
+      <IconButton
+        name={item.locked ? "lock" : "unlock"}
+        size="row"
+        label={item.locked ? "ページのロックを解除" : "ページをロック"}
+        active={item.locked}
+        aria-pressed={item.locked}
+        onClick={onToggleLock}
+      />
+      <IconButton
+        name="star"
+        size="row"
+        label="お気に入りに切り替え"
+        active={item.favorite}
+        aria-pressed={item.favorite}
+        onClick={onFavorite}
+      />
+      {!item.template && (
+        <IconButton
+          name="template"
+          size="row"
+          label="テンプレートとして保存"
+          disabled={!docReady}
+          onClick={onSaveAsTemplate}
+        />
+      )}
+      <IconButton
+        name="copy"
+        size="row"
+        label="ページを複製"
+        disabled={!docReady}
+        onClick={onDuplicate}
+      />
+    </>
+  );
+}
+
 export function DocumentActions({
   item,
   panel,
@@ -32,21 +99,25 @@ export function DocumentActions({
   searchOpen,
   searchTriggerRef,
   onToggleSearch,
-}: {
-  item: DocumentItem;
-  panel: OpenPanel;
-  readOnly: boolean;
-  workspaceWritable: boolean;
-  docReady: boolean;
-  searchOpen: boolean;
-  searchTriggerRef: RefObject<HTMLButtonElement | null>;
-  onToggleSearch: () => void;
-}) {
+  outlineOpen,
+  outlineTriggerRef,
+  onToggleOutline,
+}: DocumentActionsProps) {
   const { favorite, toggleLock, history, duplicate, saveAsTemplate, remove } =
     useDocumentActionsModel(item, panel);
   return (
     <div className={styles.actions}>
       <DocumentBadges item={item} />
+      <IconButton
+        ref={outlineTriggerRef}
+        name="toc"
+        size="row"
+        label="アウトライン"
+        active={outlineOpen}
+        aria-expanded={outlineOpen}
+        aria-controls="document-outline-panel"
+        onClick={onToggleOutline}
+      />
       <IconButton
         ref={searchTriggerRef}
         name="search"
@@ -58,40 +129,14 @@ export function DocumentActions({
         onClick={onToggleSearch}
       />
       {workspaceWritable && (
-        <>
-          <IconButton
-            name={item.locked ? "lock" : "unlock"}
-            size="row"
-            label={item.locked ? "ページのロックを解除" : "ページをロック"}
-            active={item.locked}
-            aria-pressed={item.locked}
-            onClick={toggleLock}
-          />
-          <IconButton
-            name="star"
-            size="row"
-            label="お気に入りに切り替え"
-            active={item.favorite}
-            aria-pressed={item.favorite}
-            onClick={favorite}
-          />
-          {!item.template && (
-            <IconButton
-              name="template"
-              size="row"
-              label="テンプレートとして保存"
-              disabled={!docReady}
-              onClick={saveAsTemplate}
-            />
-          )}
-          <IconButton
-            name="copy"
-            size="row"
-            label="ページを複製"
-            disabled={!docReady}
-            onClick={duplicate}
-          />
-        </>
+        <WritableDocumentActions
+          item={item}
+          docReady={docReady}
+          onToggleLock={toggleLock}
+          onFavorite={favorite}
+          onSaveAsTemplate={saveAsTemplate}
+          onDuplicate={duplicate}
+        />
       )}
       <MarkdownAction pageId={item.id} />
       {workspaceWritable && <ShareAction pageId={item.id} />}

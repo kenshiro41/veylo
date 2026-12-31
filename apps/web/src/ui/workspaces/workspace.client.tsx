@@ -137,9 +137,9 @@ function useWorkspaceLayout({
     useVault.setState({ selected: item.id });
     menu.store.hide();
   };
-  const openPanel: SidebarPanel = (next, origin) => {
+  const openPanel: SidebarPanel = (next, origin, targetPageId) => {
     menu.hideForPanel();
-    panel(next, { origin });
+    panel(next, { origin, targetPageId });
   };
   const openQuickOpen = (event: MouseEvent<HTMLButtonElement>) => {
     panel("quick-open", { origin: event.currentTarget });

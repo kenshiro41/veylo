@@ -87,6 +87,19 @@ it("rotates VMKs while keeping encrypted history decryptable", async () => {
   expect(next.vaults[0].keyVersion).toBe(2);
   expect(await decryptItem(itemKey(keys, item), item)).toBe("history");
 });
+it("rejects a valid backup manifest with an undecryptable attachment in a later batch", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const assets = await Promise.all(
+    Array.from({ length: 5 }, () => encryptAttachment(key, vault.id, 1, new Uint8Array([1]))),
+  );
+  assets[4].content = assets[0].content;
+  const backup = await createBackup(initial.bundle, initial.keys, [], assets);
+  await expect(verifyBackup(backup, initial.recoveryKey)).rejects.toMatchObject({
+    name: "OperationError",
+  });
+});
+
 it("authenticates a complete backup including encrypted attachments", async () => {
   const v = initial.bundle.vaults[0];
   const key = requireValue(initial.keys.get(v.id));
@@ -189,22 +202,23 @@ it("authenticates a complete backup including encrypted attachments", async () =
       ],
     ),
   ).rejects.toThrow("確定ページ情報");
-  await expect(
-    createBackup(
-      initial.bundle,
-      initial.keys,
-      [item],
-      [asset],
-      [],
-      [
-        {
-          id: item.revisionId,
-          baseVersion: 3,
-          confirmed: { item: { ...item, updatedAt: item.updatedAt + 1 }, version: 3 },
-        },
-      ],
-    ),
-  ).rejects.toThrow("確定ページ情報");
+  for (const changed of [
+    { ...item, updatedAt: item.updatedAt + 1 },
+    { ...item, content: confirmed.content },
+    { ...item, wrappedKey: confirmed.wrappedKey },
+    { ...item, navigation: { ...item.wrappedKey, purged: true as const } },
+  ]) {
+    await expect(
+      createBackup(
+        initial.bundle,
+        initial.keys,
+        [item],
+        [asset],
+        [],
+        [{ id: item.revisionId, baseVersion: 3, confirmed: { item: changed, version: 3 } }],
+      ),
+    ).rejects.toThrow("確定ページ情報");
+  }
   await expect(
     createBackup(
       initial.bundle,

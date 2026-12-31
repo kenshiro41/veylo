@@ -89,26 +89,48 @@ export type TocHeadingEntry = {
   duplicateIndex: number;
 };
 
-function inlinePartText(part: unknown): string {
+export type ExtractHeadingsOptions = {
+  maxLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+  resolveMentionTitle?: (pageId: string, fallbackTitle: string) => string;
+};
+
+function resolveMentionInlineText(
+  props: Record<string, unknown>,
+  resolveMentionTitle?: (pageId: string, fallbackTitle: string) => string,
+): string {
+  const fallback = typeof props.fallbackTitle === "string" ? props.fallbackTitle : "";
+  const pageId = typeof props.pageId === "string" ? props.pageId : "";
+  const resolved = resolveMentionTitle && pageId ? resolveMentionTitle(pageId, fallback) : fallback;
+  return resolved.trim() ? resolved : "";
+}
+
+function inlinePartText(
+  part: unknown,
+  resolveMentionTitle?: (pageId: string, fallbackTitle: string) => string,
+): string {
   if (typeof part === "string") return part;
   if (!isRecord(part)) return "";
   if (typeof part.text === "string") return part.text;
   if (part.type === "pageMention" && isRecord(part.props)) {
-    const fallback = part.props.fallbackTitle;
-    return typeof fallback === "string" && fallback.trim() ? fallback : "";
+    return resolveMentionInlineText(part.props, resolveMentionTitle);
   }
   if (part.type === "inlineMath" && isRecord(part.props)) {
     const latex = part.props.latex;
     return typeof latex === "string" && latex.trim() ? latex : "";
   }
-  return Array.isArray(part.content) ? extractPlainInlineText(part.content) : "";
+  return Array.isArray(part.content)
+    ? extractPlainInlineText(part.content, resolveMentionTitle)
+    : "";
 }
 
-function extractPlainInlineText(value: unknown): string {
+function extractPlainInlineText(
+  value: unknown,
+  resolveMentionTitle?: (pageId: string, fallbackTitle: string) => string,
+): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
   let out = "";
-  for (const part of value) out += inlinePartText(part);
+  for (const part of value) out += inlinePartText(part, resolveMentionTitle);
   return out;
 }
 
@@ -125,18 +147,37 @@ type RawHeading = {
   text: string;
 };
 
-function collectHeadings(blocks: readonly unknown[], out: RawHeading[]): void {
+function extractHeadingNode(
+  candidate: Record<string, unknown>,
+  options: {
+    maxLevel: number;
+    resolveMentionTitle?: (pageId: string, fallbackTitle: string) => string;
+  },
+): RawHeading | null {
+  if (candidate.type !== "heading" || typeof candidate.id !== "string" || !candidate.id) {
+    return null;
+  }
+  const props = isRecord(candidate.props) ? candidate.props : {};
+  const level = clampHeadingLevel(props.level);
+  if (level > options.maxLevel) return null;
+  const text = extractPlainInlineText(candidate.content, options.resolveMentionTitle).trim();
+  return text ? { id: candidate.id, level, text } : null;
+}
+
+function collectHeadings(
+  blocks: readonly unknown[],
+  out: RawHeading[],
+  options: {
+    maxLevel: number;
+    resolveMentionTitle?: (pageId: string, fallbackTitle: string) => string;
+  },
+): void {
   for (const candidate of blocks) {
     if (!isRecord(candidate)) continue;
-    if (candidate.type === "heading" && typeof candidate.id === "string" && candidate.id) {
-      const props = isRecord(candidate.props) ? candidate.props : {};
-      const text = extractPlainInlineText(candidate.content).trim();
-      if (text) {
-        out.push({ id: candidate.id, level: clampHeadingLevel(props.level), text });
-      }
-    }
+    const heading = extractHeadingNode(candidate, options);
+    if (heading) out.push(heading);
     if (Array.isArray(candidate.children) && candidate.children.length > 0) {
-      collectHeadings(candidate.children, out);
+      collectHeadings(candidate.children, out, options);
     }
   }
 }
@@ -145,9 +186,15 @@ function collectHeadings(blocks: readonly unknown[], out: RawHeading[]): void {
  * Derive a live, pure table-of-contents list from document blocks.
  * Tracks nesting depth monotonically (handles skipped heading levels) and marks duplicate titles.
  */
-export function extractDocumentHeadings(blocks: readonly unknown[]): TocHeadingEntry[] {
+export function extractDocumentHeadings(
+  blocks: readonly unknown[],
+  options?: ExtractHeadingsOptions,
+): TocHeadingEntry[] {
   const raw: RawHeading[] = [];
-  collectHeadings(blocks, raw);
+  collectHeadings(blocks, raw, {
+    maxLevel: options?.maxLevel ?? 6,
+    resolveMentionTitle: options?.resolveMentionTitle,
+  });
   const stack: number[] = [];
   const counts = new Map<string, number>();
   const entries: TocHeadingEntry[] = [];

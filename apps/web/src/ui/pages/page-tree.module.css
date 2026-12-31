@@ -120,9 +120,17 @@
   padding: var(--space-1) var(--space-2);
 }
 
-.link:hover {
+.link:hover,
+.entry:hover .link:not(.linkSelected),
+.entry[data-menu-open="true"] .link:not(.linkSelected) {
   background: var(--hover);
   color: var(--ink);
+}
+
+.entry:hover .linkEditable,
+.entry:focus-within .linkEditable,
+.entry[data-menu-open="true"] .linkEditable {
+  padding-right: calc(var(--control-sm) + var(--space-1));
 }
 
 .linkSelected {
@@ -190,6 +198,92 @@
   transform: rotate(90deg);
 }
 
+.menuTrigger {
+  position: absolute;
+  top: 50%;
+  right: var(--space-0-5);
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.entry:hover .menuTrigger,
+.entry:focus-within .menuTrigger,
+.entry[data-menu-open="true"] .menuTrigger,
+.menuTrigger:focus-visible,
+.menuTrigger[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.rowMenu {
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: min(192px, 100cqi);
+  max-width: min(260px, 100cqi);
+  padding: var(--space-1);
+  background: var(--paper);
+  border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  outline: none;
+}
+
+.rowMenuItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-row);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  cursor: pointer;
+  outline: none;
+}
+
+.rowMenuItem svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.rowMenuItem:hover:not([aria-disabled="true"]) {
+  background: var(--hover);
+}
+
+.rowMenuItem[data-active-item]:not([aria-disabled="true"]) {
+  background: var(--wash);
+  color: var(--accent);
+}
+
+.rowMenuItem[data-active-item]:not([aria-disabled="true"]) svg {
+  color: var(--accent);
+}
+
+.rowMenuItem[aria-disabled="true"] {
+  opacity: var(--disabled-opacity);
+  cursor: not-allowed;
+}
+
+.rowMenuItemDanger,
+.rowMenuItemDanger svg {
+  color: var(--danger);
+}
+
+.rowMenuItemDanger[data-active-item]:not([aria-disabled="true"]),
+.rowMenuItemDanger[data-active-item]:not([aria-disabled="true"]) svg {
+  background: var(--hover);
+  color: var(--danger);
+}
+
+.rowMenuSeparator {
+  height: var(--border-width);
+  margin: var(--space-1);
+  border: 0;
+  background: var(--line);
+}
+
 .emptyBlock {
   display: flex;
   flex-direction: column;
@@ -231,6 +325,33 @@
   color: var(--ink);
 }
 
+@media (hover: none), (pointer: coarse) {
+  .entryEditable {
+    display: flex;
+    align-items: center;
+  }
+
+  .entryEditable .link {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+
+  .entry:hover .linkEditable,
+  .entry:focus-within .linkEditable,
+  .entry[data-menu-open="true"] .linkEditable {
+    padding-right: var(--space-2);
+  }
+
+  .menuTrigger {
+    position: static;
+    transform: none;
+    opacity: 1;
+    width: var(--control-touch);
+    height: var(--control-touch);
+  }
+}
+
 @media (pointer: coarse) {
   .tree {
     --tree-indent: 12px;
@@ -238,7 +359,18 @@
   }
 
   .link,
-  .emptyCreate {
+  .emptyCreate,
+  .rowMenuItem {
     min-height: var(--control-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .rowMenu {
+    border-color: CanvasText;
+  }
+
+  .rowMenuItem[data-active-item] {
+    outline: var(--focus-ring) solid Highlight;
   }
 }

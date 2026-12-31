@@ -1,4 +1,14 @@
 import { useEffect } from "react";
+import type * as Y from "yjs";
+import { isMemberTarget, memberLabel } from "@/application/pages/member-mention.client";
+import { resolvePageMentionDisplay } from "@/application/pages/page-links-model";
+import { useVault } from "@/application/vault.client";
+import {
+  extractOutlineHeadings,
+  type OutlineHeadingEntry,
+  outlineEntriesEqual,
+} from "@/ui/editor/document-outline";
+import { type EditorOutlineTarget } from "@/ui/editor/document-outline-dom.client";
 import type { VeyloEditor } from "@/ui/editor/editor-commands.client";
 import { setEditorTextSelection } from "@/ui/editor/editor-table-context.client";
 import type { EditorReplaceTarget } from "@/ui/editor/page-find-dom.client";
@@ -97,4 +107,60 @@ export function useEditorBodyHandle(
       onBodySelectionChange({ anchor, head });
     }, true);
   }, [editor, onBodySelectionChange]);
+}
+
+function resolveOutlineMentionTitle(pageId: string, fallbackTitle: string): string {
+  const vaultState = useVault.getState();
+  if (isMemberTarget(pageId)) return memberLabel(vaultState, pageId);
+  const items = vaultState.phase === "open" ? vaultState.items : [];
+  return resolvePageMentionDisplay({ pageId, fallbackTitle }, items).title;
+}
+
+export function useEditorOutlineTarget(
+  editor: VeyloEditor,
+  doc: Y.Doc,
+  onOutlineTargetChange?: (target: EditorOutlineTarget | null) => void,
+) {
+  useEffect(() => {
+    if (!onOutlineTargetChange) return;
+    let cachedHeadings: OutlineHeadingEntry[] = [];
+    const target: EditorOutlineTarget = {
+      getHeadings: () => {
+        const next = extractOutlineHeadings(editor.document, resolveOutlineMentionTitle);
+        if (!outlineEntriesEqual(cachedHeadings, next)) {
+          cachedHeadings = next;
+        }
+        return cachedHeadings;
+      },
+      subscribe: (listener) => {
+        let scheduled = false;
+        let active = true;
+        const notify = () => {
+          if (scheduled || !active) return;
+          scheduled = true;
+          queueMicrotask(() => {
+            scheduled = false;
+            if (active) listener();
+          });
+        };
+        const unsubscribeEditor = editor.onChange(notify, true);
+        doc.on("afterTransaction", notify);
+        return () => {
+          active = false;
+          unsubscribeEditor();
+          doc.off("afterTransaction", notify);
+        };
+      },
+      getHeadingElement: (headingId) => {
+        if (!editor.domElement) return null;
+        return (
+          Array.from(editor.domElement.querySelectorAll<HTMLElement>("[data-id]")).find(
+            (el) => el.dataset.id === headingId,
+          ) ?? null
+        );
+      },
+    };
+    onOutlineTargetChange(target);
+    return () => onOutlineTargetChange(null);
+  }, [doc, editor, onOutlineTargetChange]);
 }
