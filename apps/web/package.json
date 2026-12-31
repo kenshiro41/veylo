@@ -8,14 +8,14 @@
     "test:storybook": "playwright test --config storybook/playwright.config.ts"
   },
   "dependencies": {
-    "@ariakit/react": "0.4.44",
-    "@blocknote/ariakit": "0.58.0",
-    "@blocknote/core": "0.58.0",
-    "@blocknote/react": "0.58.0",
+    "@ariakit/react": "0.4.45",
+    "@blocknote/ariakit": "0.59.0",
+    "@blocknote/core": "0.59.0",
+    "@blocknote/react": "0.59.0",
     "@simplewebauthn/browser": "catalog:",
     "@tanstack/react-query": "5.108.9",
-    "@tanstack/react-router": "1.171.0",
-    "@tanstack/react-start": "1.170.1",
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-start": "1.170.3",
     "@tanstack/react-store": "0.11.4",
     "@veylo/api": "workspace:*",
     "@veylo/api-client": "workspace:*",
@@ -37,13 +37,13 @@
     "yjs": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.72.2",
-    "@storybook/addon-a11y": "11.0.7",
-    "@storybook/addon-docs": "11.0.7",
-    "@storybook/react-vite": "11.0.7",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@storybook/addon-a11y": "11.1.0",
+    "@storybook/addon-docs": "11.1.0",
+    "@storybook/react-vite": "11.1.0",
     "@vitejs/plugin-react": "catalog:",
-    "oxc-transform-react": "0.163.0",
-    "storybook": "11.0.7",
+    "oxc-transform-react": "0.164.0",
+    "storybook": "11.1.0",
     "vite": "catalog:"
   }
 }

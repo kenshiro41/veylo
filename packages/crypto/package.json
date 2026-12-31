@@ -6,7 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@noble/post-quantum": "0.8.0",
+    "@noble/post-quantum": "0.8.1",
     "@veylo/shared": "workspace:*",
     "fflate": "catalog:",
     "valibot": "catalog:"
