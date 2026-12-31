@@ -192,25 +192,35 @@ it("caches search text by Item identity and invalidates on update, delete, prune
 it("indexes pageMention nodes using live page titles and invalidates when target page is renamed", () => {
   const index = new PageSearchIndex();
   const target = { ...createItem(), title: "初期タイトル" };
+  let reads = 0;
   const source = {
     ...createItem(),
     title: "参照元",
-    blocks: [
-      {
-        type: "paragraph",
-        content: [
-          {
-            type: "pageMention",
-            props: { pageId: target.id, fallbackTitle: "古いフォールバック" },
-          },
-        ],
-      },
-    ],
+    get blocks() {
+      reads++;
+      return [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "pageMention",
+              props: { pageId: target.id, fallbackTitle: "古いフォールバック" },
+            },
+          ],
+        },
+      ];
+    },
   };
 
   const initialLookup = buildPageTitleLookup([source, target]);
   expect(index.matches(source, "初期タイトル", initialLookup)).toBe(true);
   expect(index.matches(source, "古いフォールバック", initialLookup)).toBe(false);
+
+  const edited = { ...target, blocks: [{ type: "paragraph", content: "edited" }] };
+  const editedLookup = buildPageTitleLookup([source, edited]);
+  expect(index.matches(source, "初期タイトル", editedLookup)).toBe(true);
+  expect(reads).toBe(1);
+  expect(index.matches(edited, "edited", editedLookup)).toBe(true);
 
   const renamedTarget = { ...target, title: "改名後のタイトル" };
   const renamedLookup = buildPageTitleLookup([source, renamedTarget]);

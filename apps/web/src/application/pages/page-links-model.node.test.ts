@@ -275,14 +275,18 @@ describe("derivePageBacklinks and PageBacklinkIndex", () => {
     );
 
     const index = new PageBacklinkIndex();
-    const cached = index.derive({
+    const input = {
       items,
       uncachedIds,
       targetPageId: target.id,
       currentWorkspaceId: wsId,
-    });
+    };
+    const cached = index.derive(input);
     expect(cached).toStrictEqual(direct);
     expect(index.size).toBe(2);
+    expect(index.derive({ ...input })).toBe(cached);
+    expect(index.derive({ ...input, uncachedIds: new Set() }).uncachedCount).toBe(0);
+    expect(index.derive({ ...input, targetPageId: root.id }).entries).toStrictEqual([]);
 
     // Updating child item identity invalidates its cached outgoing links immediately.
     const childWithoutLink = { ...child, blocks: [{ type: "paragraph", content: "リンク解除" }] };
