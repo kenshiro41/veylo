@@ -108,9 +108,16 @@ export const criticalTargets: CriticalTarget[] = [
   },
   {
     "file": "packages/crypto/src/primitives.ts",
-    "snippet": "if (encode(bytes) !== value)",
+    "snippet": "if (typeof value !== \"string\" || /[^A-Za-z0-9_-]/.test(value))",
     "mutator": "ConditionalExpression",
-    "original": "encode(bytes) !== value",
+    "original": "typeof value !== \"string\" || /[^A-Za-z0-9_-]/.test(value)",
+    "replacement": "false"
+  },
+  {
+    "file": "packages/crypto/src/primitives.ts",
+    "snippet": "if (BASE64URL.indexOf(value.charAt(value.length - 1)) & ((1 << unusedBits) - 1))",
+    "mutator": "ConditionalExpression",
+    "original": "BASE64URL.indexOf(value.charAt(value.length - 1)) & ((1 << unusedBits) - 1)",
     "replacement": "false"
   },
   {

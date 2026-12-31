@@ -13,6 +13,7 @@ import {
 import { checkedObject } from "@veylo/shared/validation";
 import {
   aes,
+  decoder,
   encoder,
   itemKey,
   open,
@@ -165,7 +166,7 @@ export async function decryptAccountDisplayName(
       keys.get(`${vault.id}:${versions[index]}`) ?? (index === 0 ? keys.get(vault.id) : undefined);
     if (!key) continue;
     try {
-      const plaintext = new TextDecoder().decode(await open(key, encrypted, aad));
+      const plaintext = decoder.decode(await open(key, encrypted, aad));
       return v.parse(accountDisplayNameSchema, plaintext);
     } catch (error) {
       if (
@@ -208,7 +209,7 @@ export async function decryptAccountAvatarRef(
       keys.get(`${vault.id}:${versions[index]}`) ?? (index === 0 ? keys.get(vault.id) : undefined);
     if (!key) continue;
     try {
-      const plaintext = new TextDecoder().decode(await open(key, encrypted, aad));
+      const plaintext = decoder.decode(await open(key, encrypted, aad));
       return v.parse(accountAvatarRefSchema, JSON.parse(plaintext));
     } catch (error) {
       if (
@@ -333,7 +334,7 @@ export async function decryptWorkspaceMemberProfile(
     }),
   );
   try {
-    return v.parse(workspaceProfilePayloadSchema, JSON.parse(new TextDecoder().decode(bytes)));
+    return v.parse(workspaceProfilePayloadSchema, JSON.parse(decoder.decode(bytes)));
   } finally {
     bytes.fill(0);
   }

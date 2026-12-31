@@ -46,7 +46,10 @@ function checkpointBodyFromSigned(checkpoint: WorkspaceCheckpoint): WorkspaceChe
 }
 
 export async function workspaceCheckpointDigest(body: WorkspaceCheckpointBody): Promise<string> {
-  const transcript = workspaceCheckpointTranscript(body);
+  return digestTranscript(workspaceCheckpointTranscript(body));
+}
+
+async function digestTranscript(transcript: string) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(transcript)));
   return v.parse(fingerprintSchema, encode(digest));
 }
@@ -78,36 +81,45 @@ function hasUniqueMembersAndMatchingRecipients(body: WorkspaceCheckpointBody): b
   return true;
 }
 
+const FINGERPRINT_BATCH_SIZE = 4;
+
+async function matchingFingerprints(
+  body: WorkspaceCheckpointBody,
+  fingerprint: typeof computeDeviceFingerprint,
+) {
+  const devices = [
+    {
+      deviceId: body.ownerDeviceId,
+      signPublicKey: body.ownerSignPublicKey,
+      encryptPublicKey: body.ownerEncryptPublicKey,
+      keyFingerprint: body.ownerKeyFingerprint,
+    },
+    ...body.recipients,
+  ];
+  for (let i = 0; i < devices.length; i += FINGERPRINT_BATCH_SIZE) {
+    const batch = devices.slice(i, i + FINGERPRINT_BATCH_SIZE);
+    const matches = await Promise.all(
+      batch.map(
+        async (device) =>
+          device.keyFingerprint ===
+          (await fingerprint(device.deviceId, device.signPublicKey, device.encryptPublicKey)),
+      ),
+    );
+    if (matches.includes(false)) return false;
+  }
+  return true;
+}
+
 export async function verifyHistoricalCheckpoint(checkpoint: WorkspaceCheckpoint) {
   if (checkpoint.suite === WORKSPACE_GRANT_SUITE) return verifyWorkspaceCheckpoint(checkpoint);
   const parsed = v.safeParse(historicalCheckpointSchema, checkpoint);
   if (!parsed.success || !hasUniqueMembersAndMatchingRecipients(parsed.output)) return false;
   const prior = parsed.output;
   try {
-    for (const r of [
-      ...prior.recipients,
-      {
-        deviceId: prior.ownerDeviceId,
-        signPublicKey: prior.ownerSignPublicKey,
-        encryptPublicKey: prior.ownerEncryptPublicKey,
-        keyFingerprint: prior.ownerKeyFingerprint,
-      },
-    ]) {
-      const binding = JSON.stringify([
-        "veylo",
-        1,
-        "device-binding",
-        r.deviceId,
-        r.signPublicKey,
-        r.encryptPublicKey,
-      ]);
-      if (
-        encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(binding)))) !==
-        r.keyFingerprint
-      ) {
-        return false;
-      }
-    }
+    const valid = await matchingFingerprints(prior, (id, sign, encrypt) =>
+      digestTranscript(JSON.stringify(["veylo", 1, "device-binding", id, sign, encrypt])),
+    );
+    if (!valid) return false;
     return await verifyClassical(
       prior.ownerSignPublicKey,
       prior.signature,
@@ -119,34 +131,21 @@ export async function verifyHistoricalCheckpoint(checkpoint: WorkspaceCheckpoint
   }
 }
 
+async function verifiedCheckpointTranscript(checkpoint: WorkspaceCheckpoint) {
+  if (!hasUniqueMembersAndMatchingRecipients(checkpoint)) return null;
+  if (!(await matchingFingerprints(checkpoint, computeDeviceFingerprint))) return null;
+  const transcript = workspaceCheckpointTranscript(checkpoint);
+  const valid = await verifyDeviceSignature(
+    checkpoint.ownerSignPublicKey,
+    checkpoint.signature,
+    transcript,
+  );
+  return valid ? transcript : null;
+}
+
 export async function verifyWorkspaceCheckpoint(checkpoint: WorkspaceCheckpoint): Promise<boolean> {
   const parsed = v.safeParse(workspaceCheckpointSchema, checkpoint);
-  if (!parsed.success) return false;
-  const body = checkpointBodyFromSigned(parsed.output);
-  if (!hasUniqueMembersAndMatchingRecipients(body)) return false;
-  if (
-    body.ownerKeyFingerprint !==
-    (await computeDeviceFingerprint(
-      body.ownerDeviceId,
-      body.ownerSignPublicKey,
-      body.ownerEncryptPublicKey,
-    ))
-  ) {
-    return false;
-  }
-  for (const r of body.recipients) {
-    const fingerprint = await computeDeviceFingerprint(
-      r.deviceId,
-      r.signPublicKey,
-      r.encryptPublicKey,
-    );
-    if (fingerprint !== r.keyFingerprint) return false;
-  }
-  return verifyDeviceSignature(
-    parsed.output.ownerSignPublicKey,
-    parsed.output.signature,
-    workspaceCheckpointTranscript(body),
-  );
+  return parsed.success && (await verifiedCheckpointTranscript(parsed.output)) !== null;
 }
 
 export async function rotateWorkspaceForMembers(
@@ -312,7 +311,8 @@ export async function openWorkspaceKeyGrant(params: {
 }) {
   const parsed = v.parse(workspaceKeyGrantSchema, params.grant);
   assertGrantMatchesRecipientAndOwner({ ...params, grant: parsed });
-  if (!(await verifyWorkspaceCheckpoint(parsed.checkpoint))) {
+  const transcript = await verifiedCheckpointTranscript(parsed.checkpoint);
+  if (transcript === null) {
     throw new Error("ワークスペース鍵配布チェックポイントの署名を検証できません");
   }
   const listed = parsed.checkpoint.recipients.find(
@@ -325,9 +325,7 @@ export async function openWorkspaceKeyGrant(params: {
       r.encryptPublicKey === params.targetDevice.encryptPublicKey,
   );
   if (!listed) throw new Error("配布チェックポイントに自端末が含まれていません");
-  const checkpointDigest = await workspaceCheckpointDigest(
-    checkpointBodyFromSigned(parsed.checkpoint),
-  );
+  const checkpointDigest = await digestTranscript(transcript);
   const validSig = await verifyDeviceSignature(
     parsed.approverSignPublicKey,
     parsed.signature,
