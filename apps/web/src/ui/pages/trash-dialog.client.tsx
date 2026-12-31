@@ -11,6 +11,7 @@ import { formatDateTime } from "@/ui/format-date-time";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import styles from "@/ui/pages/page-list.module.css";
 import surface from "@/ui/primitives/surface.module.css";
@@ -28,11 +29,13 @@ function useTrashModel() {
       ),
   );
   const [entries, setEntries] = useState<Entry[]>();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"load" | "action">();
+  const retry = () => setFailure(undefined);
   const [target, setTarget] = useState<Target>();
   const online = usePurgeAvailable();
   const { busy, perform } = useAsyncAction();
   useEffect(() => {
+    if (entries || failure === "load") return;
     let active = true;
     listTrash()
       .then((result) => {
@@ -40,12 +43,12 @@ function useTrashModel() {
         return;
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (active) setFailure("load");
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [entries, failure]);
   const choose =
     (action: Target["action"]): MouseEventHandler<HTMLButtonElement> =>
     (event) => {
@@ -65,20 +68,19 @@ function useTrashModel() {
       "",
       (result) => {
         setEntries(result);
-        setFailed(false);
+        setFailure(undefined);
         cancel();
       },
       () => {
         cancel();
-        setFailed(true);
-        listTrash()
-          .then(setEntries)
-          .catch(() => setEntries(undefined));
+        setFailure("action");
+        setEntries(undefined);
       },
     );
   return {
     entries,
-    failed,
+    failure,
+    retry,
     busy,
     readOnly,
     canPurge,
@@ -94,7 +96,8 @@ function useTrashModel() {
 export function TrashDialog({ close, finalFocus }: { close: () => void; finalFocus?: PanelFocus }) {
   const {
     entries,
-    failed,
+    failure,
+    retry,
     busy,
     readOnly,
     canPurge,
@@ -122,13 +125,22 @@ export function TrashDialog({ close, finalFocus }: { close: () => void; finalFoc
         />
       ) : (
         <div data-testid="trash-view">
-          {failed && (
-            <p role="alert">ゴミ箱の操作に失敗しました。同期してから開き直してください。</p>
+          {failure === "action" && <Notice variant="error">ゴミ箱の操作に失敗しました。</Notice>}
+          {failure === "load" && (
+            <>
+              <Notice variant="error">ゴミ箱を読み込めません。</Notice>
+              <Button label="再試行" onClick={retry} />
+            </>
           )}
-          {!failed && !entries && <output>読み込み中…</output>}
+          {failure !== "load" && !entries && <output>読み込み中…</output>}
           {entries?.length === 0 && <output>ゴミ箱は空です</output>}
           {readOnly && <p>閲覧のみのワークスペースでは変更できません。</p>}
-          {!online && <p>オフラインでは完全削除できません。復元は利用できます。</p>}
+          {!online && (
+            <p>
+              オフラインでは完全削除できません。
+              {!readOnly && entries?.length ? "復元は利用できます。" : "接続を確認してください。"}
+            </p>
+          )}
           {!canPurge && <p>完全削除は保管庫の所有者だけが実行できます。</p>}
           {entries && entries.length > 0 && (
             <div className={surface.actions}>

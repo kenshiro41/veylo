@@ -70,15 +70,16 @@ function useErasureForm(accountId: string) {
       () => commitAccountErasure(accountId, selected),
       (status) => (status === "complete" ? "退会処理が完了しました" : "退会処理を開始しました"),
       undefined,
-      (reason) => setError(reason instanceof Error ? reason.message : "退会処理に失敗しました"),
+      (reason) => {
+        setReceipt(readErasureReceipt(accountId));
+        setError(reason instanceof Error ? reason.message : "退会処理に失敗しました");
+      },
     );
   };
 
   function reset() {
     resetAccountErasure(accountId);
     setReceipt(undefined);
-    setSelected([]);
-    setConfirmation("");
     setError("");
   }
   function changeConfirmation(e: React.ChangeEvent<HTMLInputElement>) {
@@ -133,6 +134,11 @@ function ErasureForm({ accountId }: { accountId: string }) {
       <p>参加先から脱退し、所有先の参加者と招待がなくなってから進めてください。</p>
       {!receipt ? (
         <Button label="退会対象を確認" disabled={busy} onClick={prepare} />
+      ) : receipt.submitted ? (
+        <div>
+          <Button label="処理状況を確認" disabled={busy} onClick={refreshStatus} />
+          <Button label="退会対象を再確認" disabled={busy} onClick={prepare} />
+        </div>
       ) : (
         <div>
           {receipt.workspaceIds.length === 0 ? (

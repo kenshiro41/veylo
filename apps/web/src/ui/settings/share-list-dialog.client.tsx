@@ -18,7 +18,7 @@ export function ShareListDialog(props: DialogProps) {
 }
 
 function useShareManagement(vaultId: string, close: () => void) {
-  const { shares, setShares, busy, setBusy, message, setMessage } = useShareList(vaultId);
+  const { shares, setShares, busy, setBusy, message, setMessage, retry } = useShareList(vaultId);
   const [selected, setSelected] = useState<string[]>([]);
   const titles = useVault((state) => buildPageTitleLookup(state.items));
   const visit = (event: MouseEvent<HTMLButtonElement>) => {
@@ -49,14 +49,12 @@ function useShareManagement(vaultId: string, close: () => void) {
       setBusy(false);
     }
   };
-  return { shares, busy, message, selected, titles, visit, toggle, stop };
+  return { shares, busy, message, retry, selected, titles, visit, toggle, stop };
 }
 
 function ShareList({ vaultId, close, finalFocus }: DialogProps & { vaultId: string }) {
-  const { shares, busy, message, selected, titles, visit, toggle, stop } = useShareManagement(
-    vaultId,
-    close,
-  );
+  const { shares, busy, message, retry, selected, titles, visit, toggle, stop } =
+    useShareManagement(vaultId, close);
   return (
     <Modal
       title="発行済みの閲覧リンク"
@@ -65,6 +63,7 @@ function ShareList({ vaultId, close, finalFocus }: DialogProps & { vaultId: stri
       dismissible={!busy || !shares.length}
     >
       {message && <Notice variant="error">{message}</Notice>}
+      {retry && <Button label="再試行" onClick={retry} />}
       {!message && !shares.length && (
         <Notice>{busy ? "読み込んでいます…" : "有効な閲覧リンクはありません。"}</Notice>
       )}

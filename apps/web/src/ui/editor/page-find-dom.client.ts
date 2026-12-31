@@ -1,5 +1,6 @@
 import { type PageSearchMatch, type ProseMirrorDocLike } from "@/ui/editor/page-find";
 import { readVisualViewportMetrics } from "@/ui/hooks/use-visual-viewport";
+import { isMacPlatform } from "@/ui/keyboard-shortcuts";
 
 export const SEARCH_MATCH_HIGHLIGHT = "veylo-search-match";
 export const SEARCH_ACTIVE_HIGHLIGHT = "veylo-search-active";
@@ -222,12 +223,6 @@ export function isPageFindShortcut(event: KeyboardEvent): boolean {
   if (event.altKey || event.shiftKey) return false;
   if (!event.ctrlKey && !event.metaKey) return false;
   return event.key.toLowerCase() === "f";
-}
-
-function isMacPlatform(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const label = navigator.userAgent;
-  return /Mac|iPhone|iPad|iPod/i.test(label);
 }
 
 /**

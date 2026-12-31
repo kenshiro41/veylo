@@ -1,3 +1,4 @@
+import { isMacPlatform } from "@/ui/keyboard-shortcuts";
 import { buildPageTree } from "@/ui/pages/page-tree-model";
 import {
   filterQuickOpenCommands,
@@ -265,6 +266,5 @@ export function isQuickOpenShortcut(event: QuickOpenShortcutEvent): boolean {
 }
 
 export function quickOpenShortcutHint(): string {
-  if (typeof navigator === "undefined") return "Ctrl+K";
-  return /mac|iphone|ipad/i.test(navigator.userAgent) ? "⌘K" : "Ctrl+K";
+  return isMacPlatform() ? "⌘K" : "Ctrl+K";
 }

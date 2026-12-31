@@ -157,7 +157,7 @@
 }
 
 :global(.veylo-editor) :is(:global(.bn-ak-menu), .emojiPicker):global(.bn-insert-emoji-picker),
-:global(.veylo-editor) .emojiPicker {
+.emojiPicker {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -168,7 +168,7 @@
   overflow: hidden;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-search) {
+.emojiPicker :global(.bn-insert-emoji-search) {
   width: 100%;
   min-height: var(--control-row);
   padding: var(--space-1) var(--space-2);
@@ -180,12 +180,12 @@
   line-height: 1.35;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-search:focus-visible) {
+.emojiPicker :global(.bn-insert-emoji-search:focus-visible) {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: -2px;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-grid) {
+.emojiPicker :global(.bn-insert-emoji-grid) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
   gap: var(--space-0-5);
@@ -195,7 +195,7 @@
   overscroll-behavior: contain;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-item) {
+.emojiPicker :global(.bn-insert-emoji-item) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -208,11 +208,11 @@
   cursor: pointer;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-item:hover) {
+.emojiPicker :global(.bn-insert-emoji-item:hover) {
   background: var(--hover);
 }
 
-:global(.veylo-editor)
+.emojiPicker
   :global(
     .bn-insert-emoji-item:is([aria-selected="true"], [data-active-item="true"], [data-active-item])
   ) {
@@ -220,12 +220,12 @@
   color: var(--accent);
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-item:focus-visible) {
+.emojiPicker :global(.bn-insert-emoji-item:focus-visible) {
   outline: var(--focus-ring) solid var(--accent);
   outline-offset: -2px;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-empty) {
+.emojiPicker :global(.bn-insert-emoji-empty) {
   display: block;
   padding: var(--space-2);
   color: var(--muted);
@@ -233,7 +233,7 @@
   line-height: 1.4;
 }
 
-:global(.veylo-editor) :global(.bn-insert-emoji-empty:empty) {
+.emojiPicker :global(.bn-insert-emoji-empty:empty) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -243,19 +243,19 @@
 }
 
 @media (pointer: coarse) {
-  :global(.veylo-editor) :global(.bn-insert-emoji-grid) {
+  .emojiPicker :global(.bn-insert-emoji-grid) {
     grid-template-columns: repeat(auto-fill, minmax(var(--control-touch), 1fr));
     gap: var(--space-1);
   }
 
-  :global(.veylo-editor) :global(.bn-insert-emoji-item) {
+  .emojiPicker :global(.bn-insert-emoji-item) {
     min-width: var(--control-touch);
     min-height: var(--control-touch);
     touch-action: manipulation;
   }
 
   :global(.veylo-editor) :global(.bn-insert-menu-search),
-  :global(.veylo-editor) :global(.bn-insert-emoji-search) {
+  .emojiPicker :global(.bn-insert-emoji-search) {
     min-height: var(--control-touch);
     font-size: 1rem;
   }

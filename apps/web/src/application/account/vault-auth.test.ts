@@ -321,6 +321,9 @@ it("recovers a lost erasure response with the same account receipt without a sec
     expect(commitWorkspaceIds).toStrictEqual([workspaceIds]);
     expect(submittedAccounts()).toContain(account);
     expect(readErasureReceipt(account)?.secret).toBe(receipt.secret);
+    fetch.mockResolvedValueOnce(Response.json({ error: "ERASURE_CONFLICT" }, { status: 409 }));
+    await expect(prepareAccountErasure(account)).rejects.toThrow("API: 409");
+    expect(readErasureReceipt(account)?.secret).toBe(receipt.secret);
     available = true;
     expect(await accountErasureStatus(account)).toStrictEqual({ status: "complete" });
     expect(requests.filter((path) => path.endsWith("/commit"))).toHaveLength(1);
@@ -331,13 +334,61 @@ it("recovers a lost erasure response with the same account receipt without a sec
   }
 });
 
+async function setupRejectedErasure(code: string) {
+  const erasure = await import("./account-erasure.client");
+  const account = initial.bundle.id;
+  useVault.setState({ session: testSession(), accountKind: "cloud", syncStatus: "同期済み" });
+  const commits: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    createAccountErasureFetch({
+      requestId: crypto.randomUUID(),
+      workspaceIds: [],
+      requests: [],
+      commitWorkspaceIds: commits,
+      isAvailable: () => false,
+      rejection: code,
+    }),
+  );
+  const first = await erasure.prepareAccountErasure(account);
+  return { account, first, commits, erasure };
+}
+
+it.for(["ERASURE_NOT_AUTHORIZED", "ERASURE_CONFLICT"])(
+  "allows fresh preparation after %s",
+  async (code) => {
+    const { account, first, erasure } = await setupRejectedErasure(code);
+    try {
+      await expect(erasure.commitAccountErasure(account, [])).rejects.toThrow("退会対象");
+      expect(erasure.readErasureReceipt(account)).toBeUndefined();
+      expect((await erasure.prepareAccountErasure(account)).secret).not.toBe(first.secret);
+    } finally {
+      erasure.resetAccountErasure(account);
+    }
+  },
+);
+
+it.for(["ERASURE_IN_PROGRESS", "CONFLICT"])("preserves the receipt after %s", async (code) => {
+  const { account, first, commits, erasure } = await setupRejectedErasure(code);
+  try {
+    await expect(erasure.commitAccountErasure(account, [])).rejects.toThrow("処理状況");
+    expect(erasure.readErasureReceipt(account)).toStrictEqual({ ...first, submitted: true });
+    await expect(erasure.commitAccountErasure(account, [])).rejects.toThrow("処理状況");
+    expect(commits).toHaveLength(1);
+  } finally {
+    erasure.resetAccountErasure(account);
+  }
+});
+
 function createAccountErasureFetch({
+  rejection,
   requestId,
   workspaceIds,
   requests,
   commitWorkspaceIds,
   isAvailable,
 }: {
+  rejection?: string;
   requestId: string;
   workspaceIds: string[];
   requests: string[];
@@ -351,6 +402,7 @@ function createAccountErasureFetch({
     if (path === "/api/auth/erasure/verify") return Response.json({ ok: true });
     if (path === "/api/account/erasure/commit") {
       commitWorkspaceIds.push(jsonBody(init).workspaceIds);
+      if (rejection) return Response.json({ error: rejection }, { status: 409 });
       throw new TypeError("response lost");
     }
     if (path === "/api/account/erasure/status" && isAvailable()) {

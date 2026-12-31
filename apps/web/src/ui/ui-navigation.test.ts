@@ -40,7 +40,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await expect
     .element(page.getByRole("navigation", { name: "ページ一覧" }))
     .not.toMatchTextContent(/Alpha/);
-  const clearTag = page.getByRole("button", { name: "解除", exact: true });
+  const clearTag = page.getByRole("button", { name: "#personal を解除", exact: true });
   clearTag.element().focus();
   await expect.element(clearTag).toHaveFocus();
   await userEvent.keyboard("{Enter}");
@@ -70,7 +70,13 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await expect.element(favorite).toHaveAttribute("aria-pressed", "true");
   await favorite.click();
   await expect.element(favorite).toHaveAttribute("aria-pressed", "false");
-  await page.getByRole("button", { name: "ページアイコンを変更", exact: true }).click();
+  const icon = page.getByRole("button", { name: "ページアイコンを変更", exact: true });
+  await icon.click();
+  const emojiSearch = page.getByRole("combobox", { name: "絵文字を検索" });
+  await expect.element(emojiSearch).toHaveFocus();
+  await emojiSearch.fill("はーぶ");
+  await page.getByRole("option", { name: "ハーブ", exact: true }).click();
+  await expect.element(icon).toHaveTextContent("🌿");
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await expect.poll(() => useVault.getState().phase).toBe("locked");
   await expect

@@ -51,18 +51,28 @@ test("未ログインで発行時のメモだけを閲覧でき、停止後は�
   const guest = await browser.newPage();
   const requests: string[] = [];
   guest.on("request", (request) => requests.push(request.url()));
+  const endpoint = `${url.origin}/api/shares/${url.pathname.slice(3)}`;
+  await guest.route(endpoint, (route) => route.abort(), { times: 1 });
   const response = await guest.goto(link);
   expect(response?.headers()["cache-control"]).toContain("no-store");
   expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
   expect(response?.headers()["x-robots-tag"]).toContain("noindex");
+  await expect(guest.getByRole("alert")).toContainText("通信エラー");
+  expect(guest.url()).not.toContain("#");
+  await guest.getByRole("button", { name: "再試行" }).click();
   await expect(guest.getByRole("heading", { name: title })).toBeVisible();
   await expect(guest.locator(".bn-editor")).toContainText(body);
   await expect(guest.locator(".bn-editor")).toHaveAttribute("contenteditable", "false");
   await expect(guest.getByRole("img", { name: "private.png" })).toHaveJSProperty("naturalWidth", 1);
   expect(guest.url()).not.toContain("#");
   expect(requests.filter((request) => new URL(request).pathname.startsWith("/api/"))).toEqual([
-    `${url.origin}/api/shares/${url.pathname.slice(3)}`,
+    endpoint,
+    endpoint,
   ]);
+  await guest.goto("about:blank");
+  await guest.goto(link.replace(url.hash, "#invalid"));
+  await expect(guest.getByRole("alert")).toContainText("開けません");
+  const unavailable = await guest.getByRole("alert").textContent();
   await page.getByRole("button", { name: "ページを追加", exact: true }).click();
   const settings = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
   const security = page.getByRole("tab", { name: "セキュリティと復旧" });
@@ -86,8 +96,9 @@ test("未ログインで発行時のメモだけを閲覧でき、停止後は�
   await page.getByRole("button", { name: "共有を停止" }).click();
   await expect(page.getByRole("button", { name: "共有を停止" })).toHaveCount(0);
   await expect(dialog).toContainText("有効な閲覧リンクはありません");
+  await guest.goto("about:blank");
   await guest.goto(link);
-
-  await expect(guest.getByRole("alert")).toContainText("開けません");
+  await expect(guest.getByRole("alert")).toHaveText(unavailable ?? "");
+  await expect(guest.getByRole("button", { name: "再試行" })).toHaveCount(0);
   await guest.close();
 });

@@ -6,7 +6,7 @@ import {
   useComboboxStore,
 } from "@ariakit/react";
 import type { FrimousseEmoji } from "@blocknote/core/emoji-data";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { normalizeCommandQuery } from "@/ui/editor/editor-command-filter";
 import {
   closeEditorInsertMenu,
@@ -15,7 +15,8 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import {
-  useInsertComboboxFocusAndKeys,
+  closeAndRestoreInsertFocus,
+  useComboboxFocusAndKeys,
   useOptionClick,
 } from "@/ui/editor/editor-insert-combobox.client";
 import floatingStyles from "@/ui/editor/editor-floating-ui.module.css";
@@ -32,7 +33,7 @@ function filterEmojiItems(emojis: readonly FrimousseEmoji[], query: string): Fri
   for (const item of emojis) {
     const labelHit = normalizeCommandQuery(item.label).includes(normalized);
     const tagHit = item.tags.some((tag) => normalizeCommandQuery(tag).includes(normalized));
-    if (labelHit || tagHit) {
+    if (item.emoji === normalized || labelHit || tagHit) {
       matches.push(item);
       if (matches.length >= MAX_EMOJIS) break;
     }
@@ -50,11 +51,13 @@ function getEmojiStatusText(
   return "";
 }
 
-function useEmojiPickHandler(editor: VeyloEditor, state: EmojiMenuState) {
-  return (emoji: string) => {
+function useEmojiPickHandlers(editor: VeyloEditor, state: EmojiMenuState) {
+  const onPick = (emoji: string) => {
     commitEditorEmojiInsert(editor, emoji, state.targetBlockId, state.mode);
     closeEditorInsertMenu(editor);
   };
+  const onEscape = () => closeAndRestoreInsertFocus(editor, state.returnFocusTo);
+  return { onPick, onEscape };
 }
 
 function EmojiOptionButton({
@@ -90,18 +93,38 @@ export function EditorEmojiPickerView({
   editor: VeyloEditor;
   state: EmojiMenuState;
 }) {
+  const { onPick, onEscape } = useEmojiPickHandlers(editor, state);
+  return <EmojiPicker onPick={onPick} onEscape={onEscape} />;
+}
+
+export default function EmojiPicker({
+  onPick,
+  onEscape,
+  maxLength,
+  children,
+}: {
+  onPick: (emoji: string) => void;
+  onEscape?: () => void;
+  maxLength?: number;
+  children?: ReactNode;
+}) {
   const [emojis, setEmojis] = useState<readonly FrimousseEmoji[] | null>(null);
   const [query, setQuery] = useState("");
   const combobox = useComboboxStore({ open: true, setInputValue: setQuery });
   const { inputRef, composing, startComposition, endComposition, onKeyDown } =
-    useInsertComboboxFocusAndKeys({ editor, returnFocusTo: state.returnFocusTo });
+    useComboboxFocusAndKeys(onEscape);
 
   useEffect(() => {
     let active = true;
     import("@blocknote/core/emoji-data")
       .then(({ loadFrimousseData }) => loadFrimousseData("ja"))
       .then((data) => {
-        if (active) setEmojis(data.emojis);
+        if (!active) return;
+        setEmojis(
+          maxLength === undefined
+            ? data.emojis
+            : data.emojis.filter(({ emoji }) => emoji.length <= maxLength),
+        );
         return;
       })
       .catch(() => {
@@ -110,10 +133,9 @@ export function EditorEmojiPickerView({
     return () => {
       active = false;
     };
-  }, []);
+  }, [maxLength]);
 
   const filtered = emojis ? filterEmojiItems(emojis, query) : [];
-  const onPick = useEmojiPickHandler(editor, state);
 
   return (
     <ComboboxProvider store={combobox}>
@@ -139,6 +161,7 @@ export function EditorEmojiPickerView({
         <output className="bn-insert-emoji-empty" aria-label="絵文字検索結果">
           {getEmojiStatusText(emojis, filtered.length, composing)}
         </output>
+        {children}
       </div>
     </ComboboxProvider>
   );

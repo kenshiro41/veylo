@@ -494,6 +494,29 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
       });
 
+      test(`ショートカット一覧とページアイコン選択を検査する ${viewport.width}px`, async ({
+        page,
+      }, info) => {
+        await page.setViewportSize(viewport);
+        await createVault(page);
+        const icon = page.getByRole("button", { name: "ページアイコンを変更" });
+        await icon.focus();
+        await page.keyboard.press("Shift+Slash");
+        const help = page.getByRole("dialog", { name: "キーボードショートカット" });
+        await expect(help).toBeVisible();
+        await checkAccessibility(page, info, `shortcuts-${viewport.width}`, colorScheme);
+        await page.keyboard.press("Escape");
+        await expect(icon).toBeFocused();
+        await page.keyboard.press("Enter");
+        const search = page.getByRole("combobox", { name: "絵文字を検索" });
+        await expect(search).toBeFocused();
+        await search.fill("はーぶ");
+        await expect(page.getByRole("option", { name: "ハーブ", exact: true })).toBeVisible();
+        await checkAccessibility(page, info, `page-icon-${viewport.width}`, colorScheme);
+        await page.keyboard.press("Escape");
+        await expect(icon).toBeFocused();
+      });
+
       test(`ページ内検索バーのアクセシビリティとフォーカス復帰を検査する ${viewport.width}px`, async ({
         page,
       }, info) => {

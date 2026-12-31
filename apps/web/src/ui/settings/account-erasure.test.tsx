@@ -93,3 +93,29 @@ it("renders a recoverable error when preparation fails", async () => {
     .toHaveTextContent("未同期・競合中の変更を解決してから退会してください");
   expect(mocks.report).toHaveBeenCalled();
 });
+
+it("returns to preparation only when the rejected receipt was cleared", async () => {
+  mocks.read
+    .mockReturnValueOnce({ requestId: "request-c", workspaceIds: [] })
+    .mockReturnValue(undefined);
+  mocks.commit.mockRejectedValue(new Error("退会対象をもう一度確認してください。"));
+  render();
+  await page.getByRole("textbox").fill("DELETE");
+  await page.getByRole("button", { name: "退会を確定" }).click();
+  await expect.element(page.getByRole("button", { name: "退会対象を確認" })).toBeVisible();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("退会対象をもう一度確認してください。");
+});
+
+it("keeps status available without resubmitting until fresh preparation succeeds", async () => {
+  mocks.read.mockReturnValue({ requestId: "request-d", workspaceIds: [], submitted: true });
+  mocks.prepare.mockResolvedValue({ requestId: "request-e", workspaceIds: [] });
+  render();
+  await expect.element(page.getByRole("button", { name: "処理状況を確認" })).toBeVisible();
+  const commit = page.getByRole("button", { name: "退会を確定" });
+  await expect.element(commit).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "退会対象を再確認" }).click();
+  await expect.element(commit).toBeDisabled();
+  expect(mocks.reset).not.toHaveBeenCalled();
+});

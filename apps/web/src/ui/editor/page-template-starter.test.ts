@@ -87,7 +87,10 @@ it("preserves user-customized title and icon when applying a standard template t
   await userEvent.clear(title);
   await userEvent.type(title, "2026-12-31 設計レビュー");
   await userEvent.tab();
-  await userEvent.click(page.getByRole("button", { name: "ページアイコンを変更", exact: true }));
+  const icon = page.getByRole("button", { name: "ページアイコンを変更", exact: true });
+  await icon.click();
+  await page.getByRole("combobox", { name: "絵文字を検索" }).fill("herb");
+  await page.getByRole("option", { name: "ハーブ", exact: true }).click();
   await expect
     .element(page.getByRole("button", { name: "ページアイコンを変更", exact: true }))
     .toHaveTextContent("🌿");
@@ -101,6 +104,10 @@ it("preserves user-customized title and icon when applying a standard template t
   await expect
     .element(page.getByRole("button", { name: "ページアイコンを変更", exact: true }))
     .toHaveTextContent("🌿");
+
+  await icon.click();
+  await page.getByRole("button", { name: "既定のアイコンに戻す" }).click();
+  await expect.element(icon).toHaveTextContent("📄");
 
   const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
   await expect
@@ -146,6 +153,10 @@ it("hides template starter during IME composition, typing, page lock, viewer mod
   // Viewer workspace hides the starter on empty pages too
   await userEvent.click(page.getByRole("button", { name: "ページを追加", exact: true }));
   await expect.element(starterRegion()).toBeVisible();
+  const icon = page.getByRole("button", { name: "ページアイコンを変更", exact: true });
+  await icon.click();
+  const picker = page.getByRole("dialog", { name: "ページアイコンを選択" });
+  await expect.element(picker).toBeVisible();
   const wsId = requireValue(useVault.getState().workspaceId);
   flushSync(() => {
     useVault.setState({
@@ -166,6 +177,8 @@ it("hides template starter during IME composition, typing, page lock, viewer mod
     });
   });
   await expect.element(starterRegion()).not.toBeInTheDocument();
+  await expect.element(icon).toBeDisabled();
+  await expect.element(picker).not.toBeInTheDocument();
 });
 
 it("creates a page directly from a standard template in the zero-page empty workspace state", async () => {

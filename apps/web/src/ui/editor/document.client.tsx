@@ -1,3 +1,4 @@
+import { Popover, PopoverDisclosure, usePopoverStore } from "@ariakit/react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   cloneStandardTemplateBlocks,
@@ -34,6 +35,7 @@ import styles from "@/ui/editor/document.module.css";
 
 const loadEditor = () => import("@/ui/editor/editor.client");
 const Editor = lazy(loadEditor);
+const EmojiPicker = lazy(async () => ({ default: (await loadEditor()).EmojiPicker }));
 export type DocumentItem = Pick<
   Item,
   "id" | "title" | "icon" | "favorite" | "locked" | "template" | "parentId"
@@ -253,7 +255,7 @@ function DocumentView({
       >
         <DocumentSearchOverlay search={vm.search} />
         <div className={styles.headerRow}>
-          <PageIcon item={item} readOnly={vm.readOnly} />
+          <PageIcon key={String(vm.readOnly)} item={item} readOnly={vm.readOnly} />
           <DocumentActions
             item={item}
             panel={panel}
@@ -339,30 +341,46 @@ function DocumentBodySection({
   );
 }
 
-function usePageIconModel({ item }: { item: DocumentItem }) {
-  const changeIcon = () => {
-    const icons = ["📄", "🌿", "💡", "📚", "☕", "✦"];
-    run(() =>
-      updatePage(item.id, (current) => ({
-        icon: icons[(icons.indexOf(current.icon) + 1) % icons.length],
-      })),
-    );
+function usePageIconModel(item: DocumentItem) {
+  const popover = usePopoverStore({ placement: "bottom-start" });
+  const changeIcon = (icon: string) => {
+    popover.hide();
+    run(() => updatePage(item.id, { icon }));
   };
-  return { changeIcon, item };
+  const resetIcon = () => changeIcon("📄");
+  return { popover, changeIcon, resetIcon };
 }
 
 function PageIcon({ item, readOnly }: { item: DocumentItem; readOnly: boolean }) {
-  const { changeIcon } = usePageIconModel({ item });
+  const { popover, changeIcon, resetIcon } = usePageIconModel(item);
   return (
-    <button
-      type="button"
-      className={styles.iconButton}
-      aria-label="ページアイコンを変更"
-      onClick={changeIcon}
-      disabled={readOnly}
-    >
-      {item.icon}
-    </button>
+    <>
+      <PopoverDisclosure
+        store={popover}
+        className={styles.iconButton}
+        aria-label="ページアイコンを変更"
+        disabled={readOnly}
+      >
+        {item.icon}
+      </PopoverDisclosure>
+      {!readOnly && (
+        <Popover
+          store={popover}
+          aria-label="ページアイコンを選択"
+          className={styles.iconPopover}
+          portal={false}
+          fixed
+          gutter={4}
+          unmountOnHide
+        >
+          <Suspense fallback="読み込み中…">
+            <EmojiPicker onPick={changeIcon} maxLength={16}>
+              <Button label="既定のアイコンに戻す" size="sm" onClick={resetIcon} />
+            </EmojiPicker>
+          </Suspense>
+        </Popover>
+      )}
+    </>
   );
 }
 

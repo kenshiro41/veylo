@@ -118,6 +118,21 @@ it.for([
   expect(await db.queue.get(entry.revisionId)).toBeDefined();
 });
 
+it("reloads trash in place when the local entry becomes readable again", async () => {
+  const { b } = await workspace();
+  await remove(b);
+  const db = currentDb();
+  const row = requireValue(await db.items.get(b.id));
+  await db.items.put({ ...row, item: { ...row.item, keyVersion: 99 } });
+  await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "ゴミ箱" });
+  await expect.element(dialog.getByRole("alert")).toHaveTextContent("ゴミ箱を読み込めません。");
+  await db.items.put(row);
+  await dialog.getByRole("button", { name: "再試行" }).click();
+  await expect.element(dialog.getByRole("button", { name: "復元", exact: true })).toBeVisible();
+  await expect.element(dialog.getByRole("alert")).not.toBeInTheDocument();
+});
+
 it("keeps a cancelled page in trash and restores it under its live parent", async () => {
   const { a, b } = await workspace();
   await remove(b);

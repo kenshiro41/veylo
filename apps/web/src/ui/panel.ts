@@ -20,6 +20,7 @@ export type Panel =
   | "export-markdown"
   | "shares"
   | "share"
+  | "shortcuts"
   | "quick-open"
   | null;
 

@@ -633,3 +633,34 @@ it("enforces read-only, shared workspace, and personal workspace command permiss
 function activeWorkspaceId() {
   return useVault.getState().workspaceId ?? initial.bundle.vaults[0].id;
 }
+
+it("opens shortcut help outside text input and restores focus on Escape", async () => {
+  await workspace();
+  const dialog = page.getByRole("dialog", { name: "キーボードショートカット" });
+  await page.getByLabelText("ページタイトル").click();
+  await userEvent.keyboard("?");
+  await expect.element(dialog).not.toBeInTheDocument();
+  const trigger = page.getByRole("button", { name: "ページへ移動", exact: true });
+  trigger.element().focus();
+  await userEvent.keyboard("?");
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Ctrl+D")).toBeVisible();
+  await expect.element(dialog.getByText("Ctrl+H")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveFocus();
+});
+
+it("shows Command and Option shortcuts on macOS", async () => {
+  const platform = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  try {
+    await workspace();
+    page.getByRole("button", { name: "ページへ移動", exact: true }).element().focus();
+    await userEvent.keyboard("?");
+    const dialog = page.getByRole("dialog", { name: "キーボードショートカット" });
+    await expect.element(dialog.getByText("⌘D")).toBeVisible();
+    await expect.element(dialog.getByText("⌘⌥F")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  } finally {
+    platform.mockRestore();
+  }
+});

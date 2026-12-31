@@ -7,6 +7,7 @@ import { type PanelFocus } from "@/ui/panel";
 import { Button } from "@/ui/primitives/button.client";
 import { Dialog } from "@/ui/primitives/dialog.client";
 import { IconButton } from "@/ui/primitives/icon-button.client";
+import { Notice } from "@/ui/primitives/notice.client";
 import { api } from "@veylo/api-client";
 import styles from "./document.module.css";
 
@@ -41,12 +42,21 @@ export function ShareAction({ pageId }: { pageId: string }) {
   );
 }
 
+const offlineMessage = "オフラインです。インターネットに接続してから再試行してください。";
+
 type Share = Awaited<ReturnType<typeof api.v1.shares.list>>[number];
 export function useShareList(vaultId: string, pageId?: string) {
   const [shares, setShares] = useState<Share[]>([]);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+  const retry = () => {
+    setBusy(true);
+    setMessage("");
+    setFailed(false);
+  };
   useEffect(() => {
+    if (failed) return;
     let active = true;
     api.v1.shares
       .list(vaultId, pageId)
@@ -55,7 +65,9 @@ export function useShareList(vaultId: string, pageId?: string) {
         return;
       })
       .catch(() => {
-        if (active) setMessage("リンク一覧を取得できません。再度開いてください。");
+        if (!active) return;
+        setFailed(true);
+        setMessage(navigator.onLine ? "リンク一覧を取得できません。" : offlineMessage);
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -63,12 +75,33 @@ export function useShareList(vaultId: string, pageId?: string) {
     return () => {
       active = false;
     };
-  }, [vaultId, pageId]);
-  return { shares, setShares, busy, setBusy, message, setMessage };
+  }, [vaultId, pageId, failed]);
+  return {
+    shares,
+    setShares,
+    busy,
+    setBusy,
+    message,
+    setMessage,
+    retry: failed ? retry : undefined,
+  };
+}
+
+function shareErrorMessage(error: unknown) {
+  if (error instanceof ExternalFileError) {
+    return "外部ファイルは共有できません。メモに直接添付してください。";
+  }
+  if (error instanceof RangeError) return "添付を含むメモの容量が上限を超えています。";
+  return navigator.onLine
+    ? "リンクを更新できません。同期状態とリンク一覧を確認してください。"
+    : offlineMessage;
 }
 
 function useShares(vaultId: string, pageId: string) {
-  const { shares, setShares, busy, setBusy, message, setMessage } = useShareList(vaultId, pageId);
+  const { shares, setShares, busy, setBusy, message, setMessage, retry } = useShareList(
+    vaultId,
+    pageId,
+  );
   const [link, setLink] = useState<{ id: string; url: string }>();
   const [days, setDays] = useState("7");
   const change = async (remove?: string) => {
@@ -87,13 +120,7 @@ function useShares(vaultId: string, pageId: string) {
         setShares((rows) => [{ id: result.id, pageId, createdAt, expiresAt }, ...rows]);
       }
     } catch (error) {
-      setMessage(
-        error instanceof ExternalFileError
-          ? "外部ファイルは共有できません。メモに直接添付してください。"
-          : error instanceof RangeError
-            ? "添付を含むメモの容量が上限を超えています。"
-            : "リンクを更新できません。同期状態とリンク一覧を確認してください。",
-      );
+      setMessage(shareErrorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -110,7 +137,7 @@ function useShares(vaultId: string, pageId: string) {
       setMessage("リンクを選択してコピーしてください。");
     }
   };
-  return { shares, link, days, busy, message, publish, revoke, expiry, copy };
+  return { shares, link, days, busy, message, retry, publish, revoke, expiry, copy };
 }
 
 const selectLink = (event: FocusEvent<HTMLInputElement>) => event.target.select();
@@ -125,7 +152,7 @@ export function ShareDialog({
   close: () => void;
   finalFocus?: PanelFocus;
 }) {
-  const { shares, link, days, busy, message, publish, revoke, expiry, copy } = useShares(
+  const { shares, link, days, busy, message, retry, publish, revoke, expiry, copy } = useShares(
     vaultId,
     pageId,
   );
@@ -146,7 +173,12 @@ export function ShareDialog({
               <option value="">無期限</option>
             </select>
           </label>
-          <Button label="リンクを発行" variant="primary" disabled={busy} onClick={publish} />
+          <Button
+            label="リンクを発行"
+            variant="primary"
+            disabled={busy || !!retry}
+            onClick={publish}
+          />
         </div>
         {link && (
           <>
@@ -157,7 +189,14 @@ export function ShareDialog({
             </div>
           </>
         )}
-        {message && <output>{message}</output>}
+        {retry ? (
+          <>
+            <Notice variant="error">{message}</Notice>
+            <Button label="再試行" onClick={retry} />
+          </>
+        ) : (
+          message && <output>{message}</output>
+        )}
         {shares.map((row) => (
           <div key={row.id}>
             <ShareDates row={row} />

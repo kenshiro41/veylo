@@ -28,6 +28,10 @@ export function useInsertComboboxFocusAndKeys({
   editor: VeyloEditor;
   returnFocusTo: HTMLElement | null | undefined;
 }) {
+  return useComboboxFocusAndKeys(() => closeAndRestoreInsertFocus(editor, returnFocusTo));
+}
+
+export function useComboboxFocusAndKeys(onEscape?: () => void) {
   const [composing, setComposing] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -44,10 +48,10 @@ export function useInsertComboboxFocusAndKeys({
       }
       return;
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && onEscape) {
       event.preventDefault();
       event.stopPropagation();
-      closeAndRestoreInsertFocus(editor, returnFocusTo);
+      onEscape();
     }
   };
 

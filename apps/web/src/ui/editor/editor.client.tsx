@@ -379,3 +379,5 @@ export function EditorView({
     </ComponentsContext.Provider>
   );
 }
+
+export { default as EmojiPicker } from "@/ui/editor/editor-emoji-picker.client";

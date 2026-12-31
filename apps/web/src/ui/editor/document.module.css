@@ -37,6 +37,10 @@
   margin-bottom: var(--space-3);
 }
 
+.iconPopover {
+  z-index: var(--layer-popover);
+}
+
 .iconButton {
   font-size: 2rem;
   line-height: 1;

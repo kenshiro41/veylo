@@ -15,6 +15,7 @@ import RestoreDialog from "@/ui/settings/restore.client";
 import { RevocationRotationPanel } from "@/ui/settings/rotation-settings.client";
 import SettingsPanel from "@/ui/settings/settings.client";
 import { ShareListDialog } from "@/ui/settings/share-list-dialog.client";
+import { ShortcutList } from "@/ui/shortcut-list.client";
 import { Modal } from "@/ui/vault-dialog.client";
 import styles from "@/ui/primitives/surface.module.css";
 const NotionImportForm = lazy(() => import("@/ui/settings/notion-import.client"));
@@ -37,6 +38,13 @@ export default function Panels({
   dark?: boolean;
   toggleDark?: () => void;
 }) {
+  if (panel === "shortcuts") {
+    return (
+      <Modal title="キーボードショートカット" close={close} finalFocus={finalFocus}>
+        <ShortcutList />
+      </Modal>
+    );
+  }
   if (panel === "offline") return <OfflineDialog close={close} finalFocus={finalFocus} />;
   if (panel === "tags") return <TagDialog close={close} finalFocus={finalFocus} />;
   if (panel === "trash") return <TrashDialog close={close} finalFocus={finalFocus} />;

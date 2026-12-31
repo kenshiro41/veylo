@@ -1,6 +1,6 @@
 /* Floating surfaces: toolbar, menu, popover, tooltip, color picker, side menu */
 .linkToolbarTooltip,
-:global(.veylo-editor) .floatingMenu,
+.floatingMenu,
 :global(.veylo-editor) .tooltip,
 :global(.veylo-editor)
   :global(

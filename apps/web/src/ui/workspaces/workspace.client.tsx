@@ -20,6 +20,7 @@ import Document from "@/ui/editor/document.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
 import { useVirtualKeyboardOpen } from "@/ui/hooks/use-visual-viewport";
+import { isShortcutHelpKey } from "@/ui/keyboard-shortcuts";
 import { isQuickOpenShortcut, quickOpenShortcutHint } from "@/ui/pages/quick-open-model";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type OpenPanel, type SidebarPanel } from "@/ui/panel";
@@ -88,7 +89,7 @@ function hasBlockingModalDialog() {
   return Array.from(dialogs).some((el) => el.getAttribute("data-testid") !== "sidebar");
 }
 
-function useQuickOpenShortcut({
+function useWorkspaceShortcuts({
   quickOpenOpen,
   overlayBusy,
   hideForPanel,
@@ -101,7 +102,9 @@ function useQuickOpenShortcut({
 }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isQuickOpenShortcut(event)) return;
+      const help = isShortcutHelpKey(event);
+      if (!help && !isQuickOpenShortcut(event)) return;
+      if (help && quickOpenOpen) return;
       if (quickOpenOpen) {
         event.preventDefault();
         panel(null);
@@ -112,7 +115,7 @@ function useQuickOpenShortcut({
       const active = document.activeElement;
       const origin = active instanceof HTMLElement && active !== document.body ? active : undefined;
       hideForPanel();
-      panel("quick-open", origin ? { origin } : undefined);
+      panel(help ? "shortcuts" : "quick-open", origin ? { origin } : undefined);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -126,7 +129,7 @@ function useWorkspaceLayout({
 }: Pick<WorkspaceProps, "panel" | "quickOpenOpen" | "overlayBusy">) {
   const menu = useSidebarMenu();
   const sidebar = useSidebarWidth();
-  useQuickOpenShortcut({
+  useWorkspaceShortcuts({
     quickOpenOpen,
     overlayBusy,
     hideForPanel: menu.hideForPanel,

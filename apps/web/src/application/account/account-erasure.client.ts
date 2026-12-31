@@ -44,7 +44,8 @@ export function readErasureReceipt(accountId: string) {
 export async function prepareAccountErasure(expectedUserId: string) {
   assertErasureReady(expectedUserId);
   const existing = receipt(expectedUserId);
-  if (existing) return existing;
+  if (existing && !existing.submitted) return existing;
+  // Only a successful prepare fences the previous request and permits replacing its receipt.
   const prepared = await withAccountErasureGuard(expectedUserId, () =>
     api.v1.account.erasure.prepare(expectedUserId),
   );
@@ -95,9 +96,18 @@ export function resetAccountErasure(expectedUserId: string) {
   localStorage.removeItem(receiptKey(expectedUserId));
 }
 
+function handleErasureConflict(accountId: string, requestId: string, error: ApiError): never {
+  if (error.code === "ERASURE_NOT_AUTHORIZED" || error.code === "ERASURE_CONFLICT") {
+    if (receipt(accountId)?.requestId === requestId) resetAccountErasure(accountId);
+    throw new Error("退会対象をもう一度確認してください。", { cause: error });
+  }
+  throw new Error("退会の処理状況を確認してください。", { cause: error });
+}
+
 export async function commitAccountErasure(expectedUserId: string, selectedWorkspaceIds: string[]) {
   const current = receipt(expectedUserId);
   if (!current) throw new Error("退会手続きを開始してください");
+  if (current.submitted) throw new Error("退会の処理状況を確認してください。");
   const expected = [...current.workspaceIds].toSorted();
   const selected = [...new Set(selectedWorkspaceIds)].toSorted();
   if (selected.length !== expected.length || selected.some((id, index) => id !== expected[index])) {
@@ -106,7 +116,8 @@ export async function commitAccountErasure(expectedUserId: string, selectedWorks
   const result = await withAccountErasureGuard(expectedUserId, async () => {
     await assertPasskey(false, runtime.requireStore(expectedUserId), current.requestId);
     await checkStorage(expectedUserId);
-    if (receipt(expectedUserId)?.requestId !== current.requestId) {
+    const latest = receipt(expectedUserId);
+    if (latest?.requestId !== current.requestId || latest.submitted) {
       throw new Error("対象を再確認してください");
     }
     localStorage.setItem(
@@ -123,10 +134,7 @@ export async function commitAccountErasure(expectedUserId: string, selectedWorks
       });
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        throw new Error(
-          "退会対象が変わったか、確認期限が切れました。処理状況を確認してください。",
-          { cause: error },
-        );
+        handleErasureConflict(expectedUserId, current.requestId, error);
       }
       // A lost response may follow a committed revocation. Never repeat the mutation.
       return api.v1.account.erasure.status(current.requestId, current.secret).catch(() => {

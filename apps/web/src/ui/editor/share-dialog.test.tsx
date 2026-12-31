@@ -106,6 +106,38 @@ it("共有鍵を発行時だけ表示し、停止時にリンクを消去する"
   }
 });
 
+it("オフラインで失敗した一覧を再試行し、リンク発行時の通信失敗も案内する", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const fetch = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(Response.json({ shares: [] }))
+    .mockRejectedValueOnce(new TypeError("offline"));
+  vi.stubGlobal("fetch", fetch);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const button = (label: string) =>
+    requireValue([...host.querySelectorAll("button")].find((b) => b.textContent === label));
+  try {
+    flushSync(() => root.render(<ShareAction pageId={pageId} />));
+    requireValue(host.querySelector("button")).click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain("オフライン"),
+    );
+    online.mockReturnValue(true);
+    button("再試行").click();
+    await vi.waitFor(() => expect(button("リンクを発行").disabled).toBe(false));
+    expect(host.textContent).not.toContain("オフライン");
+    online.mockReturnValue(false);
+    button("リンクを発行").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("オフライン"));
+  } finally {
+    online.mockRestore();
+    root.unmount();
+    host.remove();
+  }
+});
+
 it("外部画像の自動取得と、添付の処理中にロックされたメモの送信を防ぐ", async () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);

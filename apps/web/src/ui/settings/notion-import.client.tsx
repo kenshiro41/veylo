@@ -85,9 +85,12 @@ export default function NotionImportForm({ close }: { close: () => void }) {
         <li>ZIPは解凍せずに選択してください。Markdown・CSVファイルを1つ選ぶこともできます。</li>
       </ol>
       <p>
-        フォルダー階層、タグ、数式、内部リンク、添付ファイルを取り込みます。Obsidianの
-        <code>[[wikilink]]</code> と YAML frontmatter の <code>tags</code>{" "}
-        に対応します。CSVは通常の表として取り込まれます。
+        フォルダー階層、タグ、内部リンク、添付ファイルを取り込みます。Obsidianの
+        <code>[[wikilink]]</code> と YAML frontmatter の <code>tags</code> に対応します。Markdownの{" "}
+        <code>$...$</code> はインライン数式に、<code>$$...$$</code> は数式ブロックに変換します。
+      </p>
+      <p>
+        CSVは通常の表として取り込みます。Notion固有のデータベースビュー、リレーション、関数プロパティは対象外です。
       </p>
       <Field label="Markdown・Obsidian・Notionファイル">
         <input type="file" accept=".zip,.md,.markdown,.csv" disabled={busy} onChange={selectFile} />
