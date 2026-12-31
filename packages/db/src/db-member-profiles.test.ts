@@ -291,6 +291,8 @@ it("allows owner, editor, and viewer to update own shared profile with CAS, gene
   expect(
     await recentViewerDb.leaveWorkspace(viewer.bundle.id, workspace.id, viewerMembershipId),
   ).toBe(true);
+  await ownerDb.removeOrphanedProfileAttachments(workspace.id, []);
+  expect(await ownerDb.attachment(viewerAvatarId)).toBeDefined();
   await ownerDb.removeOrphanedProfileAttachments(workspace.id, [ownerAvatarId, viewerAvatarId]);
   expect(await ownerDb.attachment(ownerAvatarId)).toBeDefined();
   expect(await ownerDb.attachment(viewerAvatarId)).toBeUndefined();
