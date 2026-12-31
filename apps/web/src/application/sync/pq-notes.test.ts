@@ -97,10 +97,14 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   expect(item.deleted).toBe(true);
   const current = requireValue(runtime.keys.get(vaultId));
   expect(await decryptItem(current, item)).toStrictEqual(page);
-  await expect(decryptItem(old, item)).rejects.toThrow();
+  await expect(decryptItem(old, item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const ref = { ...item, navigation: requireValue(item.navigation) };
   expect(await decryptPageMetadata(current, ref)).toMatchObject({ id: page.id });
-  await expect(decryptPageMetadata(old, ref)).rejects.toThrow();
+  await expect(decryptPageMetadata(old, ref)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await store.revisions.get(head.item.revisionId)).toMatchObject({ version: 1 });
 });
 

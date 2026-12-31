@@ -536,7 +536,7 @@ it("quarantines schema-corrupt and non-OperationError attachments during backup 
   });
   await expect(
     writeBackup(db, initial.bundle, initial.keys, async () => base64Invalid),
-  ).rejects.toThrow();
+  ).rejects.toThrow("添付形式が不正です");
   expect(await db.quarantinedAttachments()).toMatchObject([{ id: good.id, reason: "corrupt" }]);
 
   const { text } = await writeBackup(db, initial.bundle, initial.keys, async () => good);

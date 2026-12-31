@@ -345,7 +345,7 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   const pushState = { count: 0 };
   vi.stubGlobal("fetch", createConflictThen503Fetch(revA, pushState));
   try {
-    await expect(syncNow()).rejects.toThrow();
+    await expect(syncNow()).rejects.toThrow(expect.objectContaining({ code: "temporary" }));
   } finally {
     onlineSpy.mockRestore();
   }
@@ -524,6 +524,7 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
 it.for([
   {
     change: "page",
+    expectedError: "対象のページが変更されました",
     interrupt: async () => {
       useVault.setState({ selected: null });
     },
@@ -531,6 +532,7 @@ it.for([
   },
   {
     change: "permission",
+    expectedError: "このワークスペースは閲覧のみです",
     interrupt: async (before: ReturnType<typeof useVault.getState>) => {
       useVault.setState({
         workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
@@ -542,11 +544,13 @@ it.for([
   },
   {
     change: "lock",
+    expectedError: "保管庫はロックされています",
     interrupt: async () => lockVault(),
     restoreState: () => {},
   },
   {
     change: "dirty",
+    expectedError: "この端末に保存できていない変更があります",
     interrupt: async (_before: ReturnType<typeof useVault.getState>, itemId: string) => {
       markPageDirty(itemId);
     },
@@ -554,7 +558,7 @@ it.for([
   },
 ])(
   "rejects a waiting restore when its $change precondition changes",
-  async ({ interrupt, restoreState }) => {
+  async ({ interrupt, restoreState, expectedError }) => {
     const item = createItem();
     await save(item);
     useVault.setState({ selected: item.id });
@@ -571,7 +575,7 @@ it.for([
     const write = updatePage(item.id, { title: "Pending save" });
     await started.promise;
     const restore = restoreRevision(selected);
-    const rejected = expect(restore).rejects.toThrow();
+    const rejected = expect(restore).rejects.toThrow(expectedError);
     const before = useVault.getState();
     try {
       const locking = interrupt(before, item.id);

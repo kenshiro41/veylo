@@ -297,7 +297,9 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
   expect(rotated.bundle.vaults[0].keyVersion).toBe(vault.keyVersion + 1);
   expect(rotated.vakBytes).not.toStrictEqual(migrated.vakBytes);
   expect(rotated.bundle.passkeyAccess?.credentials).toStrictEqual([]);
-  await expect(unlockWithPasskey(rotated.bundle, prfCred)).rejects.toThrow();
+  await expect(unlockWithPasskey(rotated.bundle, prfCred)).rejects.toThrow(
+    "このパスキーでは保管庫を開けません",
+  );
 
   const afterRotate = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
   expect(await decryptItem(itemKey(afterRotate, oldNote), oldNote)).toStrictEqual({
@@ -311,7 +313,9 @@ it("supports PRF-optional passkey migration, spare PRF addition without recovery
     { title: "after rotate" },
   );
   expect(() => itemKey(opened, newNote)).toThrow("鍵の更新");
-  await expect(decryptItem(itemKey(opened, oldNote), newNote)).rejects.toThrow();
+  await expect(decryptItem(itemKey(opened, oldNote), newNote)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await decryptItem(itemKey(afterRotate, newNote), newNote)).toStrictEqual({
     title: "after rotate",
   });
@@ -364,7 +368,7 @@ it("rejects tampered grant fields, re-signed key substitutions, cross-target div
         approverPublicKey: approver.signPublicKey,
         targetDevice: target,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow("端末の鍵共有署名を検証できませんでした");
   }
 
   // Re-sign the same wrappedKey + ephemeralPublicKey under attacker's key without knowing VAK.
@@ -400,7 +404,7 @@ it("rejects tampered grant fields, re-signed key substitutions, cross-target div
       approverPublicKey: attacker.signPublicKey,
       targetDevice: target,
     }),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 
   await expect(
     unwrapVaultAccessKeyForDevice({
@@ -468,8 +472,12 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
   expect(preservesRecoveryKeys(rotated2.bundle, created.bundle)).toBe(false);
   expect(preservesPasskeyAccess(rotated2.bundle, created.bundle)).toBe(false);
 
-  await expect(unlockWithAccessKey(rotated2.bundle, created.vakBytes)).rejects.toThrow();
-  await expect(unlockWithPasskey(rotated2.bundle, prf1)).rejects.toThrow();
+  await expect(unlockWithAccessKey(rotated2.bundle, created.vakBytes)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  await expect(unlockWithPasskey(rotated2.bundle, prf1)).rejects.toThrow(
+    "このパスキーでは保管庫を開けません",
+  );
   const keys2 = await unlockWithPasskey(rotated2.bundle, prf2);
   const itemV2 = await encryptItem(
     itemKey(keys2, { vaultId, keyVersion: 2 }),
@@ -484,14 +492,18 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
     2,
     new Uint8Array([4, 5, 6]),
   );
-  await expect(decryptItem(itemKey(created.keys, itemV1), itemV2)).rejects.toThrow();
-  await expect(decryptAttachment(created.keys, assetV2)).rejects.toThrow();
+  await expect(decryptItem(itemKey(created.keys, itemV1), itemV2)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  await expect(decryptAttachment(created.keys, assetV2)).rejects.toThrow("鍵の更新が必要です");
 
   const rotated3 = await rotateVaultWithNewAccessKey(rotated2.bundle, vaultId, recoveryKey);
   expect(rotated3.accessKeyVersion).toBe(3);
   expect(rotated3.bundle.vaults[0].keyVersion).toBe(3);
   expect(rotated3.bundle.passkeyAccess?.credentials).toStrictEqual([]);
-  await expect(unlockWithPasskey(rotated3.bundle, prf2)).rejects.toThrow();
+  await expect(unlockWithPasskey(rotated3.bundle, prf2)).rejects.toThrow(
+    "このパスキーでは保管庫を開けません",
+  );
 
   const keys3 = await unlockWithAccessKey(rotated3.bundle, rotated3.vakBytes);
   const itemV3 = await encryptItem(
@@ -530,7 +542,9 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
   expect(rotatedShared.access.keyVersion).toBe(3);
   expect(rotatedShared.keyVersion).toBe(2);
   await unlockWorkspaces(created.keys, created.bundle, [shared]);
-  await expect(unlockWorkspaces(created.keys, created.bundle, [rotatedShared])).rejects.toThrow();
+  await expect(unlockWorkspaces(created.keys, created.bundle, [rotatedShared])).rejects.toThrow(
+    "鍵の更新が必要です",
+  );
   await unlockWorkspaces(keys3, rotated3.bundle, [rotatedShared]);
   const sharedContent = { title: "New shared note" };
   const sharedItem = await encryptItem(
@@ -540,9 +554,9 @@ it("maintains multi-generation VAK+VMK rotation across items, attachments, works
     crypto.randomUUID(),
     sharedContent,
   );
-  await expect(
-    decryptItem(requireValue(created.keys.get(shared.id)), sharedItem),
-  ).rejects.toThrow();
+  await expect(decryptItem(requireValue(created.keys.get(shared.id)), sharedItem)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await decryptItem(itemKey(keys3, sharedItem), sharedItem)).toStrictEqual(sharedContent);
 
   const backup = await createBackup(

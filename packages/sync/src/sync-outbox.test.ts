@@ -15,7 +15,7 @@ it("does not acknowledge a failed request", async () => {
         throw new ApiError(401, {});
       },
     }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("API: 401");
   expect(await db.queue.count()).toBe(1);
 });
 it("rejects replaying an acknowledged old ciphertext as a new version", async () => {
@@ -73,7 +73,7 @@ it("keeps the outbox entry until ACK completes and resends the exact same mutati
           throw failure;
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(failure);
     expect(inFlightOutbox).toBe(1);
     expect(await db.queue.count()).toBe(1);
   }

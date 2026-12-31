@@ -94,9 +94,15 @@ it("preserves optional and explicitly null login device IDs", () => {
       displayName: "仕事用",
     },
   );
-  expect(() => v.parse(passkeyOptionsBodySchema, {})).toThrow();
-  expect(() => v.parse(passkeyOptionsBodySchema, { expectedUserId: id })).toThrow();
-  expect(() => v.parse(passkeyOptionsBodySchema, { expectedEncryptedDisplayName: null })).toThrow();
+  expect(() => v.parse(passkeyOptionsBodySchema, {})).toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+  expect(() => v.parse(passkeyOptionsBodySchema, { expectedUserId: id })).toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+  expect(() => v.parse(passkeyOptionsBodySchema, { expectedEncryptedDisplayName: null })).toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
   expect(
     v.parse(passkeyOptionsBodySchema, {
       expectedUserId: id,

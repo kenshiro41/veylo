@@ -117,7 +117,7 @@ it.for([
     expect(row.item.keyVersion).toBe(2);
     await expect(
       decryptItem(requireValue(previousKeys.get(workspace.id)), row.item),
-    ).rejects.toThrow();
+    ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
     expect(await currentDb().queue.count()).toBe(0);
     await lockVault();
     await openVault(initial.recoveryKey);
@@ -157,7 +157,9 @@ it("keeps local edits through cancelled reauthentication and a committed leave w
   vi.stubGlobal("fetch", fetch);
   useVault.setState({ session: testSession() });
   passkey.authentication.mockRejectedValueOnce(new DOMException("Cancelled", "NotAllowedError"));
-  await expect(leaveWorkspace(workspace.id, workspace.membershipId)).rejects.toThrow();
+  await expect(leaveWorkspace(workspace.id, workspace.membershipId)).rejects.toThrow(
+    expect.objectContaining({ name: "NotAllowedError" }),
+  );
   expect(fetch.mock.calls.some(([path]) => path === deletePath)).toBe(false);
   expect(useVault.getState().workspaceId).toBe(workspace.id);
 
@@ -301,12 +303,18 @@ it("recovers a lost erasure response with the same account receipt without a sec
   });
   vi.stubGlobal("fetch", fetch);
   try {
-    await expect(prepareAccountErasure(other)).rejects.toThrow();
+    await expect(prepareAccountErasure(other)).rejects.toThrow(
+      "クラウド保管庫をオンラインで開いてから退会してください",
+    );
     const receipt = await prepareAccountErasure(account);
     expect(await prepareAccountErasure(account)).toStrictEqual(receipt);
     expect(readErasureReceipt(other)).toBeUndefined();
-    await expect(commitAccountErasure(other, workspaceIds)).rejects.toThrow();
-    await expect(commitAccountErasure(account, [])).rejects.toThrow();
+    await expect(commitAccountErasure(other, workspaceIds)).rejects.toThrow(
+      "退会手続きを開始してください",
+    );
+    await expect(commitAccountErasure(account, [])).rejects.toThrow(
+      "共有ワークスペースの確認が完了していません",
+    );
     await expect(commitAccountErasure(account, workspaceIds.toReversed())).rejects.toThrow(
       "処理状況",
     );

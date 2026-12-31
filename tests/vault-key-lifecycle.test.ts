@@ -208,7 +208,7 @@ it("revokes decrypted attachment URLs when locking", async () => {
   expect(await (await fetch(url)).text()).toBe("private bytes");
   await lockVault();
   await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);
-  await expect(attachmentUrl(attachment)).rejects.toThrow();
+  await expect(attachmentUrl(attachment)).rejects.toThrow("保管庫はロックされています");
   await openVault(initial.recoveryKey);
   const reopened = await attachmentUrl(attachment);
   expect(await (await fetch(reopened)).text()).toBe("private bytes");

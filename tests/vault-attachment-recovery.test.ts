@@ -76,7 +76,7 @@ it.for([
     expect(await currentDb().queue.toArray()).toStrictEqual(queue);
     expect(await attachmentUrl(localRef)).toBe("blob:ok");
     expect(await attachmentUrl(`veylo-file:${remoteValid.id}`)).toBe("blob:ok");
-    await expect(backup(initial.recoveryKey)).rejects.toThrow();
+    await expect(backup(initial.recoveryKey)).rejects.toThrow(message);
 
     served = good;
     const { text } = await backup(initial.recoveryKey);
@@ -108,7 +108,9 @@ it("SA-05: supports explicit quarantine recovery and discard without losing loca
   let served = forged;
   mockApi(() => served);
 
-  await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow();
+  await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow(
+    "添付ファイルの認証に失敗しました",
+  );
   expect(await quarantinedAttachments()).toHaveLength(1);
   served = good;
   await recoverQuarantinedAttachment(good.id, vault.id);
@@ -121,12 +123,14 @@ it("SA-05: supports explicit quarantine recovery and discard without losing loca
 
   await currentDb().attachments.put({ id: good.id, asset: forged, uploaded: 1 });
   served = forged;
-  await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow();
+  await expect(attachmentUrl(`veylo-file:${good.id}`)).rejects.toThrow(
+    "添付ファイルの認証に失敗しました",
+  );
   await discardQuarantinedAttachment(good.id);
   expect(await quarantinedAttachments()).toStrictEqual([]);
   expect(await currentDb().queue.toArray()).toStrictEqual(queue);
   expect(await currentDb().attachments.count()).toBe(1);
-  await expect(backup(initial.recoveryKey)).rejects.toThrow();
+  await expect(backup(initial.recoveryKey)).rejects.toThrow("添付ファイルの認証に失敗しました");
 });
 
 it("SA-05: preserves newer keyVersion attachments and recovers after unlocking rotated keys", async () => {

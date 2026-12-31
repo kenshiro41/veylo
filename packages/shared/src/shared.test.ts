@@ -261,7 +261,9 @@ it("formats verification codes without ambiguous characters and validates device
   const code = formatVerificationCode(fp);
   expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/);
   expect(normalizeVerificationCode(` ${code.toLowerCase()} `)).toBe(code.replaceAll("-", ""));
-  expect(() => formatVerificationCode("invalid")).toThrow();
+  expect(() => formatVerificationCode("invalid")).toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 
   const deviceId = crypto.randomUUID();
   const pub = "A".repeat(64);

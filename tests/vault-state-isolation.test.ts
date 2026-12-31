@@ -161,7 +161,7 @@ it("destroys runtime keys, sealedVak, Y.Docs, Blob URLs, and TanStack Store plai
       conflicts: 0,
     });
     expect(useVault.getState().uncachedPages.size).toBe(0);
-    expect(() => actions.documents.pageDocument(item.id)).toThrow();
+    expect(() => actions.documents.pageDocument(item.id)).toThrow("ページが見つかりません");
   } finally {
     await cleanup();
   }
@@ -174,7 +174,7 @@ it("blocks post-lock access to decrypted history, conflicts, saves, and attachme
   await currentDb().conflicts.put({ id: item.id, local: stored, remote: stored, version: 2 });
   const ref = await uploadAttachment(new File(["private"], "a.txt"), item);
   await lockVault();
-  expect(() => pageDocument(item.id)).toThrow();
+  expect(() => pageDocument(item.id)).toThrow("ページが見つかりません");
   await expect(history(item.id)).rejects.toThrow("鍵の更新");
   await expect(conflicts()).rejects.toThrow("保管庫はロックされています");
   await expect(save(item)).rejects.toThrow("ロック");

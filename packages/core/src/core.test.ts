@@ -97,7 +97,9 @@ it("renumbers only when adjacent positions cannot hold another page", () => {
 it("rejects cycles and missing parents", () => {
   const a = createItem();
   const b = createItem(a.id);
-  expect(() => assertParent({ ...a, parentId: b.id }, [a, b])).toThrow();
+  expect(() => assertParent({ ...a, parentId: b.id }, [a, b])).toThrow(
+    "ページを循環させることはできません",
+  );
   expect(() => assertParent({ ...a, parentId: crypto.randomUUID() }, [a])).toThrow(
     "親ページが見つかりません",
   );

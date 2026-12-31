@@ -42,7 +42,9 @@ it("rejects unsupported envelope versions, invalid IVs, and mismatched AAD", asy
   await expect(
     open(key, { ...envelope, iv: encode(new Uint8Array(11)) }, "purpose A"),
   ).rejects.toThrow("暗号形式");
-  await expect(open(key, envelope, "purpose B")).rejects.toThrow();
+  await expect(open(key, envelope, "purpose B")).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });
 it("selects a versioned key before the legacy key and refuses unknown key versions", async () => {
   const v = initial.bundle.vaults[0];
@@ -79,16 +81,24 @@ it("authenticates vault/revision identity, wrapped item keys, and attachment ide
     { ...item, wrappedKey: other.wrappedKey },
     { ...item, content: other.content },
   ]) {
-    await expect(decryptItem(key, changed)).rejects.toThrow();
+    await expect(decryptItem(key, changed)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
   }
   const asset = await encryptAttachment(key, v.id, 1, new Uint8Array([0, 255]));
   for (const changed of [
-    { ...asset, id: crypto.randomUUID() },
     { ...asset, keyVersion: 2 },
     { ...asset, vaultId: crypto.randomUUID() },
+  ]) {
+    await expect(decryptAttachment(initial.keys, changed)).rejects.toThrow("鍵の更新が必要です");
+  }
+  for (const changed of [
+    { ...asset, id: crypto.randomUUID() },
     { ...asset, content: { ...asset.content, data: "AAAA" } },
   ]) {
-    await expect(decryptAttachment(initial.keys, changed)).rejects.toThrow();
+    await expect(decryptAttachment(initial.keys, changed)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
   }
 });
 it("round-trips empty and exactly 5MiB attachments and rejects one byte above the limit", async () => {
@@ -109,7 +119,7 @@ it("rejects rotations for missing vaults or an incorrect recovery key", async ()
   ).rejects.toThrow("見つかりません");
   await expect(
     rotateVaultWithNewAccessKey(initial.bundle, v.id, encode(new Uint8Array(32))),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 });
 it("rejects a forged digest of the wrong length and corrupted authenticated backup contents", async () => {
   const v = initial.bundle.vaults[0];
@@ -133,7 +143,9 @@ it("rejects a forged digest of the wrong length and corrupted authenticated back
       [...items],
       [...attachments],
     );
-    await expect(verifyBackup(authenticated, initial.recoveryKey)).rejects.toThrow();
+    await expect(verifyBackup(authenticated, initial.recoveryKey)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
   }
 });
 it("creates only a notes vault with independent item keys and random IVs", async () => {
@@ -149,5 +161,7 @@ it("creates only a notes vault with independent item keys and random IVs", async
     "encrypt",
     "decrypt",
   ]);
-  await expect(decryptItem(foreignKey, a)).rejects.toThrow();
+  await expect(decryptItem(foreignKey, a)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });

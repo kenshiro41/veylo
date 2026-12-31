@@ -545,7 +545,9 @@ it("registers recovery with proof and retries a migrated bundle after verificati
     cloud.fetch.mock.calls.filter(([path]) => path.startsWith("/api/account/recovery-key/"));
   const attempted = recoveryRequests().length;
   passkey.authentication.mockResolvedValueOnce(prf());
-  await expect(migrateToPasskey(generateRecoveryKey())).rejects.toThrow();
+  await expect(migrateToPasskey(generateRecoveryKey())).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(recoveryRequests()).toHaveLength(attempted);
 
   passkey.authentication.mockResolvedValueOnce(prf());

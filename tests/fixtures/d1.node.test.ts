@@ -71,7 +71,9 @@ it("applies .sql migrations in sorted order, ignores non-sql/empty items, and ro
     "0002_after_fail.sql": "INSERT INTO migration_order (step) VALUES ('must_not_run');",
   });
 
-  await expect(migrations.applyMigrations(d1, failingDir)).rejects.toThrow();
+  await expect(migrations.applyMigrations(d1, failingDir)).rejects.toThrow(
+    "NOT NULL constraint failed: migration_order.step",
+  );
 
   const afterFailure = await d1
     .prepare("SELECT step FROM migration_order ORDER BY id")
@@ -103,7 +105,7 @@ it("enforces the 100 bind parameter limit and d1.batch() rollback semantics", as
       d1.prepare("INSERT INTO batch_items (id, label) VALUES (?, ?)").bind(2, "rolled_back"),
       d1.prepare("INSERT INTO batch_items (id, label) VALUES (?, ?)").bind(3, null),
     ]),
-  ).rejects.toThrow();
+  ).rejects.toThrow("NOT NULL constraint failed: batch_items.label");
 
   const rows = await d1.prepare("SELECT id, label FROM batch_items ORDER BY id").all<{
     id: number;

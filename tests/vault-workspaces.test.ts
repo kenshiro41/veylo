@@ -1212,7 +1212,9 @@ it("stays locked and clears shared notes when the personal fallback also cannot 
   );
   await currentDb().apply({ item: badItem, mutationId: badItem.revisionId, version: 1, cursor: 1 });
   await lockVault();
-  await expect(openVault(initial.recoveryKey)).rejects.toThrow();
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(useVault.getState()).toMatchObject({
     phase: "locked",
     items: [],
@@ -1377,7 +1379,7 @@ it("does not consume an invitation when its workspace metadata cannot be authent
   useVault.setState({ session: testSession() });
   await expect(
     joinWorkspace(`${location.origin}/#invite=${id}.${token}.${secret}`),
-  ).rejects.toThrow();
+  ).rejects.toThrow("これはあなたが所有するワークスペースの招待リンクです");
   expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual([
     "/api/workspaces/invitations/preview",
   ]);
@@ -1608,7 +1610,7 @@ it("publishes a personal name saved offline under the current generation after r
   ).toBe("Offline name before rotation");
   await expect(
     decryptWorkspaceName(requireValue(initial.keys.get(notes.id)), workspaceRef.current),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   expect(await currentDb().meta.get("workspaceNamePending")).toBeUndefined();
 });
 
@@ -1970,7 +1972,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   );
   expect(state.postedRotations).toHaveLength(0);
   state.presentedMembershipB = membershipB;
-  await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow();
+  await expect(rotateWorkspaceKeys(created.id, initialApproval.approval)).rejects.toThrow(
+    expect.objectContaining({ code: "TIMEOUT" }),
+  );
   await rotateWorkspaceKeys(created.id, initialApproval.approval);
   expect(state.postedRotations).toHaveLength(2);
   expect(state.postedRotations[0].rotationId).toBe(state.postedRotations[1].rotationId);
@@ -1981,7 +1985,9 @@ it("rotates shared keys idempotently with WebAuthn and verifies workspace device
   const rejectedRotation = requireValue(state.postedRotations.at(-1)).rotationId;
   state.loseAck = true;
   state.substituteGrant = state.ownerGrant;
-  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow();
+  await expect(rotateWorkspaceKeys(created.id)).rejects.toThrow(
+    expect.objectContaining({ code: "TIMEOUT" }),
+  );
   expect(useVault.getState().workspaces.find((w) => w.id === created.id)?.keyVersion).toBe(2);
   expect(requireValue(state.postedRotations.at(-1)).rotationId).not.toBe(rejectedRotation);
   state.substituteGrant = undefined;

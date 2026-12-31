@@ -120,8 +120,10 @@ it("authenticates the confirmation and detects key bundle or Grant changes", asy
 it("rejects invalid request lifetime and noncanonical base64url", async () => {
   await expect(
     signApprovalRequest(secret, { ...request, expiresAt: request.expiresAt + 1 }),
-  ).rejects.toThrow();
-  await expect(signApprovalRequest(`${secret.slice(0, -1)}9`, request)).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
+  await expect(signApprovalRequest(`${secret.slice(0, -1)}9`, request)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 
 it("normalizes nested histories, credentials, and omitted optional/default fields", async () => {

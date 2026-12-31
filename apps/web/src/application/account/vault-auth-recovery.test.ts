@@ -198,7 +198,9 @@ it("keeps the local vault usable if a new recovery wrap opens to a different vau
     vi.fn(async () => Response.json({ bundle: malicious, version: 2 })),
   );
   await syncNow();
-  await expect(openVault(badRecoveryKey)).rejects.toThrow();
+  await expect(openVault(badRecoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   await currentDb().meta.delete("pendingKeys");
   useVault.setState({ pendingKeys: undefined });

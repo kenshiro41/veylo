@@ -47,7 +47,12 @@ it("stores only encrypted pages and files atomically and can retry after a faile
   const beforeRevisions = await currentDb().revisions.toArray();
   const failing = await prepareNotionImport(file(notionZip()));
   failing.pages[1].id = useVault.getState().items[0].id;
-  await expect(importNotion(failing)).rejects.toThrow();
+  await expect(importNotion(failing)).rejects.toThrow(
+    expect.objectContaining({
+      name: "BulkError",
+      message: expect.stringContaining("ConstraintError") as unknown,
+    }),
+  );
   expect(await currentDb().items.count()).toBe(before);
   expect(await currentDb().attachments.count()).toBe(0);
   expect(await currentDb().queue.toArray()).toStrictEqual(beforeQueue);

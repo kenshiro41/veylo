@@ -195,7 +195,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   } finally {
     store.meta.hook("creating").unsubscribe(failPin);
   }
-  await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow("approval response lost");
   expect(approveServer.getApproveCalls()).toBe(1);
   expect(approveServer.getLastPendingPins()).toStrictEqual([devicePin(newPair)]);
   expect(approveServer.getLastRenewFlag()).toBe(false);
@@ -1105,7 +1105,9 @@ it("resolves a failed approval rejected by another device without trusting a hid
   const target = { ...deviceRow(dev2, "Dev2", "approved", peer), status: "pending" as const };
   state.devices = [self, target];
   const request = approvalRequestFor(peer.fingerprint, dev2);
-  await expect(approveDevice(target, request)).rejects.toThrow();
+  await expect(approveDevice(target, request)).rejects.toThrow(
+    expect.objectContaining({ code: "DEVICE_APPROVAL_CONFLICT" }),
+  );
   expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toStrictEqual([]);
   state.devices = [self];
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
@@ -1815,7 +1817,7 @@ it("automatically issues only one QR request when the first registration respons
   const original = requireValue(await loadApprovalRequest(store, session));
   const first = startOobApproval(true);
   await startOobApproval(true);
-  await expect(first).rejects.toThrow();
+  await expect(first).rejects.toThrow(expect.objectContaining({ code: "SERVER_BUSY" }));
 
   const marker = requireValue(await loadApprovalRequest(store, session));
   expect(marker.method).toBe("oob");

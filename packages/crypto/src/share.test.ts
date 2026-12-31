@@ -6,10 +6,14 @@ it("共有ごとに鍵を分離し、別のリンクへの差し替えと改ざ�
   const { id, fragment, envelope } = await encryptShare(snapshot);
   const other = await encryptShare(snapshot);
   expect(await decryptShare(id, fragment, envelope)).toStrictEqual(snapshot);
-  await expect(decryptShare(id, other.fragment, envelope)).rejects.toThrow();
-  await expect(decryptShare(other.id, fragment, envelope)).rejects.toThrow();
+  await expect(decryptShare(id, other.fragment, envelope)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  await expect(decryptShare(other.id, fragment, envelope)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   await expect(
     decryptShare(id, fragment, { ...envelope, data: other.envelope.data }),
-  ).rejects.toThrow();
-  await expect(decryptShare(id, "", envelope)).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
+  await expect(decryptShare(id, "", envelope)).rejects.toThrow("共有鍵が不正です");
 });

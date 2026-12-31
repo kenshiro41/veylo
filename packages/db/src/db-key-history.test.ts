@@ -118,7 +118,11 @@ it("publishes the history and generation together across concurrent, stale and f
   };
   const slot = { vaultId: before.id, keyVersion: 103, segment: head };
   await db.insert(schema.keyHistorySegments).values(slot);
-  await expect(repository.updateKeys(bundle.id, following, 2)).rejects.toThrow();
+  await expect(repository.updateKeys(bundle.id, following, 2)).rejects.toMatchObject({
+    cause: {
+      message: expect.stringContaining("UNIQUE constraint failed: key_history_segments") as unknown,
+    },
+  });
   expect((await repository.account(bundle.id))?.bundle).toStrictEqual(next);
   expect((await repository.vault(bundle.id, before.id))?.keyVersion).toBe(102);
   await db.delete(schema.keyHistorySegments).where(eq(schema.keyHistorySegments.keyVersion, 103));

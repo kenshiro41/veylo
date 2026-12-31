@@ -44,8 +44,8 @@ it("restores the observed deletion as a durable revision without reclaiming chil
     expect.arrayContaining([a, { ...b, parentId: null }]),
   );
   await remove(a);
-  await expect(restoreTrash(entry)).rejects.toThrow();
-  await expect(purgeTrash([entry])).rejects.toThrow();
+  await expect(restoreTrash(entry)).rejects.toThrow("削除したページが変更されました");
+  await expect(purgeTrash([entry])).rejects.toThrow("削除したページが変更されました");
   expect((await listTrash())[0].revisionId).not.toBe(entry.revisionId);
 });
 
@@ -79,19 +79,21 @@ it("rejects a viewer, a missing body and a locked vault", async () => {
   await db.items.put({ ...row, item: { ...row.item, keyVersion: 99 } });
   await expect(restoreTrash(entry)).rejects.toThrow("鍵");
   await db.items.delete(a.id);
-  await expect(restoreTrash(entry)).rejects.toThrow();
+  await expect(restoreTrash(entry)).rejects.toThrow("削除したページが変更されました");
   await lockVault();
-  await expect(listTrash()).rejects.toThrow();
-  await expect(restoreTrash(entry)).rejects.toThrow();
+  await expect(listTrash()).rejects.toThrow("保管庫はロックされています");
+  await expect(restoreTrash(entry)).rejects.toThrow("保管庫はロックされています");
 });
 
 it.for([
   {
     change: "account",
+    expectedError: "削除したページが変更されました",
     mutate: () => useVault.setState({ accountId: crypto.randomUUID() }),
   },
   {
     change: "permission",
+    expectedError: "このワークスペースは閲覧のみです",
     mutate: () => {
       const { workspaces } = useVault.getState();
       useVault.setState({
@@ -99,7 +101,7 @@ it.for([
       });
     },
   },
-])("aborts restore if $change changes before commit", async ({ mutate }) => {
+])("aborts restore if $change changes before commit", async ({ mutate, expectedError }) => {
   const { a } = await workspace();
   await remove(a);
   const entry = requireValue((await listTrash())[0]);
@@ -111,7 +113,7 @@ it.for([
     await original(item, expected);
     mutate();
   });
-  await expect(restoreTrash(entry)).rejects.toThrow();
+  await expect(restoreTrash(entry)).rejects.toThrow(expectedError);
   expect((await db.items.get(a.id))?.item.revisionId).toBe(entry.revisionId);
   expect(await db.queue.get(entry.revisionId)).toBeDefined();
 });
@@ -151,7 +153,7 @@ it("permanently removes only confirmed local trash and its revision and outbox r
     expect(await db.queue.where("item.id").equals(id).count()).toBe(0);
     expect(await db.revisions.where("itemId").equals(id).count()).toBe(0);
   }
-  await expect(restoreTrash(entries[0])).rejects.toThrow();
+  await expect(restoreTrash(entries[0])).rejects.toThrow("削除したページが変更されました");
 });
 
 it("collects only references exclusive to purged pages across paginated authenticated history", async () => {
@@ -221,7 +223,9 @@ it("collects only references exclusive to purged pages across paginated authenti
   );
   await collectTrash(runtime, vaultId, () => {});
   pull.mockResolvedValue({ events: second, cursor: 4, more: false });
-  await expect(collectTrash(runtime, vaultId, () => {})).rejects.toThrow();
+  await expect(collectTrash(runtime, vaultId, () => {})).rejects.toThrow(
+    "ページ履歴が連続していません",
+  );
   expect(collect).toHaveBeenCalledTimes(1);
 });
 
@@ -277,16 +281,18 @@ it("requires an approved owner and a matching hydrated trash version and ACK bef
     .mockImplementation(async (mutation) => syncEvent(mutation.item, 2));
   vi.spyOn(api.v1.sync, "pull").mockResolvedValue({ events: [event], cursor: 1, more: false });
   useVault.setState({ session: null });
-  await expect(trash.purgeTrash(entries)).rejects.toThrow();
+  await expect(trash.purgeTrash(entries)).rejects.toThrow("削除したページが変更されました");
   useVault.setState({ session });
-  await expect(trash.purgeTrash([{ id: note.id, revisionId: "nav:stale" }])).rejects.toThrow();
+  await expect(trash.purgeTrash([{ id: note.id, revisionId: "nav:stale" }])).rejects.toThrow(
+    "削除したページが変更されました",
+  );
   expect(push).not.toHaveBeenCalled();
-  await expect(trash.purgeTrash(entries)).rejects.toThrow();
+  await expect(trash.purgeTrash(entries)).rejects.toThrow("削除したページが変更されました");
   expect((await store.items.get(note.id))?.item).toStrictEqual(item);
   await trash.purgeTrash([{ id: note.id, revisionId: item.revisionId }]);
   expect((await store.items.get(note.id))?.item.navigation?.purged).toBe(true);
   expect(await trash.listTrash()).toStrictEqual([]);
-  await expect(trash.restoreTrash(entries[0])).rejects.toThrow();
+  await expect(trash.restoreTrash(entries[0])).rejects.toThrow("削除したページが変更されました");
 });
 
 it("keeps a failed local purge recoverable and disables destructive actions after a role change", async () => {
@@ -354,10 +360,10 @@ it("refuses an editor's purge and rechecks workspace membership during confirmat
     sync: { syncNow, hydratePages: async () => {}, syncInBackground: () => {} },
   });
   const entry = { id: crypto.randomUUID(), revisionId: crypto.randomUUID() };
-  await expect(trash.purgeTrash([entry])).rejects.toThrow();
+  await expect(trash.purgeTrash([entry])).rejects.toThrow("削除したページが変更されました");
   expect(syncNow).not.toHaveBeenCalled();
   useVault.setState({ workspaces: [{ ...shared, ownerId: session.userId }] });
-  await expect(trash.purgeTrash([entry])).rejects.toThrow();
+  await expect(trash.purgeTrash([entry])).rejects.toThrow("削除したページが変更されました");
   expect(syncNow).toHaveBeenCalledTimes(1);
 });
 

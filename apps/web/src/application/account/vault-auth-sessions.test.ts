@@ -696,6 +696,7 @@ it.for([
 it.for([
   {
     reason: "rotated",
+    expectedError: "Session changed during sync",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi.fn(() => {
         markVerified();
@@ -704,6 +705,7 @@ it.for([
   },
   {
     reason: "offline",
+    expectedError: "Session verification unavailable",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi
         .fn(() => {
@@ -716,6 +718,7 @@ it.for([
   },
   {
     reason: "503",
+    expectedError: "Session verification unavailable",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi
         .fn(() => {
@@ -726,7 +729,7 @@ it.for([
   },
 ])(
   "retains encrypted edits across a $reason session and retries in the same account",
-  async ({ makeProbe }) => {
+  async ({ makeProbe, expectedError }) => {
     await save(createItem());
     const session = testSession();
     useVault.setState({ session });
@@ -741,7 +744,7 @@ it.for([
       "fetch",
       createSessionProbeSyncFetch(probe, events, () => verified),
     );
-    await expect(syncNow()).rejects.toThrow();
+    await expect(syncNow()).rejects.toThrow(expectedError);
     expect(useVault.getState()).toMatchObject({ phase: "open", session });
     expect(await currentDb().queue.toArray()).toStrictEqual(queued);
     await syncNow();
@@ -762,7 +765,7 @@ it("retains encrypted edits across an expired session and retries after reattach
     "fetch",
     createSessionProbeSyncFetch(expired, events, () => verified),
   );
-  await expect(syncNow()).rejects.toThrow();
+  await expect(syncNow()).rejects.toThrow(expect.objectContaining({ code: "SESSION_EXPIRED" }));
   expect(useVault.getState()).toMatchObject({ phase: "open", session: null });
   expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   verified = true;
@@ -786,7 +789,7 @@ it("refuses to retry queued edits when the session probe detects a changed accou
     "fetch",
     createSessionProbeSyncFetch(probe, events, () => false),
   );
-  await expect(syncNow()).rejects.toThrow();
+  await expect(syncNow()).rejects.toThrow("Session verification unavailable");
   expect(useVault.getState()).toMatchObject({ phase: "open", session });
   expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });

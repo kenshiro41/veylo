@@ -130,17 +130,19 @@ async function setupMigrationScenario() {
   const stagedProof = (await makeDeviceProof("login", "auth", deviceId, pair)).deviceProof;
   const params = { purpose: "login" as const, expectedDeviceId: deviceId, challenge: "auth" };
   const dual = { ...login, stagedProof };
-  await expect(assertDeviceProof(login, params)).rejects.toThrow();
+  await expect(assertDeviceProof(login, params)).rejects.toThrow("DEVICE_KEY_MISMATCH");
   await expect(assertDeviceProof(dual, { ...params, expectedKeys: old })).resolves.toMatchObject({
     signPublicKey: old.signPublicKey,
   });
   await expect(assertDeviceProof(dual, { ...params, expectedKeys: pair })).resolves.toMatchObject({
     signPublicKey: pair.signPublicKey,
   });
-  await expect(assertDeviceProof(login, { ...params, expectedKeys: pair })).rejects.toThrow();
+  await expect(assertDeviceProof(login, { ...params, expectedKeys: pair })).rejects.toThrow(
+    "DEVICE_KEY_MISMATCH",
+  );
   await expect(
     assertDeviceProof(dual, { ...params, expectedKeys: old, purpose: "reauth" }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("DEVICE_KEY_MISMATCH");
   const grant = await wrapVaultAccessKeyForDevice({
     vakBytes: next.vakBytes,
     userId,
@@ -554,7 +556,7 @@ it("binds a one-way upgrade to both recovery roots, peer devices, and workspaces
   const claim = { grant: issued, targetUserId: memberId, targetDevice: memberDevice };
   await expect(
     openWorkspaceKeyGrant({ ...claim, pinnedOwnerKeyFingerprint: old.fingerprint }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("ワークスペース所有者の端末鍵ピンが一致しません");
   const opened = await openWorkspaceKeyGrant({
     ...claim,
     pinnedOwnerKeyFingerprint: pair.fingerprint,
@@ -702,7 +704,9 @@ async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationSc
   ).rejects.toHaveProperty("cause.message", expect.stringContaining("device suite mismatch"));
   expect((await db.getDeviceGrant(userId, deviceId))?.grant).toStrictEqual(grant);
   const committed = requireValue(await db.account(userId)).bundle;
-  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
+  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toStrictEqual(
     next.vakBytes,
   );
@@ -714,11 +718,15 @@ async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationSc
     targetDevice: pair,
     expectedAccessKeyVersion: next.accessKeyVersion,
   });
-  await expect(unlockWithAccessKey(committed, original.vakBytes)).rejects.toThrow();
+  await expect(unlockWithAccessKey(committed, original.vakBytes)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const current = requireValue((await unlockWithAccessKey(committed, access)).get(vault.id));
   const value = { title: "after migration" };
   const item = await encryptItem(current, vault.id, vault.keyVersion, crypto.randomUUID(), value);
-  await expect(decryptItem(requireValue(original.keys.get(vault.id)), item)).rejects.toThrow();
+  await expect(decryptItem(requireValue(original.keys.get(vault.id)), item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await decryptItem(current, item)).toStrictEqual(value);
 
   // Reopen the same D1 database with the classical build and the still-valid session ID.
@@ -869,7 +877,9 @@ it("requires both owner keys at the suite boundary and preserves retirement acro
     expect(await pq.verifyWorkspaceTransition({ ...root, signature: signature }, signed)).toBe(
       false,
     );
-    await expect(pq.signWorkspaceMigration(root, b, next)).rejects.toThrow();
+    await expect(pq.signWorkspaceMigration(root, b, next)).rejects.toThrow(
+      "移行前の所有者端末を確認できません",
+    );
   } finally {
     vi.stubEnv("MODE", "pq-review");
     vi.resetModules();

@@ -146,7 +146,9 @@ it("enforces user foreign keys and cleans only expired rows in removeExpiredAuth
       windowMs,
       now,
     }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    cause: { message: expect.stringContaining("FOREIGN KEY constraint failed") as unknown },
+  });
 
   await accounts.reserveAuthFailure({
     keyHash: "hash-expired",

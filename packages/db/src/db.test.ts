@@ -610,7 +610,9 @@ async function assertSharingRollback({
     )
     .run();
   try {
-    await expect(accounts.stopSharing(owner.bundle.id, next, 1)).rejects.toThrow();
+    await expect(accounts.stopSharing(owner.bundle.id, next, 1)).rejects.toThrow(
+      "test interruption",
+    );
   } finally {
     await d1.prepare("DROP TRIGGER test_stop_sharing_failure").run();
   }

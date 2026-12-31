@@ -192,7 +192,7 @@
         "vitest/no-conditional-expect": "error",
         "vitest/no-conditional-in-test": "error",
         "vitest/require-mock-type-parameters": "off",
-        "vitest/require-to-throw-message": "off"
+        "vitest/require-to-throw-message": "error"
       }
     },
     {

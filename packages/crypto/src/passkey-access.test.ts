@@ -132,9 +132,15 @@ it("rejects missing or incorrect PRF, substituted wraps and mismatched recovery 
   await expect(unlockWithPasskey({ ...bundle, id: crypto.randomUUID() }, first)).rejects.toThrow(
     "一致しません",
   );
-  await expect(enableDeviceKeyAccess(bundle, "A".repeat(43), keys, first)).rejects.toThrow();
-  await expect(enableDeviceKeyAccess(bundle, recoveryKey, new Map(), first)).rejects.toThrow();
-  await expect(enableDeviceKeyAccess(bundle, "A".repeat(43), keys)).rejects.toThrow();
+  await expect(enableDeviceKeyAccess(bundle, "A".repeat(43), keys, first)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  await expect(enableDeviceKeyAccess(bundle, recoveryKey, new Map(), first)).rejects.toThrow(
+    "鍵の更新が必要です",
+  );
+  await expect(enableDeviceKeyAccess(bundle, "A".repeat(43), keys)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   keys.clear();
 });
 

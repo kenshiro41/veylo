@@ -141,7 +141,9 @@ it("handles unbundled Account A -> Account B -> Account A session transitions cl
   serverUser = accountA;
   expect(await checkApproval()).toBe(false);
   expect(useVault.getState().accountId).toBe(accountA);
-  await expect(connect("login")).rejects.toThrow();
+  await expect(connect("login")).rejects.toThrow(
+    expect.objectContaining({ name: "InvalidCharacterError" }),
+  );
 });
 
 function createAccountSwitchFetch(options: {

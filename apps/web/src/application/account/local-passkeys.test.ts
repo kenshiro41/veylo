@@ -179,7 +179,7 @@ it("clears challenge on cancel, rejects missing PRF on ceremony, and validates s
   passkey.authentication.mockRejectedValueOnce(new DOMException("cancel", "NotAllowedError"));
   await expect(
     assertLocalPasskey({ vaultId, allowRecords: [record], purpose: "local-unlock" }),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "NotAllowedError" }));
 
   passkey.authentication.mockImplementationOnce(
     (input: Parameters<typeof authenticator.authenticateInput>[0]) =>
@@ -195,11 +195,15 @@ it("clears challenge on cancel, rejects missing PRF on ceremony, and validates s
     await saveLocalPasskeys(store, [record]);
     expect(await loadLocalPasskeys(store)).toStrictEqual([record]);
     await store.meta.put({ key: "localPasskeys", value: [{ id: 123 }] satisfies unknown[] });
-    await expect(loadLocalPasskeys(store)).rejects.toThrow();
+    await expect(loadLocalPasskeys(store)).rejects.toThrow(
+      expect.objectContaining({ name: "ValiError" }),
+    );
 
     await saveAccountLabel(store, "My Vault");
     expect(await loadAccountLabel(store)).toBe("My Vault");
-    await expect(saveLocalPasskeys(store, [{ ...record, counter: -1 }])).rejects.toThrow();
+    await expect(saveLocalPasskeys(store, [{ ...record, counter: -1 }])).rejects.toThrow(
+      expect.objectContaining({ name: "ValiError" }),
+    );
   } finally {
     store.close();
   }

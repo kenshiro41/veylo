@@ -51,7 +51,9 @@ it("requests shared history as a member or with an unconsumed invitation", async
       body: JSON.stringify(invitation),
     }),
   );
-  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow();
+  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 
 it("stages bounded key history and reads back a validated page", async () => {
@@ -82,7 +84,9 @@ it("stages bounded key history and reads back a validated page", async () => {
   expect(fetch.mock.calls[1][0]).toBe(`/api/keys/history/${vaultId}/2`);
   controller.abort();
   expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
-  await expect(api.v1.keys.history(vaultId, 2)).rejects.toThrow();
+  await expect(api.v1.keys.history(vaultId, 2)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 
 function createEndpointFixtures() {
@@ -572,7 +576,7 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
   await expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ invalid: true })));
-  await expect(api.v1.me()).rejects.toThrow();
+  await expect(api.v1.me()).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
 });
 
 it("preserves client wire payloads without applying server defaults or transforms", async () => {

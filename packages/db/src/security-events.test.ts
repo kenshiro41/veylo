@@ -18,7 +18,9 @@ it("commits a minimal notification with each change and safely retries after sto
     )
     .run();
   try {
-    await expect(owner.addPasskey(userId, credential)).rejects.toThrow();
+    await expect(owner.addPasskey(userId, credential)).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("storage unavailable") as unknown },
+    });
     expect(await accounts.passkey(credential.id)).toBeUndefined();
     expect(await owner.securityEvents(userId)).toStrictEqual(initial);
   } finally {

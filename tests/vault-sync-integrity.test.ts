@@ -107,11 +107,14 @@ async function expectLocalPagePreserved(
   expect(useVault.getState().items).toStrictEqual([item]);
 }
 
-it.for(["vault", "key-generation"] as const)(
+it.for([
+  ["vault", { message: "不正な同期イベント" }],
+  ["key-generation", { code: "KEY_REFRESH_REQUIRED" }],
+] as const)(
   "rejects an unauthentic %s update without advancing cursor or storing unverified entry",
-  async (change) => {
+  async ([change, expectedError]) => {
     const { item, before, revisions } = await prepareUnauthenticUpdate(change);
-    await expect(syncNow()).rejects.toThrow();
+    await expect(syncNow()).rejects.toMatchObject(expectedError);
     expect(await currentDb().meta.get("cursor")).toBeUndefined();
     expect(await currentDb().meta.where("key").startsWith("unverified:").count()).toBe(0);
     await expectLocalPagePreserved(item, before, revisions);
@@ -356,7 +359,9 @@ it.runIf(PQ_REVIEW)(
     const migrated = events[1].item;
     expect(migrated.navigation).toBeDefined();
     expect(await decryptItem(key, migrated)).toStrictEqual(snapshot);
-    await expect(decryptItem(oldKey, migrated)).rejects.toThrow();
+    await expect(decryptItem(oldKey, migrated)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
     expect(await store.meta.get(pqNotesKey(vaultId))).toBeUndefined();
   },
 );

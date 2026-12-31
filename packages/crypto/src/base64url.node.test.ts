@@ -13,6 +13,9 @@ it("round-trips every byte through unpadded URL-safe base64 including empty inpu
   }
   expect(encode(new Uint8Array([251, 255]))).toBe("-_8");
 });
-it.for(["Zg==", "Zg\n", "+/8", "Zh", "Zm9", "A"])("rejects noncanonical base64url: %j", (value) =>
-  expect(() => decode(value)).toThrow(),
+it("rejects an invalid base64url length", () => {
+  expect(() => decode("A")).toThrow(expect.objectContaining({ name: "InvalidCharacterError" }));
+});
+it.for(["Zg==", "Zg\n", "+/8", "Zh", "Zm9"])("rejects noncanonical base64url: %j", (value) =>
+  expect(() => decode(value)).toThrow("Base64url 形式が不正です"),
 );

@@ -64,7 +64,9 @@ it("rotates a shared key while retaining history and distributing all generation
   const current = await encryptItem(requireValue(owner.keys.get(next.id)), next.id, 2, oldItem.id, {
     title: "after",
   });
-  await expect(decryptItem(requireValue(oldKeys.get(next.id)), current)).rejects.toThrow();
+  await expect(decryptItem(requireValue(oldKeys.get(next.id)), current)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const raw = await workspaceKeyBytes(owner.keys, owner.bundle, next);
   const id = crypto.randomUUID();
   const secret = encode(crypto.getRandomValues(new Uint8Array(32)));
@@ -189,10 +191,12 @@ it("joins a segmented workspace only after authenticating every generation", asy
   expect(
     safeParse(workspaceInvitationPreviewSchema, { ...latest, encryptedKey: invitation }).success,
   ).toBe(true);
-  await expect(
-    openWorkspaceInvitation(invitation, id, invitationId, secret, root),
-  ).rejects.toThrow();
-  await expect(openWorkspaceInvitation(invitation, id, invitationId, secret)).rejects.toThrow();
+  await expect(openWorkspaceInvitation(invitation, id, invitationId, secret, root)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  await expect(openWorkspaceInvitation(invitation, id, invitationId, secret)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const incoming = await openWorkspaceInvitation(invitation, id, invitationId, secret, history);
   const joined = {
     ...latest,
@@ -222,7 +226,7 @@ it("joins a segmented workspace only after authenticating every generation", asy
   expect(joinedKeys).toStrictEqual(originalKeys);
   await expect(
     unlockWorkspaces(keys, owner.bundle, [{ ...latest, access: legacy.access }], async () => root),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   await unlockWorkspaces(joinedKeys, member.bundle, [joined], load);
   expect(load.mock.calls).toStrictEqual([
     [id, root.head],
@@ -233,7 +237,9 @@ it("joins a segmented workspace only after authenticating every generation", asy
     title: "new",
   });
   expect(await decryptItem(itemKey(joinedKeys, item), item)).toStrictEqual({ title: "new" });
-  await expect(decryptItem(revoked, item)).rejects.toThrow();
+  await expect(decryptItem(revoked, item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const backup = await createBackup(
     member.bundle,
     joinedKeys,
@@ -249,7 +255,9 @@ it("joins a segmented workspace only after authenticating every generation", asy
   expect(await decryptAttachment(restored.keys, oldAttachment)).toStrictEqual(
     new Uint8Array([3, 1]),
   );
-  await expect(verifyBackup({ ...backup, history: [] }, member.recoveryKey)).rejects.toThrow();
+  await expect(verifyBackup({ ...backup, history: [] }, member.recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 it("rejects mis-scoped segmented wraps and keeps the last representable generation readable", async () => {
   const workspace = await newWorkspace(owner.bundle, owner.keys, "Last generation");
@@ -373,18 +381,20 @@ it("authenticates legacy personal names with retained keys and still rejects tam
   const keys = await unlock(rotated, owner.recoveryKey);
   const current = requireValue(keys.get(vault.id));
   const previous = previousWorkspaceNameKeys(keys, rotated, personal);
-  await expect(decryptWorkspaceName(current, personal)).rejects.toThrow();
+  await expect(decryptWorkspaceName(current, personal)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await decryptWorkspaceName(current, personal, previous)).toBe("Personal name");
   await expect(
     decryptWorkspaceName(current, { ...personal, id: crypto.randomUUID() }, previous),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   await expect(
     decryptWorkspaceName(
       current,
       { ...personal, metadata: { ...personal.metadata, data: "AAAA" } },
       previous,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 });
 it("shares only the invited workspace key and binds its ciphertext to the recipient", async () => {
   const workspace = await newWorkspace(owner.bundle, owner.keys, "Shared team");
@@ -432,16 +442,18 @@ it("shares only the invited workspace key and binds its ciphertext to the recipi
   expect(await decryptItem(itemKey(member.keys, item), item)).toStrictEqual({
     title: "shared text",
   });
-  expect(() =>
-    itemKey(member.keys, { vaultId: owner.bundle.vaults[0].id, keyVersion: 1 }),
-  ).toThrow();
-  await expect(unlockWorkspaces(member.keys, member.bundle, [workspace])).rejects.toThrow();
-  await expect(
-    openWorkspaceInvitation(encrypted, crypto.randomUUID(), id, secret),
-  ).rejects.toThrow();
+  expect(() => itemKey(member.keys, { vaultId: owner.bundle.vaults[0].id, keyVersion: 1 })).toThrow(
+    "鍵の更新が必要です",
+  );
+  await expect(unlockWorkspaces(member.keys, member.bundle, [workspace])).rejects.toThrow(
+    "ワークスペースの鍵が不正です",
+  );
+  await expect(openWorkspaceInvitation(encrypted, crypto.randomUUID(), id, secret)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   await expect(
     openWorkspaceInvitation(encrypted, workspace.id, id, encode(new Uint8Array(32))),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   const { bundle: rotated, vakBytes } = await rotateVaultWithNewAccessKey(
     owner.bundle,
     owner.bundle.vaults[0].id,

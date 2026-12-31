@@ -16,6 +16,14 @@ import {
   encode,
 } from "./index";
 registerFixtureHooks();
+it("rejects an unsupported item crypto version", async () => {
+  const vault = initial.bundle.vaults[0];
+  const key = requireValue(initial.keys.get(vault.id));
+  const item = await encryptItem(key, vault.id, 1, crypto.randomUUID(), "secret");
+  await expect(decryptItem(key, { ...item, cryptoVersion: 2 })).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+});
 it.for([
   [
     "purged",
@@ -27,7 +35,7 @@ it.for([
   ["deleted", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, deleted: true })],
   ["id", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, id: crypto.randomUUID() })],
   ["keyVersion", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, keyVersion: 2 })],
-  ["cryptoVersion", (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, cryptoVersion: 2 })],
+
   [
     "updatedAt",
     (a: Awaited<ReturnType<typeof encryptItem>>) => ({ ...a, updatedAt: a.updatedAt + 1 }),
@@ -48,12 +56,16 @@ it.for([
     const v = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(v.id));
     const a = await encryptItem(key, v.id, 1, crypto.randomUUID(), "secret");
-    await expect(decryptItem(key, mutate(a))).rejects.toThrow();
+    await expect(decryptItem(key, mutate(a))).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
   },
 );
 it("checks recovery key length and accepts whitespace surrounding a pasted key", async () => {
   await expect(unlock(initial.bundle, "short-recovery-key")).rejects.toThrow("復旧キー");
-  await expect(unlock(initial.bundle, encode(new Uint8Array(32)))).rejects.toThrow();
+  await expect(unlock(initial.bundle, encode(new Uint8Array(32)))).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   await expect(unlock(initial.bundle, ` ${initial.recoveryKey}\n`)).resolves.toBeInstanceOf(Map);
 });
 it("rotates VMKs while keeping encrypted history decryptable", async () => {
@@ -102,7 +114,9 @@ it("authenticates a complete backup including encrypted attachments", async () =
   expect(verified.keys).toBeInstanceOf(Map);
   expect(verified.backup.pendingPages).toStrictEqual(pendingPages);
   expect(verified.backup.confirmedVersions).toStrictEqual(confirmedVersions);
-  await expect(verifyBackup({ ...backup, items: [] }, initial.recoveryKey)).rejects.toThrow();
+  await expect(verifyBackup({ ...backup, items: [] }, initial.recoveryKey)).rejects.toThrow(
+    "バックアップの改ざんを検出しました",
+  );
   await expect(
     verifyBackup(
       { ...backup, pendingPages: [{ id: item.revisionId, baseVersion: 3 }, pendingPages[1]] },

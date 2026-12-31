@@ -295,8 +295,10 @@ it("validates push and pull responses and retains complete sync events", async (
   expect(fetch.mock.calls[4][0]).toBe(
     `/api/sync?cursor=0&stream=${item.id}&workspace=${workspaceId}`,
   );
-  await expect(api.v1.sync.push(mutation)).rejects.toThrow();
-  await expect(api.v1.sync.pull(1)).rejects.toThrow();
+  await expect(api.v1.sync.push(mutation)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+  await expect(api.v1.sync.pull(1)).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
 });
 
 it.for([
@@ -438,5 +440,7 @@ it("posts the reference scan checkpoint and validates retired attachment IDs", a
     "/api/trash/gc",
     expect.objectContaining({ method: "POST", body: JSON.stringify(body) }) as unknown,
   ]);
-  await expect(api.v1.files.collect(body)).rejects.toThrow();
+  await expect(api.v1.files.collect(body)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });

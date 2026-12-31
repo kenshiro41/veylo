@@ -93,7 +93,9 @@ it("rejects unsafe ZIP paths, duplicates, truncated archives, excess output and 
   await expect(
     prepareNotionImport(file(zipSync({ "a/./page.md": strToU8("a"), "a/page.md": strToU8("b") }))),
   ).rejects.toThrow("重複");
-  await expect(prepareNotionImport(file(notionZip().subarray(0, 45)))).rejects.toThrow();
+  await expect(prepareNotionImport(file(notionZip().subarray(0, 45)))).rejects.toThrow(
+    "ZIP 内に Markdown または CSV がありません",
+  );
   await expect(
     prepareNotionImport(file(zipSync({ "large.md": new Uint8Array(5 * 1024 * 1024 + 1) }))),
   ).rejects.toThrow("5MB");

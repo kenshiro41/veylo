@@ -522,7 +522,7 @@ it("coordinates logout/delete-local across BroadcastChannel tabs and ignores del
     await vi.waitFor(() =>
       expect(useVault.getState()).toMatchObject({ phase: "locked", pendingLogout: true }),
     );
-    expect(() => pageDocument("missing")).toThrow();
+    expect(() => pageDocument("missing")).toThrow("ページが見つかりません");
 
     // Non-matching accountId event is ignored
     await openVault(recovery);

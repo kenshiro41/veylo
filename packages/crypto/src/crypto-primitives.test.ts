@@ -13,9 +13,13 @@ it("opens a fixed AES-256-GCM ciphertext and rejects a different key or AAD", as
     data: "zqdAPU1ga24HTsXTuvOdGNDRyKeZmWvwJluYtdSKuRk",
   };
   expect(await open(key, envelope, "")).toStrictEqual(new Uint8Array(16));
-  await expect(open(key, envelope, "different context")).rejects.toThrow();
+  await expect(open(key, envelope, "different context")).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const wrongKey = await aes(new Uint8Array(32).fill(1));
-  await expect(open(wrongKey, envelope, "")).rejects.toThrow();
+  await expect(open(wrongKey, envelope, "")).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });
 
 it("seals a message that an independent Web Crypto consumer can authenticate", async () => {

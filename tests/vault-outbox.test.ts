@@ -170,14 +170,16 @@ it("persists reordering and treats already ordered moves as a no-op", async () =
 it("rejects an incorrect recovery key and clears decrypted state after encountering corrupted stored data", async () => {
   await save(createItem());
   await lockVault();
-  await expect(openVault("wrong recovery key")).rejects.toThrow();
+  await expect(openVault("wrong recovery key")).rejects.toThrow("復旧キーの形式を確認してください");
   expect(useVault.getState().phase).toBe("locked");
   const row = (await currentDb().items.toArray())[0];
   await currentDb().items.put({
     ...row,
     item: { ...row.item, content: { ...row.item.content, data: "AAAA" } },
   });
-  await expect(openVault(initial.recoveryKey)).rejects.toThrow();
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
 });
 it.for([
@@ -320,7 +322,7 @@ it("rejects a key update that would invalidate an already issued recovery key", 
 });
 it("leaves the local key bundle alone when the server responds with an empty bundle", async () => {
   const fetch = mockApi(() => ({ bundle: null, version: 0 }));
-  await expect(connectKeys()).rejects.toThrow();
+  await expect(connectKeys()).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
@@ -344,7 +346,9 @@ it("stages a first remote bundle and commits it only when the new device can unl
     phase: "locked",
     pendingKeys: { bundle: initial.bundle },
   });
-  await expect(openVault("incorrect recovery key")).rejects.toThrow();
+  await expect(openVault("incorrect recovery key")).rejects.toThrow(
+    "復旧キーの形式を確認してください",
+  );
   expect(await currentDb().bundle()).toBeUndefined();
   await openVault(initial.recoveryKey);
   expect(await currentDb().bundle()).toStrictEqual(initial.bundle);

@@ -1239,7 +1239,7 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   ).toStrictEqual(v2GrantRotate);
 
   // 4. Cross-account and revoked-device sessions are rejected without mutating bundleVersion.
-  await expect(dbRotate.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  await expect(dbRotate.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow("SESSION_EXPIRED");
   expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
 
   const secondDev = await addApprovedDevice(
@@ -1264,7 +1264,9 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   );
   const dbRevoked = new D1AccountRepository(d1, revokedSessionId, 300_000);
   expect(await dbFence.changeDevice(userFence.bundle.id, secondDev.deviceId, "revoke")).toBe(true);
-  await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
   expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
 });
 

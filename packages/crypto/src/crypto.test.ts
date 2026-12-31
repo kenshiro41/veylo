@@ -62,7 +62,9 @@ it("clears temporary key buffers after success, including Web Crypto inputs", as
   const keys = await unlock(created.bundle, created.recoveryKey);
   const key = requireValue(keys.get(created.bundle.vaults[0].id));
   expect(key.extractable).toBe(false);
-  await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
+  await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow(
+    expect.objectContaining({ name: "InvalidAccessError" }),
+  );
   const item = await encryptItem(
     key,
     created.bundle.vaults[0].id,
@@ -141,7 +143,7 @@ it("clears temporary key buffers after rotation failure, including Web Crypto in
   const vault = initial.bundle.vaults[0];
   await expect(
     rotateVaultWithNewAccessKey(initial.bundle, vault.id, encode(new Uint8Array(32))),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   expect(buffers.length).toBeGreaterThan(0);
   expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
 });
@@ -151,12 +153,14 @@ it("rejects alternate encodings of authenticated envelopes", async () => {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   const alias =
     envelope.data.slice(0, -1) + alphabet[alphabet.indexOf(requireValue(envelope.data.at(-1))) + 1];
+  await expect(open(key, { ...envelope, data: alias }, "canonical encoding")).rejects.toThrow(
+    "Base64url 形式が不正です",
+  );
   for (const changed of [
     { ...envelope, iv: `${envelope.iv}\n` },
     { ...envelope, data: `${envelope.data}==` },
-    { ...envelope, data: alias },
   ]) {
-    await expect(open(key, changed, "canonical encoding")).rejects.toThrow();
+    await expect(open(key, changed, "canonical encoding")).rejects.toThrow("暗号形式が不正です");
   }
 });
 it.for([
@@ -173,7 +177,7 @@ it.for([
     Reflect.set(bundle, "v", 2);
     const spy = vi.spyOn(crypto.subtle, "importKey");
     onTestFinished(() => spy.mockRestore());
-    await expect(run(bundle)).rejects.toThrow();
+    await expect(run(bundle)).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
     expect(spy).not.toHaveBeenCalled();
   },
 );

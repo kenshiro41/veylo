@@ -142,7 +142,9 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
   await db
     .insert(schema.keyHistorySegments)
     .values({ vaultId: id, keyVersion: base + 1, segment: history });
-  await expect(ownerDb.stopSharing(ownerId, { ...rotation, history }, base)).rejects.toThrow();
+  await expect(ownerDb.stopSharing(ownerId, { ...rotation, history }, base)).rejects.toThrow(
+    "UNIQUE constraint failed: key_history_segments",
+  );
   const stored = (await ownerDb.listWorkspaces(ownerId)).find((entry) => entry.id === id);
   expect(stored).toMatchObject({
     keyVersion: base,

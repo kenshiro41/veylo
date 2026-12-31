@@ -67,7 +67,7 @@ it("registers account, credential, session and normalized vault keys atomically"
       bundle: { ...input.bundle, id: newId },
       deviceId: crypto.randomUUID(),
     }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("UNIQUE constraint failed: devices.token_hash");
   expect(await accounts.account(newId)).toBeUndefined();
   expect(await accounts.account(input.bundle.id)).toBeDefined();
 });

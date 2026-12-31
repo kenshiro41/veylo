@@ -28,22 +28,30 @@ it("issues single-use scoped challenges with expiry and eviction limits", () => 
   const vaultB = crypto.randomUUID();
   const c1 = issueLocalChallenge("local-unlock", vaultA, 1000);
   expect(consumeLocalChallenge(c1.id, "local-unlock", vaultA, 2000)).toBe(c1.challenge);
-  expect(() => consumeLocalChallenge(c1.id, "local-unlock", vaultA, 2000)).toThrow();
+  expect(() => consumeLocalChallenge(c1.id, "local-unlock", vaultA, 2000)).toThrow(
+    "パスキー認証の有効期限が切れたか、状態が一致しません",
+  );
 
   const expired = issueLocalChallenge("local-unlock", vaultA, 1000);
   expect(() =>
     consumeLocalChallenge(expired.id, "local-unlock", vaultA, 1000 + 5 * 60_000),
-  ).toThrow();
+  ).toThrow("パスキー認証の有効期限が切れたか、状態が一致しません");
 
   const wrongPurpose = issueLocalChallenge("local-unlock", vaultA, 1000);
-  expect(() => consumeLocalChallenge(wrongPurpose.id, "local-rotate", vaultA, 2000)).toThrow();
+  expect(() => consumeLocalChallenge(wrongPurpose.id, "local-rotate", vaultA, 2000)).toThrow(
+    "パスキー認証の有効期限が切れたか、状態が一致しません",
+  );
 
   const wrongVault = issueLocalChallenge("local-unlock", vaultA, 1000);
-  expect(() => consumeLocalChallenge(wrongVault.id, "local-unlock", vaultB, 2000)).toThrow();
+  expect(() => consumeLocalChallenge(wrongVault.id, "local-unlock", vaultB, 2000)).toThrow(
+    "パスキー認証の有効期限が切れたか、状態が一致しません",
+  );
 
   const oldest = issueLocalChallenge("local-unlock", vaultA, 1000);
   for (let i = 0; i < 32; i++) issueLocalChallenge("local-unlock", vaultA, 1000 + i);
-  expect(() => consumeLocalChallenge(oldest.id, "local-unlock", vaultA, 2000)).toThrow();
+  expect(() => consumeLocalChallenge(oldest.id, "local-unlock", vaultA, 2000)).toThrow(
+    "パスキー認証の有効期限が切れたか、状態が一致しません",
+  );
 });
 
 it("converts canonical ASN.1 DER ECDSA signatures to P1363 and rejects non-canonical inputs", () => {
@@ -71,5 +79,5 @@ it("converts canonical ASN.1 DER ECDSA signatures to P1363 and rejects non-canon
 
 it("validates local account label bounds", () => {
   expect(sanitizeAccountLabel(undefined)).toBe("");
-  expect(() => sanitizeAccountLabel("a".repeat(101))).toThrow();
+  expect(() => sanitizeAccountLabel("a".repeat(101))).toThrow("表示名は100文字以内にしてください");
 });

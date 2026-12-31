@@ -821,7 +821,7 @@ it("binds recovery wraps to the committed workspace and atomically replaces them
   onTestFinished(async () => {
     await d1.prepare("DROP TRIGGER IF EXISTS fail_rewrap").run();
   });
-  await expect(reissue([replacement])).rejects.toThrow();
+  await expect(reissue([replacement])).rejects.toThrow("rewrap failed");
   expect(await ownerDb.ownerRecoveryWraps(id)).toStrictEqual([wrap]);
   await d1.prepare("DROP TRIGGER fail_rewrap").run();
   expect((await reissue([replacement]))?.bundleVersion).toBe(2);

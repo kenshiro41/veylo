@@ -126,7 +126,7 @@ it("creates, saves, restarts, and re-unlocks a local Passkey-first vault with ze
   const copiedBundle = requireValue(await store.bundle());
   await expect(
     unlockWithAccessKey(copiedBundle, crypto.getRandomValues(new Uint8Array(32))),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 
   await lockVault();
   closeAccountStore();
@@ -166,7 +166,9 @@ it("fails closed on missing PRF, credential mismatch, cancel, tampered wraps, an
   passkey.authentication.mockRejectedValueOnce(
     new DOMException("User cancelled", "NotAllowedError"),
   );
-  await expect(unlockWithPasskey()).rejects.toThrow();
+  await expect(unlockWithPasskey()).rejects.toThrow(
+    expect.objectContaining({ name: "NotAllowedError" }),
+  );
   expect(useVault.getState().phase).toBe("locked");
 
   const otherAuth = new VirtualPasskeyAuthenticator();
@@ -202,7 +204,7 @@ it("fails closed on missing PRF, credential mismatch, cancel, tampered wraps, an
       },
     },
   });
-  await expect(unlockWithPasskey()).rejects.toThrow();
+  await expect(unlockWithPasskey()).rejects.toThrow("パスキーと保管庫の鍵が一致しません");
   await store.meta.put({ key: "bundle", value: bundle });
 
   const blocker = Promise.withResolvers<void>();
@@ -239,7 +241,9 @@ it("migrates legacy KDF local stores & legacy backups once, supports retry after
 
   passkey.registration.mockRejectedValueOnce(new DOMException("cancel", "NotAllowedError"));
   const { migrateLegacyLocalVault } = await import("@/application/vault.client");
-  await expect(migrateLegacyLocalVault(LEGACY_RECOVERY_KEY, "Migrated")).rejects.toThrow();
+  await expect(migrateLegacyLocalVault(LEGACY_RECOVERY_KEY, "Migrated")).rejects.toThrow(
+    expect.objectContaining({ name: "NotAllowedError" }),
+  );
   expect((await legacyStore.bundle())?.kdf).not.toBeNull();
   expect(await loadLocalPasskeys(legacyStore)).toStrictEqual([]);
 
@@ -333,7 +337,9 @@ it("manages spare local passkeys, recovery fallback, local rotation, and local-t
       () => Response.json({ error: "SERVER_ERROR" }, { status: 500 }),
     ),
   );
-  await expect(connect("register", recovery, "Cloud Passkey")).rejects.toThrow();
+  await expect(connect("register", recovery, "Cloud Passkey")).rejects.toThrow(
+    expect.objectContaining({ code: "SERVER_ERROR" }),
+  );
   expect(useVault.getState().accountKind).toBe("local");
   await lockVault();
   vi.stubGlobal("fetch", () => {
@@ -380,7 +386,7 @@ it("allows offline PRF unlock for synced vaults only when strict local precondit
   await lockVault();
   const session = { approved: true, userId: accountId, deviceId };
   await prepareApprovalRequest(store, session, devicePair, "renew");
-  await expect(unlockWithPasskey()).rejects.toThrow();
+  await expect(unlockWithPasskey()).rejects.toThrow("端末の承認が完了していません");
   await store.meta.delete(`deviceApproval:${accountId}:${deviceId}`);
 
   setPendingLogout(accountId);
@@ -393,7 +399,7 @@ it("allows offline PRF unlock for synced vaults only when strict local precondit
     key: "pendingKeys",
     value: { bundle: requireValue(await store.bundle()), version: 2 },
   });
-  await expect(unlockWithPasskey()).rejects.toThrow();
+  await expect(unlockWithPasskey()).rejects.toThrow("鍵が更新されています");
   await store.meta.delete("pendingKeys");
 
   await saveDevicePin(store, accountId, {
@@ -403,10 +409,12 @@ it("allows offline PRF unlock for synced vaults only when strict local precondit
     keyFingerprint: devicePair.fingerprint,
   });
   await rememberRevokedDevices(store, accountId, [deviceId]);
-  await expect(unlockWithPasskey()).rejects.toThrow();
+  await expect(unlockWithPasskey()).rejects.toThrow(
+    "この端末は失効済みのため、オフラインのパスキー解除は利用できません",
+  );
 
   await store.meta.delete("deviceIdentity");
-  await expect(unlockWithPasskey()).rejects.toThrow();
+  await expect(unlockWithPasskey()).rejects.toThrow("この端末は承認済みとして確認できません");
   onlineSpy.mockRestore();
 });
 

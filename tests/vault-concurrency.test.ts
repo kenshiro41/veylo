@@ -172,7 +172,7 @@ it("retains a save failure warning through locking and prevents switching away f
   vi.spyOn(currentDb(), "save").mockRejectedValueOnce(new Error("disk full"));
   await expect(updatePage(item.id, { title: "not persisted" })).rejects.toThrow("disk full");
   expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
-  await expect(switchWorkspace(initial.bundle.vaults[0].id)).rejects.toThrow();
+  await expect(switchWorkspace(initial.bundle.vaults[0].id)).rejects.toThrow("disk full");
   expect(useVault.getState().items[0].title).toBe("not persisted");
   await lockVault();
   expect(useVault.getState()).toMatchObject({ phase: "locked", unsaved: 0 });
@@ -269,7 +269,7 @@ it("waits for writes appended while a lock is already waiting for storage", asyn
 });
 it("rejects invalid page structure before persisting or changing UI state", async () => {
   const item = createItem();
-  expect(() => save({ ...item, title: "A".repeat(301) })).toThrow();
+  expect(() => save({ ...item, title: "A".repeat(301) })).toThrow("入力データの形式が不正です");
   expect(() => save({ ...item, parentId: item.id })).toThrow("循環");
   expect(await currentDb().items.count()).toBe(0);
   expect(useVault.getState().items).toStrictEqual([]);

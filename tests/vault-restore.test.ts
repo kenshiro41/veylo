@@ -523,7 +523,9 @@ it("authenticates the remote choice before removing local edits", async () => {
   const conflict = { id: item.id, local: row.item, remote, version: 2 };
   await currentDb().conflicts.put(conflict);
   const queue = await currentDb().queue.toArray();
-  await expect(resolve(item.id, "remote")).rejects.toThrow();
+  await expect(resolve(item.id, "remote")).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await currentDb().items.get(item.id)).toStrictEqual(row);
   expect(await currentDb().queue.toArray()).toStrictEqual(queue);
   expect(await currentDb().conflicts.get(item.id)).toStrictEqual(conflict);
@@ -602,6 +604,7 @@ it("refuses external attachment URLs and mismatched IDs from the server", async 
 it.for([
   {
     kind: "gcm",
+    expectedError: "添付ファイルの認証に失敗しました",
     forge: async (_key: CryptoKey, good: Awaited<ReturnType<typeof encryptAttachment>>) => ({
       ...good,
       content: { ...good.content, data: encode(new Uint8Array(32)) },
@@ -609,12 +612,13 @@ it.for([
   },
   {
     kind: "foreign-vault",
+    expectedError: "添付ファイルの保管庫が一致しません",
     forge: async (key: CryptoKey, good: Awaited<ReturnType<typeof encryptAttachment>>) =>
       encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id),
   },
 ])(
   "SA-05: rejects unauthenticated $kind attachments without caching and recovers on valid retry",
-  async ({ forge }) => {
+  async ({ forge, expectedError }) => {
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
     const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([1, 2, 3]));
@@ -626,7 +630,7 @@ it.for([
     const fetch = mockApi(() => served);
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recovered");
     const reference = `veylo-file:${good.id}`;
-    await expect(attachmentUrl(reference)).rejects.toThrow();
+    await expect(attachmentUrl(reference)).rejects.toThrow(expectedError);
     expect(await currentDb().attachments.get(good.id)).toBeUndefined();
     expect(await quarantinedAttachments()).toStrictEqual([]);
     expect(createUrl).not.toHaveBeenCalled();
@@ -690,7 +694,9 @@ it("rotates keys and reencrypts current items and tombstones while retaining old
   await createLocalVault(rec);
   const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
   await verifyMaster(rec);
-  await expect(verifyMaster(encode(new Uint8Array(32)))).rejects.toThrow();
+  await expect(verifyMaster(encode(new Uint8Array(32)))).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const item = createItem();
   await save(item);
   const deleted = createItem();
@@ -719,7 +725,9 @@ it("locks and clears content when rotation fails", async () => {
   await createLocalVault(rec);
   const beforeBundle = requireValue(await currentDb().bundle());
   await save(createItem());
-  await expect(rotate(beforeBundle.vaults[0].id, encode(new Uint8Array(32)))).rejects.toThrow();
+  await expect(rotate(beforeBundle.vaults[0].id, encode(new Uint8Array(32)))).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
   expect(await currentDb().bundle()).toStrictEqual(beforeBundle);
 });

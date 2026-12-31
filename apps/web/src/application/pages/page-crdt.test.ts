@@ -205,7 +205,9 @@ it.for([
     Y.encodeStateAsUpdateV2(hidden, vector),
   ]);
   const state = encode(compressBytes(mergedV2));
-  expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow();
+  expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow(
+    "CRDT の依存する履歴が欠落しています",
+  );
   const v1Doc = new Y.Doc();
   Y.applyUpdateV2(v1Doc, decompressBytes(decode(before.crdt.state)));
   const v1State = encode(
@@ -214,21 +216,24 @@ it.for([
   v1Doc.destroy();
   expect(() =>
     load({ ...before, crdt: { ...before.crdt, v: 1, state: v1State } }, page.base),
-  ).toThrow();
+  ).toThrow("CRDT の依存する履歴が欠落しています");
   expect(snapshotPage(page)).toStrictEqual(before);
 });
 it.for([
-  { label: "null", makeCrdt: () => null },
+  { label: "null", expectedError: "CRDT の形式が不正です", makeCrdt: () => null },
   {
     label: "AA",
+    expectedError: "圧縮データの展開に失敗しました",
     makeCrdt: (before: ReturnType<typeof snapshotPage>) => ({ ...before.crdt, state: "AA" }),
   },
   {
     label: "AAAA",
+    expectedError: "圧縮データの展開に失敗しました",
     makeCrdt: (before: ReturnType<typeof snapshotPage>) => ({ ...before.crdt, state: "AAAA" }),
   },
   {
     label: "oversized",
+    expectedError: "CRDT の形式が不正です",
     makeCrdt: (before: ReturnType<typeof snapshotPage>) => ({
       ...before.crdt,
       state: "A".repeat(1_000_001),
@@ -236,10 +241,10 @@ it.for([
   },
 ])(
   "rejects malformed, truncated and oversized CRDT states ($label) without changing the open page",
-  ({ makeCrdt }) => {
+  ({ makeCrdt, expectedError }) => {
     const [page] = forks();
     const before = snapshotPage(page);
-    expect(() => load({ ...before, crdt: makeCrdt(before) }, page.base)).toThrow();
+    expect(() => load({ ...before, crdt: makeCrdt(before) }, page.base)).toThrow(expectedError);
     expect(snapshotPage(page)).toStrictEqual(before);
   },
 );
@@ -329,12 +334,14 @@ it("rejects corrupt v2 compressed states without altering the live document", ()
   const [page] = forks();
   const before = snapshotPage(page);
   const badStates = [
-    "",
-    encode(new Uint8Array([0xff, 0xff])),
-    encode(compressBytes(new Uint8Array([0xff, 0xfe, 0xfd]))),
-  ];
-  for (const state of badStates) {
-    expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow();
+    ["", "CRDT の形式が不正です"],
+    [encode(new Uint8Array([0xff, 0xff])), "圧縮データの展開に失敗しました"],
+    [encode(compressBytes(new Uint8Array([0xff, 0xfe, 0xfd]))), "Unexpected end of array"],
+  ] as const;
+  for (const [state, expectedError] of badStates) {
+    expect(() => load({ ...before, crdt: { ...before.crdt, state } }, page.base)).toThrow(
+      expectedError,
+    );
   }
   expect(snapshotPage(page)).toStrictEqual(before);
 });

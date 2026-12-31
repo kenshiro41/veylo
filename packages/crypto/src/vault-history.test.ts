@@ -49,8 +49,12 @@ it("rotates a full legacy personal vault, restores backups and detects lost hist
   expect(next.bundle.vaults[0].keyVersion).toBe(103);
   expect(next.bundle.vaults[0].history?.keyVersions).toStrictEqual([102]);
 
-  await expect(unlock(next.bundle, recoveryKey)).rejects.toThrow();
-  await expect(unlockWithAccessKey(next.bundle, vakBytes, async () => root)).rejects.toThrow();
+  await expect(unlock(next.bundle, recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+  await expect(unlockWithAccessKey(next.bundle, vakBytes, async () => root)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const restored = await unlockWithAccessKey(next.bundle, next.vakBytes, async () => root);
   expect(await decryptItem(itemKey(restored, draft), draft)).toStrictEqual({ title: "draft" });
   expect(await decryptAttachment(restored, attachment)).toStrictEqual(new Uint8Array([1, 2]));
@@ -66,8 +70,12 @@ it("rotates a full legacy personal vault, restores backups and detects lost hist
   );
   expect(backup.version).toBe(2);
   expect((await verifyBackup(backup, recoveryKey)).backup.history).toStrictEqual([root]);
-  await expect(verifyBackup({ ...backup, history: [] }, recoveryKey)).rejects.toThrow();
-  await expect(verifyBackup({ ...backup, history: [root, root] }, recoveryKey)).rejects.toThrow();
+  await expect(verifyBackup({ ...backup, history: [] }, recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+  await expect(verifyBackup({ ...backup, history: [root, root] }, recoveryKey)).rejects.toThrow(
+    "バックアップの鍵履歴が重複しています",
+  );
 });
 
 it("reissues the recovery root across the history boundary without exposing new data to old keys", async () => {
@@ -110,13 +118,21 @@ it("reissues the recovery root across the history boundary without exposing new 
   );
   const restored = await verifyBackup(backup, replacement);
   expect(await decryptAttachment(restored.keys, file)).toStrictEqual(new Uint8Array([2, 3]));
-  await expect(decryptItem(requireValue(original.get(vault.id)), fresh)).rejects.toThrow();
+  await expect(decryptItem(requireValue(original.get(vault.id)), fresh)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   for (const obsolete of [recoveryKey, nextRecoveryKey]) {
-    await expect(unwrapAccessKeyWithRecovery(second.bundle, obsolete)).rejects.toThrow();
-    await expect(verifyBackup(backup, obsolete)).rejects.toThrow();
+    await expect(unwrapAccessKeyWithRecovery(second.bundle, obsolete)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
+    await expect(verifyBackup(backup, obsolete)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
   }
   for (const prior of [vakBytes, first.vakBytes]) {
-    await expect(unlockWithAccessKey(second.bundle, prior, async () => root)).rejects.toThrow();
+    await expect(unlockWithAccessKey(second.bundle, prior, async () => root)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
     prior.fill(0);
   }
   second.vakBytes.fill(0);
@@ -134,11 +150,13 @@ it("rejects reuse, inconsistent source wraps and altered recovery generations", 
   const change = { recoveryKey, nextRecoveryKey: generateRecoveryKey() };
   const damaged = structuredClone(bundle);
   damaged.vaults[0].previous[0].master = vault.recovery;
-  await expect(rotateVaultWithNewAccessKey(damaged, vault.id, change)).rejects.toThrow();
+  await expect(rotateVaultWithNewAccessKey(damaged, vault.id, change)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const rotated = await rotateVaultWithNewAccessKey(bundle, vault.id, change);
   rotated.vakBytes.fill(0);
   requireValue(rotated.bundle.passkeyAccess).recoveryVersion = 1;
-  await expect(
-    unwrapAccessKeyWithRecovery(rotated.bundle, change.nextRecoveryKey),
-  ).rejects.toThrow();
+  await expect(unwrapAccessKeyWithRecovery(rotated.bundle, change.nextRecoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });

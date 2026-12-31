@@ -49,10 +49,12 @@ describe("workspace-grants crypto", () => {
       await expect(sealOwnerWorkspaceRecovery(params, f.currentKeyBytes.slice(1))).rejects.toThrow(
         "共有鍵の長さが不正です",
       );
-      await expect(sealOwnerWorkspaceRecovery(params, new Uint8Array(32))).rejects.toThrow();
+      await expect(sealOwnerWorkspaceRecovery(params, new Uint8Array(32))).rejects.toThrow(
+        expect.objectContaining({ name: "OperationError" }),
+      );
       await expect(
         sealOwnerWorkspaceRecovery({ ...params, recoveryKey: nextRecoveryKey }, f.currentKeyBytes),
-      ).rejects.toThrow();
+      ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
       await unlockWorkspaces(f.owner.keys, bundle, [f.nextWorkspace]);
       const currentItem = await encryptItem(
         requireValue(f.owner.keys.get(f.workspace.id)),
@@ -78,16 +80,16 @@ describe("workspace-grants crypto", () => {
           wrapped,
           load,
         ),
-      ).rejects.toThrow();
+      ).rejects.toThrow("所有者または共有鍵の確認情報が一致しません");
       await expect(
         openOwnerWorkspaceRecovery({ ...params, confirmedDigest: "A".repeat(43) }, wrapped, load),
-      ).rejects.toThrow();
+      ).rejects.toThrow("所有者または共有鍵の確認情報が一致しません");
       await expect(
         openOwnerWorkspaceRecovery(params, wrapped, async () => ({
           ...f.nextWorkspace.history,
           envelope: wrapped,
         })),
-      ).rejects.toThrow();
+      ).rejects.toThrow("鍵履歴が一致しません");
       const fork = await signWorkspaceCheckpoint(f.ownerDevice.signPrivateKey, {
         ...f.body,
         rotationId: crypto.randomUUID(),
@@ -98,15 +100,19 @@ describe("workspace-grants crypto", () => {
           wrapped,
           load,
         ),
-      ).rejects.toThrow();
+      ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
       const next = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, {
         recoveryKey,
         nextRecoveryKey,
       });
       next.vakBytes.fill(0);
       const changed = { ...params, bundle: next.bundle, recoveryKey: nextRecoveryKey };
-      await expect(openOwnerWorkspaceRecovery(changed, wrapped, load)).rejects.toThrow();
-      await expect(rewrapOwnerWorkspaceRecovery(params, wrapped, params)).rejects.toThrow();
+      await expect(openOwnerWorkspaceRecovery(changed, wrapped, load)).rejects.toThrow(
+        expect.objectContaining({ name: "OperationError" }),
+      );
+      await expect(rewrapOwnerWorkspaceRecovery(params, wrapped, params)).rejects.toThrow(
+        "所有者の復旧キーの世代が一致しません",
+      );
       await expect(
         rewrapOwnerWorkspaceRecovery(params, wrapped, {
           ...changed,
@@ -114,7 +120,9 @@ describe("workspace-grants crypto", () => {
         }),
       ).rejects.toThrow("所有者の復旧キーの世代が一致しません");
       const replacement = await rewrapOwnerWorkspaceRecovery(params, wrapped, changed);
-      await expect(openOwnerWorkspaceRecovery(params, replacement, load)).rejects.toThrow();
+      await expect(openOwnerWorkspaceRecovery(params, replacement, load)).rejects.toThrow(
+        expect.objectContaining({ name: "OperationError" }),
+      );
       const migrated = await openOwnerWorkspaceRecovery(changed, replacement, load);
       expect(await decryptItem(itemKey(migrated, f.oldItem), f.oldItem)).toStrictEqual({
         title: "Before rotation",
@@ -195,9 +203,11 @@ describe("workspace-grants crypto", () => {
       }
       await expect(
         recover(workspace, { ...params, confirmedDigest: "A".repeat(43) }),
-      ).rejects.toThrow();
+      ).rejects.toThrow("所有者または共有鍵の確認情報が一致しません");
       const { data } = await sealOwnerWorkspaceRecovery(params, f.currentKeyBytes);
-      await expect(recover(workspace, params, { ...wrapped, data })).rejects.toThrow();
+      await expect(recover(workspace, params, { ...wrapped, data })).rejects.toThrow(
+        expect.objectContaining({ name: "OperationError" }),
+      );
     } finally {
       f.currentKeyBytes.fill(0);
     }

@@ -123,7 +123,11 @@ it("shares the attachment transfer between concurrent requests and a preview", a
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it.for(["lock", "revoked", "rotation"] as const)("rejects completion across %s", async (change) => {
+it.for([
+  ["lock", "保管庫はロックされています"],
+  ["revoked", "保管庫またはページが変更されました"],
+  ["rotation", "保管庫またはページが変更されました"],
+] as const)("rejects completion across %s", async ([change, expectedError]) => {
   const { asset, fetchPage } = await remotePage();
   const response = Promise.withResolvers<typeof asset>();
   const fetch = mockApi(() => response.promise);
@@ -141,7 +145,7 @@ it.for(["lock", "revoked", "rotation"] as const)("rejects completion across %s",
       }),
   }[change]();
   response.resolve(asset);
-  await expect(task).rejects.toThrow();
+  await expect(task).rejects.toThrow(expectedError);
   expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
 });
 
@@ -186,35 +190,40 @@ it("round trips only the selected page and verified attachment without sending o
   expect(JSON.stringify(await currentDb().items.get(id))).not.toContain("非公開");
 });
 
-it.for(["cancel", "lock", "account", "selection", "session", "role", "generation"] as const)(
-  "never publishes a Markdown Blob after %s",
-  async (change) => {
-    const { id, asset, controller } = await remotePage();
-    useVault.setState({ selected: id, workspaceId: asset.vaultId });
-    const response = Promise.withResolvers<typeof asset>();
-    const network = mockApi(() => response.promise);
-    const create = vi.spyOn(URL, "createObjectURL");
-    const rejected = expect(downloadMarkdown(id, controller)).rejects.toThrow();
-    await vi.waitFor(() => expect(network).toHaveBeenCalled());
-    await {
-      cancel: () => controller.abort(),
-      lock: () => lockVault(),
-      account: () => useVault.setState({ accountId: crypto.randomUUID() }),
-      selection: () => useVault.setState({ selected: null }),
-      role: () =>
-        useVault.setState({
-          workspaces: [{ ...personalWorkspace(), name: "個人", role: "viewer" }],
-        }),
-      session: () => useVault.setState({ session: null }),
-      generation: () => {
-        runtime.generation += 1;
-      },
-    }[change]();
-    response.resolve(asset);
-    await rejected;
-    expect(create).not.toHaveBeenCalled();
-  },
-);
+it.for([
+  ["cancel", expect.objectContaining({ name: "AbortError" })],
+  ["lock", expect.objectContaining({ name: "AbortError" })],
+  ["account", expect.objectContaining({ name: "AbortError" })],
+  ["selection", expect.objectContaining({ name: "AbortError" })],
+  ["session", expect.objectContaining({ name: "AbortError" })],
+  ["role", expect.objectContaining({ name: "AbortError" })],
+  ["generation", "保管庫はロックされています"],
+] as const)("never publishes a Markdown Blob after %s", async ([change, expectedError]) => {
+  const { id, asset, controller } = await remotePage();
+  useVault.setState({ selected: id, workspaceId: asset.vaultId });
+  const response = Promise.withResolvers<typeof asset>();
+  const network = mockApi(() => response.promise);
+  const create = vi.spyOn(URL, "createObjectURL");
+  const rejected = expect(downloadMarkdown(id, controller)).rejects.toThrow(expectedError);
+  await vi.waitFor(() => expect(network).toHaveBeenCalled());
+  await {
+    cancel: () => controller.abort(),
+    lock: () => lockVault(),
+    account: () => useVault.setState({ accountId: crypto.randomUUID() }),
+    selection: () => useVault.setState({ selected: null }),
+    role: () =>
+      useVault.setState({
+        workspaces: [{ ...personalWorkspace(), name: "個人", role: "viewer" }],
+      }),
+    session: () => useVault.setState({ session: null }),
+    generation: () => {
+      runtime.generation += 1;
+    },
+  }[change]();
+  response.resolve(asset);
+  await rejected;
+  expect(create).not.toHaveBeenCalled();
+});
 
 it("does not download an incomplete archive when offline", async () => {
   const { id, controller } = await remotePage();
@@ -223,7 +232,7 @@ it("does not download an incomplete archive when offline", async () => {
     throw new TypeError("offline");
   });
   const create = vi.spyOn(URL, "createObjectURL");
-  await expect(downloadMarkdown(id, controller)).rejects.toThrow();
+  await expect(downloadMarkdown(id, controller)).rejects.toThrow("offline");
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -333,6 +342,8 @@ it("never publishes a partial ZIP when a child body is unavailable offline", asy
   runtime.socket = undefined;
   useVault.setState({ uncachedPages: new Set([child.id]) });
   const create = vi.spyOn(URL, "createObjectURL");
-  await expect(downloadMarkdown(parent.id, new AbortController(), "subtree")).rejects.toThrow();
+  await expect(downloadMarkdown(parent.id, new AbortController(), "subtree")).rejects.toThrow(
+    "ページ本文を読み込んでから操作してください",
+  );
   expect(create).not.toHaveBeenCalled();
 });

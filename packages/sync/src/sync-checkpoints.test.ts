@@ -246,7 +246,11 @@ it("rejects malformed and rolled-back conflicts and retains the local mutation",
   await db.save(local);
   const transport = server();
   const remote = encrypted(item.id);
-  for (const data of [{}, { item, version: 3 }, { item: remote, version: 3 }]) {
+  for (const [data, expectedError] of [
+    [{}, expect.objectContaining({ name: "ValiError" })],
+    [{ item, version: 3 }, "同期バージョンの巻き戻し"],
+    [{ item: remote, version: 3 }, "同期バージョンの巻き戻し"],
+  ] as const) {
     await expect(
       synchronize(db, {
         ...transport,
@@ -254,7 +258,7 @@ it("rejects malformed and rolled-back conflicts and retains the local mutation",
           throw new ApiError(409, data);
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(expectedError);
     expect(await db.conflicts.count()).toBe(0);
     expect((await db.queue.toArray())[0].item).toStrictEqual(local);
     expect((await db.items.get(item.id))?.item).toStrictEqual(local);

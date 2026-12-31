@@ -112,7 +112,7 @@ it("publishes a complete paged archive with the account and rolls back a failed 
     ],
   };
   expect(await accounts.register({ ...retry, bundle: wrongRoot })).toBe(false);
-  await expect(accounts.register(retry)).rejects.toThrow();
+  await expect(accounts.register(retry)).rejects.toThrow("UNIQUE constraint failed: passkeys");
   expect(await accounts.account(userId)).toBeUndefined();
   expect(await db.select().from(schema.keyHistorySegments)).toHaveLength(0);
   expect(await db.select().from(staging).where(eq(staging.challengeId, retryId))).toHaveLength(33);

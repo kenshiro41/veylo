@@ -182,7 +182,9 @@ it("commits a signed recovery change once and invalidates old and in-flight reco
     },
   });
   const committed = requireValue(current).bundle;
-  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
+  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toStrictEqual(
     next.vakBytes,
   );

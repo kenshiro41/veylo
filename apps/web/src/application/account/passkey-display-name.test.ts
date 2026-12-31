@@ -369,7 +369,9 @@ it("rejects display name update when another tab switches cookie mid-flight and 
   server.setOnDisplayNameRequest(() => {
     server.setActiveCookieUserId(crypto.randomUUID());
   });
-  await expect(updateAccountDisplayName("競合更新名")).rejects.toThrow();
+  await expect(updateAccountDisplayName("競合更新名")).rejects.toThrow(
+    expect.objectContaining({ code: "ACCOUNT_MISMATCH" }),
+  );
   expect(server.displayNameUpdates).toHaveLength(0);
   expect(useVault.getState().accountDisplayName).toBe("初期表示名");
   expect(signalMock).not.toHaveBeenCalled();
@@ -386,7 +388,7 @@ it("rejects display name update when another tab switches cookie mid-flight and 
   await putStarted.promise;
   await lockVault();
   putDeferred.resolve();
-  await expect(updatePromise).rejects.toThrow();
+  await expect(updatePromise).rejects.toThrow("保管庫はロックされています");
   expect(useVault.getState().phase).toBe("locked");
   expect(useVault.getState().accountDisplayName).toBeUndefined();
   expect(signalMock).not.toHaveBeenCalled();

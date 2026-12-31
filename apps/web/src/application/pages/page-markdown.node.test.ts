@@ -155,8 +155,10 @@ it("refuses cyclic or oversized hierarchies instead of silently dropping pages",
   const root = createItem();
   const child = createItem(root.id);
   root.parentId = child.id;
-  expect(() => markdownPaths([root, child], root.id, "workspace")).toThrow();
-  expect(() => markdownPaths([root, child], root.id, "subtree")).toThrow();
+  expect(() => markdownPaths([root, child], root.id, "workspace")).toThrow("ページ階層が不正です");
+  expect(() => markdownPaths([root, child], root.id, "subtree")).toThrow(
+    "ページ階層が循環しています",
+  );
   const pages = Array.from({ length: 1000 }, () => createItem());
   expect(markdownPaths(pages, pages[0].id, "workspace").size).toBe(1000);
   expect(() => markdownPaths([...pages, createItem()], pages[0].id, "workspace")).toThrow(

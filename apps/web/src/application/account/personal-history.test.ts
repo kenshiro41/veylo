@@ -44,7 +44,7 @@ it("retains offline data when a downloaded history is incomplete and opens it af
         { local: bundle, next: second.bundle, pending: true },
         async (load) => ({ opened: await unlock(second.bundle, recoveryKey, load) }),
       );
-    await expect(attempt()).rejects.toThrow();
+    await expect(attempt()).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
     expect(await store.bundle()).toStrictEqual(bundle);
     expect(await store.queue.toArray()).toStrictEqual(original);
     expect(await store.meta.where("key").startsWith("keyHistory:").count()).toBe(0);

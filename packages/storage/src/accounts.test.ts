@@ -44,7 +44,7 @@ it("validates account DB names and rejects foreign bundles inside an account sto
   const accountA = crypto.randomUUID();
   const accountB = crypto.randomUUID();
   expect(accountDbName(accountA)).toBe(`veylo-account-${accountA}`);
-  expect(() => accountDbName("not-a-uuid")).toThrow();
+  expect(() => accountDbName("not-a-uuid")).toThrow(expect.objectContaining({ name: "ValiError" }));
 
   const store = createAccountStore(accountA);
   try {
