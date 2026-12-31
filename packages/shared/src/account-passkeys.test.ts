@@ -22,7 +22,7 @@ it("preserves public schema exports", () => {
 
 it("validates passkey summaries and lists", () => {
   const entry = { ...summary, name: "Key", backedUp: true, lastUsedAt: null };
-  expect(v.parse(accountPasskeysSchema, [entry])).toEqual([entry]);
+  expect(v.parse(accountPasskeysSchema, [entry])).toStrictEqual([entry]);
   expect(v.safeParse(passkeySummarySchema, { ...summary, id: "" }).success).toBe(false);
   const longName = { ...summary, name: "a".repeat(101) };
   expect(v.safeParse(passkeySummarySchema, longName).success).toBe(false);
@@ -32,11 +32,11 @@ it("validates passkey summaries and lists", () => {
 
 it("validates login and reauthentication device bindings", () => {
   const options = { challenge: "challenge", deviceId, enrollDeviceKey: true };
-  expect(v.parse(loginOptionsResponseSchema, { ...options, newDevice: true })).toEqual({
+  expect(v.parse(loginOptionsResponseSchema, { ...options, newDevice: true })).toStrictEqual({
     ...options,
     newDevice: true,
   });
-  expect(v.parse(reauthOptionsResponseSchema, options)).toEqual(options);
+  expect(v.parse(reauthOptionsResponseSchema, options)).toStrictEqual(options);
   const invalidDevice = { ...options, deviceId: "invalid" };
   const emptyChallenge = { ...options, challenge: "" };
   const invalidEnrollment = { ...options, enrollDeviceKey: 1 };
@@ -54,7 +54,7 @@ it("requires valid registration expiry and WebAuthn options", () => {
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
     expiresInMs: 0,
   };
-  expect(v.parse(registerOptionsResponseSchema, options)).toEqual(options);
+  expect(v.parse(registerOptionsResponseSchema, options)).toStrictEqual(options);
   const negativeExpiry = { ...options, expiresInMs: -1 };
   const fractionalExpiry = { ...options, expiresInMs: 1.5 };
   const invalidRp = { ...options, rp: null };

@@ -28,6 +28,7 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { closeAndRestoreInsertFocus } from "@/ui/editor/editor-insert-combobox.client";
+import { readVisualViewportMetrics } from "@/ui/hooks/use-visual-viewport";
 import styles from "@/ui/editor/editor-math.module.css";
 
 type InlineMathInsertState = Extract<EditorInsertMenuState, { kind: "inline_math" }>;
@@ -268,13 +269,22 @@ export function EditorInlineMathInsertView({
 
 function computeAnchorPosition(anchor: HTMLElement): { top: number; left: number } {
   const rect = anchor.getBoundingClientRect();
-  const vw = document.documentElement.clientWidth;
-  const vh = window.visualViewport?.height ?? document.documentElement.clientHeight;
-  const width = Math.min(POPOVER_WIDTH, Math.max(220, vw - POPOVER_PADDING * 2));
-  const left = Math.max(POPOVER_PADDING, Math.min(rect.left, vw - width - POPOVER_PADDING));
+  const vv = readVisualViewportMetrics();
+  const minLeft = vv.left + POPOVER_PADDING;
+  const maxRight = vv.left + vv.width - POPOVER_PADDING;
+  const minTop = vv.top + POPOVER_PADDING;
+  const mobileToolbar = anchor.ownerDocument.querySelector(
+    '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]',
+  );
+  const toolbarTop = mobileToolbar?.getBoundingClientRect().top;
+  const maxBottom = Math.min(vv.top + vv.height, toolbarTop ?? vv.top + vv.height);
+  const width = Math.min(POPOVER_WIDTH, Math.max(220, maxRight - minLeft));
+  const left = Math.max(minLeft, Math.min(rect.left, maxRight - width));
   const belowTop = rect.bottom + POPOVER_GAP;
   const top =
-    belowTop + 170 > vh && rect.top > 180 ? Math.max(POPOVER_PADDING, rect.top - 170) : belowTop;
+    belowTop + 170 > maxBottom && rect.top - minTop > 180
+      ? Math.max(minTop, rect.top - 170)
+      : Math.max(minTop, Math.min(belowTop, maxBottom - 170));
   return { top, left };
 }
 
@@ -371,10 +381,12 @@ function AnchoredInlineMathPopover({
     window.addEventListener("resize", sync);
     window.addEventListener("scroll", sync, { capture: true, passive: true });
     window.visualViewport?.addEventListener("resize", sync);
+    window.visualViewport?.addEventListener("scroll", sync);
     return () => {
       window.removeEventListener("resize", sync);
       window.removeEventListener("scroll", sync, true);
       window.visualViewport?.removeEventListener("resize", sync);
+      window.visualViewport?.removeEventListener("scroll", sync);
     };
   }, [edit.anchor]);
 

@@ -2,7 +2,10 @@
   display: grid;
   place-items: center;
   min-height: 100dvh;
-  padding: var(--space-5);
+  padding: calc(var(--space-5) + var(--safe-area-top, 0px))
+    calc(var(--space-5) + var(--safe-area-right, 0px))
+    calc(var(--space-5) + var(--safe-area-bottom, 0px))
+    calc(var(--space-5) + var(--safe-area-left, 0px));
   background: var(--paper);
   line-height: 1.65;
 }

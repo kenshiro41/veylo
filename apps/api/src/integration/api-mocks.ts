@@ -100,7 +100,6 @@ export const { accounts, items, webauthn } = {
 };
 
 export const repositories = {
-  authorizeErasure: vi.fn(),
   D1AccountRepository: function () {
     return accounts;
   },

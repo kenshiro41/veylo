@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import { assert, expect, it, vi } from "vite-plus/test";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
 import { downloadMarkdown } from "@/application/pages/markdown-download.client";
@@ -22,6 +23,21 @@ import { currentDb, initial, mockApi, registerFixtureHooks } from "./vault.fixtu
 
 registerFixtureHooks();
 
+async function reopenWithSocket(vaultId: string) {
+  await lockVault();
+  await openVault(initial.recoveryKey);
+  const session = testSession();
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const socket = new VaultSocket(
+    { session, changed: vi.fn(), status: vi.fn(), failed: vi.fn(), accessChanged: vi.fn() },
+    vaultId,
+  );
+  socket.selective = true;
+  socket.read = async (cursor) => ({ events: [], more: false, cursor });
+  runtime.socket = socket;
+  return session;
+}
+
 async function remotePage() {
   const vaultId = initial.bundle.vaults[0].id;
   const key = requireValue(initial.keys.get(vaultId));
@@ -39,17 +55,7 @@ async function remotePage() {
     await encryptPage(key, { id, vaultId, keyVersion: 1, deleted: false }, page),
   );
   await currentDb().apply(event);
-  await lockVault();
-  await openVault(initial.recoveryKey);
-  const session = testSession();
-  vi.stubGlobal("WebSocket", FakeSocket);
-  const socket = new VaultSocket(
-    { session, changed: vi.fn(), status: vi.fn(), failed: vi.fn(), accessChanged: vi.fn() },
-    vaultId,
-  );
-  socket.selective = true;
-  socket.read = async (cursor) => ({ events: [], more: false, cursor });
-  runtime.socket = socket;
+  const session = await reopenWithSocket(vaultId);
   useVault.setState({ session });
   const controller = new AbortController();
   const check = () => checkOfflinePage(id, controller.signal);
@@ -66,11 +72,15 @@ it("checks authenticated storage without network or blobs and detects a newer na
   expect(await fetchPage()).toBe("ready");
   expect(blob).not.toHaveBeenCalled();
   const db = currentDb();
-  expect(await db.attachments.get(asset.id)).toEqual({ id: asset.id, asset, uploaded: 1 });
+  expect(await db.attachments.get(asset.id)).toStrictEqual({ id: asset.id, asset, uploaded: 1 });
   const damaged = { ...asset, content: { ...asset.content, data: asset.wrappedKey.data } };
   await db.attachments.put({ id: asset.id, asset: damaged, uploaded: 0 });
   expect(await check()).toBe("partial");
-  expect(await db.attachments.get(asset.id)).toEqual({ id: asset.id, asset: damaged, uploaded: 0 });
+  expect(await db.attachments.get(asset.id)).toStrictEqual({
+    id: asset.id,
+    asset: damaged,
+    uploaded: 0,
+  });
   await db.meta.put({
     key: `navigation:${asset.vaultId}:${id}`,
     value: navigationEvent({ ...event, version: 2, cursor: 2 }),
@@ -113,7 +123,11 @@ it("shares the attachment transfer between concurrent requests and a preview", a
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it.for(["lock", "revoked", "rotation"] as const)("rejects completion across %s", async (change) => {
+it.for([
+  ["lock", "保管庫はロックされています"],
+  ["revoked", "保管庫またはページが変更されました"],
+  ["rotation", "保管庫またはページが変更されました"],
+] as const)("rejects completion across %s", async ([change, expectedError]) => {
   const { asset, fetchPage } = await remotePage();
   const response = Promise.withResolvers<typeof asset>();
   const fetch = mockApi(() => response.promise);
@@ -131,7 +145,7 @@ it.for(["lock", "revoked", "rotation"] as const)("rejects completion across %s",
       }),
   }[change]();
   response.resolve(asset);
-  await expect(task).rejects.toThrow();
+  await expect(task).rejects.toThrow(expectedError);
   expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
 });
 
@@ -165,42 +179,51 @@ it("round trips only the selected page and verified attachment without sending o
   expect(imported.pages).toHaveLength(1);
   expect(imported.pages[0]?.title).toBe("非公開のメモ");
   expect(JSON.stringify(imported.pages[0]?.blocks)).toContain("非公開の本文");
-  expect(imported.attachments.map((entry) => Array.from(entry.bytes))).toEqual([[1, 2, 3]]);
+  expect(imported.attachments.map((entry) => Array.from(entry.bytes))).toStrictEqual([[1, 2, 3]]);
   expect(network).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(network.mock.calls)).not.toMatch(/非公開|資料/u);
-  expect(await currentDb().attachments.get(asset.id)).toEqual({ id: asset.id, asset, uploaded: 1 });
+  expect(await currentDb().attachments.get(asset.id)).toStrictEqual({
+    id: asset.id,
+    asset,
+    uploaded: 1,
+  });
   expect(JSON.stringify(await currentDb().items.get(id))).not.toContain("非公開");
 });
 
-it.for(["cancel", "lock", "account", "selection", "session", "role", "generation"] as const)(
-  "never publishes a Markdown Blob after %s",
-  async (change) => {
-    const { id, asset, controller } = await remotePage();
-    useVault.setState({ selected: id, workspaceId: asset.vaultId });
-    const response = Promise.withResolvers<typeof asset>();
-    const network = mockApi(() => response.promise);
-    const create = vi.spyOn(URL, "createObjectURL");
-    const rejected = expect(downloadMarkdown(id, controller)).rejects.toThrow();
-    await vi.waitFor(() => expect(network).toHaveBeenCalled());
-    await {
-      cancel: () => controller.abort(),
-      lock: () => lockVault(),
-      account: () => useVault.setState({ accountId: crypto.randomUUID() }),
-      selection: () => useVault.setState({ selected: null }),
-      role: () =>
-        useVault.setState({
-          workspaces: [{ ...personalWorkspace(), name: "個人", role: "viewer" }],
-        }),
-      session: () => useVault.setState({ session: null }),
-      generation: () => {
-        runtime.generation += 1;
-      },
-    }[change]();
-    response.resolve(asset);
-    await rejected;
-    expect(create).not.toHaveBeenCalled();
-  },
-);
+it.for([
+  ["cancel", expect.objectContaining({ name: "AbortError" })],
+  ["lock", expect.objectContaining({ name: "AbortError" })],
+  ["account", expect.objectContaining({ name: "AbortError" })],
+  ["selection", expect.objectContaining({ name: "AbortError" })],
+  ["session", expect.objectContaining({ name: "AbortError" })],
+  ["role", expect.objectContaining({ name: "AbortError" })],
+  ["generation", "保管庫はロックされています"],
+] as const)("never publishes a Markdown Blob after %s", async ([change, expectedError]) => {
+  const { id, asset, controller } = await remotePage();
+  useVault.setState({ selected: id, workspaceId: asset.vaultId });
+  const response = Promise.withResolvers<typeof asset>();
+  const network = mockApi(() => response.promise);
+  const create = vi.spyOn(URL, "createObjectURL");
+  const rejected = expect(downloadMarkdown(id, controller)).rejects.toThrow(expectedError);
+  await vi.waitFor(() => expect(network).toHaveBeenCalled());
+  await {
+    cancel: () => controller.abort(),
+    lock: () => lockVault(),
+    account: () => useVault.setState({ accountId: crypto.randomUUID() }),
+    selection: () => useVault.setState({ selected: null }),
+    role: () =>
+      useVault.setState({
+        workspaces: [{ ...personalWorkspace(), name: "個人", role: "viewer" }],
+      }),
+    session: () => useVault.setState({ session: null }),
+    generation: () => {
+      runtime.generation += 1;
+    },
+  }[change]();
+  response.resolve(asset);
+  await rejected;
+  expect(create).not.toHaveBeenCalled();
+});
 
 it("does not download an incomplete archive when offline", async () => {
   const { id, controller } = await remotePage();
@@ -209,6 +232,118 @@ it("does not download an incomplete archive when offline", async () => {
     throw new TypeError("offline");
   });
   const create = vi.spyOn(URL, "createObjectURL");
-  await expect(downloadMarkdown(id, controller)).rejects.toThrow();
+  await expect(downloadMarkdown(id, controller)).rejects.toThrow("offline");
+  expect(create).not.toHaveBeenCalled();
+});
+
+async function remoteHierarchy() {
+  const vaultId = initial.bundle.vaults[0].id;
+  const key = requireValue(initial.keys.get(vaultId));
+  const parent = { ...createItem(), title: "Parent" };
+  const attachment = await encryptAttachment(key, vaultId, 1, new Uint8Array([7, 8, 9]));
+  const child = {
+    ...createItem(parent.id),
+    title: "Child",
+    blocks: [
+      { type: "paragraph", content: "child body" },
+      {
+        type: "paragraph",
+        content: [{ type: "link", href: `#page=${parent.id}`, content: "parent" }],
+      },
+      { type: "file", props: { name: "child.txt", url: "veylo-file:" + attachment.id } },
+    ],
+  };
+  const excluded = {
+    ...createItem(),
+    title: "Excluded",
+    blocks: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "link",
+            href: `${location.origin}/${vaultId}/pages/${child.id}`,
+            content: "child",
+          },
+        ],
+      },
+    ],
+  };
+  const events = await Promise.all(
+    [parent, child, excluded].map(async (page, index) =>
+      syncEvent(
+        await encryptPage(key, { id: page.id, vaultId, keyVersion: 1, deleted: false }, page),
+        1,
+        index + 1,
+      ),
+    ),
+  );
+  for (const event of events) await currentDb().apply(event);
+  const session = await reopenWithSocket(vaultId);
+  useVault.setState({
+    session,
+    selected: parent.id,
+    workspaceId: vaultId,
+    items: [parent, child, excluded],
+  });
+  return { parent, child, excluded, attachment };
+}
+
+it("exports a selected page subtree as a hierarchy ZIP and excludes sibling roots", async () => {
+  const { parent, child, attachment } = await remoteHierarchy();
+  mockApi(() => attachment);
+  const create = vi.spyOn(URL, "createObjectURL");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const result = await downloadMarkdown(parent.id, new AbortController(), "subtree");
+  expect(result).toBe(false);
+  expect(click).toHaveBeenCalledTimes(1);
+  const file = create.mock.calls[0]?.[0];
+  assert(file instanceof File);
+  expect(file.name).toBe(`Parent-${parent.id}.zip`);
+  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  expect(Object.keys(entries).toSorted()).toStrictEqual(
+    [
+      `Parent-${parent.id}.md`,
+      `Parent-${parent.id}/Child-${child.id}.md`,
+      "assets/1-child.txt",
+    ].toSorted(),
+  );
+  const childMarkdown = new TextDecoder().decode(
+    entries[`Parent-${parent.id}/Child-${child.id}.md`],
+  );
+  expect(childMarkdown).toContain("child body");
+  expect(childMarkdown).toContain(`../Parent-${parent.id}.md`);
+  expect(childMarkdown).toContain("(../assets/1-child.txt)");
+  expect(entries["assets/1-child.txt"]).toStrictEqual(new Uint8Array([7, 8, 9]));
+});
+
+it("exports every page in the workspace while preserving hierarchy", async () => {
+  const { parent, child, excluded, attachment } = await remoteHierarchy();
+  mockApi(() => attachment);
+  const create = vi.spyOn(URL, "createObjectURL");
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  await downloadMarkdown(parent.id, new AbortController(), "workspace");
+  const file = create.mock.calls[0]?.[0];
+  assert(file instanceof File);
+  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  const outside = new TextDecoder().decode(entries[`Excluded-${excluded.id}.md`]);
+  expect(outside).toContain(`[child](Parent-${parent.id}/Child-${child.id}.md)`);
+  expect(Object.keys(entries)).toStrictEqual(
+    expect.arrayContaining([
+      `Parent-${parent.id}.md`,
+      `Parent-${parent.id}/Child-${child.id}.md`,
+      `Excluded-${excluded.id}.md`,
+    ]),
+  );
+});
+
+it("never publishes a partial ZIP when a child body is unavailable offline", async () => {
+  const { parent, child } = await remoteHierarchy();
+  runtime.socket = undefined;
+  useVault.setState({ uncachedPages: new Set([child.id]) });
+  const create = vi.spyOn(URL, "createObjectURL");
+  await expect(downloadMarkdown(parent.id, new AbortController(), "subtree")).rejects.toThrow(
+    "ページ本文を読み込んでから操作してください",
+  );
   expect(create).not.toHaveBeenCalled();
 });

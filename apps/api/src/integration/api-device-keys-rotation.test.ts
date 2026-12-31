@@ -86,19 +86,19 @@ it("enforces complete signed device grants on /api/keys when rotating accessKeyV
         baseVersion: 1,
       }),
     ),
-  ).toEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "VAULT_IDENTITY_MISMATCH" } });
   accounts.deviceById.mockResolvedValueOnce(null);
-  expect(await result(await rotate([g1]))).toEqual({
+  expect(await result(await rotate([g1]))).toStrictEqual({
     status: 403,
     body: { error: "DEVICE_KEY_MISMATCH" },
   });
-  expect(await result(await rotate([g1]))).toEqual({
+  expect(await result(await rotate([g1]))).toStrictEqual({
     status: 409,
     body: { error: "KEY_CONFLICT" },
   });
   expect(accounts.updateKeys).not.toHaveBeenCalled();
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await rotate([g1, g2]))).toEqual({ status: 200, body: { version: 2 } });
+  expect(await result(await rotate([g1, g2]))).toStrictEqual({ status: 200, body: { version: 2 } });
 });
 
 it("rejects unverified recoveryPublicKey, extra injected vaults, and invalid previous keyVersions on /keys and registration", async () => {
@@ -134,7 +134,7 @@ it("rejects unverified recoveryPublicKey, extra injected vaults, and invalid pre
   };
   expect(
     await result(await call("/keys", { bundle: injectedVaultBundle, baseVersion: 1 })),
-  ).toEqual({
+  ).toStrictEqual({
     status: 400,
     body: { error: "VAULT_IDENTITY_MISMATCH" },
   });
@@ -186,7 +186,7 @@ it("rejects unverified recoveryPublicKey, extra injected vaults, and invalid pre
 
   // Normal update without recoveryPublicKey succeeds
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toEqual({
+  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toStrictEqual({
     status: 200,
     body: { version: 2 },
   });
@@ -225,7 +225,7 @@ it("accepts same-version device grants on a VAK bundle with an implicit version 
   const pair = await generateDeviceKeyPair(deviceId);
   const grant = await signedSelfGrant(pair);
   const update = { baseVersion: 1, grants: [grant] };
-  expect(await result(await call("/keys", { ...update, bundle }))).toEqual({
+  expect(await result(await call("/keys", { ...update, bundle }))).toStrictEqual({
     status: 400,
     body: { error: "VAULT_IDENTITY_MISMATCH" },
   });
@@ -251,7 +251,7 @@ it("accepts same-version device grants on a VAK bundle with an implicit version 
   accounts.deviceById.mockResolvedValueOnce({ ...device, userId, status: "approved" });
   accounts.approvedDevicesWithKeys.mockResolvedValueOnce([device]);
   accounts.updateKeys.mockResolvedValueOnce({ bundleVersion: 2 });
-  expect(await result(await call("/keys", { ...update, bundle: syncedBundle }))).toEqual({
+  expect(await result(await call("/keys", { ...update, bundle: syncedBundle }))).toStrictEqual({
     status: 200,
     body: { version: 2 },
   });

@@ -11,28 +11,30 @@ it("commits a minimal notification with each change and safely retries after sto
   const owner = new D1AccountRepository(d1, user.sessionHash);
   const credential = { ...user.credential, id: crypto.randomUUID(), name: "private label" };
   const initial = await owner.securityEvents(userId);
-  expect(initial.map((row) => row.kind)).toEqual(["login", "passkey_added"]);
+  expect(initial.map((row) => row.kind)).toStrictEqual(["login", "passkey_added"]);
   await d1
     .prepare(
       "CREATE TRIGGER notification_failure BEFORE INSERT ON security_events BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END",
     )
     .run();
   try {
-    await expect(owner.addPasskey(userId, credential)).rejects.toThrow();
+    await expect(owner.addPasskey(userId, credential)).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("storage unavailable") as unknown },
+    });
     expect(await accounts.passkey(credential.id)).toBeUndefined();
-    expect(await owner.securityEvents(userId)).toEqual(initial);
+    expect(await owner.securityEvents(userId)).toStrictEqual(initial);
   } finally {
     await d1.prepare("DROP TRIGGER notification_failure").run();
   }
   expect(await owner.addPasskey(userId, credential)).toBe(true);
   expect(await owner.addPasskey(userId, credential)).toBe(false);
   const events = await owner.securityEvents(userId);
-  expect(events).toEqual([
+  expect(events).toStrictEqual([
     { kind: "passkey_added", id: 3, createdAt: expect.any(Number) as unknown },
     ...initial,
   ]);
-  expect(await owner.securityEvents(userId)).toEqual(events);
-  expect(await owner.securityEvents((await register()).bundle.id)).toEqual([]);
+  expect(await owner.securityEvents(userId)).toStrictEqual(events);
+  expect(await owner.securityEvents((await register()).bundle.id)).toStrictEqual([]);
   expect(
     await owner.revokePasskey(userId, credential.id, { bundle: user.bundle, bundleVersion: 1 }),
   ).toBe(true);

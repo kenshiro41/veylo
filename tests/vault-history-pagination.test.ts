@@ -77,7 +77,11 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     expect(page1.hasMore).toBe(true);
     expect(page1.reset).toBe(false);
     expect(page1.nextCursor).not.toBeNull();
-    expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-3", "draft-2", "draft-1"]);
+    expect(page1.items.map((entry) => entry.item.title)).toStrictEqual([
+      "draft-3",
+      "draft-2",
+      "draft-1",
+    ]);
     // Each revision decrypts wrappedKey + content = 2 calls => 3 revisions = 6 calls.
     expect(decryptSpy).toHaveBeenCalledTimes(6);
 
@@ -85,7 +89,7 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     const page2 = await history(item.id, { limit: 3, cursor: requireValue(page1.nextCursor) });
     expect(page2.hasMore).toBe(true);
     expect(page2.reset).toBe(false);
-    expect(page2.items.map((entry) => entry.item.title)).toEqual([
+    expect(page2.items.map((entry) => entry.item.title)).toStrictEqual([
       "confirmed-v3",
       "confirmed-v2",
       "confirmed-v1",
@@ -97,14 +101,14 @@ it("paginates mixed confirmed, local, and legacy history in order and decrypts o
     expect(page3.hasMore).toBe(false);
     expect(page3.reset).toBe(false);
     expect(page3.nextCursor).toBeNull();
-    expect(page3.items.map((entry) => entry.item.title)).toEqual(["legacy-2", "legacy-1"]);
+    expect(page3.items.map((entry) => entry.item.title)).toStrictEqual(["legacy-2", "legacy-1"]);
     expect(decryptSpy).toHaveBeenCalledTimes(4);
 
     // Restoring an older entry from page 2 creates a new newest revision with its content.
     const restoredTarget = requireValue(page2.items[1]);
     await save(restoredTarget.item);
     const afterRestore = await history(item.id, { limit: 2 });
-    expect(afterRestore.items.map((entry) => entry.item.title)).toEqual([
+    expect(afterRestore.items.map((entry) => entry.item.title)).toStrictEqual([
       "confirmed-v2",
       "draft-3",
     ]);
@@ -137,13 +141,19 @@ it("maintains paged history order across offline edits, restart, ACK with in-fli
 
   const firstPage = await history(item.id, { limit: 2 });
   expect(firstPage.hasMore).toBe(true);
-  expect(firstPage.items.map((entry) => entry.item.title)).toEqual(["in-flight-4", "offline-3"]);
+  expect(firstPage.items.map((entry) => entry.item.title)).toStrictEqual([
+    "in-flight-4",
+    "offline-3",
+  ]);
   const secondPage = await history(item.id, {
     limit: 2,
     cursor: requireValue(firstPage.nextCursor),
   });
   expect(secondPage.hasMore).toBe(false);
-  expect(secondPage.items.map((entry) => entry.item.title)).toEqual(["offline-2", "offline-1"]);
+  expect(secondPage.items.map((entry) => entry.item.title)).toStrictEqual([
+    "offline-2",
+    "offline-1",
+  ]);
 
   // Introduce a conflict on top of v2 and resolve keeping local.
   const vault = initial.bundle.vaults[0];
@@ -157,7 +167,7 @@ it("maintains paged history order across offline edits, restart, ACK with in-fli
   await resolve(item.id, "local");
 
   const postConflict = await history(item.id, { limit: 3 });
-  expect(postConflict.items.map((entry) => entry.item.title)).toEqual([
+  expect(postConflict.items.map((entry) => entry.item.title)).toStrictEqual([
     "local-conflict-branch",
     "remote-conflict-branch",
     "local-conflict-branch",
@@ -189,7 +199,7 @@ it("detects stale cursor and resets pagination without losing revisions when an 
   const page1 = await history(item.id, { limit: 1 });
   expect(page1.reset).toBe(false);
   expect(page1.hasMore).toBe(true);
-  expect(page1.items.map((entry) => entry.item.title)).toEqual(["rev-C"]);
+  expect(page1.items.map((entry) => entry.item.title)).toStrictEqual(["rev-C"]);
   const staleCursor = requireValue(page1.nextCursor);
 
   // Release ACK for rev-A (version=1), rebasing rev-B and rev-C to baseVersion=1.
@@ -200,7 +210,7 @@ it("detects stale cursor and resets pagination without losing revisions when an 
   const afterAck1 = await history(item.id, { limit: 1, cursor: staleCursor });
   expect(afterAck1.reset).toBe(true);
   expect(afterAck1.hasMore).toBe(true);
-  expect(afterAck1.items.map((entry) => entry.item.title)).toEqual(["rev-C"]);
+  expect(afterAck1.items.map((entry) => entry.item.title)).toStrictEqual(["rev-C"]);
 
   const afterAck2 = await history(item.id, {
     limit: 1,
@@ -208,7 +218,7 @@ it("detects stale cursor and resets pagination without losing revisions when an 
   });
   expect(afterAck2.reset).toBe(false);
   expect(afterAck2.hasMore).toBe(true);
-  expect(afterAck2.items.map((entry) => entry.item.title)).toEqual(["rev-B"]);
+  expect(afterAck2.items.map((entry) => entry.item.title)).toStrictEqual(["rev-B"]);
 
   const afterAck3 = await history(item.id, {
     limit: 1,
@@ -216,7 +226,7 @@ it("detects stale cursor and resets pagination without losing revisions when an 
   });
   expect(afterAck3.reset).toBe(false);
   expect(afterAck3.hasMore).toBe(false);
-  expect(afterAck3.items.map((entry) => entry.item.title)).toEqual(["rev-A"]);
+  expect(afterAck3.items.map((entry) => entry.item.title)).toStrictEqual(["rev-A"]);
 });
 
 it("discards in-flight paginated history results when locked during IDB read or decryption", async () => {
@@ -295,7 +305,7 @@ it("resets stale history cursor and preserves localOrder/baseVersion when manual
   const page1 = await history(item.id, { limit: 1 });
   expect(page1.reset).toBe(false);
   expect(page1.hasMore).toBe(true);
-  expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+  expect(page1.items.map((entry) => entry.item.title)).toStrictEqual(["draft-B"]);
   const staleCursor = requireValue(page1.nextCursor);
 
   // Manual conflict resolution confirms draft-A at version=1 (moving it above staleCursor).
@@ -308,12 +318,12 @@ it("resets stale history cursor and preserves localOrder/baseVersion when manual
   const after1 = await history(item.id, { limit: 1, cursor: staleCursor });
   expect(after1.reset).toBe(true);
   expect(after1.hasMore).toBe(true);
-  expect(after1.items.map((entry) => entry.item.title)).toEqual(["draft-A"]);
+  expect(after1.items.map((entry) => entry.item.title)).toStrictEqual(["draft-A"]);
 
   const after2 = await history(item.id, { limit: 1, cursor: requireValue(after1.nextCursor) });
   expect(after2.reset).toBe(false);
   expect(after2.hasMore).toBe(false);
-  expect(after2.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+  expect(after2.items.map((entry) => entry.item.title)).toStrictEqual(["draft-B"]);
 });
 
 it("resets stale history cursor and preserves localOrder/baseVersion when production automatic conflict merge confirms an existing draft", async () => {
@@ -325,7 +335,7 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   // Read page 1 before automatic merge -> gets draft-B with epoch 0 cursor.
   const page1 = await history(item.id, { limit: 1 });
   expect(page1.reset).toBe(false);
-  expect(page1.items.map((entry) => entry.item.title)).toEqual(["draft-B"]);
+  expect(page1.items.map((entry) => entry.item.title)).toStrictEqual(["draft-B"]);
   const staleCursor = requireValue(page1.nextCursor);
 
   // Trigger real production syncNow() -> 409 with remote = existing draft-A (v1) -> mergeConflict -> saveMergedConflict.
@@ -335,7 +345,7 @@ it("resets stale history cursor and preserves localOrder/baseVersion when produc
   const pushState = { count: 0 };
   vi.stubGlobal("fetch", createConflictThen503Fetch(revA, pushState));
   try {
-    await expect(syncNow()).rejects.toThrow();
+    await expect(syncNow()).rejects.toThrow(expect.objectContaining({ code: "temporary" }));
   } finally {
     onlineSpy.mockRestore();
   }
@@ -406,17 +416,17 @@ it.for(["storage failure", "changed conflict"] as const)(
       db.queue.hook("creating").unsubscribe(failAutomaticMerge);
       online.mockReturnValue(false);
     }
-    expect(await db.conflicts.get(item.id)).toEqual(expectedConflict);
-    expect(await db.items.get(item.id)).toEqual(row);
-    expect(await db.queue.toArray()).toEqual(queue);
-    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await db.conflicts.get(item.id)).toStrictEqual(expectedConflict);
+    expect(await db.items.get(item.id)).toStrictEqual(row);
+    expect(await db.queue.toArray()).toStrictEqual(queue);
+    expect(await db.revisions.toArray()).toStrictEqual(revisions);
     expect(await ensurePageDocument(item.id)).toBe(live);
-    expect(snapshotPage(live)).toEqual(before);
+    expect(snapshotPage(live)).toStrictEqual(before);
 
     await save({ ...readPage(live), title: "Next local edit" });
     const saved = requireValue((await db.queue.toArray())[0]);
     const expected = snapshotPage(live);
-    expect(await decryptItem(key, saved.item)).toEqual(expected);
+    expect(await decryptItem(key, saved.item)).toStrictEqual(expected);
     expect(expected.title).toBe("Next local edit");
   },
 );
@@ -454,7 +464,7 @@ it("restores the selected revision into the live CRDT and encrypted storage with
     order: 1,
   });
   await restoreRevision(selected);
-  expect(readPage(document)).toEqual(selected);
+  expect(readPage(document)).toStrictEqual(selected);
   await expectRestoredRevisionPersisted(item.id, document, selected);
 });
 
@@ -484,10 +494,10 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
   try {
     await expect(restoreRevision(selected)).rejects.toThrow("disk full");
     expect(saveSpy).toHaveBeenCalledTimes(1);
-    expect(readPage(live)).toEqual(pending);
-    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(pending);
+    expect(readPage(live)).toStrictEqual(pending);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toStrictEqual(pending);
     expect(useVault.getState()).toMatchObject({ unsaved: 1, saveFailed: true });
-    expect(await db.items.get(item.id)).toEqual(original);
+    expect(await db.items.get(item.id)).toStrictEqual(original);
     await expect(restoreRevision(selected)).rejects.toThrow("disk full");
     await retryLocalSaves();
     expect(useVault.getState()).toMatchObject({ unsaved: 0, saveFailed: false });
@@ -497,14 +507,14 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
       ),
     ).toBe(true);
     await restoreRevision(selected);
-    expect(readPage(live)).toEqual(selected);
+    expect(readPage(live)).toStrictEqual(selected);
     const row = requireValue(await db.items.get(item.id)).item;
     expect(
       v.parse(itemSchema, await decryptItem(requireValue(initial.keys.get(row.vaultId)), row)),
-    ).toEqual(selected);
+    ).toStrictEqual(selected);
     await lockVault();
     await openVault(initial.recoveryKey);
-    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+    expect(useVault.getState().items.find((entry) => entry.id === item.id)).toStrictEqual(selected);
   } finally {
     window.removeEventListener("veylo:flush", flush);
     saveSpy.mockRestore();
@@ -514,6 +524,7 @@ it("rejects restoration after a failed preceding autosave and preserves the edit
 it.for([
   {
     change: "page",
+    expectedError: "対象のページが変更されました",
     interrupt: async () => {
       useVault.setState({ selected: null });
     },
@@ -521,6 +532,7 @@ it.for([
   },
   {
     change: "permission",
+    expectedError: "このワークスペースは閲覧のみです",
     interrupt: async (before: ReturnType<typeof useVault.getState>) => {
       useVault.setState({
         workspaces: before.workspaces.map((workspace) => ({ ...workspace, role: "viewer" })),
@@ -532,11 +544,13 @@ it.for([
   },
   {
     change: "lock",
+    expectedError: "保管庫はロックされています",
     interrupt: async () => lockVault(),
     restoreState: () => {},
   },
   {
     change: "dirty",
+    expectedError: "この端末に保存できていない変更があります",
     interrupt: async (_before: ReturnType<typeof useVault.getState>, itemId: string) => {
       markPageDirty(itemId);
     },
@@ -544,7 +558,7 @@ it.for([
   },
 ])(
   "rejects a waiting restore when its $change precondition changes",
-  async ({ interrupt, restoreState }) => {
+  async ({ interrupt, restoreState, expectedError }) => {
     const item = createItem();
     await save(item);
     useVault.setState({ selected: item.id });
@@ -561,7 +575,7 @@ it.for([
     const write = updatePage(item.id, { title: "Pending save" });
     await started.promise;
     const restore = restoreRevision(selected);
-    const rejected = expect(restore).rejects.toThrow();
+    const rejected = expect(restore).rejects.toThrow(expectedError);
     const before = useVault.getState();
     try {
       const locking = interrupt(before, item.id);
@@ -707,8 +721,8 @@ async function setupRevisionRestoreCase(patch: Partial<ReturnType<typeof createI
     ...patch,
     blocks: [{ id: "paragraph", type: "paragraph", content: "Unsubmitted body" }],
   });
-  expect(readPage(document).blocks).not.toEqual(selected.blocks);
-  expect(useVault.getState().items.find((entry) => entry.id === item.id)).toEqual(selected);
+  expect(readPage(document).blocks).not.toStrictEqual(selected.blocks);
+  expect(useVault.getState().items.find((entry) => entry.id === item.id)).toStrictEqual(selected);
   return { item, document, selected };
 }
 
@@ -742,14 +756,14 @@ async function expectRestoredRevisionPersisted(
   document: Awaited<ReturnType<typeof ensurePageDocument>>,
   selected: ReturnType<typeof createItem>,
 ) {
-  expect(readPage(document)).toEqual(selected);
-  expect(useVault.getState().items.find((entry) => entry.id === itemId)).toEqual(selected);
+  expect(readPage(document)).toStrictEqual(selected);
+  expect(useVault.getState().items.find((entry) => entry.id === itemId)).toStrictEqual(selected);
   const encrypted = requireValue(await currentDb().items.get(itemId)).item;
   const key = requireValue(initial.keys.get(encrypted.vaultId));
-  expect(v.parse(itemSchema, await decryptItem(key, encrypted))).toEqual(selected);
+  expect(v.parse(itemSchema, await decryptItem(key, encrypted))).toStrictEqual(selected);
   expect(useVault.getState().unsaved).toBe(0);
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items.find((entry) => entry.id === itemId)).toEqual(selected);
-  expect(readPage(await ensurePageDocument(itemId))).toEqual(selected);
+  expect(useVault.getState().items.find((entry) => entry.id === itemId)).toStrictEqual(selected);
+  expect(readPage(await ensurePageDocument(itemId))).toStrictEqual(selected);
 }

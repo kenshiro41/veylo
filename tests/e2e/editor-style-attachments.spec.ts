@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type * as VaultClient from "@/application/vault.client";
-import { createVault, unlockPasskey } from "../fixtures/browser/veylo.fixture";
-import { openSample } from "./editor-style.fixture";
+import { createVault, unlockWithRecovery } from "../fixtures/browser/veylo.fixture";
+import { openCustomSample, openSample } from "./editor-style.fixture";
 
 const TINY_PNG_BUFFER = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQTX4NAAIkAXSaGkHUAAAAAElFTkSuQmCC",
@@ -123,15 +122,17 @@ test.describe("オフライン添付保全・ロック解除・外部URL無断�
   test("オフライン添付がロック・再読込・再接続後も保持され、外部URLへの無断通信は発生しない", async ({
     page,
     context,
+    browser,
   }) => {
     const externalRequests: string[] = [];
-    page.on("request", (req) => {
+    const trackExternal = (req: { url: () => string }) => {
       if (req.url().includes("external-tracker.invalid")) {
         externalRequests.push(req.url());
       }
-    });
+    };
+    page.on("request", trackExternal);
 
-    await openSample(page);
+    const recoveryKey = await openSample(page);
     await context.setOffline(true);
     try {
       const editor = page.getByLabel("ページ本文");
@@ -168,7 +169,7 @@ test.describe("オフライン添付保全・ロック解除・外部URL無断�
       page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
     ).toBeVisible();
     await page.reload();
-    await unlockPasskey(page);
+    await unlockWithRecovery(page, recoveryKey);
 
     const restoredImg = page
       .getByLabel("ページ本文")
@@ -177,34 +178,27 @@ test.describe("オフライン添付保全・ロック解除・外部URL無断�
     await expect(restoredImg).toHaveAttribute("src", /^blob:/u);
     await expect(restoredImg).toHaveJSProperty("naturalWidth", 1);
 
-    // Inject an external URL image block directly via vault updatePage and verify ZERO external requests.
-    await page.evaluate(async (modulePath) => {
-      const mod: unknown = await import(modulePath);
-      function assertVaultClient(value: unknown): asserts value is typeof VaultClient {
-        if (
-          typeof value !== "object" ||
-          value === null ||
-          !("useVault" in value) ||
-          !("updatePage" in value)
-        ) {
-          throw new Error(`Vault module ${modulePath} is unavailable`);
-        }
-      }
-      assertVaultClient(mod);
-      const first = mod.useVault.getState().items[0];
-      await mod.updatePage(first.id, {
-        blocks: [
+    // Restore an encrypted backup containing an external-URL image block and verify ZERO external requests.
+    const isolated = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const externalPage = await isolated.newPage();
+      externalPage.on("request", trackExternal);
+      await openCustomSample(
+        externalPage,
+        [
           {
             type: "image",
             props: { url: "https://external-tracker.invalid/secret.png", name: "secret.png" },
           },
         ],
-      });
-    }, "/src/application/vault.client.ts");
-
-    await expect(page.locator(".bn-attachment-blocked")).toContainText(
-      "外部URLの自動読み込みは無効です",
-    );
-    expect(externalRequests).toEqual([]);
+        "外部URL遮断確認",
+      );
+      await expect(externalPage.locator(".bn-attachment-blocked")).toContainText(
+        "外部URLの自動読み込みは無効です",
+      );
+      expect(externalRequests).toEqual([]);
+    } finally {
+      await isolated.close();
+    }
   });
 });

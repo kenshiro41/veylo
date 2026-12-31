@@ -47,7 +47,7 @@ it("updates only the named account device and preserves its approval and tokens"
   expect((await accounts.listDevices(input.bundle.id))[0].name).toBe(input.name);
   const before = await accounts.deviceByToken(input.bundle.id, input.deviceHash);
   await accounts.updateDeviceName(input.bundle.id, input.deviceId, "Windows · Chrome 142.0.0.0");
-  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toEqual({
+  expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toStrictEqual({
     ...before,
     name: "Windows · Chrome 142.0.0.0",
   });
@@ -68,7 +68,7 @@ it("updates a key bundle with CAS and atomically projects current and historical
     bundle: next,
   });
   expect(await accounts.updateKeys(input.bundle.id, input.bundle, 1)).toBeUndefined();
-  expect((await accounts.account(input.bundle.id))?.bundle).toEqual(next);
+  expect((await accounts.account(input.bundle.id))?.bundle).toStrictEqual(next);
   expect((await accounts.vault(input.bundle.id, next.vaults[0].id))?.keyVersion).toBe(2);
   const rows = await database(d1).select().from(schema.vaultKeys);
   for (const vault of next.vaults) {
@@ -87,14 +87,14 @@ it("stores one revision per mutation, replays it and rejects mutation ID reuse",
   const m = mutation(input.bundle.vaults[0].id);
   const saved = await items.push(input.bundle.id, m);
   expect(saved).toMatchObject({ ok: true, event: { mutationId: m.id, item: m.item, version: 1 } });
-  expect(await items.push(input.bundle.id, m)).toEqual(saved);
+  expect(await items.push(input.bundle.id, m)).toStrictEqual(saved);
   await expect(
     items.push(input.bundle.id, { ...m, item: { ...m.item, deleted: true } }),
   ).rejects.toThrow("MUTATION_REUSE");
   const page = await items.pull(input.bundle.id, 0);
   expect(page.events).toHaveLength(1);
   expect(page.more).toBe(false);
-  expect(await database(d1).select().from(schema.syncEvents)).toEqual([
+  expect(await database(d1).select().from(schema.syncEvents)).toStrictEqual([
     expect.objectContaining({ mutationId: m.id, version: 1, ciphertext: m.item }) as unknown,
   ]);
 });
@@ -111,7 +111,7 @@ it("preserves remote content on stale CAS and never discloses or overwrites anot
     event: { version: 2, item: next.item },
   });
   const stale = mutation(vaultId, m.item.id, 1);
-  expect(await items.push(input.bundle.id, stale)).toEqual({
+  expect(await items.push(input.bundle.id, stale)).toStrictEqual({
     ok: false,
     item: next.item,
     version: 2,
@@ -128,8 +128,12 @@ it("preserves remote content on stale CAS and never discloses or overwrites anot
   await expect(
     items.push(input.bundle.id, mutation(vaultId, crypto.randomUUID(), 1)),
   ).rejects.toThrow("ITEM_NOT_FOUND");
-  expect((await items.pull(input.bundle.id, 0)).events.map((e) => e.version)).toEqual([1, 2]);
-  expect(await items.pull(other.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
+  expect((await items.pull(input.bundle.id, 0)).events.map((e) => e.version)).toStrictEqual([1, 2]);
+  expect(await items.pull(other.bundle.id, 0)).toStrictEqual({
+    events: [],
+    cursor: 0,
+    more: false,
+  });
 });
 it("allows exactly one competing CAS update and returns the winner to the loser", async () => {
   const input = await register();
@@ -145,7 +149,7 @@ it("allows exactly one competing CAS update and returns the winner to the loser"
   const winner = requireValue(results.find((r) => r.ok));
   const loser = requireValue(results.find((r) => !r.ok));
   expect(winner.ok).toBe(true);
-  expect(loser).toEqual({ ok: false, item: winner.event.item, version: 2 });
+  expect(loser).toStrictEqual({ ok: false, item: winner.event.item, version: 2 });
   expect((await items.pull(input.bundle.id, 0)).events).toHaveLength(2);
 });
 it("rejects competing payloads that reuse a mutation ID even when neither initial lookup sees it", async () => {
@@ -177,7 +181,7 @@ it("uses one indexed query for page candidates and their ciphertext", async () =
   const queries = vi.spyOn(d1, "prepare");
   onTestFinished(() => queries.mockRestore());
   const page = await items.pull(owner.bundle.id, 0);
-  expect(page.events.map((event) => event.item.id)).toEqual([personal.item.id]);
+  expect(page.events.map((event) => event.item.id)).toStrictEqual([personal.item.id]);
   expect(queries).toHaveBeenCalledTimes(1);
   const statement = requireValue(queries.mock.results[0]);
   assert(statement.type === "return", "Query preparation failed");
@@ -196,7 +200,11 @@ it("paginates ordered events without omissions and rejects a cursor beyond accou
   const input = await register();
   const vaultId = input.bundle.vaults[0].id;
   const id = crypto.randomUUID();
-  expect(await items.pull(input.bundle.id, 0)).toEqual({ events: [], cursor: 0, more: false });
+  expect(await items.pull(input.bundle.id, 0)).toStrictEqual({
+    events: [],
+    cursor: 0,
+    more: false,
+  });
   await expect(items.pull(input.bundle.id, 1)).rejects.toThrow("SYNC_ROLLBACK");
   for (let version = 0; version < 100; version++) {
     await items.push(input.bundle.id, mutation(vaultId, id, version));
@@ -210,17 +218,19 @@ it("paginates ordered events without omissions and rejects a cursor beyond accou
   const first = await items.pull(input.bundle.id, 0);
   expect(first.events).toHaveLength(100);
   expect(first.more).toBe(true);
-  expect(first.events.map((e) => e.version)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+  expect(first.events.map((e) => e.version)).toStrictEqual(
+    Array.from({ length: 100 }, (_, i) => i + 1),
+  );
   expect(first.cursor).toBe(requireValue(first.events.at(-1)).cursor);
   const resumed = await items.pull(input.bundle.id, requireValue(first.events[0]).cursor);
-  expect(resumed.events.map((e) => e.version)).toEqual(
+  expect(resumed.events.map((e) => e.version)).toStrictEqual(
     Array.from({ length: 100 }, (_, i) => i + 2),
   );
   expect(resumed.more).toBe(true);
   const last = await items.pull(input.bundle.id, first.cursor);
-  expect(last.events.map((e) => e.version)).toEqual([101, 102]);
+  expect(last.events.map((e) => e.version)).toStrictEqual([101, 102]);
   expect(last.more).toBe(false);
-  expect(await items.pull(input.bundle.id, last.cursor)).toEqual({
+  expect(await items.pull(input.bundle.id, last.cursor)).toStrictEqual({
     events: [],
     cursor: last.cursor,
     more: false,
@@ -246,8 +256,12 @@ it("paginates large ciphertext by bytes without losing events or stalling", asyn
     cursor = page.cursor;
     expect(page.more).toBe(seen.length < expected.length);
   }
-  expect(seen).toEqual(expected);
-  expect(await items.pull(input.bundle.id, cursor)).toEqual({ events: [], cursor, more: false });
+  expect(seen).toStrictEqual(expected);
+  expect(await items.pull(input.bundle.id, cursor)).toStrictEqual({
+    events: [],
+    cursor,
+    more: false,
+  });
 });
 it("inserts attachment metadata idempotently under foreign-key constraints", async () => {
   const input = await register();
@@ -260,10 +274,10 @@ it("inserts attachment metadata idempotently under foreign-key constraints", asy
   };
   await accounts.addAttachment(attachment);
   await accounts.addAttachment(attachment);
-  expect(await accounts.attachment(attachment.id)).toEqual(attachment);
+  expect(await accounts.attachment(attachment.id)).toStrictEqual(attachment);
   expect(await accounts.attachment(crypto.randomUUID())).toBeUndefined();
   const stored = await database(d1).select().from(schema.attachments);
-  expect(stored.filter((row) => row.id === attachment.id)).toEqual([attachment]);
+  expect(stored.filter((row) => row.id === attachment.id)).toStrictEqual([attachment]);
 });
 
 it("queries deviceRoomSession and hasPendingDevices accurately across device statuses and expiration", async () => {
@@ -272,7 +286,7 @@ it("queries deviceRoomSession and hasPendingDevices accurately across device sta
   expect(await accounts.hasPendingDevices(input.bundle.id)).toBe(false);
   expect(
     await accounts.deviceRoomSession(input.sessionHash, input.bundle.id, input.deviceId),
-  ).toEqual({
+  ).toStrictEqual({
     status: "approved",
     hasPending: 0,
   });
@@ -300,11 +314,13 @@ it("queries deviceRoomSession and hasPendingDevices accurately across device sta
   expect(await accounts.hasPendingDevices(other.bundle.id)).toBe(false);
   expect(
     await accounts.deviceRoomSession(input.sessionHash, input.bundle.id, input.deviceId),
-  ).toEqual({
+  ).toStrictEqual({
     status: "approved",
     hasPending: 1,
   });
-  expect(await accounts.deviceRoomSession(pendingSessionHash, input.bundle.id, pendingId)).toEqual({
+  expect(
+    await accounts.deviceRoomSession(pendingSessionHash, input.bundle.id, pendingId),
+  ).toStrictEqual({
     status: "pending",
     hasPending: 1,
   });
@@ -380,7 +396,7 @@ it("queries revokedDeviceIds accurately across statuses, users, and empty lists"
     lastSeenAt: now,
   });
 
-  expect(await accounts.revokedDeviceIds(input.bundle.id, [])).toEqual([]);
+  expect(await accounts.revokedDeviceIds(input.bundle.id, [])).toStrictEqual([]);
   expect(
     await accounts.revokedDeviceIds(input.bundle.id, [
       input.deviceId,
@@ -389,8 +405,8 @@ it("queries revokedDeviceIds accurately across statuses, users, and empty lists"
       rejectedId,
       otherRevokedId,
     ]),
-  ).toEqual([revokedId]);
-  expect(await accounts.revokedDeviceIds(other.bundle.id, [revokedId, otherRevokedId])).toEqual([
-    otherRevokedId,
-  ]);
+  ).toStrictEqual([revokedId]);
+  expect(
+    await accounts.revokedDeviceIds(other.bundle.id, [revokedId, otherRevokedId]),
+  ).toStrictEqual([otherRevokedId]);
 });

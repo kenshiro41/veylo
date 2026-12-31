@@ -19,7 +19,7 @@ it("sanitizes stack frames, filenames, and function names", () => {
   ).toBeNull();
   expect(sanitizeFunctionName("async Object.pullChanges")).toBe("pullChanges");
   expect(sanitizeFunctionName("fn with spaces")).toBe("anonymous");
-  expect(parseStackLine("pullChanges@https://veylo.ken41.com/assets/sync.js:12:34")).toEqual({
+  expect(parseStackLine("pullChanges@https://veylo.ken41.com/assets/sync.js:12:34")).toStrictEqual({
     platform: "web:javascript",
     filename: "/assets/sync.js",
     function: "pullChanges",
@@ -27,7 +27,7 @@ it("sanitizes stack frames, filenames, and function names", () => {
     colno: 34,
     in_app: true,
   });
-  expect(sanitizeStackFrames(null)).toEqual({ frames: [], fromExtension: false });
+  expect(sanitizeStackFrames(null)).toStrictEqual({ frames: [], fromExtension: false });
 });
 
 it("classifies key mismatch and sync conflict", () => {

@@ -325,7 +325,7 @@ it("handles multi-file upload with partial failure, preserves order, and retries
     await expect.poll(() => isBatchSettled(editor, 4)).toBe(true);
 
     // Valid files were inserted in order; failed files did NOT insert empty broken blocks.
-    expect(getMediaBlockSummaries(editor)).toEqual([
+    expect(getMediaBlockSummaries(editor)).toStrictEqual([
       ["image", "first.png"],
       ["file", "notes.pdf"],
     ]);
@@ -369,10 +369,10 @@ it("cancels mid-batch uploads cleanly without inserting cancelled files", async 
     await expect.poll(() => getEditorAttachmentSnapshot(editor).running).toBe(false);
 
     const statuses = getEditorAttachmentSnapshot(editor).items.map((entry) => entry.status);
-    expect(statuses).toEqual(["done", "cancelled", "cancelled"]);
-    expect(editor.document.filter((b) => b.type === "image").map((b) => b.props.name)).toEqual([
-      "first.png",
-    ]);
+    expect(statuses).toStrictEqual(["done", "cancelled", "cancelled"]);
+    expect(
+      editor.document.filter((b) => b.type === "image").map((b) => b.props.name),
+    ).toStrictEqual(["first.png"]);
   } finally {
     gate.resolve();
     cleanup();
@@ -799,7 +799,7 @@ it("supports offline status notice, retry-all, dismiss, PDF toolbar preview, and
 
     const dismissBtn = page.getByRole("button", { name: "添付ステータスを閉じる" });
     await userEvent.click(dismissBtn);
-    await expect.poll(() => getEditorAttachmentSnapshot(editor).items).toEqual([]);
+    await expect.poll(() => getEditorAttachmentSnapshot(editor).items).toStrictEqual([]);
 
     // Selecting a PDF block in the desktop toolbar exposes the PDFプレビュー button and shows caption.
     const pdfBlock = findNamedBlock(editor, "file", "off-b.pdf");

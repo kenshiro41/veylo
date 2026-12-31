@@ -14,7 +14,7 @@ it("registers a spare credential under an approved session and never replaces an
   expect(await scoped.passkey(spare.id)).toMatchObject({ ...spare, userId });
   expect(await scoped.passkeyIds(userId)).toHaveLength(2);
   const other = await register();
-  expect(await scoped.passkeyCredentials(userId)).toEqual(
+  expect(await scoped.passkeyCredentials(userId)).toStrictEqual(
     expect.arrayContaining([
       { id: input.credential.id, transports: input.credential.transports },
       { id: spare.id, transports: spare.transports },
@@ -48,7 +48,7 @@ it("registers account, credential, session and normalized vault keys atomically"
     keyVersion: 1,
   });
   const normalized = await database(d1).select().from(schema.vaultKeys);
-  expect(normalized).toEqual(
+  expect(normalized).toStrictEqual(
     expect.arrayContaining(
       input.bundle.vaults.map(
         (v) =>
@@ -67,7 +67,7 @@ it("registers account, credential, session and normalized vault keys atomically"
       bundle: { ...input.bundle, id: newId },
       deviceId: crypto.randomUUID(),
     }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("UNIQUE constraint failed: devices.token_hash");
   expect(await accounts.account(newId)).toBeUndefined();
   expect(await accounts.account(input.bundle.id)).toBeDefined();
 });
@@ -81,7 +81,7 @@ it("registers the maximum key history within D1's per-statement parameter limit"
     expect(rows).toHaveLength(101);
     expect(new Set(rows.map((row) => row.keyVersion)).size).toBe(101);
   }
-  expect((await accounts.account(input.bundle.id))?.bundle).toEqual(input.bundle);
+  expect((await accounts.account(input.bundle.id))?.bundle).toStrictEqual(input.bundle);
 });
 it("consumes challenges exactly once and enforces purpose and strict expiry", async () => {
   const now = Date.now();
@@ -121,9 +121,11 @@ it("expires sessions precisely and only lists active sessions owned by the accou
       createdAt: now,
     });
     expect(await accounts.listSessions(input.bundle.id)).toHaveLength(1);
-    expect(await accounts.approvedSessions(input.bundle.id)).toEqual([{ id: input.sessionHash }]);
-    expect(await accounts.approvedSessions(crypto.randomUUID())).toEqual([]);
-    expect(await accounts.listSessions(crypto.randomUUID())).toEqual([]);
+    expect(await accounts.approvedSessions(input.bundle.id)).toStrictEqual([
+      { id: input.sessionHash },
+    ]);
+    expect(await accounts.approvedSessions(crypto.randomUUID())).toStrictEqual([]);
+    expect(await accounts.listSessions(crypto.randomUUID())).toStrictEqual([]);
     clock.mockReturnValue(input.expiresAt);
     expect(await accounts.session(input.sessionHash)).toBeDefined();
     await database(d1)
@@ -131,8 +133,8 @@ it("expires sessions precisely and only lists active sessions owned by the accou
       .set({ expiresAt: now })
       .where(eq(schema.sessions.id, input.sessionHash));
     expect(await accounts.session(input.sessionHash)).toBeUndefined();
-    expect(await accounts.listSessions(input.bundle.id)).toEqual([]);
-    expect(await accounts.approvedSessions(input.bundle.id)).toEqual([]);
+    expect(await accounts.listSessions(input.bundle.id)).toStrictEqual([]);
+    expect(await accounts.approvedSessions(input.bundle.id)).toStrictEqual([]);
   } finally {
     clock.mockRestore();
   }
@@ -197,12 +199,12 @@ it("removes only expired auth data and preserves devices, keys, and note history
     );
     const before = await Promise.all(protectedTables.map((table) => db.select().from(table)));
     await accounts.removeExpiredAuthData();
-    expect(await Promise.all(tables.map((table) => db.select().from(table)))).toEqual(active);
+    expect(await Promise.all(tables.map((table) => db.select().from(table)))).toStrictEqual(active);
     await accounts.removeExpiredAuthData();
-    expect(await Promise.all(tables.map((table) => db.select().from(table)))).toEqual(active);
-    expect(await Promise.all(protectedTables.map((table) => db.select().from(table)))).toEqual(
-      before,
-    );
+    expect(await Promise.all(tables.map((table) => db.select().from(table)))).toStrictEqual(active);
+    expect(
+      await Promise.all(protectedTables.map((table) => db.select().from(table))),
+    ).toStrictEqual(before);
     expect(await accounts.session(input.sessionHash)).toBeTruthy();
   } finally {
     clock.mockRestore();
@@ -234,7 +236,7 @@ it("ends every account session without losing device approval or affecting other
   expect(await accounts.listSessions(input.bundle.id)).toHaveLength(2);
   await accounts.removeSessions(input.bundle.id);
   await accounts.removeSessions(input.bundle.id);
-  expect(await accounts.listSessions(input.bundle.id)).toEqual([]);
+  expect(await accounts.listSessions(input.bundle.id)).toStrictEqual([]);
   expect(await accounts.session(input.sessionHash)).toBeUndefined();
   expect(await accounts.session(other.sessionHash)).toBeTruthy();
   expect(await accounts.deviceByToken(input.bundle.id, input.deviceHash)).toMatchObject({
@@ -294,7 +296,7 @@ it("records explicit activity once, never slides freshness or absolute expiry, a
   const before = await accounts.session(sessionHash);
   expect(before?.session.lastActivityAt).toBeNull();
   const writes = await Promise.all([scoped.recordActivity(id), scoped.recordActivity(id)]);
-  expect(writes.toSorted((a, b) => a - b)).toEqual([0, 1]);
+  expect(writes.toSorted((a, b) => a - b)).toStrictEqual([0, 1]);
   const { session } = requireValue(await accounts.session(sessionHash));
   expect(session.expiresAt).toBe(absolute);
   expect(session.reauthAt).toBe(before?.session.reauthAt);
@@ -307,8 +309,8 @@ it("records explicit activity once, never slides freshness or absolute expiry, a
   ]) {
     await setTimes(times);
     expect(await accounts.session(sessionHash)).toBeUndefined();
-    expect(await scoped.listSessions(id)).toEqual([]);
-    expect(await scoped.approvedSessions(id)).toEqual([]);
+    expect(await scoped.listSessions(id)).toStrictEqual([]);
+    expect(await scoped.approvedSessions(id)).toStrictEqual([]);
     expect((await scoped.listDevices(id))[0].sessionCount).toBe(0);
     expect(await scoped.deviceRoomSession(sessionHash, id, deviceId)).toBeUndefined();
     expect(await scoped.approvedRoomSession(sessionHash, id)).toBe(false);
@@ -376,17 +378,15 @@ it("approves pending devices once, isolates account tokens, and revokes all thei
   expect(await accounts.approvedSessions(input.bundle.id)).toHaveLength(2);
   expect(await accounts.changeDevice(input.bundle.id, device.id, "revoke")).toBe(true);
   expect(await accounts.listSessions(input.bundle.id)).toHaveLength(1);
-  expect(await accounts.approvedSessions(input.bundle.id)).toEqual([{ id: input.sessionHash }]);
+  expect(await accounts.approvedSessions(input.bundle.id)).toStrictEqual([
+    { id: input.sessionHash },
+  ]);
   expect(await accounts.changeDevice(input.bundle.id, device.id, "approve")).toBe(false);
   expect(await accounts.changeDevice(input.bundle.id, device.id, "revoke")).toBe(false);
   expect(await accounts.changeDevice(input.bundle.id, crypto.randomUUID(), "revoke")).toBe(false);
-  expect((await accounts.securityEvents(input.bundle.id)).map((event) => event.kind)).toEqual([
-    "device_revoked",
-    "login",
-    "device_approved",
-    "login",
-    "passkey_added",
-  ]);
+  expect((await accounts.securityEvents(input.bundle.id)).map((event) => event.kind)).toStrictEqual(
+    ["device_revoked", "login", "device_approved", "login", "passkey_added"],
+  );
   const listed = await accounts.listDevices(input.bundle.id);
   expect(listed).toHaveLength(2);
   expect(listed.find((d) => d.id === device.id)?.status).toBe("revoked");

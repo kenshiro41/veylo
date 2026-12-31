@@ -27,7 +27,7 @@ it("requires a locally confirmed checkpoint before replacing an owner's recovery
   const confirmedDigest = await workspaceCheckpointDigest(checkpoint);
   await expect(
     prepareRotationRecovery(bundle, checkpoint, f.currentKeyBytes, generateRecoveryKey()),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   const { wrap, signature } = requireValue(
     await prepareRotationRecovery(bundle, checkpoint, f.currentKeyBytes, recoveryKey),
   );
@@ -45,7 +45,7 @@ it("requires a locally confirmed checkpoint before replacing an owner's recovery
   await store.meta.put({ key: "bundle", value: bundle });
   vi.stubGlobal("fetch", async () => Response.json([wrap]));
   const replace = () => prepareOwnerRewraps(store, next.bundle, keys);
-  await expect(replace()).rejects.toThrow();
+  await expect(replace()).rejects.toThrow("必要なデータがありません");
   await store.meta.put({
     key: "workspace-checkpoint:" + checkpoint.workspaceId,
     value: checkpoint,
@@ -141,5 +141,5 @@ it("requires a fresh signed membership receipt to cross an owner reset", async (
     key: receiptKey(workspaceId, admission.recipient.membershipId),
     value: admission,
   });
-  expect((await verify()).chain.map((c) => c.keyVersion)).toEqual([2, 3, 4]);
+  expect((await verify()).chain.map((c) => c.keyVersion)).toStrictEqual([2, 3, 4]);
 });

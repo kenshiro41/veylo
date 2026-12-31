@@ -232,15 +232,15 @@ it.for([
     await expect(confirmDeviceApproval(beforeRenewal)).rejects.toThrow("承認確認情報が古い");
     expect(useVault.getState().phase).toBe("locked");
     expect(await targetStore.bundle()).toBeUndefined();
-    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toEqual([]);
+    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toStrictEqual([]);
     expect(calls).not.toContain("/api/devices/grant/self");
     expect(calls).not.toContain("/api/workspaces");
 
     const fresh = requireValue(await loadApprovalRequest(targetStore, session));
     const confirmation = await formatApprovalConfirmation(fresh, pin, grant, keys);
     await confirmDeviceApproval(confirmation);
-    expect(await targetStore.bundle()).toEqual(synced.bundle);
-    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toEqual([pin]);
+    expect(await targetStore.bundle()).toStrictEqual(synced.bundle);
+    expect((await loadDeviceTrust(targetStore, session.userId)).pins).toStrictEqual([pin]);
     expect(await loadApprovalRequest(targetStore, session)).toBeUndefined();
     expect(calls).toContain("/api/devices/grant/self");
     expect(useVault.getState().phase).toBe("open");
@@ -335,7 +335,7 @@ it.for([
     expect(passkey.authentication).toHaveBeenCalledTimes(1);
     expect(approveCalls).toBe(0);
     const trust = await loadDeviceTrust(currentDb(), state.bundle.id);
-    expect(trust.pins).toEqual([]);
+    expect(trust.pins).toStrictEqual([]);
     expect(trust.pendingPins).toBeUndefined();
   },
 );
@@ -370,12 +370,12 @@ it("automatically issues only one QR request when registration succeeds", async 
       },
     }),
   ).resolves.toBe(false);
-  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(marker);
 
   const active = requireValue(runtime.oobApproval);
   expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
-  expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
-  expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+  expect(registrations.at(-1)).toStrictEqual(expect.stringContaining(active.payload.requestId));
+  expect(registrations.at(-1)).not.toStrictEqual(expect.stringContaining(active.payload.secret));
 });
 
 it("automatically issues only one QR request when the first registration response is lost", async () => {
@@ -395,7 +395,7 @@ it("automatically issues only one QR request when the first registration respons
   const original = requireValue(await loadApprovalRequest(store, session));
   const first = startOobApproval(true);
   await startOobApproval(true);
-  await expect(first).rejects.toThrow();
+  await expect(first).rejects.toThrow(expect.objectContaining({ code: "SERVER_BUSY" }));
 
   const marker = requireValue(await loadApprovalRequest(store, session));
   expect(marker.method).toBe("oob");
@@ -410,7 +410,7 @@ it("automatically issues only one QR request when the first registration respons
       },
     }),
   ).resolves.toBe(false);
-  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(marker);
 
   expect(runtime.oobApproval).toBeUndefined();
   await startOobApproval(true);
@@ -419,8 +419,8 @@ it("automatically issues only one QR request when the first registration respons
   expect(registrations).toHaveLength(2);
   const active = requireValue(runtime.oobApproval);
   expect(active.payload.requestId).toBe((await loadApprovalRequest(store, session))?.nonce);
-  expect(registrations.at(-1)).toEqual(expect.stringContaining(active.payload.requestId));
-  expect(registrations.at(-1)).not.toEqual(expect.stringContaining(active.payload.secret));
+  expect(registrations.at(-1)).toStrictEqual(expect.stringContaining(active.payload.requestId));
+  expect(registrations.at(-1)).not.toStrictEqual(expect.stringContaining(active.payload.secret));
 });
 
 it("preserves an explicitly selected manual request even when the automatic nonce matches", async () => {
@@ -436,7 +436,7 @@ it("preserves an explicitly selected manual request even when the automatic nonc
       { nonce: manual.nonce, assertCurrent: vi.fn() },
     ),
   ).toBe(false);
-  expect(await loadApprovalRequest(store, session)).toEqual(manual);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(manual);
 });
 
 it("rolls back verified OOB approval when its deadline elapses during pin persistence", async () => {
@@ -543,9 +543,9 @@ it("rolls back verified OOB approval when its deadline elapses during pin persis
     clock.mockRestore();
     runtime.clearOobApproval();
   }
-  expect(await loadApprovalRequest(store, session)).toEqual(marker);
+  expect(await loadApprovalRequest(store, session)).toStrictEqual(marker);
   expect(await store.bundle()).toBeUndefined();
-  expect((await loadDeviceTrust(store, session.userId)).pins).toEqual([]);
+  expect((await loadDeviceTrust(store, session.userId)).pins).toStrictEqual([]);
   expect(useVault.getState().phase).toBe("locked");
   expect(calls).not.toContain("/api/devices/grant/self");
   expect(calls).not.toContain("/api/workspaces");

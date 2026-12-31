@@ -131,7 +131,7 @@ it("registers recovery public key once with dual proof (device + Ed25519)", asyn
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
 });
 
 it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and rejects bad signatures", async () => {
@@ -191,7 +191,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
       authHeaders,
     ),
   );
-  expect(badRes).toEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
+  expect(badRes).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
 
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,
@@ -213,7 +213,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
+  ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
 });
 
 it("enforces recent reauth, pending state, challenge binding, and rate limits on device recovery", async () => {
@@ -227,7 +227,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
     session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
     device: { id: deviceId, status: "pending" },
   });
-  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+  expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -237,7 +237,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
   });
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -248,7 +248,7 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
     session: { ...session, reauthAt: Date.now() },
     device: { id: deviceId, status: "approved" },
   });
-  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+  expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
     status: 409,
     body: { error: "DEVICE_APPROVAL_CONFLICT" },
   });
@@ -261,20 +261,20 @@ it("enforces recent reauth, pending state, challenge binding, and rate limits on
   });
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 409,
     body: { error: "DEVICE_APPROVAL_CONFLICT" },
   });
 
   // 3. Missing cookie and expired/replayed challenge rejected
-  expect(await result(await call("/devices/recover/verify", validBody))).toEqual({
+  expect(await result(await call("/devices/recover/verify", validBody))).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_MISSING" },
   });
   accounts.consumeChallenge.mockResolvedValueOnce(undefined);
   expect(
     await result(await call("/devices/recover/verify", validBody, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_EXPIRED" },
   });
@@ -316,7 +316,7 @@ it("rejects tampered proofs, tampered revokeOtherDevices, wrong keys, and cross-
       await result(
         await call("/devices/recover/verify", { ...validBody, deviceProof }, "POST", authHeaders),
       ),
-    ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+    ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   }
 
   const signedFalse = await buildRecoveryVerifyBody(pair, "rec-ch", false);
@@ -342,7 +342,7 @@ it("rejects tampered proofs, tampered revokeOtherDevices, wrong keys, and cross-
     mockRecoveryChallenge();
     expect(
       await result(await call("/devices/recover/verify", badBody, "POST", authHeaders)),
-    ).toEqual({
+    ).toStrictEqual({
       status: 400,
       body: { error: "RECOVERY_KEY_INVALID" },
     });
@@ -392,7 +392,7 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
       await result(
         await call("/devices/recover/verify", { ...validBody, grant }, "POST", authHeaders),
       ),
-    ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+    ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   }
 
   mockRecoveryChallenge();
@@ -406,7 +406,7 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
+  ).toStrictEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
   expect(notifyRoom).not.toHaveBeenCalled();
 
   mockRecoveryChallenge();
@@ -420,7 +420,7 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
+  ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
   expect(accounts.recoverPendingDevice).toHaveBeenLastCalledWith(
     userId,
     deviceId,

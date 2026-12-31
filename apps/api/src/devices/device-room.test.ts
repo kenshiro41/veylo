@@ -189,7 +189,7 @@ it("delivers pending hints only to sessions still authorized after the pending r
   expect(old.send).not.toHaveBeenCalled();
   expect(old.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   for (const socket of [replacement, other]) {
-    expect(parseDeviceMsg(socket.send.mock.calls[0][0])).toEqual({
+    expect(parseDeviceMsg(socket.send.mock.calls[0][0])).toStrictEqual({
       type: "devices",
       hasPending: true,
     });
@@ -211,7 +211,7 @@ it("delivers authorized hints even if classifying an invalid session fails", asy
   });
   expect(response.status).toBe(500);
   expect(invalid.send).not.toHaveBeenCalled();
-  expect(parseDeviceMsg(valid.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(valid.send.mock.calls[0][0])).toStrictEqual({
     type: "devices",
     hasPending: false,
   });
@@ -239,7 +239,7 @@ it("broadcasts pending notifications only to authorized approved sockets and out
   expect(expired.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(revokedApproved.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(approved1.send).toHaveBeenCalledTimes(1);
-  expect(parseDeviceMsg(approved1.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(approved1.send.mock.calls[0][0])).toStrictEqual({
     type: "devices",
     hasPending: true,
   });
@@ -258,11 +258,11 @@ it("broadcasts pending notifications only to authorized approved sockets and out
     json: async () => ({ userId, event: "approved", targetDeviceId: pendingDeviceId }),
   });
   expect(approveRes.status).toBe(204);
-  expect(parseDeviceMsg(approved1.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(approved1.send.mock.calls[0][0])).toStrictEqual({
     type: "devices",
     hasPending: false,
   });
-  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "approved",
   });
@@ -285,7 +285,7 @@ it("broadcasts pending notifications only to authorized approved sockets and out
       revokeOtherDevices: true,
     }),
   });
-  expect(parseDeviceMsg(pendingOther.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pendingOther.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "revoked",
   });
@@ -327,12 +327,12 @@ it("continues broadcasting when expired, pending, and unauthorized sockets throw
   expect(pendingBroken.close).toHaveBeenCalledWith(1000, "APPROVED");
   expect(revoked.close).toHaveBeenCalledWith(1008, "DEVICE_REVOKED");
   expect(signedOut.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
-  expect(parseDeviceMsg(pendingHealthy.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pendingHealthy.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "approved",
   });
   expect(pendingHealthy.close).toHaveBeenCalledWith(1000, "APPROVED");
-  expect(parseDeviceMsg(approvedHealthy.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(approvedHealthy.send.mock.calls[0][0])).toStrictEqual({
     type: "devices",
     hasPending: false,
   });
@@ -346,7 +346,7 @@ it("handles ping status checks, rejection/approval transitions, rate limiting, a
   // Approved ping returns current hasPending
   deviceRoomSession.mockResolvedValueOnce({ status: "approved", hasPending: 1 });
   await room.webSocketMessage(approved, "ping");
-  expect(parseDeviceMsg(approved.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(approved.send.mock.calls[0][0])).toStrictEqual({
     type: "status",
     role: "approved",
     hasPending: true,
@@ -355,7 +355,7 @@ it("handles ping status checks, rejection/approval transitions, rate limiting, a
   // Pending ping when still pending returns pending status (without hasPending)
   deviceRoomSession.mockResolvedValueOnce({ status: "pending", hasPending: 1 });
   await room.webSocketMessage(pending, "ping");
-  expect(parseDeviceMsg(pending.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pending.send.mock.calls[0][0])).toStrictEqual({
     type: "status",
     role: "pending",
     status: "pending",
@@ -366,7 +366,7 @@ it("handles ping status checks, rejection/approval transitions, rate limiting, a
   deviceRoomSession.mockImplementationOnce(async () => {});
   deviceById.mockResolvedValueOnce({ id: pendingDeviceId, status: "rejected" });
   await room.webSocketMessage(pending, "ping");
-  expect(parseDeviceMsg(pending.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pending.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "rejected",
   });
@@ -377,7 +377,7 @@ it("handles ping status checks, rejection/approval transitions, rate limiting, a
   pending.close.mockClear();
   deviceRoomSession.mockResolvedValueOnce({ status: "approved", hasPending: 0 });
   await room.webSocketMessage(pending, "ping");
-  expect(parseDeviceMsg(pending.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pending.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "approved",
   });
@@ -415,13 +415,13 @@ it("notifies recovery target pending sockets, isolates revokeOtherDevices and cr
     }),
   });
   expect(keepRes.status).toBe(204);
-  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "approved",
   });
   expect(pendingTarget.close).toHaveBeenCalledWith(1000, "APPROVED");
   expect(pendingOther.send).not.toHaveBeenCalled();
-  expect(parseDeviceMsg(approved.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(approved.send.mock.calls[0][0])).toStrictEqual({
     type: "devices",
     hasPending: true,
   });
@@ -453,11 +453,11 @@ it("notifies recovery target pending sockets, isolates revokeOtherDevices and cr
     }),
   });
   expect(failedApprovedRes.status).toBe(500);
-  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pendingTarget.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "approved",
   });
-  expect(parseDeviceMsg(pendingOther.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pendingOther.send.mock.calls[0][0])).toStrictEqual({
     type: "approval",
     status: "revoked",
   });
@@ -490,7 +490,7 @@ it("retries transient DO notification failures with bounded attempts and closes 
   );
   expect(ok).toBe(true);
   expect(fetchStub).toHaveBeenCalledTimes(3);
-  expect(delays).toEqual([150, 450]);
+  expect(delays).toStrictEqual([150, 450]);
   expect(errorSpy).not.toHaveBeenCalled();
 
   // Sustained failure stops after 3 attempts and logs once
@@ -539,7 +539,7 @@ it("distinguishes revoked approved sockets from expired sessions on notification
     json: async () => ({ userId, event: "revoked", targetDeviceId: revokedId }),
   });
   expect(res.status).toBe(204);
-  expect(parseDeviceMsg(revokedSocket.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(revokedSocket.send.mock.calls[0][0])).toStrictEqual({
     type: "status",
     role: "approved",
     status: "revoked",
@@ -557,7 +557,7 @@ it("distinguishes revoked approved sockets from expired sessions on notification
   deviceRoomSession.mockImplementationOnce(async () => {});
   deviceById.mockResolvedValueOnce({ id: revokedId, status: "revoked" });
   await pingRoom.webSocketMessage(pingRevoked, "ping");
-  expect(parseDeviceMsg(pingRevoked.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pingRevoked.send.mock.calls[0][0])).toStrictEqual({
     type: "status",
     role: "approved",
     status: "revoked",
@@ -572,7 +572,7 @@ it("distinguishes revoked approved sockets from expired sessions on notification
 
   deviceRoomSession.mockResolvedValueOnce({ status: "revoked", hasPending: 0 });
   await pingRoom.webSocketMessage(pingRowRevoked, "ping");
-  expect(parseDeviceMsg(pingRowRevoked.send.mock.calls[0][0])).toEqual({
+  expect(parseDeviceMsg(pingRowRevoked.send.mock.calls[0][0])).toStrictEqual({
     type: "status",
     role: "approved",
     status: "revoked",

@@ -59,16 +59,16 @@ it("SA-02: preserves pending shared edits and merges a valid repair after key ro
   useVault.setState({ session: testSession() });
   try {
     await syncNow();
-    expect(await currentDb().items.get(page.id)).toEqual(before);
-    expect(await currentDb().queue.toArray()).toEqual(queued);
-    expect((await currentDb().items.get(other.id))?.item).toEqual(later);
+    expect(await currentDb().items.get(page.id)).toStrictEqual(before);
+    expect(await currentDb().queue.toArray()).toStrictEqual(queued);
+    expect((await currentDb().items.get(other.id))?.item).toStrictEqual(later);
     editPage(remotePage, { ...page, favorite: true });
     const repaired = await encryptItem(key, workspace.id, 2, page.id, snapshotPage(remotePage));
     events.push(syncEvent(repaired, 3, 4));
     await syncNow();
     expect(await currentDb().queue.count()).toBe(0);
     expect(await currentDb().conflicts.count()).toBe(0);
-    expect(useVault.getState().items).toEqual(
+    expect(useVault.getState().items).toStrictEqual(
       expect.arrayContaining([
         expect.objectContaining({
           id: page.id,
@@ -151,14 +151,14 @@ it("rejects an authenticated shared page colliding with a personal page ID", asy
   mockApi(createSingleEventRecoveryHandler(() => event));
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("保管庫が一致しません");
-  expect(await currentDb().items.toArray()).toEqual(before);
-  expect(await currentDb().revisions.toArray()).toEqual(revisions);
+  expect(await currentDb().items.toArray()).toStrictEqual(before);
+  expect(await currentDb().revisions.toArray()).toStrictEqual(revisions);
   expect(await currentDb().conflicts.count()).toBe(0);
   expect(await currentDb().meta.get(`cursor:${shared.id}`)).toBeUndefined();
   expect(await currentDb().meta.get(`sync-head:${shared.id}`)).toBeUndefined();
   useVault.setState({ session: null });
   await switchWorkspace(initial.bundle.vaults[0].id);
-  expect(useVault.getState().items).toEqual([personal]);
+  expect(useVault.getState().items).toStrictEqual([personal]);
 });
 it("accepts authenticated shared CRDT updates and preserves them after a forged update", async () => {
   const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
@@ -188,8 +188,8 @@ it("accepts authenticated shared CRDT updates and preserves them after a forged 
   const revisions = await currentDb().revisions.toArray();
   event = syncEvent({ ...remote, revisionId: crypto.randomUUID() }, 2);
   await syncNow();
-  expect(await currentDb().items.toArray()).toEqual(before);
-  expect(await currentDb().revisions.toArray()).toEqual(revisions);
+  expect(await currentDb().items.toArray()).toStrictEqual(before);
+  expect(await currentDb().revisions.toArray()).toStrictEqual(revisions);
   expect((await currentDb().meta.get(`cursor:${shared.id}`))?.value).toBe(2);
   expect(await currentDb().meta.get("cursor")).toBeUndefined();
   expect(useVault.getState().items).toMatchObject([{ title: "Shared edit" }]);
@@ -209,12 +209,12 @@ it("does not advance local history based on a realtime hint", async () => {
   await expect.poll(() => typeof receive()).toBe("function");
   requireValue(receive())({ data: JSON.stringify({ type: "sync", pageId: remote.id, cursor: 1 }) });
   await syncNow();
-  expect(await currentDb().items.toArray()).toEqual(before);
+  expect(await currentDb().items.toArray()).toStrictEqual(before);
   expect(await currentDb().revisions.count()).toBe(1);
   expect((await currentDb().meta.get("cursor"))?.value).toBe(0);
   expect(await currentDb().meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
   expect(await currentDb().meta.get(`unverified:${remote.vaultId}:${remote.id}`)).toBeUndefined();
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
 });
 it("exports a complete encrypted backup and never overwrites newer edits when restoring", async () => {
   const item = createItem();
@@ -228,7 +228,7 @@ it("exports a complete encrypted backup and never overwrites newer edits when re
   await save({ ...item, title: "newer edit" });
   const newer = await currentDb().items.get(item.id);
   await restore(text, initial.recoveryKey);
-  expect(await currentDb().items.get(item.id)).toEqual(newer);
+  expect(await currentDb().items.get(item.id)).toStrictEqual(newer);
   expect(useVault.getState().items[0].title).toBe("newer edit");
   expect(await currentDb().items.count()).toBe(1);
 });
@@ -276,7 +276,7 @@ it("downloads linked remote files before creating a complete offline backup", as
   const fetch = mockApi(() => asset);
   const { text } = await backup(initial.recoveryKey);
   const verified = await verifyBackup(JSON.parse(text), initial.recoveryKey);
-  expect(verified.backup.attachments).toEqual([asset]);
+  expect(verified.backup.attachments).toStrictEqual([asset]);
   expect(fetch).toHaveBeenCalledWith(
     `/api/files/${asset.id}`,
     expect.objectContaining({ method: "GET" }) as unknown,
@@ -302,10 +302,10 @@ it("retains the encrypted outbox and retries its original ID after the hourly bu
   useVault.setState({ session: testSession() });
   await syncNow().catch(report);
   expect(useVault.getState().error).toContain("未送信");
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   limitState.limited = false;
   await syncNow();
-  expect(ids).toEqual([queued[0].id, queued[0].id]);
+  expect(ids).toStrictEqual([queued[0].id, queued[0].id]);
   expect(await currentDb().queue.count()).toBe(0);
 });
 

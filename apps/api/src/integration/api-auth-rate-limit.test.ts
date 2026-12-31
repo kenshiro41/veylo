@@ -51,7 +51,7 @@ it("clears reauth passkey and account limits on successful reauth and tracks fai
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.reserveAuthFailure).toHaveBeenNthCalledWith(1, {
     keyHash: passkeyKey,
     userId,
@@ -80,7 +80,7 @@ it("clears reauth passkey and account limits on successful reauth and tracks fai
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   expect(accounts.reserveAuthFailure).toHaveBeenCalledExactlyOnceWith({
     keyHash: accountKey,
     userId,
@@ -107,7 +107,7 @@ it("clears reauth passkey and account limits on successful reauth and tracks fai
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   expect(accounts.reserveAuthFailure).toHaveBeenCalledExactlyOnceWith({
     keyHash: accountKey,
     userId,
@@ -122,7 +122,7 @@ it("blocks throttled reauth passkeys and accounts without running WebAuthn verif
   const { deviceProof } = await makeDeviceProof("reauth", "challenge");
 
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
-  expect(await result(await call("/auth/reauth/options", {}))).toEqual({
+  expect(await result(await call("/auth/reauth/options", {}))).toStrictEqual({
     status: 429,
     body: { error: "RATE_LIMITED" },
   });
@@ -138,7 +138,7 @@ it("blocks throttled reauth passkeys and accounts without running WebAuthn verif
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 429, body: { error: "RATE_LIMITED" } });
+  ).toStrictEqual({ status: 429, body: { error: "RATE_LIMITED" } });
   expect(accounts.consumeChallenge).not.toHaveBeenCalled();
 
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -151,7 +151,7 @@ it("blocks throttled reauth passkeys and accounts without running WebAuthn verif
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 429, body: { error: "RATE_LIMITED" } });
+  ).toStrictEqual({ status: 429, body: { error: "RATE_LIMITED" } });
   expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
 
   const loginProof = await makeDeviceProof("login", "challenge");
@@ -168,7 +168,7 @@ it("blocks throttled reauth passkeys and accounts without running WebAuthn verif
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   expect(accounts.hasBlockedAuthFailure).not.toHaveBeenCalled();
   expect(accounts.reserveAuthFailure).not.toHaveBeenCalled();
   expect(accounts.clearAuthFailures).not.toHaveBeenCalled();
@@ -196,14 +196,16 @@ it("throttles device recovery and recovery-key registration and clears limits on
     accessKeyVersion: 1,
   });
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
-  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+  expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
     status: 429,
     body: { error: "RATE_LIMITED" },
   });
   expect(accounts.addPendingChallenge).not.toHaveBeenCalled();
 
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
-  expect(await result(await call("/devices/recover/verify", {}, "POST", authHeaders))).toEqual({
+  expect(
+    await result(await call("/devices/recover/verify", {}, "POST", authHeaders)),
+  ).toStrictEqual({
     status: 429,
     body: { error: "RATE_LIMITED" },
   });
@@ -228,7 +230,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
     accessKeyVersion: 1,
   });
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
-  expect(await result(await call("/account/recovery-key/options", {}))).toEqual({
+  expect(await result(await call("/account/recovery-key/options", {}))).toStrictEqual({
     status: 429,
     body: { error: "RATE_LIMITED" },
   });
@@ -264,7 +266,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   const registerKey = await authFailureKey("recovery_key_register", userId);
   expect(accounts.reserveAuthFailure).toHaveBeenCalledWith({
     keyHash: registerKey,
@@ -296,7 +298,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
   expect(accounts.clearAuthFailures).not.toHaveBeenCalled();
 
   // Recovery verify clears on success as well.
@@ -350,7 +352,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { approved: true, revokedOtherDevices: false } });
+  ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: false } });
   expect(accounts.clearAuthFailures).toHaveBeenCalledWith([
     await authFailureKey("device_recover", userId),
   ]);
@@ -371,7 +373,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
+  ).toStrictEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
   expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
 
   accounts.reserveAuthFailure.mockRejectedValueOnce(
@@ -386,7 +388,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
+  ).toStrictEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
   expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
   expect(accounts.rotateSession).not.toHaveBeenCalled();
 
@@ -400,7 +402,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 429, body: { error: "RATE_LIMITED" } });
+  ).toStrictEqual({ status: 429, body: { error: "RATE_LIMITED" } });
   expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
 
   accounts.clearAuthFailures.mockRejectedValueOnce(new Error("D1_CLEAR_FAILED"));
@@ -413,7 +415,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
+  ).toStrictEqual({ status: 503, body: { error: "RATE_LIMITER_UNAVAILABLE" } });
   expect(accounts.rotateSession).not.toHaveBeenCalled();
 
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
@@ -426,7 +428,7 @@ it("fails closed with 503 RATE_LIMITER_UNAVAILABLE and logs only allowlisted met
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 429, body: { error: "RATE_LIMITED" } });
+  ).toStrictEqual({ status: 429, body: { error: "RATE_LIMITED" } });
 
   const entries = infoSpy.mock.calls.map(([line]) => String(line));
   expect(entries).toHaveLength(5);

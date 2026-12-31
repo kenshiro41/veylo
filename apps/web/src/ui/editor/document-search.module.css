@@ -1,6 +1,6 @@
 .anchor {
   position: sticky;
-  top: calc(48px + var(--space-2));
+  top: calc(48px + var(--safe-area-top, 0px) + var(--space-2));
   z-index: var(--layer-popover);
   display: flex;
   justify-content: flex-end;
@@ -120,14 +120,14 @@
 
 @media (max-width: 960px) {
   .anchor {
-    top: calc(52px + var(--space-2));
+    top: calc(52px + var(--safe-area-top, 0px) + var(--space-2));
   }
 }
 
 @media (max-width: 600px) {
   .anchor {
     position: sticky;
-    top: var(--space-2);
+    top: calc(var(--safe-area-top, 0px) + var(--space-2));
     height: auto;
     margin-bottom: var(--space-2);
   }
@@ -140,5 +140,6 @@
 @media (pointer: coarse) {
   .input {
     height: var(--control-touch);
+    font-size: var(--text-base);
   }
 }

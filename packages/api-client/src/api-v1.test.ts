@@ -36,8 +36,8 @@ it("requests shared history as a member or with an unconsumed invitation", async
     keyVersion: 3,
     atOrBelow: 2,
   };
-  expect(await api.v1.workspaces.history(vaultId, 2, signal)).toEqual([segment]);
-  expect(await api.v1.workspaces.invitations.history(invitation)).toEqual([segment]);
+  expect(await api.v1.workspaces.history(vaultId, 2, signal)).toStrictEqual([segment]);
+  expect(await api.v1.workspaces.invitations.history(invitation)).toStrictEqual([segment]);
   expect(fetch).toHaveBeenNthCalledWith(
     1,
     `/api/workspaces/${vaultId}/history/2`,
@@ -51,7 +51,9 @@ it("requests shared history as a member or with an unconsumed invitation", async
       body: JSON.stringify(invitation),
     }),
   );
-  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow();
+  await expect(api.v1.workspaces.history(vaultId, 2)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 
 it("stages bounded key history and reads back a validated page", async () => {
@@ -78,11 +80,13 @@ it("stages bounded key history and reads back a validated page", async () => {
     JSON.stringify({ bundleId: legacy.bundle.id, segments: [segment] }),
   );
   const controller = new AbortController();
-  expect(await api.v1.keys.history(vaultId, 2, controller.signal)).toEqual([segment]);
+  expect(await api.v1.keys.history(vaultId, 2, controller.signal)).toStrictEqual([segment]);
   expect(fetch.mock.calls[1][0]).toBe(`/api/keys/history/${vaultId}/2`);
   controller.abort();
   expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
-  await expect(api.v1.keys.history(vaultId, 2)).rejects.toThrow();
+  await expect(api.v1.keys.history(vaultId, 2)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 
 function createEndpointFixtures() {
@@ -374,17 +378,17 @@ it("calls versioned auth, account, and device endpoints with validation", async 
   const signal = new AbortController().signal;
   stubApiRoutes(f);
 
-  expect(await api.v1.me(signal)).toEqual(f.session);
+  expect(await api.v1.me(signal)).toStrictEqual(f.session);
   await api.v1.logout();
   await api.v1.turnstile.status(signal);
   await api.v1.turnstile.verify({ token: "tok" });
   expect(
     await api.v1.auth.login.options({ expectedUserId: f.userId, knownDeviceId: f.deviceId }),
-  ).toEqual(f.authOptions);
+  ).toStrictEqual(f.authOptions);
   expect(
     await api.v1.auth.login.verify({ response: f.passkeyResponse, deviceProof: f.deviceProof }),
-  ).toEqual(f.session);
-  expect(await api.v1.auth.register.options({ bundleId: f.userId })).toEqual(f.regOptions);
+  ).toStrictEqual(f.session);
+  expect(await api.v1.auth.register.options({ bundleId: f.userId })).toStrictEqual(f.regOptions);
   expect(
     await api.v1.auth.register.verify({
       response: f.passkeyResponse,
@@ -394,10 +398,10 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       passkeyName: "MacBook",
       deviceGrant: f.grant,
     }),
-  ).toEqual(f.session);
-  expect(await api.v1.auth.reauth.options()).toEqual(f.authOptions);
+  ).toStrictEqual(f.session);
+  expect(await api.v1.auth.reauth.options()).toStrictEqual(f.authOptions);
   await api.v1.auth.reauth.verify({ response: f.passkeyResponse, deviceProof: f.deviceProof });
-  expect(await api.v1.auth.passkeys.list(signal)).toEqual([
+  expect(await api.v1.auth.passkeys.list(signal)).toStrictEqual([
     { id: "cred-1", unlocks: true, deviceType: "multiDevice", backedUp: true },
   ]);
   expect(
@@ -405,7 +409,7 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       expectedUserId: f.userId,
       expectedEncryptedDisplayName: null,
     }),
-  ).toEqual(f.regOptions);
+  ).toStrictEqual(f.regOptions);
   await api.v1.auth.passkeys.verify({ response: f.passkeyResponse, passkeyName: "Phone" });
   expect(
     await api.v1.auth.passkeys.verifyUnlock({
@@ -414,13 +418,16 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       baseVersion: 1,
       passkeyName: "Key",
     }),
-  ).toEqual({ version: 2 });
-  expect(await api.v1.auth.passkeys.revoke("cred/1")).toEqual({ ok: true, sessionEnded: false });
+  ).toStrictEqual({ version: 2 });
+  expect(await api.v1.auth.passkeys.revoke("cred/1")).toStrictEqual({
+    ok: true,
+    sessionEnded: false,
+  });
   await api.v1.account.displayName.update({
     expectedUserId: f.userId,
     encryptedDisplayName: legacy.manifest,
   });
-  expect(await api.v1.account.recoveryKey.options()).toEqual({
+  expect(await api.v1.account.recoveryKey.options()).toStrictEqual({
     challenge: "c",
     deviceId: f.deviceId,
   });
@@ -429,7 +436,7 @@ it("calls versioned auth, account, and device endpoints with validation", async 
     deviceProof: f.deviceProof,
     recoverySignature: f.sig,
   });
-  expect(await api.v1.keys.get(signal)).toEqual({ bundle: legacy.bundle, version: 1 });
+  expect(await api.v1.keys.get(signal)).toStrictEqual({ bundle: legacy.bundle, version: 1 });
   expect(
     await api.v1.keys.update({
       bundle: legacy.bundle,
@@ -437,16 +444,16 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       nextAccessKeyVersion: 2,
       grants: [f.grant],
     }),
-  ).toEqual({ version: 2 });
-  expect(await api.v1.keys.fence({ baseVersion: 1 }, signal)).toEqual({
+  ).toStrictEqual({ version: 2 });
+  expect(await api.v1.keys.fence({ baseVersion: 1 }, signal)).toStrictEqual({
     bundle: legacy.bundle,
     version: 2,
   });
-  expect(await api.v1.devices.list(signal)).toEqual([f.device]);
+  expect(await api.v1.devices.list(signal)).toStrictEqual([f.device]);
   await api.v1.devices.approve(f.deviceId, { targetKeyFingerprint: f.fp, grant: f.grant });
   await api.v1.devices.reject(f.deviceId);
   await api.v1.devices.revoke(f.deviceId);
-  expect(await api.v1.devices.approval.options()).toEqual({
+  expect(await api.v1.devices.approval.options()).toStrictEqual({
     challenge: "a",
     deviceId: f.deviceId,
     previousRequestId: null,
@@ -461,14 +468,22 @@ it("calls versioned auth, account, and device endpoints with validation", async 
     requestId: f.approvalRequestId,
     deviceProof: f.deviceProof,
   });
-  expect(await api.v1.devices.approval.read(f.approvalRequestId)).toEqual(f.approvalRecord);
-  expect(await api.v1.devices.approval.receipt(f.approvalRequestId)).toEqual(f.approvalReceipt);
-  expect(await api.v1.devices.grant.options()).toEqual({ challenge: "g", deviceId: f.deviceId });
+  expect(await api.v1.devices.approval.read(f.approvalRequestId)).toStrictEqual(f.approvalRecord);
+  expect(await api.v1.devices.approval.receipt(f.approvalRequestId)).toStrictEqual(
+    f.approvalReceipt,
+  );
+  expect(await api.v1.devices.grant.options()).toStrictEqual({
+    challenge: "g",
+    deviceId: f.deviceId,
+  });
   expect(await api.v1.devices.grant.claim({ deviceProof: f.deviceProof })).toMatchObject({
     grant: f.grant,
   });
   await api.v1.devices.grant.storeSelf({ grant: f.grant });
-  expect(await api.v1.devices.recover.options()).toEqual({ challenge: "r", deviceId: f.deviceId });
+  expect(await api.v1.devices.recover.options()).toStrictEqual({
+    challenge: "r",
+    deviceId: f.deviceId,
+  });
   expect(
     await api.v1.devices.recover.verify({
       deviceProof: f.deviceProof,
@@ -476,9 +491,9 @@ it("calls versioned auth, account, and device endpoints with validation", async 
       revokeOtherDevices: true,
       grant: f.grant,
     }),
-  ).toEqual({ approved: true, revokedOtherDevices: true });
-  expect(await api.v1.sessions.list(signal)).toEqual([managedSession]);
-  expect(await api.v1.sessions.events(signal)).toEqual([securityEvent]);
+  ).toStrictEqual({ approved: true, revokedOtherDevices: true });
+  expect(await api.v1.sessions.list(signal)).toStrictEqual([managedSession]);
+  expect(await api.v1.sessions.events(signal)).toStrictEqual([securityEvent]);
   await api.v1.sessions.revokeOne(managedSession.managementId);
   await api.v1.sessions.revoke();
 });
@@ -488,9 +503,9 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   const signal = new AbortController().signal;
   stubApiRoutes(f);
 
-  expect(await api.v1.files.get(f.fileId, signal)).toEqual(f.asset);
+  expect(await api.v1.files.get(f.fileId, signal)).toStrictEqual(f.asset);
   await api.v1.files.put(f.fileId, f.asset);
-  expect(await api.v1.workspaces.list(signal)).toEqual([f.workspace]);
+  expect(await api.v1.workspaces.list(signal)).toStrictEqual([f.workspace]);
   await api.v1.workspaces.create(f.workspace);
   await api.v1.workspaces.update(f.workspaceId, { metadata: legacy.manifest, keyVersion: 1 });
   await api.v1.workspaces.stopSharing(f.workspaceId, {
@@ -506,8 +521,8 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
     access: { ...f.workspace.access, membershipId: joinMembershipId },
     keyVersion: 1,
   });
-  expect(await api.v1.workspaces.recovery()).toEqual([]);
-  expect(await api.v1.workspaces.recipients(f.workspaceId, signal)).toEqual([f.recipient]);
+  expect(await api.v1.workspaces.recovery()).toStrictEqual([]);
+  expect(await api.v1.workspaces.recipients(f.workspaceId, signal)).toStrictEqual([f.recipient]);
   expect(
     await api.v1.workspaces.rotate(f.workspaceId, {
       rotationId: f.workspaceGrant.checkpoint.rotationId,
@@ -527,20 +542,22 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
       checkpoint: f.workspaceGrant.checkpoint,
       grants: [f.workspaceGrant],
     }),
-  ).toEqual({ ok: true, replayed: false });
-  expect(await api.v1.workspaces.checkpoint(f.workspaceId, 2)).toEqual(f.workspaceGrant.checkpoint);
-  expect(await api.v1.workspaces.grantOptions(f.workspaceId)).toEqual({
+  ).toStrictEqual({ ok: true, replayed: false });
+  expect(await api.v1.workspaces.checkpoint(f.workspaceId, 2)).toStrictEqual(
+    f.workspaceGrant.checkpoint,
+  );
+  expect(await api.v1.workspaces.grantOptions(f.workspaceId)).toStrictEqual({
     challenge: "wg",
     deviceId: f.deviceId,
   });
-  expect(await api.v1.workspaces.claimGrant(f.workspaceId, { deviceProof: f.deviceProof })).toEqual(
-    {
-      grant: f.workspaceGrant,
-    },
-  );
-  expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toEqual([f.member]);
+  expect(
+    await api.v1.workspaces.claimGrant(f.workspaceId, { deviceProof: f.deviceProof }),
+  ).toStrictEqual({
+    grant: f.workspaceGrant,
+  });
+  expect(await api.v1.workspaces.members.list(f.workspaceId, signal)).toStrictEqual([f.member]);
   await api.v1.workspaces.members.update(f.workspaceId, f.memberId, { role: "viewer" });
-  expect(await api.v1.workspaces.invitations.list(f.workspaceId, signal)).toEqual([
+  expect(await api.v1.workspaces.invitations.list(f.workspaceId, signal)).toStrictEqual([
     { id: f.invitationId, role: "editor", expiresAt: 1 },
   ]);
   await api.v1.workspaces.invitations.cancel(f.workspaceId, f.invitationId);
@@ -553,13 +570,13 @@ it("calls versioned file and workspace endpoints and rejects invalid payloads or
   });
   expect(
     await api.v1.workspaces.invitations.preview({ id: f.invitationId, token: "t".repeat(43) }),
-  ).toEqual({ ...f.workspace, keyVersion: 1, encryptedKey: legacy.manifest });
+  ).toStrictEqual({ ...f.workspace, keyVersion: 1, encryptedKey: legacy.manifest });
 
   const aborted = AbortSignal.abort();
   await expect(api.v1.me(aborted)).rejects.toMatchObject({ name: "AbortError" });
   await expect(api.v1.devices.list(aborted)).rejects.toMatchObject({ name: "AbortError" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ invalid: true })));
-  await expect(api.v1.me()).rejects.toThrow();
+  await expect(api.v1.me()).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
 });
 
 it("preserves client wire payloads without applying server defaults or transforms", async () => {
@@ -588,7 +605,7 @@ it("preserves client wire payloads without applying server defaults or transform
   await api.v1.devices.approval.read(f.approvalRequestId);
   await api.v1.devices.approval.receipt(f.approvalRequestId);
 
-  expect(fetch.mock.calls.map(summarizeRequest)).toEqual([
+  expect(fetch.mock.calls.map(summarizeRequest)).toStrictEqual([
     {
       url: "/api/auth/login/options",
       method: "POST",
@@ -692,7 +709,7 @@ it("binds incident progress to its account and distinguishes incident revocation
     "/api/account/compromise",
     expect.objectContaining({ method: "POST", body: JSON.stringify({ expectedUserId: userId }) }),
   );
-  expect(await incident.status(userId)).toEqual(status);
+  expect(await incident.status(userId)).toStrictEqual(status);
   await expect(incident.status(crypto.randomUUID())).rejects.toThrow("復旧対象");
   await api.v1.devices.revoke(deviceId, true);
   expect(fetch).toHaveBeenLastCalledWith(
@@ -705,7 +722,7 @@ it("uses a dedicated challenge and a session-independent receipt for account era
   const f = createEndpointFixtures();
   stubApiRoutes(f);
   const { requestId, workspaceIds } = await api.v1.account.erasure.prepare(f.userId);
-  expect(await api.v1.auth.reauth.options(requestId)).toEqual(f.authOptions);
+  expect(await api.v1.auth.reauth.options(requestId)).toStrictEqual(f.authOptions);
   await api.v1.auth.reauth.verify(
     { response: f.passkeyResponse, deviceProof: f.deviceProof },
     requestId,
@@ -719,8 +736,10 @@ it("uses a dedicated challenge and a session-independent receipt for account era
       confirmation: "DELETE",
       secret,
     }),
-  ).toEqual({ status: "pending" });
-  expect(await api.v1.account.erasure.status(requestId, secret)).toEqual({ status: "complete" });
+  ).toStrictEqual({ status: "pending" });
+  expect(await api.v1.account.erasure.status(requestId, secret)).toStrictEqual({
+    status: "complete",
+  });
 });
 
 function summarizeRequest([url, init]: [unknown, RequestInit?]) {

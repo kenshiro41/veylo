@@ -5,7 +5,10 @@ import { createRoot, type Root } from "react-dom/client";
 import * as v from "valibot";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { processAvatarFile } from "@/application/account/avatar-image.client";
+import {
+  processAvatarFile,
+  validateDecryptedAvatarBytes,
+} from "@/application/account/avatar-image.client";
 import { runtime } from "@/application/vault-runtime.client";
 import {
   closeAccountStore,
@@ -32,7 +35,12 @@ import {
   setupVault,
   unlockWorkspaces,
 } from "@veylo/crypto";
-import { attachmentSchema, type Workspace, type WorkspaceMember } from "@veylo/shared";
+import {
+  attachmentSchema,
+  MAX_AVATAR_BYTES,
+  type Workspace,
+  type WorkspaceMember,
+} from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { jsonBody } from "../../../../../tests/fixtures/http";
 import { testSession } from "../../../../../tests/fixtures/session";
@@ -165,6 +173,7 @@ function createMembersFetchMock(
 }
 
 it("rejects SVG and oversized files while re-encoding valid PNG avatars safely", async () => {
+  await expect(processAvatarFile(new File([], "empty.png"))).rejects.toThrow("空のファイル");
   const svgFile = new File(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], "evil.svg", {
     type: "image/svg+xml",
   });
@@ -179,7 +188,16 @@ it("rejects SVG and oversized files while re-encoding valid PNG avatars safely",
   expect(valid.bytes.byteLength).toBeGreaterThan(0);
   expect(valid.bytes.byteLength).toBeLessThanOrEqual(128 * 1024);
   expect(["image/webp", "image/png", "image/jpeg"]).toContain(valid.mimeType);
+  expect(validateDecryptedAvatarBytes(valid.bytes)).toBe(valid.mimeType);
   valid.bytes.fill(0);
+});
+
+it("rejects unconverted GIFs and oversized decrypted avatars before display", () => {
+  const jpeg = new Uint8Array(MAX_AVATAR_BYTES + 1);
+  jpeg.set([255, 216, 255]);
+  expect(validateDecryptedAvatarBytes(jpeg.subarray(0, MAX_AVATAR_BYTES))).toBe("image/jpeg");
+  expect(() => validateDecryptedAvatarBytes(jpeg)).toThrow("サイズ");
+  expect(() => validateDecryptedAvatarBytes(new TextEncoder().encode("GIF89a"))).toThrow("形式");
 });
 
 it("auto-propagates display name and avatar across multiple shared workspaces with conflict retry, partial failure, offline recovery, key rotation, and lock cleanup", async () => {
@@ -199,7 +217,7 @@ it("auto-propagates display name and avatar across multiple shared workspaces wi
 
   await updateAccountDisplayName("佐藤 花子");
   const status = await syncWorkspaceProfiles();
-  expect(status).toEqual({ state: "synced", syncedCount: 2, totalCount: 2, failedCount: 0 });
+  expect(status).toStrictEqual({ state: "synced", syncedCount: 2, totalCount: 2, failedCount: 0 });
   const ws1Body = mock.savedProfiles.get(ws1.id);
   const ws2Body = mock.savedProfiles.get(ws2.id);
   assert(ws1Body);
@@ -223,7 +241,12 @@ it("auto-propagates display name and avatar across multiple shared workspaces wi
   mock.setFailWs2(true);
   await removeAccountAvatar();
   const partial = await syncWorkspaceProfiles();
-  expect(partial).toEqual({ state: "partial", syncedCount: 1, totalCount: 2, failedCount: 1 });
+  expect(partial).toStrictEqual({
+    state: "partial",
+    syncedCount: 1,
+    totalCount: 2,
+    failedCount: 1,
+  });
   expect(useVault.getState().accountAvatarUrl).toBeUndefined();
 
   mock.setFailWs2(false);
@@ -233,7 +256,12 @@ it("auto-propagates display name and avatar across multiple shared workspaces wi
 
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const recovered = await syncWorkspaceProfiles();
-  expect(recovered).toEqual({ state: "synced", syncedCount: 2, totalCount: 2, failedCount: 0 });
+  expect(recovered).toStrictEqual({
+    state: "synced",
+    syncedCount: 2,
+    totalCount: 2,
+    failedCount: 0,
+  });
 
   const rotatedWs1 = await rotateWorkspace(setup.bundle, runtime.keys, ws1);
   await unlockWorkspaces(runtime.keys, setup.bundle, [rotatedWs1]);
@@ -291,7 +319,7 @@ it("renders decrypted member names, duplicate-name guidance, client-side search,
       },
       1,
     ),
-  ).toEqual({
+  ).toStrictEqual({
     displayName: "山田 太郎",
     avatarId: memberAvatarId,
     avatarMime: processedAvatar.mimeType,

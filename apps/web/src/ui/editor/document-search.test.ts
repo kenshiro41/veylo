@@ -561,6 +561,39 @@ describe("in-page search browser integration", () => {
       modal.remove();
     }
   });
+
+  it("accounts for mobile editor dock when scrolling active body search match into view", async () => {
+    editor.replaceBlocks(editor.document, [
+      { type: "paragraph", content: "先頭段落" },
+      { type: "paragraph", content: "下端ツールバー手前の一致語句" },
+    ]);
+    const dock = document.createElement("section");
+    dock.dataset.testid = "compact-editor-dock";
+    dock.getBoundingClientRect = () => new DOMRect(0, 140, 390, 44);
+    document.body.append(dock);
+    editorHost.style.marginTop = "220px";
+    const scrollSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    try {
+      const target = createTarget(editor, doc);
+      flushSync(() =>
+        root.render(createElement(SearchHarness, { initialTitle: "モバイル検索", target })),
+      );
+      await waitTick();
+      const openBtn = requireElement(
+        uiHost,
+        'button[aria-label="ページ内を検索"]',
+        HTMLButtonElement,
+      );
+      await userEvent.click(openBtn);
+      const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
+      await userEvent.fill(searchInput, "一致語句");
+      await expect.poll(() => scrollSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      scrollSpy.mockRestore();
+      editorHost.style.marginTop = "";
+      dock.remove();
+    }
+  });
 });
 
 function highlightRanges(name: string) {

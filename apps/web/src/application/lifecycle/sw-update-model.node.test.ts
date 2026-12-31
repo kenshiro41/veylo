@@ -60,7 +60,7 @@ it("auto-aligns controller only when waiting worker matches the current document
 
 it("nextStateOnWaiting preserves dismissal only for the same waiting generation", () => {
   const initial = nextStateOnWaiting({ status: "idle" }, gen2);
-  expect(initial).toEqual({
+  expect(initial).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: false,
@@ -74,8 +74,8 @@ it("nextStateOnWaiting preserves dismissal only for the same waiting generation"
     dismissed: true,
     deferredReason: "unsaved" as const,
   };
-  expect(nextStateOnWaiting(dismissed, gen2)).toEqual(dismissed);
-  expect(nextStateOnWaiting(dismissed, gen3)).toEqual({
+  expect(nextStateOnWaiting(dismissed, gen2)).toStrictEqual(dismissed);
+  expect(nextStateOnWaiting(dismissed, gen3)).toStrictEqual({
     status: "available",
     targetGeneration: gen3,
     controllerSwitched: false,
@@ -86,7 +86,7 @@ it("nextStateOnWaiting preserves dismissal only for the same waiting generation"
       { status: "applying", targetGeneration: gen2, controllerSwitched: false },
       gen2,
     ),
-  ).toEqual({
+  ).toStrictEqual({
     status: "applying",
     targetGeneration: gen2,
     controllerSwitched: false,
@@ -99,7 +99,7 @@ it("nextStateOnControllerSwitch returns idle on matching document and prompts re
       { status: "available", targetGeneration: gen2, controllerSwitched: false, dismissed: true },
       { documentGeneration: gen2, controllerGeneration: gen2 },
     ),
-  ).toEqual({ status: "idle" });
+  ).toStrictEqual({ status: "idle" });
 
   expect(
     nextStateOnControllerSwitch(
@@ -112,7 +112,7 @@ it("nextStateOnControllerSwitch returns idle on matching document and prompts re
       },
       { documentGeneration: gen1, controllerGeneration: gen2 },
     ),
-  ).toEqual({
+  ).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: true,
@@ -131,7 +131,7 @@ it("nextStateOnSaveSettled clears deferredReason only when unsaved and saveFaile
   };
   expect(nextStateOnSaveSettled(deferred, { unsaved: 1, saveFailed: false })).toBe(deferred);
   expect(nextStateOnSaveSettled(deferred, { unsaved: 0, saveFailed: true })).toBe(deferred);
-  expect(nextStateOnSaveSettled(deferred, { unsaved: 0, saveFailed: false })).toEqual({
+  expect(nextStateOnSaveSettled(deferred, { unsaved: 0, saveFailed: false })).toStrictEqual({
     status: "available",
     targetGeneration: gen2,
     controllerSwitched: false,

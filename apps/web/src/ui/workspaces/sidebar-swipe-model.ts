@@ -43,6 +43,7 @@ type SidebarSwipeStartInput = {
   clientY: number;
   timeStamp: number;
   drawerWidth: number;
+  edgeLimitPx?: number;
 };
 
 type SidebarSwipeMoveInput = {
@@ -83,7 +84,8 @@ function computeSwipeMetrics(mode: SidebarSwipeMode, dx: number, drawerWidth: nu
 
 export function startSidebarSwipe(input: SidebarSwipeStartInput): SidebarSwipeState {
   if (input.drawerWidth <= 0) return IDLE_STATE;
-  if (!input.menuOpen && (input.clientX < 0 || input.clientX > SIDEBAR_SWIPE_EDGE_PX)) {
+  const edgeLimit = input.edgeLimitPx ?? SIDEBAR_SWIPE_EDGE_PX;
+  if (!input.menuOpen && (input.clientX < 0 || input.clientX > edgeLimit)) {
     return IDLE_STATE;
   }
   return {

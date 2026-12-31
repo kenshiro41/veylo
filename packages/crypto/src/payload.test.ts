@@ -48,11 +48,11 @@ it("accepts legacy uncompressed JSON ciphertexts and shrinks compressed items vi
   } finally {
     raw.fill(0);
   }
-  expect(await decryptItem(key, legacyItem)).toEqual(legacyValue);
+  expect(await decryptItem(key, legacyItem)).toStrictEqual(legacyValue);
 
   const compressedItem = await encryptItem(key, vaultId, 1, id, legacyValue);
   expect(compressedItem.content.data.length).toBeLessThan(legacyItem.content.data.length / 3);
-  expect(await decryptItem(key, compressedItem)).toEqual(legacyValue);
+  expect(await decryptItem(key, compressedItem)).toStrictEqual(legacyValue);
 });
 
 it("rejects malformed payload markers, truncated deflate, garbage, and decompression bombs with SyntaxError", async () => {

@@ -20,14 +20,14 @@ it("builds tree matching orderedPages order, depth, hasChildren, orphans, and cy
   const items = [rootB, grandA0, childA1, rootA, orphan, childA0, cycleB, cycleA];
   const tree = buildPageTree(items);
 
-  expect(tree.pages.map((p) => p.id)).toEqual(orderedPages(items).map((p) => p.id));
+  expect(tree.pages.map((p) => p.id)).toStrictEqual(orderedPages(items).map((p) => p.id));
   expect(
     tree.nodes.map((n) => ({
       title: n.item.title,
       depth: n.depth,
       hasChildren: n.hasChildren,
     })),
-  ).toEqual([
+  ).toStrictEqual([
     { title: "Root A", depth: 0, hasChildren: true },
     { title: "Child A0", depth: 1, hasChildren: true },
     { title: "Grand A0", depth: 2, hasChildren: false },
@@ -49,12 +49,12 @@ it("resolves siblingTargets for first, middle, last, nested, and missing items",
   const child2 = makePage("Child 2", 1, root1.id);
   const tree = buildPageTree([root3, child2, root1, child1, root2]);
 
-  expect(siblingTargets(tree, root1.id)).toEqual({ prev: undefined, next: root2 });
-  expect(siblingTargets(tree, root2.id)).toEqual({ prev: root1, next: root3 });
-  expect(siblingTargets(tree, root3.id)).toEqual({ prev: root2, next: undefined });
-  expect(siblingTargets(tree, child1.id)).toEqual({ prev: undefined, next: child2 });
-  expect(siblingTargets(tree, child2.id)).toEqual({ prev: child1, next: undefined });
-  expect(siblingTargets(tree, "unknown")).toEqual({});
+  expect(siblingTargets(tree, root1.id)).toStrictEqual({ prev: undefined, next: root2 });
+  expect(siblingTargets(tree, root2.id)).toStrictEqual({ prev: root1, next: root3 });
+  expect(siblingTargets(tree, root3.id)).toStrictEqual({ prev: root2, next: undefined });
+  expect(siblingTargets(tree, child1.id)).toStrictEqual({ prev: undefined, next: child2 });
+  expect(siblingTargets(tree, child2.id)).toStrictEqual({ prev: child1, next: undefined });
+  expect(siblingTargets(tree, "unknown")).toStrictEqual({});
 });
 
 const matchAll = () => true;
@@ -84,7 +84,7 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
       collapsed: new Set([rootA.id]),
       matchesSearch: matchAll,
     }).map((n) => n.item.title),
-  ).toEqual(["Root A", "Root B"]);
+  ).toStrictEqual(["Root A", "Root B"]);
 
   expect(
     filterVisibleNodes(tree, {
@@ -94,7 +94,7 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
       collapsed: new Set([childA.id]),
       matchesSearch: matchAll,
     }).map((n) => n.item.title),
-  ).toEqual(["Root A", "Child A", "Root B"]);
+  ).toStrictEqual(["Root A", "Child A", "Root B"]);
 
   expect(
     filterVisibleNodes(tree, {
@@ -104,5 +104,5 @@ it("filters collapsed subtrees in linear pass and ignores collapse while filteri
       collapsed: new Set([rootA.id, childA.id]),
       matchesSearch: (item, query) => item.title.toLowerCase().includes(query),
     }).map((n) => n.item.title),
-  ).toEqual(["Grand A"]);
+  ).toStrictEqual(["Grand A"]);
 });

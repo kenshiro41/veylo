@@ -7,12 +7,28 @@
 }
 
 .dialog {
+  --quick-open-safe-left: var(--safe-area-left, 0px);
+  --quick-open-safe-right: var(--safe-area-right, 0px);
+  --quick-open-safe-top: var(--safe-area-top, 0px);
+  --quick-open-safe-bottom: var(--safe-area-bottom, 0px);
+  --quick-open-top-offset: clamp(16px, calc(var(--vv-height, 100dvh) * 0.1), 96px);
+  --quick-open-safe-width: calc(
+    var(--vv-width, 100vw) - var(--quick-open-safe-left) - var(--quick-open-safe-right)
+  );
   position: fixed;
   z-index: calc(var(--layer-modal) + 1);
-  inset: clamp(16px, 10dvh, 96px) auto auto 50%;
+  inset: calc(var(--vv-top, 0px) + var(--quick-open-safe-top) + var(--quick-open-top-offset)) auto
+    auto
+    calc(var(--vv-center-x, 50%) + (var(--quick-open-safe-left) - var(--quick-open-safe-right)) / 2);
   transform: translateX(-50%);
-  width: min(92vw, 560px);
-  max-height: calc(100dvh - 32px);
+  width: min(calc(var(--quick-open-safe-width) * 0.92), 560px);
+  max-height: max(
+    180px,
+    calc(
+      var(--vv-height, 100dvh) - var(--quick-open-safe-top) - var(--quick-open-safe-bottom) -
+        var(--quick-open-top-offset) - 16px
+    )
+  );
   display: flex;
   flex-direction: column;
   padding: var(--space-3);
@@ -28,9 +44,11 @@
 .content {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: var(--space-2);
   min-height: 0;
   min-width: 0;
+  overflow: hidden;
 }
 
 .heading {
@@ -103,6 +121,7 @@
 .list {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: var(--space-0-5);
   min-height: 0;
   overflow-y: auto;
@@ -211,6 +230,7 @@
 
 .footer {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-1) var(--space-3);

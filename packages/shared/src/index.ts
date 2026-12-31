@@ -80,6 +80,7 @@ export const compromiseStatusSchema = v.nullable(
 );
 export type CompromiseStatus = v.InferOutput<typeof compromiseStatusSchema>;
 export const pageMetadataSchema = checkedObject({
+  purged: v.optional(v.literal(true)),
   ...envelopeSchema.pipe[1].entries,
   data: v.pipe(b64, v.maxLength(8192)),
 });
@@ -147,7 +148,8 @@ export const streamRequestSchema = checkedObject({
 export type StreamRequest = v.InferOutput<typeof streamRequestSchema>;
 export function navigationEvent(event: SyncEvent): NavigationEvent | SyncEvent {
   const { id, vaultId, keyVersion, deleted, navigation } = event.item;
-  if (!navigation) return event;
+  // Even unselected clients must authenticate and replace the cached body on retirement.
+  if (!navigation || navigation.purged) return event;
   return {
     cursor: event.cursor,
     version: event.version,
@@ -169,7 +171,7 @@ export const workspaceAccessSchema = checkedObject({
   wrappedKey: envelopeSchema,
 });
 export type WorkspaceAccess = v.InferOutput<typeof workspaceAccessSchema>;
-export const workspaceMemberProfileSchema = checkedObject({
+const workspaceMemberProfileSchema = checkedObject({
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   revision: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
   ciphertext: workspaceProfileEnvelopeSchema,

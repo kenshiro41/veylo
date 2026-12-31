@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, assert, beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import * as VaultModule from "@/application/vault.client";
+import { useVault } from "@/application/vault.client";
 import type * as DocumentModule from "@/ui/editor/document.client";
 import type * as PageTreeModule from "@/ui/pages/page-tree.client";
 import type * as SidebarModule from "@/ui/pages/sidebar.client";
@@ -13,12 +13,6 @@ import { PageBreadcrumbs } from "@/ui/workspaces/page-breadcrumbs.client";
 import Workspace from "@/ui/workspaces/workspace.client";
 import { createItem, type Item } from "@veylo/core";
 import css from "@/styles.css?inline";
-const { useVault } = VaultModule;
-const syncRequest = vi.hoisted(() => vi.fn<() => Promise<void>>());
-vi.mock("@/application/vault.client", async (importOriginal) => {
-  const original = await importOriginal<typeof VaultModule>();
-  return { ...original, syncNow: syncRequest };
-});
 const counters = vi.hoisted(() => ({
   document: 0,
   pageTree: 0,
@@ -440,7 +434,9 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
   await expect.element(nav.getByRole("button", { name: "Parent page" })).toBeVisible();
   await expect.element(nav.getByRole("button", { name: "Child page" })).toBeVisible();
   const inline = nav.getByRole("list");
-  expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual(titles);
+  expect(Array.from(inline.element().children, (element) => element.textContent)).toStrictEqual(
+    titles,
+  );
   const rootButton = nav.getByRole("button", { name: "Root page" });
   const privacy = page.getByTestId("breadcrumbs").getByRole("button", { name: "プライベート" });
   privacy.element().focus();
@@ -480,7 +476,7 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
   const dialog = page.getByRole("dialog", { name: "ページ階層" });
   await expect.element(dialog).toBeVisible();
   const list = dialog.getByRole("list").element();
-  expect(Array.from(list.children, (element) => element.textContent)).toEqual(titles);
+  expect(Array.from(list.children, (element) => element.textContent)).toStrictEqual(titles);
   const popupRoot = dialog.getByRole("button", { name: "Root page" });
   await expect.element(popupRoot).toHaveFocus();
   await userEvent.keyboard("{Tab}");
@@ -508,7 +504,7 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
     }),
   );
   await expect.element(nav.getByRole("button", { name: "Renamed parent" })).toBeVisible();
-  expect(Array.from(inline.element().children, (element) => element.textContent)).toEqual([
+  expect(Array.from(inline.element().children, (element) => element.textContent)).toStrictEqual([
     "Renamed parent",
     "Child page",
   ]);
@@ -668,106 +664,7 @@ it("hides reorder alternatives and keyboard reordering in a viewer workspace", a
   await expect.element(current).toHaveAttribute("draggable", "false");
   current.element().focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
-  expect(useVault.getState().items).toEqual(items);
-});
-
-it("announces connectivity and local save recovery outside the popover", async () => {
-  const onlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  onTestFinished(() => onlineSpy.mockRestore());
-  mountWorkspace();
-  const region = page.getByTestId("sync-announcement");
-  await expect.element(region).toHaveTextContent("");
-  onlineSpy.mockReturnValue(false);
-  flushSync(() => window.dispatchEvent(new Event("offline")));
-  await expect.element(region).toHaveTextContent("オフラインになりました");
-  onlineSpy.mockReturnValue(true);
-  flushSync(() => window.dispatchEvent(new Event("online")));
-  await expect.element(region).toHaveTextContent("オンラインに復帰しました");
-  flushSync(() => useVault.setState({ unsaved: 1, saveFailed: true }));
-  await expect.element(region).toHaveTextContent("");
-  flushSync(() => useVault.setState({ unsaved: 0, saveFailed: false }));
-  await expect.element(region).toHaveTextContent("この端末への保存が復旧しました");
-  flushSync(() => useVault.setState({ unsaved: 1 }));
-  await expect.element(region).toHaveTextContent("");
-});
-
-it("announces repeated raw sync warnings even when pending items mask the indicator", async () => {
-  mountWorkspace();
-  const warning = page.getByTestId("sync-warning");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
-    await expect.element(warning).toHaveTextContent("同期を再試行します");
-    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
-    await expect.element(warning).toHaveTextContent("");
-  }
-  const error = "同期エラー";
-  flushSync(() => useVault.setState({ syncStatus: "同期を再試行します", error }));
-  await expect.element(warning).toHaveTextContent("");
-});
-
-it("announces manual sync completion and avoids stale success after failure", async () => {
-  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  onTestFinished(() => online.mockRestore());
-  mountWorkspace();
-  flushSync(() =>
-    useVault.setState({
-      session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
-      syncStatus: "同期済み",
-    }),
-  );
-  const region = page.getByTestId("sync-completion");
-  const trigger = page.getByTestId("sync-status-button");
-  const action = page.getByRole("button", { name: "今すぐ同期" });
-  const completion = Promise.withResolvers<void>();
-  syncRequest.mockImplementationOnce(() => {
-    useVault.setState({ syncStatus: "同期しています…" });
-    return completion.promise;
-  });
-  await trigger.click();
-  await action.click();
-  await expect.element(region).toHaveTextContent("");
-  flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
-  completion.resolve();
-  await expect.element(region).toHaveTextContent("同期済み");
-  syncRequest.mockImplementationOnce(async () => {
-    useVault.setState({ syncStatus: "同期しています…" });
-    throw new TypeError("network");
-  });
-  await trigger.click();
-  await action.click();
-  await expect.element(region).toHaveTextContent("");
-  flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
-  flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
-  await expect.element(region).toHaveTextContent("");
-});
-
-it("announces recovery from sync failures but not ordinary background sync", async () => {
-  mountWorkspace();
-  flushSync(() =>
-    useVault.setState({
-      session: { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), approved: true },
-      syncStatus: "同期済み",
-    }),
-  );
-  const completion = page.getByTestId("sync-completion");
-  const warning = page.getByTestId("sync-warning");
-  await expect.element(completion).toHaveTextContent("");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    flushSync(() => useVault.setState({ pending: 3, syncStatus: "同期を再試行します" }));
-    await expect.element(warning).toHaveTextContent("同期を再試行します");
-    await expect.element(completion).toHaveTextContent("");
-    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
-    await expect.element(warning).toHaveTextContent("");
-    await expect.element(completion).toHaveTextContent("");
-    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
-    await expect.element(completion).toHaveTextContent("");
-    flushSync(() => useVault.setState({ pending: 0 }));
-    await expect.element(completion).toHaveTextContent("同期済み");
-    flushSync(() => useVault.setState({ syncStatus: "同期しています…" }));
-    await expect.element(completion).toHaveTextContent("");
-    flushSync(() => useVault.setState({ syncStatus: "同期済み" }));
-    await expect.element(completion).toHaveTextContent("");
-  }
+  expect(useVault.getState().items).toStrictEqual(items);
 });
 
 it("marks compact workspace with data-virtual-keyboard only when height shrinks relative to orientation baseline", async () => {

@@ -87,7 +87,7 @@ describe("table editing integration", () => {
       defaultPasteHandler: () => false,
     });
     expect(handled).toBe(true);
-    expect(tableGrid(editor, "t3").slice(0, 2)).toEqual([
+    expect(tableGrid(editor, "t3").slice(0, 2)).toStrictEqual([
       ["X1", "Y1", "Z1"],
       ["X2", "Y2", "Z2"],
     ]);
@@ -140,7 +140,7 @@ describe("table editing integration", () => {
     const endSpan = tables.item(0).querySelector('td[rowspan="2"]');
     assert(endSpan);
     focusCellDom(editor, endSpan);
-    await expect.poll(() => getCursorSpan(editor)).toEqual({ id: "t-tab-end", span: 2 });
+    await expect.poll(() => getCursorSpan(editor)).toStrictEqual({ id: "t-tab-end", span: 2 });
     container.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
     );

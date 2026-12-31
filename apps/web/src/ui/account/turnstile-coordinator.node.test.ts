@@ -34,7 +34,7 @@ it("starts a fresh challenge for a normal caller arriving during a paused regist
   expect(view()?.kind).toBe("retry");
   const other = coordinator.wait("sitekey", { kind: "challenge" });
   challenge().submit("test-token");
-  await expect(Promise.all([pending, other])).resolves.toEqual([undefined, undefined]);
+  await expect(Promise.all([pending, other])).resolves.toStrictEqual([undefined, undefined]);
   expect(view()).toBeUndefined();
 });
 

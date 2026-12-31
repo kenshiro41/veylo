@@ -12,10 +12,10 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
   const user = await register();
   const db = new D1AccountRepository(d1, user.sessionHash, 300_000);
   expect(await db.deviceByTokenHash(user.deviceHash)).toMatchObject({ id: user.deviceId });
-  expect(await db.devicesByTokenHashes([])).toEqual([]);
+  expect(await db.devicesByTokenHashes([])).toStrictEqual([]);
   const otherUser = await register();
   const matched = await db.devicesByTokenHashes([user.deviceHash, otherUser.deviceHash]);
-  expect(matched.map((entry) => entry.id).toSorted()).toEqual(
+  expect(matched.map((entry) => entry.id).toSorted()).toStrictEqual(
     [user.deviceId, otherUser.deviceId].toSorted(),
   );
   expect(
@@ -160,7 +160,7 @@ it("enrolls device keys once and approves or rejects pending devices atomically 
       .from(schema.deviceKeyGrants)
       .where(eq(schema.deviceKeyGrants.targetDeviceId, rejectedId))
       .all(),
-  ).toEqual([]);
+  ).toStrictEqual([]);
 });
 
 it("recovers a pending device atomically with recent auth and rotates VAK grants on CAS", async () => {
@@ -225,7 +225,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
   expect(await accounts.session(user.sessionHash)).toBeUndefined();
 
   const recDb = new D1AccountRepository(d1, recSession, 300_000);
-  expect((await recDb.securityEvents(user.bundle.id)).map((event) => event.kind)).toEqual([
+  expect((await recDb.securityEvents(user.bundle.id)).map((event) => event.kind)).toStrictEqual([
     "device_revoked",
     "recovery",
     "login",
@@ -233,7 +233,7 @@ it("recovers a pending device atomically with recent auth and rotates VAK grants
     "login",
     "passkey_added",
   ]);
-  expect(await db.securityEvents(user.bundle.id)).toEqual([]);
+  expect(await db.securityEvents(user.bundle.id)).toStrictEqual([]);
   const v1Grant = makeGrant(recDevice, recDevice, 1);
   expect(await recDb.upsertSelfGrant(user.bundle.id, recDevice, v1Grant)).toBe(true);
 
@@ -456,7 +456,7 @@ it("covers device lookup, unscoped/no-revoke approval/recovery, and key-update o
       keyFingerprint: fp,
     }),
   ).toBe(true);
-  expect(await db.approvedDevicesWithKeys(user.bundle.id)).toEqual([
+  expect(await db.approvedDevicesWithKeys(user.bundle.id)).toStrictEqual([
     {
       id: user.deviceId,
       signPublicKey: pub,

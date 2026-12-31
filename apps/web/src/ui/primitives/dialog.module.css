@@ -7,12 +7,24 @@
 }
 
 .dialog {
+  --dialog-safe-left: var(--safe-area-left, 0px);
+  --dialog-safe-right: var(--safe-area-right, 0px);
+  --dialog-safe-top: var(--safe-area-top, 0px);
+  --dialog-safe-bottom: var(--safe-area-bottom, 0px);
+  --dialog-safe-width: calc(
+    var(--vv-width, 100vw) - var(--dialog-safe-left) - var(--dialog-safe-right)
+  );
+  --dialog-safe-height: calc(
+    var(--vv-height, 100dvh) - var(--dialog-safe-top) - var(--dialog-safe-bottom)
+  );
   position: fixed;
   z-index: calc(var(--layer-modal) + 1);
-  inset: 50% auto auto 50%;
+  inset: calc(var(--vv-center-y, 50%) + (var(--dialog-safe-top) - var(--dialog-safe-bottom)) / 2)
+    auto auto
+    calc(var(--vv-center-x, 50%) + (var(--dialog-safe-left) - var(--dialog-safe-right)) / 2);
   transform: translate(-50%, -50%);
-  width: min(92vw, 560px);
-  max-height: calc(100dvh - 32px);
+  width: min(calc(var(--dialog-safe-width) * 0.92), 560px);
+  max-height: max(180px, calc(var(--dialog-safe-height) - 32px));
   padding: clamp(20px, 3vw, 32px);
   overflow: auto;
   overflow-wrap: anywhere;
@@ -26,7 +38,7 @@
 }
 
 .large {
-  width: min(92vw, 920px);
+  width: min(calc(var(--dialog-safe-width) * 0.92), 920px);
 }
 
 .heading {

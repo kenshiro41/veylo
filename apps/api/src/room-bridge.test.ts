@@ -82,7 +82,7 @@ describe("room-bridge", () => {
       env,
     );
     expect(nonUpgrade.status).toBe(426);
-    await expect(nonUpgrade.json()).resolves.toEqual({ error: "WEBSOCKET_REQUIRED" });
+    await expect(nonUpgrade.json()).resolves.toStrictEqual({ error: "WEBSOCKET_REQUIRED" });
     expect(resolveTarget).not.toHaveBeenCalled();
     expect(pagesFetch).not.toHaveBeenCalled();
   });

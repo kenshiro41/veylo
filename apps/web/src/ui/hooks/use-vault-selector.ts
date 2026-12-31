@@ -31,6 +31,7 @@ function samePageMetadata(a: Item, b: Item) {
     a.icon === b.icon &&
     a.favorite === b.favorite &&
     a.locked === b.locked &&
+    a.template === b.template &&
     a.parentId === b.parentId &&
     a.order === b.order
   );

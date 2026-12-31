@@ -49,20 +49,18 @@ function preventMouseDown(event: MouseEvent): void {
 
 function syncInlineMathAccessibility(
   trigger: HTMLButtonElement,
+  srLabel: HTMLSpanElement,
   latex: string,
   editable: boolean,
 ): void {
   trigger.disabled = !editable;
-  trigger.setAttribute(
-    "aria-label",
-    editable
-      ? latex
-        ? `インライン数式を編集: ${latex}`
-        : "インライン数式を編集"
-      : latex
-        ? `数式: ${latex}`
-        : "空の数式",
-  );
+  srLabel.textContent = latex
+    ? editable
+      ? "インライン数式を編集: "
+      : "数式: "
+    : editable
+      ? "インライン数式を編集: "
+      : "空の";
   if (editable) trigger.removeAttribute("tabindex");
   else trigger.setAttribute("tabindex", "-1");
 }
@@ -90,6 +88,9 @@ function renderInlineMathDom(latexRaw: unknown, editor: InlineMathEditorLike) {
   trigger.type = "button";
   trigger.className = "bn-inline-math-trigger";
 
+  const srLabel = document.createElement("span");
+  srLabel.className = "bn-visually-hidden";
+
   const output = document.createElement("span");
   output.className = "bn-inline-math-output";
 
@@ -97,14 +98,15 @@ function renderInlineMathDom(latexRaw: unknown, editor: InlineMathEditorLike) {
   placeholder.className = "bn-inline-math-placeholder";
   placeholder.textContent = EMPTY_INLINE_PLACEHOLDER;
 
-  trigger.append(output, placeholder);
+  trigger.append(srLabel, output, placeholder);
   root.appendChild(trigger);
 
   const latex = normalizeMathLatex(latexRaw);
   root.setAttribute("data-latex", latex);
   let destroyed = false;
 
-  const syncEditable = () => syncInlineMathAccessibility(trigger, latex, editor.isEditable);
+  const syncEditable = () =>
+    syncInlineMathAccessibility(trigger, srLabel, latex, editor.isEditable);
   syncEditable();
 
   scheduleMathRender(output, latex, {

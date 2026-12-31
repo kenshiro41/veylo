@@ -68,12 +68,15 @@ function createMathBlockElements() {
   displayBtn.type = "button";
   displayBtn.className = "bn-math-display";
 
+  const srLabel = document.createElement("span");
+  srLabel.className = "bn-visually-hidden";
+
   const output = document.createElement("span");
   output.className = "bn-math-output";
 
   const placeholder = document.createElement("span");
   placeholder.className = "bn-math-placeholder";
-  displayBtn.append(output, placeholder);
+  displayBtn.append(srLabel, output, placeholder);
 
   const editorPanel = document.createElement("div");
   editorPanel.className = "bn-math-editor";
@@ -115,6 +118,7 @@ function createMathBlockElements() {
   return {
     root,
     displayBtn,
+    srLabel,
     output,
     placeholder,
     editorPanel,
@@ -159,10 +163,7 @@ function syncBlockDisplayAccessibility(
   elements.root.setAttribute("data-math-editing", editing ? "true" : "false");
   elements.displayBtn.disabled = !editable;
   elements.displayBtn.setAttribute("aria-expanded", String(editing));
-  elements.displayBtn.setAttribute(
-    "aria-label",
-    editable ? (latex ? "数式を編集" : "数式を入力") : latex ? "数式" : "空の数式",
-  );
+  elements.srLabel.textContent = latex ? (editable ? "数式を編集: " : "数式: ") : "";
   if (editable) elements.displayBtn.removeAttribute("tabindex");
   else elements.displayBtn.setAttribute("tabindex", "-1");
 }

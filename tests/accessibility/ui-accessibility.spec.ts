@@ -1,11 +1,108 @@
+import { Buffer } from "node:buffer";
 import { AxeBuilder } from "@axe-core/playwright";
-import { type Page, type TestInfo, expect, test } from "@playwright/test";
+import {
+  type CDPSession,
+  type Locator,
+  type Page,
+  type TestInfo,
+  expect,
+  test,
+} from "@playwright/test";
 import { openSettings, seedPageConflict } from "../fixtures/browser/ui-regression.fixture";
 import {
+  chooseLocalVault,
+  confirmDeviceApproval,
+  copyDeviceApprovalLink,
   createVault,
   createVaultOnPage,
+  human,
+  newClientContext,
+  openDeviceApprovalLink,
+  passkey,
+  register,
+  registerFixtureHooks,
+  unlockPasskey,
   unlockWithRecovery,
+  waitForEditor,
 } from "../fixtures/browser/veylo.fixture";
+
+registerFixtureHooks();
+
+async function copyPasskey(
+  source: { cdp: CDPSession; authenticatorId: string },
+  destination: { cdp: CDPSession; authenticatorId: string },
+) {
+  const { credentials } = await source.cdp.send("WebAuthn.getCredentials", {
+    authenticatorId: source.authenticatorId,
+  });
+  await destination.cdp.send("WebAuthn.clearCredentials", {
+    authenticatorId: destination.authenticatorId,
+  });
+  for (const credential of credentials) {
+    await destination.cdp.send("WebAuthn.addCredential", {
+      authenticatorId: destination.authenticatorId,
+      credential,
+    });
+  }
+}
+
+async function registerCloudAccount(page: Page) {
+  const recovery = await createVault(page);
+  await human(page);
+  const auth = await passkey(page);
+  await register(page, recovery);
+  return { recovery, auth };
+}
+
+async function openWorkspaceSettingsTab(page: Page) {
+  await page.getByRole("button", { name: /^ワークスペースを切り替え / }).click();
+  await page.getByRole("button", { name: "ワークスペースの設定", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+async function waitForWorkspaceMembersSettled(dialog: Locator) {
+  await expect(
+    dialog.getByRole("button", { name: "メンバー一覧を更新", exact: true }),
+  ).toBeEnabled();
+}
+
+async function openRecoveryReissueIfAvailable(dialog: Locator) {
+  const reissue = dialog.getByRole("button", { name: "復旧キーも再発行する", exact: true });
+  if (await reissue.isVisible()) {
+    await reissue.click();
+    await expect(dialog.getByTestId("new-recovery-key")).toBeVisible();
+    await expect(dialog.getByLabel("保管した新しい復旧キー", { exact: true })).toBeVisible();
+  }
+}
+
+async function openDocumentSearch(page: Page, compact: boolean) {
+  if (compact) {
+    const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });
+    if (await closeMenu.isVisible()) await closeMenu.click();
+    await page.getByRole("button", { name: "ページ内を検索", exact: true }).click();
+    return;
+  }
+  await page.keyboard.press("Control+f");
+}
+
+async function expectToastInFront(toast: Locator) {
+  await expect(toast).toBeVisible();
+  await expect
+    .poll(() =>
+      toast.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return (
+          element.matches(":popover-open") &&
+          element.contains(
+            document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+          )
+        );
+      }),
+    )
+    .toBe(true);
+}
 
 async function checkAccessibility(
   page: Page,
@@ -391,7 +488,401 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(dialog).toBeHidden();
         await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
       });
+
+      test(`ページ内検索バーのアクセシビリティとフォーカス復帰を検査する ${viewport.width}px`, async ({
+        page,
+      }, info) => {
+        await page.setViewportSize(viewport);
+        await createVault(page);
+        const title = page.getByLabel("ページタイトル");
+        await title.fill("検索対象語タイトル");
+        const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+        await editor.click();
+        await page.keyboard.press("ControlOrMeta+End");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("本文内の検索対象語");
+
+        await openDocumentSearch(page, viewport.width <= 960);
+        const searchInput = page.getByRole("searchbox", { name: "ページ内を検索", exact: true });
+        await expect(searchInput).toBeVisible();
+        await expect(searchInput).toBeFocused();
+        await searchInput.fill("検索対象語");
+        const bar = page.getByTestId("document-search");
+        await expect(bar).toHaveAttribute("data-search-total", "2");
+        await expect(bar).toHaveAttribute("data-search-index", "1");
+        await checkAccessibility(page, info, `document-search-${viewport.width}`, colorScheme);
+
+        await page.keyboard.press("Escape");
+        await expect(bar).toBeHidden();
+      });
     }
+
+    test("ゴミ箱の一覧・復元・削除確認ダイアログを検査する", async ({ page }, info) => {
+      await createVault(page);
+      await page.getByRole("button", { name: "削除", exact: true }).click();
+      const deleteDialog = page.getByRole("dialog", {
+        name: "このページを削除しますか？",
+        exact: true,
+      });
+      await expect(deleteDialog).toBeVisible();
+      await expect(deleteDialog).toHaveAttribute("aria-modal", "true");
+      await checkAccessibility(page, info, "delete-page-confirm", colorScheme);
+      await deleteDialog.getByRole("button", { name: "削除する", exact: true }).click();
+      await expect(deleteDialog).toBeHidden();
+
+      const trashTrigger = page.getByRole("button", { name: "ゴミ箱", exact: true });
+      await trashTrigger.click();
+      const trashDialog = page.getByRole("dialog", { name: "ゴミ箱", exact: true });
+      await expect(trashDialog.getByTestId("trash-view")).toBeVisible();
+      await expect(trashDialog.getByText("使い方")).toBeVisible();
+      await checkAccessibility(page, info, "trash-list", colorScheme);
+
+      await trashDialog.getByRole("button", { name: "完全削除", exact: true }).click();
+      await expect(trashDialog.getByText(/「使い方」\s*を完全に削除しますか？/)).toBeVisible();
+      await expect(
+        trashDialog.getByRole("button", { name: "完全に削除する", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "trash-purge-confirm", colorScheme);
+      await trashDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+      await expect(trashDialog.getByTestId("trash-view")).toBeVisible();
+
+      await trashDialog.getByRole("button", { name: "復元", exact: true }).click();
+      await expect(
+        trashDialog.getByText("「使い方」を復元しますか？", { exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "trash-restore-confirm", colorScheme);
+
+      await trashDialog.getByRole("button", { name: "復元する", exact: true }).click();
+      await expect(trashDialog.getByText("ゴミ箱は空です", { exact: true })).toBeVisible();
+      await checkAccessibility(page, info, "trash-empty", colorScheme);
+
+      await page.keyboard.press("Escape");
+      await expect(trashDialog).toBeHidden();
+      await expect(trashTrigger).toBeFocused();
+
+      const settings = await openSettings(page);
+      await settings.getByRole("button", { name: "この端末のデータを削除", exact: true }).click();
+      await expect(settings.getByRole("button", { name: "削除を確定", exact: true })).toBeVisible();
+      await checkAccessibility(page, info, "local-data-delete-confirm", colorScheme);
+      await settings.getByRole("button", { name: "キャンセル", exact: true }).click();
+      await settings.getByRole("button", { name: "閉じる", exact: true }).click();
+      await expect(settings).toBeHidden();
+    });
+
+    test("端末管理・承認・QRペアリング・失効・復旧キー再発行を検査する", async ({
+      page,
+      browser,
+    }, info) => {
+      test.setTimeout(120000);
+      const { auth } = await registerCloudAccount(page);
+      const second = await newClientContext(browser, { colorScheme, reducedMotion: "reduce" });
+      try {
+        const newPage = await second.newPage();
+        await newPage.addInitScript(
+          (theme) => localStorage.setItem("veylo-theme", theme),
+          colorScheme,
+        );
+        await newPage.goto("/");
+        await human(newPage);
+        const otherAuth = await passkey(newPage);
+        await copyPasskey(auth, otherAuth);
+        await newPage.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+        await expect(
+          newPage.getByRole("heading", { name: "この端末を承認する", exact: true }),
+        ).toBeVisible();
+        await expect(
+          newPage.getByRole("img", { name: "新しい端末の承認QRコード", exact: true }),
+        ).toBeVisible();
+        await newPage.getByText("QRコードを読み取れない場合", { exact: true }).click();
+        await expect(
+          newPage.getByRole("button", { name: "承認リンクをコピー", exact: true }),
+        ).toBeVisible();
+        await checkAccessibility(newPage, info, "device-approval-qr", colorScheme);
+
+        const link = await copyDeviceApprovalLink(newPage);
+        await copyPasskey(otherAuth, auth);
+
+        const reviewButton = page.getByRole("button", { name: "確認する", exact: true });
+        await expect(reviewButton).toBeVisible();
+        await reviewButton.click();
+        const pendingModal = page.getByRole("dialog", { name: "新しい端末の承認", exact: true });
+        await expect(pendingModal).toBeVisible();
+        await expect(
+          pendingModal.getByRole("button", { name: "承認QRコードを読み取る", exact: true }),
+        ).toBeVisible();
+        await checkAccessibility(page, info, "device-pending-approval-modal", colorScheme);
+        await page.keyboard.press("Escape");
+        await expect(pendingModal).toBeHidden();
+
+        const settings = await openSettings(page);
+        await settings.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+        await expect(
+          settings.getByTestId("device-row").filter({ hasText: "承認待ち" }),
+        ).toBeVisible();
+        await settings.getByText("別の端末と公開鍵を照合する", { exact: true }).click();
+        await settings
+          .getByRole("button", { name: "この端末の照合情報を表示", exact: true })
+          .click();
+        await expect(
+          settings.getByRole("textbox", { name: "この端末の照合情報", exact: true }),
+        ).toBeVisible();
+        await checkAccessibility(page, info, "devices-management", colorScheme);
+        await settings.getByRole("button", { name: "閉じる", exact: true }).click();
+        await expect(settings).toBeHidden();
+
+        const approvalDialog = await openDeviceApprovalLink(page, link);
+        await expect(approvalDialog).toBeVisible();
+        await expect(
+          approvalDialog.getByRole("button", { name: "この端末を承認", exact: true }),
+        ).toBeEnabled();
+        await checkAccessibility(page, info, "device-approval-link-dialog", colorScheme);
+
+        await approvalDialog.getByRole("button", { name: "この端末を承認", exact: true }).click();
+        const confirmationInput = approvalDialog.getByRole("textbox", {
+          name: "承認確認情報",
+          exact: true,
+        });
+        await expect(confirmationInput).toBeVisible();
+        const confirmation = await confirmationInput.inputValue();
+        expect(confirmation).toBeTruthy();
+        await checkAccessibility(page, info, "device-approval-confirmation", colorScheme);
+        await approvalDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+
+        await copyPasskey(auth, otherAuth);
+        await confirmDeviceApproval(newPage, confirmation);
+        await waitForEditor(newPage);
+
+        await copyPasskey(otherAuth, auth);
+        const devicesDialog = await openSettings(page);
+        await devicesDialog.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+        const otherDeviceRow = devicesDialog
+          .getByTestId("device-row")
+          .filter({ hasNotText: "この端末" })
+          .filter({ hasText: "承認済み" });
+        await expect(otherDeviceRow).toBeVisible();
+        await otherDeviceRow.getByRole("button", { name: "失効", exact: true }).click();
+
+        const reviewRotation = devicesDialog.getByRole("button", {
+          name: "鍵の更新を確認",
+          exact: true,
+        });
+        await expect(reviewRotation).toBeVisible();
+        await checkAccessibility(page, info, "device-revocation-notice", colorScheme);
+
+        await reviewRotation.click();
+        const rotationDialog = page.getByRole("dialog", {
+          name: "端末失効後の鍵更新",
+          exact: true,
+        });
+        await expect(rotationDialog).toBeVisible();
+        await rotationDialog.getByRole("button", { name: "配布先を確認", exact: true }).click();
+        await expect(
+          rotationDialog.getByText("次の端末に新しい保管庫の鍵を配布します。", { exact: true }),
+        ).toBeVisible();
+        await openRecoveryReissueIfAvailable(rotationDialog);
+        await checkAccessibility(page, info, "device-revocation-rotation", colorScheme);
+        await page.keyboard.press("Escape");
+        await expect(rotationDialog).toBeHidden();
+      } finally {
+        await second.close();
+      }
+    });
+
+    test("ワークスペース共有・招待・メンバーロール変更を検査する", async ({
+      page,
+      browser,
+    }, info) => {
+      test.setTimeout(120000);
+      await registerCloudAccount(page);
+      const memberContext = await newClientContext(browser, {
+        colorScheme,
+        reducedMotion: "reduce",
+      });
+      try {
+        const member = await memberContext.newPage();
+        await member.addInitScript(
+          (theme) => localStorage.setItem("veylo-theme", theme),
+          colorScheme,
+        );
+        await registerCloudAccount(member);
+
+        const ownerSettings = await openWorkspaceSettingsTab(page);
+        await ownerSettings.getByLabel("新しいワークスペース名").fill("共有検証チーム");
+        await ownerSettings
+          .getByRole("button", { name: "ワークスペースを作成", exact: true })
+          .click();
+        await expect(page.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+          "共有検証チーム",
+        );
+        await ownerSettings.getByRole("button", { name: "招待リンクを発行", exact: true }).click();
+        const inviteInput = ownerSettings.getByRole("textbox", {
+          name: "招待リンク",
+          exact: true,
+        });
+        await expect(inviteInput).toBeVisible();
+        const inviteLink = await inviteInput.inputValue();
+        expect(inviteLink).toContain("#invite=");
+        await waitForWorkspaceMembersSettled(ownerSettings);
+        await checkAccessibility(page, info, "workspace-invite-issue", colorScheme);
+        await ownerSettings.getByRole("button", { name: "閉じる", exact: true }).click();
+
+        await member.goto(inviteLink);
+        await member.getByRole("button", { name: "パスキーで開く", exact: true }).click();
+        const inviteDialog = member.getByRole("dialog", {
+          name: "ワークスペースへの招待",
+          exact: true,
+        });
+        await expect(inviteDialog).toBeVisible();
+        await checkAccessibility(member, info, "workspace-invite-accept", colorScheme);
+        await inviteDialog
+          .getByRole("button", { name: "ワークスペースに参加", exact: true })
+          .click();
+        await expect(inviteDialog).toBeHidden();
+        await expect(member.locator('button[aria-label^="ワークスペースを切り替え"]')).toHaveText(
+          "共有検証チーム",
+        );
+
+        const manageDialog = await openWorkspaceSettingsTab(page);
+        const roleSelect = manageDialog.getByRole("combobox", { name: / の権限$/ });
+        await expect(roleSelect).toBeVisible();
+        await expect(manageDialog.getByLabel("メンバーを検索", { exact: true })).toBeVisible();
+        await waitForWorkspaceMembersSettled(manageDialog);
+        await checkAccessibility(page, info, "workspace-member-roles", colorScheme);
+
+        await roleSelect.selectOption("editor");
+        await expect(
+          manageDialog.getByText("メンバーの権限を変更しました", { exact: true }),
+        ).toBeVisible();
+        await waitForWorkspaceMembersSettled(manageDialog);
+        await checkAccessibility(page, info, "workspace-member-role-updated", colorScheme);
+        await manageDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+      } finally {
+        await memberContext.close();
+      }
+    });
+
+    test("アカウント切替・ログアウト・Passkeyロック解除を検査する", async ({ page }, info) => {
+      await page.goto("/");
+      await passkey(page, true);
+      await page.getByRole("button", { name: "新しく始める", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "どこで使いますか？", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "gate-choice", colorScheme);
+
+      await page.getByRole("button", { name: "この端末だけで使う", exact: true }).click();
+      const setupDialog = page.getByRole("dialog", {
+        name: "復旧キーを保管してください",
+        exact: true,
+      });
+      await expect(setupDialog).toBeVisible();
+      await checkAccessibility(page, info, "gate-setup-dialog", colorScheme);
+      const recovery = await setupDialog.getByTestId("recovery-key").innerText();
+      await setupDialog
+        .getByRole("button", { name: "保管したのでパスキーを設定", exact: true })
+        .click();
+      await waitForEditor(page);
+
+      await page.getByRole("button", { name: "ロック", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+      ).toBeVisible();
+      await page.getByText("別の方法を使用", { exact: true }).click();
+      await expect(
+        page.getByRole("button", { name: "別のアカウントでログイン", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "passkey-unlock-local", colorScheme);
+
+      await unlockPasskey(page);
+      await waitForEditor(page);
+      await human(page);
+      await register(page, recovery);
+
+      await page.getByRole("button", { name: "ロック", exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "ログアウトして別のアカウントへ", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "passkey-unlock-cloud", colorScheme);
+
+      await unlockPasskey(page);
+      await waitForEditor(page);
+      const settings = await openSettings(page);
+      await settings.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+      await settings
+        .getByRole("button", { name: "ログアウト（別アカウントへ切り替え）", exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "Veylo を使い始める", exact: true }),
+      ).toBeVisible();
+      await checkAccessibility(page, info, "gate-after-logout", colorScheme);
+    });
+
+    test("モーダル表示中に重畳されたエラー通知のコントラストとフォーカス管理を検査する", async ({
+      page,
+    }, info) => {
+      await page.goto("/");
+      await chooseLocalVault(page);
+      await page.getByRole("button", { name: "閉じる", exact: true }).click();
+      await page.getByRole("button", { name: "戻る", exact: true }).click();
+      await page.getByText("別の方法を使用", { exact: true }).click();
+      const restoreTrigger = page.getByRole("button", {
+        name: "暗号化バックアップから復元",
+        exact: true,
+      });
+      await restoreTrigger.click();
+      const restoreModal = page.getByRole("dialog", { name: "暗号化バックアップから復元" });
+      await expect(restoreModal).toBeVisible();
+      await restoreModal.getByLabel("バックアップファイル").setInputFiles({
+        name: "invalid.veylo",
+        mimeType: "application/json",
+        buffer: Buffer.from("{invalid json"),
+      });
+      await restoreModal.getByLabel("復旧キー", { exact: true }).fill("A".repeat(43));
+      await restoreModal.getByRole("button", { name: "検証して復元", exact: true }).click();
+      const restoreToast = page.getByRole("alert");
+      await expectToastInFront(restoreToast);
+      await expect(restoreModal).toBeVisible();
+      await checkAccessibility(page, info, "modal-restore-error-toast", colorScheme);
+      const dismissRestoreError = page.getByRole("button", { name: "エラーを閉じる", exact: true });
+      await dismissRestoreError.focus();
+      await expect(dismissRestoreError).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(restoreToast).toHaveCount(0);
+      await expect(restoreModal).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(restoreModal).toBeHidden();
+
+      await createVault(page);
+      const settingsTrigger = page.getByRole("button", { name: "設定とセキュリティ", exact: true });
+      await settingsTrigger.click();
+      const settingsModal = page.getByRole("dialog", { name: "設定とセキュリティ", exact: true });
+      await expect(settingsModal).toBeVisible();
+      await settingsModal
+        .getByLabel("復旧キーで確認", { exact: true })
+        .fill("invalid-recovery-key");
+      await settingsModal
+        .getByRole("button", { name: "バックアップを書き出す", exact: true })
+        .click();
+      const settingsToast = page.getByRole("alert");
+      await expectToastInFront(settingsToast);
+      await expect(settingsModal).toBeVisible();
+      await checkAccessibility(page, info, "modal-settings-error-toast", colorScheme);
+      const dismissSettingsError = page.getByRole("button", {
+        name: "エラーを閉じる",
+        exact: true,
+      });
+      await dismissSettingsError.focus();
+      await expect(dismissSettingsError).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(settingsToast).toHaveCount(0);
+      await expect(settingsModal).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(settingsModal).toBeHidden();
+      await expect(settingsTrigger).toBeFocused();
+    });
   });
 }
 

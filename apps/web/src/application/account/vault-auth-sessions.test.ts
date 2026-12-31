@@ -182,7 +182,7 @@ it("allows retry after synchronization times out without losing local data", asy
   expect(useVault.getState().syncStatus).toBe("同期済み");
   expect(await currentDb().queue.count()).toBe(0);
   expect(await currentDb().items.count()).toBe(1);
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
 });
 it("allows logout after synchronization times out without losing local data", async () => {
   await save(createItem());
@@ -203,20 +203,20 @@ it("allows logout after synchronization times out without losing local data", as
   expect(useVault.getState().session).toBeNull();
   expect(await currentDb().queue.count()).toBe(1);
   expect(await currentDb().items.count()).toBe(1);
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
 });
 it("reauthenticates before ending all cloud sessions and retains local keys", async () => {
   useVault.setState({ session: testSession() });
   const fetch = vi.fn(async (_path: string) => Response.json(authOpts));
   vi.stubGlobal("fetch", fetch);
   await disconnect(true);
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual([
     "/api/auth/reauth/options",
     "/api/auth/reauth/verify",
     "/api/sessions/revoke",
   ]);
   expect(useVault.getState()).toMatchObject({ session: null, phase: "open" });
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
 });
 it("keeps the current session when ending all sessions is cancelled", async () => {
   useVault.setState({ session: testSession() });
@@ -247,11 +247,11 @@ it("checks the entire session, handles approval changes and keeps cached data on
   expect(await checkApproval()).toBe(false);
   expect(useVault.getState().session).toBe(pending);
   expect(await checkApproval()).toBe(true);
-  expect(useVault.getState().session).toEqual({ ...pending, approved: true });
+  expect(useVault.getState().session).toStrictEqual({ ...pending, approved: true });
   fetch.mockResolvedValueOnce(Response.json({ error: "SESSION_EXPIRED" }, { status: 401 }));
   expect(await checkApproval()).toBe(false);
   expect(useVault.getState().session).toBeNull();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
 });
 it("discards a key response that arrives after the session ended", async () => {
   const session = testSession();
@@ -328,7 +328,7 @@ it("logs out a mismatched bundle account without binding or replacing local keys
   vi.stubGlobal("fetch", fetch);
   await expect(connect("login")).rejects.toThrow("別のアカウント");
   expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("userId"))?.value).toBeUndefined();
   expect(useVault.getState().session).toBeNull();
 });
@@ -350,7 +350,7 @@ it("logs out a mismatched bound-user account without binding or replacing local 
   vi.stubGlobal("fetch", fetch);
   await expect(connect("login")).rejects.toThrow("別のアカウント");
   expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/logout");
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("userId"))?.value).toBe(foreign);
   expect(useVault.getState().session).toBeNull();
 });
@@ -495,7 +495,7 @@ it("distinguishes valid pending sessions from rejected or expired sessions in ch
   vi.stubGlobal("fetch", fetch);
 
   expect(await checkApproval()).toBe(false);
-  expect(useVault.getState().session).toEqual(pending);
+  expect(useVault.getState().session).toStrictEqual(pending);
   expect(useVault.getState().approvalNotice).toBeUndefined();
 
   expect(await checkApproval()).toBe(false);
@@ -688,7 +688,7 @@ it.for([
     await unlockWithPasskey();
     await expect.poll(() => useVault.getState().syncStatus).toBe("同期済み");
     expect(useVault.getState().phase).toBe("open");
-    expect(challenges).toEqual(["reauth-ch-1", "reauth-ch-2"]);
+    expect(challenges).toStrictEqual(["reauth-ch-1", "reauth-ch-2"]);
     expect(fetch.mock.calls.map(([path]) => path)).not.toContain("/api/devices/grant/options");
   },
 );
@@ -696,6 +696,7 @@ it.for([
 it.for([
   {
     reason: "rotated",
+    expectedError: "Session changed during sync",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi.fn(() => {
         markVerified();
@@ -704,6 +705,7 @@ it.for([
   },
   {
     reason: "offline",
+    expectedError: "Session verification unavailable",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi
         .fn(() => {
@@ -716,6 +718,7 @@ it.for([
   },
   {
     reason: "503",
+    expectedError: "Session verification unavailable",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi
         .fn(() => {
@@ -726,7 +729,7 @@ it.for([
   },
 ])(
   "retains encrypted edits across a $reason session and retries in the same account",
-  async ({ makeProbe }) => {
+  async ({ makeProbe, expectedError }) => {
     await save(createItem());
     const session = testSession();
     useVault.setState({ session });
@@ -741,9 +744,9 @@ it.for([
       "fetch",
       createSessionProbeSyncFetch(probe, events, () => verified),
     );
-    await expect(syncNow()).rejects.toThrow();
+    await expect(syncNow()).rejects.toThrow(expectedError);
     expect(useVault.getState()).toMatchObject({ phase: "open", session });
-    expect(await currentDb().queue.toArray()).toEqual(queued);
+    expect(await currentDb().queue.toArray()).toStrictEqual(queued);
     await syncNow();
     expect(events).toHaveLength(1);
     expect(await currentDb().queue.count()).toBe(0);
@@ -762,9 +765,9 @@ it("retains encrypted edits across an expired session and retries after reattach
     "fetch",
     createSessionProbeSyncFetch(expired, events, () => verified),
   );
-  await expect(syncNow()).rejects.toThrow();
+  await expect(syncNow()).rejects.toThrow(expect.objectContaining({ code: "SESSION_EXPIRED" }));
   expect(useVault.getState()).toMatchObject({ phase: "open", session: null });
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   verified = true;
   useVault.setState({ session });
   await syncNow();
@@ -786,12 +789,12 @@ it("refuses to retry queued edits when the session probe detects a changed accou
     "fetch",
     createSessionProbeSyncFetch(probe, events, () => false),
   );
-  await expect(syncNow()).rejects.toThrow();
+  await expect(syncNow()).rejects.toThrow("Session verification unavailable");
   expect(useVault.getState()).toMatchObject({ phase: "open", session });
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
   expect(useVault.getState().session).toBeNull();
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   expect(events).toHaveLength(0);
 });
 
@@ -806,12 +809,12 @@ it("lets the session lock holder drain sync without accepting an old cookie or l
     await expect(syncNow()).rejects.toBeInstanceOf(TypeError);
     await expect(syncNow()).rejects.toBeInstanceOf(TypeError);
     expect(useVault.getState().session).toBe(session);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys"]);
+    expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/keys"]);
   });
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/me"]);
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/keys", "/api/me"]);
   expect(useVault.getState().session).toBeNull();
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
 });
 
 it("finishes logout when in-flight sync returns 401 during teardown", async () => {
@@ -829,7 +832,7 @@ it("finishes logout when in-flight sync returns 401 during teardown", async () =
   response.resolve(expired());
   await Promise.all([syncing, ending]);
   expect(useVault.getState()).toMatchObject({ phase: "setup", session: null });
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/keys", "/api/logout"]);
+  expect(fetch.mock.calls.map(([path]) => path)).toStrictEqual(["/api/keys", "/api/logout"]);
 });
 
 it("waits for cookie rotation after a delayed invitation 401 without replaying the POST", async () => {
@@ -853,7 +856,7 @@ it("waits for cookie rotation after a delayed invitation 401 without replaying t
   });
   await expect.poll(() => useVault.getState().error).toContain("操作を再試行");
   expect(useVault.getState().session).toBe(session);
-  expect(fetch.mock.calls.map(([path, init]) => [path, requestMethod(init)])).toEqual([
+  expect(fetch.mock.calls.map(([path, init]) => [path, requestMethod(init)])).toStrictEqual([
     [`/api/workspaces/${workspace.id}/invitations`, "POST"],
     ["/api/me", "GET"],
   ]);

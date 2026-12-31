@@ -11,6 +11,7 @@ import { useVault, add, lockVault, isWorkspaceReadOnly } from "@/application/vau
 import { run } from "@/ui/hooks/use-async-action";
 import { PageTree } from "@/ui/pages/page-tree.client";
 import { ActiveTagBar, SidebarTags } from "@/ui/pages/sidebar-tags.client";
+import { TemplateList } from "@/ui/pages/template-list.client";
 import { WorkspaceSwitcher } from "@/ui/pages/workspace-switcher.client";
 import { type SidebarPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
@@ -186,6 +187,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
             toggleFavorites={toggleFavorites}
             allNotesRef={allNotesRef}
           />
+          <TemplateList choose={choose} panel={panel} readOnly={readOnly} />
           <SidebarTags tag={tag} setTag={setTag} clearTag={clearTag} triggerRef={tagTriggerRef} />
         </div>
         <ActiveTagBar tag={tag} clearTag={clearActiveTag} />

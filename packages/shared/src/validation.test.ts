@@ -17,22 +17,24 @@ it("rejects arrays even for schemas whose fields are all optional", () => {
 
 it("retains unknown WebAuthn options and rejects invalid nested objects", () => {
   const options = { challenge: "challenge", extensions: { prf: {} }, future: true };
-  expect(v.parse(authenticationOptionsSchema, options)).toEqual(options);
+  expect(v.parse(authenticationOptionsSchema, options)).toStrictEqual(options);
   expect(
     v.safeParse(authenticationOptionsSchema, { ...options, allowCredentials: [[]] }).success,
   ).toBe(false);
 });
 
 it("preserves string records while rejecting arrays and non-plain objects", () => {
-  expect(v.parse(recordSchema, { constructor: 1, prototype: 2, extra: null })).toEqual({
+  expect(v.parse(recordSchema, { constructor: 1, prototype: 2, extra: null })).toStrictEqual({
     extra: null,
   });
   for (const value of [[], new Date(), new Map()]) {
     expect(v.safeParse(recordSchema, value).success).toBe(false);
   }
-  expect(v.parse(recordSchema, JSON.parse('{"__proto__":{"polluted":true},"ok":1}'))).toEqual({
-    ok: 1,
-  });
+  expect(v.parse(recordSchema, JSON.parse('{"__proto__":{"polluted":true},"ok":1}'))).toStrictEqual(
+    {
+      ok: 1,
+    },
+  );
 });
 
 it("validates UUID and decimal sync cursor boundaries", () => {
@@ -60,7 +62,7 @@ it("drops unsafe WebAuthn keys while keeping ordinary extensions", () => {
   };
   Object.defineProperty(input, "__proto__", { value: { polluted: true }, enumerable: true });
   const output = v.parse(authenticationOptionsSchema, input);
-  expect(output).toEqual({
+  expect(output).toStrictEqual({
     challenge: "challenge",
     future: true,
     allowCredentials: [{ id: "credential", type: "public-key" }],

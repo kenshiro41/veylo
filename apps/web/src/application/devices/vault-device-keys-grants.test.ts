@@ -180,7 +180,7 @@ it("creates and reopens a synced vault completely without PRF using device grant
   const recovery = generateRecoveryKey();
   await createSyncedVault(recovery, "Passkey Without PRF");
   expect(grantServer.getBundle().kdf).toBeNull();
-  expect(grantServer.getBundle().passkeyAccess?.credentials).toEqual([]);
+  expect(grantServer.getBundle().passkeyAccess?.credentials).toStrictEqual([]);
   expect(grantServer.getGrant()).toBeDefined();
   const note = { ...createItem(), title: "Zero-PRF synced note" };
   await save(note);
@@ -331,7 +331,7 @@ it("requires a locally pinned rotation signer even when the passkey can unwrap t
   await expect(claim()).rejects.toThrow("鍵共有元の端末を直接照合");
   await saveDevicePin(store, userId, devicePin(signer));
   const opened = requireValue(await claim());
-  expect(opened).toEqual(vakBytes);
+  expect(opened).toStrictEqual(vakBytes);
   opened.fill(0);
   vakBytes.fill(0);
 

@@ -57,15 +57,26 @@ it.for([
     const load = async ({ digest }: { digest: string }) => segments.get(digest);
 
     const recovered = await openKeyHistory(next, scope, updated.head, load);
-    expect([...recovered.keys()].toSorted((a, b) => a - b)).toEqual([...versions, lastVersion + 1]);
-    expect(await decryptItem(requireValue(recovered.get(1)), draft)).toEqual({ title: "draft" });
+    expect([...recovered.keys()].toSorted((a, b) => a - b)).toStrictEqual([
+      ...versions,
+      lastVersion + 1,
+    ]);
+    expect(await decryptItem(requireValue(recovered.get(1)), draft)).toStrictEqual({
+      title: "draft",
+    });
     const keys = new Map([
       [`${scope.vaultId}:${lastVersion}`, requireValue(recovered.get(lastVersion))],
     ]);
-    expect(await decryptAttachment(keys, attachment)).toEqual(new Uint8Array([1, 2]));
-    await expect(decryptItem(retired, saved)).rejects.toThrow();
-    await expect(openKeyHistory(retired, scope, migrated.head, load)).rejects.toThrow();
-    await expect(openKeyHistory(current, scope, updated.head, load)).rejects.toThrow();
+    expect(await decryptAttachment(keys, attachment)).toStrictEqual(new Uint8Array([1, 2]));
+    await expect(decryptItem(retired, saved)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
+    await expect(openKeyHistory(retired, scope, migrated.head, load)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
+    await expect(openKeyHistory(current, scope, updated.head, load)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
     expect(updated.envelope.data).toHaveLength(64);
   },
 );
@@ -84,18 +95,20 @@ it("rejects a replaced or missing predecessor and can retry against the original
     new Map([[2, currentRaw]]),
   );
   const replacement = await sealKeyHistorySegment(current, root, new Map([[1, random()]]));
-  const variants: (Partial<KeyHistorySegment> | undefined)[] = [
-    undefined,
-    replacement,
-    { ...replacement, head: original.head },
-    { ...original, keyVersions: [1, 1] },
-    { ...original, vaultId: crypto.randomUUID() },
-    { ...original, kind: "personal" },
+  const invalid = { name: "ValiError" };
+  const mismatch = { message: "鍵履歴が一致しません" };
+  const variants: [Partial<KeyHistorySegment> | undefined, typeof mismatch | typeof invalid][] = [
+    [undefined, invalid],
+    [replacement, mismatch],
+    [{ ...replacement, head: original.head }, mismatch],
+    [{ ...original, keyVersions: [1, 1] }, invalid],
+    [{ ...original, vaultId: crypto.randomUUID() }, mismatch],
+    [{ ...original, kind: "personal" }, mismatch],
   ];
-  for (const predecessor of variants) {
+  for (const [predecessor, expectedError] of variants) {
     await expect(
       openKeyHistory(next, scope, updated.head, segmentLoader(updated, predecessor)),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject(expectedError);
   }
 
   const recovered = await openKeyHistory(
@@ -104,5 +117,5 @@ it("rejects a replaced or missing predecessor and can retry against the original
     updated.head,
     segmentLoader(updated, original),
   );
-  expect([...recovered.keys()]).toEqual([2, 1]);
+  expect([...recovered.keys()]).toStrictEqual([2, 1]);
 });

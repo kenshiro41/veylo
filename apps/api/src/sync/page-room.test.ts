@@ -151,7 +151,7 @@ it("reads history, preserves the latest selection and stops broadcasting after u
   await read(pageId, 1);
   const change = mutation();
   await room.webSocketMessage(sender, writeFrame(change));
-  expect(selective.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual([
+  expect(selective.send.mock.calls.map(([data]) => parseMessage(data).type)).toStrictEqual([
     "history",
     "history",
     "history",
@@ -182,17 +182,17 @@ it("delivers a body-only save while the initial selected-page history read is pe
   const change = mutation();
   try {
     await room.webSocketMessage(author, writeFrame(change));
-    expect(author.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+    expect(author.send.mock.calls.map(([data]) => parseMessage(data))).toStrictEqual([
       { type: "saved", mutationId: change.id, version: 1, cursor: 1 },
     ]);
-    expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+    expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toStrictEqual([
       { type: "update", event: syncEvent(change.item) },
     ]);
   } finally {
     releaseHistory.resolve();
     await reading;
   }
-  expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+  expect(reader.send.mock.calls.map(([data]) => parseMessage(data))).toStrictEqual([
     { type: "update", event: syncEvent(change.item) },
     { type: "history", id: readId, history: { events: [], cursor: 0, more: false } },
   ]);
@@ -206,7 +206,7 @@ it("a selective save acknowledges only the version and routes a title independen
   room = scopedRoom([author, same, other]);
   push.mockResolvedValueOnce({ ok: true, event: syncEvent(change.item), navigationPrevious: 0 });
   await room.webSocketMessage(author, writeFrame(change));
-  expect(parseMessage(author.send.mock.calls[0][0])).toEqual({
+  expect(parseMessage(author.send.mock.calls[0][0])).toStrictEqual({
     type: "saved",
     mutationId: change.id,
     version: 1,
@@ -273,11 +273,11 @@ it("WebSocket writes persist before ack and broadcast, and exclude revoked recip
   const change = mutation();
   await room.webSocketMessage(sender, writeFrame(change));
   expect(push).toHaveBeenCalledWith(userId, change, userId);
-  expect(sender.send.mock.calls.map(([data]) => parseMessage(data).type)).toEqual(["ack"]);
+  expect(sender.send.mock.calls.map(([data]) => parseMessage(data).type)).toStrictEqual(["ack"]);
   expect(session).not.toHaveBeenCalled();
   expect(roomMutationVault).toHaveBeenCalledTimes(1);
   const message = parseMessage(peer.send.mock.calls[0][0]);
-  expect(message).toEqual({ type: "event", event: syncEvent(change.item) });
+  expect(message).toStrictEqual({ type: "event", event: syncEvent(change.item) });
   expect(revoked.send).not.toHaveBeenCalled();
   expect(revoked.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
 });
@@ -300,7 +300,7 @@ it("a sender disconnecting during ACK does not suppress delivery to approved pee
     await room.webSocketMessage(sender, writeFrame(change));
     expect(push).toHaveBeenCalledTimes(1);
     expect(sender.send).toHaveBeenCalledTimes(1);
-    expect(parseMessage(requireValue(peer.send.mock.calls[0])[0])).toEqual({
+    expect(parseMessage(requireValue(peer.send.mock.calls[0])[0])).toStrictEqual({
       type: "event",
       event: syncEvent(change.item),
     });
@@ -324,7 +324,7 @@ const notify = (id: string, sessionId: string) =>
   );
 it("HTTP notifications use the same page room and check both sessions before sending a cursor", async () => {
   expect((await notify(pageId, "approved")).status).toBe(204);
-  expect(peer.send.mock.calls.map(([data]) => parseMessage(data))).toEqual([
+  expect(peer.send.mock.calls.map(([data]) => parseMessage(data))).toStrictEqual([
     { type: "sync", pageId, cursor: 42 },
   ]);
   expect(revoked.send).not.toHaveBeenCalled();
@@ -467,7 +467,7 @@ it("logs only fixed failure codes for WebSocket writes, broadcasts and connectio
     expect(peer.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
     room.webSocketError(sender, failure);
     expect(sender.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
-    expect(logged.mock.calls.map(([entry]): unknown => JSON.parse(String(entry)))).toEqual([
+    expect(logged.mock.calls.map(([entry]): unknown => JSON.parse(String(entry)))).toStrictEqual([
       expect.objectContaining({
         level: "error",
         operation: "ws_push",

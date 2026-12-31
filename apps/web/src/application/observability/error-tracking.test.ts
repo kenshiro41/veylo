@@ -104,7 +104,7 @@ it("enables PostHog Error Tracking only in production with a valid project key a
   expect(config.disable_persistence).toBe(true);
   expect(config.disable_external_dependency_loading).toBe(true);
   expect(config.person_profiles).toBe("never");
-  expect(config.capture_exceptions).toEqual({
+  expect(config.capture_exceptions).toStrictEqual({
     capture_unhandled_errors: true,
     capture_unhandled_rejections: true,
     capture_console_errors: false,
@@ -269,7 +269,7 @@ it("classifies IndexedDB, Crypto, Service Worker, and Sync errors with fixed saf
   await captureFrontendException(new Error("WebSocket の同期がタイムアウトしました"));
   await captureFrontendException(new Error("添付データの差し替えを検出しました"));
 
-  expect(sentCodes()).toEqual([
+  expect(sentCodes()).toStrictEqual([
     ["indexeddb", "idb_save", "IDB_QUOTA_EXCEEDED"],
     ["indexeddb", "idb_save", "IDB_TRANSACTION_FAILED"],
     ["indexeddb", "backup_export", "BACKUP_EXPORT_FAILED"],

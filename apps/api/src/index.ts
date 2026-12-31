@@ -27,6 +27,7 @@ import { handleError } from "./http/error-handler";
 import { requestMiddleware } from "./http/request-middleware";
 import { getPublicShare, shareRoutes } from "./shares/share-routes";
 import { syncRoutes } from "./sync/sync-routes";
+import { drainTrashAttachments } from "./sync/trash-gc";
 import { workspacesRoutes } from "./workspaces/workspaces-routes";
 export type { Env } from "./context";
 export { PageRoom } from "./sync/page-room";
@@ -99,6 +100,7 @@ app.get("/api/me", async (c) => {
 export async function scheduled(_controller: ScheduledController, env: Env) {
   await new D1AccountRepository(env.DB).removeExpiredAuthData();
   await processErasures(env);
+  await drainTrashAttachments(env);
 }
 app.route("/", authRoutes);
 app.route("/", workspacesRoutes);

@@ -1,7 +1,7 @@
 .handle {
   position: fixed;
   inset-block: 0;
-  inset-inline-start: var(--sidebar-width);
+  inset-inline-start: calc(var(--sidebar-width) + var(--safe-area-left, 0px));
   transform: translateX(-50%);
   width: 10px;
   height: auto;

@@ -8,8 +8,15 @@ const SW_PARTS = [
   "fetch.js",
 ] as const;
 
+export function readServiceWorkerParts() {
+  return SW_PARTS.map((file) => {
+    const url = new URL(`./sw/${file}`, import.meta.url);
+    return { url, source: readFileSync(url, "utf8") };
+  });
+}
+
 export function renderServiceWorkerBody(): string {
-  return SW_PARTS.map((file) =>
-    readFileSync(new URL(`./sw/${file}`, import.meta.url), "utf8").trim(),
-  ).join("\n");
+  return readServiceWorkerParts()
+    .map(({ source }) => source.trim())
+    .join("\n");
 }

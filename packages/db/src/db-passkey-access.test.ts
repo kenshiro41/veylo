@@ -172,7 +172,7 @@ it("allows revoking a PRF credential when a non-PRF passkey remains without revo
   expect(await db.addPasskey(bundle.id, nonPrf)).toBe(true);
   const current = requireValue(await db.account(bundle.id));
   expect(await db.revokePasskey(bundle.id, credential.id, current)).toBe(true);
-  expect((await db.account(bundle.id))?.bundle.passkeyAccess?.credentials).toEqual([]);
+  expect((await db.account(bundle.id))?.bundle.passkeyAccess?.credentials).toStrictEqual([]);
   expect((await db.deviceById(bundle.id, deviceId))?.status).toBe("approved");
 });
 

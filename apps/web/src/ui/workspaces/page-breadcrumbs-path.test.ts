@@ -15,10 +15,10 @@ it("reuses the hierarchy index for unchanged items and page selection changes", 
   });
   const select = createPagePathSelector();
   const path = select({ items, selected: child.id });
-  expect(path.map((page) => page.title)).toEqual(["Root", "Child"]);
+  expect(path.map((page) => page.title)).toStrictEqual(["Root", "Child"]);
   reads = 0;
   expect(select({ items, selected: child.id })).toBe(path);
-  expect(select({ items, selected: root.id }).map((page) => page.title)).toEqual(["Root"]);
+  expect(select({ items, selected: root.id }).map((page) => page.title)).toStrictEqual(["Root"]);
   expect(reads).toBe(0);
 });
 
@@ -33,11 +33,11 @@ it("preserves the path through body updates and refreshes it when hierarchy meta
     select({ items: [{ ...root, title: "Renamed" }, edited], selected: child.id }).map(
       (page) => page.title,
     ),
-  ).toEqual(["Renamed", "Child"]);
+  ).toStrictEqual(["Renamed", "Child"]);
   expect(
     select({ items: [root, { ...edited, parentId: null }], selected: child.id }).map(
       (page) => page.title,
     ),
-  ).toEqual(["Child"]);
-  expect(select({ items: [], selected: null })).toEqual([]);
+  ).toStrictEqual(["Child"]);
+  expect(select({ items: [], selected: null })).toStrictEqual([]);
 });

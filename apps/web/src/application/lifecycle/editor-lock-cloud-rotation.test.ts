@@ -342,7 +342,9 @@ it("persists pendingRotation across response loss, offline mode, and restart, th
 
     // Return online and unlock: reconciles via GET /api/keys and opens directly in V2.
     online = true;
-    await expect(openVault(recovery)).rejects.toThrow();
+    await expect(openVault(recovery)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
     await openVault(nextRecoveryKey);
     const reopenedStore = requireValue(activeStore());
     expect(useVault.getState().phase).toBe("open");

@@ -71,7 +71,7 @@ it("rejects invalid deviceProof on login and reauth before touching credential c
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   const wrongPurpose = await makeDeviceProof("reauth", "challenge", deviceId, enrolled);
   expect(
     (
@@ -135,7 +135,7 @@ it("handles wiped local keys and revoked-race safely in login/options and login/
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.advanceCounter).not.toHaveBeenCalled();
 });
 
@@ -218,7 +218,7 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
   accounts.addPasskey.mockResolvedValueOnce(true);
   expect(
     await result(await call("/auth/passkeys/verify", bareResponse, "POST", authHeaders)),
-  ).toEqual({ status: 201, body: { ok: true } });
+  ).toStrictEqual({ status: 201, body: { ok: true } });
   expect(webauthn.verifyRegistrationResponse).toHaveBeenLastCalledWith(
     expect.objectContaining({ response: bareResponse }),
   );
@@ -254,7 +254,7 @@ it("accepts both bare RegistrationResponseJSON and named wrapper in /auth/passke
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 201, body: { ok: true } });
+  ).toStrictEqual({ status: 201, body: { ok: true } });
   expect(accounts.addPasskey).toHaveBeenLastCalledWith(
     userId,
     expect.objectContaining({ id: "cred-named", name: "My Key", deviceType: "multiDevice" }),
@@ -300,9 +300,9 @@ it("registers a synced account only with a recovery public key and a valid self-
         deviceGrant: { ...deviceGrant, signature: "A".repeat(86) },
       }),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   expect(accounts.register).not.toHaveBeenCalled();
-  expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toEqual({
+  expect(await result(await register({ deviceGrant, recoveryPublicKey }))).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -384,7 +384,7 @@ it.for([
           authHeaders,
         ),
       ),
-    ).toEqual({ status: responseStatus, body: { error } });
+    ).toStrictEqual({ status: responseStatus, body: { error } });
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
     expect(accounts.rotateSession).not.toHaveBeenCalled();
   },
@@ -404,9 +404,12 @@ it("reauthenticates an enrolled device only after the credential counter advance
   const reauth = () =>
     call("/auth/reauth/verify", { response: authResponse, deviceProof }, "POST", authHeaders);
   accounts.rotateSession.mockResolvedValueOnce(false);
-  expect(await result(await reauth())).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(await result(await reauth())).toStrictEqual({
+    status: 409,
+    body: { error: "AUTH_RETRY" },
+  });
   expect(cookies()).not.toContain("veylo_session=");
-  expect(await result(await reauth())).toEqual({ status: 200, body: { ok: true } });
+  expect(await result(await reauth())).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.rotateSession).toHaveBeenCalledWith(
     expect.objectContaining({
       userId,
@@ -437,13 +440,13 @@ it("reuses an enrolled login device only with a cookie for the same account", as
       Cookie: "veylo_challenge=x; veylo_device=tok",
     });
   accounts.deviceByTokenHash.mockResolvedValueOnce({ ...device, userId: crypto.randomUUID() });
-  expect(await result(await login())).toEqual({
+  expect(await result(await login())).toStrictEqual({
     status: 409,
     body: { error: "DEVICE_SWITCH_RETRY" },
   });
   expect(accounts.advanceCounter).not.toHaveBeenCalled();
   accounts.deviceByTokenHash.mockResolvedValueOnce(device);
-  expect(await result(await login())).toEqual({
+  expect(await result(await login())).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -504,7 +507,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
     "POST",
     { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
   );
-  expect(await result(resReuse.clone())).toEqual({
+  expect(await result(resReuse.clone())).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -521,7 +524,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "DEVICE_SWITCH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "DEVICE_SWITCH_RETRY" } });
 
   // Revoked token for current user prunes only that user and preserves tokB.
   accounts.devicesByTokenHashes.mockResolvedValueOnce([rowB, { ...rowA, status: "revoked" }]);
@@ -534,7 +537,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(cookies()).toContain(`veylo_device=${tokB};`);
 
   // Unknown deviceProof.deviceId != ch.deviceId checks signature then returns AUTH_RETRY.
@@ -551,7 +554,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         { Cookie: `veylo_challenge=x; veylo_device=${tokB}.${tokA}` },
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
 
   // Active-only revocation check in session-middleware inspects index 0 of veylo_device.
   accounts.session.mockResolvedValue(undefined);
@@ -562,7 +565,7 @@ it("supports multi-account veylo_device cookies across unscoped login, promotion
         Cookie: `veylo_session=expired; veylo_device=${tokB}.${tokA}`,
       }),
     ),
-  ).toEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
+  ).toStrictEqual({ status: 401, body: { error: "SESSION_EXPIRED" } });
   expect(accounts.deviceByTokenHash).toHaveBeenLastCalledWith(hashB);
 
   // login/options multi-token filtering, revoked skipping, foreign skipping, legacy null signPublicKey reuse, knownDeviceId mismatch, and >16 token cap.

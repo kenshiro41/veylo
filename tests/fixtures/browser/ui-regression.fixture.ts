@@ -36,7 +36,7 @@ export async function prepareSavedSample(page: Page, mobile: boolean) {
   await title.fill(sample);
   await title.blur();
   await expect(title).toHaveValue(sample);
-  await expect(page.getByRole("main").getByText(sample, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("breadcrumbs").getByText(sample, { exact: true })).toBeVisible();
   await expect(status).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(title).toBeEditable();
@@ -108,7 +108,8 @@ export async function savePageTitleAndBody(
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.press("Backspace");
   }
-  await page.keyboard.type(body);
+  await page.keyboard.insertText(body);
+  await expect(editor).toContainText(body);
   await page.evaluate(() => window.dispatchEvent(new Event("veylo:flush")));
   return waitForSavedRevision(page, pageId, revAfterTitle);
 }

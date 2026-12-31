@@ -19,6 +19,7 @@ import { useVault } from "@/application/vault.client";
 import Document from "@/ui/editor/document.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
+import { useVirtualKeyboardOpen } from "@/ui/hooks/use-visual-viewport";
 import { isQuickOpenShortcut, quickOpenShortcutHint } from "@/ui/pages/quick-open-model";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type OpenPanel, type SidebarPanel } from "@/ui/panel";
@@ -43,49 +44,6 @@ type WorkspaceProps = {
 };
 
 const compactQuery = "(max-width: 960px)";
-const VIRTUAL_KEYBOARD_INSET_PX = 120;
-const ORIENTATION_WIDTH_DELTA_PX = 20;
-const PINCH_ZOOM_SCALE_THRESHOLD = 1.05;
-
-function readViewportKeyboardOpen(baseline: { width: number; height: number }): boolean {
-  const width = window.innerWidth;
-  const vv = window.visualViewport;
-  const scale = vv?.scale ?? 1;
-  const zoomed = scale > PINCH_ZOOM_SCALE_THRESHOLD;
-  const vvHeight = (vv?.height ?? window.innerHeight) * scale;
-  const fullHeight = zoomed ? window.innerHeight : Math.max(window.innerHeight, vvHeight);
-  if (baseline.width === 0 || Math.abs(width - baseline.width) > ORIENTATION_WIDTH_DELTA_PX) {
-    baseline.width = width;
-    baseline.height = fullHeight;
-  } else if (!zoomed && fullHeight > baseline.height) {
-    baseline.height = fullHeight;
-  }
-  const inset = Math.max(window.innerHeight - vvHeight, baseline.height - vvHeight);
-  return inset >= VIRTUAL_KEYBOARD_INSET_PX;
-}
-
-function useVirtualKeyboardViewport(enabled: boolean): boolean {
-  const [open, setOpen] = useState(false);
-  const baselineRef = useRef({ width: 0, height: 0 });
-  useEffect(() => {
-    if (!enabled) {
-      baselineRef.current.width = 0;
-      baselineRef.current.height = 0;
-      return;
-    }
-    const update = () => {
-      setOpen(readViewportKeyboardOpen(baselineRef.current));
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("resize", update);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("resize", update);
-    };
-  }, [enabled]);
-  return enabled && open;
-}
 
 function useSidebarMenu() {
   const compact = useMediaQuery(compactQuery);
@@ -268,7 +226,7 @@ export default function Workspace(props: WorkspaceProps) {
   const { sidebar, menu, choose, openPanel, openQuickOpen, followLink, reviewRotation, style } =
     useWorkspaceLayout(props);
   const { compact, menuOpen, store } = menu;
-  const virtualKeyboardOpen = useVirtualKeyboardViewport(compact);
+  const virtualKeyboardOpen = useVirtualKeyboardOpen(compact);
   useSidebarSwipe({
     enabled: compact,
     menuOpen,
@@ -322,8 +280,8 @@ export default function Workspace(props: WorkspaceProps) {
 function selectDocumentItem(state: ReturnType<typeof useVault.getState>) {
   const selected = state.items.find((item) => item.id === state.selected);
   if (!selected) return;
-  const { id, title, icon, favorite, locked, parentId } = selected;
-  return { id, title, icon, favorite, locked, parentId };
+  const { id, title, icon, favorite, locked, template, parentId } = selected;
+  return { id, title, icon, favorite, locked, template, parentId };
 }
 function WorkspaceDocument({
   compact,

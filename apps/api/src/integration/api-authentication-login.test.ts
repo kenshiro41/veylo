@@ -42,7 +42,7 @@ it("returns a conflict during login when device key enrollment loses the race", 
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
+  ).toStrictEqual({ status: 409, body: { error: "DEVICE_APPROVAL_CONFLICT" } });
   expect(accounts.enrollDeviceKey).toHaveBeenCalledTimes(1);
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
   expect(accounts.rotateSession).not.toHaveBeenCalled();
@@ -70,7 +70,7 @@ it("replaces the previous session for known approved devices and enrolls legacy 
         authHeaders,
       ),
     ),
-  ).toEqual({
+  ).toStrictEqual({
     status: 200,
     body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
   });
@@ -122,7 +122,7 @@ it("rejects a valid passkey for another account before replacing browser authori
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
   expect(accounts.addDevice).not.toHaveBeenCalled();
   expect(accounts.removeSession).not.toHaveBeenCalled();
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
@@ -157,7 +157,7 @@ it("allows a revoked browser to log in as a new pending device without restoring
         authHeaders,
       ),
     ),
-  ).toEqual({
+  ).toStrictEqual({
     status: 200,
     body: {
       userId,
@@ -195,7 +195,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
       "User-Agent": chromeUserAgent,
     },
   );
-  expect(await result(response.clone())).toEqual({
+  expect(await result(response.clone())).toStrictEqual({
     status: 200,
     body: {
       userId,
@@ -221,7 +221,7 @@ it("creates pending devices when no cookie is present and fails if persistence c
     "POST",
     authHeaders,
   );
-  expect(await result(blocked)).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  expect(await result(blocked)).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.addDevice).toHaveBeenLastCalledWith(
     expect.objectContaining({ name: "OS不明 · ブラウザ不明" }) as unknown,
   );

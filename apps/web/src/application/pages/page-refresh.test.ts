@@ -77,9 +77,9 @@ it("only advances versions beyond loaded pages without pending or dirty edits", 
       deleted: false,
     });
   }
-  expect((await navigationAhead(runtime, store, vaultId)).map((event) => event.page.id)).toEqual([
-    ahead.id,
-  ]);
+  expect(
+    (await navigationAhead(runtime, store, vaultId)).map((event) => event.page.id),
+  ).toStrictEqual([ahead.id]);
 });
 
 it("removes deleted pages and displays metadata-only pages without loading their bodies", async () => {
@@ -91,7 +91,7 @@ it("removes deleted pages and displays metadata-only pages without loading their
   await navigation(added);
   await refresh(() => removed);
   expect(useVault.getState().items).toMatchObject([{ id: added.id, blocks: [] }]);
-  expect(useVault.getState().uncachedPages).toEqual(new Set([added.id]));
+  expect(useVault.getState().uncachedPages).toStrictEqual(new Set([added.id]));
   expect(ensurePageDocument).not.toHaveBeenCalled();
 });
 
@@ -107,7 +107,7 @@ it("hides unconfirmed viewer drafts without deleting the outbox", async () => {
   await store.items.put(confirmed);
   await store.save(row(createItem()).item);
   await refresh();
-  expect(refreshPage.mock.calls.map(([entry]) => entry.id)).toEqual([confirmed.id]);
+  expect(refreshPage.mock.calls.map(([entry]) => entry.id)).toStrictEqual([confirmed.id]);
   expect(await store.queueByVault(vaultId)).toHaveLength(1);
 });
 
@@ -139,5 +139,5 @@ it("prunes absent pages only through the sequence observed at read start", async
     });
   }
   await refresh();
-  expect([...runtime.loadedPages.keys()]).toEqual([kept.id]);
+  expect([...runtime.loadedPages.keys()]).toStrictEqual([kept.id]);
 });

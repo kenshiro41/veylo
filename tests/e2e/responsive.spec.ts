@@ -484,10 +484,10 @@ async function checkDropdownSize(
   await expect(input).not.toHaveCSS("outline-style", "none");
   for (const text of ["", query]) {
     await input.fill(text);
-    await expect(input).toHaveCSS(
-      "font-size",
-      await option.evaluate((el) => getComputedStyle(el).fontSize),
-    );
+    const expectedFontSize = hasTouch
+      ? "16px"
+      : await option.evaluate((el) => getComputedStyle(el).fontSize);
+    await expect(input).toHaveCSS("font-size", expectedFontSize);
     type RectBounds = { x: number; width: number; height: number };
     const measured: { bounds: { search: RectBounds; option: RectBounds } | null } = {
       bounds: null,

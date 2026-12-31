@@ -39,7 +39,7 @@ describe("attachment-file pure utilities", () => {
     ["HTML", asciiBytes("<!DOCTYPE html><html><body>x</body></html>"), { kind: "html" }],
     ["Unknown text", asciiBytes("hello world"), { kind: "unknown" }],
   ] as const)("sniffs magic bytes for %s", ([_label, bytes, expected]) => {
-    expect(sniffAttachmentHeader(bytes)).toEqual(expected);
+    expect(sniffAttachmentHeader(bytes)).toStrictEqual(expected);
   });
 
   it.for([
@@ -79,8 +79,8 @@ describe("attachment-file pure utilities", () => {
   });
 
   it("scales dimensions, formats sizes, replaces extensions, and sanitizes download names", () => {
-    expect(computeScaledDimensions(4000, 2000, 2000)).toEqual({ width: 2000, height: 1000 });
-    expect(computeScaledDimensions(800, 600, 2000)).toEqual({ width: 800, height: 600 });
+    expect(computeScaledDimensions(4000, 2000, 2000)).toStrictEqual({ width: 2000, height: 1000 });
+    expect(computeScaledDimensions(800, 600, 2000)).toStrictEqual({ width: 800, height: 600 });
     expect(replaceFileExtension("photo.heic", ".jpg")).toBe("photo.jpg");
     expect(replaceFileExtension("capture", "jpg")).toBe("capture.jpg");
     expect(formatByteSize(512)).toBe("512 B");
@@ -114,15 +114,15 @@ describe("createAttachmentUrlPool", () => {
     expect(resolveUrl).toHaveBeenCalledTimes(1);
 
     pool.releaseValue("veylo-file:a");
-    expect(revoked).toEqual([]);
+    expect(revoked).toStrictEqual([]);
     pool.releaseValue("veylo-file:a");
-    expect(revoked).toEqual(["blob:veylo-file:a:1"]);
+    expect(revoked).toStrictEqual(["blob:veylo-file:a:1"]);
 
     // Subsequent acquire after release re-resolves cleanly.
     const third = await pool.acquire("veylo-file:a");
     expect(third).toBe("blob:veylo-file:a:2");
     pool.release();
-    expect(revoked).toEqual(["blob:veylo-file:a:1", "blob:veylo-file:a:2"]);
+    expect(revoked).toStrictEqual(["blob:veylo-file:a:1", "blob:veylo-file:a:2"]);
   });
 
   it("evicts failed resolutions so retries work and revokes URLs resolved after pool release", async () => {
@@ -145,6 +145,6 @@ describe("createAttachmentUrlPool", () => {
     pool.release();
     pending.resolve("blob:late");
     expect(await late).toBe("blob:late");
-    expect(revoked).toEqual(["blob:recovered", "blob:late"]);
+    expect(revoked).toStrictEqual(["blob:recovered", "blob:late"]);
   });
 });

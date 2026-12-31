@@ -38,18 +38,18 @@ it("upgrades offline edits and attachments after rotation when upload is interru
   expect((await currentDb().attachments.get(original.id))?.uploaded).toBe(0);
   failState.fail = false;
   await syncNow();
-  expect(postedKeyVersions).toEqual([2]);
+  expect(postedKeyVersions).toStrictEqual([2]);
   expect(events).toHaveLength(1);
   expect(await currentDb().queue.count()).toBe(0);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
   const stored = requireValue(await currentDb().attachments.get(original.id));
   expect(stored).toMatchObject({
     uploaded: 1,
     asset: { id: original.id, keyVersion: 2 },
   });
-  expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
-    new Uint8Array([7, 8, 9]),
-  );
+  expect(
+    await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset),
+  ).toStrictEqual(new Uint8Array([7, 8, 9]));
 });
 it("upgrades offline edits and preserves already-uploaded attachments after rotation", async () => {
   const { item, original, next, events, postedKeyVersions, fetch } =
@@ -59,18 +59,18 @@ it("upgrades offline edits and preserves already-uploaded attachments after rota
   expect((await currentDb().queue.toArray())[0].item.keyVersion).toBe(1);
   await openVault(initial.recoveryKey);
   await syncNow();
-  expect(postedKeyVersions).toEqual([2]);
+  expect(postedKeyVersions).toStrictEqual([2]);
   expect(events).toHaveLength(1);
   expect(await currentDb().queue.count()).toBe(0);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
   const stored = requireValue(await currentDb().attachments.get(original.id));
   expect(stored).toMatchObject({
     uploaded: 1,
     asset: { id: original.id, keyVersion: 1 },
   });
-  expect(await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset)).toEqual(
-    new Uint8Array([7, 8, 9]),
-  );
+  expect(
+    await decryptAttachment(await unlock(next, initial.recoveryKey), stored.asset),
+  ).toStrictEqual(new Uint8Array([7, 8, 9]));
   expect(countFilePutCalls(fetch.mock.calls)).toBe(0);
 });
 it("recovers an unacknowledged old-key write through a conflict after rotation", async () => {
@@ -89,14 +89,14 @@ it("recovers an unacknowledged old-key write through a conflict after rotation",
   await syncNow();
   await openVault(initial.recoveryKey);
   await syncNow();
-  expect(posted).toEqual([
+  expect(posted).toStrictEqual([
     { keyVersion: 2, baseVersion: 0 },
     { keyVersion: 2, baseVersion: 1 },
   ]);
   expect(events).toHaveLength(2);
   expect(await currentDb().queue.count()).toBe(0);
   expect(await currentDb().conflicts.count()).toBe(0);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
   expect(await currentDb().items.get(item.id)).toMatchObject({
     version: 2,
     item: { keyVersion: 2 },

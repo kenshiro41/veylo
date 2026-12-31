@@ -69,7 +69,7 @@ it("verifies verification code and signed ECDH grant when approving a pending de
         grant,
       }),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
   accounts.approveDevice.mockResolvedValueOnce(true);
   expect(
     await result(
@@ -79,7 +79,7 @@ it("verifies verification code and signed ECDH grant when approving a pending de
         grant,
       }),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.approveDevice).toHaveBeenCalledWith(userId, pendingId, {
     approverDeviceId: deviceId,
     targetKeyFingerprint: pending.fingerprint,
@@ -107,7 +107,7 @@ it("verifies verification code and signed ECDH grant when approving a pending de
         grant,
       }),
     ),
-  ).toEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
+  ).toStrictEqual({ status: 403, body: { error: "DEVICE_KEY_MISMATCH" } });
 });
 
 it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", async () => {
@@ -122,7 +122,7 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
   });
   const grant = await signedSelfGrant(pair);
   accounts.upsertSelfGrant.mockResolvedValueOnce(true);
-  expect(await result(await call("/devices/grant/self", { grant }))).toEqual({
+  expect(await result(await call("/devices/grant/self", { grant }))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -134,6 +134,21 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
     challenge: "claim-ch",
   });
   const { deviceProof } = await makeDeviceProof("device-grant", "claim-ch", deviceId, pair);
+  accounts.deviceById.mockResolvedValueOnce({
+    id: deviceId,
+    userId,
+    status: "revoked",
+    signPublicKey: pair.signPublicKey,
+    encryptPublicKey: pair.encryptPublicKey,
+    keyFingerprint: pair.fingerprint,
+  });
+  expect(
+    await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
+  ).toMatchObject({
+    status: 403,
+    body: { error: "DEVICE_APPROVAL_REQUIRED" },
+  });
+  expect(accounts.getDeviceGrant).not.toHaveBeenCalled();
   const attacker = await makeDeviceProof("device-grant", "claim-ch", deviceId);
   expect(
     (await call("/devices/grant/claim", { deviceProof: attacker.deviceProof }, "POST", authHeaders))
@@ -145,7 +160,7 @@ it("requires ECDSA deviceProof on grant/claim and accepts valid self-grant", asy
   });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 200,
     body: { grant, approverSignPublicKey: pair.signPublicKey },
   });
@@ -167,10 +182,12 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
     session: { ...session, reauthAt: Date.now() - REAUTH_LIFETIME - 1000 },
     device: { id: deviceId, status: "approved" },
   });
-  expect(await result(await call("/devices/grant/options", {}, "POST", authHeaders))).toEqual({
-    status: 403,
-    body: { error: "REAUTH_REQUIRED" },
-  });
+  expect(await result(await call("/devices/grant/options", {}, "POST", authHeaders))).toStrictEqual(
+    {
+      status: 403,
+      body: { error: "REAUTH_REQUIRED" },
+    },
+  );
 
   const { deviceProof } = await makeDeviceProof("device-grant", "claim-ch", deviceId, pair);
   accounts.session.mockResolvedValueOnce({
@@ -179,7 +196,7 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
   });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 403,
     body: { error: "REAUTH_REQUIRED" },
   });
@@ -207,7 +224,7 @@ it("rejects stale reauth on grant/options and grant/claim even with a valid ECDS
   });
   expect(
     await result(await call("/devices/grant/claim", { deviceProof }, "POST", authHeaders)),
-  ).toEqual({
+  ).toStrictEqual({
     status: 200,
     body: { grant, approverSignPublicKey: pair.signPublicKey },
   });

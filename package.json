@@ -1,6 +1,6 @@
 {
   "name": "veylo",
-  "version": "0.1.151",
+  "version": "0.1.157",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -39,6 +39,8 @@
     "check:release": "bun run ci && bun audit && bun run check:unused && bun run check:duplicates && bun run check:duplicates:tests && bun run test:coverage && bun run test:e2e && bun run test:ui:a11y && bun run test:release:preview && bun run cf deploy --dry-run",
     "ci": "bun run check:static && bun run test:mutation:runner && bun run test:deploy && bun run test:cloudflare && bun run test:security-audit && bun run test:performance:report",
     "test:e2e": "bun run --bun playwright test --project=e2e",
+    "test:e2e:webkit": "bun run --bun playwright test --project=e2e-webkit",
+    "test:e2e:firefox": "bun run --bun playwright test --project=e2e-firefox",
     "test:pwa": "bun run build && bun run test:preview --project=pwa",
     "test:release:preview": "bun run build && bun run test:preview --update-snapshots=none",
     "db:generate": "bun run --bun drizzle-kit generate",
@@ -97,9 +99,9 @@
   },
   "packageManager": "bun@1.5.0",
   "catalog": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vitest": "5.1.2",
-    "vite-plus": "1.11.1",
+    "vite-plus": "1.12.0",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",

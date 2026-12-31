@@ -34,13 +34,19 @@ it("encrypts and decrypts the account display name bound to the account ID", asy
   expect(await decryptAccountDisplayName(first.bundle, first.keys, null)).toBeUndefined();
   expect(await decryptAccountDisplayName(first.bundle, first.keys, undefined)).toBeUndefined();
   // Cross-account decryption must fail due to both different VMK and AAD account ID binding.
-  await expect(decryptAccountDisplayName(second.bundle, second.keys, encrypted)).rejects.toThrow();
+  await expect(decryptAccountDisplayName(second.bundle, second.keys, encrypted)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   await expect(
     decryptAccountDisplayName({ ...first.bundle, id: second.bundle.id }, first.keys, encrypted),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   // Invalid display names are rejected before encryption.
-  await expect(encryptAccountDisplayName(first.bundle, first.keys, "   ")).rejects.toThrow();
-  await expect(encryptAccountDisplayName(first.bundle, first.keys, "alice\nbob")).rejects.toThrow();
+  await expect(encryptAccountDisplayName(first.bundle, first.keys, "   ")).rejects.toThrow(
+    "アカウント表示名を入力してください",
+  );
+  await expect(encryptAccountDisplayName(first.bundle, first.keys, "alice\nbob")).rejects.toThrow(
+    "アカウント表示名に制御文字は使用できません",
+  );
 });
 
 it("decrypts an existing encrypted display name after personal VMK rotation", async () => {
@@ -71,22 +77,26 @@ it("encrypts and decrypts personal avatar ref and binary with account and size b
     mimeType: "image/png",
     revision: 1,
   });
-  expect(await decryptAccountAvatarRef(first.bundle, first.keys, ref)).toEqual({
+  expect(await decryptAccountAvatarRef(first.bundle, first.keys, ref)).toStrictEqual({
     avatarId,
     mimeType: "image/png",
     revision: 1,
   });
-  await expect(decryptAccountAvatarRef(second.bundle, second.keys, ref)).rejects.toThrow();
+  await expect(decryptAccountAvatarRef(second.bundle, second.keys, ref)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 
   const asset = await encryptAccountAvatar(first.bundle, first.keys, avatarBytes, avatarId);
-  expect(await decryptAccountAvatar(first.bundle, first.keys, asset)).toEqual(avatarBytes);
-  await expect(decryptAccountAvatar(second.bundle, second.keys, asset)).rejects.toThrow();
+  expect(await decryptAccountAvatar(first.bundle, first.keys, asset)).toStrictEqual(avatarBytes);
+  await expect(decryptAccountAvatar(second.bundle, second.keys, asset)).rejects.toThrow(
+    "アバターの保管庫が一致しません",
+  );
   await expect(
     decryptAccountAvatar({ ...first.bundle, id: second.bundle.id }, first.keys, asset),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   await expect(
     encryptAccountAvatar(first.bundle, first.keys, new Uint8Array(128 * 1024 + 1)),
-  ).rejects.toThrow();
+  ).rejects.toThrow("アバター画像は128KB以内の有効な画像にしてください");
   first.vakBytes.fill(0);
   second.vakBytes.fill(0);
 });
@@ -121,7 +131,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       { workspaceId: ws1.id, userId: owner.bundle.id, keyVersion: 1, revision: 1, ciphertext },
       1,
     ),
-  ).toEqual({ displayName: "田中 太郎", avatarId, avatarMime: "image/png" });
+  ).toStrictEqual({ displayName: "田中 太郎", avatarId, avatarMime: "image/png" });
 
   expect(
     await decryptWorkspaceMemberAvatar(
@@ -135,7 +145,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       },
       avatarAsset,
     ),
-  ).toEqual(avatarBytes);
+  ).toStrictEqual(avatarBytes);
 
   // Cross-workspace replay rejected
   await expect(
@@ -144,7 +154,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       { workspaceId: ws2.id, userId: owner.bundle.id, keyVersion: 1, revision: 1, ciphertext },
       1,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 
   // Impersonation (substituting userId) rejected
   await expect(
@@ -153,7 +163,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       { workspaceId: ws1.id, userId: otherUser, keyVersion: 1, revision: 1, ciphertext },
       1,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   await expect(
     decryptWorkspaceMemberAvatar(
       owner.keys,
@@ -166,7 +176,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       },
       avatarAsset,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 
   // Revision replay rejected
   await expect(
@@ -175,7 +185,7 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       { workspaceId: ws1.id, userId: owner.bundle.id, keyVersion: 1, revision: 2, ciphertext },
       1,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 
   // After workspace key rotation, old generation profile is rejected and old profile subkey is not derived
   const rotatedWs1 = await rotateWorkspace(owner.bundle, owner.keys, ws1);
@@ -190,13 +200,13 @@ it("derives purpose-separated workspace profile keys and rejects cross-workspace
       { workspaceId: ws1.id, userId: owner.bundle.id, keyVersion: 1, revision: 1, ciphertext },
       2,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow("旧世代の共有プロフィールは復号できません");
   await expect(
     decryptWorkspaceMemberProfile(
       rotatedKeys,
       { workspaceId: ws1.id, userId: owner.bundle.id, keyVersion: 2, revision: 1, ciphertext },
       2,
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   owner.vakBytes.fill(0);
 });

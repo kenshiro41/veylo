@@ -223,13 +223,23 @@ type SwipeRuntime = {
   resetAll: () => void;
 };
 
+function readSafeAreaLeftPx(root: HTMLElement): number {
+  const topbar = root.querySelector<HTMLElement>('[data-testid="topbar"]');
+  const raw = Number.parseFloat(
+    getComputedStyle(root).getPropertyValue("--safe-area-left") ||
+      (topbar ? getComputedStyle(topbar).paddingLeft : "0"),
+  );
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
 function canStartSwipe(
   event: PointerEvent,
   ctx: SwipeControllerContext,
   rt: Pick<SwipeRuntime, "composing" | "supportsPopoverOpen">,
+  edgeLimit: number,
 ) {
   if (!event.isPrimary || ctx.overlayBusy || rt.composing) return false;
-  if (!ctx.menuOpen && (event.clientX < 0 || event.clientX > SIDEBAR_SWIPE_EDGE_PX)) return false;
+  if (!ctx.menuOpen && (event.clientX < 0 || event.clientX > edgeLimit)) return false;
   if (!(event.target instanceof Node) || !ctx.workspace.contains(event.target)) return false;
   if (!ctx.menuOpen && isZoomedViewport()) return false;
   if (hasActiveTextSelection()) return false;
@@ -245,7 +255,8 @@ function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {
       rt.cancel();
       return;
     }
-    if (!canStartSwipe(event, ctx, rt)) return;
+    const edgeLimit = SIDEBAR_SWIPE_EDGE_PX + readSafeAreaLeftPx(ctx.workspace);
+    if (!canStartSwipe(event, ctx, rt, edgeLimit)) return;
     rt.state = startSidebarSwipe({
       menuOpen: ctx.menuOpen,
       pointerId: event.pointerId,
@@ -253,6 +264,7 @@ function createPointerHandlers(ctx: SwipeControllerContext, rt: SwipeRuntime) {
       clientY: event.clientY,
       timeStamp: event.timeStamp,
       drawerWidth: measureDrawerWidth(ctx.sidebarRef.current),
+      edgeLimitPx: edgeLimit,
     });
   };
 

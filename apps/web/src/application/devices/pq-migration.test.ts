@@ -66,7 +66,7 @@ it("keeps the original device through concurrent staging and commits only the co
     const data = { bundle, grant, vakBytes, version: 2 };
     await expect(
       recordPqDispatch(store, old, first, { ...data, vakBytes: new Uint8Array(32) }),
-    ).rejects.toThrow();
+    ).rejects.toThrow("自己配布鍵を検証できません");
     await recordPqDispatch(store, old, first, data);
     store.close();
     await store.open();
@@ -92,7 +92,9 @@ it("keeps the original device through concurrent staging and commits only the co
     vi.spyOn(api.v1.devices.grant, "claim")
       .mockResolvedValueOnce({ ...claim, grant: { ...grant, id: crypto.randomUUID() } })
       .mockResolvedValue(claim);
-    await expect(reconcilePqIdentity(store, deviceId, first.fingerprint)).rejects.toThrow();
+    await expect(reconcilePqIdentity(store, deviceId, first.fingerprint)).rejects.toThrow(
+      "移行後の自己配布鍵を確認できません",
+    );
     expect((await loadDeviceIdentity(store))?.fingerprint).toBe(old.fingerprint);
     await store.meta.put({ key: "bundle", value: bundle });
     const sessions = createVaultFeatures(runtime).session;
@@ -196,7 +198,7 @@ it("requires a directly paired response and verifies the migrated grant before p
     const reply = await exchangeCode(peer, b, "reply", start);
     await exchangeCode(coordinator, a, "collect", reply);
     const recipients = await targets();
-    expect(recipients.targets).toEqual([devicePin(a.next), devicePin(b.next)]);
+    expect(recipients.targets).toStrictEqual([devicePin(a.next), devicePin(b.next)]);
     const rotated = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, {
       recoveryKey,
       nextRecoveryKey,
@@ -231,12 +233,14 @@ it("requires a directly paired response and verifies the migrated grant before p
         grant: { ...claim.grant, signature: grants[0].signature },
       })
       .mockResolvedValue(claim);
-    await expect(reconcilePqIdentity(peer, deviceId, b.next.fingerprint)).rejects.toThrow();
+    await expect(reconcilePqIdentity(peer, deviceId, b.next.fingerprint)).rejects.toThrow(
+      "端末の鍵共有署名を検証できませんでした",
+    );
     expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.previous.fingerprint);
-    expect((await loadDeviceTrust(peer, userId)).pins).toEqual([devicePin(a.previous)]);
+    expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([devicePin(a.previous)]);
     await reconcilePqIdentity(peer, deviceId, b.next.fingerprint);
     expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.next.fingerprint);
-    expect((await loadDeviceTrust(peer, userId)).pins).toEqual([devicePin(a.next)]);
+    expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([devicePin(a.next)]);
     vi.mocked(api.v1.devices.grant.options).mockResolvedValue({
       deviceId: a.next.deviceId,
       challenge: crypto.randomUUID(),
@@ -248,7 +252,7 @@ it("requires a directly paired response and verifies the migrated grant before p
       targetEncryptPublicKey: a.next.encryptPublicKey,
     });
     await reconcilePqIdentity(coordinator, a.next.deviceId, a.next.fingerprint);
-    expect((await loadDeviceTrust(coordinator, userId)).pins).toEqual([devicePin(b.next)]);
+    expect((await loadDeviceTrust(coordinator, userId)).pins).toStrictEqual([devicePin(b.next)]);
   } finally {
     vi.restoreAllMocks();
     await coordinator.delete();
@@ -336,7 +340,7 @@ it("requires independent verification of the upgraded owner even with pinned cla
       }),
       assertScope: () => {},
     });
-    expect((await receive()).next).toEqual(next);
+    expect((await receive()).next).toStrictEqual(next);
   } finally {
     await store.delete();
   }

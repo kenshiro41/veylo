@@ -1,6 +1,12 @@
 import { capturePageRead, useVault } from "@/application/vault.client";
+import type { MarkdownRange } from "./markdown-paths";
 
-export async function downloadMarkdown(pageId: string, controller: AbortController) {
+export async function downloadMarkdown(
+  pageId: string,
+  controller: AbortController,
+  range: MarkdownRange = "page",
+  progress?: (done: number, total: number) => void,
+) {
   const scope = capturePageRead(pageId, controller.signal);
   const assertCurrent = () => {
     scope.assertCurrent();
@@ -16,7 +22,7 @@ export async function downloadMarkdown(pageId: string, controller: AbortControll
   });
   try {
     const { exportMarkdown } = await import("@/application/pages/export-markdown.client");
-    return await exportMarkdown({ ...scope, assertCurrent });
+    return await exportMarkdown({ ...scope, assertCurrent }, range, progress);
   } finally {
     unsubscribe();
   }

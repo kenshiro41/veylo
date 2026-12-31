@@ -139,7 +139,7 @@ it.for([
     }
     expect(await result).toBeInstanceOf(Error);
     await openVault(initial.recoveryKey);
-    expect((await history(item.id)).items[0].item).toEqual(item);
+    expect((await history(item.id)).items[0].item).toStrictEqual(item);
   },
 );
 it("keeps a new unlock open when an interrupted unlock finishes later", async () => {
@@ -174,7 +174,7 @@ it("keeps a new unlock open when an interrupted unlock finishes later", async ()
   }
   expect(await result).toBeInstanceOf(Error);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item] });
-  expect((await history(item.id)).items[0].item).toEqual(item);
+  expect((await history(item.id)).items[0].item).toStrictEqual(item);
 });
 it("cancels a delayed attachment before storage when its page is no longer active", async () => {
   const item = createItem();
@@ -208,7 +208,7 @@ it("revokes decrypted attachment URLs when locking", async () => {
   expect(await (await fetch(url)).text()).toBe("private bytes");
   await lockVault();
   await expect(fetch(url)).rejects.toBeInstanceOf(TypeError);
-  await expect(attachmentUrl(attachment)).rejects.toThrow();
+  await expect(attachmentUrl(attachment)).rejects.toThrow("保管庫はロックされています");
   await openVault(initial.recoveryKey);
   const reopened = await attachmentUrl(attachment);
   expect(await (await fetch(reopened)).text()).toBe("private bytes");
@@ -281,7 +281,7 @@ it("does not retain shared keys when locking during a background key import", as
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], workspaces: [] });
   await expect(history(item.id)).rejects.toThrow("鍵の更新");
   await openVault(initial.recoveryKey);
-  expect((await history(item.id)).items[0].item).toEqual(item);
+  expect((await history(item.id)).items[0].item).toStrictEqual(item);
 });
 it("joins overlapping syncs and waits for changes requested during the first pass", async () => {
   let release!: () => void;
@@ -318,7 +318,7 @@ it("propagates a shared sync failure to every caller and allows the next retry",
   const second = syncNow();
   const results = Promise.allSettled([first, second]);
   reject(new TypeError("offline"));
-  expect((await results).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect((await results).map((result) => result.status)).toStrictEqual(["rejected", "rejected"]);
   expect(useVault.getState().syncStatus).toBe("同期を再試行します");
   mockApi(createEmptyPullHandler());
   await syncNow();

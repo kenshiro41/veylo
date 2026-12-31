@@ -123,7 +123,7 @@ export const accountDisplayNameUpdateSchema = checkedObject({
 });
 export type AccountDisplayNameUpdateBody = v.InferInput<typeof accountDisplayNameUpdateSchema>;
 
-export const avatarAttachmentSchema = checkedObject({
+const avatarAttachmentSchema = checkedObject({
   id: idSchema,
   vaultId: idSchema,
   keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),

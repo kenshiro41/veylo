@@ -88,7 +88,7 @@ it("共有鍵を発行時だけ表示し、停止時にリンクを消去する"
     );
     expect(link.pathname).toBe(`/s/${id}`);
     const snapshot = v.parse(snapshotSchema, await decryptShare(id, link.hash.slice(1), envelope));
-    expect(snapshot.files).toEqual([file]);
+    expect(snapshot.files).toStrictEqual([file]);
     expect(snapshot.title).toBe(fixture.page.title);
     expect(JSON.stringify(snapshot.blocks)).not.toMatch(/private|別ページ|javascript:/);
     expect(JSON.stringify(snapshot.blocks)).toContain("https://example.org/");

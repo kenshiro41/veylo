@@ -23,10 +23,33 @@ export async function reserveAttachment(db: D1Database, userId: string, objectKe
   return id;
 }
 
-export async function finishAttachment(db: D1Database, id: string) {
+export async function finishAttachment(
+  db: D1Database,
+  id: string,
+  outcome: "done" | "retry" = "done",
+) {
+  // A finished PUT with uncertain registration still needs a key for eventual purge.
+  if (outcome === "retry") {
+    await repo(db)
+      .update(attachmentAttempts)
+      .set({ createdAt: 0 })
+      .where(sql`id=${id}`);
+    return;
+  }
   await repo(db)
     .delete(attachmentAttempts)
     .where(sql`id=${id}`);
+}
+
+// Keep a deletion receipt until R2 confirms removal. The erasure drain can
+// retry receipts left behind by a transient storage failure.
+export async function deleteAttachmentObject(db: D1Database, files: Files, objectKey: string) {
+  try {
+    await files.delete(objectKey);
+    await finishAttachment(db, "delete:" + objectKey);
+  } catch {
+    // The durable receipt survives either failure.
+  }
 }
 
 async function removeObjects(db: D1Database, files: Files, user: string) {
@@ -34,6 +57,7 @@ async function removeObjects(db: D1Database, files: Files, user: string) {
   const rows = await store.all<{ key: string; unsafe: number }>(sql`
  with targets as (
  select object_key as key from attachments where user_id=${user}
+ union all select object_key from attachment_retirements where user_id=${user} and deleted_at is null
  union all select object_key from attachment_attempts where user_id=${user}
  ) select key, exists(select 1 from attachments a left join vaults v on v.id=a.vault_id
  where a.object_key=targets.key and (a.user_id<>${user} or v.user_id is not ${user}))
@@ -43,6 +67,9 @@ async function removeObjects(db: D1Database, files: Files, user: string) {
     if (unsafe || !key.startsWith(user + "/")) throw new Error("ERASURE_OWNERSHIP");
     await files.delete(key);
     await db.batch([
+      db
+        .prepare("delete from attachment_retirements where user_id=? and object_key=?")
+        .bind(user, key),
       db.prepare("delete from attachments where user_id=? and object_key=?").bind(user, key),
       db
         .prepare("delete from attachment_attempts where user_id=? and object_key=?")
@@ -58,6 +85,10 @@ async function purge(db: D1Database, files: Files, user: string) {
   if (files.list && (await files.list({ prefix: user + "/", limit: 1 })).objects.length) {
     throw new Error("ERASURE_UNRESOLVED_OBJECT");
   }
+  await db
+    .prepare("delete from attachment_retirements where user_id=? and deleted_at is not null")
+    .bind(user)
+    .run();
   const result = await db
     .prepare(`delete from sync_events where cursor in (
  select cursor from sync_events where user_id=? and vault_id in

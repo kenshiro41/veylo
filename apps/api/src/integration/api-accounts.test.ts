@@ -30,9 +30,18 @@ registerFixtureHooks();
 it("returns only the current account's keys, devices, and sessions", async () => {
   accounts.listDevices.mockResolvedValue([{ id: deviceId }]);
   accounts.listSessions.mockResolvedValue([{ deviceId }]);
-  expect(await result(await call("/keys"))).toEqual({ status: 200, body: { bundle, version: 1 } });
-  expect(await result(await call("/devices"))).toEqual({ status: 200, body: [{ id: deviceId }] });
-  expect(await result(await call("/sessions"))).toEqual({ status: 200, body: [{ deviceId }] });
+  expect(await result(await call("/keys"))).toStrictEqual({
+    status: 200,
+    body: { bundle, version: 1 },
+  });
+  expect(await result(await call("/devices"))).toStrictEqual({
+    status: 200,
+    body: [{ id: deviceId }],
+  });
+  expect(await result(await call("/sessions"))).toStrictEqual({
+    status: 200,
+    body: [{ deviceId }],
+  });
   expect(accounts.listDevices).toHaveBeenCalledWith(userId);
   expect(accounts.listSessions).toHaveBeenCalledWith(userId);
 });
@@ -51,7 +60,7 @@ it("requires recent authentication for key and device changes at the exact expir
       [`/devices/${deviceId}/approve`, {}],
       [`/devices/${deviceId}/revoke`, {}],
     ] as const) {
-      expect(await result(await call(path, body))).toEqual({
+      expect(await result(await call(path, body))).toStrictEqual({
         status: 403,
         body: { error: "REAUTH_REQUIRED" },
       });
@@ -68,7 +77,7 @@ it("requires recent authentication for key and device changes at the exact expir
 });
 it("applies approve, reject, and revoke only to owned devices and validates parameters", async () => {
   accounts.changeDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
+  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -76,7 +85,7 @@ it("applies approve, reject, and revoke only to owned devices and validates para
   expect((await call(`/devices/${deviceId}/revoke`, {})).status).toBe(404);
 
   accounts.rejectDevice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-  expect(await result(await call(`/devices/${deviceId}/reject`, {}))).toEqual({
+  expect(await result(await call(`/devices/${deviceId}/reject`, {}))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -131,7 +140,7 @@ it("applies approve, reject, and revoke only to owned devices and validates para
     .mockResolvedValueOnce(undefined);
   expect((await call(`/devices/${pendingId}/approve`, approvePayload)).status).toBe(403);
   accounts.approveDevice.mockResolvedValueOnce(true);
-  expect(await result(await call(`/devices/${pendingId}/approve`, approvePayload))).toEqual({
+  expect(await result(await call(`/devices/${pendingId}/approve`, approvePayload))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -150,7 +159,7 @@ it("accepts compatible key updates and a single-version rotation, rejecting stal
     .mockResolvedValueOnce({ bundleVersion: 2 })
     .mockResolvedValueOnce({ bundleVersion: 2 })
     .mockImplementationOnce(async () => {});
-  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toEqual({
+  expect(await result(await call("/keys", { bundle, baseVersion: 1 }))).toStrictEqual({
     status: 200,
     body: { version: 2 },
   });
@@ -172,7 +181,7 @@ it("accepts compatible key updates and a single-version rotation, rejecting stal
     await result(
       await call("/keys", { bundle: { ...bundle, id: crypto.randomUUID() }, baseVersion: 2 }),
     ),
-  ).toEqual({ status: 409, body: { error: "KEY_CONFLICT" } });
+  ).toStrictEqual({ status: 409, body: { error: "KEY_CONFLICT" } });
   accounts.account.mockImplementationOnce(async () => {});
   expect((await call("/keys", { bundle, baseVersion: 1 })).status).toBe(409);
 });
@@ -224,7 +233,7 @@ it.for([
 ])("rejects a key update that changes $kind", async ({ mutate }) => {
   const changed = structuredClone(bundle);
   mutate(changed);
-  expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
+  expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toStrictEqual({
     status: 400,
     body: { error: "VAULT_IDENTITY_MISMATCH" },
   });
@@ -241,7 +250,7 @@ it("rejects skipping a vault key version even when its old key and the other vau
     ],
   };
   const changed = { ...bundle, vaults: [jumped, ...unchangedVaults] };
-  expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toEqual({
+  expect(await result(await call("/keys", { bundle: changed, baseVersion: 1 }))).toStrictEqual({
     status: 400,
     body: { error: "VAULT_IDENTITY_MISMATCH" },
   });
@@ -262,7 +271,7 @@ it.for(["-1", "1.5", "NaN", "Infinity", "9007199254740992"])(
 it("defaults a missing cursor to zero and preserves repository error semantics", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   items.pull.mockResolvedValueOnce({ events: [], cursor: 0, more: false });
-  expect(await result(await call("/sync"))).toEqual({
+  expect(await result(await call("/sync"))).toStrictEqual({
     status: 200,
     body: { events: [], cursor: 0, more: false },
   });
@@ -274,7 +283,7 @@ it("defaults a missing cursor to zero and preserves repository error semantics",
     ["SQL secret detail", 500, "REQUEST_FAILED"],
   ] as const) {
     items.pull.mockRejectedValueOnce(new Error(error));
-    expect(await result(await call("/sync?cursor=1"))).toEqual({
+    expect(await result(await call("/sync?cursor=1"))).toStrictEqual({
       status,
       body: { error: message },
     });
@@ -299,7 +308,9 @@ it("logs only a fixed failure code when a database write error contains private 
       { cause: new Error("private database diagnostic") },
     ),
   );
-  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+  expect(
+    await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item })),
+  ).toStrictEqual({
     status: 500,
     body: { error: "REQUEST_FAILED" },
   });
@@ -321,7 +332,7 @@ it("logs only a fixed failure code when a database write error contains private 
 
 it("fences a baseVersion via POST /api/keys/fence without requiring recent reauth", async () => {
   accounts.fenceKeyVersion.mockResolvedValueOnce({ bundle, bundleVersion: 2 });
-  expect(await result(await call("/keys/fence", { baseVersion: 1 }))).toEqual({
+  expect(await result(await call("/keys/fence", { baseVersion: 1 }))).toStrictEqual({
     status: 200,
     body: { bundle, version: 2 },
   });

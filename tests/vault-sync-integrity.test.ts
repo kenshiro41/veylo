@@ -98,20 +98,23 @@ async function expectLocalPagePreserved(
   before: Awaited<ReturnType<ReturnType<typeof currentDb>["items"]["toArray"]>>,
   revisions: Awaited<ReturnType<ReturnType<typeof currentDb>["revisions"]["toArray"]>>,
 ) {
-  expect(await currentDb().items.toArray()).toEqual(before);
-  expect(await currentDb().revisions.toArray()).toEqual(revisions);
+  expect(await currentDb().items.toArray()).toStrictEqual(before);
+  expect(await currentDb().revisions.toArray()).toStrictEqual(revisions);
   expect(await currentDb().conflicts.count()).toBe(0);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
   await lockVault();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
 }
 
-it.for(["vault", "key-generation"] as const)(
+it.for([
+  ["vault", { message: "不正な同期イベント" }],
+  ["key-generation", { code: "KEY_REFRESH_REQUIRED" }],
+] as const)(
   "rejects an unauthentic %s update without advancing cursor or storing unverified entry",
-  async (change) => {
+  async ([change, expectedError]) => {
     const { item, before, revisions } = await prepareUnauthenticUpdate(change);
-    await expect(syncNow()).rejects.toThrow();
+    await expect(syncNow()).rejects.toMatchObject(expectedError);
     expect(await currentDb().meta.get("cursor")).toBeUndefined();
     expect(await currentDb().meta.where("key").startsWith("unverified:").count()).toBe(0);
     await expectLocalPagePreserved(item, before, revisions);
@@ -180,8 +183,10 @@ it.for([
     const stop = await deliver(receive, bad.id, events[0].cursor);
     onTestFinished(stop);
     await syncNow();
-    expect((await currentDb().items.get(item.id))?.item).toEqual(good);
-    expect(useVault.getState().items).toEqual(expect.arrayContaining([item, otherItem]) as unknown);
+    expect((await currentDb().items.get(item.id))?.item).toStrictEqual(good);
+    expect(useVault.getState().items).toStrictEqual(
+      expect.arrayContaining([item, otherItem]) as unknown,
+    );
     expect(useVault.getState().error).toContain("隔離");
     expect((await currentDb().meta.get("cursor"))?.value).toBe(2);
     expect(await currentDb().revisions.get(bad.revisionId)).toBeUndefined();
@@ -189,7 +194,9 @@ it.for([
     expect((await history(item.id)).items.some((r) => r.id === good.revisionId)).toBe(true);
     await lockVault();
     await openVault(initial.recoveryKey);
-    expect(useVault.getState().items).toEqual(expect.arrayContaining([item, otherItem]) as unknown);
+    expect(useVault.getState().items).toStrictEqual(
+      expect.arrayContaining([item, otherItem]) as unknown,
+    );
     await save(
       requireValue((await history(item.id)).items.find((r) => r.id === good.revisionId)).item,
     );
@@ -210,8 +217,8 @@ it("isolates an unauthentic conflict without trusting its version or losing the 
   useVault.setState({ session: testSession() });
   await syncNow();
   expect(await currentDb().conflicts.count()).toBe(0);
-  expect(await currentDb().items.toArray()).toEqual(before);
-  expect(await currentDb().queue.toArray()).toEqual(queued);
+  expect(await currentDb().items.toArray()).toStrictEqual(before);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   expect(await currentDb().revisions.count()).toBe(1);
   expect(await currentDb().meta.get(`sync-head:${remote.vaultId}`)).toBeUndefined();
   expect(
@@ -241,9 +248,9 @@ it.for([false, true])(
     mockApi(createPagedSyncHandler(events, boundary));
     useVault.setState({ session: testSession() });
     await syncNow();
-    expect((await currentDb().items.get(first.id))?.item).toEqual(first);
+    expect((await currentDb().items.get(first.id))?.item).toStrictEqual(first);
     expect((await currentDb().items.get(first.id))?.version).toBe(1);
-    expect((await currentDb().items.get(later.id))?.item).toEqual(later);
+    expect((await currentDb().items.get(later.id))?.item).toStrictEqual(later);
     expect(await currentDb().meta.get(`quarantine:${workspace.id}:${first.id}`)).toBeUndefined();
     expect(
       (await currentDb().meta.get(`unverified:${workspace.id}:${first.id}`))?.value,
@@ -260,9 +267,9 @@ it.for([false, true])(
     });
     events.push(syncEvent(repaired, 3, 4));
     await syncNow();
-    expect((await currentDb().items.get(first.id))?.item).toEqual(repaired);
+    expect((await currentDb().items.get(first.id))?.item).toStrictEqual(repaired);
     expect((await currentDb().items.get(first.id))?.version).toBe(3);
-    expect((await currentDb().items.get(later.id))?.item).toEqual(later);
+    expect((await currentDb().items.get(later.id))?.item).toStrictEqual(later);
     expect((await currentDb().meta.get(`cursor:${workspace.id}`))?.value).toBe(4);
     expect((await history(page.id)).items.some((r) => r.id === first.revisionId)).toBe(true);
     await lockVault();
@@ -351,8 +358,10 @@ it.runIf(PQ_REVIEW)(
     expect(events).toHaveLength(2);
     const migrated = events[1].item;
     expect(migrated.navigation).toBeDefined();
-    expect(await decryptItem(key, migrated)).toEqual(snapshot);
-    await expect(decryptItem(oldKey, migrated)).rejects.toThrow();
+    expect(await decryptItem(key, migrated)).toStrictEqual(snapshot);
+    await expect(decryptItem(oldKey, migrated)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
     expect(await store.meta.get(pqNotesKey(vaultId))).toBeUndefined();
   },
 );

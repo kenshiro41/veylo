@@ -43,7 +43,9 @@ it("does not extend the received secret lifetime when the same request is scanne
     vi.advanceTimersByTime(1_000);
     receiveApprovalPayload({ ...payload });
     expect(incomingApproval.current()?.deadline).toBe(deadline);
-    expect(() => receiveApprovalPayload({ ...payload, secret: "different" })).toThrow();
+    expect(() => receiveApprovalPayload({ ...payload, secret: "different" })).toThrow(
+      "承認情報が一致しません",
+    );
     expect(incomingApproval.current()).toBeUndefined();
   } finally {
     incomingApproval.clear();

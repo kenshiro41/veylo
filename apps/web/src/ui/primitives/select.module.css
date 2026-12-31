@@ -74,9 +74,14 @@
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
   padding: var(--space-1);
-  min-width: min(220px, calc(100vw - 16px));
-  max-width: calc(100vw - 16px);
-  max-height: var(--popover-available-height, 50dvh);
+  min-width: min(
+    220px,
+    calc(var(--vv-width, 100vw) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 16px)
+  );
+  max-width: calc(
+    var(--vv-width, 100vw) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 16px
+  );
+  max-height: min(var(--popover-available-height, 50dvh), calc(var(--vv-height, 100dvh) * 0.55));
   overflow: auto;
   font-size: var(--text-sm);
 }
@@ -145,6 +150,7 @@
   .search {
     height: var(--control-touch);
     min-height: var(--control-touch);
+    font-size: var(--text-base);
   }
 }
 

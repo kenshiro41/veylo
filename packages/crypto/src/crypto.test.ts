@@ -62,7 +62,9 @@ it("clears temporary key buffers after success, including Web Crypto inputs", as
   const keys = await unlock(created.bundle, created.recoveryKey);
   const key = requireValue(keys.get(created.bundle.vaults[0].id));
   expect(key.extractable).toBe(false);
-  await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
+  await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow(
+    expect.objectContaining({ name: "InvalidAccessError" }),
+  );
   const item = await encryptItem(
     key,
     created.bundle.vaults[0].id,
@@ -141,7 +143,7 @@ it("clears temporary key buffers after rotation failure, including Web Crypto in
   const vault = initial.bundle.vaults[0];
   await expect(
     rotateVaultWithNewAccessKey(initial.bundle, vault.id, encode(new Uint8Array(32))),
-  ).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
   expect(buffers.length).toBeGreaterThan(0);
   expect(buffers.every((buffer) => buffer.every((byte) => byte === 0))).toBe(true);
 });
@@ -151,12 +153,14 @@ it("rejects alternate encodings of authenticated envelopes", async () => {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   const alias =
     envelope.data.slice(0, -1) + alphabet[alphabet.indexOf(requireValue(envelope.data.at(-1))) + 1];
+  await expect(open(key, { ...envelope, data: alias }, "canonical encoding")).rejects.toThrow(
+    "Base64url 形式が不正です",
+  );
   for (const changed of [
     { ...envelope, iv: `${envelope.iv}\n` },
     { ...envelope, data: `${envelope.data}==` },
-    { ...envelope, data: alias },
   ]) {
-    await expect(open(key, changed, "canonical encoding")).rejects.toThrow();
+    await expect(open(key, changed, "canonical encoding")).rejects.toThrow("暗号形式が不正です");
   }
 });
 it.for([
@@ -173,7 +177,7 @@ it.for([
     Reflect.set(bundle, "v", 2);
     const spy = vi.spyOn(crypto.subtle, "importKey");
     onTestFinished(() => spy.mockRestore());
-    await expect(run(bundle)).rejects.toThrow();
+    await expect(run(bundle)).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
     expect(spy).not.toHaveBeenCalled();
   },
 );
@@ -182,7 +186,7 @@ it("preserves fixed v1 ciphertext when unlock reads a bundle without key history
   for (const vault of bundle.vaults) Reflect.deleteProperty(vault, "previous");
   const before = structuredClone(bundle);
   const keys = await unlock(bundle, legacyRecoveryKey);
-  expect(bundle).toEqual(before);
+  expect(bundle).toStrictEqual(before);
   const values = await Promise.all(
     legacyBackup.items.map((item) => decryptItem(itemKey(keys, item), item)),
   );
@@ -209,7 +213,7 @@ it("rotates a v1 bundle without key history and preserves an offline device's ol
   const keys = await unlock(next, initial.recoveryKey);
   expect(await decryptItem(itemKey(keys, offline), offline)).toBe("offline");
   expect(next.vaults[0].keyVersion).toBe(2);
-  expect(bundle).toEqual(before);
+  expect(bundle).toStrictEqual(before);
 });
 it("preserves the retired vault and its fixed ciphertext when migrating and rotating legacy notes", async () => {
   const bundle = parse(keyBundleSchema, legacyBackup.bundle);
@@ -227,7 +231,7 @@ it("preserves the retired vault and its fixed ciphertext when migrating and rota
   vakBytes.fill(0);
   const nextRetired = requireValue(next.vaults.find((v) => v.id === retired.id));
   expect(nextRetired.id).toBe(retired.id);
-  expect(nextRetired.recovery).toEqual(retired.recovery);
+  expect(nextRetired.recovery).toStrictEqual(retired.recovery);
   expect(next.vaults.find((v) => v.id === notes.id)?.keyVersion).toBe(notes.keyVersion + 1);
   const keys = await unlock(next, legacyRecoveryKey);
   try {

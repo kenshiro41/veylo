@@ -1,4 +1,5 @@
 import { type PageSearchMatch, type ProseMirrorDocLike } from "@/ui/editor/page-find";
+import { readVisualViewportMetrics } from "@/ui/hooks/use-visual-viewport";
 
 export const SEARCH_MATCH_HIGHLIGHT = "veylo-search-match";
 export const SEARCH_ACTIVE_HIGHLIGHT = "veylo-search-active";
@@ -156,11 +157,26 @@ function scrollTitleMatchIntoView(titleInput: TitleControlElement | null) {
   backdrop.scrollLeft = titleInput.scrollLeft;
 }
 
+function measureSearchViewportBand(): { top: number; bottom: number; height: number } {
+  const vv = readVisualViewportMetrics();
+  const rawBottom = vv.top + vv.height;
+  const toolbar = document.querySelector<HTMLElement>(
+    '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]',
+  );
+  const bottom = toolbar ? Math.min(rawBottom, toolbar.getBoundingClientRect().top) : rawBottom;
+  return {
+    top: vv.top,
+    bottom,
+    height: Math.max(120, bottom - vv.top),
+  };
+}
+
 function scrollRangeIntoView(range: Range) {
   const rect = range.getBoundingClientRect();
   if (rect.height > 0 || rect.width > 0) {
-    if (rect.top < TOP_CLEARANCE || rect.bottom > window.innerHeight - BOTTOM_CLEARANCE) {
-      const targetTop = Math.max(0, window.scrollY + rect.top - window.innerHeight / 2);
+    const band = measureSearchViewportBand();
+    if (rect.top < band.top + TOP_CLEARANCE || rect.bottom > band.bottom - BOTTOM_CLEARANCE) {
+      const targetTop = Math.max(0, window.scrollY + rect.top - (band.top + band.height / 2));
       window.scrollTo({ top: targetTop, behavior: "auto" });
     }
     return;

@@ -30,7 +30,7 @@ describe("resolvePageMentionDisplay", () => {
     const pageId = crypto.randomUUID();
     const target = makePage({ id: pageId, title: "設計ガイド", icon: "📚" });
     const resolved = resolvePageMentionDisplay({ pageId, fallbackTitle: "旧タイトル" }, [target]);
-    expect(resolved).toEqual({
+    expect(resolved).toStrictEqual({
       pageId,
       validId: true,
       found: true,
@@ -55,7 +55,7 @@ describe("resolvePageMentionDisplay", () => {
       { pageId: missingId, fallbackTitle: "削除前の名前" },
       [],
     );
-    expect(missingWithFallback).toEqual({
+    expect(missingWithFallback).toStrictEqual({
       pageId: missingId,
       validId: true,
       found: false,
@@ -189,7 +189,7 @@ describe("parseInternalPageTarget and extractOutgoingPageIds", () => {
       currentWorkspaceId: wsA,
       baseUrl: `https://veylo.example/${wsA}/pages/${pageA}`,
     });
-    expect([...outgoing].toSorted()).toEqual(
+    expect([...outgoing].toSorted()).toStrictEqual(
       [pageA.toLowerCase(), pageB.toLowerCase(), pageC.toLowerCase()].toSorted(),
     );
   });
@@ -267,10 +267,12 @@ describe("derivePageBacklinks and PageBacklinkIndex", () => {
       currentWorkspaceId: wsId,
     });
     expect(direct.uncachedCount).toBe(1);
-    expect(direct.entries.map((entry) => ({ title: entry.title, path: entry.path }))).toEqual([
-      { title: "親ドキュメント", path: "" },
-      { title: "子メモ", path: "親ドキュメント" },
-    ]);
+    expect(direct.entries.map((entry) => ({ title: entry.title, path: entry.path }))).toStrictEqual(
+      [
+        { title: "親ドキュメント", path: "" },
+        { title: "子メモ", path: "親ドキュメント" },
+      ],
+    );
 
     const index = new PageBacklinkIndex();
     const cached = index.derive({
@@ -279,7 +281,7 @@ describe("derivePageBacklinks and PageBacklinkIndex", () => {
       targetPageId: target.id,
       currentWorkspaceId: wsId,
     });
-    expect(cached).toEqual(direct);
+    expect(cached).toStrictEqual(direct);
     expect(index.size).toBe(2);
 
     // Updating child item identity invalidates its cached outgoing links immediately.
@@ -290,7 +292,7 @@ describe("derivePageBacklinks and PageBacklinkIndex", () => {
       targetPageId: target.id,
       currentWorkspaceId: wsId,
     });
-    expect(afterUnlink.entries.map((e) => e.item.id)).toEqual([root.id]);
+    expect(afterUnlink.entries.map((e) => e.item.id)).toStrictEqual([root.id]);
 
     index.prune(new Set([root.id]));
     expect(index.size).toBe(1);
@@ -391,7 +393,7 @@ describe("buildPageMentionCandidates and large page list performance", () => {
       selectedId: null,
       query: "せきゅりてぃ",
     });
-    expect(kanaSearch.candidates.map((c) => c.targetId)).toEqual([childB.id, childA.id]);
+    expect(kanaSearch.candidates.map((c) => c.targetId)).toStrictEqual([childB.id, childA.id]);
 
     // Full-width English tag search matches tagged page.
     const tagSearch = buildPageMentionCandidates({
@@ -399,7 +401,7 @@ describe("buildPageMentionCandidates and large page list performance", () => {
       selectedId: null,
       query: "ｅ２ｅｅ",
     });
-    expect(tagSearch.candidates.map((c) => c.targetId)).toEqual([childA.id]);
+    expect(tagSearch.candidates.map((c) => c.targetId)).toStrictEqual([childA.id]);
 
     // Shared group structure supports future #317 member candidates alongside page candidates.
     const grouped = groupMentionCandidates([
@@ -411,7 +413,7 @@ describe("buildPageMentionCandidates and large page list performance", () => {
         title: "山田 太郎",
       },
     ]);
-    expect(grouped.map((section) => section.group)).toEqual(["ページ", "メンバー"]);
+    expect(grouped.map((section) => section.group)).toStrictEqual(["ページ", "メンバー"]);
   });
 
   it("filters and caps 1,500 workspace pages to MAX_MENTION_RESULTS cleanly", () => {
@@ -460,7 +462,7 @@ describe("buildPageMentionCandidates and large page list performance", () => {
       currentWorkspaceId: null,
     });
     expect(backlinks.uncachedCount).toBe(2);
-    expect(backlinks.entries.map((entry) => entry.item.id)).toEqual([pages[1200].id]);
+    expect(backlinks.entries.map((entry) => entry.item.id)).toStrictEqual([pages[1200].id]);
   });
 });
 

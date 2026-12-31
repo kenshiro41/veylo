@@ -46,8 +46,10 @@ export function isStaticShareBlobUrl(url: string, hasResolver: boolean): boolean
   );
 }
 
+const ALLOWED_INLINE_DATA_IMAGE = /^data:image\/(?:png|jpeg|webp|gif);/i;
+
 function isAllowedInlineMediaUrl(url: string, hasResolver: boolean): boolean {
-  return !hasResolver && (url.startsWith("data:image/") || isStaticShareBlobUrl(url, false));
+  return !hasResolver && (ALLOWED_INLINE_DATA_IMAGE.test(url) || isStaticShareBlobUrl(url, false));
 }
 
 function createBlockedNotice(text: string): HTMLDivElement {

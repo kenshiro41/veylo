@@ -47,3 +47,17 @@ export const shares = sqliteTable(
     index("shares_expiry").on(t.expiresAt),
   ],
 );
+export const attachmentRetirements = sqliteTable(
+  "attachment_retirements",
+  {
+    id: text().primaryKey(),
+    userId: text().notNull(),
+    vaultId: text()
+      .notNull()
+      .references(() => vaults.id),
+    objectKey: text().notNull(),
+    createdAt: integer().notNull(),
+    deletedAt: integer(),
+  },
+  (t) => [index("attachment_retirements_pending").on(t.deletedAt, t.createdAt)],
+);

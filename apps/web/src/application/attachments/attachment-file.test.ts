@@ -100,7 +100,7 @@ it("locally downscales oversized raster images to <= 5MB without any network req
     const prepared = await prepareAttachmentFile(bigPng, {
       onStage: (stage) => stages.push(stage),
     });
-    expect(stages).toEqual(["validating", "converting"]);
+    expect(stages).toStrictEqual(["validating", "converting"]);
     expect(prepared.blockType).toBe("image");
     expect(prepared.converted).toBe(true);
     expect(prepared.finalSize).toBeLessThanOrEqual(MAX_ATTACHMENT_BYTES);
@@ -147,7 +147,7 @@ it("verifies %PDF- magic bytes on inspectAttachment/attachmentPdfUrl, blocks spo
   );
 
   const inspectedPdf = await inspectAttachment(pdfRef);
-  expect(inspectedPdf.format).toEqual({ kind: "pdf", pdfVersion: "1.7" });
+  expect(inspectedPdf.format).toStrictEqual({ kind: "pdf", pdfVersion: "1.7" });
   expect(inspectedPdf.synced).toBe(false);
   expect(inspectedPdf.size).toBeGreaterThan(10);
   expect(inspectedPdf.downloadUrl).toMatch(/^blob:/u);
@@ -156,7 +156,7 @@ it("verifies %PDF- magic bytes on inspectAttachment/attachmentPdfUrl, blocks spo
   expect(viewerUrl).toMatch(/^blob:/u);
 
   const inspectedSpoof = await inspectAttachment(spoofRef);
-  expect(inspectedSpoof.format).toEqual({ kind: "html" });
+  expect(inspectedSpoof.format).toStrictEqual({ kind: "html" });
   await expect(attachmentPdfUrl(spoofRef)).rejects.toThrow("PDF形式として確認できませんでした");
 
   await expect(inspectAttachment("https://evil.example/a.pdf")).rejects.toThrow("外部ファイル");
@@ -175,7 +175,7 @@ it("verifies %PDF- magic bytes on inspectAttachment/attachmentPdfUrl, blocks spo
 
   await openVault(initial.recoveryKey);
   const reopened = await inspectAttachment(pdfRef);
-  expect(reopened.format).toEqual({ kind: "pdf", pdfVersion: "1.7" });
+  expect(reopened.format).toStrictEqual({ kind: "pdf", pdfVersion: "1.7" });
   releaseAttachmentUrl(reopened.downloadUrl);
 });
 

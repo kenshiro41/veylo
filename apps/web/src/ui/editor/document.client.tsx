@@ -23,7 +23,10 @@ import { type Item } from "@veylo/core";
 import styles from "@/ui/editor/document.module.css";
 
 const Editor = lazy(() => import("@/ui/editor/editor.client"));
-export type DocumentItem = Pick<Item, "id" | "title" | "icon" | "favorite" | "locked" | "parentId">;
+export type DocumentItem = Pick<
+  Item,
+  "id" | "title" | "icon" | "favorite" | "locked" | "template" | "parentId"
+>;
 const createPage = () => run(() => add());
 
 function usePageTitle(item: DocumentItem) {

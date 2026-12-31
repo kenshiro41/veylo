@@ -43,7 +43,7 @@ it.for<Record<string, string>>([
   "rejects mutation requests with invalid CSRF headers %j before touching storage",
   async (headers) => {
     for (const path of ["/sync", "/logout"]) {
-      expect(await result(await call(path, {}, "POST", headers))).toEqual({
+      expect(await result(await call(path, {}, "POST", headers))).toStrictEqual({
         status: 403,
         body: { error: "ORIGIN_REJECTED" },
       });
@@ -67,12 +67,12 @@ it("accepts JSON charset parameters but limits oversized bodies", async () => {
 });
 it("fails closed without a rate limiter and rejects exhausted API and auth limits", async () => {
   env.RATE_LIMITER = undefined;
-  expect(await result(await call("/health"))).toEqual({
+  expect(await result(await call("/health"))).toStrictEqual({
     status: 503,
     body: { error: "RATE_LIMITER_REQUIRED" },
   });
   env.RATE_LIMITER = { limit: vi.fn().mockRejectedValue(new Error("binding failure")) };
-  expect(await result(await call("/health"))).toEqual({
+  expect(await result(await call("/health"))).toStrictEqual({
     status: 503,
     body: { error: "RATE_LIMITER_UNAVAILABLE" },
   });
@@ -80,7 +80,7 @@ it("fails closed without a rate limiter and rejects exhausted API and auth limit
   expect((await call("/health")).status).toBe(429);
   env.RATE_LIMITER = { limit: vi.fn().mockResolvedValue({ success: true }) };
   env.AUTH_LIMITER = { limit: vi.fn().mockRejectedValue(new Error("auth binding failure")) };
-  expect(await result(await call("/auth/login/options", {}))).toEqual({
+  expect(await result(await call("/auth/login/options", {}))).toStrictEqual({
     status: 503,
     body: { error: "RATE_LIMITER_UNAVAILABLE" },
   });
@@ -101,26 +101,26 @@ it("keys auth and API throttling by the connecting IP", async () => {
   expect(rateLimit).toHaveBeenCalledWith({ key: "api:local" });
 });
 it("rejects missing, expired, and revoked sessions", async () => {
-  expect(await result(await call("/me", undefined, "GET", { Cookie: "" }))).toEqual({
+  expect(await result(await call("/me", undefined, "GET", { Cookie: "" }))).toStrictEqual({
     status: 401,
     body: { error: "AUTH_REQUIRED" },
   });
   accounts.session.mockImplementationOnce(async () => {});
-  expect(await result(await call("/me"))).toEqual({
+  expect(await result(await call("/me"))).toStrictEqual({
     status: 401,
     body: { error: "SESSION_EXPIRED" },
   });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "revoked" } });
   expect(
     await result(await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })),
-  ).toEqual({
+  ).toStrictEqual({
     status: 401,
     body: { error: "DEVICE_REVOKED" },
   });
   accounts.session.mockResolvedValueOnce({ session, device: { status: "rejected" } });
   expect(
     await result(await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent })),
-  ).toEqual({
+  ).toStrictEqual({
     status: 401,
     body: { error: "SESSION_EXPIRED" },
   });
@@ -134,15 +134,15 @@ it("distinguishes missing sessions on revoked devices from expired sessions usin
     .mockResolvedValueOnce({ id: deviceId, status: "approved" })
     .mockResolvedValueOnce({ id: deviceId, status: "rejected" });
 
-  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toEqual({
+  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toStrictEqual({
     status: 401,
     body: { error: "DEVICE_REVOKED" },
   });
-  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toEqual({
+  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toStrictEqual({
     status: 401,
     body: { error: "SESSION_EXPIRED" },
   });
-  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toEqual({
+  expect(await result(await call("/me", undefined, "GET", cookieHeader))).toStrictEqual({
     status: 401,
     body: { error: "SESSION_EXPIRED" },
   });
@@ -153,7 +153,7 @@ it.for(["approved", "pending"])(
     const device = { id: deviceId, status, name: "このブラウザ" };
     accounts.session.mockResolvedValue({ session, device });
     const response = await call("/me", undefined, "GET", { "User-Agent": chromeUserAgent });
-    expect(await result(response)).toEqual({
+    expect(await result(response)).toStrictEqual({
       status: 200,
       body: {
         userId,
@@ -183,7 +183,7 @@ it.for(["approved", "pending"])(
 );
 it("allows pending devices to inspect identity, start recovery, and logout, while denying data access", async () => {
   accounts.session.mockResolvedValue({ session, device: { status: "pending" } });
-  expect(await result(await call("/me"))).toEqual({
+  expect(await result(await call("/me"))).toStrictEqual({
     status: 200,
     body: {
       userId,
@@ -198,12 +198,12 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
       encryptedDisplayName: null,
     },
   });
-  expect(await result(await call("/devices/recover/options", {}))).toEqual({
+  expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
     status: 409,
     body: { error: "RECOVERY_NOT_CONFIGURED" },
   });
   for (const path of ["/keys", "/devices", "/sessions", "/sync", `/files/${crypto.randomUUID()}`]) {
-    expect(await result(await call(path))).toEqual({
+    expect(await result(await call(path))).toStrictEqual({
       status: 403,
       body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
@@ -221,7 +221,7 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
     ["/auth/reauth/options", {}],
     ["/keys", { bundle, baseVersion: 1 }],
   ] as const) {
-    expect(await result(await call(path, body))).toEqual({
+    expect(await result(await call(path, body))).toStrictEqual({
       status: 403,
       body: { error: "DEVICE_APPROVAL_REQUIRED" },
     });
@@ -232,7 +232,7 @@ it("allows pending devices to inspect identity, start recovery, and logout, whil
   expect(accounts.removeSessions).not.toHaveBeenCalled();
 });
 it("ends all account sessions after recent authentication while preserving approved devices", async () => {
-  expect(await result(await call("/sessions/revoke", {}))).toEqual({
+  expect(await result(await call("/sessions/revoke", {}))).toStrictEqual({
     status: 200,
     body: { ok: true },
   });
@@ -247,13 +247,16 @@ it("records activity only for the approved Cookie identity and never requests hu
   const scope = { userId, deviceId };
   expect((await call(activity, scope, "POST", { Cookie: "" }, false)).status).toBe(401);
   for (const mismatch of [{ userId: crypto.randomUUID() }, { deviceId: crypto.randomUUID() }]) {
-    expect(await result(await call(activity, { ...scope, ...mismatch }))).toEqual({
+    expect(await result(await call(activity, { ...scope, ...mismatch }))).toStrictEqual({
       status: 409,
       body: { error: "SESSION_CHANGED" },
     });
   }
   expect(accounts.recordActivity).not.toHaveBeenCalled();
-  expect(await result(await call(activity, scope))).toEqual({ status: 200, body: { ok: true } });
+  expect(await result(await call(activity, scope))).toStrictEqual({
+    status: 200,
+    body: { ok: true },
+  });
   expect(accounts.recordActivity).toHaveBeenCalledExactlyOnceWith(userId);
 });
 it("logs out over HTTPS and expires the Secure host session cookie", async () => {
@@ -261,7 +264,7 @@ it("logs out over HTTPS and expires the Secure host session cookie", async () =>
   const response = await call("/logout", {}, "POST", {
     Cookie: "__Host-veylo_session=session-token.family; __Host-veylo_device=active.other",
   });
-  expect(await result(response)).toEqual({ status: 200, body: { ok: true } });
+  expect(await result(response)).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.removeSession).toHaveBeenCalledWith(
     await tokenHash("session-token.family"),
     await tokenHash("active"),
@@ -278,7 +281,9 @@ it.for([
   "logs out without human verification even when the session is missing or expired (%s)",
   async ([cookie, expectedRemovals]) => {
     accounts.session.mockImplementation(async () => {});
-    expect(await result(await call("/logout", {}, "POST", { Cookie: cookie }, false))).toEqual({
+    expect(
+      await result(await call("/logout", {}, "POST", { Cookie: cookie }, false)),
+    ).toStrictEqual({
       status: 200,
       body: { ok: true },
     });
@@ -291,7 +296,7 @@ it.for([
 );
 it("reports an attempt to revoke the final approved device as a recoverable conflict", async () => {
   accounts.changeDevice.mockRejectedValue(new Error("LAST_APPROVED_DEVICE"));
-  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toEqual({
+  expect(await result(await call(`/devices/${deviceId}/revoke`, {}))).toStrictEqual({
     status: 409,
     body: { error: "LAST_APPROVED_DEVICE" },
   });
@@ -307,7 +312,7 @@ it.for([
   [503, "REQUEST_FAILED"],
 ] as const)("maps a message-less HTTP %i to %s", async ([status, error]) => {
   accounts.session.mockRejectedValueOnce(new HTTPException(status));
-  expect(await result(await call("/me"))).toEqual({ status, body: { error } });
+  expect(await result(await call("/me"))).toStrictEqual({ status, body: { error } });
 });
 
 it.for([
@@ -316,14 +321,14 @@ it.for([
   [new Error("private storage diagnostics"), 500, "REQUEST_FAILED"],
 ] as const)("maps %s to a public response with status %i", async ([failure, status, error]) => {
   accounts.session.mockRejectedValueOnce(failure);
-  expect(await result(await call("/me"))).toEqual({ status, body: { error } });
+  expect(await result(await call("/me"))).toStrictEqual({ status, body: { error } });
 });
 
 it("conceals validation issues in the HTTP response", async () => {
   const invalid = v.safeParse(v.string(), 42);
   assert(!invalid.success);
   accounts.session.mockRejectedValueOnce(new v.ValiError(invalid.issues));
-  expect(await result(await call("/me"))).toEqual({
+  expect(await result(await call("/me"))).toStrictEqual({
     status: 400,
     body: { error: "INVALID_REQUEST" },
   });

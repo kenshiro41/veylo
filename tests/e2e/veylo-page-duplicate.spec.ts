@@ -42,3 +42,27 @@ test("ページを複製すると本文・タグを引き継ぎ、複製先だ�
   await expect(page.getByTestId("document")).toContainText("複製される本文");
   await expect(page.getByTestId("document")).not.toContainText("複製先の追記");
 });
+
+test("テンプレートを保存し、一覧から編集・新規作成・削除できる", async ({ page }) => {
+  await createVault(page);
+  const title = page.getByLabel("ページタイトル");
+  const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await title.fill("原本");
+  await editor.click();
+  await page.keyboard.type("定型文");
+  await button("テンプレートとして保存").click();
+  await button("テンプレート").click();
+  await button("原本を編集").click();
+  await title.fill("週報");
+  await button("週報からページを作成").click();
+  await expect(button("テンプレートとして保存")).toBeVisible();
+  await expect(editor).toContainText("定型文");
+  await title.fill("今週");
+  await button("週報を削除").click();
+  await button("削除する").click();
+  await expect(button("テンプレート")).toHaveCount(0);
+  const pages = page.getByRole("navigation", { name: "ページ一覧" });
+  await expect(pages.getByRole("button", { name: /今週$/ })).toBeVisible();
+  await expect(pages.getByRole("button", { name: /原本$/ })).toBeVisible();
+});

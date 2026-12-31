@@ -14,14 +14,19 @@ const file = (bytes: Uint8Array, name = "notion.zip") => new File([new Uint8Arra
 it("restores page hierarchy, headings, lists, code, tables, attachments and page links", async () => {
   const data = await prepareNotionImport(file(notionZip()));
   const [root, child, csv, record] = data.pages;
-  expect(data.pages.map((page) => page.title)).toEqual(["仕事", "子ページ", "タスク", "記録"]);
+  expect(data.pages.map((page) => page.title)).toStrictEqual([
+    "仕事",
+    "子ページ",
+    "タスク",
+    "記録",
+  ]);
   expect(root.parentId).toBeNull();
   expect(child.parentId).toBe(root.id);
   expect(csv.parentId).toBe(root.id);
   expect(record.parentId).toBe(csv.id);
   expect(JSON.stringify(root.blocks).match(new RegExp(`#page=${child.id}`, "g"))).toHaveLength(2);
   expect(JSON.stringify(child.blocks)).toContain(`#page=${root.id}`);
-  expect(child.blocks.map((block) => v.parse(recordSchema, block).type)).toEqual(
+  expect(child.blocks.map((block) => v.parse(recordSchema, block).type)).toStrictEqual(
     expect.arrayContaining([
       "heading",
       "checkListItem",
@@ -33,7 +38,7 @@ it("restores page hierarchy, headings, lists, code, tables, attachments and page
   );
   expect(JSON.stringify(child.blocks)).toContain("const answer = 42;");
   expect(data.attachments).toHaveLength(2);
-  expect(data.warnings).toEqual([]);
+  expect(data.warnings).toStrictEqual([]);
   expect(JSON.stringify(csv.blocks)).toContain("タスク, 1");
   expect(JSON.stringify(csv.blocks)).toContain("一行目\\n二行目");
   expect(JSON.stringify(csv.blocks)).toContain('a\\"b');
@@ -88,7 +93,9 @@ it("rejects unsafe ZIP paths, duplicates, truncated archives, excess output and 
   await expect(
     prepareNotionImport(file(zipSync({ "a/./page.md": strToU8("a"), "a/page.md": strToU8("b") }))),
   ).rejects.toThrow("重複");
-  await expect(prepareNotionImport(file(notionZip().subarray(0, 45)))).rejects.toThrow();
+  await expect(prepareNotionImport(file(notionZip().subarray(0, 45)))).rejects.toThrow(
+    "ZIP 内に Markdown または CSV がありません",
+  );
   await expect(
     prepareNotionImport(file(zipSync({ "large.md": new Uint8Array(5 * 1024 * 1024 + 1) }))),
   ).rejects.toThrow("5MB");
@@ -123,7 +130,7 @@ it("preserves empty quoted cells, CR-only rows, escaped quotes, trailing commas 
     file(strToU8('\uFEFFa,b,c\r"","a""b",\rshort\r'), "table.csv"),
   );
   const block = v.parse(tableSchema, data.pages[0].blocks[0]);
-  expect(block.content.rows.map((row) => row.cells.map((cell) => cell[0].text))).toEqual([
+  expect(block.content.rows.map((row) => row.cells.map((cell) => cell[0].text))).toStrictEqual([
     ["a", "b", "c"],
     ["", 'a"b', ""],
     ["short", "", ""],
@@ -170,8 +177,8 @@ it("ignores macOS metadata and empty directory entries", async () => {
       }),
     ),
   );
-  expect(data.pages.map((page) => page.title)).toEqual(["real page", "folder"]);
-  expect(data.attachments).toEqual([]);
+  expect(data.pages.map((page) => page.title)).toStrictEqual(["real page", "folder"]);
+  expect(data.attachments).toStrictEqual([]);
 });
 it("rejects excessive nested archives, entry counts and UTF-8 corruption", async () => {
   let bytes = zipSync({ "page.md": strToU8("# page") });
@@ -261,7 +268,7 @@ it("uses filename titles, truncates headings, and resolves safe local and extern
   expect(child.blocks.filter((block) => v.parse(recordSchema, block).type === "file")).toHaveLength(
     2,
   );
-  expect(data.warnings).toEqual(
+  expect(data.warnings).toStrictEqual(
     expect.arrayContaining([
       expect.stringContaining("missing.md") as unknown,
       expect.stringContaining("bad%ZZ.pdf") as unknown,
@@ -285,7 +292,7 @@ it("handles malformed http links, query/hash SVG/HTML media, and nested ZIP size
   const files = blocks.filter((block) => block.type === "file");
   expect(files).toHaveLength(2);
   expect(blocks.some((block) => block.type === "image")).toBe(false);
-  expect(files.map((block) => v.parse(recordSchema, block.props).name)).toEqual([
+  expect(files.map((block) => v.parse(recordSchema, block.props).name)).toStrictEqual([
     "my diagram.svg",
     "doc.html",
   ]);
@@ -353,7 +360,7 @@ it("imports a wrapped Vault with tags, wiki links, math and local embeds", async
   expect(data.pages).toHaveLength(4);
   expect(notes.parentId).toBe(vault.id);
   expect(a).toMatchObject({ title: "Alpha", parentId: notes.id, tags: ["work", "日本語"] });
-  expect(b.tags).toEqual(["nested/tag"]);
+  expect(b.tags).toStrictEqual(["nested/tag"]);
   expect(JSON.stringify(b.blocks)).toContain("#page=" + a.id);
   expect(JSON.stringify(a.blocks)).toContain("#page=" + b.id);
   expect(JSON.stringify(a.blocks)).toContain("inlineMath");
@@ -363,7 +370,7 @@ it("imports a wrapped Vault with tags, wiki links, math and local embeds", async
     type: "image",
     props: { url: "veylo-file:" + data.attachments[0].reference },
   });
-  expect(data.warnings).toEqual([]);
+  expect(data.warnings).toStrictEqual([]);
 });
 
 it("keeps ambiguous wiki names as text and resolves explicit paths without expanding YAML aliases", async () => {
@@ -379,7 +386,7 @@ it("keeps ambiguous wiki names as text and resolves explicit paths without expan
     ),
   );
   const [source, one, two] = data.pages;
-  expect(source.tags).toEqual([]);
+  expect(source.tags).toStrictEqual([]);
   const blocks = JSON.stringify(source.blocks);
   expect(blocks).toContain("[[Same]]");
   expect(blocks).not.toContain(one.id);

@@ -200,7 +200,7 @@ async function verifyDevice2CatchUp(params: {
   expect(await (await fetch(await attachmentUrl(att2Ref))).text()).toBe("v1-pending");
   expect(
     await (await fetch(await attachmentUrl(`veylo-file:${offlineAttId}`))).arrayBuffer(),
-  ).toEqual(new Uint8Array([9, 8, 7]).buffer);
+  ).toStrictEqual(new Uint8Array([9, 8, 7]).buffer);
   const syncedPage = requireValue(useVault.getState().items.find((i) => i.id === pageA.id));
   const blocksText = JSON.stringify(syncedPage.blocks);
   expect(blocksText).toContain("Dev1 after rotate");
@@ -423,7 +423,7 @@ it("rotates synced VAK with grants across remaining devices, registers legacy re
   await rotate(currentBundle.vaults[0].id, recovery, await rotationRecipients());
   expect(rotatePayload?.nextAccessKeyVersion).toBe(2);
   const grants = v.parse(v.array(deviceKeyGrantSchema), rotatePayload?.grants);
-  expect(grants.map((g) => g.targetDeviceId)).toEqual([dev1, dev2]);
+  expect(grants.map((g) => g.targetDeviceId)).toStrictEqual([dev1, dev2]);
   await expect(
     joinWorkspace(`${crypto.randomUUID()}.${"A".repeat(43)}.${"B".repeat(43)}`),
   ).rejects.toThrow("あなたが所有するワークスペース");
@@ -479,7 +479,7 @@ it("stops rotation before wrapping grants when the approved device list differs 
     state.devices = devices;
     await rejected();
   }
-  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toEqual([dev2]);
+  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).revoked).toStrictEqual([dev2]);
 });
 
 it("asks the user to revoke devices when the current recipient count exceeds the grant limit", async () => {
@@ -508,10 +508,10 @@ it("asks the user to revoke devices when the current recipient count exceeds the
   );
   expect(calledEcdhDeriveBits(deriveBits)).toBe(false);
   expect(calledKeysPost(fetchStub)).toBe(false);
-  expect(await currentDb().bundle()).toEqual(bundle);
-  expect(state.bundle).toEqual(bundle);
+  expect(await currentDb().bundle()).toStrictEqual(bundle);
+  expect(state.bundle).toStrictEqual(bundle);
   expect(state.version).toBe(1);
-  expect(state.grants).toEqual(grants);
+  expect(state.grants).toStrictEqual(grants);
 });
 
 it("rotates synced VAK+VMK across devices, upgrades attachments/outbox, and opens Device 2 via grant fallback", async () => {
@@ -639,7 +639,7 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(1);
   await openVault(recovery);
   expect(state.version).toBe(versionBeforeConflict + 1);
-  expect(state.bundle).toEqual(dev2V1Bundle);
+  expect(state.bundle).toStrictEqual(dev2V1Bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(state.version);
 
   // 3. Local saveKeyBundle failure after server commits v2 leaves local at v1, then connect("login") recovers
@@ -666,7 +666,7 @@ it("recovers from interrupted rotations, 409 conflicts, in-flight sync, and catc
   );
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(3);
   expect((await currentDb().queue.toArray())[0]?.item.keyVersion).toBe(3);
-  expect(useVault.getState().revocationRotation).toEqual({
+  expect(useVault.getState().revocationRotation).toStrictEqual({
     ...revocationRotation,
     notesKeyVersion: 3,
   });

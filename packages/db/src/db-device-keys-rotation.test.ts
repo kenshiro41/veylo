@@ -45,9 +45,9 @@ it("rejects rollback and skipped personal key generations at the D1 commit bound
     (await d1.prepare("update users set access_key_version = ? where id = ?").bind(1, userId).run())
       .meta.changes,
   ).toBe(0);
-  expect(await db.account(userId)).toEqual(committed);
+  expect(await db.account(userId)).toStrictEqual(committed);
   expect((await db.vault(userId, personalVaultId))?.keyVersion).toBe(2);
-  expect(await db.getDeviceGrant(userId, dev1)).toEqual(originalGrant);
+  expect(await db.getDeviceGrant(userId, dev1)).toStrictEqual(originalGrant);
 });
 
 it("synchronizes vault projections, grant lifecycle, item/attachment guards, and VAK-only updates on rotation", async () => {
@@ -83,7 +83,9 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
     .from(schema.vaultKeys)
     .where(eq(schema.vaultKeys.vaultId, personalVaultId))
     .all();
-  expect(projectedKeys.map((row) => row.keyVersion).toSorted((a, b) => a - b)).toEqual([1, 2]);
+  expect(projectedKeys.map((row) => row.keyVersion).toSorted((a, b) => a - b)).toStrictEqual([
+    1, 2,
+  ]);
 
   const grants = await database(d1)
     .select()
@@ -94,7 +96,7 @@ it("synchronizes vault projections, grant lifecycle, item/attachment guards, and
     grants
       .map((g) => `${g.targetDeviceId}:${g.accessKeyVersion}`)
       .toSorted((a, b) => a.localeCompare(b)),
-  ).toEqual([`${dev1}:2`, `${dev2.deviceId}:2`].toSorted((a, b) => a.localeCompare(b)));
+  ).toStrictEqual([`${dev1}:2`, `${dev2.deviceId}:2`].toSorted((a, b) => a.localeCompare(b)));
 
   const db2 = new D1AccountRepository(d1, dev2.sessionHash, 300_000);
   expect((await db2.getDeviceGrant(userId, dev2.deviceId))?.grant.accessKeyVersion).toBe(2);
@@ -220,7 +222,7 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
     .from(schema.vaultKeys)
     .where(eq(schema.vaultKeys.vaultId, vaultB.id))
     .all();
-  expect(afterB).toEqual(beforeB);
+  expect(afterB).toStrictEqual(beforeB);
 
   // Raw SQL trigger guard aborts out-of-range or duplicate previous keyVersions without mutating bundle or vault_keys
   const beforeUserA = await dbA.account(userA.bundle.id);
@@ -268,14 +270,14 @@ it("blocks cross-tenant vault_keys overwrite, UUID oracle, concurrent recoveryPu
       .run(),
   ).rejects.toThrow("INVALID_KEY_VERSION_HISTORY");
 
-  expect(await dbA.account(userA.bundle.id)).toEqual(beforeUserA);
+  expect(await dbA.account(userA.bundle.id)).toStrictEqual(beforeUserA);
   const [afterA] = await database(d1)
     .select()
     .from(schema.vaultKeys)
     .where(eq(schema.vaultKeys.id, `${vaultA.id}:${vaultA.keyVersion}`))
     .all();
-  expect(afterA.master).toEqual(vaultA.master);
-  expect(afterA.recovery).toEqual(vaultA.recovery);
+  expect(afterA.master).toStrictEqual(vaultA.master);
+  expect(afterA.recovery).toStrictEqual(vaultA.recovery);
 
   // Concurrent setRecoveryPublicKey + updateKeys preserves the verified recoveryPublicKey
   expect(await dbA.setRecoveryPublicKey(userA.bundle.id, fp)).toBe(true);
@@ -324,9 +326,9 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
     accessKeyVersion: 1,
     bundle: userFence.bundle,
   });
-  expect((await dbFence.getDeviceGrant(userFence.bundle.id, userFence.deviceId))?.grant).toEqual(
-    v1GrantFence,
-  );
+  expect(
+    (await dbFence.getDeviceGrant(userFence.bundle.id, userFence.deviceId))?.grant,
+  ).toStrictEqual(v1GrantFence);
 
   // 2. Retrying the same fence(baseVersion=1) is idempotent and does not increment bundleVersion again.
   const retriedFence = await dbFence.fenceKeyVersion(userFence.bundle.id, 1);
@@ -367,12 +369,12 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
     accessKeyVersion: 2,
     bundle: nextBundleRotate,
   });
-  expect((await dbRotate.getDeviceGrant(userRotate.bundle.id, userRotate.deviceId))?.grant).toEqual(
-    v2GrantRotate,
-  );
+  expect(
+    (await dbRotate.getDeviceGrant(userRotate.bundle.id, userRotate.deviceId))?.grant,
+  ).toStrictEqual(v2GrantRotate);
 
   // 4. Cross-account and revoked-device sessions are rejected without mutating bundleVersion.
-  await expect(dbRotate.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  await expect(dbRotate.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow("SESSION_EXPIRED");
   expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
 
   const secondDev = await addApprovedDevice(
@@ -397,6 +399,8 @@ it("enforces D1 CAS atomicity and authorization on fenceKeyVersion against concu
   );
   const dbRevoked = new D1AccountRepository(d1, revokedSessionId, 300_000);
   expect(await dbFence.changeDevice(userFence.bundle.id, secondDev.deviceId, "revoke")).toBe(true);
-  await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow();
+  await expect(dbRevoked.fenceKeyVersion(userFence.bundle.id, 2)).rejects.toThrow(
+    "SESSION_EXPIRED",
+  );
   expect((await dbFence.account(userFence.bundle.id))?.bundleVersion).toBe(2);
 });

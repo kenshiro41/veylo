@@ -1,4 +1,4 @@
-import { type EncryptedItem } from "@veylo/shared";
+import { type EncryptedItem, type SyncEvent } from "@veylo/shared";
 import { type Conflict, type LocalStore, type LocalItem } from "./index";
 import { assertConfirmedRevisionIdentity } from "./revisions";
 
@@ -94,4 +94,38 @@ export async function saveConflictDraft(store: LocalStore, item: EncryptedItem, 
       });
     },
   );
+}
+
+export async function retirePage(store: LocalStore, item: EncryptedItem, version: number) {
+  const { id, vaultId } = item;
+  const pending = await store.queue.where("item.id").equals(id).first();
+  if (pending) await store.meta.put({ key: `purged-draft:${vaultId}:${id}`, value: pending });
+  await store.queue.where("item.id").equals(id).delete();
+  await store.conflicts.delete(id);
+  await store.revisions.where("itemId").equals(id).delete();
+  await store.items.put({ id, item, version, localOrder: 0 });
+  await store.confirmRevision(item, version);
+  await store.meta.bulkDelete([
+    `quarantine:${vaultId}:${id}`,
+    `navigation:${vaultId}:${id}`,
+    `unverified-navigation:${vaultId}:${id}`,
+    `unverified:${vaultId}:${id}`,
+    `body-receipt:${vaultId}:${id}`,
+  ]);
+}
+
+export function superseded(
+  event: SyncEvent,
+  stored: Pick<LocalItem, "id" | "item" | "version"> | undefined,
+  pending: boolean,
+) {
+  if (!stored || event.version > stored.version) return false;
+  if (
+    event.version === stored.version &&
+    !pending &&
+    stored.item.revisionId !== event.item.revisionId
+  ) {
+    throw new Error("同期データの差し替えを検出しました");
+  }
+  return true;
 }

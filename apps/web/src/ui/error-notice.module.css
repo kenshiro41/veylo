@@ -1,12 +1,15 @@
 .toast {
   position: fixed;
   inset: auto;
-  top: calc(var(--space-4) + env(safe-area-inset-top));
-  left: 50%;
+  top: calc(var(--vv-top, 0px) + var(--space-4) + var(--safe-area-top, 0px));
+  left: var(--vv-center-x, 50%);
   transform: translateX(-50%);
   margin: 0;
   width: max-content;
-  max-width: min(560px, calc(100vw - 32px));
+  max-width: min(
+    560px,
+    calc(var(--vv-width, 100vw) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 32px)
+  );
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -39,6 +42,6 @@
 
 @media (max-width: 600px) {
   .toast {
-    top: calc(var(--space-3) + env(safe-area-inset-top));
+    top: calc(var(--vv-top, 0px) + var(--space-3) + var(--safe-area-top, 0px));
   }
 }

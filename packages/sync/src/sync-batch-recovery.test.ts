@@ -25,20 +25,20 @@ it("keeps the verified prefix and replays the uncommitted page safely", async ()
     "validation interrupted",
   );
 
-  expect((await db.items.get(first.id))?.item).toEqual(first);
+  expect((await db.items.get(first.id))?.item).toStrictEqual(first);
   expect(await db.revisions.get(first.revisionId)).toMatchObject({ version: 1 });
   expect(await db.items.get(second.id)).toBeUndefined();
   expect(await db.revisions.get(second.revisionId)).toBeUndefined();
   expect((await db.meta.get("cursor"))?.value).toBe(0);
-  expect(await db.queue.toArray()).toEqual(queued);
+  expect(await db.queue.toArray()).toStrictEqual(queued);
 
   db.close();
   await db.open();
   await synchronize(db, pullOnly, undefined, async () => true);
-  expect((await db.items.get(second.id))?.item).toEqual(second);
+  expect((await db.items.get(second.id))?.item).toStrictEqual(second);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
   expect(await db.revisions.count()).toBe(3);
-  expect(await db.queue.toArray()).toEqual(queued);
+  expect(await db.queue.toArray()).toStrictEqual(queued);
   expect(await db.conflicts.count()).toBe(0);
 });
 
@@ -58,7 +58,7 @@ it("rolls back the entire validated batch on a later revision write failure", as
   expect(await db.items.count()).toBe(0);
   expect(await db.revisions.count()).toBe(0);
   expect(await db.conflicts.count()).toBe(0);
-  expect(await db.meta.toArray()).toEqual([{ key: "cursor", value: 0 }]);
+  expect(await db.meta.toArray()).toStrictEqual([{ key: "cursor", value: 0 }]);
 
   await synchronize(db, transport);
   expect(await db.items.count()).toBe(2);

@@ -39,12 +39,12 @@ it("serves scoped navigation and body history through the HTTP recovery endpoint
   const responsePage = { events: [], cursor: 0, more: false };
   const pageId = crypto.randomUUID();
   items.pullStream.mockResolvedValue(responsePage);
-  expect(await result(await call("/sync?stream=navigation"))).toEqual({
+  expect(await result(await call("/sync?stream=navigation"))).toStrictEqual({
     status: 200,
     body: responsePage,
   });
   expect(items.pullStream).toHaveBeenLastCalledWith(userId, 0, undefined, undefined);
-  expect(await result(await call(`/sync?stream=${pageId}`))).toEqual({
+  expect(await result(await call(`/sync?stream=${pageId}`))).toStrictEqual({
     status: 200,
     body: responsePage,
   });
@@ -57,21 +57,21 @@ it("accepts current keys and precise conflicts but rejects retired and unknown w
   items.push
     .mockResolvedValueOnce({ ok: true, event, navigationPrevious: 0 })
     .mockResolvedValueOnce({ ok: false, item, version: 2 });
-  expect(await result(await call("/sync", mutation))).toEqual({ status: 200, body: event });
+  expect(await result(await call("/sync", mutation))).toStrictEqual({ status: 200, body: event });
   expect(items.push).toHaveBeenCalledWith(userId, mutation, userId);
-  expect(await result(await call("/sync", mutation))).toEqual({
+  expect(await result(await call("/sync", mutation))).toStrictEqual({
     status: 409,
     body: { item, version: 2 },
   });
   expect(
     await result(await call("/sync", { ...mutation, item: { ...item, keyVersion: 999 } })),
-  ).toEqual({ status: 422, body: { error: "KEY_REFRESH_REQUIRED" } });
+  ).toStrictEqual({ status: 422, body: { error: "KEY_REFRESH_REQUIRED" } });
   accounts.vault.mockResolvedValueOnce({ ...bundle.vaults[0], keyVersion: 2, userId });
   expect((await call("/sync", mutation)).status).toBe(422);
   expect(items.push).toHaveBeenCalledTimes(2);
   expect(notifyRoom).toHaveBeenCalledTimes(1);
   const request = notifyRoom.mock.calls[0][0];
-  expect(await request.json()).toEqual({
+  expect(await request.json()).toStrictEqual({
     userId,
     sessionId: session.id,
     pageId: "scope",
@@ -93,7 +93,9 @@ it("rejects an offline write encrypted with a retired key before persisting it",
   });
   accounts.vault.mockResolvedValue({ ...bundle.vaults[0], keyVersion: 2, userId });
   items.push.mockResolvedValue({ ok: true, event: syncEvent(item) });
-  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+  expect(
+    await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item })),
+  ).toStrictEqual({
     status: 422,
     body: { error: "KEY_REFRESH_REQUIRED" },
   });
@@ -102,7 +104,9 @@ it("rejects an offline write encrypted with a retired key before persisting it",
 it("reports a key change racing with persistence as requiring a refresh", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   items.push.mockRejectedValueOnce(new Error("KEY_REFRESH_REQUIRED"));
-  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+  expect(
+    await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item })),
+  ).toStrictEqual({
     status: 422,
     body: { error: "KEY_REFRESH_REQUIRED" },
   });
@@ -110,7 +114,9 @@ it("reports a key change racing with persistence as requiring a refresh", async 
 it("reports viewer write rejection and denies uploads before accessing R2", async () => {
   const item = encryptedItem({ vaultId: bundle.vaults[0].id });
   items.push.mockRejectedValueOnce(new Error("WORKSPACE_READ_ONLY"));
-  expect(await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item }))).toEqual({
+  expect(
+    await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item })),
+  ).toStrictEqual({
     status: 403,
     body: { error: "WORKSPACE_READ_ONLY" },
   });
@@ -122,7 +128,7 @@ it("reports viewer write rejection and denies uploads before accessing R2", asyn
     content: item.content,
   };
   accounts.vault.mockResolvedValue({ kind: "workspace", writable: false });
-  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toStrictEqual({
     status: 403,
     body: { error: "WORKSPACE_READ_ONLY" },
   });
@@ -169,7 +175,7 @@ it("denies an attachment read when the workspace access ends during storage retr
   });
   accounts.vault.mockResolvedValueOnce({ kind: "workspace" }).mockResolvedValueOnce(undefined);
   files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
-  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
     status: 404,
     body: { error: "ATTACHMENT_NOT_FOUND" },
   });
@@ -198,7 +204,7 @@ it("rejects malformed JSON and invalid mutation IDs before accessing vault data"
     undefined,
     env,
   );
-  expect(await result(response)).toEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
+  expect(await result(response)).toStrictEqual({ status: 400, body: { error: "INVALID_REQUEST" } });
   const item = encryptedItem();
   expect((await call("/sync", { id: crypto.randomUUID(), baseVersion: 0, item })).status).toBe(400);
   expect(accounts.vault).not.toHaveBeenCalled();
@@ -212,7 +218,7 @@ it("uploads immutable attachments under the account namespace and accepts exact 
     wrappedKey: item.wrappedKey,
     content: item.content,
   };
-  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toStrictEqual({
     status: 200,
     body: { id: asset.id },
   });
@@ -241,12 +247,50 @@ it("uploads immutable attachments under the account namespace and accepts exact 
     JSON.stringify(asset).length,
   );
   files.get.mockResolvedValueOnce({ text: async () => "different encrypted content" });
-  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toStrictEqual({
     status: 409,
     body: { error: "IMMUTABLE_FILE" },
   });
   files.put.mockResolvedValueOnce(null);
   expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(409);
+});
+it.for([
+  { failure: "put", status: 500, attempts: 1 },
+  { failure: "conflict", status: 409, attempts: 1 },
+  { failure: "lookup", status: 500, attempts: 1 },
+  { failure: "delete", status: 500, attempts: 1 },
+  { failure: "repair", status: 500, attempts: 2 },
+  { failure: "repairLookup", status: 500, attempts: 2 },
+] as const)("finishes reservations on $failure failure", async ({ failure, status, attempts }) => {
+  env.ACCOUNT_ERASURE = "review";
+  env.ERASURE_LEDGER = { ...files, get: async () => null };
+  const asset = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const error = new Error("offline");
+  const inject = {
+    put: () => files.put.mockRejectedValueOnce(error),
+    conflict: () => files.put.mockResolvedValueOnce(null),
+    lookup: () => accounts.attachment.mockResolvedValueOnce(undefined).mockRejectedValueOnce(error),
+    delete: () => files.delete.mockRejectedValueOnce(error),
+    repairLookup: () => {
+      const registered = { ...asset, objectKey: userId + "/" + asset.id };
+      accounts.attachment
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(registered)
+        .mockResolvedValueOnce(registered)
+        .mockRejectedValueOnce(error);
+      accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+    },
+    repair: () => {
+      accounts.attachment
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValue({ ...asset, objectKey: userId + "/" + asset.id });
+      accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+      files.put.mockResolvedValueOnce({ etag: "stored" }).mockRejectedValueOnce(error);
+    },
+  };
+  inject[failure]();
+  expect((await call("/files/" + asset.id, asset, "PUT")).status).toBe(status);
+  expect(finishAttachment).toHaveBeenCalledTimes(attempts);
 });
 it("requires a recently authenticated workspace owner and valid wrapping key to stop sharing", async () => {
   const id = crypto.randomUUID();
@@ -309,7 +353,7 @@ it.for([
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(
       await result(await call("/sync", { id: item.revisionId, baseVersion: 0, item })),
-    ).toEqual({
+    ).toStrictEqual({
       status: 200,
       body: event,
     });
@@ -322,10 +366,10 @@ it("avoids over-budget uploads and cleans up only the losing object on a registr
   const upload = async () => result(await call(`/files/${id}`, asset, "PUT"));
   const rejection = { status: 429, body: { error: "WRITE_BUDGET_EXCEEDED" } };
   accounts.checkAttachmentBudget.mockRejectedValueOnce(new Error(rejection.body.error));
-  expect(await upload()).toEqual(rejection);
+  expect(await upload()).toStrictEqual(rejection);
   expect(files.put).not.toHaveBeenCalled();
   accounts.addAttachment.mockRejectedValueOnce(new Error(rejection.body.error));
-  expect(await upload()).toEqual(rejection);
+  expect(await upload()).toStrictEqual(rejection);
   expect(files.delete).toHaveBeenCalledExactlyOnceWith(files.put.mock.calls[0][0]);
 });
 it("limits authenticated writes independently of reads before accessing vault data", async () => {
@@ -369,3 +413,19 @@ it("tracks both PUT attempts when a concurrent registration needs repair", async
 function secondVaultAccess<T extends object>(vault: T, outcome: "read-only" | "departed") {
   return outcome === "read-only" ? { ...vault, writable: false } : undefined;
 }
+
+it("cleans up a repair PUT when the registration was retired during upload", async () => {
+  const { id, vaultId, wrappedKey, content } = encryptedItem({ vaultId: bundle.vaults[0].id });
+  const objectKey = `${userId}/${id}/${crypto.randomUUID()}`;
+  const registered = { id, vaultId, objectKey };
+  accounts.attachment
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(registered)
+    .mockResolvedValueOnce(registered)
+    .mockResolvedValue(undefined);
+  accounts.addAttachment.mockResolvedValueOnce({ meta: { changes: 0 } });
+  expect(
+    (await call("/files/" + id, { id, vaultId, keyVersion: 1, wrappedKey, content }, "PUT")).status,
+  ).toBe(409);
+  expect(files.delete).toHaveBeenCalledWith(objectKey);
+});

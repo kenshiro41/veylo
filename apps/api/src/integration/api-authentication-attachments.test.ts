@@ -22,7 +22,7 @@ it.for([
       content: item.content,
     };
     accounts.assertAuthorized.mockRejectedValueOnce(new Error(error));
-    expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toEqual({
+    expect(await result(await call(`/files/${asset.id}`, asset, "PUT"))).toStrictEqual({
       status,
       body: { error },
     });

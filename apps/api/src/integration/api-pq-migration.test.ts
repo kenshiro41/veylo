@@ -74,7 +74,7 @@ const legacyPost = (path: string) =>
   );
 
 it("rejects legacy writes without a suite but still permits logout", async () => {
-  expect(await result(await legacyPost("/sync"))).toEqual({
+  expect(await result(await legacyPost("/sync"))).toStrictEqual({
     status: 400,
     body: { error: "CLIENT_UPDATE_REQUIRED" },
   });
@@ -130,17 +130,19 @@ async function setupMigrationScenario() {
   const stagedProof = (await makeDeviceProof("login", "auth", deviceId, pair)).deviceProof;
   const params = { purpose: "login" as const, expectedDeviceId: deviceId, challenge: "auth" };
   const dual = { ...login, stagedProof };
-  await expect(assertDeviceProof(login, params)).rejects.toThrow();
+  await expect(assertDeviceProof(login, params)).rejects.toThrow("DEVICE_KEY_MISMATCH");
   await expect(assertDeviceProof(dual, { ...params, expectedKeys: old })).resolves.toMatchObject({
     signPublicKey: old.signPublicKey,
   });
   await expect(assertDeviceProof(dual, { ...params, expectedKeys: pair })).resolves.toMatchObject({
     signPublicKey: pair.signPublicKey,
   });
-  await expect(assertDeviceProof(login, { ...params, expectedKeys: pair })).rejects.toThrow();
+  await expect(assertDeviceProof(login, { ...params, expectedKeys: pair })).rejects.toThrow(
+    "DEVICE_KEY_MISMATCH",
+  );
   await expect(
     assertDeviceProof(dual, { ...params, expectedKeys: old, purpose: "reauth" }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("DEVICE_KEY_MISMATCH");
   const grant = await wrapVaultAccessKeyForDevice({
     vakBytes: next.vakBytes,
     userId,
@@ -269,7 +271,7 @@ async function setupMigrationScenario() {
       "X-Veylo-Suite": suite,
     });
     expect(stale.status).toBe(400);
-    expect(await stale.json()).toEqual({ error: "CLIENT_UPDATE_REQUIRED" });
+    expect(await stale.json()).toStrictEqual({ error: "CLIENT_UPDATE_REQUIRED" });
   }
   expect((await db.account(userId))?.minDeviceSuite).toBe(1);
   return {
@@ -528,7 +530,7 @@ it("binds a one-way upgrade to both recovery roots, peer devices, and workspaces
     approverDevice: pair,
     recipients,
   });
-  expect(currentKeyBytes).not.toEqual(legacyRaw);
+  expect(currentKeyBytes).not.toStrictEqual(legacyRaw);
   legacyRaw.fill(0);
   const publish = () =>
     call(
@@ -554,12 +556,12 @@ it("binds a one-way upgrade to both recovery roots, peer devices, and workspaces
   const claim = { grant: issued, targetUserId: memberId, targetDevice: memberDevice };
   await expect(
     openWorkspaceKeyGrant({ ...claim, pinnedOwnerKeyFingerprint: old.fingerprint }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("ワークスペース所有者の端末鍵ピンが一致しません");
   const opened = await openWorkspaceKeyGrant({
     ...claim,
     pinnedOwnerKeyFingerprint: pair.fingerprint,
   });
-  expect(opened.rawKey).toEqual(currentKeyBytes);
+  expect(opened.rawKey).toStrictEqual(currentKeyBytes);
   expect(opened.role).toBe("viewer");
   expect(issued.membershipId).toBe(membershipId);
   opened.rawKey.fill(0);
@@ -569,7 +571,7 @@ it("binds a one-way upgrade to both recovery roots, peer devices, and workspaces
     keyVersion: 2,
     grantRequired: true,
   });
-  expect(published.filter((w) => w.rotationPending).map((w) => w.id)).toEqual([second.id]);
+  expect(published.filter((w) => w.rotationPending).map((w) => w.id)).toStrictEqual([second.id]);
   expect(await db.listWorkspaceInvitations(userId, first.id)).toHaveLength(0);
   const priorCheckpoint = requireValue(await db.workspaceCheckpointAt(userId, second.id, 2));
   expect(await workspaceCheckpointDigest(priorCheckpoint)).toBe(prior.checkpointDigest);
@@ -615,7 +617,7 @@ it("binds a one-way upgrade to both recovery roots, peer devices, and workspaces
   ).toMatchObject({ status: 200, body: { replayed: false } });
   expect((await db.listWorkspaces(userId)).some((w) => w.rotationPending)).toBe(false);
   expect((await db.deviceById(userId, id))?.keyFingerprint).toBe(peerNext.fingerprint);
-  expect((await db.getDeviceGrant(userId, id))?.grant).toEqual(peerGrant);
+  expect((await db.getDeviceGrant(userId, id))?.grant).toStrictEqual(peerGrant);
   expect((await update(request)).status).toBe(409);
   await assertPostUpgrade(ctx);
 });
@@ -647,7 +649,7 @@ async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationSc
     encryptPublicKey: pair.encryptPublicKey,
     keyFingerprint: pair.fingerprint,
   });
-  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
+  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toStrictEqual(grant);
   expect((await update(body)).status).toBe(409);
   expect((await db.account(userId))?.minDeviceSuite).toBe(2);
   const nextId = crypto.randomUUID();
@@ -700,10 +702,14 @@ async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationSc
   await expect(
     db.upsertSelfGrant(userId, deviceId, { ...grant, ephemeralPublicKey: old.encryptPublicKey }),
   ).rejects.toHaveProperty("cause.message", expect.stringContaining("device suite mismatch"));
-  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toEqual(grant);
+  expect((await db.getDeviceGrant(userId, deviceId))?.grant).toStrictEqual(grant);
   const committed = requireValue(await db.account(userId)).bundle;
-  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow();
-  expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toEqual(next.vakBytes);
+  await expect(unwrapAccessKeyWithRecovery(committed, recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  expect(await unwrapAccessKeyWithRecovery(committed, nextRecoveryKey)).toStrictEqual(
+    next.vakBytes,
+  );
   const vault = committed.vaults[0];
   const access = await unwrapVaultAccessKeyForDevice({
     grant: requireValue(await db.getDeviceGrant(userId, deviceId)).grant,
@@ -712,12 +718,16 @@ async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationSc
     targetDevice: pair,
     expectedAccessKeyVersion: next.accessKeyVersion,
   });
-  await expect(unlockWithAccessKey(committed, original.vakBytes)).rejects.toThrow();
+  await expect(unlockWithAccessKey(committed, original.vakBytes)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const current = requireValue((await unlockWithAccessKey(committed, access)).get(vault.id));
   const value = { title: "after migration" };
   const item = await encryptItem(current, vault.id, vault.keyVersion, crypto.randomUUID(), value);
-  await expect(decryptItem(requireValue(original.keys.get(vault.id)), item)).rejects.toThrow();
-  expect(await decryptItem(current, item)).toEqual(value);
+  await expect(decryptItem(requireValue(original.keys.get(vault.id)), item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  expect(await decryptItem(current, item)).toStrictEqual(value);
 
   // Reopen the same D1 database with the classical build and the still-valid session ID.
   vi.stubEnv("MODE", "production");
@@ -726,7 +736,7 @@ async function assertPostUpgrade(ctx: Awaited<ReturnType<typeof setupMigrationSc
   vi.stubEnv("MODE", "pq-review");
   const rollback = new classic.D1AccountRepository(d1);
   expect(await rollback.session(sessionHash)).toBeUndefined();
-  expect(await rollback.approvedSessions(userId)).toEqual([]);
+  expect(await rollback.approvedSessions(userId)).toStrictEqual([]);
   expect(await rollback.advanceCounter(credential.id, 0, 1)).toBeUndefined();
   expect(
     await rollback.addDevice({
@@ -847,7 +857,7 @@ it("requires both owner keys at the suite boundary and preserves retirement acro
       retiredDeviceIds: pq.retiredWorkspaceDevices(root, recipients),
       migrationSignature: signature,
     };
-    expect(body.retiredDeviceIds).toEqual([b.deviceId]);
+    expect(body.retiredDeviceIds).toStrictEqual([b.deviceId]);
     const signed = await pq.signWorkspaceCheckpoint(next.signPrivateKey, body);
     expect(await pq.verifyWorkspaceCheckpoint(root)).toBe(false);
     expect(await pq.verifyWorkspaceTransition(root, signed)).toBe(true);
@@ -867,7 +877,9 @@ it("requires both owner keys at the suite boundary and preserves retirement acro
     expect(await pq.verifyWorkspaceTransition({ ...root, signature: signature }, signed)).toBe(
       false,
     );
-    await expect(pq.signWorkspaceMigration(root, b, next)).rejects.toThrow();
+    await expect(pq.signWorkspaceMigration(root, b, next)).rejects.toThrow(
+      "移行前の所有者端末を確認できません",
+    );
   } finally {
     vi.stubEnv("MODE", "pq-review");
     vi.resetModules();

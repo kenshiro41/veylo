@@ -177,7 +177,7 @@ async function setupDowngradeQuarantineScenario(options: {
   await deleteAllAccountStores();
   useVault.reset({ phase: "setup" });
   await restore(text, initial.recoveryKey);
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
   expect(await currentDb().revisions.get(confirmed.revisionId)).toMatchObject({
     item: confirmed,
     version: 3,
@@ -203,32 +203,32 @@ async function setupDowngradeQuarantineScenario(options: {
   onlineSpy.mockReturnValue(true);
   useVault.setState({ session: testSession() });
   await syncNow();
-  expect(uploaded).toEqual([]);
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(uploaded).toStrictEqual([]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
 
   remoteWorkspaces = [personal, viewer];
   await syncNow();
   const quarantineKey = `quarantine:${shared.id}:${page.id}`;
-  expect((await currentDb().meta.get(quarantineKey))?.value).toEqual({
+  expect((await currentDb().meta.get(quarantineKey))?.value).toStrictEqual({
     item: rejected,
     version: 2,
   });
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
 
   events.push(event);
   await syncNow();
   expect(await currentDb().meta.get(quarantineKey)).toBeUndefined();
   expect(await currentDb().conflicts.get(page.id)).toBeUndefined();
   expect((await currentDb().items.get(page.id))?.version).toBe(3);
-  expect((await currentDb().revisionsPage(page.id)).revisions.map(({ id }) => id)).toEqual([
+  expect((await currentDb().revisionsPage(page.id)).revisions.map(({ id }) => id)).toStrictEqual([
     queued.id,
     confirmed.revisionId,
   ]);
   onlineSpy.mockReturnValue(false);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([page]);
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
-  expect(uploaded).toEqual([]);
+  expect(useVault.getState().items).toStrictEqual([page]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
+  expect(uploaded).toStrictEqual([]);
 
   onlineSpy.mockReturnValue(true);
   return {
@@ -292,7 +292,7 @@ async function setupRestoredPendingPage() {
   await deleteAllAccountStores();
   useVault.reset({ phase: "setup" });
   await restore(text, initial.recoveryKey);
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
   expect((await currentDb().items.get(page.id))?.version).toBe(0);
   expect((await currentDb().revisions.get(queued.id))?.baseVersion).toBe(3);
   return { onlineSpy, vault, page, confirmed, queued };
@@ -356,9 +356,9 @@ async function setupInconsistentHeadScenario(options: {
   await expect(syncNow()).rejects.toThrow(options.error);
   expect(push).toHaveBeenCalledTimes(1);
   expect(await db.conflicts.count()).toBe(0);
-  expect(await db.items.get(page.id)).toEqual(row);
-  expect(await db.queue.toArray()).toEqual(queue);
-  expect(await db.revisions.toArray()).toEqual(revisions);
+  expect(await db.items.get(page.id)).toStrictEqual(row);
+  expect(await db.queue.toArray()).toStrictEqual(queue);
+  expect(await db.revisions.toArray()).toStrictEqual(revisions);
 
   // Exercise the persistence boundary even if a stale conflict already exists locally.
   await db.conflicts.put(conflict);
@@ -391,7 +391,7 @@ it("restores missing pages and attachments into an empty store and queues them f
   useVault.reset({ phase: "setup" });
   await restore(text, initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ phase: "open", items: [item], pending: 2 });
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect(await currentDb().revisions.count()).toBe(1);
   expect((await currentDb().attachments.toArray())[0].uploaded).toBe(0);
 });
@@ -434,11 +434,11 @@ it("rejects a different vault or incompatible key bundle without losing current 
 it("resolves conflicts choosing local and keeps the expected content", async () => {
   const item = await setupConflictCase();
   const listed = await conflicts();
-  expect(listed[0].localItem).toEqual(item);
+  expect(listed[0].localItem).toStrictEqual(item);
   expect(listed[0].remoteItem.title).toBe("remote title");
   await resolve(item.id, "local", listed[0]);
   expect(await currentDb().conflicts.count()).toBe(0);
-  expect(useVault.getState().items.map((page) => page.title)).toEqual(["local title"]);
+  expect(useVault.getState().items.map((page) => page.title)).toStrictEqual(["local title"]);
   expect(await currentDb().queue.count()).toBe(1);
   expect((await currentDb().queue.toArray())[0].baseVersion).toBe(2);
   await expect(resolve("missing", "local")).resolves.toBeUndefined();
@@ -446,23 +446,23 @@ it("resolves conflicts choosing local and keeps the expected content", async () 
 it("resolves conflicts choosing remote and keeps the expected content", async () => {
   const item = await setupConflictCase();
   const listed = await conflicts();
-  expect(listed[0].localItem).toEqual(item);
+  expect(listed[0].localItem).toStrictEqual(item);
   expect(listed[0].remoteItem.title).toBe("remote title");
   await resolve(item.id, "remote", listed[0]);
   expect(await currentDb().conflicts.count()).toBe(0);
-  expect(useVault.getState().items.map((page) => page.title)).toEqual(["remote title"]);
+  expect(useVault.getState().items.map((page) => page.title)).toStrictEqual(["remote title"]);
   expect(await currentDb().queue.count()).toBe(0);
   await expect(resolve("missing", "remote")).resolves.toBeUndefined();
 });
 it("resolves conflicts choosing both and keeps the expected content", async () => {
   const item = await setupConflictCase();
   const listed = await conflicts();
-  expect(listed[0].localItem).toEqual(item);
+  expect(listed[0].localItem).toStrictEqual(item);
   expect(listed[0].remoteItem.title).toBe("remote title");
   await resolve(item.id, "both", listed[0]);
   expect(await currentDb().conflicts.count()).toBe(0);
   const pages = useVault.getState().items;
-  expect(pages.map((page) => page.title).toSorted()).toEqual([
+  expect(pages.map((page) => page.title).toSorted()).toStrictEqual([
     "local title（競合コピー）",
     "remote title",
   ]);
@@ -495,10 +495,10 @@ it.for(["local", "both"] as const)(
     } finally {
       db.queue.hook("creating").unsubscribe(fail);
     }
-    expect(await currentDb().items.get(item.id)).toEqual(row);
-    expect(await currentDb().queue.toArray()).toEqual(queue);
-    expect(await currentDb().conflicts.get(item.id)).toEqual(conflict);
-    expect(await currentDb().revisions.toArray()).toEqual(revisions);
+    expect(await currentDb().items.get(item.id)).toStrictEqual(row);
+    expect(await currentDb().queue.toArray()).toStrictEqual(queue);
+    expect(await currentDb().conflicts.get(item.id)).toStrictEqual(conflict);
+    expect(await currentDb().revisions.toArray()).toStrictEqual(revisions);
   },
 );
 it("resolves with the latest local edit instead of the stale conflict preview", async () => {
@@ -523,10 +523,12 @@ it("authenticates the remote choice before removing local edits", async () => {
   const conflict = { id: item.id, local: row.item, remote, version: 2 };
   await currentDb().conflicts.put(conflict);
   const queue = await currentDb().queue.toArray();
-  await expect(resolve(item.id, "remote")).rejects.toThrow();
-  expect(await currentDb().items.get(item.id)).toEqual(row);
-  expect(await currentDb().queue.toArray()).toEqual(queue);
-  expect(await currentDb().conflicts.get(item.id)).toEqual(conflict);
+  await expect(resolve(item.id, "remote")).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  expect(await currentDb().items.get(item.id)).toStrictEqual(row);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queue);
+  expect(await currentDb().conflicts.get(item.id)).toStrictEqual(conflict);
 });
 it("keeps both conflict choices when the local title is already at its length limit", async () => {
   const item = { ...createItem(), title: "A".repeat(300) };
@@ -577,7 +579,7 @@ it.for([
     onTestFinished(() => URL.revokeObjectURL(objectUrl));
     const response = await fetch(objectUrl);
     expect(response.headers.get("Content-Type")).toBe(type);
-    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(new Uint8Array(await response.arrayBuffer())).toStrictEqual(bytes);
   },
 );
 it("refuses external attachment URLs and mismatched IDs from the server", async () => {
@@ -602,6 +604,7 @@ it("refuses external attachment URLs and mismatched IDs from the server", async 
 it.for([
   {
     kind: "gcm",
+    expectedError: "添付ファイルの認証に失敗しました",
     forge: async (_key: CryptoKey, good: Awaited<ReturnType<typeof encryptAttachment>>) => ({
       ...good,
       content: { ...good.content, data: encode(new Uint8Array(32)) },
@@ -609,12 +612,13 @@ it.for([
   },
   {
     kind: "foreign-vault",
+    expectedError: "添付ファイルの保管庫が一致しません",
     forge: async (key: CryptoKey, good: Awaited<ReturnType<typeof encryptAttachment>>) =>
       encryptAttachment(key, crypto.randomUUID(), 1, new Uint8Array([4]), good.id),
   },
 ])(
   "SA-05: rejects unauthenticated $kind attachments without caching and recovers on valid retry",
-  async ({ forge }) => {
+  async ({ forge, expectedError }) => {
     const vault = initial.bundle.vaults[0];
     const key = requireValue(initial.keys.get(vault.id));
     const good = await encryptAttachment(key, vault.id, 1, new Uint8Array([1, 2, 3]));
@@ -626,15 +630,15 @@ it.for([
     const fetch = mockApi(() => served);
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recovered");
     const reference = `veylo-file:${good.id}`;
-    await expect(attachmentUrl(reference)).rejects.toThrow();
+    await expect(attachmentUrl(reference)).rejects.toThrow(expectedError);
     expect(await currentDb().attachments.get(good.id)).toBeUndefined();
-    expect(await quarantinedAttachments()).toEqual([]);
+    expect(await quarantinedAttachments()).toStrictEqual([]);
     expect(createUrl).not.toHaveBeenCalled();
 
     served = good;
     expect(await attachmentUrl(reference)).toBe("blob:recovered");
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(await currentDb().attachments.get(good.id)).toEqual({
+    expect(await currentDb().attachments.get(good.id)).toStrictEqual({
       id: good.id,
       asset: good,
       uploaded: 1,
@@ -648,7 +652,7 @@ it.for([
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await attachmentUrl(local)).toBe("blob:recovered");
     expect((await backup(initial.recoveryKey)).text).toContain(good.id);
-    expect(await currentDb().queue.toArray()).toEqual(queue);
+    expect(await currentDb().queue.toArray()).toStrictEqual(queue);
   },
 );
 it("does not expose or cache a downloaded attachment after locking mid-download or mid-decryption", async () => {
@@ -666,17 +670,17 @@ it("does not expose or cache a downloaded attachment after locking mid-download 
   await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow("ロック");
   expect(useVault.getState().phase).toBe("locked");
   expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
-  expect(await currentDb().quarantinedAttachments()).toEqual([]);
+  expect(await currentDb().quarantinedAttachments()).toStrictEqual([]);
 
   await openVault(initial.recoveryKey);
   mockApi(() => asset);
   const getPlaintextBuffer = spyLockOnSecondDecrypt();
   await expect(attachmentUrl(`veylo-file:${asset.id}`)).rejects.toThrow("ロック");
   expect(await currentDb().attachments.get(asset.id)).toBeUndefined();
-  expect(await currentDb().quarantinedAttachments()).toEqual([]);
+  expect(await currentDb().quarantinedAttachments()).toStrictEqual([]);
   const plaintextBuffer = getPlaintextBuffer();
   assert(plaintextBuffer);
-  expect(Array.from(new Uint8Array(plaintextBuffer))).toEqual(
+  expect(Array.from(new Uint8Array(plaintextBuffer))).toStrictEqual(
     Array.from({ length: plaintextBuffer.byteLength }, () => 0),
   );
 });
@@ -690,7 +694,9 @@ it("rotates keys and reencrypts current items and tombstones while retaining old
   await createLocalVault(rec);
   const vaultId = requireValue(useVault.getState().bundle?.vaults[0]).id;
   await verifyMaster(rec);
-  await expect(verifyMaster(encode(new Uint8Array(32)))).rejects.toThrow();
+  await expect(verifyMaster(encode(new Uint8Array(32)))).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   const item = createItem();
   await save(item);
   const deleted = createItem();
@@ -719,9 +725,11 @@ it("locks and clears content when rotation fails", async () => {
   await createLocalVault(rec);
   const beforeBundle = requireValue(await currentDb().bundle());
   await save(createItem());
-  await expect(rotate(beforeBundle.vaults[0].id, encode(new Uint8Array(32)))).rejects.toThrow();
+  await expect(rotate(beforeBundle.vaults[0].id, encode(new Uint8Array(32)))).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(useVault.getState()).toMatchObject({ phase: "locked", items: [], selected: null });
-  expect(await currentDb().bundle()).toEqual(beforeBundle);
+  expect(await currentDb().bundle()).toStrictEqual(beforeBundle);
 });
 
 it("restores viewer and revoked workspace pages without queueing them and displays viewer pages", async () => {
@@ -786,16 +794,20 @@ it("restores viewer and revoked workspace pages without queueing them and displa
   await restore(text, initial.recoveryKey);
 
   const queuedVaultIds = (await currentDb().queue.toArray()).map((entry) => entry.item.vaultId);
-  expect(queuedVaultIds).toEqual([personalVault.id]);
+  expect(queuedVaultIds).toStrictEqual([personalVault.id]);
   expect((await currentDb().attachments.get(viewerAsset.id))?.uploaded).toBe(0);
   expect((await currentDb().attachments.get(revokedAsset.id))?.uploaded).toBe(0);
   expect(useVault.getState().pending).toBe(3);
 
   await switchWorkspace(viewerWorkspace.id);
-  expect(useVault.getState().items).toEqual([viewerPage]);
+  expect(useVault.getState().items).toStrictEqual([viewerPage]);
   const remainingQueue = await currentDb().queue.toArray();
-  expect(remainingQueue.filter((entry) => entry.item.vaultId === viewerWorkspace.id)).toEqual([]);
-  expect(remainingQueue.filter((entry) => entry.item.vaultId === revokedWorkspace.id)).toEqual([]);
+  expect(remainingQueue.filter((entry) => entry.item.vaultId === viewerWorkspace.id)).toStrictEqual(
+    [],
+  );
+  expect(
+    remainingQueue.filter((entry) => entry.item.vaultId === revokedWorkspace.id),
+  ).toStrictEqual([]);
 });
 
 it("preserves unsent attachments through viewer downgrade, backup, restore, and uploads them after regaining editor role", async () => {
@@ -831,7 +843,7 @@ it("preserves unsent attachments through viewer downgrade, backup, restore, and 
   vi.stubGlobal("fetch", createAttachmentUploadFetchMock(shared, attachmentId, uploaded));
   useVault.setState({ session: testSession() });
   await syncNow();
-  expect(uploaded).toEqual([`/api/files/${attachmentId}`]);
+  expect(uploaded).toStrictEqual([`/api/files/${attachmentId}`]);
   expect((await currentDb().attachments.get(attachmentId))?.uploaded).toBe(1);
   expect(useVault.getState().pending).toBe(0);
 });
@@ -871,14 +883,14 @@ it.for([
     const latest = await encryptItem(key, shared.id, 1, page.id, latestPage);
     events.push(syncEvent(latest, 4));
     await syncNow();
-    expect(useVault.getState().items).toEqual([latestPage]);
+    expect(useVault.getState().items).toStrictEqual([latestPage]);
     expect(await currentDb().conflicts.get(page.id)).toMatchObject({
       local: queued.item,
       remote: latest,
       version: 4,
     });
-    expect(await currentDb().queue.toArray()).toEqual([queued]);
-    expect(uploaded).toEqual([]);
+    expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
+    expect(uploaded).toStrictEqual([]);
 
     setRemoteWorkspaces([personal, shared]);
     await syncNow();
@@ -983,10 +995,10 @@ it.for([
       initialEvents,
     });
     await expect(syncNow()).rejects.toThrow(error);
-    expect(await db.conflicts.get(page.id)).toEqual(conflict);
-    expect(await db.items.get(page.id)).toEqual(row);
-    expect(await db.queue.toArray()).toEqual(queue);
-    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await db.conflicts.get(page.id)).toStrictEqual(conflict);
+    expect(await db.items.get(page.id)).toStrictEqual(row);
+    expect(await db.queue.toArray()).toStrictEqual(queue);
+    expect(await db.revisions.toArray()).toStrictEqual(revisions);
   },
 );
 
@@ -1040,10 +1052,10 @@ it.for([
       await setupInconsistentHeadScenario({ version, received, error, initialEvents });
     onlineSpy.mockReturnValue(false);
     await expect(resolve(page.id, choice)).rejects.toThrow(error);
-    expect(await db.conflicts.get(page.id)).toEqual(conflict);
-    expect(await db.items.get(page.id)).toEqual(row);
-    expect(await db.queue.toArray()).toEqual(queue);
-    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await db.conflicts.get(page.id)).toStrictEqual(conflict);
+    expect(await db.items.get(page.id)).toStrictEqual(row);
+    expect(await db.queue.toArray()).toStrictEqual(queue);
+    expect(await db.revisions.toArray()).toStrictEqual(revisions);
   },
 );
 
@@ -1069,7 +1081,7 @@ it("restores a viewer's confirmed snapshot offline without displaying new unsent
   await lockVault();
   await openVault(initial.recoveryKey);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([page]);
+  expect(useVault.getState().items).toStrictEqual([page]);
   const { text } = await backup(initial.recoveryKey);
   await lockVault();
   closeAccountStore();
@@ -1079,8 +1091,8 @@ it("restores a viewer's confirmed snapshot offline without displaying new unsent
   vi.stubGlobal("fetch", fetch);
   await restore(text, initial.recoveryKey);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([page]);
-  expect(await currentDb().queue.toArray()).toEqual(queue);
+  expect(useVault.getState().items).toStrictEqual([page]);
+  expect(await currentDb().queue.toArray()).toStrictEqual(queue);
   expect(await currentDb().revisions.get(confirmed.revisionId)).toMatchObject({
     item: confirmed,
     version: 3,
@@ -1133,7 +1145,7 @@ it.for([
     expect(await currentDb().conflicts.count()).toBe(0);
     expect((await currentDb().items.get(page.id))?.version).toBe(3);
     expect((await currentDb().revisions.get(confirmed.revisionId))?.version).toBe(3);
-    expect(useVault.getState().items).toEqual([page]);
+    expect(useVault.getState().items).toStrictEqual([page]);
   },
 );
 
@@ -1152,6 +1164,6 @@ it("rejects a displayed conflict when the persisted local revision has changed",
   const latest = requireValue(await currentDb().items.get(item.id));
   await expect(resolve(item.id, "remote", previous)).rejects.toThrow("競合が更新されました");
   expect(await currentDb().conflicts.get(item.id)).toBeDefined();
-  expect(await currentDb().items.get(item.id)).toEqual(latest);
+  expect(await currentDb().items.get(item.id)).toStrictEqual(latest);
   expect(requireValue((await conflicts())[0]).localItem.title).toBe("local after");
 });

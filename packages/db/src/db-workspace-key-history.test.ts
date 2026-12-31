@@ -142,7 +142,9 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
   await db
     .insert(schema.keyHistorySegments)
     .values({ vaultId: id, keyVersion: base + 1, segment: history });
-  await expect(ownerDb.stopSharing(ownerId, { ...rotation, history }, base)).rejects.toThrow();
+  await expect(ownerDb.stopSharing(ownerId, { ...rotation, history }, base)).rejects.toThrow(
+    "UNIQUE constraint failed: key_history_segments",
+  );
   const stored = (await ownerDb.listWorkspaces(ownerId)).find((entry) => entry.id === id);
   expect(stored).toMatchObject({
     keyVersion: base,
@@ -154,7 +156,7 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
     keyVersion: base,
   });
   expect(await memberDb.vault(memberId, id)).toBeDefined();
-  expect(await ownerDb.workspaceKeyHistory(ownerId, id, base + 1)).toEqual([]);
+  expect(await ownerDb.workspaceKeyHistory(ownerId, id, base + 1)).toStrictEqual([]);
   await db.delete(schema.keyHistorySegments).where(slot);
 
   const candidates = [history, segment(id, base, null, "B")];
@@ -171,8 +173,8 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
     access: rotation.access,
     history: winner,
   });
-  expect(await ownerDb.workspaceKeyHistory(ownerId, id, base + 1)).toEqual([winner]);
-  expect(await memberDb.workspaceKeyHistory(memberId, id, base + 1)).toEqual([]);
+  expect(await ownerDb.workspaceKeyHistory(ownerId, id, base + 1)).toStrictEqual([winner]);
+  expect(await memberDb.workspaceKeyHistory(memberId, id, base + 1)).toStrictEqual([]);
   expect(await memberDb.vault(memberId, id)).toBeUndefined();
   expect(await memberDb.invitation(pending.id, pending.tokenHash, memberId)).toBeUndefined();
   expect(await ownerDb.stopSharing(ownerId, { ...rotation, history: winner }, base)).toBe(false);
@@ -192,7 +194,10 @@ it("migrates the maximum legacy generation in one batch and leaves no partial st
   expect(await ownerDb.stopSharing(ownerId, { ...rotation, history: following }, base + 1)).toBe(
     true,
   );
-  expect(await ownerDb.workspaceKeyHistory(ownerId, id, base + 2)).toEqual([following, winner]);
+  expect(await ownerDb.workspaceKeyHistory(ownerId, id, base + 2)).toStrictEqual([
+    following,
+    winner,
+  ]);
 });
 
 it("pages approved member and live invitation history within the current generation", async () => {
@@ -217,11 +222,13 @@ it("pages approved member and live invitation history within the current generat
     db.insert(schema.keyHistorySegments).values(rows.slice(32)),
   ]);
 
-  expect(await ownerDb.workspaceKeyHistory(ownerId, id, current)).toEqual(descending.slice(0, 32));
-  expect(await ownerDb.workspaceKeyHistory(ownerId, id, 9)).toEqual(descending.slice(32));
-  expect(await accounts.workspaceKeyHistory(ownerId, id, current)).toEqual([]);
-  expect(await ownerDb.workspaceKeyHistory(memberId, id, current)).toEqual([]);
-  expect(await memberDb.workspaceKeyHistory(memberId, id, current)).toEqual([]);
+  expect(await ownerDb.workspaceKeyHistory(ownerId, id, current)).toStrictEqual(
+    descending.slice(0, 32),
+  );
+  expect(await ownerDb.workspaceKeyHistory(ownerId, id, 9)).toStrictEqual(descending.slice(32));
+  expect(await accounts.workspaceKeyHistory(ownerId, id, current)).toStrictEqual([]);
+  expect(await ownerDb.workspaceKeyHistory(memberId, id, current)).toStrictEqual([]);
+  expect(await memberDb.workspaceKeyHistory(memberId, id, current)).toStrictEqual([]);
   expect((await ownerDb.addInvitation(invite, current, ownerId)).meta.changes).toBe(0);
   expect((await ownerDb.addInvitation(invite, current, ownerId, "B".repeat(43))).meta.changes).toBe(
     0,
@@ -229,27 +236,33 @@ it("pages approved member and live invitation history within the current generat
   expect((await ownerDb.addInvitation(invite, current, ownerId, head.digest)).meta.changes).toBe(1);
 
   const token = { id: invite.id, hash: invite.tokenHash, keyVersion: current, atOrBelow: current };
-  expect(await accounts.invitationKeyHistory(memberId, token)).toEqual([]);
+  expect(await accounts.invitationKeyHistory(memberId, token)).toStrictEqual([]);
   expect(await memberDb.invitation(invite.id, invite.tokenHash)).toBeUndefined();
   expect(await memberDb.invitation(invite.id, invite.tokenHash, memberId)).toMatchObject({
     id,
     keyVersion: current,
     history: descending[0],
   });
-  expect(await memberDb.invitationKeyHistory(memberId, token)).toEqual(descending.slice(0, 32));
-  expect(await memberDb.invitationKeyHistory(memberId, { ...token, atOrBelow: 9 })).toEqual(
+  expect(await memberDb.invitationKeyHistory(memberId, token)).toStrictEqual(
+    descending.slice(0, 32),
+  );
+  expect(await memberDb.invitationKeyHistory(memberId, { ...token, atOrBelow: 9 })).toStrictEqual(
     descending.slice(32),
   );
-  expect(await memberDb.invitationKeyHistory(memberId, { ...token, hash: "wrong" })).toEqual([]);
+  expect(await memberDb.invitationKeyHistory(memberId, { ...token, hash: "wrong" })).toStrictEqual(
+    [],
+  );
   expect(
     await memberDb.invitationKeyHistory(memberId, { ...token, keyVersion: current - 1 }),
-  ).toEqual([]);
-  expect(await memberDb.invitationKeyHistory(ownerId, token)).toEqual([]);
+  ).toStrictEqual([]);
+  expect(await memberDb.invitationKeyHistory(ownerId, token)).toStrictEqual([]);
   const expired = { ...invite, id: crypto.randomUUID(), expiresAt: Date.now() - 1 };
   expect((await ownerDb.addInvitation(expired, current, ownerId, head.digest)).meta.changes).toBe(
     1,
   );
-  expect(await memberDb.invitationKeyHistory(memberId, { ...token, id: expired.id })).toEqual([]);
+  expect(await memberDb.invitationKeyHistory(memberId, { ...token, id: expired.id })).toStrictEqual(
+    [],
+  );
 
   expect(await memberDb.joinWorkspace(memberId, invite.id, invite.tokenHash, join)).toBe(false);
   expect(
@@ -264,8 +277,8 @@ it("pages approved member and live invitation history within the current generat
       historyDigest: head.digest,
     }),
   ).toBe(true);
-  expect(await memberDb.invitationKeyHistory(memberId, token)).toEqual([]);
-  expect(await memberDb.workspaceKeyHistory(memberId, id, current)).toEqual(
+  expect(await memberDb.invitationKeyHistory(memberId, token)).toStrictEqual([]);
+  expect(await memberDb.workspaceKeyHistory(memberId, id, current)).toStrictEqual(
     descending.slice(0, 32),
   );
 
@@ -274,7 +287,9 @@ it("pages approved member and live invitation history within the current generat
     1,
   );
   await db.update(schema.devices).set({ status: "revoked" }).where(eq(schema.devices.id, deviceId));
-  expect(await memberDb.workspaceKeyHistory(memberId, id, 9)).toEqual([]);
-  expect(await memberDb.invitationKeyHistory(memberId, { ...token, id: pending.id })).toEqual([]);
+  expect(await memberDb.workspaceKeyHistory(memberId, id, 9)).toStrictEqual([]);
+  expect(await memberDb.invitationKeyHistory(memberId, { ...token, id: pending.id })).toStrictEqual(
+    [],
+  );
   expect(await memberDb.invitation(pending.id, pending.tokenHash, memberId)).toBeUndefined();
 });

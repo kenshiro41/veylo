@@ -53,7 +53,7 @@ it("binds challenges and limits reauth allowCredentials to the current user with
     expect.objectContaining({ purpose: "reauth", userId, sessionId: session.id }) as unknown,
   );
   accounts.passkeyCredentials.mockResolvedValueOnce([]);
-  expect(await result(await call("/auth/reauth/options", {}))).toEqual({
+  expect(await result(await call("/auth/reauth/options", {}))).toStrictEqual({
     status: 400,
     body: { error: "PASSKEY_INVALID" },
   });
@@ -90,7 +90,7 @@ it.for([
             authHeaders,
           ),
         ),
-      ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+      ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
     }
     expect(webauthn.verifyAuthenticationResponse).not.toHaveBeenCalled();
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   expect(webauthn.verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
   expect(accounts.rotateSession).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -146,7 +146,7 @@ it("allows omitted userHandle on allowCredentials-bound reauth while still verif
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
 });
 
 it.for([
@@ -171,7 +171,7 @@ it.for([
           authHeaders,
         ),
       ),
-    ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+    ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
 
     // 2. Registered credential belonging to another account + invalid signature -> PASSKEY_INVALID (not ACCOUNT_MISMATCH)
     accounts.consumeChallenge.mockResolvedValueOnce({
@@ -190,7 +190,7 @@ it.for([
           authHeaders,
         ),
       ),
-    ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+    ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
 
     // 3. Registered credential belonging to another account + verified: false -> PASSKEY_INVALID
     accounts.consumeChallenge.mockResolvedValueOnce({
@@ -209,7 +209,7 @@ it.for([
           authHeaders,
         ),
       ),
-    ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+    ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
 
     // 4. Registered credential belonging to another account + valid signature -> ACCOUNT_MISMATCH
     accounts.consumeChallenge.mockResolvedValueOnce({
@@ -227,7 +227,7 @@ it.for([
           authHeaders,
         ),
       ),
-    ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+    ).toStrictEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
     expect(accounts.advanceCounter).not.toHaveBeenCalled();
     expect(accounts.rotateSession).not.toHaveBeenCalled();
     expect(accounts.startPasskeySession).not.toHaveBeenCalled();
@@ -247,7 +247,7 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   webauthn.verifyAuthenticationResponse.mockRejectedValueOnce(new Error("signature"));
   expect(
     await result(
@@ -258,7 +258,7 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   webauthn.verifyAuthenticationResponse.mockResolvedValueOnce({ verified: false });
   expect(
     await result(
@@ -269,7 +269,7 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
+  ).toStrictEqual({ status: 400, body: { error: "PASSKEY_INVALID" } });
   accounts.advanceCounter.mockImplementationOnce(async () => {});
   expect(
     await result(
@@ -280,7 +280,7 @@ it("rejects absent credentials, invalid signatures and failed counter compare-an
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 409, body: { error: "AUTH_RETRY" } });
+  ).toStrictEqual({ status: 409, body: { error: "AUTH_RETRY" } });
   expect(accounts.startPasskeySession).not.toHaveBeenCalled();
 });
 
@@ -302,7 +302,7 @@ it("refuses reauthentication with another account or session and updates only th
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,
     sessionId: "other-session",
@@ -318,7 +318,7 @@ it("refuses reauthentication with another account or session and updates only th
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 400, body: { error: "SESSION_CHANGED" } });
+  ).toStrictEqual({ status: 400, body: { error: "SESSION_CHANGED" } });
   accounts.session.mockResolvedValueOnce({
     session: { ...session, familyId: "original-hash" },
     device: { id: deviceId, status: "approved" },
@@ -332,7 +332,7 @@ it("refuses reauthentication with another account or session and updates only th
         authHeaders,
       ),
     ),
-  ).toEqual({ status: 200, body: { ok: true } });
+  ).toStrictEqual({ status: 200, body: { ok: true } });
   expect(cookies()).toMatch(/veylo_session=[\w-]{43}\.original-hash;/u);
   expect(accounts.rotateSession).toHaveBeenCalledWith(
     expect.objectContaining({

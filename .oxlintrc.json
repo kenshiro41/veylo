@@ -192,7 +192,7 @@
         "vitest/no-conditional-expect": "error",
         "vitest/no-conditional-in-test": "error",
         "vitest/require-mock-type-parameters": "off",
-        "vitest/require-to-throw-message": "off"
+        "vitest/require-to-throw-message": "error"
       }
     },
     {
@@ -232,6 +232,7 @@
         "vitest/prefer-hooks-on-top": "error",
         "vitest/prefer-mock-promise-shorthand": "error",
         "vitest/prefer-mock-return-shorthand": "error",
+        "vitest/prefer-strict-equal": "error",
         "vitest/prefer-to-be": "error",
         "vitest/prefer-to-have-length": "error"
       }

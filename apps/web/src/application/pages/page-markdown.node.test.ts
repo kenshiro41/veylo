@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createItem } from "@veylo/core";
+import { markdownPaths } from "./markdown-paths";
 import { pageMarkdown } from "./page-markdown";
 
 it("keeps a single named page, nested lists, tables and fenced code portable", () => {
@@ -125,4 +126,42 @@ it("exports a member mention as a label without exposing workspace or account id
   expect(markdown).not.toContain(vault);
   expect(markdown).not.toContain(user);
   expect(reduced).toBe(true);
+});
+
+it("resolves mentions across branches and keeps references outside the subtree", () => {
+  const root = createItem();
+  const parent = createItem(root.id);
+  const leaf = createItem(parent.id);
+  const sibling = createItem(root.id);
+  const outside = createItem();
+  parent.title = sibling.title = "同名";
+  leaf.blocks = [
+    {
+      type: "paragraph",
+      content: [sibling, outside].map(({ id }) => ({
+        type: "pageMention",
+        props: { pageId: id, fallbackTitle: "参照" },
+      })),
+    },
+  ];
+  const items = [leaf, sibling, outside, parent, root];
+  const paths = markdownPaths(items, root.id, "subtree");
+  const { markdown } = pageMarkdown(leaf, crypto.randomUUID(), paths);
+  expect(markdown).toContain(`[参照](../同名-${sibling.id}.md)`);
+  expect(markdown).toContain(`[参照](#page=${outside.id})`);
+});
+
+it("refuses cyclic or oversized hierarchies instead of silently dropping pages", () => {
+  const root = createItem();
+  const child = createItem(root.id);
+  root.parentId = child.id;
+  expect(() => markdownPaths([root, child], root.id, "workspace")).toThrow("ページ階層が不正です");
+  expect(() => markdownPaths([root, child], root.id, "subtree")).toThrow(
+    "ページ階層が循環しています",
+  );
+  const pages = Array.from({ length: 1000 }, () => createItem());
+  expect(markdownPaths(pages, pages[0].id, "workspace").size).toBe(1000);
+  expect(() => markdownPaths([...pages, createItem()], pages[0].id, "workspace")).toThrow(
+    RangeError,
+  );
 });

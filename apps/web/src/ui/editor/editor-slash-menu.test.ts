@@ -145,7 +145,10 @@ describe("non-mutating insert menu contract", () => {
     // 1. Open on non-empty paragraph and cancel
     editor.setTextCursorPosition(first, "end");
     flushSync(() => openEditorInsertMenu(editor, first.id));
-    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: first.id });
+    expect(getEditorInsertMenuState(editor)).toStrictEqual({
+      kind: "commands",
+      targetBlockId: first.id,
+    });
     expect(docUpdateSpy).not.toHaveBeenCalled();
     expect(JSON.stringify(editor.document)).toBe(beforeSnapshot);
     flushSync(() => closeEditorInsertMenu(editor));
@@ -155,7 +158,10 @@ describe("non-mutating insert menu contract", () => {
     // 2. Open on empty paragraph and cancel
     editor.setTextCursorPosition(empty, "end");
     flushSync(() => openEditorInsertMenu(editor, empty.id));
-    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: empty.id });
+    expect(getEditorInsertMenuState(editor)).toStrictEqual({
+      kind: "commands",
+      targetBlockId: empty.id,
+    });
     expect(docUpdateSpy).not.toHaveBeenCalled();
     flushSync(() => closeEditorInsertMenu(editor));
     expect(docUpdateSpy).not.toHaveBeenCalled();
@@ -163,7 +169,10 @@ describe("non-mutating insert menu contract", () => {
     // 3. Open on codeBlock and cancel (keeps cursor untouched without mutating doc)
     editor.setTextCursorPosition(code, "end");
     flushSync(() => openEditorInsertMenu(editor, code.id));
-    expect(getEditorInsertMenuState(editor)).toEqual({ kind: "commands", targetBlockId: code.id });
+    expect(getEditorInsertMenuState(editor)).toStrictEqual({
+      kind: "commands",
+      targetBlockId: code.id,
+    });
     expect(docUpdateSpy).not.toHaveBeenCalled();
     flushSync(() => closeEditorInsertMenu(editor));
     expect(docUpdateSpy).not.toHaveBeenCalled();
@@ -189,7 +198,7 @@ describe("non-mutating insert menu contract", () => {
       { targetBlockId: first.id },
     );
     expect(editor.document).toHaveLength(2);
-    expect(editor.document[0]?.content).toEqual([
+    expect(editor.document[0]?.content).toStrictEqual([
       { type: "text", text: "保持される段落", styles: {} },
     ]);
     expect(editor.document[1]?.type).toBe("heading");

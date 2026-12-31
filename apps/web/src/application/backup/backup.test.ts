@@ -70,7 +70,7 @@ it("prevents an incomplete backup while an accessible page has only its navigati
   await expect(backup()).rejects.toThrow("ページ本文を同期してから");
   await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
   const verified = await readBackup((await backup()).text, initial.recoveryKey);
-  expect(verified.backup.items).toEqual([item]);
+  expect(verified.backup.items).toStrictEqual([item]);
 });
 it("authenticates backup content and adds only missing records on repeated restoration", async () => {
   const verified = await readBackup(JSON.stringify(data), initial.recoveryKey);
@@ -78,7 +78,7 @@ it("authenticates backup content and adds only missing records on repeated resto
   const current = { ...data.items[0], revisionId: crypto.randomUUID() };
   await db.items.put({ id: current.id, item: current, version: 5, localOrder: 0 });
   await restoreMissing(db, verified.backup, verified.keys);
-  expect((await db.items.get(current.id))?.item).toEqual(current);
+  expect((await db.items.get(current.id))?.item).toStrictEqual(current);
   expect(await db.items.count()).toBe(1);
   expect(await db.queue.count()).toBe(1);
   expect(await db.revisions.count()).toBe(1);
@@ -124,7 +124,7 @@ it("restores a newer shared history only where its committed descriptor can be s
     await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow(
       "空のブラウザプロファイル",
     );
-    expect((await db.meta.get("workspaces"))?.value).toEqual([existing]);
+    expect((await db.meta.get("workspaces"))?.value).toStrictEqual([existing]);
     expect(await db.items.count()).toBe(0);
     expect(await db.attachments.count()).toBe(0);
     expect(await db.queue.count()).toBe(0);
@@ -140,7 +140,7 @@ it("restores a newer shared history only where its committed descriptor can be s
   await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow(
     "空のブラウザプロファイル",
   );
-  expect(await db.meta.toArray()).toEqual(before);
+  expect(await db.meta.toArray()).toStrictEqual(before);
   for (const table of [db.items, db.attachments, db.queue, db.revisions, db.conflicts]) {
     expect(await table.count()).toBe(0);
   }
@@ -151,14 +151,14 @@ it("restores a newer shared history only where its committed descriptor can be s
   await db.meta.put({ key: "workspaces", value: [descendant] });
   await writeKeyHistory(db, [root, requireValue(updated.history)]);
   await restoreMissing(db, verified.backup, verified.keys);
-  expect((await db.meta.get("workspaces"))?.value).toEqual([descendant]);
+  expect((await db.meta.get("workspaces"))?.value).toStrictEqual([descendant]);
   const targetKeys = new Map(initial.keys);
   await unlockWorkspaces(targetKeys, initial.bundle, [descendant], readKeyHistory(db));
   const restoredItem = requireValue(await db.items.get(page.id)).item;
-  expect(await decryptItem(itemKey(targetKeys, restoredItem), restoredItem)).toEqual(page);
+  expect(await decryptItem(itemKey(targetKeys, restoredItem), restoredItem)).toStrictEqual(page);
   expect(
     await decryptAttachment(targetKeys, requireValue(await db.attachments.get(asset.id)).asset),
-  ).toEqual(new Uint8Array([6, 2]));
+  ).toStrictEqual(new Uint8Array([6, 2]));
   expect(await db.queue.count()).toBe(1);
   targetKeys.clear();
 
@@ -172,10 +172,10 @@ it("restores a newer shared history only where its committed descriptor can be s
     );
     await unlockWorkspaces(reopened, initial.bundle, workspaces, readKeyHistory(empty));
     const restored = requireValue(await empty.items.get(page.id)).item;
-    expect(await decryptItem(itemKey(reopened, restored), restored)).toEqual(page);
+    expect(await decryptItem(itemKey(reopened, restored), restored)).toStrictEqual(page);
     expect(
       await decryptAttachment(reopened, requireValue(await empty.attachments.get(asset.id)).asset),
-    ).toEqual(new Uint8Array([6, 2]));
+    ).toStrictEqual(new Uint8Array([6, 2]));
   } finally {
     await deleteOwnedTestStore(empty);
   }
@@ -203,7 +203,7 @@ it("checks actual legacy VMKs for same-generation and older shared backups", asy
     await expect(restoreMissing(db, verified.backup, verified.keys)).rejects.toThrow(
       "空のブラウザプロファイル",
     );
-    expect(await db.meta.toArray()).toEqual(before);
+    expect(await db.meta.toArray()).toStrictEqual(before);
     for (const table of [db.items, db.attachments, db.queue, db.revisions, db.conflicts]) {
       expect(await table.count()).toBe(0);
     }
@@ -213,13 +213,13 @@ it("checks actual legacy VMKs for same-generation and older shared backups", asy
   const descendant = await rotateWorkspace(initial.bundle, keys, archived);
   await db.meta.put({ key: "workspaces", value: [descendant] });
   await restoreMissing(db, verified.backup, verified.keys);
-  expect((await db.meta.get("workspaces"))?.value).toEqual([descendant]);
+  expect((await db.meta.get("workspaces"))?.value).toStrictEqual([descendant]);
   await unlockWorkspaces(keys, initial.bundle, [descendant]);
   const restoredItem = requireValue(await db.items.get(page.id)).item;
-  expect(await decryptItem(itemKey(keys, restoredItem), restoredItem)).toEqual(page);
+  expect(await decryptItem(itemKey(keys, restoredItem), restoredItem)).toStrictEqual(page);
   expect(
     await decryptAttachment(keys, requireValue(await db.attachments.get(asset.id)).asset),
-  ).toEqual(new Uint8Array([3]));
+  ).toStrictEqual(new Uint8Array([3]));
   keys.clear();
   verified.keys.clear();
 });
@@ -252,12 +252,16 @@ it.for([false, true])(
       await restoreMissing(restored, verified.backup, verified.keys);
       const restoredItem = requireValue(await restored.items.get(item.id)).item;
       expect(restoredItem.deleted).toBe(deleted);
-      expect(await decryptItem(itemKey(verified.keys, restoredItem), restoredItem)).toEqual(page);
+      expect(await decryptItem(itemKey(verified.keys, restoredItem), restoredItem)).toStrictEqual(
+        page,
+      );
       expect(await restored.attachments.count()).toBe(2);
       const restoredLinked = requireValue(await restored.attachments.get(linked.id)).asset;
-      expect(await decryptAttachment(verified.keys, restoredLinked)).toEqual(bytes);
+      expect(await decryptAttachment(verified.keys, restoredLinked)).toStrictEqual(bytes);
       const restoredCached = requireValue(await restored.attachments.get(cached.id)).asset;
-      expect(await decryptAttachment(verified.keys, restoredCached)).toEqual(new Uint8Array([1]));
+      expect(await decryptAttachment(verified.keys, restoredCached)).toStrictEqual(
+        new Uint8Array([1]),
+      );
     } finally {
       await deleteOwnedTestStore(restored);
     }
@@ -279,8 +283,8 @@ it("estimates and rejects ten 5 MiB attachments without removing any cached reco
   await expect(writeBackup(db, initial.bundle, initial.keys, async () => fail())).rejects.toThrow(
     `暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`,
   );
-  expect(await db.attachments.toCollection().primaryKeys()).toEqual(ids.toSorted());
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await db.attachments.toCollection().primaryKeys()).toStrictEqual(ids.toSorted());
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
 }, 60_000);
 it("exports and restores 1001 small attachments accumulated in the vault", async () => {
   const vault = initial.bundle.vaults[0];
@@ -298,14 +302,14 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
   );
   expect(new TextEncoder().encode(text).length).toBeLessThan(64 * 1024 * 1024);
   const verified = await readBackup(text, initial.recoveryKey);
-  expect(verified.backup.attachments).toEqual(
+  expect(verified.backup.attachments).toStrictEqual(
     (await db.attachments.toArray()).map((row) => row.asset),
   );
   await db.attachments.clear();
   await restoreMissing(db, verified.backup, verified.keys);
   expect(await db.attachments.count()).toBe(1001);
   const restored = await db.attachments.bulkGet(assets.map((asset) => asset.id));
-  expect(restored.map((row) => row?.asset)).toEqual(assets);
+  expect(restored.map((row) => row?.asset)).toStrictEqual(assets);
 });
 it("rolls back the whole restore if attachment storage fails", async () => {
   db.attachments.hook("creating", fail);
@@ -341,7 +345,7 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
     "認証",
   );
   expect(await db.attachments.get(good.id)).toBeUndefined();
-  expect(await db.attachments.get(pending.id)).toEqual({
+  expect(await db.attachments.get(pending.id)).toStrictEqual({
     id: pending.id,
     asset: pending,
     uploaded: 0,
@@ -358,7 +362,7 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
   );
   const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toHaveLength(2);
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
 });
 function createCachingAttachmentFetcher(
   store: LocalStore,
@@ -392,12 +396,12 @@ it("preserves unknown keyVersion attachments when backup fails and clears attach
   await expect(writeBackup(db, initial.bundle, initial.keys, async () => fail())).rejects.toThrow(
     "鍵の更新",
   );
-  expect(await db.attachments.get(future.id)).toEqual({
+  expect(await db.attachments.get(future.id)).toStrictEqual({
     id: future.id,
     asset: future,
     uploaded: 1,
   });
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
 
   await db.attachments.clear();
   const asset = data.attachments[0];
@@ -406,7 +410,7 @@ it("preserves unknown keyVersion attachments when backup fails and clears attach
     value: { id: asset.id, asset, reason: "corrupt", quarantinedAt: 1 },
   });
   await restoreMissing(db, data, initial.keys);
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
   expect((await db.attachments.get(asset.id))?.uploaded).toBe(0);
 });
 it("exports backups with cross-workspace refs, skips revoked uncached refs, and reports ATTACHMENT_NOT_FOUND skips", async () => {
@@ -485,7 +489,7 @@ it("exports backups with cross-workspace refs, skips revoked uncached refs, and 
   expect(requested).toContain(deletedUncachedId);
   expect(skippedAttachments).toBe(2);
   const verified = await readBackup(text, initial.recoveryKey);
-  expect(verified.backup.attachments.map((asset) => asset.id).toSorted()).toEqual(
+  expect(verified.backup.attachments.map((asset) => asset.id).toSorted()).toStrictEqual(
     [sharedAsset.id, revokedCached.id].toSorted(),
   );
 });
@@ -532,11 +536,11 @@ it("quarantines schema-corrupt and non-OperationError attachments during backup 
   });
   await expect(
     writeBackup(db, initial.bundle, initial.keys, async () => base64Invalid),
-  ).rejects.toThrow();
+  ).rejects.toThrow("添付形式が不正です");
   expect(await db.quarantinedAttachments()).toMatchObject([{ id: good.id, reason: "corrupt" }]);
 
   const { text } = await writeBackup(db, initial.bundle, initial.keys, async () => good);
   const verified = await readBackup(text, initial.recoveryKey);
-  expect(verified.backup.attachments).toEqual([good]);
-  expect(await db.quarantinedAttachments()).toEqual([]);
+  expect(verified.backup.attachments).toStrictEqual([good]);
+  expect(await db.quarantinedAttachments()).toStrictEqual([]);
 });

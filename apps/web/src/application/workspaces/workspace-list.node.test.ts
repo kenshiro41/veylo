@@ -24,22 +24,22 @@ it("rejects a rollback including a missing version", () => {
   const newer = { ...shared, keyVersion: 3 };
   expect(() => reconcileWorkspaces([older], [shared])).toThrow("巻き戻し");
   expect(() => reconcileWorkspaces([missing], [shared])).toThrow("巻き戻し");
-  expect(reconcileWorkspaces([newer], [shared])).toEqual([newer]);
+  expect(reconcileWorkspaces([newer], [shared])).toStrictEqual([newer]);
 });
 
 it("retains removed shared workspaces as revoked without duplicating active entries", () => {
   const revoked = { ...shared, revoked: true };
-  expect(reconcileWorkspaces([local], [local, shared])).toEqual([local, revoked]);
-  expect(reconcileWorkspaces([shared], [local, shared])).toEqual([shared]);
+  expect(reconcileWorkspaces([local], [local, shared])).toStrictEqual([local, revoked]);
+  expect(reconcileWorkspaces([shared], [local, shared])).toStrictEqual([shared]);
   expect(shared.revoked).toBeUndefined();
 });
 
 it("inserts the personal workspace only when missing", () => {
   const list = [shared];
-  expect(ensurePersonalWorkspace(bundle, list)).toEqual(personal);
-  expect(list).toEqual([local, shared]);
+  expect(ensurePersonalWorkspace(bundle, list)).toStrictEqual(personal);
+  expect(list).toStrictEqual([local, shared]);
   ensurePersonalWorkspace(bundle, list);
-  expect(list).toEqual([local, shared]);
+  expect(list).toStrictEqual([local, shared]);
 });
 
 it("rejects unowned or unexpected personal workspace identities", () => {

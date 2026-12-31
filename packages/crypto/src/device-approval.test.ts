@@ -95,6 +95,12 @@ it("authenticates a fixed request and rejects another secret or target key", asy
 
 it("authenticates the confirmation and detects key bundle or Grant changes", async () => {
   const input = { request, approver, grant, keys };
+  await expect(
+    signApprovalConfirmation(secret, {
+      ...input,
+      grant: { ...grant, accessKeyVersion: grant.accessKeyVersion + 1 },
+    }),
+  ).rejects.toThrow("端末承認の対象または鍵世代が一致しません");
   const mac = expectedConfirmationMac;
   expect(await signApprovalConfirmation(secret, input)).toBe(mac);
   expect(await verifyApprovalConfirmationMac(secret, input, mac)).toBe(true);
@@ -114,8 +120,10 @@ it("authenticates the confirmation and detects key bundle or Grant changes", asy
 it("rejects invalid request lifetime and noncanonical base64url", async () => {
   await expect(
     signApprovalRequest(secret, { ...request, expiresAt: request.expiresAt + 1 }),
-  ).rejects.toThrow();
-  await expect(signApprovalRequest(`${secret.slice(0, -1)}9`, request)).rejects.toThrow();
+  ).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
+  await expect(signApprovalRequest(`${secret.slice(0, -1)}9`, request)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
 });
 
 it("normalizes nested histories, credentials, and omitted optional/default fields", async () => {

@@ -17,7 +17,7 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
   for (const table of Object.values(schema)) {
     const config = getTableConfig(table);
     const columns = await d1.prepare(`PRAGMA table_info(${config.name})`).all<{ name: string }>();
-    expect(columns.results.map((column) => column.name)).toEqual(
+    expect(columns.results.map((column) => column.name)).toStrictEqual(
       config.columns.map((column) => snakeCase(column.name)),
     );
     const indexes = await d1.prepare(`PRAGMA index_list(${config.name})`).all<{ name: string }>();
@@ -34,7 +34,7 @@ it("keeps declared columns, indexes and foreign keys consistent with the applied
         foreignColumns: candidateForeignColumns,
         foreignTable: candidateForeignTable,
       } = foreignKey.reference();
-      expect(foreignKeys.results).toEqual(
+      expect(foreignKeys.results).toStrictEqual(
         expect.arrayContaining(
           candidateColumns.map(
             (column, i) =>
@@ -240,7 +240,7 @@ it("stores and updates encrypted display names strictly within the authorized ac
   const envelope = first.bundle.vaults[0].master;
   expect((await accounts.account(first.bundle.id))?.encryptedDisplayName).toBeNull();
   expect(await firstScoped.updateDisplayName(first.bundle.id, envelope)).toBe(true);
-  expect((await accounts.account(first.bundle.id))?.encryptedDisplayName).toEqual(envelope);
+  expect((await accounts.account(first.bundle.id))?.encryptedDisplayName).toStrictEqual(envelope);
   await expect(firstScoped.updateDisplayName(second.bundle.id, envelope)).rejects.toThrow(
     "SESSION_EXPIRED",
   );

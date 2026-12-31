@@ -23,14 +23,14 @@ it("round-trips small payloads uncompressed and larger payloads with deflate fra
   const small = { title: "ok" };
   const encodedSmall = encodeItemPayload(small);
   expect(encodedSmall[0]).not.toBe(0x00);
-  expect(decodeItemPayload(encodedSmall)).toEqual(small);
+  expect(decodeItemPayload(encodedSmall)).toStrictEqual(small);
 
   const large = { title: "compressed", body: "同期データ・".repeat(120) };
   const encodedLarge = encodeItemPayload(large);
   expect(encodedLarge[0]).toBe(0x00);
   expect(encodedLarge[1]).toBe(0x01);
   expect(encodedLarge.byteLength).toBeLessThan(JSON.stringify(large).length);
-  expect(decodeItemPayload(encodedLarge)).toEqual(large);
+  expect(decodeItemPayload(encodedLarge)).toStrictEqual(large);
 });
 
 it("round-trips high-entropy payloads and raw incompressible byte buffers", () => {
@@ -38,10 +38,10 @@ it("round-trips high-entropy payloads and raw incompressible byte buffers", () =
   const rawJson = new TextEncoder().encode(JSON.stringify(randomPayload));
   const encoded = encodeItemPayload(randomPayload);
   expect(encoded.byteLength).toBeLessThanOrEqual(rawJson.byteLength);
-  expect(decodeItemPayload(encoded)).toEqual(randomPayload);
+  expect(decodeItemPayload(encoded)).toStrictEqual(randomPayload);
 
   const randomBytes = Uint8Array.from({ length: 256 }, (_, index) => index);
-  expect(decompressBytes(compressBytes(randomBytes))).toEqual(randomBytes);
+  expect(decompressBytes(compressBytes(randomBytes))).toStrictEqual(randomBytes);
 });
 
 it("rejects plaintext payloads exceeding MAX_ITEM_PLAINTEXT_BYTES", () => {
@@ -58,7 +58,7 @@ it("round-trips bounded Unicode and nested JSON with a reproducible seed", async
   });
   await fc.assert(
     fc.property(fc.record({ title: text, body: fc.array(text, { maxLength: 4 }) }), (value) => {
-      expect(decodeItemPayload(encodeItemPayload(value))).toEqual(value);
+      expect(decodeItemPayload(encodeItemPayload(value))).toStrictEqual({ ...value });
     }),
     { seed: 20261126, numRuns: 40 },
   );
@@ -77,7 +77,7 @@ it("accepts the exact plaintext byte limit and rejects one additional UTF-8 byte
 it("accepts an exact decompression budget but rejects a one-byte overflow", () => {
   const bytes = new Uint8Array(1024).fill(7);
   const compressed = compressBytes(bytes);
-  expect(decompressBytes(compressed, bytes.length)).toEqual(bytes);
+  expect(decompressBytes(compressed, bytes.length)).toStrictEqual(bytes);
   expect(() => decompressBytes(new Uint8Array(0))).toThrow(SyntaxError);
   const bombDeflate = deflateSync(new Uint8Array(MAX_ITEM_PLAINTEXT_BYTES + 1024));
   expect(() => decompressBytes(bombDeflate, 1024)).toThrow(SyntaxError);

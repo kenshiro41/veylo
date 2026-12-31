@@ -22,7 +22,10 @@ it("accepts a corrected 40-character tag at the 20-tag limit and persists it", a
   await page.getByLabelText("ページタイトル").click();
   await page.getByRole("button", { name: "ロック", exact: true }).click();
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toEqual([...tags, name]);
+  expect(useVault.getState().items.find((item) => item.id === a.id)?.tags).toStrictEqual([
+    ...tags,
+    name,
+  ]);
 });
 it("loads history, cancels deletion, and confirms deletion without losing child pages", async () => {
   const { a, b } = await workspace();
@@ -38,7 +41,7 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
   await confirmation.getByRole("button", { name: "削除する", exact: true }).click();
   await expect.element(confirmation).not.toBeInTheDocument();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
-  expect(useVault.getState().items).toEqual([{ ...b, parentId: null }]);
+  expect(useVault.getState().items).toStrictEqual([{ ...b, parentId: null }]);
   await expect.poll(async () => (await currentDb().items.get(a.id))?.item.deleted).toBe(true);
 });
 it("recovers an import preview after invalid input and encrypts the confirmed import", async () => {

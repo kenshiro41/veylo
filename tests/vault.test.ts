@@ -54,18 +54,21 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   );
   await currentDb().meta.put({ key: "workspaces", value: [...cached, shared] });
   await lockVault();
-  expect(useVault.getState().workspaces).toEqual([]);
+  expect(useVault.getState().workspaces).toStrictEqual([]);
   await openVault(initial.recoveryKey);
-  expect(useVault.getState().workspaces.map((w) => w.name)).toEqual(["自分のノート", "チーム"]);
+  expect(useVault.getState().workspaces.map((w) => w.name)).toStrictEqual([
+    "自分のノート",
+    "チーム",
+  ]);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([]);
+  expect(useVault.getState().items).toStrictEqual([]);
   const page = { ...createItem(), title: "shared only" };
   const saving = save(page);
   await switchWorkspace(personal);
   await saving;
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([page]);
+  expect(useVault.getState().items).toStrictEqual([page]);
   await lockVault();
   await openVault(initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ workspaceId: shared.id, items: [page] });
@@ -81,9 +84,9 @@ it("renames the personal workspace, isolates offline workspace edits, and backs 
   useVault.reset();
   await restore(text, initial.recoveryKey);
   await switchWorkspace(shared.id);
-  expect(useVault.getState().items).toEqual([page]);
+  expect(useVault.getState().items).toStrictEqual([page]);
   await switchWorkspace(personal);
-  expect(useVault.getState().items).toEqual([item]);
+  expect(useVault.getState().items).toStrictEqual([item]);
   await expect(renameWorkspace(" ")).rejects.toThrow("名前を入力");
 });
 it.for([
@@ -168,7 +171,7 @@ it("retains pending shared edits after a background upload fails and retries wit
 });
 it("keeps pending edits visible when their inactive workspace is removed", async () => {
   const { personal, shared, queued, fetch } = await syncInactiveWorkspaceCase("removed");
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
   expect(useVault.getState()).toMatchObject({
     pending: 1,
     workspaceId: personal,
@@ -184,11 +187,11 @@ it("keeps pending edits visible when their inactive workspace is removed", async
   await lockVault();
   await openVault(initial.recoveryKey);
   expect(useVault.getState()).toMatchObject({ workspaceId: personal, items: [] });
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
 });
 it("keeps pending edits visible when their inactive workspace is conflicted", async () => {
   const { personal, queued, fetch } = await syncInactiveWorkspaceCase("conflicted");
-  expect(await currentDb().queue.toArray()).toEqual([queued]);
+  expect(await currentDb().queue.toArray()).toStrictEqual([queued]);
   expect(useVault.getState()).toMatchObject({
     pending: 1,
     workspaceId: personal,
@@ -236,7 +239,7 @@ it("keeps the current workspace after a missing switch target and permits retry"
   await save(page);
   await expect(switchWorkspace(crypto.randomUUID())).rejects.toThrow("見つかりません");
   expect(useVault.getState()).toMatchObject({ workspaceId: personalId, items: [page] });
-  expect(await currentDb().meta.get("workspaceId")).toEqual(storedId);
+  expect(await currentDb().meta.get("workspaceId")).toStrictEqual(storedId);
   await renameWorkspace("Still usable");
   expect(useVault.getState().workspaces[0].name).toBe("Still usable");
 });
@@ -294,7 +297,7 @@ it("creates, renames and invites to a shared workspace, then joins with another 
     id,
     secret,
   );
-  expect(raw).toEqual(
+  expect(raw).toStrictEqual(
     await workspaceKeyBytes(initial.keys, initial.bundle, requireValue(inviteState.created)),
   );
   raw.fill(0);

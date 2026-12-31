@@ -101,7 +101,7 @@ it("rejects a registered vault's rotation after logout and can still reconnect",
     "オンライン",
   );
   expect(fetch).not.toHaveBeenCalled();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState()).toMatchObject({ phase: "open", bundle: initial.bundle });
   await connect("login");
@@ -126,7 +126,7 @@ it.for(["offline", "unapproved", "version-only"] as const)(
     await expect(rotate(initial.bundle.vaults[0].id, initial.recoveryKey)).rejects.toThrow(
       "オンライン",
     );
-    expect(await currentDb().bundle()).toEqual(initial.bundle);
+    expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
     expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
     expect(fetch).not.toHaveBeenCalled();
   },
@@ -136,7 +136,7 @@ it("requires a connection for a bound account even before its first key upload",
   await expect(rotate(initial.bundle.vaults[0].id, initial.recoveryKey)).rejects.toThrow(
     "オンライン",
   );
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBeUndefined();
 });
 it("keeps local-only rotation changes available offline", async () => {
@@ -159,7 +159,9 @@ it("keeps local-only rotation changes available offline", async () => {
   const nextRecoveryKey = generateRecoveryKey();
   await rotate(vaultId, { recoveryKey: recovery, nextRecoveryKey });
   await lockVault();
-  await expect(openVault(recovery)).rejects.toThrow();
+  await expect(openVault(recovery)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   await openVault(nextRecoveryKey);
   expect(useVault.getState().bundle?.passkeyAccess?.recoveryVersion).toBe(2);
   await lockVault();
@@ -191,7 +193,7 @@ it("preserves the old keys and local key version after a failed cloud key CAS", 
   ).rejects.toMatchObject({
     status: 409,
   });
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState()).toMatchObject({ phase: "locked", bundle: initial.bundle });
   expect(jsonBody(fetch.mock.calls[3][1]).baseVersion).toBe(7);
@@ -286,7 +288,9 @@ it("persists a reauthenticated cloud rotation with recovery key reissue", async 
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(8);
   expect((await currentDb().bundle())?.vaults[0].keyVersion).toBe(2);
   await lockVault();
-  await expect(openVault(initial.recoveryKey)).rejects.toThrow();
+  await expect(openVault(initial.recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   await openVault(nextRecoveryKey);
   expect(useVault.getState().phase).toBe("open");
 });
@@ -297,8 +301,8 @@ it("rejects a malformed keys response without changing the local bundle or versi
     "fetch",
     vi.fn(async () => Response.json({ bundle: initial.bundle, version: 7.5 })),
   );
-  await expect(connectKeys()).rejects.toThrow();
-  expect(await currentDb().bundle()).toEqual(initial.bundle);
+  await expect(connectKeys()).rejects.toThrow(expect.objectContaining({ name: "ValiError" }));
+  expect(await currentDb().bundle()).toStrictEqual(initial.bundle);
   expect((await currentDb().meta.get("keyVersion"))?.value).toBe(7);
   expect(useVault.getState().phase).toBe("open");
 });

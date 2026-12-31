@@ -81,20 +81,20 @@ describe("table editing integration", () => {
 
     stopUndoCapture(editor);
     expect(addTableRow(editor, "below", { blockId: "t1", rowIndex: 0 })).toBe(true);
-    expect(tableGrid(editor, "t1")).toEqual([
+    expect(tableGrid(editor, "t1")).toStrictEqual([
       ["A1", "B1"],
       ["", ""],
       ["A2", "B2"],
     ]);
     editor.undo();
-    expect(tableGrid(editor, "t1")).toEqual([
+    expect(tableGrid(editor, "t1")).toStrictEqual([
       ["A1", "B1"],
       ["A2", "B2"],
     ]);
 
     stopUndoCapture(editor);
     expect(moveTableRow(editor, "down", { blockId: "t1", rowIndex: 0 })).toBe(true);
-    expect(tableGrid(editor, "t1")).toEqual([
+    expect(tableGrid(editor, "t1")).toStrictEqual([
       ["A2", "B2"],
       ["A1", "B1"],
     ]);
@@ -103,15 +103,15 @@ describe("table editing integration", () => {
     stopUndoCapture(editor);
 
     expect(addTableColumn(editor, "right", { blockId: "t1", colIndex: 0 })).toBe(true);
-    expect(tableGrid(editor, "t1")[0]).toEqual(["A1", "", "B1"]);
+    expect(tableGrid(editor, "t1")[0]).toStrictEqual(["A1", "", "B1"]);
     expect(moveTableColumn(editor, "right", { blockId: "t1", colIndex: 0 })).toBe(true);
-    expect(tableGrid(editor, "t1")[0]).toEqual(["", "A1", "B1"]);
+    expect(tableGrid(editor, "t1")[0]).toStrictEqual(["", "A1", "B1"]);
     expect(deleteTableColumn(editor, { blockId: "t1", colIndex: 0 })).toBe(true);
-    expect(tableGrid(editor, "t1")[0]).toEqual(["A1", "B1"]);
+    expect(tableGrid(editor, "t1")[0]).toStrictEqual(["A1", "B1"]);
     expect(deleteTableRow(editor, { blockId: "t1", rowIndex: 1 })).toBe(true);
-    expect(tableGrid(editor, "t1")).toEqual([["A1", "B1"]]);
+    expect(tableGrid(editor, "t1")).toStrictEqual([["A1", "B1"]]);
     expect(deleteTableColumn(editor, { blockId: "t1", colIndex: 1 })).toBe(true);
-    expect(tableGrid(editor, "t1")).toEqual([["A1"]]);
+    expect(tableGrid(editor, "t1")).toStrictEqual([["A1"]]);
 
     let yUpdates = 0;
     const onUpdate = () => {
@@ -144,11 +144,11 @@ describe("table editing integration", () => {
         color: "blue",
       }),
     ).toBe(false);
-    expect(tableGrid(editor, "t1")).toEqual([["A1"]]);
+    expect(tableGrid(editor, "t1")).toStrictEqual([["A1"]]);
 
     doc.off("update", onUpdate);
     expect(yUpdates).toBe(0);
-    expect(getEditorHistoryState(editor)).toEqual(historyBefore);
+    expect(getEditorHistoryState(editor)).toStrictEqual(historyBefore);
   });
 
   it("merges without losing text, splits cleanly, round-trips CRDT, Markdown, and TablePreview", () => {
@@ -279,7 +279,7 @@ describe("table editing integration", () => {
         }),
       ).toBe(true);
       expect(delegate).not.toHaveBeenCalled();
-      expect(editor.document).toEqual(before);
+      expect(editor.document).toStrictEqual(before);
       expect(useVault.getState().error).toContain("結合セル");
     },
   );
@@ -323,7 +323,7 @@ describe("table editing integration", () => {
     expect(
       moveTableColumn(editor, "right", { blockId: "t-colspan", rowIndex: 1, colIndex: 2 }),
     ).toBe(true);
-    expect(tableGrid(editor, "t-colspan")).toEqual([
+    expect(tableGrid(editor, "t-colspan")).toStrictEqual([
       ["A1\nB1", "", "D1", "C1"],
       ["A2", "B2", "D2", "C2"],
     ]);
@@ -331,7 +331,7 @@ describe("table editing integration", () => {
     expect(deleteTableColumn(editor, { blockId: "t-colspan", rowIndex: 1, colIndex: 3 })).toBe(
       true,
     );
-    expect(tableGrid(editor, "t-colspan")).toEqual([
+    expect(tableGrid(editor, "t-colspan")).toStrictEqual([
       ["A1\nB1", "", "D1"],
       ["A2", "B2", "D2"],
     ]);
@@ -339,7 +339,7 @@ describe("table editing integration", () => {
     expect(deleteTableColumn(editor, { blockId: "t-colspan", rowIndex: 1, colIndex: 1 })).toBe(
       true,
     );
-    expect(tableGrid(editor, "t-colspan")).toEqual([
+    expect(tableGrid(editor, "t-colspan")).toStrictEqual([
       ["A1\nB1", "D1"],
       ["A2", "D2"],
     ]);
@@ -357,7 +357,7 @@ describe("table editing integration", () => {
     expect(deleteTableRow(editor, { blockId: "missing-block", rowIndex: 0 })).toBe(false);
     expect(moveTableRow(editor, "down", { blockId: "t-rowspan", rowIndex: 1 })).toBe(false);
     expect(deleteTableRow(editor, { blockId: "t-rowspan", rowIndex: 1 })).toBe(true);
-    expect(tableGrid(editor, "t-rowspan")).toEqual([
+    expect(tableGrid(editor, "t-rowspan")).toStrictEqual([
       ["R1A\nR2A", "R1B\nR2B"],
       ["R3A", "R3B"],
     ]);
@@ -376,6 +376,6 @@ describe("table editing integration", () => {
     expect(mergeTableSelection(editor)).toBe(true);
     await expect
       .poll(() => getCursorLocation(editor))
-      .toEqual({ blockId: "t-rev", row: 0, col: 0 });
+      .toStrictEqual({ blockId: "t-rev", row: 0, col: 0 });
   });
 });

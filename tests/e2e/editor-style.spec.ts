@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { unlockPasskey } from "../fixtures/browser/veylo.fixture";
+import { unlockWithRecovery } from "../fixtures/browser/veylo.fixture";
 import { openSample, selectSampleText } from "./editor-style.fixture";
 
 test("PC のブロックメニューは本文の上下中央に揃い、狭い画面では非表示になる", async ({ page }) => {
@@ -203,8 +203,15 @@ test.describe("スマートフォンのキーボード表示", () => {
     const last = page.getByText("最後の段落", { exact: true });
     await last.tap();
     await expect(page.getByLabel("ページ本文")).toBeFocused();
-    await page.keyboard.press("End");
     await last.evaluate((paragraph) => {
+      const textNode = paragraph.firstChild;
+      const selection = window.getSelection();
+      if (!textNode || !selection) throw new Error("Missing last paragraph text node");
+      const range = document.createRange();
+      range.setStart(textNode, textNode.textContent?.length ?? 0);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
       window.scrollBy(0, paragraph.getBoundingClientRect().bottom - 400);
     });
     await page.setViewportSize({ width: 320, height: 420 });
@@ -478,7 +485,7 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await openSample(page);
+  const recoveryKey = await openSample(page);
 
   await page.locator(".bn-trailing-block").click();
   await expect(page.getByLabel("ページ本文")).toBeFocused();
@@ -516,7 +523,7 @@ test("キーボードショートカットで本文を Undo/Redo でき、ロッ
     page.getByRole("heading", { name: "保管庫のロックを解除", exact: true }),
   ).toBeVisible();
   await page.reload();
-  await unlockPasskey(page);
+  await unlockWithRecovery(page, recoveryKey);
   await expect(page.getByText("最後の段落", { exact: true })).toBeVisible();
   await expect(probe).toHaveCount(0);
 });

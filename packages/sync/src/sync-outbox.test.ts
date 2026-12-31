@@ -15,7 +15,7 @@ it("does not acknowledge a failed request", async () => {
         throw new ApiError(401, {});
       },
     }),
-  ).rejects.toThrow();
+  ).rejects.toThrow("API: 401");
   expect(await db.queue.count()).toBe(1);
 });
 it("rejects replaying an acknowledged old ciphertext as a new version", async () => {
@@ -52,7 +52,7 @@ it("syncs an existing outbox when the browser lock API is absent", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
-  expect(transport.events.map((event) => event.item)).toEqual([item]);
+  expect(transport.events.map((event) => event.item)).toStrictEqual([item]);
   expect(await db.queue.count()).toBe(0);
 });
 
@@ -73,7 +73,7 @@ it("keeps the outbox entry until ACK completes and resends the exact same mutati
           throw failure;
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(failure);
     expect(inFlightOutbox).toBe(1);
     expect(await db.queue.count()).toBe(1);
   }
@@ -87,7 +87,7 @@ it("keeps the outbox entry until ACK completes and resends the exact same mutati
     },
   });
   expect(inFlightOutbox).toBe(1);
-  expect(seenIds).toEqual([item.revisionId, item.revisionId, item.revisionId]);
+  expect(seenIds).toStrictEqual([item.revisionId, item.revisionId, item.revisionId]);
   expect(await db.queue.count()).toBe(0);
   expect(transport.events).toHaveLength(1);
 });
@@ -156,7 +156,7 @@ it.for([
       }),
     ).rejects.toThrow("巻き戻し");
     expect(await db.conflicts.count()).toBe(0);
-    expect((await db.items.get(item.id))?.item).toEqual(queued.item);
+    expect((await db.items.get(item.id))?.item).toStrictEqual(queued.item);
     expect((await db.items.get(item.id))?.version).toBe(0);
     expect(await db.revisions.count()).toBe(1);
     expect((await db.queue.get(queued.id))?.baseVersion).toBe(currentBase);
@@ -191,9 +191,9 @@ it.for([
       },
     });
     expect(await db.conflicts.get(confirmed.id)).toMatchObject({ remote, version });
-    expect(await db.queue.toArray()).toEqual(queue);
-    expect(await db.items.toArray()).toEqual(items);
-    expect(await db.revisions.toArray()).toEqual(revisions);
+    expect(await db.queue.toArray()).toStrictEqual(queue);
+    expect(await db.items.toArray()).toStrictEqual(items);
+    expect(await db.revisions.toArray()).toStrictEqual(revisions);
   },
 );
 
@@ -214,9 +214,9 @@ it("rejects a replaced conflict at already-confirmed version 3 with a different 
     }),
   ).rejects.toThrow("差し替え");
   expect(await db.conflicts.count()).toBe(0);
-  expect(await db.queue.toArray()).toEqual(queue);
-  expect(await db.items.toArray()).toEqual(items);
-  expect(await db.revisions.toArray()).toEqual(revisions);
+  expect(await db.queue.toArray()).toStrictEqual(queue);
+  expect(await db.items.toArray()).toStrictEqual(items);
+  expect(await db.revisions.toArray()).toStrictEqual(revisions);
 });
 
 it("rejects an ACK for a version already confirmed with a different revision", async () => {
@@ -232,11 +232,13 @@ it("rejects an ACK for a version already confirmed with a different revision", a
       },
     }),
   ).rejects.toThrow("差し替え");
-  expect(await db.queue.toArray()).toEqual([{ id: draft.revisionId, baseVersion: 0, item: draft }]);
+  expect(await db.queue.toArray()).toStrictEqual([
+    { id: draft.revisionId, baseVersion: 0, item: draft },
+  ]);
   expect(await db.conflicts.get(draft.id)).toMatchObject({ remote, version: 1 });
   expect((await db.revisions.get(remote.revisionId))?.version).toBe(1);
   expect((await db.revisions.get(draft.revisionId))?.version).toBeUndefined();
-  expect((await db.items.get(draft.id))?.item).toEqual(draft);
+  expect((await db.items.get(draft.id))?.item).toStrictEqual(draft);
 });
 
 it("rejects an unknown future ACK for a normal pending mutation", async () => {
@@ -271,7 +273,7 @@ it("accepts the exact replay of a previously sent mutation after quarantine reba
   expect(await db.queue.count()).toBe(0);
   expect((await db.items.get(item.id))?.version).toBe(2);
   expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
-  expect((await db.meta.get(`quarantine:${item.vaultId}:${item.id}`))?.value).toEqual({
+  expect((await db.meta.get(`quarantine:${item.vaultId}:${item.id}`))?.value).toStrictEqual({
     item: bad,
     version: 2,
   });

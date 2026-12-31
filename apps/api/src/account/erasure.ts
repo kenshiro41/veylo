@@ -1,7 +1,14 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
-import { drainErasure, commitErasure, erasureStatus, prepareErasure } from "@veylo/db";
+import {
+  drainErasure,
+  commitErasure,
+  isErasureAuthorized,
+  cancelAuthorizedErasure,
+  erasureStatus,
+  prepareErasure,
+} from "@veylo/db";
 import { type Env, cookie, type Ctx, currentSession, recent } from "../context";
 import { deviceRoomName } from "../devices/device-room";
 import { postRoomNotification } from "../room-bridge";
@@ -60,12 +67,14 @@ export async function commit(c: Ctx, input: unknown) {
   const ledger = c.env.ERASURE_LEDGER;
   if (!ledger) throw new HTTPException(503);
   const userId = session.userId;
-  const candidate = await c.env.DB.prepare(
-    "select request_id from erasures where request_id=? and user_id=? and session_id=? and phase='authorized'",
-  )
-    .bind(body.requestId, userId, session.id)
-    .all();
-  if (!candidate.results.length) {
+  const request = {
+    userId,
+    sessionId: session.id,
+    requestId: body.requestId,
+    workspaceIds: body.workspaceIds,
+    secretHash: await tokenHash(body.secret),
+  };
+  if (!(await isErasureAuthorized(c.env.DB, request))) {
     throw new HTTPException(409, { message: "ERASURE_NOT_AUTHORIZED" });
   }
   const key = await tokenHash(userId);
@@ -74,13 +83,18 @@ export async function commit(c: Ctx, input: unknown) {
     onlyIf: { etagDoesNotMatch: "*" },
   });
   if (!created) throw new HTTPException(409, { message: "ERASURE_IN_PROGRESS" });
-  const ok = await commitErasure(c.env.DB, {
-    userId: session.userId,
-    sessionId: session.id,
-    requestId: body.requestId,
-    workspaceIds: body.workspaceIds,
-    secretHash: await tokenHash(body.secret),
-  });
+  let ok: boolean;
+  try {
+    ok = await commitErasure(c.env.DB, request);
+  } catch (error) {
+    if (await cancelAuthorizedErasure(c.env.DB, request)) {
+      await ledger.delete(key);
+      throw error;
+    }
+    // Only the matching receipt proves the write succeeded despite a lost response.
+    if (!(await erasureStatus(c.env.DB, request.requestId, request.secretHash))) throw error;
+    ok = true;
+  }
   if (!ok) {
     await ledger.delete(key);
     throw new HTTPException(409, { message: "ERASURE_NOT_AUTHORIZED" });

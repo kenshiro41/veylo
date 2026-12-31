@@ -86,7 +86,7 @@ it("validates attachment ownership, path identity and stored JSON before returni
     expect((await call(`/files/${asset.id}`, asset, "PUT")).status).toBe(404);
   }
   expect(files.put).not.toHaveBeenCalled();
-  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
     status: 404,
     body: { error: "ATTACHMENT_NOT_FOUND" },
   });
@@ -95,15 +95,18 @@ it("validates attachment ownership, path identity and stored JSON before returni
     objectKey: `${userId}/${asset.id}`,
   });
   files.get.mockResolvedValueOnce({ text: async () => JSON.stringify(asset) });
-  expect(await result(await call(`/files/${asset.id}`))).toEqual({ status: 200, body: asset });
+  expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
+    status: 200,
+    body: asset,
+  });
   expect(files.get).toHaveBeenLastCalledWith(`${userId}/${asset.id}`);
   accounts.vault.mockImplementationOnce(async () => {});
-  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
     status: 404,
     body: { error: "ATTACHMENT_NOT_FOUND" },
   });
   files.get.mockResolvedValueOnce(null);
-  expect(await result(await call(`/files/${asset.id}`))).toEqual({
+  expect(await result(await call(`/files/${asset.id}`))).toStrictEqual({
     status: 502,
     body: { error: "ATTACHMENT_STORAGE_MISSING" },
   });
@@ -124,7 +127,7 @@ it("issues single-use registration challenges with secure production cookie attr
   });
   const response = await call("/auth/register/options", { bundleId: userId });
   expect(response.status).toBe(200);
-  expect(v.parse(v.object({ expiresInMs: v.number() }), await response.json())).toEqual({
+  expect(v.parse(v.object({ expiresInMs: v.number() }), await response.json())).toStrictEqual({
     expiresInMs: 299000,
   });
   expect(cookies()).toMatch(/__Host-veylo_challenge=[A-Za-z0-9_-]{43}(?:;|$)/);
@@ -132,7 +135,7 @@ it("issues single-use registration challenges with secure production cookie attr
     cookies()
       .split(";")
       .map((attribute) => attribute.trim()),
-  ).toEqual(
+  ).toStrictEqual(
     expect.arrayContaining([
       "Max-Age=300",
       "Path=/",
@@ -190,12 +193,12 @@ async function makeRegisterBody(challenge: string) {
 }
 
 it("rejects missing, consumed, cross-account and invalid registration challenges", async () => {
-  expect(await result(await call("/auth/register/verify", {}))).toEqual({
+  expect(await result(await call("/auth/register/verify", {}))).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_MISSING" },
   });
   const headers = { Cookie: "veylo_challenge=challenge-token" };
-  expect(await result(await call("/auth/register/verify", {}, "POST", headers))).toEqual({
+  expect(await result(await call("/auth/register/verify", {}, "POST", headers))).toStrictEqual({
     status: 400,
     body: { error: "CHALLENGE_EXPIRED" },
   });
@@ -214,7 +217,7 @@ it("rejects missing, consumed, cross-account and invalid registration challenges
     ).toBe(400);
   }
   webauthn.verifyRegistrationResponse.mockRejectedValueOnce(new Error("signature"));
-  expect(await result(await call("/auth/register/verify", body, "POST", headers))).toEqual({
+  expect(await result(await call("/auth/register/verify", body, "POST", headers))).toStrictEqual({
     status: 400,
     body: { error: "PASSKEY_INVALID" },
   });
@@ -272,7 +275,7 @@ it.for([
       Cookie: cookie,
       "User-Agent": userAgent,
     });
-    expect(await result(response.clone())).toEqual({
+    expect(await result(response.clone())).toStrictEqual({
       status: 200,
       body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName: null },
     });

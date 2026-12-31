@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { unzipSync } from "fflate";
 import { createVault, waitForEditor } from "../fixtures/browser/veylo.fixture";
 
 for (const layout of [
@@ -40,6 +41,20 @@ for (const layout of [
       expect(markdown).toContain("# 日本語の長いメモ");
       expect(markdown).toContain("本文のエクスポート確認");
       expect(downloads).toEqual([download.suggestedFilename()]);
+      await expect(dialog).toHaveCount(0);
+
+      for (const range of ["subtree", "workspace"]) {
+        await open.click();
+        const select = dialog.getByRole("combobox", { name: "書き出す範囲" });
+        await expect(select).toHaveValue("page");
+        await select.selectOption(range);
+        const saving = page.waitForEvent("download");
+        await dialog.getByRole("button", { name: "書き出す", exact: true }).click();
+        const archive = await saving;
+        expect(archive.suggestedFilename()).toMatch(/\.zip$/u);
+        const entries = unzipSync(await readFile(await archive.path()));
+        expect(new TextDecoder().decode(entries[download.suggestedFilename()])).toBe(markdown);
+      }
       await expect(dialog).toHaveCount(0);
     });
   });

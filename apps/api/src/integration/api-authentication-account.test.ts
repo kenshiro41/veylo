@@ -1,10 +1,10 @@
 import { vi, expect, it } from "vite-plus/test";
-import { authorizeErasure } from "@veylo/db";
 import { DEFAULT_ACCOUNT_DISPLAY_NAME } from "@veylo/shared";
 import {
   env,
   registerFixtureHooks,
   accounts,
+  cookies,
   webauthn,
   bundle,
   userId,
@@ -122,7 +122,7 @@ it("updates encrypted display name only for the authenticated approved account a
         encryptedDisplayName,
       }),
     ),
-  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
   expect(accounts.updateDisplayName).toHaveBeenCalledTimes(1);
 
   // Invalid or oversized envelope is rejected.
@@ -186,7 +186,7 @@ it("updates encrypted display name only for the authenticated approved account a
         expectedEncryptedDisplayName: null,
       }),
     ),
-  ).toEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
+  ).toStrictEqual({ status: 400, body: { error: "ACCOUNT_MISMATCH" } });
   accounts.account.mockResolvedValueOnce({
     id: userId,
     bundle,
@@ -202,7 +202,7 @@ it("updates encrypted display name only for the authenticated approved account a
         expectedEncryptedDisplayName: { ...encryptedDisplayName, data: "B".repeat(64) },
       }),
     ),
-  ).toEqual({ status: 409, body: { error: "DISPLAY_NAME_CONFLICT" } });
+  ).toStrictEqual({ status: 409, body: { error: "DISPLAY_NAME_CONFLICT" } });
   accounts.account.mockResolvedValueOnce({
     id: userId,
     bundle,
@@ -225,7 +225,7 @@ it("updates encrypted display name only for the authenticated approved account a
 
 it("falls back to safe non-empty error codes when routes throw HTTPException without a message", async () => {
   accounts.rejectDevice.mockResolvedValueOnce(false);
-  expect(await result(await call(`/devices/${crypto.randomUUID()}/reject`, {}))).toEqual({
+  expect(await result(await call(`/devices/${crypto.randomUUID()}/reject`, {}))).toStrictEqual({
     status: 404,
     body: { error: "NOT_FOUND" },
   });
@@ -246,7 +246,7 @@ it.for([
     const challenge: unknown = accounts.addChallenge.mock.calls[0][0];
     expect(challenge).toMatchObject({ purpose: "erasure", sessionId: session.id });
     accounts.consumeChallenge.mockResolvedValueOnce(challenge);
-    vi.mocked(authorizeErasure).mockResolvedValueOnce(accepted);
+    accounts.rotateSession.mockResolvedValueOnce(accepted);
     const { deviceProof } = await makeDeviceProof("reauth", "challenge");
     const response = await call(
       "/auth/erasure/verify",
@@ -255,10 +255,10 @@ it.for([
       authHeaders,
     );
     expect(response.status).toBe(expectedStatus);
-    expect(vi.mocked(authorizeErasure).mock.lastCall?.[1]).toMatchObject({
-      requestId,
+    expect(accounts.rotateSession.mock.lastCall?.[0]).toMatchObject({
+      erasureRequestId: requestId,
       userId,
-      oldSessionId: session.id,
     });
+    expect(cookies().includes("veylo_session=")).toBe(accepted);
   },
 );

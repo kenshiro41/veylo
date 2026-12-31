@@ -264,7 +264,7 @@ it("keeps one verified PRF result during an interrupted keys download and never 
   expect(useVault.getState().phase).toBe("open");
   expect(passkey.authentication).toHaveBeenCalledTimes(1);
   const sent = cloud.fetch.mock.calls.find(([path]) => path === "/api/auth/login/verify");
-  expect(jsonBody(sent?.[1])).toEqual({
+  expect(jsonBody(sent?.[1])).toStrictEqual({
     response: { id: primary, clientExtensionResults: {} },
     deviceProof: expect.objectContaining({ deviceId: options.deviceId }) as unknown,
   });
@@ -320,19 +320,18 @@ it("migrates with or without PRF, adds spare credentials seamlessly, and cleans 
   await syncNow();
   await migrateToPasskey(initial.recoveryKey);
   expect((await currentDb().bundle())?.kdf).toBeNull();
-  expect((await currentDb().bundle())?.passkeyAccess?.credentials).toEqual([]);
+  expect((await currentDb().bundle())?.passkeyAccess?.credentials).toStrictEqual([]);
   passkey.authentication.mockResolvedValueOnce(prf());
   await migrateToPasskey(initial.recoveryKey);
-  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
-    primary,
-  ]);
+  expect(
+    (await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id),
+  ).toStrictEqual([primary]);
   passkey.registration.mockResolvedValueOnce({ id: "spare", clientExtensionResults: {} });
   passkey.authentication.mockResolvedValueOnce(prf()).mockResolvedValueOnce(prf("spare"));
   await addPasskey(undefined, "Backup");
-  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
-    primary,
-    "spare",
-  ]);
+  expect(
+    (await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id),
+  ).toStrictEqual([primary, "spare"]);
   await revokePasskey(primary);
   expect(useVault.getState()).toMatchObject({ phase: "locked", session: null });
   expect(
@@ -536,9 +535,9 @@ it("registers recovery with proof and retries a migrated bundle after verificati
   interceptRecoveryVerifyFailure(cloud, () => failVerify);
   passkey.authentication.mockResolvedValueOnce(prf());
   await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("recovery network failure");
-  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
-    primary,
-  ]);
+  expect(
+    (await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id),
+  ).toStrictEqual([primary]);
   expect(useVault.getState().session?.hasRecoveryKey).toBe(false);
 
   failVerify = false;
@@ -546,7 +545,9 @@ it("registers recovery with proof and retries a migrated bundle after verificati
     cloud.fetch.mock.calls.filter(([path]) => path.startsWith("/api/account/recovery-key/"));
   const attempted = recoveryRequests().length;
   passkey.authentication.mockResolvedValueOnce(prf());
-  await expect(migrateToPasskey(generateRecoveryKey())).rejects.toThrow();
+  await expect(migrateToPasskey(generateRecoveryKey())).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
   expect(recoveryRequests()).toHaveLength(attempted);
 
   passkey.authentication.mockResolvedValueOnce(prf());
@@ -615,7 +616,7 @@ it("does not report recovery registration as confirmed if the session expires af
   passkey.authentication.mockResolvedValueOnce(prf());
   await expect(migrateToPasskey(initial.recoveryKey)).rejects.toThrow("登録結果を確認できません");
   expect(useVault.getState().session).toBeNull();
-  expect((await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id)).toEqual([
-    primary,
-  ]);
+  expect(
+    (await currentDb().bundle())?.passkeyAccess?.credentials.map(({ id }) => id),
+  ).toStrictEqual([primary]);
 });

@@ -7,8 +7,10 @@
   display: flex;
   justify-content: center;
   width: min(100vw, calc(var(--bn-vv-width, 100vw) * var(--bn-vv-scale, 1)));
-  padding-inline: var(--space-1);
-  padding-bottom: env(safe-area-inset-bottom, 0);
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  padding-left: calc(var(--space-1) + var(--safe-area-left, 0px));
+  padding-right: calc(var(--space-1) + var(--safe-area-right, 0px));
   transform: translate(
       var(--bn-vv-left, 0px),
       calc(var(--bn-vv-top, 0px) + var(--bn-vv-height, 0px))
@@ -20,6 +22,10 @@
 }
 
 :global(.veylo-editor) :global(.bn-mobile-formatting-toolbar .bn-toolbar) {
+  max-width: calc(
+    var(--bn-vv-width, 100vw) * var(--bn-vv-scale, 1) - var(--safe-area-left, 0px) -
+      var(--safe-area-right, 0px) - var(--space-2)
+  );
   touch-action: pan-x;
 }
 
@@ -30,12 +36,16 @@
   z-index: calc(var(--layer-backdrop) - 5);
   display: flex;
   justify-content: center;
-  padding: var(--space-1) var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom, 0));
+  padding: var(--space-1) calc(var(--space-1) + var(--safe-area-right, 0px))
+    calc(var(--space-1) + var(--safe-area-bottom, 0px))
+    calc(var(--space-1) + var(--safe-area-left, 0px));
   pointer-events: none;
 }
 
 .compactDock :global(.bn-toolbar) {
-  max-width: calc(100vw - var(--space-2));
+  max-width: calc(
+    100vw - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - var(--space-2)
+  );
   touch-action: pan-x;
   pointer-events: auto;
 }
@@ -101,7 +111,7 @@
 .copyStatusToast {
   position: fixed;
   inset-inline: 50% auto;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+  bottom: calc(var(--safe-area-bottom, 0px) + 64px);
   transform: translateX(-50%);
   z-index: var(--layer-popover);
   pointer-events: none;

@@ -60,7 +60,7 @@ it("reads only the active vault on refresh and still rejects unknown-vault items
   expect(byVaultSpy).toHaveBeenCalledWith(shared.id);
   expect(byVaultSpy).not.toHaveBeenCalledWith(personalId);
   expect(fullScanSpy).not.toHaveBeenCalled();
-  expect(useVault.getState().items).toEqual([sharedPage]);
+  expect(useVault.getState().items).toStrictEqual([sharedPage]);
 
   // Switch back to personal vault and verify offline search finds non-selected pages without Y.Docs
   await switchWorkspace(personalId);
@@ -73,7 +73,7 @@ it("reads only the active vault on refresh and still rejects unknown-vault items
   const searchable = useVault
     .getState()
     .items.filter((item) => matchesPageSearch(item, `personal search token ${targetIndex}`));
-  expect(searchable.map((item) => item.id)).toEqual([searchTarget.id]);
+  expect(searchable.map((item) => item.id)).toStrictEqual([searchTarget.id]);
 
   // Unknown-vault item in IDB is still rejected on unlock via itemVaultIds()
   const rogue = createItem();
@@ -149,7 +149,7 @@ it("refreshes only changed IDs on single-page sync without re-decrypting untouch
       .getState()
       .items.filter((entry) => matchesPageSearch(entry, `body ${untouchedIndex}`))
       .map((entry) => entry.id),
-  ).toEqual([untouched.id]);
+  ).toStrictEqual([untouched.id]);
 });
 
 function movePositionForReorder(

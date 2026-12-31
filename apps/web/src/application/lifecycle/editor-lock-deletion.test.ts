@@ -85,7 +85,7 @@ it("rejects deleteLocalData when an external holder owns veylo-editor and keeps 
   await external.acquired;
   try {
     await expect(deleteLocalData()).rejects.toThrow(EDITOR_LOCK_HELD_MESSAGE);
-    expect(useVault.getState().session).toEqual(approvedSession);
+    expect(useVault.getState().session).toStrictEqual(approvedSession);
     expect(await accountStoreExists(accountId)).toBe(true);
     expect(readAccountRegistry().accounts.some((entry) => entry.id === accountId)).toBe(true);
     expect(await isEditorLockAvailable()).toBe(false);

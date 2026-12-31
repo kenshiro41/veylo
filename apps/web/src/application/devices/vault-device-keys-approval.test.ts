@@ -189,9 +189,9 @@ it("approves a new pending device with verification code + ECDH grant and reject
   } finally {
     store.meta.hook("creating").unsubscribe(failPin);
   }
-  await expect(approveDevice(pendingTarget, request)).rejects.toThrow();
+  await expect(approveDevice(pendingTarget, request)).rejects.toThrow("approval response lost");
   expect(approveServer.getApproveCalls()).toBe(1);
-  expect(approveServer.getLastPendingPins()).toEqual([devicePin(newPair)]);
+  expect(approveServer.getLastPendingPins()).toStrictEqual([devicePin(newPair)]);
   expect(approveServer.getLastRenewFlag()).toBe(false);
   expect(approveServer.getTargetStatus()).toBe("approved");
   expect(await loadDeviceTrust(store, userId)).toMatchObject({
@@ -207,7 +207,7 @@ it("approves a new pending device with verification code + ECDH grant and reject
   expect(approveServer.getApproveCalls()).toBe(1);
   expect(
     (await loadDeviceTrust(currentDb(), requireValue(useVault.getState().bundle).id)).pins,
-  ).toEqual([devicePin(newPair)]);
+  ).toStrictEqual([devicePin(newPair)]);
   const approvedBody = approveServer.getApprovedBody();
   expect(approvedBody).toMatchObject({
     targetKeyFingerprint: newPair.fingerprint,
@@ -278,7 +278,7 @@ it("rejects server-substituted target keys/fingerprints during device approval b
       realCode,
     ),
   ).rejects.toThrow("確認コードが一致しません");
-  expect(approveCalls).toEqual([]);
+  expect(approveCalls).toStrictEqual([]);
 });
 
 it("refuses approving a pending device from a non-passkeyAccess vault", async () => {
@@ -310,7 +310,7 @@ it("refuses approving a pending device from a non-passkeyAccess vault", async ()
       approvalRequestFor(pendingPair.fingerprint, pendingId),
     ),
   ).rejects.toThrow("パスキー解除へ移行してから");
-  expect(approveCalls).toEqual([]);
+  expect(approveCalls).toStrictEqual([]);
 });
 
 it("resolves a failed approval rejected by another device without trusting a hidden recipient", async () => {
@@ -336,8 +336,10 @@ it("resolves a failed approval rejected by another device without trusting a hid
   const target = { ...deviceRow(dev2, "Dev2", "approved", peer), status: "pending" as const };
   state.devices = [self, target];
   const request = approvalRequestFor(peer.fingerprint, dev2);
-  await expect(approveDevice(target, request)).rejects.toThrow();
-  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toEqual([]);
+  await expect(approveDevice(target, request)).rejects.toThrow(
+    expect.objectContaining({ code: "DEVICE_APPROVAL_CONFLICT" }),
+  );
+  expect((await loadDeviceTrust(currentDb(), state.bundle.id)).pins).toStrictEqual([]);
   state.devices = [self];
   await expect(rotationRecipients()).rejects.toThrow("未確定の端末承認");
   state.devices = [self, { ...target, status: "rejected" }];

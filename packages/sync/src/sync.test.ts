@@ -37,13 +37,13 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   const event = await transport.push({ id: bad.revisionId, item: bad, baseVersion: 1 });
   event.version = 999;
   await synchronize(db, transport, undefined, async () => "unauthenticated");
-  expect(await db.items.get(good.id)).toEqual({
+  expect(await db.items.get(good.id)).toStrictEqual({
     id: good.id,
     item: local,
     version: 1,
     localOrder: 1,
   });
-  expect(await db.queue.toArray()).toEqual(queued);
+  expect(await db.queue.toArray()).toStrictEqual(queued);
   expect((await db.meta.get(`sync-head:${vaultId}`))?.value).toBe(1);
   expect((await db.meta.get("cursor"))?.value).toBe(2);
   expect(await db.revisions.get(bad.revisionId)).toBeUndefined();
@@ -53,10 +53,12 @@ it("never rebases pending edits or trusted heads from unauthenticated events and
   transport.events.push(repair);
   transport.items.set(good.id, repair);
   await synchronize(db, transport, undefined, async () => true);
-  expect((await db.conflicts.get(good.id))?.remote).toEqual(repaired);
+  expect((await db.conflicts.get(good.id))?.remote).toStrictEqual(repaired);
   expect((await db.conflicts.get(good.id))?.version).toBe(3);
-  expect(await db.queue.toArray()).toEqual(queued);
-  expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toEqual({ item: bad });
+  expect(await db.queue.toArray()).toStrictEqual(queued);
+  expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toStrictEqual({
+    item: bad,
+  });
 });
 it.for([
   { channel: "pull", prepare: async () => {} },
@@ -84,9 +86,9 @@ it.for([
     } finally {
       db.meta.hook("creating").unsubscribe(fail);
     }
-    expect(await db.items.toArray()).toEqual(before);
-    expect(await db.queue.toArray()).toEqual(queued);
-    expect(await db.meta.toArray()).toEqual([]);
+    expect(await db.items.toArray()).toStrictEqual(before);
+    expect(await db.queue.toArray()).toStrictEqual(queued);
+    expect(await db.meta.toArray()).toStrictEqual([]);
     expect(await db.conflicts.count()).toBe(0);
   },
 );
@@ -107,9 +109,11 @@ it("isolates an unauthenticated conflict even when its claimed version rolls bac
   };
   await db.meta.put({ key: "cursor", value: 7 });
   await synchronize(db, transport, undefined, async () => "unauthenticated");
-  expect(await db.queue.toArray()).toEqual(queued);
+  expect(await db.queue.toArray()).toStrictEqual(queued);
   expect((await db.items.get(good.id))?.version).toBe(7);
-  expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toEqual({ item: bad });
+  expect((await db.meta.get(`unverified:${vaultId}:${good.id}`))?.value).toStrictEqual({
+    item: bad,
+  });
 });
 it("quarantines a rejected page, keeps its good history, and continues with later events", async () => {
   const db = store();
@@ -122,8 +126,8 @@ it("quarantines a rejected page, keeps its good history, and continues with late
   await transport.push({ id: other.revisionId, item: other, baseVersion: 0 });
   const validate = async (item: EncryptedItem) => item.revisionId !== bad.revisionId;
   await synchronize(db, transport, undefined, validate);
-  expect((await db.items.get(good.id))?.item).toEqual(good);
-  expect((await db.items.get(other.id))?.item).toEqual(other);
+  expect((await db.items.get(good.id))?.item).toStrictEqual(good);
+  expect((await db.items.get(other.id))?.item).toStrictEqual(other);
   expect(await db.revisions.get(good.revisionId)).toBeDefined();
   expect(await db.revisions.get(bad.revisionId)).toBeUndefined();
   expect((await db.meta.get(`quarantine:${vaultId}:${good.id}`))?.value).toMatchObject({
@@ -135,7 +139,7 @@ it("quarantines a rejected page, keeps its good history, and continues with late
   await db.save(repaired);
   await synchronize(db, transport, undefined, validate);
   expect(await db.queue.count()).toBe(0);
-  expect(transport.items.get(good.id)?.item).toEqual(repaired);
+  expect(transport.items.get(good.id)?.item).toStrictEqual(repaired);
   expect(await db.meta.get(`quarantine:${vaultId}:${good.id}`)).toBeUndefined();
 });
 it("keeps a pending edit when a rejected conflict is quarantined and permits retry", async () => {
@@ -147,13 +151,13 @@ it("keeps a pending edit when a rejected conflict is quarantined and permits ret
   await db.save(local);
   const validate = async (item: EncryptedItem) => item.revisionId !== bad.revisionId;
   await synchronize(db, transport, undefined, validate);
-  expect((await db.items.get(local.id))?.item).toEqual(local);
+  expect((await db.items.get(local.id))?.item).toStrictEqual(local);
   expect((await db.queue.get(local.revisionId))?.baseVersion).toBe(1);
   expect((await db.revisions.get(local.revisionId))?.baseVersion).toBe(1);
   expect(await db.conflicts.count()).toBe(0);
   await synchronize(db, transport, undefined, validate);
   expect(await db.queue.count()).toBe(0);
-  expect(transport.items.get(local.id)?.item).toEqual(local);
+  expect(transport.items.get(local.id)?.item).toStrictEqual(local);
 });
 it("does not advance the cursor or overwrite data when quarantine persistence fails", async () => {
   const db = store();
@@ -170,7 +174,7 @@ it("does not advance the cursor or overwrite data when quarantine persistence fa
   } finally {
     db.meta.hook("creating").unsubscribe(failQuarantineWrite);
   }
-  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
   expect(await db.items.get(bad.id)).toBeUndefined();
   expect(await db.meta.get("cursor")).toBeUndefined();
 });
@@ -183,7 +187,7 @@ it("acknowledges a queued update already received through the realtime channel",
   await db.apply(event);
   await synchronize(db, transport);
   expect(await db.queue.count()).toBe(0);
-  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
   expect((await db.meta.get("cursor"))?.value).toBe(event.cursor);
   expect(transport.events).toHaveLength(1);
 });
@@ -221,8 +225,8 @@ it("rejects replaying an old ciphertext as a newer conflict without losing the l
     }),
   ).rejects.toThrow("再送");
   expect(await db.conflicts.count()).toBe(0);
-  expect((await db.items.get(item.id))?.item).toEqual(local);
-  expect((await db.queue.toArray())[0].item).toEqual(local);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(local);
+  expect((await db.queue.toArray())[0].item).toStrictEqual(local);
 });
 it("detects history missing an acknowledged update across retries and reopening", async () => {
   const db = store();
@@ -237,7 +241,7 @@ it("detects history missing an acknowledged update across retries and reopening"
   };
   await expect(synchronize(db, stale)).rejects.toThrow("欠落");
   expect(await db.queue.count()).toBe(0);
-  expect((await db.items.get(item.id))?.item).toEqual(item);
+  expect((await db.items.get(item.id))?.item).toStrictEqual(item);
   expect((await db.revisions.get(item.revisionId))?.version).toBe(1);
   expect((await db.meta.get("cursor"))?.value).toBeUndefined();
   db.close();
@@ -253,3 +257,36 @@ const failQuarantineWrite = (key: string) => {
 const failPersistence = () => {
   throw new DOMException("disk full", "QuotaExceededError");
 };
+
+it("preserves an offline edit separately when a verified terminal conflict retires its page", async () => {
+  const db = store();
+  const transport = server();
+  const trash = { ...encrypted(), deleted: true };
+  await db.apply(await transport.push({ id: trash.revisionId, item: trash, baseVersion: 0 }));
+  const local = encrypted(trash.id);
+  await db.save(local);
+  const terminal = encrypted(trash.id);
+  terminal.deleted = true;
+  terminal.navigation = { ...terminal.content, purged: true };
+  await transport.push({ id: terminal.revisionId, item: terminal, baseVersion: 1 });
+  await synchronize(
+    db,
+    { push: (mutation) => transport.push(mutation) },
+    undefined,
+    async () => "unauthenticated",
+  );
+  expect(await db.queue.get(local.revisionId)).toBeDefined();
+  await synchronize(
+    db,
+    { push: (mutation) => transport.push(mutation) },
+    undefined,
+    async () => true,
+  );
+  expect(await db.queue.count()).toBe(0);
+  expect(await db.conflicts.count()).toBe(0);
+  expect((await db.meta.get(`purged-draft:${vaultId}:${trash.id}`))?.value).toMatchObject({
+    item: local,
+  });
+  expect((await db.items.get(trash.id))?.item).toStrictEqual(terminal);
+  await expect(db.save(local)).rejects.toThrow("完全削除");
+});

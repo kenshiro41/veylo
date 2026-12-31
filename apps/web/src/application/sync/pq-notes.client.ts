@@ -46,7 +46,14 @@ async function stageNotes(migration: Migration) {
   const { keys, dirtyPages: dirty } = runtime;
   let staged = false;
   for (const row of await store.itemsByVault(vaultId)) {
-    if (row.item.keyVersion >= version || row.version === 0 || dirty.has(row.id)) continue;
+    if (
+      row.item.navigation?.purged ||
+      row.item.keyVersion >= version ||
+      row.version === 0 ||
+      dirty.has(row.id)
+    ) {
+      continue;
+    }
     assertCurrent();
     await migration.validate(row.item);
     const value = await decryptItem(itemKey(keys, row.item), row.item);
@@ -83,7 +90,13 @@ async function stageNotes(migration: Migration) {
 
 async function confirmedHeads(store: LocalStore, vaultId: string, version: number) {
   const rows = await store.itemsByVault(vaultId);
-  if (rows.some((row) => row.version < 1 || row.item.keyVersion !== version)) return false;
+  if (
+    rows.some(
+      (row) => row.version < 1 || (!row.item.navigation?.purged && row.item.keyVersion !== version),
+    )
+  ) {
+    return false;
+  }
   const confirmed = await store.revisions.bulkGet(rows.map((row) => row.item.revisionId));
   if (
     rows.some((row, i) => confirmed[i]?.version !== row.version || confirmed[i]?.itemId !== row.id)

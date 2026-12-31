@@ -118,29 +118,29 @@ it("binds OOB registration and cancellation to the session, device keys and sign
   };
   for (const field of ["userId", "sessionId", "deviceId"]) {
     accounts.consumeChallenge.mockResolvedValueOnce({ ...challenge, [field]: crypto.randomUUID() });
-    expect(await register()).toEqual(keyMismatch);
+    expect(await register()).toStrictEqual(keyMismatch);
   }
   accounts.session.mockResolvedValueOnce({ session, device: { id: deviceId, status: "pending" } });
-  expect(await register()).toEqual(keyMismatch);
+  expect(await register()).toStrictEqual(keyMismatch);
   for (const mismatch of [
     { targetFingerprint: other.fingerprint },
     { targetSignPublicKey: other.signPublicKey },
     { targetEncryptPublicKey: other.encryptPublicKey },
   ]) {
-    expect(await register({ ...request, ...mismatch })).toEqual(keyMismatch);
+    expect(await register({ ...request, ...mismatch })).toStrictEqual(keyMismatch);
   }
   accounts.consumeChallenge.mockResolvedValueOnce({ ...challenge, sessionId: crypto.randomUUID() });
-  expect(await cancel()).toEqual(keyMismatch);
-  expect(await cancel(randomToken())).toEqual(keyMismatch);
+  expect(await cancel()).toStrictEqual(keyMismatch);
+  expect(await cancel(randomToken())).toStrictEqual(keyMismatch);
   expect(accounts.registerApprovalRequest).not.toHaveBeenCalled();
   expect(accounts.cancelApprovalRequest).not.toHaveBeenCalled();
   accounts.registerApprovalRequest.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   accounts.cancelApprovalRequest.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const ok = { status: 200, body: { ok: true } };
-  expect(await register()).toEqual(ok);
-  expect(await register()).toEqual(approvalConflict);
-  expect(await cancel()).toEqual(ok);
-  expect(await cancel()).toEqual(approvalConflict);
+  expect(await register()).toStrictEqual(ok);
+  expect(await register()).toStrictEqual(approvalConflict);
+  expect(await cancel()).toStrictEqual(ok);
+  expect(await cancel()).toStrictEqual(approvalConflict);
 });
 
 it("scopes OOB reads to the signed-in user and receipts to the requesting session", async () => {
@@ -161,8 +161,8 @@ it("scopes OOB reads to the signed-in user and receipts to the requesting sessio
   expect((await call(path)).status).toBe(404);
   expect((await call(path + "/receipt")).status).toBe(404);
   expect((await call(path + "/receipt")).status).toBe(404);
-  expect(await result(await call(path))).toEqual({ status: 200, body: record });
-  expect(await result(await call(path + "/receipt"))).toEqual({ status: 200, body: receipt });
+  expect(await result(await call(path))).toStrictEqual({ status: 200, body: record });
+  expect(await result(await call(path + "/receipt"))).toStrictEqual({ status: 200, body: receipt });
   const other = {
     ...session,
     userId: crypto.randomUUID(),
@@ -229,11 +229,13 @@ it("renews only enrolled approved peers and notifies only after an OOB commit", 
   };
   const renew = async (input = body, id = targetId) =>
     result(await call(`/devices/${id}/approve`, input));
-  expect(await renew(body, deviceId)).toEqual(approvalConflict);
+  expect(await renew(body, deviceId)).toStrictEqual(approvalConflict);
   accounts.deviceById.mockResolvedValueOnce({ id: targetId, status: "pending" });
-  expect(await renew()).toEqual(approvalConflict);
-  expect(await renew({ ...body, targetKeyFingerprint: pair.fingerprint })).toEqual(keyMismatch);
-  expect(await renew({ ...body, expectedAccessKeyVersion: 2 })).toEqual(approvalConflict);
+  expect(await renew()).toStrictEqual(approvalConflict);
+  expect(await renew({ ...body, targetKeyFingerprint: pair.fingerprint })).toStrictEqual(
+    keyMismatch,
+  );
+  expect(await renew({ ...body, expectedAccessKeyVersion: 2 })).toStrictEqual(approvalConflict);
   for (const field of ["signPublicKey", "encryptPublicKey", "keyFingerprint"]) {
     accounts.deviceById.mockResolvedValueOnce({
       id: targetId,
@@ -243,13 +245,13 @@ it("renews only enrolled approved peers and notifies only after an OOB commit", 
       keyFingerprint: target.fingerprint,
       [field]: null,
     });
-    expect(await renew()).toEqual(keyMismatch);
+    expect(await renew()).toStrictEqual(keyMismatch);
   }
   expect(accounts.approveDevice).not.toHaveBeenCalled();
   accounts.approveDevice.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  expect(await renew()).toEqual(approvalConflict);
+  expect(await renew()).toStrictEqual(approvalConflict);
   expect(notifyRoom).not.toHaveBeenCalled();
-  expect(await renew()).toEqual({ status: 200, body: { ok: true } });
+  expect(await renew()).toStrictEqual({ status: 200, body: { ok: true } });
   expect(accounts.approveDevice).toHaveBeenLastCalledWith(
     userId,
     targetId,
@@ -282,6 +284,13 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   const doReq = notifyRoom.mock.calls[0][0];
   expect(doReq.headers.get("X-Veylo-Device-Role")).toBe("pending");
   expect(doReq.headers.get("X-Veylo-Device")).toBe(deviceId);
+
+  notifyRoom.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const approvedUpgrade = await call("/devices/socket", undefined, "GET", { Upgrade: "websocket" });
+  expect(approvedUpgrade.status).toBe(204);
+  const approvedRequest = notifyRoom.mock.calls[1][0];
+  expect(approvedRequest.headers.get("X-Veylo-Device-Role")).toBe("approved");
+  expect(approvedRequest.headers.get("X-Veylo-Device")).toBe(deviceId);
 
   // Pending login triggers notification to devices:${userId}
   notifyRoom.mockClear();
@@ -319,7 +328,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     hasRecoveryKey: true,
   });
   expect(pages.idFromName).toHaveBeenCalledWith(`devices:${userId}`);
-  expect(await notifyRoom.mock.calls[0][0].json()).toEqual({
+  expect(await notifyRoom.mock.calls[0][0].json()).toStrictEqual({
     userId,
     event: "pending",
     targetDeviceId: pendingId,
@@ -349,7 +358,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
     { Cookie: "veylo_challenge=x" },
   );
   expect(missingAcctLogin.status).toBe(200);
-  expect(await missingAcctLogin.json()).toEqual({
+  expect(await missingAcctLogin.json()).toStrictEqual({
     userId,
     deviceId: missingAcctPendingId,
     deviceName: "New Browser",
@@ -362,7 +371,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   notifyRoom.mockClear();
   accounts.rejectDevice.mockResolvedValueOnce(true);
   expect((await call(`/devices/${pendingId}/reject`, {})).status).toBe(200);
-  expect(await notifyRoom.mock.calls[0][0].json()).toEqual({
+  expect(await notifyRoom.mock.calls[0][0].json()).toStrictEqual({
     userId,
     event: "rejected",
     targetDeviceId: pendingId,
@@ -371,7 +380,7 @@ it("routes /api/devices/socket upgrades for both approved and pending sessions a
   notifyRoom.mockClear();
   accounts.changeDevice.mockResolvedValueOnce(true);
   expect((await call(`/devices/${pendingId}/revoke`, {})).status).toBe(200);
-  expect(await notifyRoom.mock.calls[0][0].json()).toEqual({
+  expect(await notifyRoom.mock.calls[0][0].json()).toStrictEqual({
     userId,
     event: "revoked",
     targetDeviceId: pendingId,

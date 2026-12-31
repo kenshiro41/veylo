@@ -312,6 +312,10 @@
     min-height: var(--control-touch);
     touch-action: manipulation;
   }
+
+  :global(.veylo-editor) :global(.bn-ak-input) {
+    font-size: 1rem;
+  }
 }
 
 @media (forced-colors: active) {

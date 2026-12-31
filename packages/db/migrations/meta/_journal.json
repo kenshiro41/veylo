@@ -218,6 +218,13 @@
       "when": 1798500000000,
       "tag": "0030_member_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798566954898,
+      "tag": "0031_attachment_retirements",
+      "breakpoints": true
     }
   ]
 }

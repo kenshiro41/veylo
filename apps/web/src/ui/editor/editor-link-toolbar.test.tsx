@@ -348,7 +348,7 @@ it("lets native anchor navigation run in read-only mode and exposes read-only op
   expect(container.textContent).not.toContain("Delete");
 
   copyBtn.click();
-  await expect.poll(() => writeText.mock.calls).toEqual([["https://example.org/readonly"]]);
+  await expect.poll(() => writeText.mock.calls).toStrictEqual([["https://example.org/readonly"]]);
   await expect
     .poll(() => container.querySelector('button[aria-label="URLをコピーしました"]'))
     .not.toBeNull();
@@ -432,7 +432,9 @@ it("copies the link URL from LinkToolbar and reports clipboard failures", async 
     container.querySelector<HTMLButtonElement>('button[aria-label="URLをコピー"]'),
   );
   copyBtn.click();
-  await expect.poll(() => writeText.mock.calls).toEqual([["https://example.org/copy-target"]]);
+  await expect
+    .poll(() => writeText.mock.calls)
+    .toStrictEqual([["https://example.org/copy-target"]]);
   await expect
     .poll(() => container.querySelector('button[aria-label="URLをコピーしました"]'))
     .not.toBeNull();
@@ -443,7 +445,7 @@ it("copies the link URL from LinkToolbar and reports clipboard failures", async 
   requireValue(
     container.querySelector<HTMLButtonElement>('button[aria-label="URLをコピー"]'),
   ).click();
-  await expect.poll(() => mocks.report.mock.calls).toEqual([[failure]]);
+  await expect.poll(() => mocks.report.mock.calls).toStrictEqual([[failure]]);
 });
 
 it("invalidates read-only toolbar when moving to an unsafe link or when remote sync updates or deletes the active link", async () => {
@@ -516,7 +518,7 @@ it("invalidates read-only toolbar when moving to an unsafe link or when remote s
   requireValue(
     container.querySelector<HTMLButtonElement>('button[aria-label="URLをコピー"]'),
   ).click();
-  await expect.poll(() => writeText.mock.calls).toEqual([["https://example.org/updated-a"]]);
+  await expect.poll(() => writeText.mock.calls).toStrictEqual([["https://example.org/updated-a"]]);
 
   // Changing href to an unsafe scheme must immediately dismiss the toolbar.
   liveSafeAnchor.setAttribute("href", "javascript:alert(1)");

@@ -153,7 +153,7 @@ describe("literal slash preservation and menu execution", () => {
     flushSync(() => dividerOption.click());
     await waitForMenu();
 
-    expect(editor.document[0]?.content).toEqual([{ type: "text", text: "/", styles: {} }]);
+    expect(editor.document[0]?.content).toStrictEqual([{ type: "text", text: "/", styles: {} }]);
     expect(editor.document[1]?.type).toBe("divider");
 
     // 2. Typing "/" into an empty block converts that empty block in place

@@ -67,8 +67,8 @@ it("propagates a failed push and retries only the unacknowledged mutation on the
   expect(pending).toHaveLength(1);
   expect(push).toHaveBeenCalledTimes(2);
   expect(push).toHaveBeenLastCalledWith(pending[0]);
-  expect(await sync(vaultId, false)).toEqual(new Set(pending.map(({ item }) => item.id)));
-  expect(await store.queueByVault(vaultId)).toEqual([]);
+  expect(await sync(vaultId, false)).toStrictEqual(new Set(pending.map(({ item }) => item.id)));
+  expect(await store.queueByVault(vaultId)).toStrictEqual([]);
   expect(push).toHaveBeenCalledTimes(3);
   expect(pull).not.toHaveBeenCalled();
 });
@@ -87,9 +87,9 @@ it("resumes paginated viewer pulls from the committed workspace cursor without p
     .mockRejectedValueOnce(failure)
     .mockResolvedValueOnce({ cursor: 2, more: false, events: [syncEvent(second, 1, 2)] });
   await expect(sync(vaultId, true)).rejects.toBe(failure);
-  expect((await store.items.get(first.id))?.item).toEqual(first);
-  expect(await sync(vaultId, true)).toEqual(new Set([second.id]));
-  expect(pull.mock.calls).toEqual([
+  expect((await store.items.get(first.id))?.item).toStrictEqual(first);
+  expect(await sync(vaultId, true)).toStrictEqual(new Set([second.id]));
+  expect(pull.mock.calls).toStrictEqual([
     [0, vaultId],
     [1, vaultId],
     [1, vaultId],

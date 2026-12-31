@@ -8,5 +8,5 @@ vi.mock("@tanstack/react-start", () => ({
 
 it("keeps workspace route non-SSR and passes only nonce through router SSR context", () => {
   expect(WorkspaceRoute.options.ssr).toBe(false);
-  expect(getRouter().options.ssr).toEqual({ nonce: "ssr-nonce-only" });
+  expect(getRouter().options.ssr).toStrictEqual({ nonce: "ssr-nonce-only" });
 });

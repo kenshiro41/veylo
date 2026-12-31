@@ -371,13 +371,13 @@ describe("table editing integration", () => {
     );
     await expect
       .poll(() => getRow0BackgroundColors(editor, "t-row-menu"))
-      .toEqual(["blue", "blue"]);
+      .toStrictEqual(["blue", "blue"]);
 
     await openForcedRowMenu(editor, handles, rowHandle, 1);
     await userEvent.click(page.getByRole("menuitem", { name: ja.table_handle.add_above_menuitem }));
     await expect
       .poll(() => getRowSpanSummary(editor, "t-row-menu"))
-      .toEqual({ rows: 3, insertedCells: 0, spans: [3, 3] });
+      .toStrictEqual({ rows: 3, insertedCells: 0, spans: [3, 3] });
 
     await openForcedRowMenu(editor, handles, rowHandle, 1);
     await userEvent.click(
@@ -385,6 +385,6 @@ describe("table editing integration", () => {
     );
     await expect
       .poll(() => getDeletedRowSpanSummary(editor, "t-row-menu"))
-      .toEqual({ rows: 2, spans: [2, 2] });
+      .toStrictEqual({ rows: 2, spans: [2, 2] });
   });
 });

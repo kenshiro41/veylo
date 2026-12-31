@@ -1,0 +1,318 @@
+import { createHash } from "node:crypto";
+import { createContext, Script } from "node:vm";
+import { expect, it, vi, afterEach } from "vite-plus/test";
+import { readServiceWorkerParts } from "../../apps/web/pwa-sw";
+
+const scripts = readServiceWorkerParts().map(
+  ({ url, source }) => new Script(source, { filename: url.href }),
+);
+const origin = "https://example.test";
+const generation = "abcdef0123456789";
+const active = "veylo-shell-" + generation;
+const staging = "veylo-staging-";
+const known = "/assets/main.js";
+const optional = ["/assets/a.js", "/assets/b.js", "/assets/c.js"];
+const html = `<!doctype html><html><meta name="veylo-generation" content="${generation}"><script src="${known}"></script></html>`;
+const digest = (body: string) => createHash("sha256").update(body).digest("base64");
+const js = (body: string) => new Response(body, { headers: { "content-type": "text/javascript" } });
+const plain = (body: string) => new Response(body, { headers: { "content-type": "text/plain" } });
+const page = (body: string) => new Response(body, { headers: { "content-type": "text/html" } });
+const shell = (id: number) => "veylo-shell-" + String(id).padStart(16, "0");
+
+function memoryCache() {
+  const entries = new Map<string, Response>();
+  return {
+    entries,
+    keys: async () => Array.from(entries.keys(), (path) => new Request(origin + path)),
+    match: async (key: string | Request) =>
+      entries.get(typeof key === "string" ? key : new URL(key.url).pathname)?.clone(),
+    put: vi.fn(async (path: string, response: Response) => {
+      entries.set(path, response);
+    }),
+    delete: async (request: Request) => entries.delete(new URL(request.url).pathname),
+  };
+}
+
+type Target = { postMessage: (data: unknown, ports: MessagePort[]) => void };
+function runtime({
+  waiting,
+  installing,
+  clients = [],
+  channel = MessageChannel,
+  document = html,
+}: {
+  waiting?: Target;
+  installing?: boolean;
+  clients?: (Target & { id: string })[];
+  channel?: typeof MessageChannel | null;
+  document?: string;
+} = {}) {
+  const storage = new Map<string, ReturnType<typeof memoryCache>>();
+  function cache(name: string) {
+    const existing = storage.get(name);
+    if (existing) return existing;
+    const created = memoryCache();
+    storage.set(name, created);
+    return created;
+  }
+  function seed(name: string, at: number, committed = true) {
+    cache(name).entries.set(
+      "/",
+      new Response(name, {
+        headers: {
+          "x-veylo-sw-installed-at": String(at),
+          "x-veylo-sw-committed": committed ? "1" : "0",
+        },
+      }),
+    );
+  }
+  const open = vi.fn(async (name: string) => cache(name));
+  const fetch = vi.fn(async (input: Request) =>
+    new URL(input.url).pathname === "/shell.txt" ? plain(document) : js("asset"),
+  );
+  const listeners = new Map<string, (event: object) => void>();
+  const context = createContext({
+    self: {
+      location: { origin },
+      registration: { waiting, installing },
+      clients: { matchAll: async () => clients },
+      addEventListener: (name: string, listener: (event: object) => void) =>
+        listeners.set(name, listener),
+    },
+    caches: {
+      open,
+      keys: async () => [...storage.keys()],
+      delete: async (name: string) => storage.delete(name),
+    },
+    fetch,
+    crypto,
+    btoa,
+    URL,
+    Request,
+    Response,
+    Headers,
+    TextEncoder,
+    TextDecoder,
+    setTimeout,
+    clearTimeout,
+    MessageChannel: channel ?? undefined,
+    CACHE: active,
+    CACHE_PREFIX: "veylo-shell-",
+    STAGING_PREFIX: staging,
+    GENERATION: generation,
+    ASSETS: [known],
+    ASSET_SET: new Set([known]),
+    OPTIONAL_ASSET_SET: new Set(optional),
+    ASSET_HASHES: Object.fromEntries([known, ...optional].map((path) => [path, digest("asset")])),
+    SHELL_ASSET_PATH: "/shell.txt",
+    SHELL_ASSETS: [known],
+    HTML_HASH: digest(document),
+    EXPECTED_META_GENERATION: generation,
+    INLINE_SCRIPT_HASHES: [],
+    MAX_OPTIONAL_CACHE_ENTRIES: 2,
+    MAX_RETAINED_UNKNOWN_CACHES: 3,
+    HARD_MAX_CACHES: 6,
+  });
+  for (const script of scripts) script.runInContext(context);
+  async function dispatch(name: string, event: object) {
+    const work: Promise<unknown>[] = [];
+    let response: Promise<Response> | undefined;
+    const listener = listeners.get(name);
+    if (!listener) throw new Error("Missing listener " + name);
+    listener({
+      ...event,
+      waitUntil: (task: Promise<unknown>) => work.push(task),
+      respondWith: (task: Promise<Response>) => {
+        response = task;
+      },
+    });
+    await Promise.all(work);
+    return response;
+  }
+  function request(path: string, mode = "cors", preloadResponse?: Promise<Response>) {
+    return dispatch("fetch", {
+      request: { url: origin + path, method: "GET", mode },
+      preloadResponse,
+    });
+  }
+  return {
+    cache,
+    seed,
+    storage,
+    fetch,
+    open,
+    request,
+    install: () => dispatch("install", {}),
+    prune: () => dispatch("message", { data: { type: "VEYLO_SW_PRUNE" } }),
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it.for(["1", "invalid", "Infinity", "-Infinity"])(
+  "evicts the oldest optional entry (timestamp %s) without touching required assets",
+  async (at) => {
+    const sw = runtime();
+    const entries = sw.cache(active).entries;
+    entries.set(known, js("main"));
+    for (const [path, time] of [
+      [optional[0], "2"],
+      [optional[1], at],
+    ]) {
+      entries.set(
+        path,
+        new Response(path, {
+          headers: { "x-veylo-sw-optional": "1", "x-veylo-sw-optional-at": time },
+        }),
+      );
+    }
+    await sw.request(optional[2]);
+    expect([...entries.keys()]).toStrictEqual([known, optional[0], optional[2]]);
+  },
+);
+
+it("serves committed HTML before preload and ignores a rejected preload", async () => {
+  const sw = runtime();
+  sw.seed(active, 1);
+  expect(await (await sw.request("/", "navigate", Promise.resolve(page("preload"))))?.text()).toBe(
+    active,
+  );
+  expect(
+    await (await sw.request("/", "navigate", Promise.reject(new Error("offline"))))?.text(),
+  ).toBe(active);
+  expect(sw.fetch).not.toHaveBeenCalled();
+});
+it("uses preload before network and rejects non-HTML network responses after preload failure", async () => {
+  const sw = runtime();
+  expect(await (await sw.request("/", "navigate", Promise.resolve(page("preload"))))?.text()).toBe(
+    "preload",
+  );
+  expect(sw.fetch).not.toHaveBeenCalled();
+  sw.fetch.mockResolvedValueOnce(page("network"));
+  const navigate = () => sw.request("/", "navigate", Promise.reject(new Error("offline")));
+  expect(await (await navigate())?.text()).toBe("network");
+  expect((await navigate())?.type).toBe("error");
+  sw.seed(active, 1, false);
+  expect(await (await navigate())?.text()).toBe(active);
+});
+
+it.for([known, optional[0]])(
+  "reopens the cache after quota failure while still serving %s",
+  async (path) => {
+    const sw = runtime();
+    sw.cache(active).put.mockRejectedValueOnce(new DOMException("full", "QuotaExceededError"));
+    expect(await (await sw.request(path))?.text()).toBe("asset");
+    sw.storage.delete(active);
+    sw.cache(active).entries.set(path, js("replacement"));
+    expect(await (await sw.request(path))?.text()).toBe("replacement");
+  },
+);
+it("only reuses other shell caches with a root for old chunks", async () => {
+  const sw = runtime();
+  const path = "/assets/old.js";
+  sw.cache(shell(1)).entries.set(path, js("incomplete"));
+  sw.seed(shell(2), 2);
+  sw.cache(shell(2)).entries.set(path, js("old"));
+  expect(await (await sw.request(path))?.text()).toBe("old");
+  expect(sw.fetch).not.toHaveBeenCalled();
+});
+it.for(["/device-approval", "/device-approval/token", "/api", "/api/pages", "/s/token", "/sw.js"])(
+  "bypasses %s",
+  async (path) => {
+    const sw = runtime();
+    sw.seed(active, 1);
+    expect(await sw.request(path, "navigate")).toBeUndefined();
+    expect(sw.open).not.toHaveBeenCalled();
+    expect(sw.fetch).not.toHaveBeenCalled();
+  },
+);
+
+it("commits verified HTML after retrying a stale chunk with reload and clears staging", async () => {
+  const sw = runtime();
+  sw.fetch.mockResolvedValueOnce(plain(html)).mockResolvedValueOnce(js("stale"));
+  await sw.install();
+  expect(sw.fetch.mock.calls.map(([request]) => request.cache)).toStrictEqual([
+    "reload",
+    "default",
+    "reload",
+  ]);
+  expect([...sw.storage.keys()]).toStrictEqual([active]);
+  const entries = sw.cache(active).entries;
+  expect([...entries.keys()]).toStrictEqual([known, "/"]);
+  expect(entries.get("/")?.headers.get("x-veylo-sw-committed")).toBe("1");
+  expect(await entries.get(known)?.text()).toBe("asset");
+});
+it("rejects unexpected inline scripts and cleans staging without committing", async () => {
+  const postMessage = vi.fn();
+  const sw = runtime({
+    document: html.replace("</html>", "<script>extra()</script></html>"),
+    clients: [{ id: "a", postMessage }],
+  });
+  await expect(sw.install()).rejects.toThrow("HTML_INLINE_SCRIPT_COUNT");
+  expect(sw.storage.size).toBe(0);
+  expect(postMessage).toHaveBeenCalledWith({
+    type: "VEYLO_SW_INSTALL_ERROR",
+    generation,
+    reason: "HTML_INLINE_SCRIPT_COUNT",
+  });
+});
+
+it.for([
+  { failure: "timeout", channel: MessageChannel, send: () => {}, calls: 1 },
+  { failure: "missing channel", channel: null, send: () => {}, calls: 0 },
+  {
+    failure: "detached",
+    channel: MessageChannel,
+    send: () => {
+      throw new Error("detached");
+    },
+    calls: 1,
+  },
+])("limits fallback retention for unknown clients ($failure)", async ({ channel, send, calls }) => {
+  vi.useFakeTimers();
+  const postMessage = vi.fn(send);
+  const sw = runtime({ clients: [{ id: "a", postMessage }], channel });
+  sw.seed(active, 1);
+  for (const id of [2, 5, 4, 3]) sw.seed(shell(id), id);
+  const pruning = sw.prune();
+  await vi.advanceTimersByTimeAsync(300);
+  await pruning;
+  expect([...sw.storage.keys()].toSorted()).toStrictEqual([shell(3), shell(4), shell(5), active]);
+  expect(postMessage).toHaveBeenCalledTimes(calls);
+});
+it.for([
+  { cacheName: "invalid", protectedNames: [shell(3), shell(4)] },
+  { cacheName: shell(1), protectedNames: [shell(1)] },
+])(
+  "protects the waiting generation or falls back to newer and incomplete shells for $cacheName",
+  async ({ cacheName, protectedNames }) => {
+    const sw = runtime({
+      waiting: { postMessage: (_, ports) => ports[0].postMessage({ cacheName }, []) },
+    });
+    sw.seed(active, 2);
+    sw.seed(shell(1), 1);
+    sw.seed(shell(3), 3);
+    sw.seed(shell(4), 0, false);
+    sw.cache(staging + "old");
+    await sw.prune();
+    expect([...sw.storage.keys()]).toStrictEqual([active, ...protectedNames]);
+  },
+);
+it("preserves staging during install but caps protected shells at six including the active one", async () => {
+  const sw = runtime({ installing: true });
+  sw.seed(active, 1);
+  sw.cache(staging + "new");
+  for (const id of [2, 3, 4, 5, 6, 7, 8]) sw.seed(shell(id), id);
+  await sw.prune();
+  expect([...sw.storage.keys()]).toStrictEqual([
+    active,
+    staging + "new",
+    shell(4),
+    shell(5),
+    shell(6),
+    shell(7),
+    shell(8),
+  ]);
+});

@@ -110,19 +110,19 @@ it("keeps remote additions across two queued local body snapshots", async () => 
     persisted.blocks
       .map((block) => v.parse(v.string(), v.parse(recordSchema, block).id))
       .toSorted(),
-  ).toEqual(["local", "p1", "remote", "second"]);
+  ).toStrictEqual(["local", "p1", "remote", "second"]);
   await syncNow();
   expect(await store.queue.count()).toBe(0);
   expect(await store.conflicts.count()).toBe(0);
-  expect(versionChecks).toEqual([
+  expect(versionChecks).toStrictEqual([
     { baseVersion: 0, expected: 0 },
     { baseVersion: 2, expected: 2 },
   ]);
   expect(events.at(-1)?.version).toBe(3);
-  expect(v.parse(itemSchema, await decryptItem(key, requireValue(events.at(-1)).item))).toEqual(
-    persisted,
-  );
-  expect(useVault.getState().items.find(({ id }) => id === item.id)).toEqual(persisted);
+  expect(
+    v.parse(itemSchema, await decryptItem(key, requireValue(events.at(-1)).item)),
+  ).toStrictEqual(persisted);
+  expect(useVault.getState().items.find(({ id }) => id === item.id)).toStrictEqual(persisted);
 });
 
 it("retains a concurrently confirmed unrelated history as an explicit conflict", async () => {
@@ -142,7 +142,7 @@ it("retains a concurrently confirmed unrelated history as an explicit conflict",
   });
   await save({ ...item, title: "local draft" });
   const local = requireValue(await store.items.get(item.id));
-  expect(await store.conflicts.get(item.id)).toEqual({
+  expect(await store.conflicts.get(item.id)).toStrictEqual({
     id: item.id,
     local: local.item,
     remote: unrelated,
@@ -179,14 +179,14 @@ it("retries a multi-page move without losing a remote body or committing a parti
   try {
     await store.apply(syncEvent(encrypted, 2));
     expect(await store.queue.count()).toBe(0);
-    expect(await store.items.get(c.id)).toEqual(first);
+    expect(await store.items.get(c.id)).toStrictEqual(first);
   } finally {
     rollbackProbe.release();
   }
   await moving;
-  expect(rollbackProbe.snapshot()).toEqual({ item: first, queueCount: 0 });
+  expect(rollbackProbe.snapshot()).toStrictEqual({ item: first, queueCount: 0 });
   const items = orderedPages(useVault.getState().items);
-  expect(items.map(({ id, order }) => ({ id, order }))).toEqual([
+  expect(items.map(({ id, order }) => ({ id, order }))).toStrictEqual([
     { id: a.id, order: 0 },
     { id: c.id, order: 1 },
     { id: b.id, order: 2 },
@@ -196,7 +196,7 @@ it("retries a multi-page move without losing a remote body or committing a parti
   expect(value.order).toBe(2);
   expect(blockText(value)).toBe("remote body");
   const queued = await store.queueByVault(vault.id);
-  expect(queued.map(({ item }) => item.id).toSorted()).toEqual([b.id, c.id]);
+  expect(queued.map(({ item }) => item.id).toSorted()).toStrictEqual([b.id, c.id]);
   expect(queued.find(({ item }) => item.id === b.id)?.baseVersion).toBe(2);
 });
 
@@ -279,7 +279,7 @@ it.for(["viewer", "keyPending"] as const)(
     expect(useVault.getState().items.find(({ id }) => id === confirmedPage.id)?.title).toBe(
       "Confirmed server snapshot",
     );
-    expect(pushed).toEqual([]);
+    expect(pushed).toStrictEqual([]);
 
     const queued = await currentDb().queueByVault(shared.id);
     expect(queued).toHaveLength(1);
@@ -365,10 +365,10 @@ it.for([
   } finally {
     store.queue.hook("creating").unsubscribe(fail);
   }
-  expect(await snapshot()).toEqual(before);
+  expect(await snapshot()).toStrictEqual(before);
   expect(useVault.getState()).toMatchObject({ unsaved: 3, saveFailed: true });
   await expect(updatePage(first.id, { title: "edited after failure" })).rejects.toThrow("再試行");
-  expect(await snapshot()).toEqual(before);
+  expect(await snapshot()).toStrictEqual(before);
   await retryLocalSaves();
   expect(useVault.getState()).toMatchObject({
     unsaved: 0,

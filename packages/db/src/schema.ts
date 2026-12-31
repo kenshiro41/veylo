@@ -1,5 +1,5 @@
 import { users, vaults } from "./vault-schema";
-export { users, vaults, shares } from "./vault-schema";
+export { users, vaults, shares, attachmentRetirements } from "./vault-schema";
 import { sql } from "drizzle-orm";
 import {
   sqliteTable,

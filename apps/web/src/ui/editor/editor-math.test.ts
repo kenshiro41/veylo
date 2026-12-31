@@ -109,7 +109,7 @@ describe("math block and inlineMath", () => {
     const ok = await renderMathInto(host, "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}", {
       displayMode: true,
     });
-    expect(ok).toEqual({ status: "ok" });
+    expect(ok).toStrictEqual({ status: "ok" });
     expect(host.querySelector("math")).not.toBeNull();
     expect(host.querySelector("mfrac")).not.toBeNull();
     expect(host.querySelector("a, img, script, iframe")).toBeNull();
@@ -128,12 +128,12 @@ describe("math block and inlineMath", () => {
     }
 
     const syntaxErr = await renderMathInto(host, "\\frac{1}{", { displayMode: true });
-    expect(syntaxErr).toEqual({ status: "error", message: "数式の構文を確認してください" });
+    expect(syntaxErr).toStrictEqual({ status: "error", message: "数式の構文を確認してください" });
     expect(host.querySelector("code.bn-math-fallback")?.textContent).toBe("\\frac{1}{");
 
     // Empty and stale renders behave cleanly without mutating stale containers.
     const emptyRes = await renderMathInto(host, "   ", { displayMode: false });
-    expect(emptyRes).toEqual({ status: "empty" });
+    expect(emptyRes).toStrictEqual({ status: "empty" });
     expect(host.childNodes).toHaveLength(0);
     const staleHost = document.createElement("div");
     staleHost.textContent = "keep";
@@ -232,7 +232,9 @@ describe("math block and inlineMath", () => {
       '<figure data-block-type="math">$$x + y$$</figure><p><span data-inline-math="true">$z^2$</span></p>',
     );
     expect(parsedFallback[0]).toMatchObject({ type: "math", props: { latex: "x + y" } });
-    expect(parsedFallback[1]?.content).toEqual([{ type: "inlineMath", props: { latex: "z^2" } }]);
+    expect(parsedFallback[1]?.content).toStrictEqual([
+      { type: "inlineMath", content: undefined, props: { latex: "z^2" } },
+    ]);
   });
 
   it("supports block math editing, escape cancel, Mod+Enter commit, move, duplicate, undo, and readOnly lock", async () => {
@@ -527,9 +529,9 @@ describe("math block and inlineMath", () => {
     expect(html).toContain('data-inline-math="true"');
     const fromHtml = editor.tryParseHTMLToBlocks(html);
     expect(fromHtml[1]).toMatchObject({ type: "math", props: { latex: "\\int_0^1 x^2 dx" } });
-    expect(fromHtml[2]?.content).toEqual([
+    expect(fromHtml[2]?.content).toStrictEqual([
       { type: "text", text: "値 ", styles: {} },
-      { type: "inlineMath", props: { latex: "a^2 + b^2 = c^2" } },
+      { type: "inlineMath", content: undefined, props: { latex: "a^2 + b^2 = c^2" } },
       { type: "text", text: " です", styles: {} },
     ]);
 

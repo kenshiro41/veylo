@@ -18,7 +18,7 @@ describe("filterEditorBlockCommands", () => {
     const all = filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "");
     expect(all).toHaveLength(BLOCK_TYPE_DEFINITIONS.length);
     const seenGroups = distinctAdjacentGroups(all);
-    expect(seenGroups).toEqual(["基本", "メディア", "高度なブロック"]);
+    expect(seenGroups).toStrictEqual(["基本", "メディア", "高度なブロック"]);
     expect(all.find((item) => item.key === "callout")?.group).toBe("基本");
     expect(all.find((item) => item.key === "page_link")?.group).toBe("基本");
     expect(all.find((item) => item.key === "table_of_contents")?.group).toBe("高度なブロック");
@@ -63,7 +63,9 @@ describe("filterEditorBlockCommands", () => {
   });
 
   it("returns an empty array when nothing matches", () => {
-    expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "存在しないブロック")).toEqual([]);
+    expect(filterEditorBlockCommands(BLOCK_TYPE_DEFINITIONS, "存在しないブロック")).toStrictEqual(
+      [],
+    );
   });
 });
 
