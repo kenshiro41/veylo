@@ -31,6 +31,7 @@ import {
 import { handleEditorPaste } from "@/ui/editor/editor-table-extension.client";
 import { TablePreview } from "@/ui/page-preview-blocks";
 import { createItem } from "@veylo/core";
+import { isRecord } from "@veylo/shared";
 import {
   mountEditor,
   requireTableBlock,
@@ -125,6 +126,26 @@ describe("table editing integration", () => {
     expect(moveTableRow(editor, "up", { blockId: "t1", rowIndex: 0 })).toBe(false);
     expect(moveTableColumn(editor, "left", { blockId: "t1", colIndex: 0 })).toBe(false);
 
+    const onlyCell = { blockId: "t1", rowIndex: 0, colIndex: 0 };
+    expect(mergeTableNeighbor(editor, "right", onlyCell)).toBe(false);
+    expect(mergeTableNeighbor(editor, "down", onlyCell)).toBe(false);
+    expect(splitActiveTableCell(editor, onlyCell)).toBe(false);
+
+    // A stale handle may still point to the row or column that was just deleted.
+    const staleRow = { ...onlyCell, rowIndex: 1 };
+    const staleColumn = { ...onlyCell, colIndex: 1 };
+    expect(addTableRow(editor, "above", staleRow)).toBe(false);
+    expect(addTableColumn(editor, "left", staleColumn)).toBe(false);
+    expect(
+      setTableCellColor(editor, {
+        target: staleColumn,
+        scope: "column",
+        kind: "text",
+        color: "blue",
+      }),
+    ).toBe(false);
+    expect(tableGrid(editor, "t1")).toEqual([["A1"]]);
+
     doc.off("update", onUpdate);
     expect(yUpdates).toBe(0);
     expect(getEditorHistoryState(editor)).toEqual(historyBefore);
@@ -137,7 +158,25 @@ describe("table editing integration", () => {
         type: "table",
         content: {
           type: "tableContent",
-          rows: [{ cells: ["A1", "B1"] }, { cells: ["A2", "B2"] }],
+          rows: [
+            { cells: ["A1", "B1"] },
+            {
+              cells: [
+                "A2",
+                {
+                  type: "tableCell",
+                  props: { textAlignment: "right" },
+                  content: [
+                    {
+                      type: "link",
+                      href: "https://example.com/",
+                      content: [{ type: "text", text: "B2", styles: { bold: true } }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
         },
       },
     ]);
@@ -172,6 +211,18 @@ describe("table editing integration", () => {
     loadedPage.doc.destroy();
     reopened.doc.destroy();
     expect(roundTripped).toMatchObject({ type: "table" });
+    assert(isRecord(roundTripped));
+    const linkedCell = normalizeTableContent(roundTripped.content).rows[1].cells[1];
+    expect(linkedCell).toMatchObject({
+      props: { textAlignment: "right" },
+      content: [
+        {
+          type: "link",
+          href: "https://example.com/",
+          content: [{ text: "B2", styles: { bold: true } }],
+        },
+      ],
+    });
 
     // Markdown export contains header/text
     const markdown = editor.blocksToMarkdownLossy([mergedBlock]);

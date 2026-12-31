@@ -86,7 +86,12 @@ describe("table editing integration", () => {
         target: { blockId: "p0", rowIndex: 0, colIndex: 0 },
       }),
     ).toBe(false);
+    editor.setTextCursorPosition("p0");
     expect(await copyTableAsTsv(editor)).toBe(false);
+
+    expect(setTableCellColor(editor, { scope: "row", kind: "text", color: "blue" })).toBe(false);
+    expect(setTableCellColor(editor, { scope: "cell", kind: "text", color: "blue" })).toBe(false);
+    expect(resetActiveTableColumnWidths(editor)).toBe(false);
 
     // Row and column scoped colors (column spans deduplicated across colspan=2 row).
     expect(
@@ -111,6 +116,20 @@ describe("table editing integration", () => {
     expect(colored.rows[1]?.cells[1]?.props.textColor).toBe("blue");
     expect(colored.rows[0]?.cells[0]?.props.backgroundColor).toBe("green");
     expect(colored.rows[1]?.cells[0]?.props.backgroundColor).toBe("green");
+
+    // Coloring the spanned row updates its single cell without changing the row below.
+    expect(
+      setTableCellColor(editor, {
+        scope: "row",
+        kind: "text",
+        color: "red",
+        target: { blockId: "t4", rowIndex: 0 },
+      }),
+    ).toBe(true);
+    const rows = normalizeTableContent(requireTableBlock(editor, "t4").content).rows;
+    expect(rows[0].cells).toHaveLength(1);
+    expect(rows[0].cells[0].props.textColor).toBe("red");
+    expect(rows[1].cells[0].props.textColor).toBe("blue");
 
     // Reset column widths: true when custom widths present, false once cleared.
     expect(resetActiveTableColumnWidths(editor, "t4")).toBe(true);
@@ -160,6 +179,14 @@ describe("table editing integration", () => {
       delegated += 1;
       return false;
     };
+    expect(
+      handleEditorPaste({
+        event: new ClipboardEvent("paste"),
+        editor,
+        defaultPasteHandler: delegate,
+      }),
+    ).toBe(false);
+    expect(delegated).toBe(1);
     const bnTransfer = new DataTransfer();
     bnTransfer.setData("blocknote/html", "<p>x</p>");
     expect(
@@ -169,7 +196,7 @@ describe("table editing integration", () => {
         defaultPasteHandler: delegate,
       }),
     ).toBe(false);
-    expect(delegated).toBe(1);
+    expect(delegated).toBe(2);
     const htmlTableTransfer = new DataTransfer();
     htmlTableTransfer.setData("text/html", "<table><tr><td>1</td></tr></table>");
     expect(
@@ -188,7 +215,7 @@ describe("table editing integration", () => {
         defaultPasteHandler: delegate,
       }),
     ).toBe(true);
-    expect(delegated).toBe(1);
+    expect(delegated).toBe(2);
 
     // Non-editable editor and Shift+Tab / non-last-cell Tab / IME Process / copy guards.
     const processEvent = new KeyboardEvent("keydown", {
