@@ -8,7 +8,7 @@ import {
   passkey,
   unlockPasskey,
 } from "../fixtures/browser/veylo.fixture";
-import legacyBackup from "../fixtures/legacy-backup.json";
+import legacyBackup from "../fixtures/legacy-backup.json" with { type: "json" };
 import { requireValue } from "../fixtures/required";
 const LEGACY_RECOVERY_KEY = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 registerFixtureHooks();
