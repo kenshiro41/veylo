@@ -4,6 +4,7 @@ import {
   decryptItem,
   decryptPageMetadata,
   encryptItem,
+  reencryptRevision,
   encryptPageMetadata,
   generateRecoveryKey,
   setupSyncedVault,
@@ -215,4 +216,17 @@ it("keeps terminal deletions terminal and preserves a displaced draft across mig
   await expect(decryptItem(old, item)).rejects.toThrow(
     expect.objectContaining({ name: "OperationError" }),
   );
+});
+
+it("upgrades a legacy revision without navigation and rejects a generation rollback", async () => {
+  const store = new LocalStore(crypto.randomUUID());
+  onTestFinished(() => store.delete());
+  const { migration, old, page } = await setup(store);
+  const { vaultId, version, runtime } = migration;
+  const current = requireValue(runtime.keys.get(vaultId));
+  const legacy = await encryptItem(old, vaultId, 1, page.id, page);
+  const upgraded = await reencryptRevision(old, current, version, legacy);
+  expect(upgraded.navigation).toBeUndefined();
+  expect(await decryptItem(current, upgraded)).toStrictEqual(page);
+  await expect(reencryptRevision(current, old, 1, upgraded)).rejects.toThrow("移行先の鍵世代");
 });
