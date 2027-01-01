@@ -16,11 +16,20 @@ export type Credential = Pick<
 };
 
 export class D1PasskeyRepository extends D1DeviceRepository {
-  async updateDisplayName(userId: string, encryptedDisplayName: Envelope) {
+  async updateDisplayName(userId: string, encryptedDisplayName: Envelope, keyVersion?: number) {
     const result = await this.db
       .update(users)
       .set({ encryptedDisplayName })
-      .where(and(eq(users.id, userId), this.authorized(userId)))
+      .where(
+        and(
+          eq(users.id, userId),
+          this.authorized(userId),
+          keyVersion === undefined
+            ? eq(users.minDeviceSuite, 1)
+            : sql`exists (select 1 from vaults v where v.user_id = ${userId}
+          and v.kind = 'notes' and v.deleted = 0 and v.key_version = ${keyVersion})`,
+        ),
+      )
       .run();
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result.meta.changes === 1;

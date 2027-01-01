@@ -28,6 +28,7 @@ export {
 import { api } from "@veylo/api-client";
 import { decryptAccountDisplayName, encryptAccountDisplayName, type Unlocked } from "@veylo/crypto";
 import {
+  PQ_REVIEW,
   accountDisplayNameEnvelopeSchema,
   accountDisplayNameSchema,
   type Envelope,
@@ -263,6 +264,7 @@ export async function updateCloudAccountDisplayName(
     await api.v1.account.displayName.update({
       expectedUserId: bundle.id,
       encryptedDisplayName: encrypted,
+      ...(PQ_REVIEW ? { keyVersion: notesKeyVersion(bundle) } : {}),
     });
     assertActiveApprovedCloudVault(guard, actions);
     await cacheDisplayNameSafely(store, encrypted);
@@ -300,4 +302,21 @@ export async function persistRegisteredDisplayName(
   if (encryptedDisplayName) {
     await cacheDisplayNameSafely(store, encryptedDisplayName);
   }
+}
+
+export async function cacheMigratedDisplayName(
+  store: LocalStore,
+  userId: string,
+  profile?: { previous: Envelope; next: Envelope },
+) {
+  const current = useVault.getState().session;
+  if (
+    !profile ||
+    current?.userId !== userId ||
+    !sameDisplayNameEnvelope(current.encryptedDisplayName, profile.previous)
+  ) {
+    return;
+  }
+  set({ session: { ...current, encryptedDisplayName: profile.next } });
+  await cacheDisplayNameSafely(store, profile.next);
 }

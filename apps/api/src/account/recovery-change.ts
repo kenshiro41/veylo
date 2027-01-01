@@ -67,6 +67,7 @@ async function authorizeChange(
     recoveryPublicKey: change.recoveryPublicKey,
     workspaceRecovery: change.workspaceRecovery,
     migrationWorkspaces: change.migrationWorkspaces,
+    migrationDisplayName: change.migrationDisplayName,
     migrationPeers: change.migrationPeers,
     migration: change.legacyDeviceSignature ? change.deviceProof : undefined,
   });
@@ -86,7 +87,8 @@ async function authorizeChange(
       })
     : await verifyRecoverySignature(previous, change.previousSignature, transcript);
   if (
-    (!change.legacyDeviceSignature && (change.migrationPeers || change.migrationWorkspaces)) ||
+    (!change.legacyDeviceSignature &&
+      (change.migrationDisplayName || change.migrationPeers || change.migrationWorkspaces)) ||
     !authorized ||
     !(await verifyRecoverySignature(change.recoveryPublicKey, change.recoverySignature, transcript))
   ) {
@@ -99,6 +101,7 @@ async function authorizeChange(
     migration: change.legacyDeviceSignature
       ? {
           deviceId,
+          displayName: change.migrationDisplayName,
           workspaces: change.migrationWorkspaces,
           previousKeys: expectedKeys,
           keys,

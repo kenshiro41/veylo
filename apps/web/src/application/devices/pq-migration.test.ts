@@ -12,6 +12,9 @@ import { verifyReceivedWorkspaceCheckpoint } from "@/application/workspaces/work
 import { verifyWorkspaceMemberCode } from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
 import {
+  encryptAccountDisplayName,
+  decryptAccountDisplayName,
+  unlockWithAccessKey,
   setupSyncedVault,
   type DeviceKeyPair,
   generateDeviceKeyPair,
@@ -171,7 +174,7 @@ async function legacyPair() {
 it("requires a directly paired response and verifies the migrated grant before promoting either pin after restart", async () => {
   const recoveryKey = generateRecoveryKey();
   const nextRecoveryKey = generateRecoveryKey();
-  const { bundle } = await setupSyncedVault(recoveryKey);
+  const { bundle, keys } = await setupSyncedVault(recoveryKey);
   const userId = bundle.id;
   const coordinator = new LocalStore(crypto.randomUUID());
   const peer = new LocalStore(crypto.randomUUID());
@@ -203,11 +206,22 @@ it("requires a directly paired response and verifies the migrated grant before p
       recoveryKey,
       nextRecoveryKey,
     });
+    const previous = await encryptAccountDisplayName(bundle, keys, "個人用");
+    const opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
     const { grants, recoveryChange } = await prepareRotationGrants(
       coordinator,
       { identity: a.next, previous: a.previous, ...recipients },
       rotated,
-      { baseVersion: 1, recoveryKey: { recoveryKey, nextRecoveryKey } },
+      {
+        baseVersion: 1,
+        recoveryKey: { recoveryKey, nextRecoveryKey },
+        profile: { previous, keys: opened },
+      },
+    );
+    const replacement = recoveryChange?.migrationDisplayName?.next;
+    expect(await decryptAccountDisplayName(rotated.bundle, opened, replacement)).toBe("個人用");
+    await expect(decryptAccountDisplayName(bundle, keys, replacement)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
     );
     expect(recoveryChange?.migrationPeers).toHaveLength(1);
     peer.close();

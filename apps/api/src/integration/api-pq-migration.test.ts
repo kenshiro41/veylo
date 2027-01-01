@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
 import { tokenHash } from "@veylo/auth";
 import {
+  decryptAccountDisplayName,
+  encryptAccountDisplayName,
   decryptItem,
   newWorkspace,
   workspaceKeyBytes,
@@ -81,7 +83,7 @@ it("rejects legacy writes without a suite but still permits logout", async () =>
   expect((await legacyPost("/logout")).status).toBe(200);
 });
 
-async function setupMigrationScenario() {
+async function setupMigrationScenario(name?: string) {
   expect(PQ_REVIEW).toBe(true);
   env.RECOVERY_MANAGEMENT = "review";
   env.DB = d1;
@@ -104,7 +106,18 @@ async function setupMigrationScenario() {
   const proof = await signLegacyAuthentication(old, "reauth", "reauth");
   expect(await verifyLegacyAuthentication(proof, "reauth", "reauth")).toBe(true);
   expect(await verifyLegacyAuthentication(proof, "different", "reauth")).toBe(false);
+  const migrationDisplayName = name
+    ? {
+        previous: await encryptAccountDisplayName(original.bundle, original.keys, name),
+        next: await encryptAccountDisplayName(
+          next.bundle,
+          await unlockWithAccessKey(next.bundle, next.vakBytes),
+          name,
+        ),
+      }
+    : undefined;
   const transcript = recoveryChangeTranscript({
+    migrationDisplayName,
     ...base,
     userId,
     deviceId,
@@ -114,6 +127,7 @@ async function setupMigrationScenario() {
   const { deviceProof } = await makeDeviceProof("change-recovery", transcript, deviceId, pair);
   const credential = { id: crypto.randomUUID(), publicKey: "AAAA", counter: 0, transports: [] };
   await db.register({
+    encryptedDisplayName: migrationDisplayName?.previous,
     bundle: original.bundle,
     recoveryPublicKey: (await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId)).publicKey,
     deviceId,
@@ -155,6 +169,7 @@ async function setupMigrationScenario() {
     accessKeyVersion: next.accessKeyVersion,
   });
   const recoveryChange = {
+    migrationDisplayName,
     recoveryPublicKey,
     ...(await signLegacyMigration({
       devicePrivateKey: old.signPrivateKey,
@@ -299,6 +314,56 @@ async function setupMigrationScenario() {
     legacyKeys,
   };
 }
+
+it("binds the display name to the signed rotation and preserves concurrent profile changes", async () => {
+  const ctx = await setupMigrationScenario("移行前");
+  const { db, userId, original, next, body, update } = ctx;
+  const profile = requireValue(body.recoveryChange.migrationDisplayName);
+  const changed = await encryptAccountDisplayName(original.bundle, original.keys, "更新");
+  expect(
+    (
+      await update({
+        ...body,
+        recoveryChange: {
+          ...body.recoveryChange,
+          migrationDisplayName: { ...profile, next: changed },
+        },
+      })
+    ).status,
+  ).toBe(403);
+  await db.updateDisplayName(userId, changed);
+  expect((await update(body)).status).toBe(409);
+  expect(await db.account(userId)).toMatchObject({
+    minDeviceSuite: 1,
+    encryptedDisplayName: changed,
+  });
+  await db.updateDisplayName(userId, profile.previous);
+  expect((await update(body)).status).toBe(200);
+  const changeName = (keyVersion?: number) =>
+    call(
+      "/account/display-name",
+      {
+        expectedUserId: userId,
+        encryptedDisplayName: changed,
+        keyVersion,
+      },
+      "POST",
+      { Cookie: `veylo_session=${ctx.cookie}` },
+    );
+  expect((await changeName()).status).toBe(422);
+  expect((await changeName(original.bundle.vaults[0].keyVersion)).status).toBe(422);
+  const saved = requireValue((await db.account(userId))?.encryptedDisplayName);
+  expect(
+    await decryptAccountDisplayName(
+      next.bundle,
+      await unlockWithAccessKey(next.bundle, next.vakBytes),
+      saved,
+    ),
+  ).toBe("移行前");
+  await expect(decryptAccountDisplayName(original.bundle, original.keys, saved)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+});
 
 it("binds a one-way upgrade to both recovery roots and all device grants (single device)", async () => {
   const ctx = await setupMigrationScenario();
