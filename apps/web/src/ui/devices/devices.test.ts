@@ -19,7 +19,7 @@ import { useAppLink } from "@/ui/hooks/use-app-link";
 import { createQueryClient } from "@/ui/query-client";
 import { WorkspaceInvitationDialog } from "@/ui/workspaces/workspace-invitation.client";
 import { generateDeviceKeyPair, generateRecoveryKey, setupSyncedVault } from "@veylo/crypto";
-import { type Session } from "@veylo/shared";
+import { PQ_REVIEW, type Session } from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { routeFetch } from "../../../../../tests/fixtures/http";
 import { managedSession, testSession } from "../../../../../tests/fixtures/session";
@@ -432,6 +432,31 @@ it("approves only the pending browser whose full request was entered, even when 
     "/api/sessions",
   ]);
 });
+
+it.runIf(PQ_REVIEW)(
+  "shows a sign-in reminder only for approved peers without a session",
+  async () => {
+    const current = device("approved");
+    const session = testSession(true, current.id);
+    await openAccountStore(session.userId);
+    useVault.setState({ session });
+    fetch.mockImplementation(
+      createRouteJsonFetch({
+        "/api/devices": [
+          current,
+          { ...device("approved"), sessionCount: 0 },
+          { ...device("approved"), sessionCount: 1 },
+          { ...device("revoked"), sessionCount: 0 },
+        ],
+        "/api/sessions": [],
+        "/api/sessions/events": [],
+      }),
+    );
+    mount();
+    await expect.element(page.getByText(/再ログインが必要 · 最終認証/)).toBeVisible();
+    expect(page.getByText(/最終認証/).all()).toHaveLength(2);
+  },
+);
 
 it("loads approved devices and sessions without refetching on unrelated vault changes", async () => {
   fetch

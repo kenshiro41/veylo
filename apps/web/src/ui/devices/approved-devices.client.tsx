@@ -19,6 +19,7 @@ import { DeviceApprovalConfirmation, DevicePairing } from "@/ui/devices/device-a
 import { PasskeySettings } from "@/ui/devices/passkeys-section.client";
 import { PushNotificationSettings } from "@/ui/devices/push-settings.client";
 import { SecurityEvents, SessionRows } from "@/ui/devices/session-security.client";
+import { formatDateTime } from "@/ui/format-date-time";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Disclosure } from "@/ui/primitives/disclosure.client";
@@ -27,7 +28,7 @@ import { Icon } from "@/ui/primitives/icon";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { queryKeys } from "@/ui/query-client";
 import { api } from "@veylo/api-client";
-import { type Device } from "@veylo/shared";
+import { type Device, PQ_REVIEW } from "@veylo/shared";
 import deviceStyles from "@/ui/devices/devices.module.css";
 import styles from "@/ui/primitives/surface.module.css";
 
@@ -262,6 +263,13 @@ function DeviceRow({
           {device.id.slice(0, 8)} · {deviceStatusLabel(device.status)}
           {lastApproved && " · 最後の承認済み端末"}
           {device.sessionCount ? ` · ${device.sessionCount}セッション` : ""}
+          {PQ_REVIEW && device.status === "approved" && device.id !== currentDeviceId && (
+            <>
+              {" "}
+              · {device.sessionCount === 0 && "再ログインが必要 · "}最終認証{" "}
+              {formatDateTime(device.lastSeenAt)}
+            </>
+          )}
         </small>
       </div>
       {active && (

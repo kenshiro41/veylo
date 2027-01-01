@@ -194,13 +194,20 @@ export async function migrationTargets(
   const saved = v.parse(responsesSchema, (await store.meta.get(responsesKey))?.value);
   const targets = [self];
   const migrationPeers = [];
+  const missing: string[] = [];
   for (const pin of other) {
     const card = saved.find((row) => matches(pin, row));
     if (!card || !(await verifyMigrationPeer(context, card))) {
-      throw new Error("すべての承認済み端末の返信コードを確認してください");
+      missing.push(pin.id.slice(0, 8));
+      continue;
     }
     targets.push(await pinFor(card));
     migrationPeers.push(card);
+  }
+  if (missing.length) {
+    throw new Error(
+      `返信コードを確認できた端末は ${migrationPeers.length}/${other.length} 台です。「アカウントと端末」で ${missing.join("、")} の端末を確認してください`,
+    );
   }
   return { targets, migrationPeers };
 }

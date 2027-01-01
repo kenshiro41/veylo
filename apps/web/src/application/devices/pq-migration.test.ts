@@ -209,10 +209,12 @@ it.for([
           devicePin(b.previous),
           devicePin(c.previous),
         ]);
-      await expect(targets()).rejects.toThrow("返信コード");
+      await expect(targets()).rejects.toThrow("0/2 台");
       const reply = await exchangeCode(peer, b, "reply", start);
       await exchangeCode(coordinator, a, "collect", reply);
-      await expect(targets()).rejects.toThrow("返信コード");
+      await expect(targets()).rejects.toThrow(
+        `1/2 台です。「アカウントと端末」で ${c.previous.deviceId.slice(0, 8)}`,
+      );
       const otherReply = await exchangeCode(third, c, "reply", start);
       await expect(exchangeCode(peer, b, "collect", otherReply)).rejects.toThrow("移行コード");
       await saveDevicePin(peer, userId, devicePin(c.previous));
