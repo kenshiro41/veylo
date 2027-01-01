@@ -12,8 +12,16 @@ import {
 } from "@/application/lifecycle/pending-rotation.client";
 import { isApiErrorCode } from "@veylo/api-client";
 import { itemSchema } from "@veylo/core";
-import { type Unlocked, createBackup, verifyBackup, decryptItem, itemKey } from "@veylo/crypto";
 import {
+  type Unlocked,
+  createBackup,
+  sealBackup,
+  verifyBackup,
+  decryptItem,
+  itemKey,
+} from "@veylo/crypto";
+import {
+  PQ_REVIEW,
   type KeyBundle,
   type Backup,
   type Attachment,
@@ -229,7 +237,7 @@ async function readBackupSnapshot(db: LocalStore) {
 export async function writeBackup(
   db: LocalStore,
   bundle: KeyBundle,
-  keys: Unlocked,
+  { keys, recoveryKey }: { keys: Unlocked; recoveryKey: string },
   loadAttachment: (id: string, expectedVaultId?: string) => Promise<Attachment>,
 ) {
   const { rows, workspaces, pendingPages, confirmedVersions } = await readBackupSnapshot(db);
@@ -259,23 +267,22 @@ export async function writeBackup(
   // Base64url payloads alone can exceed the cap before manifest hashing or JSON serialization.
   const itemBytes = [...items, ...snapshots].reduce((sum, item) => sum + ciphertextBytes(item), 0);
   assertBackupSize(assets.reduce((sum, asset) => sum + ciphertextBytes(asset), itemBytes));
-  const text = JSON.stringify(
-    await createBackup(
-      bundle,
-      keys,
-      items,
-      assets,
-      workspaces.map(withoutWorkspaceMembership),
-      pendingPages,
-      confirmedVersions,
-      await collectKeyHistory(
-        db,
-        [...bundle.vaults, ...workspaces].flatMap(({ history }) => (history ? [history] : [])),
-      ),
+  const backup = await createBackup(
+    bundle,
+    keys,
+    items,
+    assets,
+    workspaces.map(withoutWorkspaceMembership),
+    pendingPages,
+    confirmedVersions,
+    await collectKeyHistory(
+      db,
+      [...bundle.vaults, ...workspaces].flatMap(({ history }) => (history ? [history] : [])),
     ),
-    null,
-    2,
   );
+  const text = PQ_REVIEW
+    ? JSON.stringify(await sealBackup(backup, recoveryKey))
+    : JSON.stringify(backup, null, 2);
   assertBackupSize(new TextEncoder().encode(text).length);
   return { text, skippedAttachments };
 }

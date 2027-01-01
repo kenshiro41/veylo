@@ -70,7 +70,11 @@ export async function seal(key: CryptoKey, bytes: Uint8Array, aad: string): Prom
 export async function open(key: CryptoKey, input: unknown, aad: string) {
   const result = v.safeParse(envelopeSchema, input);
   if (!result.success) throw new Error("暗号形式が不正です");
-  const envelope = result.output;
+  return openEnvelope(key, result.output, aad);
+}
+
+// Callers validate envelope size and encoding at their respective format boundaries.
+export async function openEnvelope(key: CryptoKey, envelope: Envelope, aad: string) {
   const iv = decode(envelope.iv);
   return new Uint8Array(
     await crypto.subtle.decrypt(
