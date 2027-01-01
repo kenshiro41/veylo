@@ -31,6 +31,7 @@ import { syncRoutes } from "./sync/sync-routes";
 import { drainTrashAttachments } from "./sync/trash-gc";
 import { workspacesRoutes } from "./workspaces/workspaces-routes";
 export type { Env } from "./context";
+export { CryptoRollout } from "./account/crypto-rollout";
 export { PageRoom } from "./sync/page-room";
 
 export const app = new Hono<AppEnv>();

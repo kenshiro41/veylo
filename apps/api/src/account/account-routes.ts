@@ -15,6 +15,7 @@ import {
   getAccountAvatarHandler,
   updateAccountAvatarHandler,
 } from "./account-avatar";
+import { requireCryptoRollout } from "./crypto-rollout";
 import * as erasure from "./erasure";
 import { updateAccountKeys } from "./key-update";
 
@@ -62,6 +63,7 @@ accountRoutes.post("/api/keys", async (c) => {
   ) {
     throw new HTTPException(404);
   }
+  if (input.recoveryChange?.legacyDeviceSignature) await requireCryptoRollout(c.env);
   const db = accounts(c, true);
   return c.json(await updateAccountKeys(db, currentSession(c), input));
 });

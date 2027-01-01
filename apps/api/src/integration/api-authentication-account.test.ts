@@ -1,5 +1,7 @@
 import { vi, expect, it } from "vite-plus/test";
 import { DEFAULT_ACCOUNT_DISPLAY_NAME } from "@veylo/shared";
+import { sealKeyHistorySegment } from "../../../../packages/crypto/src/key-history";
+import { aes, random } from "../../../../packages/crypto/src/primitives";
 import {
   env,
   registerFixtureHooks,
@@ -17,6 +19,7 @@ import {
   authHeaders,
   authResponse,
   makeDeviceProof,
+  wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
 
 vi.mock("@veylo/db", async () => (await import("./api-mocks")).repositories);
@@ -262,3 +265,83 @@ it.for([
     expect(cookies().includes("veylo_session=")).toBe(accepted);
   },
 );
+
+it("registers with authenticated key history and encrypted display name, and surfaces history conflicts", async () => {
+  const vault = bundle.vaults[0];
+  const history = await sealKeyHistorySegment(
+    await aes(random()),
+    { kind: "personal", vaultId: vault.id, keyVersion: 2, previous: null },
+    new Map([[1, random()]]),
+  );
+  const migratedBundle = {
+    ...bundle,
+    kdf: null,
+    vaults: [
+      {
+        ...vault,
+        keyVersion: 2,
+        previous: [],
+        history,
+        legacyRecovery: [{ keyVersion: 1, recovery: vault.recovery }],
+      },
+      ...bundle.vaults.slice(1),
+    ],
+    passkeyAccess: {
+      v: 1 as const,
+      keyVersion: 1,
+      recovery: vault.recovery,
+      credentials: [],
+    },
+  };
+  const encryptedDisplayName = {
+    v: 1 as const,
+    iv: vault.master.iv,
+    data: "A".repeat(64),
+  };
+  const challenge = "register-history-challenge";
+  const { pair, deviceProof } = await makeDeviceProof("register", challenge);
+  const deviceGrant = await wrapVaultAccessKeyForDevice({
+    vakBytes: random(),
+    userId,
+    approverDeviceId: deviceId,
+    approverSignKey: pair.signPrivateKey,
+    approverSignPublicKey: pair.signPublicKey,
+    targetDeviceId: deviceId,
+    targetSignPublicKey: pair.signPublicKey,
+    targetEncryptPublicKey: pair.encryptPublicKey,
+    accessKeyVersion: 1,
+  });
+  accounts.consumeChallenge.mockResolvedValue({ userId, challenge, deviceId });
+  webauthn.verifyRegistrationResponse.mockResolvedValue({
+    verified: true,
+    registrationInfo: {
+      credential: { id: "history-credential", publicKey: new Uint8Array([251, 255]), counter: 0 },
+    },
+  });
+  const body = {
+    response: {},
+    bundle: migratedBundle,
+    deviceProof,
+    recoveryPublicKey: "R".repeat(43),
+    encryptedDisplayName,
+    deviceGrant,
+  };
+  const headers = { Cookie: "veylo_challenge=x" };
+  expect(await result(await call("/auth/register/verify", body, "POST", headers))).toStrictEqual({
+    status: 200,
+    body: { userId, deviceId, approved: true, rpId: "localhost", encryptedDisplayName },
+  });
+  expect(accounts.register).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      bundle: migratedBundle,
+      encryptedDisplayName,
+      minDeviceSuite: 1,
+    }) as unknown,
+  );
+  expect(cookies()).toContain("veylo_session=");
+  accounts.register.mockResolvedValueOnce(false);
+  expect(await result(await call("/auth/register/verify", body, "POST", headers))).toStrictEqual({
+    status: 409,
+    body: { error: "KEY_HISTORY_REGISTRATION_CONFLICT" },
+  });
+});

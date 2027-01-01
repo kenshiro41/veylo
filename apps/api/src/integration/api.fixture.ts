@@ -12,7 +12,7 @@ import { PQ_REVIEW, PQ_SUITE, type DeviceProofPurpose } from "@veylo/shared";
 import { unusedDatabase } from "../../../../tests/fixtures/cloudflare";
 import { humanCookie } from "../../../../tests/fixtures/human"; // Mock only external persistence and the authenticator; exercise real routing, schemas and hashing.
 import legacy from "../../../../tests/fixtures/legacy-backup.json";
-import { app, type Env } from "../index";
+import { app, CryptoRollout, type Env } from "../index";
 import { accounts, items, webauthn } from "./api-mocks";
 export const bundle = legacy.bundle;
 export const userId = bundle.id;
@@ -50,6 +50,10 @@ export let files: {
 let appendHeader: MockInstance<Headers["append"]>;
 let setHeader: MockInstance<Headers["set"]>;
 const afterEachFixture1 = () => vi.restoreAllMocks();
+const rollout: Env["CRYPTO_ROLLOUT"] = {
+  idFromName: (name) => name,
+  get: () => ({ fetch: async () => new CryptoRollout(undefined, env).fetch() }),
+};
 const beforeEachFixture2 = () => {
   appendHeader = vi.spyOn(Headers.prototype, "append");
   setHeader = vi.spyOn(Headers.prototype, "set");
@@ -78,6 +82,7 @@ const beforeEachFixture2 = () => {
     DB: unusedDatabase,
     FILES: files,
     PAGES: pages,
+    CRYPTO_ROLLOUT: rollout,
     APP_ORIGIN: "http://localhost",
     WORKSPACE_KEY_DISTRIBUTION: "review",
     RECOVERY_MANAGEMENT: "review",
@@ -214,7 +219,7 @@ export function registerFixtureHooks() {
 export async function makeDeviceProof(
   purpose: DeviceProofPurpose,
   challenge: string,
-  id = deviceId,
+  id: string = deviceId,
   existing?: DeviceKeyPair,
 ) {
   const pair = existing ?? (await generateDeviceKeyPair(id));
