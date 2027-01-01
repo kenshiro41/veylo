@@ -7,6 +7,7 @@ import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 import { checkEdgeLimit } from "../http/request-middleware";
 import { logOperation } from "../observability/log-failure";
+import { listMigrationFiles, migrateAttachment } from "./attachment-migration";
 import { getAttachment, putAttachment } from "./attachment-routes";
 import { pushPage } from "./page-room-mutation";
 import { scopeRoom } from "./page-room-protocol";
@@ -52,6 +53,14 @@ syncRoutes.get("/api/sync", async (c) => {
   return c.json(page);
 });
 if (PQ_REVIEW) {
+  syncRoutes.post("/api/files", async (c) => {
+    await limitTransfer(c);
+    return listMigrationFiles(c);
+  });
+  syncRoutes.post("/api/files/:id", async (c) => {
+    await limitTransfer(c);
+    return migrateAttachment(c);
+  });
   syncRoutes.put("/api/sync", async (c) => {
     await limitTransfer(c);
     const { event, previous } = v.parse(

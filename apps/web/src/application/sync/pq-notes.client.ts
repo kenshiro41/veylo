@@ -21,6 +21,7 @@ import { encryptPage, navigationPrefix } from "./vault-stream.client";
 export const pqNotesKey = (vaultId: string) => `pqNotes:${vaultId}`;
 
 type Migration = {
+  migrateFiles: () => Promise<void>;
   history: Pick<typeof api.v1.sync, "pull" | "replaceRevision">;
   store: LocalStore;
   vaultId: string;
@@ -209,11 +210,15 @@ async function migrateRemoteEvent(migration: Migration, event: SyncEvent) {
   );
 }
 
-// Re-read from the beginning: replacement does not advance the normal sync cursor.
+// The migration cursor advances only after authentication or a successful replacement.
 // A lost response is reconciled by observing the updated generation on the next pass.
 async function migrateRemoteHistory(migration: Migration) {
   const { history, assertCurrent } = migration;
-  let cursor = 0;
+  const key = `pqHistory:${migration.vaultId}:${migration.version}`;
+  let cursor = v.parse(
+    v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+    (await migration.store.meta.get(key))?.value ?? 0,
+  );
   for (;;) {
     assertCurrent();
     const page = await history.pull(cursor);
@@ -223,6 +228,8 @@ async function migrateRemoteHistory(migration: Migration) {
       cursor = event.cursor;
       assertCurrent();
       await migrateRemoteEvent(migration, event);
+      assertCurrent();
+      await migration.store.meta.put({ key, value: cursor });
     }
     if (!page.more) return cursor;
   }
@@ -285,6 +292,8 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
   await migrateNavigation(migration);
   if (!(await confirmedHeads(store, vaultId, version))) return true;
   const remoteCursor = await migrateRemoteHistory(migration);
+  await assertGeneration(migration);
+  await migration.migrateFiles();
   await store.transaction(
     "rw",
     [store.meta, store.items, store.queue, store.conflicts, store.attachments, store.revisions],
@@ -303,7 +312,13 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
         return;
       }
       await assertGeneration(migration);
-      if (!runtime.dirtyPages.size) await store.meta.delete(marker);
+      if (!runtime.dirtyPages.size) {
+        await store.meta.bulkDelete([
+          marker,
+          `pqHistory:${vaultId}:${version}`,
+          `pqFiles:${vaultId}:${version}`,
+        ]);
+      }
     },
   );
   return true;

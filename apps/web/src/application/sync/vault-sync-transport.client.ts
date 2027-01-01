@@ -1,4 +1,5 @@
 import {
+  migratePersonalFiles,
   recoverRegisteredAttachment,
   putPendingAttachment,
 } from "@/application/attachments/registered-attachment.client";
@@ -269,6 +270,8 @@ export class VaultSyncTransport {
       const migrating = await resumePqNotes(
         {
           history: api.v1.sync,
+          migrateFiles: () =>
+            migratePersonalFiles(store, this.runtime.keys, { vaultId, version, assertCurrent }),
           store,
           vaultId,
           version,

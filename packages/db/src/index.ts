@@ -15,6 +15,7 @@ import { sessionCondition, vaultAccessCondition } from "./authorization";
 import * as schema from "./schema";
 import { chargeWrite, handleBudgetError, writeCost } from "./write-budget";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
+export { migrationFiles, replaceAttachment } from "./attachment-migration";
 export { replacePersonalRevision } from "./revision-migration";
 export { D1PushRepository } from "./push-subscriptions";
 export type { AuthFailureScope } from "./auth-rate-limits";

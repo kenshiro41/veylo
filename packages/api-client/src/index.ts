@@ -1,12 +1,10 @@
 import * as v from "valibot";
 import {
-  type Attachment,
   type Mutation,
   type SyncEvent,
   type Workspace,
   accountPasskeysSchema,
   compromiseStatusSchema,
-  attachmentSchema,
   deviceChallengeSchema,
   oobApprovalOptionsSchema,
   oobApprovalRecordSchema,
@@ -69,6 +67,7 @@ import type {
   WorkspaceStopSharingBody,
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
+import { files } from "./files";
 import { createAccountAvatarApi, createWorkspaceProfileApi } from "./profile-api";
 import { push } from "./push";
 import { shares } from "./shares";
@@ -294,15 +293,7 @@ export const api = {
       },
       push: async (mutation: Mutation) => v.parse(eventSchema, await request("/sync", mutation)),
     },
-    files: {
-      collect: async (body: { vaultId: string; cursor: number; ids: string[] }) =>
-        v.parse(v.object({ removed: v.array(v.string()) }), await request("/trash/gc", body)),
-      get: async (id: string, signal?: AbortSignal) =>
-        v.parse(attachmentSchema, await get(`/files/${id}`, signal)),
-      put: async (id: string, asset: Attachment) => {
-        await request(`/files/${id}`, asset, "PUT");
-      },
-    },
+    files,
     workspaces: {
       list: async (signal?: AbortSignal) =>
         v.parse(v.array(workspaceSchema), await get("/workspaces", signal)),

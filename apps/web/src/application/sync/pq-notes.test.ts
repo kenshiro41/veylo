@@ -1,6 +1,10 @@
-import { expect, it, onTestFinished } from "vite-plus/test";
+import { vi, expect, it, onTestFinished } from "vite-plus/test";
+import { migratePersonalFiles } from "@/application/attachments/registered-attachment.client";
+import { api } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
+  encryptAttachment,
+  decryptAttachment,
   decryptItem,
   decryptPageMetadata,
   encryptItem,
@@ -34,8 +38,9 @@ async function setup(store: LocalStore) {
   const item = await encryptPage(old, { id: page.id, vaultId, keyVersion: 1, deleted: true }, page);
   const head = { item, version: 1, cursor: 1, mutationId: item.revisionId };
   const migration = {
+    migrateFiles: async () => {},
     history: {
-      pull: async () => ({ events: [] as SyncEvent[], cursor: 0, more: false }),
+      pull: async (cursor: number) => ({ events: [] as SyncEvent[], cursor, more: false }),
       replaceRevision: async (event: SyncEvent) => event.cursor,
     },
     store,
@@ -197,7 +202,11 @@ it("waits for confirmed bodies, pending edits, conflicts and unverifiable data b
   await resume();
   expect(await store.meta.get(marker)).toBeDefined();
   await store.apply(event);
-  migration.history.pull = async () => ({ events: [event], cursor: event.cursor, more: false });
+  migration.history.pull = async (cursor) => ({
+    events: [event].filter((row) => row.cursor > cursor),
+    cursor: event.cursor,
+    more: false,
+  });
   runtime.dirtyPages.set(page.id, 1);
   await resume();
   expect(await store.meta.get(marker)).toBeDefined();
@@ -303,4 +312,47 @@ it("upgrades displaced local history without publishing superseded offline edits
   expect(history).toStrictEqual({ ...draft, item: history.item });
   expect(await decryptItem(key, history.item)).toStrictEqual(page);
   expect(await store.meta.get(marker)).toBeUndefined();
+});
+
+it("reconciles a lost R2 replacement response and refreshes the local attachment cache", async () => {
+  const store = new LocalStore(crypto.randomUUID());
+  onTestFinished(() => store.delete());
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const { migration, old, marker } = await setup(store);
+  const { vaultId, version, runtime, assertCurrent } = migration;
+  const bytes = new Uint8Array([1, 2, 3]);
+  const asset = await encryptAttachment(old, vaultId, 1, bytes);
+  await store.cacheAttachment(asset);
+  let remote = asset;
+  vi.spyOn(api.v1.files, "migrationPage")
+    .mockResolvedValueOnce([asset.id])
+    .mockResolvedValueOnce([asset.id])
+    .mockResolvedValue([]);
+  vi.spyOn(api.v1.files, "get").mockImplementation(async () => remote);
+  vi.spyOn(api.v1.files, "replace").mockImplementation(async (next) => {
+    remote = next;
+    throw new TypeError("lost response");
+  });
+  const resume = () =>
+    resumePqNotes(
+      {
+        ...migration,
+        migrateFiles: () =>
+          migratePersonalFiles(store, runtime.keys, { vaultId, version, assertCurrent }),
+      },
+      async () => {},
+    );
+  await expect(resume()).rejects.toThrow("lost response");
+  expect(await store.meta.get(marker)).toBeDefined();
+  store.close();
+  await store.open();
+  await resume();
+  expect(await store.meta.get(marker)).toBeUndefined();
+  expect((await store.attachments.get(asset.id))?.asset).toStrictEqual(remote);
+  expect(await decryptAttachment(runtime.keys, remote)).toStrictEqual(bytes);
+  await expect(
+    decryptAttachment(new Map([[`${vaultId}:${version}`, old]]), remote),
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 });
