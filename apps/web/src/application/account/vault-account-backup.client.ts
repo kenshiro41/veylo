@@ -34,7 +34,7 @@ export class VaultAccountBackup {
     return writeBackup(
       store,
       requireValue(bundle),
-      this.runtime.keys,
+      { keys: this.runtime.keys, recoveryKey },
       this.actions.attachments.loadAttachment,
     );
   };

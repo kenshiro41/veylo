@@ -14,6 +14,7 @@ import { readKeyHistory, writeKeyHistory } from "@/application/key-history.clien
 import { ApiError } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
+  sealBackup,
   setupVault,
   generateRecoveryKey,
   encryptItem,
@@ -66,7 +67,13 @@ it("prevents an incomplete backup while an accessible page has only its navigati
     key: `navigation:${page.vaultId}:${page.id}`,
     value: { page, cursor: 1, version: 1 },
   });
-  const backup = () => writeBackup(db, initial.bundle, initial.keys, async () => fail());
+  const backup = () =>
+    writeBackup(
+      db,
+      initial.bundle,
+      { keys: initial.keys, recoveryKey: initial.recoveryKey },
+      async () => fail(),
+    );
   await expect(backup()).rejects.toThrow("ページ本文を同期してから");
   await db.items.put({ id: item.id, item, version: 1, localOrder: 0 });
   const verified = await readBackup((await backup()).text, initial.recoveryKey);
@@ -241,10 +248,15 @@ it.for([false, true])(
     const estimate = await estimateBackupSize(db);
     expect(estimate).toBe(item.content.data.length + cached.content.data.length);
 
-    const { text } = await writeBackup(db, initial.bundle, initial.keys, async (id) => {
-      expect(id).toBe(linked.id);
-      return linked;
-    });
+    const { text } = await writeBackup(
+      db,
+      initial.bundle,
+      { keys: initial.keys, recoveryKey: initial.recoveryKey },
+      async (id) => {
+        expect(id).toBe(linked.id);
+        return linked;
+      },
+    );
     expect(new TextEncoder().encode(text).length).toBeGreaterThan(estimate);
     const verified = await readBackup(text, initial.recoveryKey);
     const restored = new LocalStore(`backup-restore-${crypto.randomUUID()}`);
@@ -280,9 +292,14 @@ it("estimates and rejects ten 5 MiB attachments without removing any cached reco
   const estimate = await estimateBackupSize(db);
   expect(estimate).toBe(69_905_280);
   expect(estimate).toBeGreaterThan(BACKUP_LIMIT_MIB * 1024 * 1024);
-  await expect(writeBackup(db, initial.bundle, initial.keys, async () => fail())).rejects.toThrow(
-    `暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`,
-  );
+  await expect(
+    writeBackup(
+      db,
+      initial.bundle,
+      { keys: initial.keys, recoveryKey: initial.recoveryKey },
+      async () => fail(),
+    ),
+  ).rejects.toThrow(`暗号化バックアップは ${BACKUP_LIMIT_MIB} MiB までです`);
   expect(await db.attachments.toCollection().primaryKeys()).toStrictEqual(ids.toSorted());
   expect(await db.quarantinedAttachments()).toStrictEqual([]);
 }, 60_000);
@@ -297,7 +314,7 @@ it("exports and restores 1001 small attachments accumulated in the vault", async
   const { text } = await writeBackup(
     db,
     initial.bundle,
-    initial.keys,
+    { keys: initial.keys, recoveryKey: initial.recoveryKey },
     async (id) => requireValue(await db.attachments.get(id)).asset,
   );
   expect(new TextEncoder().encode(text).length).toBeLessThan(64 * 1024 * 1024);
@@ -341,9 +358,14 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
   await db.attachments.put({ id: good.id, asset: poisoned, uploaded: 1 });
   await db.attachments.put({ id: pending.id, asset: pending, uploaded: 0 });
 
-  await expect(writeBackup(db, initial.bundle, initial.keys, async () => poisoned)).rejects.toThrow(
-    "認証",
-  );
+  await expect(
+    writeBackup(
+      db,
+      initial.bundle,
+      { keys: initial.keys, recoveryKey: initial.recoveryKey },
+      async () => poisoned,
+    ),
+  ).rejects.toThrow("認証");
   expect(await db.attachments.get(good.id)).toBeUndefined();
   expect(await db.attachments.get(pending.id)).toStrictEqual({
     id: pending.id,
@@ -357,7 +379,7 @@ it("refuses to silently omit unrecoverable remote caches, recovers valid replace
   const { text } = await writeBackup(
     db,
     initial.bundle,
-    initial.keys,
+    { keys: initial.keys, recoveryKey: initial.recoveryKey },
     createCachingAttachmentFetcher(db, good),
   );
   const verified = await readBackup(text, initial.recoveryKey);
@@ -393,9 +415,14 @@ it("preserves unknown keyVersion attachments when backup fails and clears attach
   const key = requireValue(initial.keys.get(vault.id));
   const future = await encryptAttachment(key, vault.id, 2, new Uint8Array([4, 5, 6]));
   await db.attachments.put({ id: future.id, asset: future, uploaded: 1 });
-  await expect(writeBackup(db, initial.bundle, initial.keys, async () => fail())).rejects.toThrow(
-    "鍵の更新",
-  );
+  await expect(
+    writeBackup(
+      db,
+      initial.bundle,
+      { keys: initial.keys, recoveryKey: initial.recoveryKey },
+      async () => fail(),
+    ),
+  ).rejects.toThrow("鍵の更新");
   expect(await db.attachments.get(future.id)).toStrictEqual({
     id: future.id,
     asset: future,
@@ -482,7 +509,7 @@ it("exports backups with cross-workspace refs, skips revoked uncached refs, and 
   const { text, skippedAttachments } = await writeBackup(
     db,
     initial.bundle,
-    keys,
+    { keys: keys, recoveryKey: initial.recoveryKey },
     createScopedAttachmentFetcher(requested, sharedAsset, [missingRefId, deletedUncachedId]),
   );
   expect(requested).not.toContain(revokedUncachedId);
@@ -516,9 +543,14 @@ it.for([
       localOrder: 0,
     });
     await expect(
-      writeBackup(db, initial.bundle, initial.keys, async () => {
-        throw error;
-      }),
+      writeBackup(
+        db,
+        initial.bundle,
+        { keys: initial.keys, recoveryKey: initial.recoveryKey },
+        async () => {
+          throw error;
+        },
+      ),
     ).rejects.toBe(error);
   },
 );
@@ -535,12 +567,39 @@ it("quarantines schema-corrupt and non-OperationError attachments during backup 
     uploaded: 1,
   });
   await expect(
-    writeBackup(db, initial.bundle, initial.keys, async () => base64Invalid),
+    writeBackup(
+      db,
+      initial.bundle,
+      { keys: initial.keys, recoveryKey: initial.recoveryKey },
+      async () => base64Invalid,
+    ),
   ).rejects.toThrow("添付形式が不正です");
   expect(await db.quarantinedAttachments()).toMatchObject([{ id: good.id, reason: "corrupt" }]);
 
-  const { text } = await writeBackup(db, initial.bundle, initial.keys, async () => good);
+  const { text } = await writeBackup(
+    db,
+    initial.bundle,
+    { keys: initial.keys, recoveryKey: initial.recoveryKey },
+    async () => good,
+  );
   const verified = await readBackup(text, initial.recoveryKey);
   expect(verified.backup.attachments).toStrictEqual([good]);
   expect(await db.quarantinedAttachments()).toStrictEqual([]);
+});
+
+it("authenticates the whole archive without changing the ciphertext needed for retries", async () => {
+  const sealed = await sealBackup(data, initial.recoveryKey);
+  const text = JSON.stringify(sealed);
+  expect(text).not.toContain(data.items[0].content.data);
+  expect(text).not.toContain(data.attachments[0].content.data);
+  const verified = await readBackup(text, initial.recoveryKey);
+  expect(verified.backup).toStrictEqual(data);
+  await expect(readBackup(text, generateRecoveryKey())).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  const payload = sealed.payload;
+  payload.data = payload.data.slice(4);
+  await expect(readBackup(JSON.stringify(sealed), initial.recoveryKey)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });

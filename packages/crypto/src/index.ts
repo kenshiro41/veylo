@@ -19,7 +19,18 @@ import {
   encodeItemPayload,
   MAX_ITEM_PLAINTEXT_BYTES,
 } from "./payload";
-import { encoder, encode, random, aes, seal, open, itemKey, type Unlocked } from "./primitives";
+import {
+  decoder,
+  openEnvelope,
+  encoder,
+  encode,
+  random,
+  aes,
+  seal,
+  open,
+  itemKey,
+  type Unlocked,
+} from "./primitives";
 import {
   accessKeyBytes,
   type PasskeyKey,
@@ -294,8 +305,55 @@ async function verifyBatches<T>(entries: T[], verify: (entry: T) => Promise<void
   }
 }
 
+const backupAAD = "veylo:sealed-backup:1";
+const sealedBackupSchema = v.strictObject({
+  format: v.literal("veylo-sealed-backup"),
+  version: v.literal(1),
+  payload: v.strictObject({
+    v: v.literal(1),
+    iv: v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{16}$/)),
+    data: v.pipe(
+      v.string(),
+      v.minLength(22),
+      v.maxLength(64 * 1024 * 1024),
+      v.regex(/^[A-Za-z0-9_-]+$/),
+    ),
+  }),
+});
+
+export async function sealBackup(backup: Backup, recoveryKey: string) {
+  // The bundle may have changed since the user confirmed the recovery key.
+  const archive = backupArchive(backup.history);
+  (await unlock(backup.bundle, recoveryKey, archive.load)).clear();
+  const bytes = encoder.encode(JSON.stringify(backup));
+  try {
+    const payload = await seal(await recoveryWrappingKey(recoveryKey), bytes, backupAAD);
+    return { format: "veylo-sealed-backup", version: 1, payload };
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+async function parseBackup(input: unknown, recoveryKey: string) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    !("format" in input) ||
+    input.format !== "veylo-sealed-backup"
+  ) {
+    return v.parse(backupSchema, input);
+  }
+  const { payload } = v.parse(sealedBackupSchema, input);
+  const bytes = await openEnvelope(await recoveryWrappingKey(recoveryKey), payload, backupAAD);
+  try {
+    return v.parse(backupSchema, JSON.parse(decoder.decode(bytes)));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 export async function verifyBackup(input: unknown, recoveryKey: string) {
-  const backup = v.parse(backupSchema, input);
+  const backup = await parseBackup(input, recoveryKey);
   const archive = backupArchive(backup.history);
   const keys = await unlock(backup.bundle, recoveryKey, archive.load);
   await unlockWorkspaces(keys, backup.bundle, backup.workspaces ?? [], archive.load);
