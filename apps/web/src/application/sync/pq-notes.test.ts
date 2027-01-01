@@ -1,5 +1,14 @@
 import { vi, expect, it, onTestFinished } from "vite-plus/test";
 import { migratePersonalFiles } from "@/application/attachments/registered-attachment.client";
+import {
+  clonePage,
+  editPage,
+  loadPage,
+  mergePage,
+  pageDeleted,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
 import { api } from "@veylo/api-client";
 import { createItem } from "@veylo/core";
 import {
@@ -85,11 +94,20 @@ function createToggleableSync(
   };
 }
 
-it("pulls an uncached tombstone and resumes the same encrypted outbox revision after interruption", async () => {
+it("preserves a CRDT tombstone across retries and a subsequent offline merge", async () => {
   const store = new LocalStore(crypto.randomUUID());
   onTestFinished(() => store.delete());
-  const { migration, old, head, page, marker } = await setup(store);
+  const { migration, old, head, page: initial, marker } = await setup(store);
   const { vaultId, runtime } = migration;
+  const document = loadPage(initial, head.item.revisionId);
+  const peer = clonePage(document);
+  onTestFinished(() => peer.doc.destroy());
+  editPage(peer, { ...initial, title: "offline edit" }, initial);
+  editPage(document, initial, initial, true);
+  const page = snapshotPage(document);
+  document.doc.destroy();
+  head.item = await encryptPage(old, { id: page.id, vaultId, keyVersion: 1, deleted: true }, page);
+  head.mutationId = head.item.revisionId;
   const events: SyncEvent[] = [head];
   migration.history.pull = async () => ({ events, cursor: events.length, more: false });
   migration.history.replaceRevision = async (event) => {
@@ -133,7 +151,13 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   const current = requireValue(runtime.keys.get(vaultId));
   const cached = (await store.meta.get(navKey))?.value;
   expect(cached).toMatchObject({ cursor: 1, version: 1, page: { keyVersion: migration.version } });
-  expect(await decryptItem(current, item)).toStrictEqual(page);
+  const restored = await decryptItem(current, item);
+  expect(restored).toStrictEqual(page);
+  const reopened = loadPage(restored, item.revisionId);
+  onTestFinished(() => reopened.doc.destroy());
+  expect(mergePage(reopened, peer)).toBe(true);
+  expect(readPage(reopened).title).toBe("offline edit");
+  expect(pageDeleted(reopened)).toBe(true);
   await expect(decryptItem(old, item)).rejects.toThrow(
     expect.objectContaining({ name: "OperationError" }),
   );
