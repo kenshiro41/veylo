@@ -36,11 +36,15 @@ const createBrowserProjectConfig = () => ({
     include: ["fast-check"],
   },
 });
+const browsers =
+  process.env.VEYLO_PQ_BROWSERS === "1"
+    ? (["chromium", "webkit", "firefox"] as const)
+    : (["chromium"] as const);
 const createBrowserRuntimeConfig = () => ({
   enabled: true,
   headless: true,
   provider: playwright(),
-  instances: [{ browser: "chromium" as const, viewport: { width: 1280, height: 900 } }],
+  instances: browsers.map((browser) => ({ browser, viewport: { width: 1280, height: 900 } })),
 });
 
 export default defineConfig({
