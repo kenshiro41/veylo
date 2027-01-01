@@ -171,108 +171,150 @@ async function legacyPair() {
   return old;
 }
 
-it("requires a directly paired response and verifies the migrated grant before promoting either pin after restart", async () => {
-  const recoveryKey = generateRecoveryKey();
-  const nextRecoveryKey = generateRecoveryKey();
-  const { bundle, keys } = await setupSyncedVault(recoveryKey);
-  const userId = bundle.id;
-  const coordinator = new LocalStore(crypto.randomUUID());
-  const peer = new LocalStore(crypto.randomUUID());
-  try {
-    const init = async (store: LocalStore) => {
-      const previous = await legacyPair();
-      await commitDeviceIdentity(store, previous);
-      await store.meta.bulkPut([
-        { key: "bundle", value: bundle },
-        { key: "keyVersion", value: 1 },
+it.for([
+  { status: "approved", expected: "next" },
+  { status: "revoked", expected: "previous" },
+] as const)(
+  "checks the grant and the $status third device before promoting directly paired pins after restart",
+  async ({ status, expected }) => {
+    const recoveryKey = generateRecoveryKey();
+    const nextRecoveryKey = generateRecoveryKey();
+    const { bundle, keys } = await setupSyncedVault(recoveryKey);
+    const userId = bundle.id;
+    const coordinator = new LocalStore(crypto.randomUUID());
+    const peer = new LocalStore(crypto.randomUUID());
+    const third = new LocalStore(crypto.randomUUID());
+    try {
+      const init = async (store: LocalStore) => {
+        const previous = await legacyPair();
+        await commitDeviceIdentity(store, previous);
+        await store.meta.bulkPut([
+          { key: "bundle", value: bundle },
+          { key: "keyVersion", value: 1 },
+        ]);
+        return { previous, next: await stagePqIdentity(store, previous) };
+      };
+      const a = await init(coordinator);
+      const b = await init(peer);
+      const c = await init(third);
+      await saveDevicePin(third, userId, devicePin(a.previous));
+      await saveDevicePin(coordinator, userId, devicePin(c.previous));
+      const deviceId = b.next.deviceId;
+      const start = await exchangeCode(coordinator, a, "start", "");
+      await expect(exchangeCode(peer, b, "reply", start)).rejects.toThrow("移行コード");
+      await saveDevicePin(peer, userId, devicePin(a.previous));
+      await saveDevicePin(coordinator, userId, devicePin(b.previous));
+      const targets = () =>
+        migrationTargets(coordinator, userId, devicePin(a.next), [
+          devicePin(b.previous),
+          devicePin(c.previous),
+        ]);
+      await expect(targets()).rejects.toThrow("返信コード");
+      const reply = await exchangeCode(peer, b, "reply", start);
+      await exchangeCode(coordinator, a, "collect", reply);
+      await expect(targets()).rejects.toThrow("返信コード");
+      const otherReply = await exchangeCode(third, c, "reply", start);
+      await expect(exchangeCode(peer, b, "collect", otherReply)).rejects.toThrow("移行コード");
+      await saveDevicePin(peer, userId, devicePin(c.previous));
+      await exchangeCode(peer, b, "collect", otherReply);
+      await exchangeCode(coordinator, a, "collect", otherReply);
+      const recipients = await targets();
+      expect(recipients.targets).toStrictEqual([
+        devicePin(a.next),
+        devicePin(b.next),
+        devicePin(c.next),
       ]);
-      return { previous, next: await stagePqIdentity(store, previous) };
-    };
-    const a = await init(coordinator);
-    const b = await init(peer);
-    const deviceId = b.next.deviceId;
-    const start = await exchangeCode(coordinator, a, "start", "");
-    await expect(exchangeCode(peer, b, "reply", start)).rejects.toThrow("移行コード");
-    await saveDevicePin(peer, userId, devicePin(a.previous));
-    await saveDevicePin(coordinator, userId, devicePin(b.previous));
-    const targets = () =>
-      migrationTargets(coordinator, userId, devicePin(a.next), [devicePin(b.previous)]);
-    await expect(targets()).rejects.toThrow("返信コード");
-    const reply = await exchangeCode(peer, b, "reply", start);
-    await exchangeCode(coordinator, a, "collect", reply);
-    const recipients = await targets();
-    expect(recipients.targets).toStrictEqual([devicePin(a.next), devicePin(b.next)]);
-    const rotated = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, {
-      recoveryKey,
-      nextRecoveryKey,
-    });
-    const previous = await encryptAccountDisplayName(bundle, keys, "個人用");
-    const opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
-    const { grants, recoveryChange } = await prepareRotationGrants(
-      coordinator,
-      { identity: a.next, previous: a.previous, ...recipients },
-      rotated,
-      {
-        baseVersion: 1,
-        recoveryKey: { recoveryKey, nextRecoveryKey },
-        profile: { previous, keys: opened },
-      },
-    );
-    const replacement = recoveryChange?.migrationDisplayName?.next;
-    expect(await decryptAccountDisplayName(rotated.bundle, opened, replacement)).toBe("個人用");
-    await expect(decryptAccountDisplayName(bundle, keys, replacement)).rejects.toThrow(
-      expect.objectContaining({ name: "OperationError" }),
-    );
-    expect(recoveryChange?.migrationPeers).toHaveLength(1);
-    peer.close();
-    await peer.open();
-    expect((await buildLoginProof(b.previous, "login", peer)).stagedProof?.signPublicKey).toBe(
-      b.next.signPublicKey,
-    );
-    vi.spyOn(api.v1.keys, "get").mockResolvedValue({ bundle: rotated.bundle, version: 2 });
-    vi.spyOn(api.v1.devices.grant, "options").mockResolvedValue({
-      deviceId,
-      challenge: crypto.randomUUID(),
-    });
-    const claim = {
-      grant: grants[1],
-      recoveryPublicKey: null,
-      approverSignPublicKey: a.next.signPublicKey,
-      targetSignPublicKey: b.next.signPublicKey,
-      targetEncryptPublicKey: b.next.encryptPublicKey,
-    };
-    vi.spyOn(api.v1.devices.grant, "claim")
-      .mockResolvedValueOnce({
+      const rotated = await rotateVaultWithNewAccessKey(bundle, bundle.vaults[0].id, {
+        recoveryKey,
+        nextRecoveryKey,
+      });
+      const previous = await encryptAccountDisplayName(bundle, keys, "個人用");
+      const opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      const { grants, recoveryChange } = await prepareRotationGrants(
+        coordinator,
+        { identity: a.next, previous: a.previous, ...recipients },
+        rotated,
+        {
+          baseVersion: 1,
+          recoveryKey: { recoveryKey, nextRecoveryKey },
+          profile: { previous, keys: opened },
+        },
+      );
+      const replacement = recoveryChange?.migrationDisplayName?.next;
+      expect(await decryptAccountDisplayName(rotated.bundle, opened, replacement)).toBe("個人用");
+      await expect(decryptAccountDisplayName(bundle, keys, replacement)).rejects.toThrow(
+        expect.objectContaining({ name: "OperationError" }),
+      );
+      expect(recoveryChange?.migrationPeers).toHaveLength(2);
+      peer.close();
+      await peer.open();
+      expect((await buildLoginProof(b.previous, "login", peer)).stagedProof?.signPublicKey).toBe(
+        b.next.signPublicKey,
+      );
+      vi.spyOn(api.v1.keys, "get").mockResolvedValue({ bundle: rotated.bundle, version: 2 });
+      vi.spyOn(api.v1.devices.grant, "options").mockResolvedValue({
+        deviceId,
+        challenge: crypto.randomUUID(),
+      });
+      const claim = {
+        grant: grants[1],
+        recoveryPublicKey: null,
+        approverSignPublicKey: a.next.signPublicKey,
+        targetSignPublicKey: b.next.signPublicKey,
+        targetEncryptPublicKey: b.next.encryptPublicKey,
+      };
+      vi.spyOn(api.v1.devices.grant, "claim")
+        .mockResolvedValueOnce({
+          ...claim,
+          grant: { ...claim.grant, signature: grants[0].signature },
+        })
+        .mockResolvedValue(claim);
+      await expect(reconcilePqIdentity(peer, deviceId, b.next.fingerprint)).rejects.toThrow(
+        "端末の鍵共有署名を検証できませんでした",
+      );
+      expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.previous.fingerprint);
+      expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([
+        devicePin(a.previous),
+        devicePin(c.previous),
+      ]);
+      vi.spyOn(api.v1.devices, "list").mockResolvedValue([
+        {
+          ...devicePin(c.next),
+          status,
+          name: "C",
+          createdAt: 1,
+          lastSeenAt: 1,
+        },
+      ]);
+      await reconcilePqIdentity(peer, deviceId, b.next.fingerprint);
+      expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.next.fingerprint);
+      expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([
+        devicePin(a.next),
+        devicePin(c[expected]),
+      ]);
+      vi.mocked(api.v1.devices.grant.options).mockResolvedValue({
+        deviceId: a.next.deviceId,
+        challenge: crypto.randomUUID(),
+      });
+      vi.mocked(api.v1.devices.grant.claim).mockResolvedValue({
         ...claim,
-        grant: { ...claim.grant, signature: grants[0].signature },
-      })
-      .mockResolvedValue(claim);
-    await expect(reconcilePqIdentity(peer, deviceId, b.next.fingerprint)).rejects.toThrow(
-      "端末の鍵共有署名を検証できませんでした",
-    );
-    expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.previous.fingerprint);
-    expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([devicePin(a.previous)]);
-    await reconcilePqIdentity(peer, deviceId, b.next.fingerprint);
-    expect((await loadDeviceIdentity(peer))?.fingerprint).toBe(b.next.fingerprint);
-    expect((await loadDeviceTrust(peer, userId)).pins).toStrictEqual([devicePin(a.next)]);
-    vi.mocked(api.v1.devices.grant.options).mockResolvedValue({
-      deviceId: a.next.deviceId,
-      challenge: crypto.randomUUID(),
-    });
-    vi.mocked(api.v1.devices.grant.claim).mockResolvedValue({
-      ...claim,
-      grant: grants[0],
-      targetSignPublicKey: a.next.signPublicKey,
-      targetEncryptPublicKey: a.next.encryptPublicKey,
-    });
-    await reconcilePqIdentity(coordinator, a.next.deviceId, a.next.fingerprint);
-    expect((await loadDeviceTrust(coordinator, userId)).pins).toStrictEqual([devicePin(b.next)]);
-  } finally {
-    vi.restoreAllMocks();
-    await coordinator.delete();
-    await peer.delete();
-  }
-});
+        grant: grants[0],
+        targetSignPublicKey: a.next.signPublicKey,
+        targetEncryptPublicKey: a.next.encryptPublicKey,
+      });
+      await reconcilePqIdentity(coordinator, a.next.deviceId, a.next.fingerprint);
+      expect((await loadDeviceTrust(coordinator, userId)).pins).toStrictEqual([
+        devicePin(c.next),
+        devicePin(b.next),
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+      await coordinator.delete();
+      await peer.delete();
+      await third.delete();
+    }
+  },
+);
 
 const signer = (pair: DeviceKeyPair) => ({
   ownerDeviceId: pair.deviceId,

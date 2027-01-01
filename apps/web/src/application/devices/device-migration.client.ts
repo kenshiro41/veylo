@@ -208,7 +208,10 @@ export async function reconcilePqIdentity(
   const notes = self
     ? await verifyPublishedMigration(staged, commit)
     : await verifyPeerGrant(store, staged, commit);
-  const changes = await preparePinChanges(self ? commit.peers : [commit.coordinator]);
+  const changes = await preparePinChanges(
+    self ? commit.peers : [commit.coordinator],
+    self ? [] : commit.peers,
+  );
   return store.transaction("rw", store.meta, async () => {
     const current = await loadDeviceIdentity(store);
     if (current?.deviceId !== deviceId || current.fingerprint !== commit.previous) return;
@@ -216,7 +219,7 @@ export async function reconcilePqIdentity(
     if (
       self
         ? v.parse(commitSchema, latest).signature !== commit.signature
-        : v.parse(peerCommitSchema, latest).coordinator.signature !== commit.coordinator.signature
+        : JSON.stringify(v.parse(peerCommitSchema, latest)) !== JSON.stringify(commit)
     ) {
       throw new Error("移行対象の鍵が変更されました");
     }

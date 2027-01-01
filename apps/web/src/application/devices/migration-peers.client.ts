@@ -30,6 +30,7 @@ export const peerCommitSchema = v.object({
   previous: v.string(),
   next: v.string(),
   coordinator: migrationPeerSchema,
+  peers: responsesSchema,
 });
 
 function matches(pin: DevicePin, card: MigrationPeer) {
@@ -63,6 +64,48 @@ async function migrationContext(store: LocalStore, userId: string, coordinator: 
   };
 }
 
+async function collectPeerResponse(
+  store: LocalStore,
+  self: DevicePin,
+  card: MigrationPeer,
+  userId: string,
+) {
+  const pending = v.parse(
+    v.optional(peerCommitSchema),
+    (await store.meta.get(peerCommitKey))?.value,
+  );
+  if (
+    !pending ||
+    pending.next !== self.keyFingerprint ||
+    pending.userId !== userId ||
+    card.deviceId === pending.coordinator.deviceId ||
+    card.deviceId === self.id
+  ) {
+    throw new Error(invalid);
+  }
+  const context = await migrationContext(store, userId, await pinFor(pending.coordinator));
+  if (context.baseVersion !== pending.baseVersion || !(await verifyMigrationPeer(context, card))) {
+    throw new Error(invalid);
+  }
+  await store.transaction("rw", store.meta, async () => {
+    const current = v.parse(peerCommitSchema, (await store.meta.get(peerCommitKey))?.value);
+    const trust = await loadDeviceTrust(store, userId);
+    if (
+      current.coordinator.signature !== pending.coordinator.signature ||
+      current.next !== pending.next ||
+      current.userId !== userId ||
+      (await store.meta.get("keyVersion"))?.value !== context.baseVersion ||
+      (await loadDeviceIdentity(store))?.fingerprint !== pending.previous ||
+      trust.revoked.includes(card.deviceId) ||
+      !trust.pins.some((pin) => matches(pin, card))
+    ) {
+      throw new Error(invalid);
+    }
+    const peers = [...current.peers.filter((row) => row.deviceId !== card.deviceId), card];
+    await store.meta.put({ key: peerCommitKey, value: { ...current, peers } });
+  });
+}
+
 export async function exchangeCode(
   store: LocalStore,
   { previous, next }: { previous: DeviceKeyPair; next: DeviceKeyPair },
@@ -81,8 +124,11 @@ export async function exchangeCode(
   const card = v.parse(migrationPeerSchema, JSON.parse(code));
   const coordinator = mode === "reply" ? await pinFor(card) : self;
   const context = await migrationContext(store, userId, coordinator);
-  if (card.deviceId === previous.deviceId || !(await verifyMigrationPeer(context, card))) {
-    throw new Error(invalid);
+  if (card.deviceId === previous.deviceId) throw new Error(invalid);
+  if (!(await verifyMigrationPeer(context, card))) {
+    if (mode !== "collect") throw new Error(invalid);
+    await collectPeerResponse(store, self, card, userId);
+    return "";
   }
   const response = mode === "reply" ? await signMigrationPeer(context, previous, next) : undefined;
   await store.transaction("rw", store.meta, async () => {
@@ -104,7 +150,10 @@ export async function exchangeCode(
       if (
         pending &&
         pending.baseVersion === context.baseVersion &&
-        pending.coordinator.signPublicKey !== card.signPublicKey
+        (pending.userId !== userId ||
+          pending.coordinator.deviceId !== card.deviceId ||
+          pending.coordinator.encryptPublicKey !== card.encryptPublicKey ||
+          pending.coordinator.signPublicKey !== card.signPublicKey)
       ) {
         throw new Error(invalid);
       }
@@ -117,6 +166,10 @@ export async function exchangeCode(
           previous: previous.fingerprint,
           next: next.fingerprint,
           coordinator: card,
+          peers:
+            pending?.baseVersion === context.baseVersion && pending.next === next.fingerprint
+              ? pending.peers
+              : [],
         },
       });
     } else {
@@ -152,8 +205,27 @@ export async function migrationTargets(
   return { targets, migrationPeers };
 }
 
-export async function preparePinChanges(cards: MigrationPeer[]) {
-  return Promise.all(cards.map(async (card) => ({ card, pin: await pinFor(card) })));
+export async function preparePinChanges(cards: MigrationPeer[], optional: MigrationPeer[] = []) {
+  const changes = await Promise.all(
+    cards.map(async (card) => ({ card, pin: await pinFor(card), required: true })),
+  );
+  if (!optional.length) return changes;
+  const devices = await api.v1.devices.list();
+  for (const card of optional) {
+    const pin = await pinFor(card);
+    const matchesId = devices.filter((row) => row.id === pin.id);
+    const device = matchesId[0];
+    if (
+      matchesId.length === 1 &&
+      device.status === "approved" &&
+      device.signPublicKey === pin.signPublicKey &&
+      device.encryptPublicKey === pin.encryptPublicKey &&
+      device.keyFingerprint === pin.keyFingerprint
+    ) {
+      changes.push({ card, pin, required: false });
+    }
+  }
+  return changes;
 }
 
 export async function applyPinChanges(
@@ -164,13 +236,14 @@ export async function applyPinChanges(
 ) {
   const trust = await loadDeviceTrust(store, userId);
   if (trust.revoked.includes(selfId)) throw new Error(invalid);
-  for (const { card, pin } of changes) {
+  for (const { card, pin, required } of changes) {
     const index = trust.pins.findIndex((old) => matches(old, card));
     if (
       index < 0 ||
       trust.revoked.includes(pin.id) ||
       trust.pendingPins?.some((row) => row.id === pin.id)
     ) {
+      if (!required) continue;
       throw new Error(invalid);
     }
     trust.pins[index] = pin;
