@@ -78,7 +78,7 @@ export class VaultRotation {
     this.assertSameScope(epoch, accountEpoch);
     const session = useVault.getState().session;
     const previous = session?.userId === rotated.bundle.id && session.encryptedDisplayName;
-    const { grants, recoveryChange } = await prepareRotationGrants(store, recipients, rotated, {
+    const body = await prepareRotationGrants(store, recipients, rotated, {
       baseVersion,
       recoveryKey: params.recoveryKey,
       profile: previous ? { previous, keys: params.opened } : undefined,
@@ -94,13 +94,7 @@ export class VaultRotation {
         nextKeyVersion: nextVault.keyVersion,
         nextAccessKeyVersion: rotated.accessKeyVersion,
       },
-      body: {
-        bundle: rotated.bundle,
-        baseVersion,
-        nextAccessKeyVersion: rotated.accessKeyVersion,
-        grants,
-        recoveryChange,
-      },
+      body,
       signal,
       canDispatch: () => this.canDispatchRotation(epoch, accountEpoch, signal),
       trackStorageWork: (work) => this.runtime.trackStorageWork(work),
@@ -123,7 +117,7 @@ export class VaultRotation {
       await cacheMigratedDisplayName(
         store,
         rotated.bundle.id,
-        recoveryChange?.migrationDisplayName,
+        body.recoveryChange?.migrationDisplayName,
       );
     }
     return version;
