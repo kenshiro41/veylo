@@ -38,6 +38,7 @@ AI コーディングエージェントおよび開発者向けの作業規約�
 - 変更範囲に応じて [docs/VERIFICATION.md](docs/VERIFICATION.md) から検証項目を選び、最終報告で実施結果と未実施項目（理由を含む）を明記する。
 - 実装・PR・Issue の完了および本番反映は、自動検証（静的検査・単体/結合・Browser Mode・workerd・Playwright Chromium / WebKit / Firefox・ビルド / dry-run・PR CI 等）の通過をもって判定する。実機（iOS / Android 等）や本番環境での手動受入確認はオーナーが必要に応じて任意で行うものとし、完了条件・マージ条件・Issue クローズ条件・本番反映のブロッカーには含めない（新規 Issue / PR の受け入れ条件にも課さない）。ただし、自動検証で再現できない差異は事実として区別し、未確認の実機・本番挙動を確認済みと記載しない。
 - 性能検証は [performance-verify Skill](.agents/skills/performance-verify/SKILL.md) に従い、原則としてローカルの workerd / Miniflare と Chromium で実施する。Cloudflare 実環境の負荷試験、リモート DB / R2 へのテスト操作、検証用リソースの作成・デプロイは、ローカルで検証できない指標があり、かつ対象と負荷予算についてユーザーから明示的な承認を得た場合に限る。無料枠と既存サービスへの影響を確認し、承認範囲内で実施する。
+- コード・テスト・設定ファイルの編集・修正は親エージェントで直接行わず、T3 Code の `delegate_task` で外部ワーカーへ委譲する（使用するプロバイダー・モデルはグローバル設定 `~/.codex/AGENTS.md` またはユーザーの明示指示に従い、Codex 内部のサブエージェントだけで済ませない）。委譲前に `orchestrator_capabilities` で有効な設定を確認し、同一作業ツリーの修正は `isolation: "shared"`、別ブランチ／別 PR 用は `isolation: "worktree"` を使い、前提・対象パス・完了条件を自己完結で渡す。
 - 複数エージェントへ委譲する場合は責務と対象パスを明確に分離し、報告は変更パス・契約・検証結果に絞る。
 
 ## テスト設計・品質
