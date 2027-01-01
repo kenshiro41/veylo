@@ -247,3 +247,5 @@ export function mergePage(local: PageDocument, remote: PageDocument) {
   Y.applyUpdateV2(local.doc, update, "remote");
   return true;
 }
+
+export { applyComment, readThreads } from "./page-comments.client";

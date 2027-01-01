@@ -2,6 +2,7 @@ import type { ComponentProps, RefObject } from "react";
 import { saveTemplate, updatePage } from "@/application/vault.client";
 import type { DocumentItem } from "@/ui/editor/document.client";
 import { MarkdownAction } from "@/ui/editor/markdown-action.client";
+import { CommentAction } from "@/ui/editor/page-comments.client";
 import { ShareAction } from "@/ui/editor/share-dialog.client";
 import { run } from "@/ui/hooks/use-async-action";
 import type { OpenPanel } from "@/ui/panel";
@@ -108,6 +109,7 @@ export function DocumentActions({
   return (
     <div className={styles.actions}>
       <DocumentBadges item={item} />
+      {docReady && <CommentAction pageId={item.id} readOnly={readOnly} />}
       <IconButton
         ref={outlineTriggerRef}
         name="toc"

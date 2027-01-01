@@ -176,6 +176,16 @@ async function joinAndEditSharedWorkspace({
   await expect(member.getByRole("navigation", { name: "ページ一覧" })).not.toContainText(
     "所有者の個人メモ",
   );
+  await member.getByRole("button", { name: "ページコメント" }).click();
+  await expect(member.getByText("コメントはまだありません")).toBeVisible();
+  await page.getByRole("button", { name: "ページコメント" }).click();
+  await page.getByLabel("新しいコメント").fill("共同メモのレビュー");
+  await page.getByRole("button", { name: "投稿", exact: true }).click();
+  await expect(page.getByText("共同メモのレビュー", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "閉じる", exact: true }).click();
+  await expect(member.getByText("共同メモのレビュー", { exact: true })).toBeVisible();
+  await expect(member.getByLabel("新しいコメント")).toHaveCount(0);
+  await member.getByRole("button", { name: "閉じる", exact: true }).click();
   await mentionViewer(page, member);
   await grantEditing(page, member);
   await expect(sharedTask).toBeEnabled();

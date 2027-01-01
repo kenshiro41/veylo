@@ -4,6 +4,9 @@ import {
   rotationRecipients as getRotationRecipients,
 } from "@/application/devices/device-rotation.client";
 import { handleLockChannelEvent } from "@/application/lifecycle/lock-channel.client";
+import { canComment } from "@/application/pages/comment-access.client";
+import type { CommentChange } from "@/application/pages/page-comments.client";
+import type { PageDocument } from "@/application/pages/page-crdt.client";
 import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
 import { createVaultFeatures } from "@/application/vault-features.client";
 import { runtime } from "@/application/vault-runtime.client";
@@ -285,3 +288,34 @@ export const closeAccountStore = () => runtime.closeStore();
 runtime.lockChannel?.addEventListener("message", (event) => {
   handleLockChannelEvent(channelActions, event.data);
 });
+
+export function pageThreads(page: PageDocument) {
+  return requireValue(runtime.crdt).readThreads(page.doc);
+}
+
+export function changePageComment(page: PageDocument, change: CommentChange) {
+  const state = useVault.getState();
+  const item = state.items.find((entry) => entry.id === page.id);
+  if (
+    !canComment(state) ||
+    runtime.locking ||
+    state.workspaceId !== runtime.loadedVaultId ||
+    state.selected !== page.id ||
+    !item ||
+    item.locked ||
+    state.uncachedPages.has(page.id) ||
+    runtime.pageDocuments.get(page.id) !== page
+  ) {
+    throw new Error("このページのコメントを変更できません");
+  }
+  // Check the encrypted snapshot size before changing the live document.
+  const crdt = requireValue(runtime.crdt);
+  const candidate = crdt.clonePage(page);
+  try {
+    crdt.applyComment(candidate.doc, change, requireValue(state.bundle).id);
+    crdt.mergePage(page, candidate);
+  } finally {
+    candidate.doc.destroy();
+  }
+  return saveEditorBody(page.id, page.doc);
+}

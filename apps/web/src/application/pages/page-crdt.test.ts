@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test"
 import * as Y from "yjs";
 import {
   type PageDocument,
+  applyComment,
+  readThreads,
   clonePage,
   editPage,
   loadPage,
@@ -492,4 +494,46 @@ describe("rich-text snapshots", () => {
       { seed: 19, numRuns: 40 },
     );
   });
+});
+
+it("merges simultaneous replies independently of body replacement and keeps deleted threads removed", () => {
+  const [a, b] = forks();
+  const author = crypto.randomUUID();
+  applyComment(a.doc, { type: "post", text: "Review" }, author);
+  mergePage(b, a);
+  const threadId = readThreads(a.doc)[0].id;
+  const reply = (page: PageDocument, value: string) =>
+    applyComment(page.doc, { type: "post", threadId, text: value }, author);
+  reply(a, "first");
+  reply(b, "second");
+  editPage(b, { ...readPage(b), blocks: [] });
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(readThreads(a.doc)).toStrictEqual(readThreads(b.doc));
+  expect(
+    readThreads(a.doc)[0]
+      .messages.map((message) => message.text)
+      .toSorted(),
+  ).toStrictEqual(["Review", "first", "second"]);
+  applyComment(a.doc, { type: "resolve", threadId, resolved: true }, author);
+  expect(() => reply(a, "late")).toThrow("解決済み");
+  applyComment(a.doc, { type: "delete", threadId }, author);
+  reply(b, "offline");
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(readThreads(a.doc)).toStrictEqual([]);
+  expect(readThreads(b.doc)).toStrictEqual([]);
+  expect(() => reply(a, "stale")).toThrow("見つかりません");
+});
+
+it("keeps concurrent page threads distinct and skips invalid entries", () => {
+  const [a, b] = forks();
+  const author = crypto.randomUUID();
+  applyComment(a.doc, { type: "post", text: "one" }, author);
+  applyComment(b.doc, { type: "post", text: "two" }, author);
+  b.doc.getMap("comments").set(crypto.randomUUID(), "invalid");
+  mergePage(a, b);
+  mergePage(b, a);
+  expect(readThreads(a.doc)).toHaveLength(2);
+  expect(readThreads(a.doc)).toStrictEqual(readThreads(b.doc));
 });

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 const paths: Record<string, string> = {
+  comment: "M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 1-2z M8 9h9 M8 13h5",
   calendar: "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M7 14h3v3H7z",
   template: "M3 3h18v18H3z M3 9h18 M10 9v12",
   note: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h6",

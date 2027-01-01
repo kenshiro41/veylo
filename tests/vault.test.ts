@@ -2,8 +2,10 @@ import * as v from "valibot";
 import { expect, it, vi } from "vite-plus/test";
 import {
   backup,
+  changePageComment,
   closeAccountStore,
   createWorkspace,
+  ensurePageDocument,
   renameWorkspace,
   switchWorkspace,
   inviteToWorkspace,
@@ -11,6 +13,7 @@ import {
   lockVault,
   openAccountStore,
   openVault,
+  pageThreads,
   restore,
   save,
   syncNow,
@@ -37,7 +40,7 @@ import {
 } from "../packages/shared/src/index";
 import { checkedObject } from "../packages/shared/src/validation";
 import { deleteAllAccountStores, registerAccount } from "../packages/storage/src/index";
-import { requestPath, routeApi, routeFetch } from "./fixtures/http";
+import { jsonBody, requestPath, routeApi, routeFetch } from "./fixtures/http";
 import { requireValue } from "./fixtures/required";
 import { testSession } from "./fixtures/session";
 import { currentDb, registerFixtureHooks, initial, mockApi } from "./vault.fixture";
@@ -150,16 +153,23 @@ it.for([
     expect((await currentDb().meta.get("cursor"))?.value).toBe(expectedPersonalCursor);
   },
 );
-it("retains pending shared edits after a background upload fails and retries without reopening it", async () => {
+it("retries encrypted offline comments in an inactive workspace and reads them after key rotation", async () => {
   const personal = requireValue(useVault.getState().workspaceId);
   const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
   await currentDb().meta.put({ key: "workspaces", value: [shared] });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   await switchWorkspace(shared.id);
   const item = createItem();
   await save(item);
+  useVault.setState({ selected: item.id });
+  const text = "Confidential offline review";
+  await changePageComment(await ensurePageDocument(item.id), { type: "post", text });
+  const [queued] = await currentDb().queueByVault(shared.id);
+  expect(JSON.stringify(queued)).not.toContain(text);
   await switchWorkspace(personal);
+  online.mockReturnValue(true);
   const failState = { fail: true };
-  mockApi(createFailingPushHandler(failState));
+  const fetch = mockApi(createFailingPushHandler(failState));
   useVault.setState({ session: testSession() });
   await expect(syncNow()).rejects.toThrow("offline");
   expect(await currentDb().queue.count()).toBe(1);
@@ -168,6 +178,43 @@ it("retains pending shared edits after a background upload fails and retries wit
   await syncNow();
   expect(await currentDb().queue.count()).toBe(0);
   expect(useVault.getState()).toMatchObject({ pending: 0, workspaceId: personal, items: [] });
+  const uploads = fetch.mock.calls.filter(([path]) => path === "/api/sync");
+  expect(JSON.stringify(uploads)).not.toContain(text);
+  expect(jsonBody(uploads.at(-1)?.[1]).item).toStrictEqual(queued.item);
+
+  online.mockReturnValue(false);
+  await lockVault();
+  const keys = new Map(initial.keys);
+  await unlockWorkspaces(keys, initial.bundle, [shared]);
+  const rotated = await rotateWorkspace(initial.bundle, keys, shared);
+  await currentDb().meta.put({ key: "workspaces", value: [rotated] });
+  await openVault(initial.recoveryKey);
+  await switchWorkspace(shared.id);
+  const page = await ensurePageDocument(item.id);
+  const threads = pageThreads(page);
+  expect(threads).toMatchObject([{ messages: [{ text }] }]);
+  useVault.setState({ selected: item.id });
+  await changePageComment(page, { type: "post", threadId: threads[0].id, text: "Reply" });
+  expect((await currentDb().items.get(item.id))?.item.keyVersion).toBe(2);
+});
+it("rejects stale comment controls after an editor becomes a viewer without changing the draft", async () => {
+  const shared = await newWorkspace(initial.bundle, initial.keys, "Team");
+  const editor = { ...shared, ownerId: crypto.randomUUID(), role: "editor" as const };
+  await currentDb().meta.put({ key: "workspaces", value: [editor] });
+  await switchWorkspace(shared.id);
+  const item = createItem();
+  await save(item);
+  useVault.setState({ selected: item.id });
+  const page = await ensurePageDocument(item.id);
+  await changePageComment(page, { type: "post", text: "Keep this discussion" });
+  const threads = pageThreads(page);
+  const queued = await currentDb().queueByVault(shared.id);
+  useVault.setState({ workspaces: [{ ...editor, name: "Team", role: "viewer" }] });
+  expect(() => changePageComment(page, { type: "delete", threadId: threads[0].id })).toThrow(
+    "コメントを変更できません",
+  );
+  expect(pageThreads(page)).toStrictEqual(threads);
+  expect(await currentDb().queueByVault(shared.id)).toStrictEqual(queued);
 });
 it("keeps pending edits visible when their inactive workspace is removed", async () => {
   const { personal, shared, queued, fetch } = await syncInactiveWorkspaceCase("removed");
