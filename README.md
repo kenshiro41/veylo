@@ -135,7 +135,7 @@ Cloudflare 設定は [apps/web/cloudflare.config.ts](apps/web/cloudflare.config.
 
 ### Web Push（任意）
 
-D1 マイグレーション適用後、対象 Worker のランタイムに専用の P-256 鍵ペアと連絡先を Secret として設定します（`cf deploy` では手動追加した平文の Text 変数が次回デプロイ時に消えるため、3つとも Secret で登録します）。次のコマンドで VAPID 鍵ペアを自動生成し、`cf workers secrets bulk-edit` で一括登録できます。
+D1 マイグレーション適用後、対象 Worker のランタイムに専用の P-256 鍵ペアと連絡先を Secret として設定します（`cf deploy` では手動追加した平文の Text 変数が次回デプロイ時に消えるため、3つとも Secret で登録します）。次のコマンドで VAPID 鍵ペアを自動生成し、`cf workers secrets update` で登録できます。
 
 ```sh
 bun run push:setup
