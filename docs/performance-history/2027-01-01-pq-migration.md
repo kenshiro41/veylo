@@ -45,3 +45,7 @@ Bun で署名検証に成功した端末移行返信 1 件は 9,264 bytes。64 �
 計測時のみ Vite の先行 transform で `packages/shared/src/device-auth.ts` の `PQ_REVIEW` 宣言を定数 true に置換した。残りの DEV 条件や登録ゲートは変更していない。各ビルドで `apps/web/.cloudflare/output/v1/workers/default/assets` 以下の JS と MJS 全 62 ファイルを集計し、Python gzip レベル 9 で個別に圧縮した。Worker は `bun run cf deploy --dry-run --prebuilt` の Total Upload を記録した。検証用ビルドのクライアントと Worker 双方に耐量子 suite 文字列が含まれ、通常版では含まれないことを確認した。計測後は通常版を再ビルドした。初回読込量、実環境の CPU とメモリ、本番公開後の移行時間はこの測定から判断できない。
 
 鍵更新の送信前には鍵束・Grant・返信・共有先を含む JSON 全体を UTF-8 で計測する。API と同じ 1,100,000 bytes を超える場合は送信待ちの記録前に中止する。上限超過を作る回帰テストでは署名済み返信を 125 件に複製した。これは異常系のサイズ試験であり、125 台の移行や上限の 64 台での成功を意味しない。
+
+## PWA 必須キャッシュ
+
+[PR #568](https://github.com/kenshiro41/veylo/pull/568) の `6cc85d6e` で通常ビルドの必須キャッシュは 48 ファイル、3,675,245 bytes。上限は 50 ファイル以下、3,800,000 bytes 未満。オンライン承認用 QR スキャナーは必要時に取得して整合性を検証する。承認ペイロード、オフライン編集、履歴、インポートの必須キャッシュは維持する。`bun run build` 後の `bun run test:preview --project=pwa tests/pwa/pwa-launch.spec.ts` で必須資産の予算とキャッシュからの再起動を確認した。仮想カメラによる QR 承認は開発サーバーで別途確認した。
