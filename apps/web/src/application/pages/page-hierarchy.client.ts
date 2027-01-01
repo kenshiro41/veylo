@@ -53,6 +53,7 @@ export function copyPage(
   runtime: VaultRuntime,
   id: string,
   mode: "sibling" | "child" | "saveTemplate" | "useTemplate",
+  templateParentId: string | null = null,
 ) {
   const state = useVault.getState();
   const page = runtime.pageDocuments.get(id);
@@ -64,7 +65,7 @@ export function copyPage(
   const suffix = mode === "sibling" || mode === "child" ? "のコピー" : "";
   const title = source.title.slice(0, 300 - suffix.length).replace(/[\uD800-\uDBFF]$/, "");
   return {
-    ...newSibling(mode === "child" ? id : mode === "sibling" ? source.parentId : null),
+    ...newSibling(mode === "child" ? id : mode === "sibling" ? source.parentId : templateParentId),
     ...(mode === "saveTemplate" ? { template: true as const } : {}),
     title: title + suffix,
     icon: source.icon,

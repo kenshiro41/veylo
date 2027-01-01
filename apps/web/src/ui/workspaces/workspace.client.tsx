@@ -15,12 +15,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { useVault } from "@/application/vault.client";
+import { isWorkspaceReadOnly, useVault } from "@/application/vault.client";
 import Document from "@/ui/editor/document.client";
 import { useMediaQuery } from "@/ui/hooks/use-media-query";
 import { usePageLinks } from "@/ui/hooks/use-page-links";
 import { useVirtualKeyboardOpen } from "@/ui/hooks/use-visual-viewport";
-import { isShortcutHelpKey } from "@/ui/keyboard-shortcuts";
+import { isDailyNoteShortcut, isShortcutHelpKey } from "@/ui/keyboard-shortcuts";
+import { showDailyNote } from "@/ui/pages/daily-note.client";
 import { isQuickOpenShortcut, quickOpenShortcutHint } from "@/ui/pages/quick-open-model";
 import Sidebar from "@/ui/pages/sidebar.client";
 import { type OpenPanel, type SidebarPanel } from "@/ui/panel";
@@ -103,8 +104,10 @@ function useWorkspaceShortcuts({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const help = isShortcutHelpKey(event);
-      if (!help && !isQuickOpenShortcut(event)) return;
-      if (help && quickOpenOpen) return;
+      const daily = isDailyNoteShortcut(event);
+      if (!help && !daily && !isQuickOpenShortcut(event)) return;
+      if ((help || daily) && quickOpenOpen) return;
+      if (daily && isWorkspaceReadOnly(useVault.getState())) return;
       if (quickOpenOpen) {
         event.preventDefault();
         panel(null);
@@ -115,6 +118,7 @@ function useWorkspaceShortcuts({
       const active = document.activeElement;
       const origin = active instanceof HTMLElement && active !== document.body ? active : undefined;
       hideForPanel();
+      if (daily) return showDailyNote();
       panel(help ? "shortcuts" : "quick-open", origin ? { origin } : undefined);
     };
     window.addEventListener("keydown", onKeyDown);

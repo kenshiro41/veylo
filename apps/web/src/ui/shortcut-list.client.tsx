@@ -26,6 +26,7 @@ export function ShortcutList() {
       <ShortcutRows
         rows={[
           ["ページへ移動", mod + "K"],
+          ["今日のノートを開く", mac ? "⌘⇧Y" : "Ctrl+Shift+Y"],
           ["ページツリーで上下に移動", mac ? "⌥↑ / ⌥↓" : "Alt+↑ / Alt+↓"],
           ["ページ内を検索", mod + "F"],
           ["検索と置換", mac ? "⌘⌥F" : "Ctrl+H"],

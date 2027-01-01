@@ -35,6 +35,8 @@ import {
 } from "@/application/vault-state.client";
 import { reorderPages, type Item } from "@veylo/core";
 import { requireValue } from "@veylo/shared";
+import { type DailySettings } from "./daily-note";
+import { dailySettingsStore, openToday } from "./daily-note.client";
 
 const set = useVault.setState;
 type PageChanges = Partial<Omit<Item, "id" | "kind">>;
@@ -261,6 +263,11 @@ export class VaultPages {
     afterPageFlush(this.runtime, this.actions, { id, loadBody: true }, () =>
       this.saveItem(copyPage(this.runtime, id, "useTemplate"), false, true),
     );
+  readDailySettings = async () => dailySettingsStore(this.runtime).read();
+  saveDailySettings = (settings: DailySettings) =>
+    this.runtime.trackStorageWork(async () => dailySettingsStore(this.runtime).write(settings));
+  openDailyNote = () =>
+    openToday(this.runtime, this.actions, (item) => this.saveItem(item, false, true));
   add = async (parentId: string | null = null) => {
     window.dispatchEvent(new Event("veylo:flush"));
     await this.saveItem(newSibling(parentId), false, true);

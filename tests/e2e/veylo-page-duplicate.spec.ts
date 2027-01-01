@@ -125,3 +125,32 @@ test("タグの使用件数を確認し、ロック中のページを除いて�
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await expect(button("タグ")).toBeFocused();
 });
+
+test("オフラインでも今日のノートに日報を一度だけ適用し再度開ける", async ({ page, context }) => {
+  await createVault(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("設定とセキュリティ").click();
+  await page.getByRole("tab", { name: "ワークスペース", exact: true }).click();
+  await page.getByLabel("保存先の親ページ").selectOption({ label: "使い方" });
+  await page.getByLabel("既定のテンプレート").selectOption({ label: "日報" });
+  await page.getByLabel("日付の形式").selectOption("YYYY/MM/DD");
+  await button("デイリーノートの設定を保存").click();
+  await expect(page.getByText("デイリーノートの設定を保存しました")).toBeVisible();
+  await button("閉じる").click();
+  await context.setOffline(true);
+  await button("今日のノート").click();
+  const title = page.getByLabel("ページタイトル");
+  const today = await page.evaluate(() =>
+    new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "2-digit", day: "2-digit" }),
+  );
+  await expect(title).toHaveValue(today);
+  const editor = page.getByRole("textbox", { name: "ページ本文", exact: true });
+  await expect(editor.getByRole("heading", { name: "今日やったこと" })).toBeVisible();
+  await editor.click();
+  await page.keyboard.type("offline");
+  await button("ページを追加").click();
+  await expect(title).toHaveValue("無題のページ");
+  await page.keyboard.press("Control+Shift+y");
+  await expect(title).toHaveValue(today);
+  await expect(editor).toContainText("offline");
+});

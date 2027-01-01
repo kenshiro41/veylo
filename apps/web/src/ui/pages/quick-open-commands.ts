@@ -4,6 +4,7 @@ import { type Item } from "@veylo/core";
 
 export type QuickOpenCommandId =
   | "new-page"
+  | "daily-note"
   | "toggle-lock-page"
   | "toggle-favorite-page"
   | "duplicate-page"
@@ -68,6 +69,16 @@ const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
         "ページ",
         "メモ",
       ],
+    }),
+  },
+  {
+    id: "daily-note",
+    allowed: (context) => !context.readOnly,
+    build: () => ({
+      id: "daily-note",
+      label: "今日のノートを開く",
+      icon: "calendar",
+      keywords: ["daily", "today", "デイリーノート", "きょう", "日記"],
     }),
   },
   {

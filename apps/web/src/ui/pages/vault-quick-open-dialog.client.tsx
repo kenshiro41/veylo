@@ -11,6 +11,7 @@ import {
 } from "@/application/vault.client";
 import { selectShareVaultId } from "@/ui/editor/share-dialog.client";
 import { run } from "@/ui/hooks/use-async-action";
+import { showDailyNote } from "@/ui/pages/daily-note.client";
 import {
   buildQuickOpenCommands,
   isQuickOpenCommandAllowed,
@@ -65,6 +66,10 @@ function executeDirectCommand({
   toggleDark: () => void;
 }): QuickOpenFocusBehavior {
   switch (id) {
+    case "daily-note":
+      showDailyNote();
+      close();
+      return "none";
     case "new-page":
       run(() => add().then(focusEditorTitleIfOpen));
       close();

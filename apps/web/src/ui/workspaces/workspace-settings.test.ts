@@ -452,13 +452,13 @@ it("reports held drafts queued for sync without an acknowledgement and keeps ori
     session: { ...testSession(), userId: setup.bundle.id },
     workspaceId: setup.bundle.vaults[0].id,
   });
-  await expect.element(page.getByText("退会後の下書き")).toBeVisible();
+  await expect.element(page.getByRole("list").getByText("退会後の下書き")).toBeVisible();
   await page.getByRole("button", { name: "個人保管庫へコピー" }).click();
   await expect
     .element(page.getByText("下書きを個人保管庫へコピーしました。元の下書きはこの端末に残ります。"))
     .toBeVisible();
   expect(await requireValue(activeStore()).items.get(revokedDraft.id)).toBeDefined();
-  await expect.element(page.getByText("退会後の下書き")).toBeVisible();
+  await expect.element(page.getByRole("list").getByText("退会後の下書き")).toBeVisible();
   expect(useVault.getState().items.map((item) => item.title)).toContain("退会後の下書き");
 });
 

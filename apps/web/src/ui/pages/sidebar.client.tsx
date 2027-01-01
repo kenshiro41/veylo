@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useVault, add, lockVault, isWorkspaceReadOnly } from "@/application/vault.client";
 import { run } from "@/ui/hooks/use-async-action";
+import { showDailyNote } from "@/ui/pages/daily-note.client";
 import { PageTree } from "@/ui/pages/page-tree.client";
 import { ActiveTagBar, SidebarTags } from "@/ui/pages/sidebar-tags.client";
 import { TemplateList } from "@/ui/pages/template-list.client";
@@ -102,6 +103,7 @@ function SidebarNav({
   favorites,
   showAll,
   toggleFavorites,
+  dailyNote,
   openOffline,
   openTrash,
   allNotesRef,
@@ -110,6 +112,7 @@ function SidebarNav({
   favorites: boolean;
   showAll: () => void;
   toggleFavorites: () => void;
+  dailyNote: ButtonClick | undefined;
   openOffline: ButtonClick;
   openTrash: ButtonClick;
 }) {
@@ -135,6 +138,12 @@ function SidebarNav({
         <Icon name="star" />
         <span>お気に入り</span>
       </button>
+      {dailyNote && (
+        <button type="button" className={styles.navButton} onClick={dailyNote}>
+          <Icon name="calendar" />
+          <span>今日のノート</span>
+        </button>
+      )}
       <button
         type="button"
         className={styles.navButton}
@@ -176,6 +185,10 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     openDevices,
     deletePage,
   } = useSidebarModel({ choose, panel });
+  const dailyNote: ButtonClick = (event) => {
+    panel(null, event.currentTarget);
+    showDailyNote();
+  };
   return (
     <>
       <SidebarHeader
@@ -190,6 +203,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
         <div className={styles.navGroup}>
           <SidebarNav
             favorites={favorites}
+            dailyNote={readOnly ? undefined : dailyNote}
             openOffline={openOffline}
             openTrash={openTrash}
             showAll={showAllPages}

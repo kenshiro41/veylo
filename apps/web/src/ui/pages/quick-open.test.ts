@@ -7,6 +7,29 @@ import { createItem } from "@veylo/core";
 
 registerFixtureHooks();
 
+it("creates a daily note offline and reopens it from the palette and shortcut", async () => {
+  await workspace();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const before = useVault.getState().items.length;
+  const alpha = page.getByTestId("page-link").filter({ hasText: "Alpha" });
+  const body = page.getByLabelText("ページ本文");
+  await page.getByRole("button", { name: "今日のノート" }).click();
+  await expect.poll(() => useVault.getState().items.length).toBe(before + 1);
+  await expect.element(body).toHaveFocus();
+  const daily = useVault.getState().selected;
+  await alpha.click();
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await page.getByRole("combobox", { name: "移動先のページを検索" }).fill("> daily");
+  await page.getByRole("option", { name: "今日のノートを開く" }).click();
+  await expect.poll(() => useVault.getState().selected).toBe(daily);
+  await expect.element(body).toHaveFocus();
+  await alpha.click();
+  await userEvent.keyboard("{Control>}{Shift>}y{/Shift}{/Control}");
+  await expect.poll(() => useVault.getState().selected).toBe(daily);
+  await expect.element(body).toHaveFocus();
+  expect(useVault.getState().items).toHaveLength(before + 1);
+});
+
 it("opens via Ctrl+K, Cmd+K, and topbar button, searches via PageSearchIndex, navigates with keyboard, and cancels cleanly", async () => {
   const { a, b } = await workspace();
   const c = {
@@ -546,6 +569,10 @@ it("enforces read-only, shared workspace, and personal workspace command permiss
     });
   });
 
+  await expect.element(page.getByRole("button", { name: "今日のノート" })).not.toBeInTheDocument();
+  const selected = useVault.getState().selected;
+  await userEvent.keyboard("{Control>}{Shift>}y{/Shift}{/Control}");
+  expect(useVault.getState().selected).toBe(selected);
   await userEvent.keyboard("{Control>}k{/Control}");
   const dialog = page.getByRole("dialog", { name: "ページへ移動" });
   const search = page.getByRole("combobox", { name: "移動先のページを検索" });
@@ -644,6 +671,7 @@ it("opens shortcut help outside text input and restores focus on Escape", async 
   trigger.element().focus();
   await userEvent.keyboard("?");
   await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Ctrl+Shift+Y")).toBeVisible();
   await expect.element(dialog.getByText("Ctrl+D")).toBeVisible();
   await expect.element(dialog.getByText("Ctrl+H")).toBeVisible();
   await userEvent.keyboard("{Escape}");

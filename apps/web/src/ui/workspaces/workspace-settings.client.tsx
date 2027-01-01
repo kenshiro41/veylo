@@ -2,6 +2,7 @@ import { shallow } from "@tanstack/react-store";
 import { type SubmitEvent, type ComponentProps, type KeyboardEvent, useRef, useState } from "react";
 import {
   useVault,
+  isWorkspaceReadOnly,
   checkApproval,
   connect,
   createWorkspace,
@@ -18,6 +19,7 @@ import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { HeldWorkspaceDraftsNotice } from "@/ui/workspaces/workspace-held-drafts.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
 import { type Workspace } from "@veylo/shared";
+import { DailyNoteSettings } from "./daily-note-settings.client";
 import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import styles from "@/ui/primitives/surface.module.css";
 function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
@@ -77,6 +79,9 @@ function useWorkspaceSettingsModel({ devices }: { devices: () => void }) {
   };
 }
 export default function WorkspaceSettings({ devices }: { devices: () => void }) {
+  const dailyWorkspace = useVault((state) =>
+    state.phase === "open" && !isWorkspaceReadOnly(state) ? state.workspaceId : null,
+  );
   const {
     currentKey,
     current,
@@ -103,6 +108,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
         perform={perform}
         devices={devices}
       />
+      {dailyWorkspace && <DailyNoteSettings key={dailyWorkspace} />}
       <SectionHeading>ワークスペースを作成</SectionHeading>
       <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
       <form onSubmit={handleSubmit}>

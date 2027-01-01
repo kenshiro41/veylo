@@ -285,6 +285,7 @@ it("filters executable commands by workspace permissions, lock state, uncached b
   const personalIds = buildQuickOpenCommands(personalEditable).map((command) => command.id);
   expect(personalIds).toStrictEqual([
     "new-page",
+    "daily-note",
     "toggle-lock-page",
     "toggle-favorite-page",
     "duplicate-page",
@@ -343,6 +344,7 @@ it("filters executable commands by workspace permissions, lock state, uncached b
   const uncachedContext = makeCommandContext({ selectedUncached: true });
   expect(buildQuickOpenCommands(uncachedContext).map((command) => command.id)).toStrictEqual([
     "new-page",
+    "daily-note",
     "export-markdown",
     "page-history",
     "import-markdown",
@@ -357,6 +359,7 @@ it("filters executable commands by workspace permissions, lock state, uncached b
   const noSelectionContext = makeCommandContext({ selectedItem: null });
   expect(buildQuickOpenCommands(noSelectionContext).map((command) => command.id)).toStrictEqual([
     "new-page",
+    "daily-note",
     "import-markdown",
     "open-trash",
     "open-offline",

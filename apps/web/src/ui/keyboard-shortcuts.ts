@@ -4,6 +4,19 @@ export function isMacPlatform(): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(label);
 }
 
+export function isDailyNoteShortcut(event: KeyboardEvent): boolean {
+  return (
+    event.key.toLowerCase() === "y" &&
+    event.shiftKey &&
+    event.ctrlKey !== event.metaKey &&
+    !event.altKey &&
+    !event.repeat &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    Reflect.get(event, "keyCode") !== 229
+  );
+}
+
 export function isShortcutHelpKey(event: KeyboardEvent) {
   if (
     event.key !== "?" ||
