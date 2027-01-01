@@ -180,6 +180,9 @@ test.describe("スマートフォンのヘッダー", () => {
     const drawer = page.getByRole("dialog", { name: "サイドバー" });
     await expect(drawer).toHaveAttribute("aria-modal", "true");
     const titleInput = page.getByLabel("ページタイトル");
+    await expect
+      .poll(() => titleInput.evaluate((element) => element.closest("[inert]") !== null))
+      .toBe(true);
     await titleInput.evaluate((element) => element.focus());
     await expect(titleInput).not.toBeFocused();
     const first = drawer.getByRole("button", { name: /^ワークスペースを切り替え/ });
