@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+import * as v from "valibot";
+import { assert, afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
 import { tokenHash } from "@veylo/auth";
 import {
   decryptAccountDisplayName,
   encryptAccountDisplayName,
   reencryptRevision,
+  encryptAttachment,
+  decryptAttachment,
   decryptItem,
   newWorkspace,
   workspaceKeyBytes,
@@ -36,6 +39,7 @@ import {
 } from "@veylo/crypto";
 import { D1AccountRepository, D1ItemRepository } from "@veylo/db";
 import {
+  attachmentSchema,
   WORKSPACE_GRANT_SUITE,
   PQ_REVIEW,
   requireValue,
@@ -46,6 +50,8 @@ import { assertDeviceProof } from "../devices/device-proof";
 import { app } from "../index";
 import {
   call,
+  files,
+  storedFile,
   env,
   makeDeviceProof,
   registerFixtureHooks,
@@ -315,6 +321,56 @@ async function setupMigrationScenario(name?: string) {
     legacyKeys,
   };
 }
+
+it("keeps the previous R2 registration on failure, swaps once and retries deletion", async () => {
+  const { db, userId, original, next, body, update, cookie } = await setupMigrationScenario();
+  const vault = original.bundle.vaults[0];
+  const bytes = new Uint8Array([1, 2, 3]);
+  const old = await encryptAttachment(
+    requireValue(original.keys.get(vault.id)),
+    vault.id,
+    1,
+    bytes,
+  );
+  const previous = `${userId}/${old.id}/${crypto.randomUUID()}`;
+  await db.addAttachment({
+    id: old.id,
+    userId,
+    vaultId: vault.id,
+    objectKey: previous,
+    createdAt: Date.now(),
+  });
+  const keys = await unlockWithAccessKey(next.bundle, next.vakBytes);
+  const asset = await encryptAttachment(
+    requireValue(keys.get(vault.id)),
+    vault.id,
+    2,
+    bytes,
+    old.id,
+  );
+  const headers = { Cookie: `veylo_session=${cookie}` };
+  const replace = () => call("/files/" + old.id, { asset, iv: old.content.iv }, "POST", headers);
+  const list = () => call(`/files?vaultId=${vault.id}&keyVersion=2`, {}, "POST", headers);
+  expect((await list()).status).toBe(409);
+  expect((await update(body)).status).toBe(200);
+  expect(await result(await list())).toStrictEqual({ status: 200, body: [old.id] });
+  files.get.mockResolvedValue(storedFile(JSON.stringify(old)));
+  files.put.mockResolvedValueOnce(null);
+  expect((await replace()).status).toBe(409);
+  expect((await db.attachment(old.id))?.objectKey).toBe(previous);
+  files.delete.mockRejectedValueOnce(new Error("offline"));
+  expect(await result(await replace())).toStrictEqual({ status: 200, body: old.id });
+  expect((await db.attachment(old.id))?.objectKey).not.toBe(previous);
+  const uploaded = files.put.mock.calls.at(-1)?.[1];
+  assert(uploaded instanceof Uint8Array);
+  const encrypted = v.parse(attachmentSchema, JSON.parse(new TextDecoder().decode(uploaded)));
+  expect(await decryptAttachment(keys, encrypted)).toStrictEqual(bytes);
+  await expect(decryptAttachment(original.keys, encrypted)).rejects.toThrow("鍵の更新");
+  files.get.mockResolvedValue(storedFile(JSON.stringify(asset)));
+  expect((await replace()).status).toBe(409);
+  expect((await list()).status).toBe(200);
+  expect(files.delete).toHaveBeenLastCalledWith(previous);
+});
 
 it("replaces only historical personal ciphertext with the current suite and exact prior generation", async () => {
   const { db, userId, original, next, body, update, cookie, sessionHash } =

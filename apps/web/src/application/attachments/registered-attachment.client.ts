@@ -1,7 +1,8 @@
 import * as v from "valibot";
 import { api, ApiError, isApiErrorCode } from "@veylo/api-client";
-import { decryptAttachment, type Unlocked } from "@veylo/crypto";
-import { attachmentSchema, type Attachment } from "@veylo/shared";
+import { encryptAttachment, itemKey, decryptAttachment, type Unlocked } from "@veylo/crypto";
+import { idSchema, attachmentSchema, type Attachment } from "@veylo/shared";
+import type { LocalStore } from "@veylo/storage";
 
 export async function findRegisteredAttachment(id: string) {
   try {
@@ -71,5 +72,73 @@ export async function putPendingAttachment(keys: Unlocked, asset: Attachment) {
       throw error;
     }
     return stored;
+  }
+}
+
+export async function migratePersonalFiles(
+  store: LocalStore,
+  keys: Unlocked,
+  {
+    vaultId,
+    version,
+    assertCurrent,
+  }: { vaultId: string; version: number; assertCurrent: () => void },
+) {
+  const key = `pqFiles:${vaultId}:${version}`;
+  let after = v.parse(v.optional(idSchema), (await store.meta.get(key))?.value);
+  for (;;) {
+    assertCurrent();
+    const ids = await api.v1.files.migrationPage(vaultId, version, after);
+    if (!ids.length) return;
+    for (const id of ids) {
+      assertCurrent();
+      if (after && id <= after) throw new Error("添付一覧の順序が不正です");
+      after = id;
+      await migrateFile(store, keys, { id, vaultId, version, assertCurrent });
+      assertCurrent();
+      await store.meta.put({ key, value: id });
+    }
+  }
+}
+
+async function migrateFile(
+  store: LocalStore,
+  keys: Unlocked,
+  {
+    id,
+    vaultId,
+    version,
+    assertCurrent,
+  }: { id: string; vaultId: string; version: number; assertCurrent: () => void },
+) {
+  const source = await api.v1.files.get(id);
+  if (source.id !== id || source.vaultId !== vaultId || source.keyVersion > version) {
+    throw new Error("添付データの差し替えを検出しました");
+  }
+  const bytes = await decryptAttachment(keys, source);
+  try {
+    let asset = source;
+    if (source.keyVersion < version) {
+      asset = await encryptAttachment(
+        itemKey(keys, { vaultId, keyVersion: version }),
+        vaultId,
+        version,
+        bytes,
+        id,
+      );
+      assertCurrent();
+      await api.v1.files.replace(asset, source.content.iv);
+    }
+    assertCurrent();
+    const cached = await store.attachments.get(id);
+    if (cached?.uploaded === 1 && cached.asset.keyVersion < version) {
+      if (!(await matchesAttachmentContents(keys, cached.asset, asset))) {
+        throw new Error("添付データの差し替えを検出しました");
+      }
+      assertCurrent();
+      await store.cacheAttachment(asset);
+    }
+  } finally {
+    bytes.fill(0);
   }
 }
