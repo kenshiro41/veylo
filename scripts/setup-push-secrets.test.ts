@@ -11,24 +11,14 @@ import {
   setupPushSecrets,
 } from "./setup-push-secrets.ts";
 
-const secretEntrySchema = v.object({
-  name: v.string(),
-  type: v.literal("secret_text"),
-  text: v.string(),
-});
-
-const recordedSchema = v.object({
+const recordedCallSchema = v.object({
   args: v.array(v.string()),
   secretPath: v.string(),
   fileMode: v.number(),
-  payload: v.object({
-    secrets: v.object({
-      VAPID_PUBLIC_KEY: secretEntrySchema,
-      VAPID_PRIVATE_KEY: secretEntrySchema,
-      VAPID_SUBJECT: secretEntrySchema,
-    }),
-  }),
+  value: v.string(),
 });
+
+const recordedCallsSchema = v.array(recordedCallSchema);
 
 let root: string;
 
@@ -45,13 +35,15 @@ beforeEach(async () => {
   await Bun.write(
     `${root}/record.ts`,
     `
-    import { statSync } from "node:fs";
+    import { existsSync, statSync } from "node:fs";
     const args = process.argv.slice(2);
-    const fileIndex = args.indexOf("--file");
+    const fileIndex = args.indexOf("--text:file");
     const secretPath = fileIndex >= 0 ? args[fileIndex + 1] : "";
-    const payload = secretPath ? await Bun.file(secretPath).json() : null;
+    const value = secretPath ? await Bun.file(secretPath).text() : "";
     const fileMode = secretPath ? statSync(secretPath).mode & 0o777 : 0;
-    await Bun.write("recorded.json", JSON.stringify({ args, secretPath, fileMode, payload }));
+    const prev = existsSync("recorded.json") ? await Bun.file("recorded.json").json() : [];
+    prev.push({ args, secretPath, fileMode, value });
+    await Bun.write("recorded.json", JSON.stringify(prev));
     if (process.env.MOCK_CF_FAIL === "1") process.exit(1);
     `,
   );
@@ -89,41 +81,41 @@ test("parsePushSecretsArgs parses flags and defaults", () => {
   expect(() => parsePushSecretsArgs(["--mode", "staging"])).toThrow("--mode");
 });
 
-test("generates a valid VAPID key pair, registers secrets via cf bulk-edit, and removes the temp file", async () => {
+test("generates a valid VAPID key pair, registers secrets via cf update --text:file, and removes temp files", async () => {
   const result = await setupPushSecrets(root, { env: {} });
   expect(result.worker).toBe("veylo");
   expect(result.subject).toBe("https://veylo.ken41.com");
   expect(result.generated).toBe(true);
   expect(result.dryRun).toBe(false);
 
-  const recorded = v.parse(recordedSchema, await Bun.file(`${root}/recorded.json`).json());
-  expect(recorded.args.slice(0, 5)).toEqual([
-    "workers",
-    "secrets",
-    "bulk-edit",
-    "--worker",
-    "veylo",
-  ]);
-  expect(recorded.args[5]).toBe("--file");
-  expect(recorded.args[6]).toBe(recorded.secretPath);
-  expect(recorded.args).not.toContain("--dry-run");
-  expect(recorded.fileMode).toBe(0o600);
-  expect(existsSync(recorded.secretPath)).toBe(false);
+  const recorded = v.parse(recordedCallsSchema, await Bun.file(`${root}/recorded.json`).json());
+  expect(recorded).toHaveLength(3);
 
-  const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = recorded.payload.secrets;
-  expect(VAPID_PUBLIC_KEY.name).toBe("VAPID_PUBLIC_KEY");
-  expect(VAPID_PUBLIC_KEY.text).toBe(result.publicKey);
-  expect(VAPID_PRIVATE_KEY.name).toBe("VAPID_PRIVATE_KEY");
-  expect(VAPID_SUBJECT).toEqual({
-    name: "VAPID_SUBJECT",
-    type: "secret_text",
-    text: "https://veylo.ken41.com",
-  });
+  const values = new Map<string, string>();
+  for (const call of recorded) {
+    const name = call.args[3] ?? "";
+    expect(call.args.slice(0, 3)).toEqual(["workers", "secrets", "update"]);
+    expect(call.args.slice(4, 10)).toEqual([
+      "--worker",
+      "veylo",
+      "--type",
+      "secret_text",
+      "--text:file",
+      call.secretPath,
+    ]);
+    expect(call.args).not.toContain("--dry-run");
+    expect(call.fileMode).toBe(0o600);
+    expect(existsSync(call.secretPath)).toBe(false);
+    values.set(name, call.value);
+  }
+
+  expect(values.get("VAPID_PUBLIC_KEY")).toBe(result.publicKey);
+  expect(values.get("VAPID_SUBJECT")).toBe("https://veylo.ken41.com");
 
   const auth = await vapidAuthorization("https://web.push.apple.com/test", {
-    publicKey: VAPID_PUBLIC_KEY.text,
-    privateKey: VAPID_PRIVATE_KEY.text,
-    subject: VAPID_SUBJECT.text,
+    publicKey: values.get("VAPID_PUBLIC_KEY") ?? "",
+    privateKey: values.get("VAPID_PRIVATE_KEY") ?? "",
+    subject: values.get("VAPID_SUBJECT") ?? "",
   });
   expect(auth).toMatch(/^vapid t=.+, k=/);
 });
@@ -146,12 +138,19 @@ test("uses existing VAPID env vars, respects --dry-run and --subject, and cleans
     generated: false,
     dryRun: true,
   });
-  const recorded = v.parse(recordedSchema, await Bun.file(`${root}/recorded.json`).json());
-  expect(recorded.args).toContain("--dry-run");
-  expect(recorded.payload.secrets.VAPID_PUBLIC_KEY.text).toBe(pair.publicKey);
-  expect(recorded.payload.secrets.VAPID_PRIVATE_KEY.text).toBe(pair.privateKey);
-  expect(recorded.payload.secrets.VAPID_SUBJECT.text).toBe("mailto:push@example.com");
+  const recorded = v.parse(recordedCallsSchema, await Bun.file(`${root}/recorded.json`).json());
+  expect(recorded).toHaveLength(3);
+  for (const call of recorded) {
+    expect(call.args).toContain("--dry-run");
+    expect(call.args).toContain("veylo-dev");
+  }
+  expect(recorded.map((call) => [call.args[3], call.value])).toEqual([
+    ["VAPID_PUBLIC_KEY", pair.publicKey],
+    ["VAPID_PRIVATE_KEY", pair.privateKey],
+    ["VAPID_SUBJECT", "mailto:push@example.com"],
+  ]);
 
+  await rm(`${root}/recorded.json`, { force: true });
   await expect(
     setupPushSecrets(root, {
       env: {
@@ -160,9 +159,13 @@ test("uses existing VAPID env vars, respects --dry-run and --subject, and cleans
         MOCK_CF_FAIL: "1",
       },
     }),
-  ).rejects.toThrow("cf workers secrets bulk-edit failed (1)");
-  const failedRecorded = v.parse(recordedSchema, await Bun.file(`${root}/recorded.json`).json());
-  await expect(stat(failedRecorded.secretPath)).rejects.toThrow();
+  ).rejects.toThrow("cf workers secrets update VAPID_PUBLIC_KEY failed (1)");
+  const failedRecorded = v.parse(
+    recordedCallsSchema,
+    await Bun.file(`${root}/recorded.json`).json(),
+  );
+  expect(failedRecorded).toHaveLength(1);
+  await expect(stat(failedRecorded[0]?.secretPath ?? "")).rejects.toThrow();
 });
 
 test("rejects partial or invalid VAPID configuration before calling cf", async () => {

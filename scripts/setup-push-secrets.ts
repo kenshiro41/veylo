@@ -37,14 +37,6 @@ export async function generateVapidKeyPair(): Promise<{ publicKey: string; priva
   };
 }
 
-function buildBulkSecretsPayload(secrets: Record<string, string>) {
-  return {
-    secrets: Object.fromEntries(
-      Object.entries(secrets).map(([name, text]) => [name, { name, type: "secret_text", text }]),
-    ),
-  };
-}
-
 function resolveMode(mode: string | undefined): "prod" | "dev" {
   if (!mode || mode === "prod") return "prod";
   if (mode === "dev") return "dev";
@@ -98,38 +90,43 @@ export async function setupPushSecrets(
   await vapidAuthorization(VALIDATION_ENDPOINT, { ...keys, subject });
 
   const dryRun = Boolean(options.dryRun);
+  const entries: readonly [string, string][] = [
+    ["VAPID_PUBLIC_KEY", keys.publicKey],
+    ["VAPID_PRIVATE_KEY", keys.privateKey],
+    ["VAPID_SUBJECT", subject],
+  ];
   const secretDir = await mkdtemp(join(tmpdir(), "veylo-push-secrets-"));
-  const secretPath = join(secretDir, "secrets.json");
   try {
-    const payload = buildBulkSecretsPayload({
-      VAPID_PUBLIC_KEY: keys.publicKey,
-      VAPID_PRIVATE_KEY: keys.privateKey,
-      VAPID_SUBJECT: subject,
-    });
-    await writeFile(secretPath, JSON.stringify(payload), { mode: 0o600 });
-    const args = [
-      process.execPath,
-      "run",
-      "cf",
-      "workers",
-      "secrets",
-      "bulk-edit",
-      "--worker",
-      worker,
-      "--file",
-      secretPath,
-      ...(dryRun ? ["--dry-run"] : []),
-    ];
-    const child = Bun.spawn(args, {
-      cwd: root,
-      env,
-      stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    const status = await child.exited;
-    if (status !== 0) {
-      throw new Error(`cf workers secrets bulk-edit failed (${status})`);
+    for (const [name, value] of entries) {
+      const secretPath = join(secretDir, `${name}.txt`);
+      await writeFile(secretPath, value, { mode: 0o600 });
+      const args = [
+        process.execPath,
+        "run",
+        "cf",
+        "workers",
+        "secrets",
+        "update",
+        name,
+        "--worker",
+        worker,
+        "--type",
+        "secret_text",
+        "--text:file",
+        secretPath,
+        ...(dryRun ? ["--dry-run"] : []),
+      ];
+      const child = Bun.spawn(args, {
+        cwd: root,
+        env,
+        stdin: "ignore",
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      const status = await child.exited;
+      if (status !== 0) {
+        throw new Error(`cf workers secrets update ${name} failed (${status})`);
+      }
     }
   } finally {
     await rm(secretDir, { recursive: true, force: true });
@@ -146,8 +143,8 @@ export async function setupPushSecrets(
 
 const USAGE = `Usage: bun run push:setup [--mode prod|dev] [--worker <name>] [--subject <mailto:...|https://...>] [--dry-run]
 
-VAPID 鍵ペア（未指定時は自動生成）と連絡先を cf CLI の workers secrets bulk-edit で
-Cloudflare Worker の Secret として一括登録します。
+VAPID 鍵ペア（未指定時は自動生成）と連絡先を cf CLI の workers secrets update で
+Cloudflare Worker の Secret として登録します。
 
 Environment variables (optional):
   VAPID_PUBLIC_KEY   既存の P-256 公開鍵（65 バイト Base64URL、VAPID_PRIVATE_KEY と併用）
