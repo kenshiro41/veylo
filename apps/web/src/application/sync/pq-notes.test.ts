@@ -356,3 +356,58 @@ it("reconciles a lost R2 replacement response and refreshes the local attachment
     decryptAttachment(new Map([[`${vaultId}:${version}`, old]]), remote),
   ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
 });
+
+it("migrates a late cache entry without republishing it and retains the marker for quarantine", async () => {
+  const store = new LocalStore(crypto.randomUUID());
+  onTestFinished(() => store.delete());
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const { migration, old, marker } = await setup(store);
+  const { vaultId, version, runtime, assertCurrent } = migration;
+  const bytes = new Uint8Array([4, 5]);
+  const asset = await encryptAttachment(old, vaultId, 1, bytes);
+  const held = await encryptAttachment(old, vaultId, 1, bytes);
+  vi.spyOn(api.v1.files, "migrationPage").mockResolvedValue([]);
+  const migrateFiles = () =>
+    migratePersonalFiles(store, runtime.keys, { vaultId, version, assertCurrent });
+  await resumePqNotes(
+    {
+      ...migration,
+      migrateFiles: async () => {
+        await migrateFiles();
+        await store.cacheAttachment(asset);
+      },
+    },
+    async () => {},
+  );
+  expect(await store.meta.get(marker)).toBeDefined();
+  await store.cacheAttachment(held);
+  await store.quarantineAttachment(held.id, held, "unauthenticated");
+  await resumePqNotes({ ...migration, migrateFiles }, async () => {});
+  const cached = requireValue(await store.attachments.get(asset.id));
+  expect(cached.uploaded).toBe(1);
+  expect(cached.asset.keyVersion).toBe(version);
+  expect(await decryptAttachment(runtime.keys, cached.asset)).toStrictEqual(bytes);
+  await expect(
+    decryptAttachment(new Map([[`${vaultId}:${version}`, old]]), cached.asset),
+  ).rejects.toThrow(expect.objectContaining({ name: "OperationError" }));
+  expect(await store.meta.get(marker)).toBeDefined();
+  expect(await store.quarantinedAttachments()).toMatchObject([{ asset: held }]);
+  await store.cacheAttachment(
+    await encryptAttachment(
+      requireValue(runtime.keys.get(vaultId)),
+      vaultId,
+      version,
+      bytes,
+      held.id,
+    ),
+  );
+  const foreign = await encryptAttachment(old, crypto.randomUUID(), 1, bytes);
+  await store.cacheAttachment(foreign);
+  await store.quarantineAttachment(foreign.id, foreign, "foreign-vault");
+  await resumePqNotes({ ...migration, migrateFiles }, async () => {});
+  expect(await store.meta.get(marker)).toBeUndefined();
+  await expect(store.cacheAttachment(asset)).rejects.toThrow("添付の鍵が更新");
+  expect(await store.attachments.get(asset.id)).toStrictEqual(cached);
+});

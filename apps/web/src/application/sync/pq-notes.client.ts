@@ -10,11 +10,12 @@ import {
 } from "@veylo/crypto";
 import {
   requireValue,
+  isRecord,
   navigationEventSchema,
   type EncryptedItem,
   type SyncEvent,
 } from "@veylo/shared";
-import { type LocalStore } from "@veylo/storage";
+import { attachmentFloorKey, type LocalStore } from "@veylo/storage";
 import { assertCursor } from "@veylo/sync";
 import { encryptPage, navigationPrefix } from "./vault-stream.client";
 
@@ -304,6 +305,15 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
         (await store.conflictCountByVault(vaultId)) ||
         (await store.hasPendingForVaults([vaultId])) ||
         (await hasWarnings(store, vaultId)) ||
+        (await store.quarantinedAttachments()).some(
+          ({ asset }) =>
+            !isRecord(asset) || typeof asset.vaultId !== "string" || asset.vaultId === vaultId,
+        ) ||
+        (await store.attachments
+          .where("[asset.vaultId+uploaded]")
+          .equals([vaultId, 1])
+          .filter(({ asset }) => asset.keyVersion !== version)
+          .first()) ||
         (await store.revisions
           .filter(({ item }) => item.vaultId === vaultId && item.keyVersion !== version)
           .first()) ||
@@ -313,6 +323,7 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
       }
       await assertGeneration(migration);
       if (!runtime.dirtyPages.size) {
+        await store.meta.put({ key: attachmentFloorKey(vaultId), value: version });
         await store.meta.bulkDelete([
           marker,
           `pqHistory:${vaultId}:${version}`,

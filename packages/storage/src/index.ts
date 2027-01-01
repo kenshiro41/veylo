@@ -12,6 +12,13 @@ import {
   recordSchema,
 } from "@veylo/shared";
 import { LEGACY_DB_NAME, accountDbName, readAccountRegistry, registerAccount } from "./accounts";
+import {
+  attachmentFloorKey,
+  type AttachmentQuarantineReason,
+  QUARANTINED_ATTACHMENT_PREFIX,
+  type QuarantinedAttachment,
+  parseQuarantinedAttachment,
+} from "./attachments";
 import { superseded, retirePage, readSaveBase } from "./conflicts";
 import { copyLegacySnapshot, readLegacySnapshot, resolveLegacyAccount } from "./legacy";
 import {
@@ -43,32 +50,11 @@ export {
   type LocalRevision,
 } from "./revisions";
 
-export type AttachmentQuarantineReason = "unauthenticated" | "foreign-vault" | "corrupt";
-
-interface QuarantinedAttachment {
-  id: string;
-  asset: unknown;
-  reason: AttachmentQuarantineReason;
-  quarantinedAt: number;
-}
-
-export const QUARANTINED_ATTACHMENT_PREFIX = "quarantine-attachment:";
-
-function parseQuarantineReason(value: unknown): AttachmentQuarantineReason {
-  if (value === "unauthenticated" || value === "foreign-vault" || value === "corrupt") return value;
-  throw new Error("隔離された添付の理由が不正です");
-}
-
-function parseQuarantinedAttachment(value: unknown): QuarantinedAttachment {
-  const entry = v.parse(recordSchema, value);
-  const id = v.parse(idSchema, entry.id);
-  const reason = parseQuarantineReason(entry.reason);
-  const quarantinedAt = entry.quarantinedAt;
-  if (typeof quarantinedAt !== "number" || !Number.isInteger(quarantinedAt) || quarantinedAt < 0) {
-    throw new Error("隔離された添付の日時が不正です");
-  }
-  return { id, asset: entry.asset, reason, quarantinedAt };
-}
+export {
+  attachmentFloorKey,
+  type AttachmentQuarantineReason,
+  QUARANTINED_ATTACHMENT_PREFIX,
+} from "./attachments";
 
 const quarantineVersionSchema = v.optional(
   v.pipe(
@@ -342,6 +328,11 @@ export class LocalStore extends Dexie {
   }
   async cacheAttachment(asset: Attachment) {
     await this.transaction("rw", [this.attachments, this.meta], async () => {
+      // A download started before cutover must not restore an old ciphertext after completion.
+      const floor = (await this.meta.get(attachmentFloorKey(asset.vaultId)))?.value;
+      if (floor !== undefined && asset.keyVersion < v.parse(v.number(), floor)) {
+        throw new Error("添付の鍵が更新されました。再取得してください");
+      }
       const existing = await this.attachments.get(asset.id);
       if (existing?.uploaded === 0) return;
       await this.attachments.put({ id: asset.id, asset, uploaded: 1 });

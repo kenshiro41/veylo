@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { api, ApiError, isApiErrorCode } from "@veylo/api-client";
 import { encryptAttachment, itemKey, decryptAttachment, type Unlocked } from "@veylo/crypto";
-import { idSchema, attachmentSchema, type Attachment } from "@veylo/shared";
+import { equalRecords, idSchema, attachmentSchema, type Attachment } from "@veylo/shared";
 import type { LocalStore } from "@veylo/storage";
 
 export async function findRegisteredAttachment(id: string) {
@@ -89,7 +89,7 @@ export async function migratePersonalFiles(
   for (;;) {
     assertCurrent();
     const ids = await api.v1.files.migrationPage(vaultId, version, after);
-    if (!ids.length) return;
+    if (!ids.length) break;
     for (const id of ids) {
       assertCurrent();
       if (after && id <= after) throw new Error("添付一覧の順序が不正です");
@@ -99,6 +99,57 @@ export async function migratePersonalFiles(
       await store.meta.put({ key, value: id });
     }
   }
+  // A download started before cutover may finish after the remote cursor passed its ID.
+  const cached = await store.attachments
+    .where("[asset.vaultId+uploaded]")
+    .equals([vaultId, 1])
+    .primaryKeys();
+  for (const id of cached) {
+    assertCurrent();
+    const row = await store.attachments.get(id);
+    if (
+      !row ||
+      row.uploaded !== 1 ||
+      row.asset.vaultId !== vaultId ||
+      row.asset.keyVersion >= version
+    ) {
+      continue;
+    }
+    const source = v.parse(attachmentSchema, row.asset);
+    if (source.id !== id) throw new Error("添付データの差し替えを検出しました");
+    const bytes = await decryptAttachment(keys, source);
+    try {
+      const asset = await encryptAttachment(
+        itemKey(keys, { vaultId, keyVersion: version }),
+        vaultId,
+        version,
+        bytes,
+        id,
+      );
+      await replaceCachedFile(store, row.asset, asset, assertCurrent);
+    } finally {
+      bytes.fill(0);
+    }
+  }
+}
+
+async function replaceCachedFile(
+  store: LocalStore,
+  previous: Attachment,
+  asset: Attachment,
+  assertCurrent: () => void,
+) {
+  await store.transaction("rw", store.attachments, store.meta, async () => {
+    const current = await store.attachments.get(asset.id);
+    const vault = (await store.bundle())?.vaults.find((entry) => entry.id === asset.vaultId);
+    if (vault?.keyVersion !== asset.keyVersion || (await store.meta.get("pendingKeys"))) {
+      throw new Error("鍵が変更されました。同期してからもう一度お試しください");
+    }
+    assertCurrent();
+    if (current?.uploaded === 1 && equalRecords(current.asset, previous)) {
+      await store.attachments.put({ id: asset.id, asset, uploaded: 1 });
+    }
+  });
 }
 
 async function migrateFile(
@@ -136,7 +187,7 @@ async function migrateFile(
         throw new Error("添付データの差し替えを検出しました");
       }
       assertCurrent();
-      await store.cacheAttachment(asset);
+      await replaceCachedFile(store, cached.asset, asset, assertCurrent);
     }
   } finally {
     bytes.fill(0);
