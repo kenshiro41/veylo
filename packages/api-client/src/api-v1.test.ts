@@ -793,3 +793,31 @@ function summarizeRequest([url, init]: [unknown, RequestInit?]) {
     body: init?.body,
   };
 }
+
+it("validates push settings and sends only subscription or mention identifiers", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ publicKey: 123, endpoint: null }))
+    .mockImplementation(async () => Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(api.v1.push.get()).rejects.toThrow(v.ValiError);
+  const keys = { endpoint: "https://web.push.apple.com/token", p256dh: "key", auth: "secret" };
+  await api.v1.push.subscribe(keys);
+  await api.v1.push.unsubscribe();
+  await api.v1.push.mention("workspace", "page", "member");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/push",
+    expect.objectContaining({ method: "PUT", body: JSON.stringify(keys) }),
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/push",
+    expect.objectContaining({ method: "DELETE", body: "{}" }),
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/push/mention",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ workspaceId: "workspace", pageId: "page", userId: "member" }),
+    }),
+  );
+});

@@ -3,7 +3,8 @@ import { useEffect } from "react";
 import * as v from "valibot";
 import { report, switchWorkspace, useVault } from "@/application/vault.client";
 import { type getRouter } from "@/router";
-import { idSchema } from "@veylo/shared";
+import { isWorkspacePagePath } from "@/ui/editor/external-link";
+import { idSchema, isRecord } from "@veylo/shared";
 
 function selectDefaultPage(
   state: ReturnType<typeof useVault.getState>,
@@ -34,9 +35,18 @@ function locationTarget(location: { pathname: string; hash: string }) {
   if (match) return { pathname, workspaceId: match[1], requested: match[2] };
   return null;
 }
-export function usePageNavigation() {
-  const router = useRouter();
-  useEffect(() => subscribePageNavigation(router), [router]);
+type NavigatePanel = (request: { panel: "devices" | null }) => void;
+const devicesUrl = "/?settings=devices";
+
+export function usePageNavigation(setPanel: NavigatePanel) {
+  const navigation: { router?: ReturnType<typeof getRouter> } = {
+    router: useRouter({ warn: false }),
+  };
+  const router = navigation.router;
+  useEffect(
+    () => (router ? subscribePageNavigation(router, setPanel) : undefined),
+    [router, setPanel],
+  );
 }
 
 function syncAccountRoute(
@@ -45,7 +55,8 @@ function syncAccountRoute(
   previous: ReturnType<typeof useVault.getState>,
 ) {
   if (state.phase === "setup" && previous.phase !== "setup") {
-    if (history.location.pathname !== "/") history.replace("/");
+    // Initial setup can be the sign-in gate for an incoming notification.
+    if (previous.phase !== "loading" && history.location.href !== "/") history.replace("/");
     return true;
   }
   if (
@@ -105,43 +116,53 @@ function switchLocationWorkspace(params: {
   );
 }
 
-function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
+function followCurrentLocation(
+  router: ReturnType<typeof getRouter>,
+  setPanel: NavigatePanel,
+  canApply: () => boolean,
+) {
+  const state = useVault.getState();
+  if (state.phase !== "open" || !state.workspaceId) return;
+  const target = locationTarget(router.history.location);
+  window.dispatchEvent(new Event("veylo:flush"));
+  if (!target) return;
+  const { pathname, requested } = target;
+  const workspaceId = target.workspaceId ?? state.workspaceId;
+  if (router.history.location.href === devicesUrl) {
+    setPanel({ panel: "devices" });
+    router.history.replace("/");
+    return;
+  }
+  if (!requested) {
+    selectDefaultPage(state, workspaceId, router.history);
+    return;
+  }
+  if (!accessiblePage(requested, workspaceId, state.workspaces)) {
+    // Never select a page from the current workspace for an inaccessible URL.
+    useVault.setState({ selected: "" });
+    return;
+  }
+  const selectRequested = () => {
+    useVault.setState({ selected: requested });
+    if (pathname === "/") router.history.replace(`/${workspaceId}/pages/${requested}`);
+  };
+  if (workspaceId !== state.workspaceId) {
+    return switchLocationWorkspace({
+      workspaceId,
+      previousWorkspaceId: state.workspaceId,
+      previousSelected: state.selected,
+      history: router.history,
+      canApply,
+      selectRequested,
+    });
+  }
+  selectRequested();
+}
+
+function subscribePageNavigation(router: ReturnType<typeof getRouter>, setPanel: NavigatePanel) {
   const lifecycle = { active: true };
   let following = false;
   let again = false;
-  const followCurrentLocation = () => {
-    const state = useVault.getState();
-    if (state.phase !== "open" || !state.workspaceId) return;
-    const target = locationTarget(router.history.location);
-    window.dispatchEvent(new Event("veylo:flush"));
-    if (!target) return;
-    const { pathname, requested } = target;
-    const workspaceId = target.workspaceId ?? state.workspaceId;
-    if (!requested) {
-      selectDefaultPage(state, workspaceId, router.history);
-      return;
-    }
-    if (!accessiblePage(requested, workspaceId, state.workspaces)) {
-      // Never select a page from the current workspace for an inaccessible URL.
-      useVault.setState({ selected: "" });
-      return;
-    }
-    const selectRequested = () => {
-      useVault.setState({ selected: requested });
-      if (pathname === "/") router.history.replace(`/${workspaceId}/pages/${requested}`);
-    };
-    if (workspaceId !== state.workspaceId) {
-      return switchLocationWorkspace({
-        workspaceId,
-        previousWorkspaceId: state.workspaceId,
-        previousSelected: state.selected,
-        history: router.history,
-        canApply: () => lifecycle.active && !again && useVault.getState().phase === "open",
-        selectRequested,
-      });
-    }
-    selectRequested();
-  };
   const shouldFollowAgain = () => lifecycle.active && again;
   const followLocation = async () => {
     if (following) {
@@ -153,7 +174,11 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
     try {
       do {
         again = false;
-        const switching = followCurrentLocation();
+        const switching = followCurrentLocation(
+          router,
+          setPanel,
+          () => lifecycle.active && !again && useVault.getState().phase === "open",
+        );
         if (switching) await switching;
       } while (shouldFollowAgain());
     } catch (error) {
@@ -162,6 +187,17 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
       following = false;
     }
   };
+  const receivePush = ({ data }: MessageEvent<unknown>) => {
+    if (!isRecord(data) || data.type !== "veylo-push" || typeof data.url !== "string") return;
+    if (data.url !== devicesUrl) {
+      if (!isWorkspacePagePath(data.url)) return;
+      setPanel({ panel: null });
+    }
+    router.history.push(data.url);
+  };
+  const browser: Partial<Pick<Navigator, "serviceWorker">> = navigator;
+  const serviceWorker = browser.serviceWorker;
+  serviceWorker?.addEventListener("message", receivePush);
   const unlisten = router.history.subscribe(() => {
     followLocation().catch(report);
   });
@@ -182,6 +218,7 @@ function subscribePageNavigation(router: ReturnType<typeof getRouter>) {
   followLocation().catch(report);
   return () => {
     lifecycle.active = false;
+    serviceWorker?.removeEventListener("message", receivePush);
     unlisten();
     unsubscribe();
   };

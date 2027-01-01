@@ -10,6 +10,7 @@ import {
   oobApprovalRegistrationSchema,
 } from "@veylo/shared";
 import { type Ctx, accounts, currentSession } from "../context";
+import { notifyPush } from "../push/push";
 import {
   assertDeviceProof,
   consumeChallenge,
@@ -74,6 +75,7 @@ export async function registerApproval(c: Ctx) {
   if (!(await accounts(c).registerApprovalRequest(currentSession(c), body))) {
     throw new HTTPException(409, { message: "DEVICE_APPROVAL_CONFLICT" });
   }
+  notifyPush(c);
   return c.json({ ok: true });
 }
 

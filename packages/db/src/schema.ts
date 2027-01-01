@@ -1,3 +1,5 @@
+import { devices } from "./device-schema";
+export { devices, pushSubscriptions } from "./device-schema";
 import { users, vaults } from "./vault-schema";
 export {
   users,
@@ -28,26 +30,6 @@ import type {
 } from "@veylo/shared";
 import type { KeyHistorySegment } from "@veylo/shared/key-history";
 
-export const devices = sqliteTable(
-  "devices",
-  {
-    id: text().primaryKey(),
-    userId: text()
-      .notNull()
-      .references(() => users.id),
-    tokenHash: text().notNull().unique(),
-    name: text().notNull(),
-    status: text({ enum: ["pending", "approved", "revoked", "rejected"] }).notNull(),
-    createdAt: integer().notNull(),
-    lastSeenAt: integer().notNull(),
-    signPublicKey: text(),
-    encryptPublicKey: text(),
-    keyFingerprint: text(),
-    approvedAt: integer(),
-    approvedByDeviceId: text(),
-  },
-  (t) => [index("devices_user").on(t.userId)],
-);
 export const passkeys = sqliteTable("passkeys", {
   id: text().primaryKey(),
   userId: text()

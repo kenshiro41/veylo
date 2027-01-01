@@ -8,7 +8,9 @@ import {
 } from "@veylo/shared";
 import { randomToken } from "../../../../packages/auth/src/index";
 import { vak, mockDevicesById } from "./api-device-keys.fixture";
+import { push } from "./api-mocks";
 import {
+  env,
   registerFixtureHooks,
   accounts,
   pages,
@@ -137,8 +139,15 @@ it("binds OOB registration and cancellation to the session, device keys and sign
   accounts.registerApprovalRequest.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   accounts.cancelApprovalRequest.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const ok = { status: 200, body: { ok: true } };
+  Object.assign(env, {
+    VAPID_PUBLIC_KEY: "public",
+    VAPID_PRIVATE_KEY: "private",
+    VAPID_SUBJECT: "mailto:test@example.com",
+  });
+  push.recipients.mockResolvedValue([]);
   expect(await register()).toStrictEqual(ok);
   expect(await register()).toStrictEqual(approvalConflict);
+  expect(push.recipients).toHaveBeenCalledExactlyOnceWith(userId, undefined);
   expect(await cancel()).toStrictEqual(ok);
   expect(await cancel()).toStrictEqual(approvalConflict);
 });

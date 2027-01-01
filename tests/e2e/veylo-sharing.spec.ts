@@ -228,9 +228,15 @@ async function mentionViewer(owner: Page, member: Page) {
   await owner.keyboard.press("ControlOrMeta+End");
   await owner.keyboard.press("Enter");
   await owner.keyboard.type("@共同");
+  const notification = owner.waitForRequest("**/api/push/mention");
   await owner.getByRole("option", { name: /共同閲覧者.*閲覧のみ/ }).click();
   await expect(owner.locator(".bn-page-mention")).toHaveText("@共同閲覧者");
   await expect(member.locator(".bn-page-mention")).toHaveText("@共同閲覧者");
+  const payload = v.parse(
+    v.strictObject({ workspaceId: v.string(), pageId: v.string(), userId: v.string() }),
+    (await notification).postDataJSON(),
+  );
+  expect(new URL(owner.url()).pathname).toBe(`/${payload.workspaceId}/pages/${payload.pageId}`);
 }
 
 async function grantEditing(owner: Page, member: Page) {

@@ -25,6 +25,7 @@ import {
 import { deviceRoutes } from "./devices/device-routes";
 import { handleError } from "./http/error-handler";
 import { requestMiddleware } from "./http/request-middleware";
+import { pushRoutes } from "./push/push";
 import { getPublicShare, shareRoutes } from "./shares/share-routes";
 import { syncRoutes } from "./sync/sync-routes";
 import { drainTrashAttachments } from "./sync/trash-gc";
@@ -46,12 +47,12 @@ app.get("/api/shares/:id", getPublicShare);
 
 app.post("/api/logout", async (c) => {
   const raw = getCookie(c, cookieName(c, "session"));
-  if (raw) {
-    const device = readDeviceTokens(c)[0];
+  const device = readDeviceTokens(c)[0];
+  if (raw || device) {
     await accounts(c).removeSession(
-      await tokenHash(raw),
+      raw ? await tokenHash(raw) : "",
       device ? await tokenHash(device) : undefined,
-      raw.split(".")[1],
+      raw?.split(".")[1],
     );
   }
   for (const name of ["session", "human", "challenge"]) cookie(c, name, "", 0);
@@ -106,6 +107,7 @@ app.route("/", authRoutes);
 app.route("/", workspacesRoutes);
 app.route("/", accountRoutes);
 app.route("/", deviceRoutes);
+app.route("/", pushRoutes);
 app.route("/", syncRoutes);
 app.route("/", shareRoutes);
 export default { fetch: app.fetch };

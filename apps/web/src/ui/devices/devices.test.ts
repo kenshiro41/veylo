@@ -741,3 +741,83 @@ it("retries security history and ends only the selected session on the same devi
   expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/auth/reauth/verify");
   expect(useVault.getState().session).toStrictEqual(session);
 });
+
+it("enables and disables push on this approved device only after a user gesture", async () => {
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
+  const requestPermission = vi
+    .fn()
+    .mockResolvedValueOnce("denied")
+    .mockResolvedValueOnce("granted");
+  vi.stubGlobal("Notification", { requestPermission });
+  const endpoint = "https://fcm.googleapis.com/fcm/send/example";
+  const keys = { p256dh: "public", auth: "secret" };
+  const unsubscribe = vi.fn(async () => true);
+  const subscription = { endpoint, toJSON: () => ({ keys }), unsubscribe };
+  const subscribe = vi.fn(async () => subscription);
+  const pushManager = {
+    getSubscription: vi.fn().mockResolvedValueOnce(null).mockResolvedValue(subscription),
+    subscribe,
+  };
+  const original = navigator.serviceWorker;
+  onTestFinished(() => {
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: original });
+  });
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: { getRegistration: async () => ({ active: {}, pushManager }) },
+  });
+  const save = vi.fn(() => Response.json({ ok: true }));
+  const remove = vi.fn(() => Response.json({ ok: true }));
+  fetch.mockImplementation(
+    routeFetch({
+      "/api/devices": () => Response.json([]),
+      "/api/sessions": () => Response.json([]),
+      "/api/sessions/events": () => Response.json([]),
+      "GET /api/push": () => Response.json({ publicKey: "AQID", endpoint: null }),
+      "PUT /api/push": save,
+      "DELETE /api/push": remove,
+    }),
+  );
+  mount();
+  const enable = page.getByRole("button", { name: "プッシュ通知を有効にする" });
+  await expect.element(enable).toBeEnabled();
+  expect(requestPermission).not.toHaveBeenCalled();
+  await enable.click();
+  await expect.element(page.getByText("ブラウザーの設定で通知を許可してください。")).toBeVisible();
+  expect(subscribe).not.toHaveBeenCalled();
+  await enable.click();
+  const disable = page.getByRole("button", { name: "プッシュ通知を無効にする" });
+  await expect.element(disable).toBeEnabled();
+  expect(subscribe).toHaveBeenCalledExactlyOnceWith({
+    userVisibleOnly: true,
+    applicationServerKey: new Uint8Array([1, 2, 3]),
+  });
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    "/api/push",
+    expect.objectContaining({ body: JSON.stringify({ endpoint, ...keys }) }),
+  );
+  await disable.click();
+  await expect.element(enable).toBeEnabled();
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it("explains how to enable push from a non-standalone iOS Safari tab", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1",
+  );
+  vi.stubGlobal("PushManager", undefined);
+  const session = testSession();
+  await openAccountStore(session.userId);
+  useVault.setState({ session });
+  fetch.mockImplementation(async () => Response.json([]));
+  mount();
+  await expect
+    .element(page.getByRole("button", { name: "プッシュ通知を有効にする" }))
+    .toBeDisabled();
+  await expect
+    .element(page.getByText("通知を受け取るには「ホーム画面に追加」してアプリを開いてください。"))
+    .toBeVisible();
+});

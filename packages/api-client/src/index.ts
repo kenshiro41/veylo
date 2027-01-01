@@ -69,6 +69,7 @@ import type {
   WorkspaceUpdateBody,
 } from "@veylo/shared/requests";
 import { createAccountAvatarApi, createWorkspaceProfileApi } from "./profile-api";
+import { push } from "./push";
 import { shares } from "./shares";
 import { get, request, type RequestOptions } from "./transport";
 
@@ -85,6 +86,7 @@ export {
 export const api = {
   v1: {
     shares,
+    push,
     me: async (signal?: AbortSignal) => v.parse(sessionSchema, await get("/me", signal)),
     recordActivity: async (userId: string, deviceId: string) => {
       await request("/session/activity", { userId, deviceId });

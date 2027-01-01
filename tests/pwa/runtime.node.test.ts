@@ -72,12 +72,14 @@ function runtime({
   const fetch = vi.fn(async (input: Request) =>
     new URL(input.url).pathname === "/shell.txt" ? plain(document) : js("asset"),
   );
+  const showNotification = vi.fn();
+  const openWindow = vi.fn();
   const listeners = new Map<string, (event: object) => void>();
   const context = createContext({
     self: {
       location: { origin },
-      registration: { waiting, installing },
-      clients: { matchAll: async () => clients },
+      registration: { waiting, installing, showNotification },
+      clients: { openWindow, matchAll: async () => clients },
       addEventListener: (name: string, listener: (event: object) => void) =>
         listeners.set(name, listener),
     },
@@ -140,6 +142,9 @@ function runtime({
     });
   }
   return {
+    dispatch,
+    showNotification,
+    openWindow,
     cache,
     seed,
     storage,
@@ -364,4 +369,57 @@ it("preserves staging during install but caps protected shells at six including 
     shell(7),
     shell(8),
   ]);
+});
+
+it("shows only fixed push titles and hands validated links to a focused window or opens one", async () => {
+  const client = { id: "tab", url: origin + "/", focus: vi.fn(), postMessage: vi.fn() };
+  const activeTab = runtime({ clients: [client] });
+  const empty = runtime();
+  const close = vi.fn();
+  for (const [data, title] of [
+    [
+      { type: "mention", url: `/${crypto.randomUUID()}/pages/${crypto.randomUUID()}` },
+      "ページでメンションされました",
+    ],
+    [{ type: "device-approval", url: "/?settings=devices" }, "新しい端末の承認待ちがあります"],
+  ] as const) {
+    await activeTab.dispatch("push", { data: { json: () => data } });
+    expect(activeTab.showNotification).toHaveBeenCalledWith(title, { data });
+    const notification = { data, close };
+    await activeTab.dispatch("notificationclick", { notification });
+    expect(client.focus).toHaveBeenCalled();
+    expect(client.postMessage).toHaveBeenCalledWith({ type: "veylo-push", url: data.url });
+    expect(activeTab.openWindow).not.toHaveBeenCalled();
+    await empty.dispatch("notificationclick", { notification });
+    expect(empty.openWindow).toHaveBeenCalledWith(data.url);
+    expect(close).toHaveBeenCalled();
+  }
+});
+
+it("rejects malformed pushes and independently rechecks notification click data", async () => {
+  const sw = runtime();
+  await sw.dispatch("push", {
+    data: {
+      json: () => {
+        throw new SyntaxError();
+      },
+    },
+  });
+  for (const data of [
+    null,
+    { type: "mention", url: "//example.test" },
+    { type: "mention", url: "https://example.test/" },
+    { type: "mention", url: "/?settings=devices" },
+    { type: "device-approval", url: "/?settings=devices#other" },
+    { type: "device-approval", url: "/?settings=devices", title: "private" },
+    {
+      type: "mention",
+      url: `/${crypto.randomUUID()}/pages/${crypto.randomUUID()}?redirect=//evil.test`,
+    },
+  ]) {
+    await sw.dispatch("push", { data: { json: () => data } });
+    await sw.dispatch("notificationclick", { notification: { data, close: vi.fn() } });
+  }
+  expect(sw.showNotification).not.toHaveBeenCalled();
+  expect(sw.openWindow).not.toHaveBeenCalled();
 });

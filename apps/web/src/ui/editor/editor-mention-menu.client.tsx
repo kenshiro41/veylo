@@ -16,7 +16,7 @@ import {
 import { type MouseEvent, useEffect, useReducer, useRef } from "react";
 import { currentDirectory, memberMention } from "@/application/pages/member-mention.client";
 import { canTriggerMentionAtSelection } from "@/application/pages/page-links-model";
-import { useVault } from "@/application/vault.client";
+import { notifyMemberMention, useVault } from "@/application/vault.client";
 import {
   closeEditorInsertMenu,
   commitEditorPageMentionInsert,
@@ -329,6 +329,10 @@ function useInlineMentionHandlers(editor: VeyloEditor) {
       }
       editor.insertInlineContent([memberMention(active.workspace.id, candidate.targetId), " "]);
       editor.focus();
+      if (live.selected) {
+        // Delivery is best effort and must not interrupt editing.
+        notifyMemberMention(active.workspace.id, live.selected, candidate.targetId).catch(() => {});
+      }
       return;
     }
     const targetPage = live.items.find((entry) => entry.id === candidate.targetId);

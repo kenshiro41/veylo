@@ -6,6 +6,7 @@ const SW_PARTS = [
   "pruning.js",
   "lifecycle.js",
   "fetch.js",
+  "push.js",
 ] as const;
 
 export function readServiceWorkerParts() {

@@ -28,8 +28,9 @@ const second = createItem();
 const path = (id: string, workspace: string = workspaceId) => `/${workspace}/pages/${id}`;
 let root: Root;
 let container: HTMLDivElement;
+const setPanel = vi.fn();
 function Navigation() {
-  usePageNavigation();
+  usePageNavigation(setPanel);
   return null;
 }
 const mount = (url = "/") => {
@@ -47,6 +48,7 @@ beforeEach(() => {
       { id: workspaceId, ownerId: crypto.randomUUID(), metadata: null, name: "Personal" },
     ],
   });
+  setPanel.mockReset();
   navigation.switchWorkspace.mockReset();
   navigation.report.mockReset();
   container = document.createElement("div");
@@ -244,4 +246,38 @@ it("restores the active page selection and URL when a cross-workspace navigation
   expect(useVault.getState().workspaceId).toBe(workspaceId);
   expect(useVault.getState().selected).toBe(first.id);
   expect(history.location.pathname).toBe(path(first.id));
+});
+
+it("keeps a notification page through initial sign-in and clears it on logout", () => {
+  useVault.setState({ phase: "loading" });
+  mount(path(second.id));
+  useVault.setState({ phase: "setup" });
+  useVault.setState({ phase: "open" });
+  expect(useVault.getState().selected).toBe(second.id);
+  useVault.setState({ phase: "setup" });
+  expect(history.location.href).toBe("/");
+});
+
+it("opens device settings once after unlocking a notification deep link", () => {
+  useVault.setState({ phase: "locked" });
+  mount("/?settings=devices");
+  expect(setPanel).not.toHaveBeenCalled();
+  useVault.setState({ phase: "open" });
+  expect(setPanel).toHaveBeenCalledExactlyOnceWith({ panel: "devices" });
+  expect(history.location.href).toBe(path(first.id));
+});
+
+it("follows only validated notification paths from the service worker", () => {
+  mount();
+  const serviceWorker = navigator.serviceWorker;
+  const send = (url: string) =>
+    serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "veylo-push", url } }));
+  send("//outside.invalid");
+  send(path(second.id) + "?foo");
+  expect(history).toHaveLength(1);
+  send(path(second.id));
+  expect(useVault.getState().selected).toBe(second.id);
+  send("/?settings=devices");
+  expect(setPanel).toHaveBeenLastCalledWith({ panel: "devices" });
+  expect(history.location.href).toBe(path(second.id));
 });

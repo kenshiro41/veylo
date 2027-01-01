@@ -69,6 +69,23 @@ export const {
   joinWorkspace,
 } = features.workspaces;
 export const { syncInBackground, syncStatus, pollSync, resumeSync, syncNow } = features.sync;
+export async function notifyMemberMention(workspaceId: string, pageId: string, userId: string) {
+  const sender = useVault.getState().session;
+  if (!sender || sender.userId === userId) return;
+  await runtime.flushWrites();
+  await syncNow();
+  const state = useVault.getState();
+  if (
+    state.phase === "open" &&
+    state.session?.userId === sender.userId &&
+    state.workspaceId === workspaceId &&
+    !state.saveFailed &&
+    !state.unsaved &&
+    !state.pending
+  ) {
+    await api.v1.push.mention(workspaceId, pageId, userId);
+  }
+}
 export const { refreshSession, disconnect } = features.session;
 export const { logout, deleteLocalData } = features.logout;
 export const {

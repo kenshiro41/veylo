@@ -44,10 +44,6 @@ const linkNotices = {
   "device-approval": "保管庫を開くと承認する端末を確認できます。",
   "oob-approval": "保管庫を開くと承認する端末を確認できます。",
 };
-export function RoutedApp() {
-  usePageNavigation();
-  return <App />;
-}
 type VaultSnapshot = ReturnType<typeof useVault.getState>;
 function visiblePanel(panel: Panel, phase: VaultSnapshot["phase"]): Panel {
   return panel === "restore" || phase === "open" ? panel : null;
@@ -212,6 +208,7 @@ function usePanelRequest(recentHistory: RecentPageHistory) {
     recentPageIds?: string[];
     targetPageId?: string;
   }>({ panel: null });
+  usePageNavigation(setRequest);
   const setPanel: Dispatch<SetStateAction<Panel>> = (update) => {
     setRequest((current) => {
       const panel = typeof update === "function" ? update(current.panel) : update;

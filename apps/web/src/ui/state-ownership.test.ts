@@ -15,7 +15,7 @@ import {
   useVault,
 } from "@/application/vault.client";
 import { routeTree } from "@/routeTree.gen";
-import App, { RoutedApp } from "@/ui/app.client";
+import App from "@/ui/app.client";
 import { BrowserRuntimeOwner } from "@/ui/browser-runtime-owner";
 import DeviceSettings from "@/ui/devices/devices.client";
 import Panels from "@/ui/panels.client";
@@ -227,7 +227,7 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   const router = createRouter({ routeTree, history });
   const routerProps = {
     router,
-    children: createElement(BrowserRuntimeOwner, null, createElement(RoutedApp)),
+    children: createElement(BrowserRuntimeOwner, null, createElement(App)),
   };
   flushSync(() => root.render(createElement(RouterContextProvider, routerProps)));
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Confidential UI Title");
@@ -236,8 +236,12 @@ it("clears QueryCache and DOM plaintext on lock and open->locked phase transitio
   expect(deviceSockets()).toHaveLength(1);
   const [firstSync] = syncSockets();
   const [firstDevice] = deviceSockets();
-  await page.getByRole("button", { name: "設定とセキュリティ", exact: true }).click();
-  await page.getByRole("tab", { name: "アカウントと端末", exact: true }).click();
+  navigator.serviceWorker.dispatchEvent(
+    new MessageEvent("message", { data: { type: "veylo-push", url: "/?settings=devices" } }),
+  );
+  await expect
+    .element(page.getByRole("tab", { name: "アカウントと端末", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
   await expect.element(page.getByText("Secret Device Name", { exact: true })).toBeVisible();
   expect(captured.client?.getQueryCache().getAll().length).toBeGreaterThan(0);
 

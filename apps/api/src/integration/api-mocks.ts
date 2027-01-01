@@ -101,7 +101,17 @@ export const { accounts, items, webauthn } = {
   },
 };
 
+export const push = {
+  endpoint: vi.fn(),
+  subscribe: vi.fn(),
+  unsubscribe: vi.fn(),
+  recipients: vi.fn(),
+  expired: vi.fn(),
+};
 export const repositories = {
+  D1PushRepository: function () {
+    return push;
+  },
   D1AccountRepository: function () {
     return accounts;
   },

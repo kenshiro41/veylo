@@ -18,6 +18,10 @@ import {
   erasureStatus,
   drainErasure,
   D1AccountRepository,
+  D1PushRepository,
+  database,
+  schema,
+  eq,
 } from "./index";
 registerFixtureHooks();
 function failDeletionOf(objectKey: string) {
@@ -71,8 +75,21 @@ it("revokes immediately, resumes after an R2 failure and never reuses a publishe
     }),
   ).toBe(true);
   const last = await maxCursor();
+  const push = new D1PushRepository(d1);
+  expect(
+    await push.subscribe(
+      { id: user.sessionHash, userId, deviceId: user.deviceId },
+      { endpoint: "https://fcm.googleapis.com/wp/erasure", auth: "secret", p256dh: "public" },
+    ),
+  ).toBe(true);
   const input = await prepare(user);
   expect(await commitErasure(d1, input)).toBe(true);
+  expect(
+    await database(d1)
+      .select()
+      .from(schema.pushSubscriptions)
+      .where(eq(schema.pushSubscriptions.userId, userId)),
+  ).toStrictEqual([]);
   expect(await accounts.share(share)).toBeUndefined();
   expect(await commitErasure(d1, input)).toBe(false);
   await expect(

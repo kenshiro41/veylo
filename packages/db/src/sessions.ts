@@ -4,6 +4,7 @@ import { SESSION_ACTIVITY_INTERVAL } from "@veylo/shared";
 import {
   databaseNow,
   liveSession,
+  liveSessionAlias,
   sessionDeadline,
   sessionIdsCondition,
   sessionKeysCondition,
@@ -16,6 +17,7 @@ import {
   devices,
   erasures,
   passkeys,
+  pushSubscriptions,
   sessions,
   vaults,
   workspaceMembers,
@@ -87,27 +89,35 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
     );
   }
   async removeSessions(userId: string) {
-    const result = await this.db
-      .delete(sessions)
-      .where(and(eq(sessions.userId, userId), this.authorized(userId)))
-      .run();
+    const [, result] = await this.db.batch([
+      this.db
+        .delete(pushSubscriptions)
+        .where(and(eq(pushSubscriptions.userId, userId), this.authorized(userId))),
+      this.db.delete(sessions).where(and(eq(sessions.userId, userId), this.authorized(userId))),
+    ]);
     if (result.meta.changes === 0) await this.assertAuthorized(userId);
     return result;
   }
   async revokeManagedSession(userId: string, managementId: string) {
     if (!this.sessionId) throw new Error("SESSION_EXPIRED");
-    const result = await this.db
-      .delete(sessions)
-      .where(
+    const target = and(
+      eq(sessions.userId, userId),
+      eq(sessions.managementId, managementId),
+      ne(sessions.id, this.sessionId),
+      liveSession,
+      this.authorized(userId),
+    );
+    const [, result] = await this.db.batch([
+      this.db.delete(pushSubscriptions).where(
         and(
-          eq(sessions.userId, userId),
-          eq(sessions.managementId, managementId),
-          ne(sessions.id, this.sessionId),
-          liveSession,
-          this.authorized(userId),
+          eq(pushSubscriptions.userId, userId),
+          sql`device_id in (select device_id from sessions where ${target}
+          and not exists (select 1 from sessions s where s.device_id = sessions.device_id
+            and s.user_id = sessions.user_id and s.id <> sessions.id and ${liveSessionAlias}))`,
         ),
-      )
-      .run();
+      ),
+      this.db.delete(sessions).where(target),
+    ]);
     if (!result.meta.changes) await this.assertAuthorized(userId);
     return result.meta.changes === 1;
   }
@@ -253,7 +263,7 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
     if (!result.meta.changes) await this.assertAuthorized(userId);
     return result.meta.changes;
   }
-  removeSession(hash: string, deviceHash?: string, familyId = hash) {
+  async removeSession(hash: string, deviceHash?: string, familyId = hash) {
     // The initial token hash identifies the family across any number of rotations.
     // Only logout may use it, and only alongside the matching device cookie.
     const successor =
@@ -263,10 +273,20 @@ export class D1SessionRepository extends D1WorkspaceGrantRepository {
         sql`exists (select 1 from devices d where d.id = sessions.device_id
         and d.user_id = sessions.user_id and d.token_hash = ${deviceHash})`,
       );
-    return this.db
-      .delete(sessions)
-      .where(or(eq(sessions.id, hash), successor || undefined))
-      .run();
+    const target = or(eq(sessions.id, hash), successor || undefined);
+    // If the session was already collected, the active device cookie still identifies
+    // its own subscription. Never use another cookie when a session row exists.
+    const fallback = deviceHash
+      ? sql`device_id in (select id from devices where token_hash = ${deviceHash})
+        and not exists (select 1 from sessions where id = ${hash} or family_id = ${familyId})`
+      : undefined;
+    const [, result] = await this.db.batch([
+      this.db
+        .delete(pushSubscriptions)
+        .where(or(sql`device_id in (select device_id from sessions where ${target})`, fallback)),
+      this.db.delete(sessions).where(target),
+    ]);
+    return result;
   }
   async startSession(input: typeof sessions.$inferInsert) {
     await this.db.batch([

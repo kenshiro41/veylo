@@ -276,6 +276,7 @@ it("logs out over HTTPS and expires the Secure host session cookie", async () =>
 });
 it.for([
   ["", 0],
+  ["veylo_device=active.other", 1],
   ["veylo_session=expired-session", 1],
 ] as const)(
   "logs out without human verification even when the session is missing or expired (%s)",

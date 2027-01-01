@@ -38,6 +38,7 @@ export * from "./workspace-transitions";
 export * from "./workspace-admission";
 export * from "./device-keys";
 export * from "./device-approval";
+export { encryptPush, validatePushKeys, vapidAuthorization } from "./web-push";
 export * from "./account-profile";
 export * from "./vault-access";
 export { type PersonalHistoryReader } from "./vault-helpers";

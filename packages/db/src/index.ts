@@ -15,6 +15,7 @@ import { sessionCondition, vaultAccessCondition } from "./authorization";
 import * as schema from "./schema";
 import { chargeWrite, handleBudgetError, writeCost } from "./write-budget";
 export { D1AccountRepository, type ChallengePurpose } from "./accounts";
+export { D1PushRepository } from "./push-subscriptions";
 export type { AuthFailureScope } from "./auth-rate-limits";
 function assertReplay(event: SyncEvent, mutation: Mutation) {
   if (JSON.stringify(event.item) !== JSON.stringify(mutation.item)) {

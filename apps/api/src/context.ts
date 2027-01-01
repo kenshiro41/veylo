@@ -37,6 +37,9 @@ export interface Env {
     };
   };
   APP_ORIGIN: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
   WORKSPACE_DEPARTURE_REVIEW?: "1";
   WORKSPACE_KEY_DISTRIBUTION?: "review";
   RECOVERY_MANAGEMENT?: "review";

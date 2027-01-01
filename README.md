@@ -133,6 +133,10 @@ Cloudflare 設定は [apps/web/cloudflare.config.ts](apps/web/cloudflare.config.
 
 `bun run dev` / `bun run build` / `bun run db:migrate` は dev 設定、`bun run deploy` と Cloudflare Workers Builds の本番公開は prod 設定を使用します。`cf` CLI を直接実行する場合は `bun run cf <コマンド>`（本番設定は `--mode prod`）を使用してください。
 
+### Web Push（任意）
+
+D1 マイグレーション適用後、対象 Worker のランタイムに専用の P-256 鍵ペアを設定します。`VAPID_PUBLIC_KEY` は非圧縮公開鍵（65 バイト）、Secret `VAPID_PRIVATE_KEY` は秘密鍵のスカラー（32 バイト）をそれぞれパディングなしの Base64URL で指定し、`VAPID_SUBJECT` に運用者の連絡先（`mailto:` または HTTPS URL）を設定します。いずれかが未設定なら新規購読・送信は無効です。鍵の変更後はブラウザで再購読が必要です。
+
 ### 初回準備と公開手順
 
 1. Cloudflare で R2 を有効化し、同一アカウントに `ken41.com` のアクティブな Zone を用意します（ローカル開発には認証情報不要）。

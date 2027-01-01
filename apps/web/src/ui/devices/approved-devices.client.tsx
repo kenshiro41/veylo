@@ -17,6 +17,7 @@ import { AccountDisplayNameForm } from "@/ui/devices/account-display-name-form.c
 import { ApprovalCamera } from "@/ui/devices/approval-camera.client";
 import { DeviceApprovalConfirmation, DevicePairing } from "@/ui/devices/device-approval.client";
 import { PasskeySettings } from "@/ui/devices/passkeys-section.client";
+import { PushNotificationSettings } from "@/ui/devices/push-settings.client";
 import { SecurityEvents, SessionRows } from "@/ui/devices/session-security.client";
 import { type useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
@@ -375,6 +376,7 @@ export function ApprovedDevices({
         <DeviceRow key={row.device.id} currentDeviceId={currentDeviceId} {...row} />
       ))}
       <DevicePairing />
+      <PushNotificationSettings key={currentDeviceId} />
       <SectionHeading>セキュリティ通知</SectionHeading>
       <SecurityEvents {...notifications} />
       <PasskeySettings busy={busy} />

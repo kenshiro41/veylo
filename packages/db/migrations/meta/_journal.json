@@ -239,6 +239,13 @@
       "when": 1798694972719,
       "tag": "0033_maintenance_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1798767907151,
+      "tag": "0034_push_subscriptions",
+      "breakpoints": true
     }
   ]
 }
