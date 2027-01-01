@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import {
+  type Envelope,
   type MigrationWorkspace,
   type DeviceKeyGrant,
   type KeyBundle,
@@ -21,6 +22,7 @@ export interface KeyUpdateOptions {
     previous: string;
     next: string;
     migration?: Replacement & {
+      displayName?: { previous: Envelope; next: Envelope };
       workspaces?: MigrationWorkspace[];
       peers?: (Replacement & { expiresAt: number })[];
     };
@@ -32,6 +34,9 @@ export function keyUpdateSet(bundle: KeyBundle, baseVersion: number, options?: K
   return {
     bundle,
     bundleVersion: baseVersion + 1,
+    ...(options?.recoveryChange?.migration?.displayName
+      ? { encryptedDisplayName: options.recoveryChange.migration.displayName.next }
+      : {}),
     ...(options?.recoveryChange?.migration ? { minDeviceSuite: 2 } : {}),
     ...(options?.recoveryChange ? { recoveryPublicKey: options.recoveryChange.next } : {}),
     ...(options?.nextAccessKeyVersion !== undefined
@@ -117,6 +122,11 @@ function migrationConditions(userId: string, options: KeyUpdateOptions) {
     }));
     conditions.push(
       eq(users.minDeviceSuite, 1),
+      migration.displayName
+        ? sql`json_extract(users.encrypted_display_name, '$.iv') = ${migration.displayName.previous.iv}
+          and json_extract(users.encrypted_display_name, '$.data') = ${migration.displayName.previous.data}
+          and ${migration.displayName.next.data} <> ${migration.displayName.previous.data}`
+        : sql`users.encrypted_display_name is null`,
       sql`(select count(*) from devices where user_id=${userId} and status='approved')=${peers.length + 1}
     and not exists (select 1 from json_each(${JSON.stringify(peers)}) e
       where json_extract(e.value,'$.expiresAt') <= ${databaseNow} or not exists (

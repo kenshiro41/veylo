@@ -82,7 +82,7 @@ accountRoutes.post("/api/account/compromise", async (c) => {
 });
 
 accountRoutes.post("/api/account/display-name", async (c) => {
-  const { expectedUserId, encryptedDisplayName } = v.parse(
+  const { expectedUserId, encryptedDisplayName, keyVersion } = v.parse(
     accountDisplayNameUpdateSchema,
     await c.req.json(),
   );
@@ -90,7 +90,12 @@ accountRoutes.post("/api/account/display-name", async (c) => {
   if (expectedUserId !== session.userId) {
     throw new HTTPException(400, { message: "ACCOUNT_MISMATCH" });
   }
-  await accounts(c).updateDisplayName(session.userId, encryptedDisplayName);
+  const db = accounts(c);
+  const updated =
+    keyVersion === undefined
+      ? await db.updateDisplayName(session.userId, encryptedDisplayName)
+      : await db.updateDisplayName(session.userId, encryptedDisplayName, keyVersion);
+  if (!updated) throw new HTTPException(422, { message: "KEY_REFRESH_REQUIRED" });
   return c.json({ ok: true });
 });
 

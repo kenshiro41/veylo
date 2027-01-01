@@ -18,6 +18,9 @@ import {
 } from "@/application/workspaces/workspace-trust.client";
 import { api } from "@veylo/api-client";
 import {
+  type Unlocked,
+  decryptAccountDisplayName,
+  encryptAccountDisplayName,
   type DeviceKeyPair,
   type rotateVaultWithNewAccessKey,
   type RotationRecovery,
@@ -31,6 +34,8 @@ import {
   type MigrationPeer,
   type MigrationWorkspace,
   type KeyBundle,
+  type Envelope,
+  requireValue,
   PQ_REVIEW,
   recoveryChangeTranscript,
 } from "@veylo/shared";
@@ -310,7 +315,11 @@ async function signRecoveryChange(
     migrationWorkspaces,
   }: Awaited<ReturnType<typeof verifyRotationRecipients>>,
   bundle: KeyBundle,
-  { baseVersion, store }: { baseVersion: number; store: LocalStore },
+  {
+    baseVersion,
+    store,
+    profile,
+  }: { baseVersion: number; store: LocalStore; profile?: { previous: Envelope; keys: Unlocked } },
   keys: { recoveryKey: string; nextRecoveryKey: string } | string,
 ) {
   if (typeof keys === "string") {
@@ -326,7 +335,19 @@ async function signRecoveryChange(
     previous && !migrationWorkspaces?.some((w) => w.checkpointDigest)
       ? undefined
       : await prepareOwnerRewraps(store, bundle, keys);
+  const migrationDisplayName =
+    previous && profile
+      ? {
+          previous: profile.previous,
+          next: await encryptAccountDisplayName(
+            bundle,
+            profile.keys,
+            requireValue(await decryptAccountDisplayName(bundle, profile.keys, profile.previous)),
+          ),
+        }
+      : undefined;
   const challenge = recoveryChangeTranscript({
+    migrationDisplayName,
     workspaceRecovery,
     migrationWorkspaces,
     userId,
@@ -338,6 +359,7 @@ async function signRecoveryChange(
     migration: previous ? identity : undefined,
   });
   return {
+    migrationDisplayName,
     migrationPeers,
     migrationWorkspaces,
     workspaceRecovery,
@@ -359,14 +381,18 @@ export async function prepareRotationGrants(
   store: LocalStore,
   recipients: Awaited<ReturnType<typeof verifyRotationRecipients>>,
   rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>,
-  params: { baseVersion: number; recoveryKey: RotationRecovery },
+  params: {
+    baseVersion: number;
+    recoveryKey: RotationRecovery;
+    profile?: { previous: Envelope; keys: Unlocked };
+  },
 ) {
   const { identity, previous, targets } = recipients;
   const { bundle, vakBytes, accessKeyVersion } = rotated;
   const recoveryChange = await signRecoveryChange(
     recipients,
     bundle,
-    { baseVersion: params.baseVersion, store },
+    { baseVersion: params.baseVersion, store, profile: params.profile },
     params.recoveryKey,
   );
   const grants = await createGrantsForDevices({

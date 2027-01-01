@@ -118,6 +118,7 @@ export const passkeyOptionsBodySchema = checkedObject({
 export type PasskeyOptionsBody = v.InferInput<typeof passkeyOptionsBodySchema>;
 
 export const accountDisplayNameUpdateSchema = checkedObject({
+  keyVersion: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
   expectedUserId: idSchema,
   encryptedDisplayName: accountDisplayNameEnvelopeSchema,
 });
@@ -205,6 +206,14 @@ export const keysUpdateSchema = checkedStrictObject({
       ),
       previousSignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
       legacyDeviceSignature: v.optional(legacySignature),
+      migrationDisplayName: v.optional(
+        PQ_REVIEW
+          ? checkedStrictObject({
+              previous: accountDisplayNameEnvelopeSchema,
+              next: accountDisplayNameEnvelopeSchema,
+            })
+          : v.never(),
+      ),
       migrationWorkspaces: v.optional(
         PQ_REVIEW
           ? v.pipe(

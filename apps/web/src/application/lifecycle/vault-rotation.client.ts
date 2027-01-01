@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { cacheMigratedDisplayName } from "@/application/account/account-display-name.client";
 import { lockedStateFromSnapshot, readKeyState } from "@/application/account/key-state.client";
 import { assertLocalPasskey, loadLocalPasskeys } from "@/application/account/local-passkeys.client";
 import { assertPasskey, withSessionChange } from "@/application/account/passkeys.client";
@@ -55,6 +56,7 @@ export class VaultRotation {
   private async uploadSyncedRotation(params: {
     store: LocalStore;
     vaultId: string;
+    opened: Unlocked;
     rotated: Awaited<ReturnType<typeof rotateVaultWithNewAccessKey>>;
     recoveryKey: RotationRecovery;
     confirmation: RotationRecipients;
@@ -74,9 +76,12 @@ export class VaultRotation {
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
     this.assertSameScope(epoch, accountEpoch);
+    const session = useVault.getState().session;
+    const previous = session?.userId === rotated.bundle.id && session.encryptedDisplayName;
     const { grants, recoveryChange } = await prepareRotationGrants(store, recipients, rotated, {
       baseVersion,
       recoveryKey: params.recoveryKey,
+      profile: previous ? { previous, keys: params.opened } : undefined,
     });
     this.assertSameScope(epoch, accountEpoch);
     await requireCurrentRotationTargets(store, rotated.bundle.id, confirmation);
@@ -114,6 +119,12 @@ export class VaultRotation {
         recipients.identity.deviceId,
         recipients.identity.fingerprint,
       );
+      this.assertSameScope(epoch, accountEpoch);
+      await cacheMigratedDisplayName(
+        store,
+        rotated.bundle.id,
+        recoveryChange?.migrationDisplayName,
+      );
     }
     return version;
   }
@@ -144,6 +155,7 @@ export class VaultRotation {
       const sealedVak = await sealRuntimeVak(rotated.vakBytes, rotated.accessKeyVersion);
       this.assertSameScope(epoch, accountEpoch);
       const version = await this.uploadSyncedRotation({
+        opened,
         store,
         vaultId,
         rotated,

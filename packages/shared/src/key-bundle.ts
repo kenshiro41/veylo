@@ -154,6 +154,7 @@ export function recoveryChangeTranscript(input: {
   bundle: KeyBundle;
   recoveryPublicKey: string;
   workspaceRecovery?: OwnerRecoveryWrap[];
+  migrationDisplayName?: { previous: Envelope; next: Envelope };
   migrationWorkspaces?: MigrationWorkspace[];
   migrationPeers?: MigrationPeer[];
   migration?: { signPublicKey: string; encryptPublicKey: string };
@@ -169,6 +170,15 @@ export function recoveryChangeTranscript(input: {
     input.recoveryPublicKey,
     ...(input.workspaceRecovery?.length
       ? ["workspace-recovery", v.parse(v.array(ownerRecoverySchema), input.workspaceRecovery)]
+      : []),
+    ...(input.migrationDisplayName
+      ? [
+          "migrate-display-name",
+          input.migrationDisplayName.previous.iv,
+          input.migrationDisplayName.previous.data,
+          input.migrationDisplayName.next.iv,
+          input.migrationDisplayName.next.data,
+        ]
       : []),
     ...(input.migrationWorkspaces?.length
       ? [
