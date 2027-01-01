@@ -232,6 +232,18 @@ it.for([
       });
       const previous = await encryptAccountDisplayName(bundle, keys, "個人用");
       const opened = await unlockWithAccessKey(rotated.bundle, rotated.vakBytes);
+      const sampleCard = recipients.migrationPeers?.[0];
+      assert(sampleCard);
+      const oversized = Array.from({ length: 125 }, () => sampleCard);
+      await expect(
+        prepareRotationGrants(
+          coordinator,
+          { identity: a.next, previous: a.previous, ...recipients, migrationPeers: oversized },
+          rotated,
+          { baseVersion: 1, recoveryKey: { recoveryKey, nextRecoveryKey } },
+        ),
+      ).rejects.toThrow("送信上限");
+      expect((await buildLoginProof(a.previous, "login", coordinator)).stagedProof).toBeUndefined();
       const { grants, recoveryChange } = await prepareRotationGrants(
         coordinator,
         { identity: a.next, previous: a.previous, ...recipients },

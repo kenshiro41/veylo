@@ -190,6 +190,7 @@ export const passkeyVerifyBodySchema = <T>() =>
   >();
 
 export const MAX_OWNER_RECOVERY_WRAPS = 256;
+export const MAX_API_BODY_BYTES = 1_100_000;
 export const MAX_KEY_UPDATE_GRANTS = 64;
 
 export const compromiseStartSchema = checkedStrictObject({ expectedUserId: idSchema });

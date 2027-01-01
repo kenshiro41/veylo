@@ -39,9 +39,9 @@ import {
   PQ_REVIEW,
   recoveryChangeTranscript,
 } from "@veylo/shared";
-import { MAX_KEY_UPDATE_GRANTS } from "@veylo/shared/requests";
 import { type LocalStore } from "@veylo/storage";
 import { exchangeCode, migrationTargets } from "./migration-peers.client";
+import { assertRotationBodyLimit, assertRotationRecipientLimit } from "./rotation-budget.client";
 
 export type RotationRecipients = {
   userId: string;
@@ -253,22 +253,6 @@ export async function requireCurrentRotationTargets(
   return current;
 }
 
-function assertRotationRecipientLimit(devices: Awaited<ReturnType<typeof api.v1.devices.list>>) {
-  const enrolled = new Set(
-    devices
-      .filter(
-        ({ status, signPublicKey, encryptPublicKey }) =>
-          status === "approved" && signPublicKey && encryptPublicKey,
-      )
-      .map(({ id }) => id),
-  );
-  if (enrolled.size > MAX_KEY_UPDATE_GRANTS) {
-    throw new Error(
-      `鍵を配布できる承認済み端末は${MAX_KEY_UPDATE_GRANTS}台までです。「アカウントと端末」で不要な端末を失効し、配布先を確認し直してください`,
-    );
-  }
-}
-
 export async function verifyRotationRecipients(
   store: LocalStore,
   userId: string,
@@ -402,6 +386,14 @@ export async function prepareRotationGrants(
     targets,
     accessKeyVersion,
   });
+  const body = {
+    bundle,
+    baseVersion: params.baseVersion,
+    nextAccessKeyVersion: accessKeyVersion,
+    grants,
+    recoveryChange,
+  };
+  assertRotationBodyLimit(body);
   if (previous) {
     await recordPqDispatch(store, previous, identity, {
       bundle,
@@ -411,5 +403,5 @@ export async function prepareRotationGrants(
       version: params.baseVersion + 1,
     });
   }
-  return { grants, recoveryChange };
+  return body;
 }

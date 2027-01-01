@@ -7,6 +7,7 @@ import * as v from "valibot";
 import { tokenHash } from "@veylo/auth";
 import { D1AccountRepository } from "@veylo/db";
 import { idSchema } from "@veylo/shared";
+import { MAX_API_BODY_BYTES } from "@veylo/shared/requests";
 import { accountRoutes } from "./account/account-routes";
 import { status, processErasures } from "./account/erasure";
 import { authRoutes } from "./auth/auth-routes";
@@ -37,7 +38,10 @@ export { PageRoom } from "./sync/page-room";
 export const app = new Hono<AppEnv>();
 app.use("*", secureHeaders());
 app.use("*", (c: Ctx, next: Next) =>
-  bodyLimit({ maxSize: c.req.path.startsWith("/api/files/") ? 7_100_000 : 1_100_000 })(c, next),
+  bodyLimit({ maxSize: c.req.path.startsWith("/api/files/") ? 7_100_000 : MAX_API_BODY_BYTES })(
+    c,
+    next,
+  ),
 );
 app.use("*", requestMiddleware);
 app.onError(handleError);
