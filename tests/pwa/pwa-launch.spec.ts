@@ -90,7 +90,7 @@ test("warm SW reload serves shell and core assets from Cache Storage without ori
   }
 });
 
-test("precache asset budget excludes optional emoji locales and stays bounded", () => {
+test("precache budget keeps the approval scanner and optional emoji locales on demand", () => {
   const clientDir = resolve("apps/web/.cloudflare/output/v1/workers/default/assets");
   const swSource = readFileSync(join(clientDir, "sw.js"), "utf8");
   const assetsMatch = swSource.match(/const ASSETS = (\[.*?\]);/u);
@@ -110,6 +110,8 @@ test("precache asset budget excludes optional emoji locales and stays bounded", 
   expect(totalBytes).toBeLessThan(4_000_000);
   expect(assets.some((p) => /\/assets\/ja-[^/]+\.js$/u.test(p))).toBe(true);
   expect(assets.some((p) => /\/assets\/en-[^/]+\.js$/u.test(p))).toBe(true);
+  expect(optional.some((p) => p.startsWith("/assets/device-approval-camera.client-"))).toBe(true);
+  expect(assets.some((p) => p.startsWith("/assets/device-approval-payload.client-"))).toBe(true);
   expect(optional.length).toBeGreaterThanOrEqual(20);
   expect(assets.filter((p) => optional.includes(p))).toEqual([]);
 });
