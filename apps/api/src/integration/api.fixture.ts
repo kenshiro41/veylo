@@ -219,7 +219,7 @@ export function registerFixtureHooks() {
 export async function makeDeviceProof(
   purpose: DeviceProofPurpose,
   challenge: string,
-  id = deviceId,
+  id: string = deviceId,
   existing?: DeviceKeyPair,
 ) {
   const pair = existing ?? (await generateDeviceKeyPair(id));
