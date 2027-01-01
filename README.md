@@ -135,7 +135,15 @@ Cloudflare 設定は [apps/web/cloudflare.config.ts](apps/web/cloudflare.config.
 
 ### Web Push（任意）
 
-D1 マイグレーション適用後、対象 Worker のランタイムに専用の P-256 鍵ペアを設定します。`VAPID_PUBLIC_KEY` は非圧縮公開鍵（65 バイト）、Secret `VAPID_PRIVATE_KEY` は秘密鍵のスカラー（32 バイト）をそれぞれパディングなしの Base64URL で指定し、`VAPID_SUBJECT` に運用者の連絡先（`mailto:` または HTTPS URL）を設定します。いずれかが未設定なら新規購読・送信は無効です。鍵の変更後はブラウザで再購読が必要です。
+D1 マイグレーション適用後、対象 Worker のランタイムに専用の P-256 鍵ペアと連絡先を Secret として設定します（`cf deploy` では手動追加した平文の Text 変数が次回デプロイ時に消えるため、3つとも Secret で登録します）。次のコマンドで VAPID 鍵ペアを自動生成し、`cf workers secrets bulk-edit` で一括登録できます。
+
+```sh
+bun run push:setup
+# 連絡先や対象環境を指定する場合（--dry-run で事前確認可）
+bun run push:setup --subject mailto:ops@example.com
+```
+
+`VAPID_PUBLIC_KEY`（非圧縮公開鍵 65 バイト）と `VAPID_PRIVATE_KEY`（秘密鍵スカラー 32 バイト）をパディングなしの Base64URL で両方環境変数に指定すれば既存の鍵を登録できます。`VAPID_SUBJECT` の既定値は対象環境の `APP_ORIGIN`（本番は `https://veylo.ken41.com`）です。いずれかが未設定なら新規購読・送信は無効で、鍵の変更後はブラウザで再購読が必要です。
 
 ### 初回準備と公開手順
 
