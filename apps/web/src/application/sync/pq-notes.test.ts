@@ -34,6 +34,10 @@ async function setup(store: LocalStore) {
   const item = await encryptPage(old, { id: page.id, vaultId, keyVersion: 1, deleted: true }, page);
   const head = { item, version: 1, cursor: 1, mutationId: item.revisionId };
   const migration = {
+    history: {
+      pull: async () => ({ events: [] as SyncEvent[], cursor: 0, more: false }),
+      replaceRevision: async (event: SyncEvent) => event.cursor,
+    },
     store,
     vaultId,
     version,
@@ -82,6 +86,11 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   const { migration, old, head, page, marker } = await setup(store);
   const { vaultId, runtime } = migration;
   const events: SyncEvent[] = [head];
+  migration.history.pull = async () => ({ events, cursor: events.length, more: false });
+  migration.history.replaceRevision = async (event) => {
+    events[event.cursor - 1] = event;
+    throw new TypeError("lost receipt");
+  };
   const navKey = `navigation:${vaultId}:${page.id}`;
   await store.meta.put({ key: navKey, value: navigationEvent(head) });
   let offline = true;
@@ -93,7 +102,23 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   store.close();
   await store.open();
   offline = false;
+  await expect(resumePqNotes(migration, sync)).rejects.toThrow("lost receipt");
+  expect(await store.meta.get(marker)).toBeDefined();
+  const migrated = events[0].item;
+  expect(await decryptItem(requireValue(runtime.keys.get(vaultId)), migrated)).toStrictEqual(page);
+  await expect(decryptItem(old, migrated)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  store.close();
+  await store.open();
+  events[0].item = { ...migrated, content: head.item.content };
+  await expect(resumePqNotes(migration, sync)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  expect(await store.meta.get(marker)).toBeDefined();
+  events[0].item = migrated;
   await resumePqNotes(migration, sync);
+  expect(events[0].item).toStrictEqual(migrated);
   expect(await store.meta.get(marker)).toBeUndefined();
   expect(await store.queue.count()).toBe(0);
   expect(events).toHaveLength(2);
@@ -172,6 +197,7 @@ it("waits for confirmed bodies, pending edits, conflicts and unverifiable data b
   await resume();
   expect(await store.meta.get(marker)).toBeDefined();
   await store.apply(event);
+  migration.history.pull = async () => ({ events: [event], cursor: event.cursor, more: false });
   runtime.dirtyPages.set(page.id, 1);
   await resume();
   expect(await store.meta.get(marker)).toBeDefined();
@@ -267,6 +293,7 @@ it("upgrades displaced local history without publishing superseded offline edits
   );
   await store.save(latest, head.item.revisionId);
   const events: SyncEvent[] = [];
+  migration.history.pull = async () => ({ events, cursor: events.length, more: false });
   await resumePqNotes(
     migration,
     createToggleableSync(store, vaultId, events, () => false),

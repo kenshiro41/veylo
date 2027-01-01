@@ -444,3 +444,20 @@ it("posts the reference scan checkpoint and validates retired attachment IDs", a
     expect.objectContaining({ name: "ValiError" }),
   );
 });
+
+it("accepts only the replaced revision's cursor as the migration receipt", async () => {
+  const item = encryptedItem();
+  const event = syncEvent(item);
+  const previous = { keyVersion: 1, iv: item.content.iv };
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(event.cursor))
+      .mockResolvedValueOnce(Response.json(event.cursor + 1)),
+  );
+  expect(await api.v1.sync.replaceRevision(event, previous)).toBe(event.cursor);
+  await expect(api.v1.sync.replaceRevision(event, previous)).rejects.toThrow(
+    expect.objectContaining({ name: "ValiError" }),
+  );
+});

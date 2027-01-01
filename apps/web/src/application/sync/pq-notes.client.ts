@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { type VaultRuntime } from "@/application/vault-state.client";
+import { type api } from "@veylo/api-client";
 import {
   decryptItem,
   decryptPageMetadata,
@@ -7,13 +8,20 @@ import {
   itemKey,
   reencryptRevision,
 } from "@veylo/crypto";
-import { requireValue, navigationEventSchema, type EncryptedItem } from "@veylo/shared";
+import {
+  requireValue,
+  navigationEventSchema,
+  type EncryptedItem,
+  type SyncEvent,
+} from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
+import { assertCursor } from "@veylo/sync";
 import { encryptPage, navigationPrefix } from "./vault-stream.client";
 
 export const pqNotesKey = (vaultId: string) => `pqNotes:${vaultId}`;
 
 type Migration = {
+  history: Pick<typeof api.v1.sync, "pull" | "replaceRevision">;
   store: LocalStore;
   vaultId: string;
   version: number;
@@ -175,6 +183,51 @@ async function migrateNavigation(migration: Migration) {
   }
 }
 
+async function migrateRemoteEvent(migration: Migration, event: SyncEvent) {
+  const { history, runtime, vaultId, version } = migration;
+  const { item } = event;
+  if (item.vaultId !== vaultId) return;
+  if (item.keyVersion > version) throw new Error("鍵の更新が必要です");
+  if (item.keyVersion === version) {
+    const key = requireValue(runtime.keys.get(vaultId));
+    await decryptItem(key, item);
+    if (item.navigation) {
+      await decryptPageMetadata(key, { ...item, navigation: item.navigation });
+    }
+    return;
+  }
+  const replacement = await reencryptRevision(
+    itemKey(runtime.keys, item),
+    requireValue(runtime.keys.get(vaultId)),
+    version,
+    item,
+  );
+  await assertGeneration(migration);
+  await history.replaceRevision(
+    { ...event, item: replacement },
+    { keyVersion: item.keyVersion, iv: item.content.iv },
+  );
+}
+
+// Re-read from the beginning: replacement does not advance the normal sync cursor.
+// A lost response is reconciled by observing the updated generation on the next pass.
+async function migrateRemoteHistory(migration: Migration) {
+  const { history, assertCurrent } = migration;
+  let cursor = 0;
+  for (;;) {
+    assertCurrent();
+    const page = await history.pull(cursor);
+    assertCursor(page, cursor);
+    for (const event of page.events) {
+      if (event.cursor <= cursor) throw new Error("同期カーソルの巻き戻しを検出しました");
+      cursor = event.cursor;
+      assertCurrent();
+      await migrateRemoteEvent(migration, event);
+    }
+    if (!page.more) return cursor;
+  }
+}
+
 async function confirmedHeads(store: LocalStore, vaultId: string, version: number) {
   const rows = await store.itemsByVault(vaultId);
   if (rows.some((row) => row.version < 1 || row.item.keyVersion !== version)) {
@@ -230,12 +283,15 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
   }
   await migrateHistory(migration);
   await migrateNavigation(migration);
+  if (!(await confirmedHeads(store, vaultId, version))) return true;
+  const remoteCursor = await migrateRemoteHistory(migration);
   await store.transaction(
     "rw",
     [store.meta, store.items, store.queue, store.conflicts, store.attachments, store.revisions],
     async () => {
       if (
         (await store.meta.get(marker))?.value !== minimum ||
+        Number((await store.meta.get(`sync-head:${vaultId}`))?.value ?? 0) > remoteCursor ||
         (await store.conflictCountByVault(vaultId)) ||
         (await store.hasPendingForVaults([vaultId])) ||
         (await hasWarnings(store, vaultId)) ||
