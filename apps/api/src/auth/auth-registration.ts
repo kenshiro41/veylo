@@ -9,6 +9,7 @@ import {
   registerVerifySchema,
   type SyncedKeyBundle,
 } from "@veylo/shared/requests";
+import { requireCryptoRollout } from "../account/crypto-rollout";
 import { rejectRestoredAccount } from "../account/erasure";
 import { type Ctx, accounts, cookieName, cookie } from "../context";
 import { deviceName } from "../devices/device-name";
@@ -33,6 +34,7 @@ function assertInitialPasskeyAccess(bundle: SyncedKeyBundle, credentialId: strin
 
 export async function registerOptions(c: Ctx) {
   const { bundleId, displayName } = v.parse(registerOptionsSchema, await c.req.json());
+  if (PQ_REVIEW) await requireCryptoRollout(c.env);
   if (await accounts(c).account(bundleId)) {
     throw new HTTPException(409, { message: "ACCOUNT_EXISTS" });
   }
@@ -83,6 +85,7 @@ export async function registerVerify(c: Ctx) {
   const deviceToken = randomToken();
   const previous = getCookie(c, cookieName(c, "session"));
   const existingCookies = await lookupCookieDevices(c);
+  if (PQ_REVIEW) await requireCryptoRollout(c.env);
   const registered = await accounts(c).register({
     minDeviceSuite: PQ_REVIEW ? 2 : 1,
     bundle,

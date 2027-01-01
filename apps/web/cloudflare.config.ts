@@ -23,7 +23,10 @@ export default defineConfig({
       assets: config.assets,
       triggers: [triggers.scheduled({ schedule: config.cron })],
       observability: config.observability,
-      exports: { PageRoom: exports.durableObject({ storage: "sqlite" }) },
+      exports: {
+        CryptoRollout: exports.durableObject({ storage: "sqlite" }),
+        PageRoom: exports.durableObject({ storage: "sqlite" }),
+      },
       env: {
         APP_ORIGIN: bindings.text(config.vars.APP_ORIGIN),
         RP_ID: bindings.text(config.vars.RP_ID),
@@ -46,6 +49,10 @@ export default defineConfig({
         DB: bindings.d1({ id: db.id, name: db.name }),
         ...(erasureLedger ? { ERASURE_LEDGER: bindings.r2({ name: erasureLedger.name }) } : {}),
         FILES: bindings.r2({ name: files.name }),
+        CRYPTO_ROLLOUT: bindings.durableObject({
+          worker: config.name,
+          exportName: "CryptoRollout",
+        }),
         PAGES: bindings.durableObject({ worker: config.name, exportName: "PageRoom" }),
         ...Object.fromEntries(
           config.rateLimits.map(({ name, namespace, simple }) => [

@@ -397,6 +397,7 @@ it("replaces only historical personal ciphertext with the current suite and exac
     );
   expect((await request(first)).status).toBe(409);
   expect((await update(body)).status).toBe(200);
+  delete env.CRYPTO_ROLLOUT;
   expect((await request(last)).status).toBe(409);
   expect((await request(first, last.item.content.iv)).status).toBe(409);
   expect(await result(await request(first))).toStrictEqual({ status: 200, body: first.cursor });
@@ -461,6 +462,21 @@ it("binds the display name to the signed rotation and preserves concurrent profi
   await expect(decryptAccountDisplayName(original.bundle, original.keys, saved)).rejects.toThrow(
     expect.objectContaining({ name: "OperationError" }),
   );
+});
+
+it("does not start registration on a remote review origin", async () => {
+  env.APP_ORIGIN = "https://vault.example.org";
+  const response = await call("/auth/register/options", { bundleId: crypto.randomUUID() });
+  expect(response.status).toBe(503);
+});
+
+it("pauses upgrades without the rollout binding and resumes with the same proof", async () => {
+  const ctx = await setupMigrationScenario();
+  const gate = env.CRYPTO_ROLLOUT;
+  delete env.CRYPTO_ROLLOUT;
+  expect((await ctx.update(ctx.body)).status).toBe(503);
+  env.CRYPTO_ROLLOUT = gate;
+  expect((await ctx.update(ctx.body)).status).toBe(200);
 });
 
 it("binds a one-way upgrade to both recovery roots and all device grants (single device)", async () => {

@@ -26,6 +26,10 @@ export interface Env {
     ): Promise<unknown>;
     delete(key: string): Promise<void>;
   };
+  CRYPTO_ROLLOUT?: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(url: string): Promise<{ status: number }> };
+  };
   PAGES: {
     idFromName(name: string): unknown;
     get(id: unknown): {
