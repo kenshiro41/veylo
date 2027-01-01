@@ -28,7 +28,13 @@ import {
   unlockWithKey,
 } from "./vault-helpers";
 import { unlockWorkspaces } from "./workspaces";
-export { encryptItem, decryptItem, encryptPageMetadata, decryptPageMetadata } from "./items";
+export {
+  encryptItem,
+  reencryptRevision,
+  decryptItem,
+  encryptPageMetadata,
+  decryptPageMetadata,
+} from "./items";
 export { encode, decode, seal, open, itemKey, type Unlocked } from "./primitives";
 export { compressBytes, decompressBytes, encodeItemPayload, MAX_ITEM_PLAINTEXT_BYTES };
 export * from "./workspaces";

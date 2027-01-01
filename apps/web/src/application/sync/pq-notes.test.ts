@@ -3,6 +3,8 @@ import { createItem } from "@veylo/core";
 import {
   decryptItem,
   decryptPageMetadata,
+  encryptItem,
+  encryptPageMetadata,
   generateRecoveryKey,
   setupSyncedVault,
   rotateVaultWithNewAccessKey,
@@ -79,6 +81,8 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   const { migration, old, head, page, marker } = await setup(store);
   const { vaultId, runtime } = migration;
   const events: SyncEvent[] = [head];
+  const navKey = `navigation:${vaultId}:${page.id}`;
+  await store.meta.put({ key: navKey, value: navigationEvent(head) });
   let offline = true;
   const sync = createToggleableSync(store, vaultId, events, () => offline);
   await expect(resumePqNotes(migration, sync)).rejects.toThrow("offline");
@@ -96,6 +100,8 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   expect(item.revisionId).toBe(pending.id);
   expect(item.deleted).toBe(true);
   const current = requireValue(runtime.keys.get(vaultId));
+  const cached = (await store.meta.get(navKey))?.value;
+  expect(cached).toMatchObject({ cursor: 1, version: 1, page: { keyVersion: migration.version } });
   expect(await decryptItem(current, item)).toStrictEqual(page);
   await expect(decryptItem(old, item)).rejects.toThrow(
     expect.objectContaining({ name: "OperationError" }),
@@ -105,7 +111,25 @@ it("pulls an uncached tombstone and resumes the same encrypted outbox revision a
   await expect(decryptPageMetadata(old, ref)).rejects.toThrow(
     expect.objectContaining({ name: "OperationError" }),
   );
-  expect(await store.revisions.get(head.item.revisionId)).toMatchObject({ version: 1 });
+  const history = requireValue(await store.revisions.get(head.item.revisionId));
+  expect(history).toMatchObject({
+    version: 1,
+    item: {
+      revisionId: head.item.revisionId,
+      updatedAt: head.item.updatedAt,
+      deleted: true,
+      keyVersion: migration.version,
+    },
+  });
+  expect(await decryptItem(current, history.item)).toStrictEqual(page);
+  await expect(decryptItem(old, history.item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  const historicRef = { ...history.item, navigation: requireValue(history.item.navigation) };
+  expect(await decryptPageMetadata(current, historicRef)).toMatchObject({ id: page.id });
+  await expect(decryptPageMetadata(old, historicRef)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });
 
 it("preserves a concurrent local edit and does not report migration complete", async () => {
@@ -162,4 +186,33 @@ it("waits for confirmed bodies, pending edits, conflicts and unverifiable data b
   await store.meta.delete(key);
   await resume();
   expect(await store.meta.get(marker)).toBeUndefined();
+});
+
+it("keeps terminal deletions terminal and preserves a displaced draft across migration", async () => {
+  const store = new LocalStore(crypto.randomUUID());
+  onTestFinished(() => store.delete());
+  const { migration, old, page, head, marker } = await setup(store);
+  const { vaultId, runtime } = migration;
+  const nav = await encryptPageMetadata(old, head.item, { id: page.id }, true);
+  const terminal = await encryptItem(old, vaultId, 1, page.id, page, true, {
+    ...nav,
+    purged: true,
+  });
+  const draftKey = `purged-draft:${vaultId}:${page.id}`;
+  await store.save(head.item);
+  await store.apply({ item: terminal, version: 2, cursor: 2, mutationId: terminal.revisionId });
+  const draft = await store.meta.get(draftKey);
+  expect(draft).toBeDefined();
+  await resumePqNotes(migration, async () => {});
+  expect(await store.meta.get(marker)).toBeDefined();
+  expect(await store.meta.get(draftKey)).toStrictEqual(draft);
+  const { item } = requireValue(await store.items.get(page.id));
+  expect(item.navigation?.purged).toBe(true);
+  expect(item.revisionId).toBe(terminal.revisionId);
+  expect((await store.revisions.get(terminal.revisionId))?.item).toStrictEqual(item);
+  expect(await store.queue.count()).toBe(0);
+  expect(await decryptItem(requireValue(runtime.keys.get(vaultId)), item)).toStrictEqual(page);
+  await expect(decryptItem(old, item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
 });

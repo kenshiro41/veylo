@@ -1,6 +1,12 @@
 import * as v from "valibot";
 import { type VaultRuntime } from "@/application/vault-state.client";
-import { decryptItem, itemKey } from "@veylo/crypto";
+import {
+  decryptItem,
+  decryptPageMetadata,
+  encryptPageMetadata,
+  itemKey,
+  reencryptRevision,
+} from "@veylo/crypto";
 import { requireValue, navigationEventSchema, type EncryptedItem } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 import { encryptPage, navigationPrefix } from "./vault-stream.client";
@@ -20,6 +26,7 @@ async function hasWarnings(store: LocalStore, vaultId: string) {
   return store.meta
     .where("key")
     .startsWithAnyOf(
+      `purged-draft:${vaultId}:`,
       `body-receipt:${vaultId}:`,
       `quarantine:${vaultId}:`,
       `unverified:${vaultId}:`,
@@ -88,13 +95,79 @@ async function stageNotes(migration: Migration) {
   return staged;
 }
 
+// Keep the original revision identity and history order. A draft can still be in flight.
+async function migrateHistory(migration: Migration) {
+  const { store, vaultId, version, runtime, assertCurrent } = migration;
+  const { keys } = runtime;
+  let after = "";
+  for (;;) {
+    const rows = await store.revisions.where("id").above(after).limit(16).toArray();
+    if (!rows.length) return;
+    for (const row of rows) {
+      after = row.id;
+      if (row.item.vaultId !== vaultId || row.item.keyVersion >= version || !row.version) continue;
+      assertCurrent();
+      const item = await reencryptRevision(
+        itemKey(keys, row.item),
+        requireValue(keys.get(vaultId)),
+        version,
+        row.item,
+      );
+      await store.transaction("rw", [store.meta, store.items, store.revisions], async () => {
+        const current = await store.revisions.get(row.id);
+        if (
+          !current ||
+          current.version !== row.version ||
+          JSON.stringify(current.item) !== JSON.stringify(row.item)
+        ) {
+          return;
+        }
+        const head = await store.items.get(row.itemId);
+        if (head?.item.revisionId === row.id) {
+          // A terminal deletion cannot be pushed as another revision.
+          if (
+            !item.navigation?.purged ||
+            head.version !== row.version ||
+            JSON.stringify(head.item) !== JSON.stringify(row.item)
+          ) {
+            return;
+          }
+          await store.items.update(row.itemId, { item });
+        }
+        await assertGeneration(migration);
+        await store.revisions.update(row.id, { item });
+      });
+    }
+  }
+}
+
+async function migrateNavigation(migration: Migration) {
+  const { store, vaultId, version, runtime, assertCurrent } = migration;
+  const navigation = await store.meta.where("key").startsWith(navigationPrefix(vaultId)).toArray();
+  for (const row of navigation) {
+    const event = v.parse(navigationEventSchema, row.value);
+    const { page } = event;
+    if (page.vaultId !== vaultId || page.keyVersion >= version || page.navigation.purged) continue;
+    assertCurrent();
+    const metadata = await decryptPageMetadata(itemKey(runtime.keys, page), page);
+    const ref = { ...page, keyVersion: version };
+    ref.navigation = await encryptPageMetadata(
+      requireValue(runtime.keys.get(vaultId)),
+      ref,
+      metadata,
+    );
+    await store.transaction("rw", store.meta, async () => {
+      const current = await store.meta.get(row.key);
+      if (JSON.stringify(current?.value) !== JSON.stringify(row.value)) return;
+      await assertGeneration(migration);
+      await store.meta.put({ key: row.key, value: { ...event, page: ref } });
+    });
+  }
+}
+
 async function confirmedHeads(store: LocalStore, vaultId: string, version: number) {
   const rows = await store.itemsByVault(vaultId);
-  if (
-    rows.some(
-      (row) => row.version < 1 || (!row.item.navigation?.purged && row.item.keyVersion !== version),
-    )
-  ) {
+  if (rows.some((row) => row.version < 1 || row.item.keyVersion !== version)) {
     return false;
   }
   const confirmed = await store.revisions.bulkGet(rows.map((row) => row.item.revisionId));
@@ -107,7 +180,11 @@ async function confirmedHeads(store: LocalStore, vaultId: string, version: numbe
   const navigation = await store.meta.where("key").startsWith(navigationPrefix(vaultId)).toArray();
   return navigation.every((row) => {
     const event = v.parse(navigationEventSchema, row.value);
-    return event.page.vaultId === vaultId && (heads.get(event.page.id) ?? 0) >= event.version;
+    return (
+      event.page.vaultId === vaultId &&
+      event.page.keyVersion === version &&
+      (heads.get(event.page.id) ?? 0) >= event.version
+    );
   });
 }
 
@@ -141,6 +218,8 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
     assertCurrent();
     await synchronize();
   }
+  await migrateHistory(migration);
+  await migrateNavigation(migration);
   await store.transaction(
     "rw",
     [store.meta, store.items, store.queue, store.conflicts, store.attachments, store.revisions],
@@ -150,6 +229,9 @@ export async function resumePqNotes(migration: Migration, synchronize: () => Pro
         (await store.conflictCountByVault(vaultId)) ||
         (await store.hasPendingForVaults([vaultId])) ||
         (await hasWarnings(store, vaultId)) ||
+        (await store.revisions
+          .filter(({ item }) => item.vaultId === vaultId && item.keyVersion !== version)
+          .first()) ||
         !(await confirmedHeads(store, vaultId, version))
       ) {
         return;
