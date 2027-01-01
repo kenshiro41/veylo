@@ -105,7 +105,7 @@ async function migrateHistory(migration: Migration) {
     if (!rows.length) return;
     for (const row of rows) {
       after = row.id;
-      if (row.item.vaultId !== vaultId || row.item.keyVersion >= version || !row.version) continue;
+      if (row.item.vaultId !== vaultId || row.item.keyVersion >= version) continue;
       assertCurrent();
       const item = await reencryptRevision(
         itemKey(keys, row.item),
@@ -113,30 +113,36 @@ async function migrateHistory(migration: Migration) {
         version,
         row.item,
       );
-      await store.transaction("rw", [store.meta, store.items, store.revisions], async () => {
-        const current = await store.revisions.get(row.id);
-        if (
-          !current ||
-          current.version !== row.version ||
-          JSON.stringify(current.item) !== JSON.stringify(row.item)
-        ) {
-          return;
-        }
-        const head = await store.items.get(row.itemId);
-        if (head?.item.revisionId === row.id) {
-          // A terminal deletion cannot be pushed as another revision.
+      await store.transaction(
+        "rw",
+        [store.meta, store.items, store.revisions, store.queue, store.conflicts],
+        async () => {
+          const current = await store.revisions.get(row.id);
           if (
-            !item.navigation?.purged ||
-            head.version !== row.version ||
-            JSON.stringify(head.item) !== JSON.stringify(row.item)
+            !current ||
+            (await store.queue.get(row.id)) ||
+            (await store.conflicts.get(row.itemId)) ||
+            current.version !== row.version ||
+            JSON.stringify(current.item) !== JSON.stringify(row.item)
           ) {
             return;
           }
-          await store.items.update(row.itemId, { item });
-        }
-        await assertGeneration(migration);
-        await store.revisions.update(row.id, { item });
-      });
+          const head = await store.items.get(row.itemId);
+          if (head?.item.revisionId === row.id) {
+            // A terminal deletion cannot be pushed as another revision.
+            if (
+              !item.navigation?.purged ||
+              head.version !== row.version ||
+              JSON.stringify(head.item) !== JSON.stringify(row.item)
+            ) {
+              return;
+            }
+            await store.items.update(row.itemId, { item });
+          }
+          await assertGeneration(migration);
+          await store.revisions.update(row.id, { item });
+        },
+      );
     }
   }
 }
@@ -147,15 +153,19 @@ async function migrateNavigation(migration: Migration) {
   for (const row of navigation) {
     const event = v.parse(navigationEventSchema, row.value);
     const { page } = event;
-    if (page.vaultId !== vaultId || page.keyVersion >= version || page.navigation.purged) continue;
+    if (page.vaultId !== vaultId || page.keyVersion >= version) continue;
     assertCurrent();
     const metadata = await decryptPageMetadata(itemKey(runtime.keys, page), page);
     const ref = { ...page, keyVersion: version };
-    ref.navigation = await encryptPageMetadata(
-      requireValue(runtime.keys.get(vaultId)),
-      ref,
-      metadata,
-    );
+    ref.navigation = {
+      ...(await encryptPageMetadata(
+        requireValue(runtime.keys.get(vaultId)),
+        ref,
+        metadata,
+        page.navigation.purged,
+      )),
+      ...(page.navigation.purged ? { purged: true as const } : {}),
+    };
     await store.transaction("rw", store.meta, async () => {
       const current = await store.meta.get(row.key);
       if (JSON.stringify(current?.value) !== JSON.stringify(row.value)) return;

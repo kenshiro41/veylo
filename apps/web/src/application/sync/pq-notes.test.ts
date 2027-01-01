@@ -202,12 +202,33 @@ it("keeps terminal deletions terminal and preserves a displaced draft across mig
   const draftKey = `purged-draft:${vaultId}:${page.id}`;
   await store.save(head.item);
   await store.apply({ item: terminal, version: 2, cursor: 2, mutationId: terminal.revisionId });
+  const navKey = `navigation:${vaultId}:${page.id}`;
+  await store.meta.put({
+    key: navKey,
+    value: {
+      version: 2,
+      cursor: 2,
+      page: {
+        id: page.id,
+        vaultId,
+        deleted: true,
+        keyVersion: 1,
+        navigation: terminal.navigation,
+      },
+    },
+  });
   const draft = await store.meta.get(draftKey);
   expect(draft).toBeDefined();
   await resumePqNotes(migration, async () => {});
   expect(await store.meta.get(marker)).toBeDefined();
   expect(await store.meta.get(draftKey)).toStrictEqual(draft);
   const { item } = requireValue(await store.items.get(page.id));
+  expect((await store.meta.get(navKey))?.value).toMatchObject({
+    page: {
+      keyVersion: migration.version,
+      navigation: { purged: true },
+    },
+  });
   expect(item.navigation?.purged).toBe(true);
   expect(item.revisionId).toBe(terminal.revisionId);
   expect((await store.revisions.get(terminal.revisionId))?.item).toStrictEqual(item);
@@ -229,4 +250,30 @@ it("upgrades a legacy revision without navigation and rejects a generation rollb
   expect(upgraded.navigation).toBeUndefined();
   expect(await decryptItem(current, upgraded)).toStrictEqual(page);
   await expect(reencryptRevision(current, old, 1, upgraded)).rejects.toThrow("移行先の鍵世代");
+});
+
+it("upgrades displaced local history without publishing superseded offline edits", async () => {
+  const store = new LocalStore(crypto.randomUUID());
+  onTestFinished(() => store.delete());
+  const { migration, page, head, marker } = await setup(store);
+  const { vaultId, runtime, version } = migration;
+  await store.save(head.item);
+  const draft = requireValue(await store.revisions.get(head.item.revisionId));
+  const key = requireValue(runtime.keys.get(vaultId));
+  const latest = await encryptPage(
+    key,
+    { id: page.id, vaultId, keyVersion: version, deleted: false },
+    page,
+  );
+  await store.save(latest, head.item.revisionId);
+  const events: SyncEvent[] = [];
+  await resumePqNotes(
+    migration,
+    createToggleableSync(store, vaultId, events, () => false),
+  );
+  expect(events.map((event) => event.item.revisionId)).toStrictEqual([latest.revisionId]);
+  const history = requireValue(await store.revisions.get(draft.id));
+  expect(history).toStrictEqual({ ...draft, item: history.item });
+  expect(await decryptItem(key, history.item)).toStrictEqual(page);
+  expect(await store.meta.get(marker)).toBeUndefined();
 });
