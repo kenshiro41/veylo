@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import * as v from "valibot";
 
-type Asset = { file: string; raw: number; gzip: number; brotli: number };
+export type Asset = { file: string; raw: number; gzip: number; brotli: number };
 
 const reportSchema = v.object({
   viewport: v.number(),
@@ -11,7 +11,7 @@ const reportSchema = v.object({
   assets: v.array(v.string()),
 });
 
-function totals(assets: Asset[]) {
+export function totals(assets: Asset[]) {
   return [".js", ".css"].map((extension) => {
     const selected = assets.filter(({ file }) => file.endsWith(extension));
     return {
@@ -57,19 +57,25 @@ function measureStages(assets: Asset[], initialPath?: string, editorPath?: strin
   };
 }
 
-const [directoryArg, initialPath, editorPath] = process.argv.slice(2);
-const directory = resolve(directoryArg ?? "apps/web/.cloudflare/output/v1/workers/default/assets");
-const files = [...new Bun.Glob("**/*.{js,css}").scanSync({ cwd: directory })].toSorted();
-if (files.length === 0) throw new Error("No JS or CSS assets found. Build first.");
+export function measureWebAssets(directory: string, initialPath?: string, editorPath?: string) {
+  const files = [...new Bun.Glob("**/*.{js,css}").scanSync({ cwd: directory })].toSorted();
+  if (files.length === 0) throw new Error("No JS or CSS assets found. Build first.");
 
-const assets = files.map((file) => {
-  const bytes = readFileSync(resolve(directory, file));
-  return {
-    file,
-    raw: bytes.length,
-    gzip: gzipSync(bytes).length,
-    brotli: brotliCompressSync(bytes).length,
-  };
-});
-const stages = initialPath || editorPath ? measureStages(assets, initialPath, editorPath) : null;
-console.log(JSON.stringify({ assets, totals: totals(assets), ...(stages && { stages }) }, null, 2));
+  const assets = files.map((file) => {
+    const bytes = readFileSync(resolve(directory, file));
+    return {
+      file,
+      raw: bytes.length,
+      gzip: gzipSync(bytes).length,
+      brotli: brotliCompressSync(bytes).length,
+    };
+  });
+  const stages = initialPath || editorPath ? measureStages(assets, initialPath, editorPath) : null;
+  return { assets, totals: totals(assets), ...(stages && { stages }) };
+}
+
+if (import.meta.main) {
+  const [directoryArg, initialPath, editorPath] = process.argv.slice(2);
+  const directory = resolve(directoryArg ?? "apps/web/.cloudflare/output/v1/workers/default/assets");
+  console.log(JSON.stringify(measureWebAssets(directory, initialPath, editorPath), null, 2));
+}

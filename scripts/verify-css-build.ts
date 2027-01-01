@@ -7,7 +7,7 @@ const record = v.object({
   scoped: v.pipe(v.string(), v.regex(/^_[A-Za-z0-9_-]{6}$/u)),
 });
 
-function readMappings(path: string) {
+export function readMappings(path: string): [string, string][] {
   const identities = new Map<string, string>();
   const owners = new Map<string, string>();
   for (const line of readFileSync(path, "utf8").trim().split("\n")) {
@@ -24,7 +24,7 @@ function readMappings(path: string) {
   return [...identities.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
-function emittedNames(directory: string, mappings: [string, string][]) {
+export function emittedNames(directory: string, mappings: [string, string][]) {
   const files = [...new Bun.Glob("**/*.{js,css}").scanSync({ cwd: directory })];
   const css = files
     .filter((file) => file.endsWith(".css"))
@@ -42,18 +42,31 @@ function emittedNames(directory: string, mappings: [string, string][]) {
   }));
 }
 
-const [firstAudit, firstClient, secondAudit, secondClient] = process.argv.slice(2);
-if (!firstAudit || !firstClient || !secondAudit || !secondClient) {
-  throw new Error("Usage: verify-css-build.ts FIRST_AUDIT FIRST_CLIENT SECOND_AUDIT SECOND_CLIENT");
+export function verifyCssBuild(
+  firstAudit: string,
+  firstClient: string,
+  secondAudit: string,
+  secondClient: string,
+) {
+  const first = readMappings(firstAudit);
+  const second = readMappings(secondAudit);
+  if (JSON.stringify(first) !== JSON.stringify(second))
+    throw new Error("CSS mappings differ across independent builds");
+  const firstNames = emittedNames(firstClient, first);
+  const secondNames = emittedNames(secondClient, second);
+  if (JSON.stringify(firstNames) !== JSON.stringify(secondNames))
+    throw new Error("Emitted CSS module class usage differs across builds");
+  const loading = firstNames.find(({ identity }) => identity === "src/ui/loading.module.css:loading");
+  if (!loading?.css || !loading.js) throw new Error("Loading class missing from client CSS or JS");
+  return { mappings: first, emitted: firstNames };
 }
-const first = readMappings(firstAudit);
-const second = readMappings(secondAudit);
-if (JSON.stringify(first) !== JSON.stringify(second))
-  throw new Error("CSS mappings differ across independent builds");
-const firstNames = emittedNames(firstClient, first);
-const secondNames = emittedNames(secondClient, second);
-if (JSON.stringify(firstNames) !== JSON.stringify(secondNames))
-  throw new Error("Emitted CSS module class usage differs across builds");
-const loading = firstNames.find(({ identity }) => identity === "src/ui/loading.module.css:loading");
-if (!loading?.css || !loading.js) throw new Error("Loading class missing from client CSS or JS");
-console.log(JSON.stringify({ mappings: first, emitted: firstNames }, null, 2));
+
+if (import.meta.main) {
+  const [firstAudit, firstClient, secondAudit, secondClient] = process.argv.slice(2);
+  if (!firstAudit || !firstClient || !secondAudit || !secondClient) {
+    throw new Error("Usage: verify-css-build.ts FIRST_AUDIT FIRST_CLIENT SECOND_AUDIT SECOND_CLIENT");
+  }
+  console.log(
+    JSON.stringify(verifyCssBuild(firstAudit, firstClient, secondAudit, secondClient), null, 2),
+  );
+}

@@ -280,6 +280,8 @@ jobs:
         run: bun audit
       - run: bun run test:mutation:runner
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.runtime == 'true' }}
+      - run: bun run test:scripts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.runtime == 'true' }}
       - run: bun run test:deploy
         if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.prepare.outputs.deploy == 'true' }}
       - run: bun run test:security-audit
