@@ -1,3 +1,4 @@
+import { parsePageQuery, pageFilterPredicate } from "@/application/pages/page-query";
 import { isMacPlatform } from "@/ui/keyboard-shortcuts";
 import { buildPageTree } from "@/ui/pages/page-tree-model";
 import {
@@ -101,6 +102,7 @@ function rankNodes(
   nodes: readonly { item: Item }[],
   context: {
     search: string;
+    include: (item: Item) => boolean;
     selectedId: string | null;
     recentRank: ReadonlyMap<string, number>;
     matchesSearch: (item: Item, search: string) => boolean;
@@ -109,6 +111,7 @@ function rankNodes(
   const { search, selectedId, recentRank, matchesSearch } = context;
   const ranked: RankedNode[] = [];
   for (const [treeOrder, { item }] of nodes.entries()) {
+    if (!context.include(item)) continue;
     if (search && !matchesSearch(item, search)) continue;
     const recentIndex = recentRank.get(item.id);
     ranked.push({
@@ -128,6 +131,7 @@ export function buildQuickOpenResults(input: {
   selectedId: string | null;
   recentIds: readonly string[];
   query: string;
+  updatedAt?: (id: string) => number | undefined;
   matchesSearch: (item: Item, search: string) => boolean;
   commands?: readonly QuickOpenCommand[];
 }): QuickOpenResult {
@@ -148,9 +152,11 @@ export function buildQuickOpenResults(input: {
   for (const item of items) {
     if (uncachedIds.has(item.id)) uncachedCount++;
   }
-  const search = parsed.search.toLowerCase();
+  const pageQuery = parsePageQuery(parsed.search);
+  const search = pageQuery.search.toLowerCase();
   const ranked = rankNodes(tree.nodes, {
     search,
+    include: pageFilterPredicate(pageQuery.filters, uncachedIds, input.updatedAt),
     selectedId,
     recentRank,
     matchesSearch,
@@ -163,7 +169,10 @@ export function buildQuickOpenResults(input: {
     current: item.id === selectedId,
     recent: recentRank.has(item.id),
   }));
-  const matchedCommands = parsed.search ? filterQuickOpenCommands(commands, parsed.search) : [];
+  const matchedCommands =
+    parsed.search && !pageQuery.filters.length
+      ? filterQuickOpenCommands(commands, parsed.search)
+      : [];
   return {
     mode: "pages",
     entries,

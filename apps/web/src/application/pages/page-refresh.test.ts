@@ -74,6 +74,7 @@ it("only advances versions beyond loaded pages without pending or dirty edits", 
       item,
       version,
       storedRevision: crypto.randomUUID(),
+      updatedAt: Date.now(),
       deleted: false,
     });
   }
@@ -134,6 +135,7 @@ it("prunes absent pages only through the sequence observed at read start", async
       item,
       version: 1,
       storedRevision: crypto.randomUUID(),
+      updatedAt: Date.now(),
       deleted: false,
       localSequence,
     });

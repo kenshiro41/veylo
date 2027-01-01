@@ -8,7 +8,13 @@ import {
   type CSSProperties,
   type ComponentProps,
 } from "react";
-import { useVault, matchesVaultPageSearch, pruneVaultPageSearch } from "@/application/vault.client";
+import { parsePageQuery, pageFilterPredicate } from "@/application/pages/page-query";
+import {
+  useVault,
+  vaultPageUpdatedAt,
+  matchesVaultPageSearch,
+  pruneVaultPageSearch,
+} from "@/application/vault.client";
 import { sameTreeItems, useVaultSelector } from "@/ui/hooks/use-vault-selector";
 import { usePageDrag } from "@/ui/pages/page-tree-drag";
 import { moveSibling, PageOrderMenu, PageTreeRowMenu } from "@/ui/pages/page-tree-menu.client";
@@ -125,12 +131,14 @@ function usePageTree({ query, favorites, tags, choose }: PageTreeProps) {
     const item = tree.pageById.get(event.currentTarget.value);
     if (item) choose(item);
   };
+  const parsed = parsePageQuery(search);
+  const include = pageFilterPredicate(parsed.filters, uncachedPages, vaultPageUpdatedAt);
   const visible = filterVisibleNodes(tree, {
     search,
     favorites,
     tags,
     collapsed,
-    matchesSearch: matchesVaultPageSearch,
+    matchesSearch: (item) => include(item) && matchesVaultPageSearch(item, parsed.search),
   });
   const selectedIndex = selected ? visible.findIndex((node) => node.item.id === selected) : -1;
   const currentItem = selectedIndex >= 0 ? visible[selectedIndex].item : undefined;

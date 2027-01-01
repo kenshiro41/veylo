@@ -69,6 +69,7 @@ export interface SealedVak {
 export interface LoadedPage {
   item: Item;
   storedRevision: string;
+  updatedAt: number;
   version: number;
   deleted: boolean;
   localSequence?: number;

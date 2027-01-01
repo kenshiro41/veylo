@@ -147,7 +147,7 @@ export class VaultReading {
     }
     const liveDoc = this.runtime.pageDocuments.get(row.id);
     if (liveDoc?.storedRevision === row.item.revisionId) {
-      syncLoadedFromDoc(this.runtime, liveDoc, row.version, existing?.localSequence);
+      syncLoadedFromDoc(this.runtime, liveDoc, row, existing?.localSequence);
       return true;
     }
     return false;
@@ -175,6 +175,7 @@ export class VaultReading {
     this.runtime.loadedPages.set(row.id, {
       item,
       storedRevision: row.item.revisionId,
+      updatedAt: row.item.updatedAt,
       version: row.version,
       deleted: row.item.deleted,
     });
@@ -198,7 +199,7 @@ export class VaultReading {
     }
     const page = this.mergeStoredPage(incoming);
     page.storedRevision = row.item.revisionId;
-    syncLoadedFromDoc(this.runtime, page, row.version);
+    syncLoadedFromDoc(this.runtime, page, row);
   }
 
   private mergeStoredPage(incoming: PageDocument) {
@@ -324,6 +325,7 @@ export class VaultReading {
     this.runtime.loadedPages.set(item.id, {
       item,
       storedRevision: encrypted.revisionId,
+      updatedAt: encrypted.updatedAt,
       version: previous?.version ?? 0,
       deleted,
       localSequence,
@@ -337,11 +339,8 @@ export class VaultReading {
     }
   };
 
-  recordLoadedVault = (
-    vaultId: string,
-    entries: { item: Item; storedRevision: string; version: number; deleted: boolean }[],
-  ) => {
-    this.runtime.loadedVaultId = vaultId;
+  recordLoadedVault = (welcome: Item, encrypted: EncryptedItem) => {
+    this.runtime.loadedVaultId = encrypted.vaultId;
     this.runtime.loadedGeneration = this.runtime.generation;
     this.runtime.loadedAccountGeneration = this.runtime.accountGeneration;
     this.runtime.loadedPages.clear();
@@ -349,10 +348,7 @@ export class VaultReading {
     this.runtime.displayedItems.clear();
     this.runtime.pageSearchIndex.clear();
     this.runtime.pageBacklinkIndex.clear();
-    for (const entry of entries) {
-      this.runtime.loadedPages.set(entry.item.id, entry);
-      if (!entry.deleted) this.runtime.displayedItems.set(entry.item.id, entry.item);
-    }
+    this.recordImportedPages(encrypted.vaultId, [welcome], [encrypted]);
   };
 
   recordImportedPages = (vaultId: string, pages: Item[], encrypted: EncryptedItem[]) => {
@@ -363,6 +359,7 @@ export class VaultReading {
       this.runtime.loadedPages.set(item.id, {
         item,
         storedRevision: stored.revisionId,
+        updatedAt: stored.updatedAt,
         version: 0,
         deleted: false,
       });

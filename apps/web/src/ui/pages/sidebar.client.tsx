@@ -18,6 +18,7 @@ import { type SidebarPanel } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { type Item } from "@veylo/core";
+import { PageFilters } from "./page-filters.client";
 import styles from "@/ui/pages/sidebar.module.css";
 
 type ButtonClick = NonNullable<ComponentProps<"button">["onClick"]>;
@@ -34,9 +35,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
   const [favorites, setFavorites] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const openWorkspaces = (origin: HTMLButtonElement) => panel("workspaces", origin);
-  const updateQuery: NonNullable<ComponentProps<"input">["onChange"]> = (e) =>
-    setQuery(e.target.value);
-  const clearQuery = () => setQuery("");
+
   const clearTags = () => setTags([]);
   const tagTriggerRef = useRef<HTMLButtonElement>(null);
   const allNotesRef = useRef<HTMLButtonElement>(null);
@@ -64,8 +63,7 @@ function useSidebarModel({ choose, panel }: { choose: (item: Item) => void; pane
     readOnly,
     openWorkspaces,
     query,
-    updateQuery,
-    clearQuery,
+    setQuery,
     favorites,
     showAllPages,
     toggleFavorites,
@@ -167,8 +165,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
     shared,
     openWorkspaces,
     query,
-    updateQuery,
-    clearQuery,
+    setQuery,
     favorites,
     showAllPages,
     toggleFavorites,
@@ -191,12 +188,7 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
   };
   return (
     <>
-      <SidebarHeader
-        openWorkspaces={openWorkspaces}
-        query={query}
-        updateQuery={updateQuery}
-        clearQuery={clearQuery}
-      >
+      <SidebarHeader openWorkspaces={openWorkspaces} query={query} setQuery={setQuery}>
         {children}
       </SidebarHeader>
       <div className={styles.scroll} data-testid="sidebar-scroll">
@@ -244,7 +236,14 @@ function Sidebar({ choose, panel, dark, toggleDark, children, settingsRef }: Sid
 
 export default Sidebar;
 
-function useSidebarSearch({ query, clearQuery }: { query: string; clearQuery: () => void }) {
+function useSidebarSearch({
+  query,
+  setQuery,
+}: {
+  query: string;
+  setQuery: (value: string) => void;
+}) {
+  const changeQuery = (e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchVisible = searchOpen || query.length > 0;
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -254,14 +253,14 @@ function useSidebarSearch({ query, clearQuery }: { query: string; clearQuery: ()
   }, [searchOpen]);
   const toggle = () => {
     if (searchVisible) {
-      clearQuery();
+      setQuery("");
       setSearchOpen(false);
       return;
     }
     setSearchOpen(true);
   };
   const clear = () => {
-    clearQuery();
+    setQuery("");
     setSearchOpen(true);
     inputRef.current?.focus();
   };
@@ -270,32 +269,31 @@ function useSidebarSearch({ query, clearQuery }: { query: string; clearQuery: ()
     event.preventDefault();
     event.stopPropagation();
     if (query) {
-      clearQuery();
+      setQuery("");
       return;
     }
     setSearchOpen(false);
     toggleRef.current?.focus();
   };
-  return { searchVisible, toggleRef, inputRef, toggle, clear, onKeyDown };
+  return { changeQuery, searchVisible, toggleRef, inputRef, toggle, clear, onKeyDown };
 }
 
 function SidebarHeader({
   openWorkspaces,
   query,
-  updateQuery,
-  clearQuery,
+  setQuery,
   children,
 }: {
   openWorkspaces: (origin: HTMLButtonElement) => void;
   query: string;
-  updateQuery: NonNullable<ComponentProps<"input">["onChange"]>;
-  clearQuery: () => void;
+  setQuery: (query: string) => void;
   children: ReactNode;
 }) {
-  const { searchVisible, toggleRef, inputRef, toggle, clear, onKeyDown } = useSidebarSearch({
-    query,
-    clearQuery,
-  });
+  const { changeQuery, searchVisible, toggleRef, inputRef, toggle, clear, onKeyDown } =
+    useSidebarSearch({
+      setQuery,
+      query,
+    });
   return (
     <div className={styles.header} data-testid="sidebar-header">
       <div className={styles.workspaceBar}>
@@ -314,27 +312,29 @@ function SidebarHeader({
       </div>
       {searchVisible && (
         <div id="sidebar-search-panel" className={styles.searchRow}>
-          <div className={styles.search} data-testid="sidebar-search">
-            <Icon name="search" size={14} />
-            <input
-              ref={inputRef}
-              aria-label="ページを検索"
-              value={query}
-              onChange={updateQuery}
-              onKeyDown={onKeyDown}
-              placeholder="検索する…"
-            />
-            {query && (
-              <button
-                type="button"
-                className={styles.searchClear}
-                aria-label="検索をクリア"
-                onClick={clear}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            )}
-          </div>
+          <PageFilters query={query} setQuery={setQuery}>
+            <div className={styles.search} data-testid="sidebar-search">
+              <Icon name="search" size={14} />
+              <input
+                ref={inputRef}
+                aria-label="ページを検索"
+                value={query}
+                onChange={changeQuery}
+                onKeyDown={onKeyDown}
+                placeholder="検索する…"
+              />
+              {query && (
+                <button
+                  type="button"
+                  className={styles.searchClear}
+                  aria-label="検索をクリア"
+                  onClick={clear}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </div>
+          </PageFilters>
         </div>
       )}
     </div>

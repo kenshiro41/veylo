@@ -6,6 +6,7 @@ import {
   isWorkspaceReadOnly,
   lockVault,
   matchesVaultPageSearch,
+  vaultPageUpdatedAt,
   updatePage,
   useVault,
 } from "@/application/vault.client";
@@ -220,6 +221,7 @@ export function VaultQuickOpenDialog({
       recentIds={recentIds}
       commands={model.commands}
       matchesSearch={matchesVaultPageSearch}
+      updatedAt={vaultPageUpdatedAt}
       onSelect={model.handleSelect}
       onExecuteCommand={model.handleExecuteCommand}
       close={close}

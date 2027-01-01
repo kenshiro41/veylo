@@ -2,9 +2,9 @@ import { type VaultState, useVault } from "@/application/vault-state.client";
 import { type Item } from "@veylo/core";
 
 const EMPTY_TAGS: string[] = [];
-const sortedTagsCache = new WeakMap<Item[], string[]>();
+const sortedTagsCache = new WeakMap<readonly Item[], string[]>();
 
-export function sortedTags(items: Item[]): string[] {
+export function sortedTags(items: readonly Item[]): string[] {
   if (items.length === 0) return EMPTY_TAGS;
   const cached = sortedTagsCache.get(items);
   if (cached) return cached;

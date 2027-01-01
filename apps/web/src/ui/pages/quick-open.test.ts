@@ -107,6 +107,52 @@ it("opens via Ctrl+K, Cmd+K, and topbar button, searches via PageSearchIndex, na
   await expect.element(dialog).not.toBeInTheDocument();
 });
 
+it("toggles favorites by keyboard and combines body search with local page filters", async () => {
+  await workspace();
+  const from = new Date().toLocaleDateString("sv-SE");
+  await save({
+    ...createItem(),
+    title: "Gamma",
+    favorite: true,
+    tags: ["work"],
+    blocks: [
+      { type: "paragraph", content: "Quarterly budget" },
+      { type: "file", props: { url: `veylo-file:${crypto.randomUUID()}`, name: "budget.pdf" } },
+    ],
+  });
+
+  await userEvent.keyboard("{Control>}k{/Control}");
+  const dialog = page.getByRole("dialog", { name: "ページへ移動" });
+  const search = dialog.getByRole("combobox", { name: "移動先のページを検索" });
+  const options = dialog.getByRole("listbox").getByRole("option");
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Tab}{Enter}{Tab}");
+  const favorite = dialog.getByRole("button", { name: "お気に入り", exact: true });
+  await expect.element(favorite).toHaveFocus();
+  await userEvent.keyboard(" ");
+  await expect.element(options).toHaveLength(2);
+  await expect.element(dialog.getByRole("option", { name: /Beta/ })).not.toBeInTheDocument();
+  await userEvent.keyboard(" ");
+  await expect.element(options).toHaveLength(3);
+
+  await dialog.getByLabelText("タグを追加").selectOptions("work");
+  await dialog.getByRole("button", { name: "添付あり" }).click();
+  await dialog.getByLabelText("更新日（開始）").fill(from);
+  await expect.element(search).toHaveValue(`tag:work has:attachment from:${from}`);
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Gamma/);
+  await dialog.getByRole("button", { name: "#work を解除" }).click();
+  await expect.element(search).toHaveValue(`has:attachment from:${from}`);
+
+  const to = new Date().toLocaleDateString("sv-SE");
+  const filters = `tag:work has:attachment is:favorite from:${from} to:${to}`;
+  await search.fill(`quarterly ${filters}`);
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Gamma/);
+  await search.fill(`quarterly ${filters.replace("tag:work", "tag:personal")}`);
+  await expect.element(options).toHaveLength(0);
+});
+
 it("opens Quick Open from an un-selected BlockNote cursor but preserves Ctrl+K link creation when text is selected", async () => {
   await workspace();
   const editor = page.getByLabelText("ページ本文");

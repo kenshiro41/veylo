@@ -276,9 +276,7 @@ export class VaultCreation {
     this.runtime.generation++;
     page.storedRevision = encrypted.revisionId;
     this.runtime.pageDocuments.set(welcome.id, page);
-    this.actions.reading.recordLoadedVault(encrypted.vaultId, [
-      { item: welcome, storedRevision: encrypted.revisionId, version: 0, deleted: false },
-    ]);
+    this.actions.reading.recordLoadedVault(welcome, encrypted);
     set({
       bundle: result.bundle,
       accountId: result.session?.userId ?? result.bundle.id,

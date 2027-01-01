@@ -391,6 +391,13 @@ it("updates search index on local edits, sync body hydration, and deletes, and c
     .toMatchTextContent(/Edited Alpha/);
   expect(runtime.pageSearchIndex.size).toBeGreaterThan(0);
 
+  await search.fill("local-edit-token tag:edited-tag no:attachment");
+  await expect
+    .element(page.getByRole("navigation", { name: "ページ一覧" }))
+    .toMatchTextContent(/Edited Alpha/);
+  await search.fill("local-edit-token tag:edited-tag has:attachment");
+  await expect.element(status).toHaveTextContent("見つかりませんでした");
+
   // Sync / uncached body arrival replaces Item ref and matches immediately
   await search.fill("hydrated-sync-body");
   await expect.element(status).toHaveTextContent("見つかりませんでした");

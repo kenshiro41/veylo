@@ -161,6 +161,7 @@ const meta = {
     selectedId: "page-root",
     recentIds: ["page-recent", "page-root"],
     commands: defaultCommands,
+    updatedAt: () => new Date(2026, 3, 1).getTime(),
     matchesSearch: matchesPageSearch,
     onSelect: fn(),
     onExecuteCommand: fn(),
@@ -171,7 +172,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "キーボード中心のクイックページ移動・コマンドパレット。最近開いたページ・お気に入り・階層パス・`>` コマンド実行・権限によるコマンド制御・IME 制御を確認する。",
+          "キーボード中心のクイックページ移動・コマンドパレット。更新日・タグ・添付・お気に入り・ロックの絞り込み、最近開いたページ・お気に入り・階層パス・`>` コマンド実行・権限によるコマンド制御・IME 制御を確認する。",
       },
     },
   },

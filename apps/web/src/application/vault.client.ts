@@ -226,6 +226,10 @@ export async function verifyWorkspaceDeviceCode(
   await syncNow();
 }
 
+export function vaultPageUpdatedAt(id: string) {
+  return runtime.loadedPages.get(id)?.updatedAt;
+}
+
 export function matchesVaultPageSearch(item: Item, search: string): boolean {
   if (!search) return true;
   const state = useVault.getState();

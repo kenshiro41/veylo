@@ -183,14 +183,15 @@ export function readDisplayedBase(runtime: VaultRuntime, id: string): Item | und
 export function syncLoadedFromDoc(
   runtime: VaultRuntime,
   page: PageDocument,
-  version: number,
+  row: LocalItem,
   localSequence?: number,
 ) {
   const crdt = requireValue(runtime.crdt);
   runtime.loadedPages.set(page.id, {
     item: crdt.readPage(page),
+    updatedAt: row.item.updatedAt,
     storedRevision: page.storedRevision ?? page.base,
-    version,
+    version: row.version,
     deleted: crdt.pageDeleted(page),
     ...(localSequence !== undefined ? { localSequence } : {}),
   });

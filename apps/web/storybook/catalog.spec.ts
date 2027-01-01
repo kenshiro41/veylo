@@ -370,6 +370,12 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog).toBeVisible();
       await expect(search).toBeFocused();
       await checkAccessibility(page);
+      const filters = dialog.getByRole("button", { name: "絞り込み", exact: true });
+      await filters.click();
+      await expect(dialog.getByLabel("更新日（開始）")).toBeVisible();
+      await checkAccessibility(page);
+      await filters.click();
+      await search.focus();
 
       await search.dispatchEvent("compositionstart");
       await search.fill("該当なし");

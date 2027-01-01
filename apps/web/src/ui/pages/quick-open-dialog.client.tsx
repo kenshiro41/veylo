@@ -29,6 +29,7 @@ import { type PanelFocus } from "@/ui/panel";
 import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import { type Item } from "@veylo/core";
+import { PageFilters } from "./page-filters.client";
 import styles from "@/ui/pages/quick-open-dialog.module.css";
 
 export type QuickOpenFocusBehavior = "restore" | "editor" | "none";
@@ -39,6 +40,7 @@ type QuickOpenDialogProps = {
   selectedId?: string | null;
   recentIds?: readonly string[];
   commands?: readonly QuickOpenCommand[];
+  updatedAt?: (id: string) => number | undefined;
   matchesSearch: (item: Item, search: string) => boolean;
   onSelect: (id: string) => void;
   onExecuteCommand?: (id: QuickOpenCommandId) => QuickOpenFocusBehavior | void;
@@ -247,6 +249,7 @@ function useQuickOpenDialogModel(props: Omit<QuickOpenDialogProps, "close">) {
     recentIds: props.recentIds ?? EMPTY_RECENT,
     commands: availableCommands,
     query,
+    updatedAt: props.updatedAt,
     matchesSearch: props.matchesSearch,
   });
 
@@ -296,6 +299,8 @@ function useQuickOpenDialogModel(props: Omit<QuickOpenDialogProps, "close">) {
 }
 
 function QuickOpenSearchArea(props: {
+  items: readonly Item[];
+  commandsOnly: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
   combobox: ReturnType<typeof useComboboxStore>;
   query: string;
@@ -310,30 +315,37 @@ function QuickOpenSearchArea(props: {
 }) {
   return (
     <ComboboxProvider store={props.combobox}>
-      <div className={styles.searchBar}>
-        <Icon name="search" size={14} />
-        <Combobox
-          ref={props.inputRef}
-          aria-label="移動先のページを検索"
-          placeholder="ページやコマンドを検索（> でコマンド）…"
-          autoSelect="always"
-          className={styles.searchInput}
-          onCompositionStart={props.startComposition}
-          onCompositionEnd={props.endComposition}
-          onBlur={props.endComposition}
-          onKeyDown={props.handleInputKeyDown}
-        />
-        {props.query && (
-          <button
-            type="button"
-            className={styles.searchClear}
-            aria-label="検索をクリア"
-            onClick={props.clearQuery}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        )}
-      </div>
+      <PageFilters
+        items={props.items}
+        disabled={props.commandsOnly}
+        query={props.query}
+        setQuery={props.combobox.setInputValue}
+      >
+        <div className={styles.searchBar}>
+          <Icon name="search" size={14} />
+          <Combobox
+            ref={props.inputRef}
+            aria-label="移動先のページを検索"
+            placeholder="検索（> でコマンド）"
+            autoSelect="always"
+            className={styles.searchInput}
+            onCompositionStart={props.startComposition}
+            onCompositionEnd={props.endComposition}
+            onBlur={props.endComposition}
+            onKeyDown={props.handleInputKeyDown}
+          />
+          {props.query && (
+            <button
+              type="button"
+              className={styles.searchClear}
+              aria-label="検索をクリア"
+              onClick={props.clearQuery}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </div>
+      </PageFilters>
       <ComboboxList aria-label="移動先のページ" className={styles.list}>
         <QuickOpenResultsList
           entries={props.entries}
@@ -379,6 +391,8 @@ export function QuickOpenDialog(props: QuickOpenDialogProps) {
           <DialogDismiss render={<IconButton name="close" size="row" label="閉じる" />} />
         </div>
         <QuickOpenSearchArea
+          items={props.items}
+          commandsOnly={model.results.mode === "commands"}
           inputRef={model.inputRef}
           combobox={model.combobox}
           query={model.query}

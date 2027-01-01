@@ -6,7 +6,8 @@ import { useVault, type VaultRuntime } from "@/application/vault-state.client";
 import { decryptItem, itemKey } from "@veylo/crypto";
 import { navigationEventSchema, requireValue } from "@veylo/shared";
 import { withSyncLock } from "@veylo/sync";
-import { attachmentIds, offlineCache } from "./offline-cache.client";
+import { attachmentIds } from "./attachment-ids";
+import { offlineCache } from "./offline-cache.client";
 
 type Availability = "missing" | "stale" | "partial" | "ready";
 type Scope = ReturnType<VaultOffline["capture"]>;
