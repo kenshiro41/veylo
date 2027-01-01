@@ -2,6 +2,7 @@ import * as v from "valibot";
 import {
   type Attachment,
   type Mutation,
+  type SyncEvent,
   type Workspace,
   accountPasskeysSchema,
   compromiseStatusSchema,
@@ -278,6 +279,8 @@ export const api = {
       },
     },
     sync: {
+      replaceRevision: async (event: SyncEvent, previous: { keyVersion: number; iv: string }) =>
+        v.parse(v.literal(event.cursor), await request("/sync", { event, previous }, "PUT")),
       pull: async (cursor: SyncCursor, workspaceId?: SyncWorkspace) => {
         const path = workspaceId
           ? `/sync?workspace=${workspaceId}&cursor=${cursor}`

@@ -1,7 +1,8 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { D1ItemRepository } from "@veylo/db";
-import { idSchema, mutationSchema, requireValue } from "@veylo/shared";
+import { D1ItemRepository, replacePersonalRevision } from "@veylo/db";
+import { PQ_REVIEW, eventSchema, idSchema, mutationSchema, requireValue } from "@veylo/shared";
 import { syncCursorSchema, syncStreamSchema, syncWorkspaceSchema } from "@veylo/shared/requests";
 import { currentSession, type AppEnv, type Ctx, accounts } from "../context";
 import { checkEdgeLimit } from "../http/request-middleware";
@@ -50,6 +51,26 @@ syncRoutes.get("/api/sync", async (c) => {
   logPull();
   return c.json(page);
 });
+if (PQ_REVIEW) {
+  syncRoutes.put("/api/sync", async (c) => {
+    await limitTransfer(c);
+    const { event, previous } = v.parse(
+      v.strictObject({
+        event: eventSchema,
+        previous: v.strictObject({
+          keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+          iv: v.pipe(v.string(), v.length(16)),
+        }),
+      }),
+      await c.req.json(),
+    );
+    if (!(await replacePersonalRevision(c.env.DB, currentSession(c), event, previous))) {
+      throw new HTTPException(409, { message: "KEY_CONFLICT" });
+    }
+    return c.json(event.cursor);
+  });
+}
+
 syncRoutes.post("/api/sync", async (c) => {
   await limitTransfer(c);
   const mutation = v.parse(mutationSchema, await c.req.json());

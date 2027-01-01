@@ -268,6 +268,7 @@ export class VaultSyncTransport {
     if (PQ_REVIEW && !shared) {
       const migrating = await resumePqNotes(
         {
+          history: api.v1.sync,
           store,
           vaultId,
           version,

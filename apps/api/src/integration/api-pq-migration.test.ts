@@ -3,6 +3,7 @@ import { tokenHash } from "@veylo/auth";
 import {
   decryptAccountDisplayName,
   encryptAccountDisplayName,
+  reencryptRevision,
   decryptItem,
   newWorkspace,
   workspaceKeyBytes,
@@ -314,6 +315,47 @@ async function setupMigrationScenario(name?: string) {
     legacyKeys,
   };
 }
+
+it("replaces only historical personal ciphertext with the current suite and exact prior generation", async () => {
+  const { db, userId, original, next, body, update, cookie, sessionHash } =
+    await setupMigrationScenario();
+  const repo = new D1ItemRepository(d1, sessionHash);
+  const vault = original.bundle.vaults[0];
+  const old = requireValue(original.keys.get(vault.id));
+  const id = crypto.randomUUID();
+  for (const baseVersion of [0, 1]) {
+    const item = await encryptItem(old, vault.id, 1, id, { baseVersion });
+    await repo.push(userId, { id: item.revisionId, item, baseVersion });
+  }
+  const [first, last] = (await repo.pull(userId, 0)).events;
+  const key = requireValue((await unlockWithAccessKey(next.bundle, next.vakBytes)).get(vault.id));
+  const request = async (event: typeof first, iv = event.item.content.iv) =>
+    call(
+      "/sync",
+      {
+        event: { ...event, item: await reencryptRevision(old, key, 2, event.item) },
+        previous: { keyVersion: 1, iv },
+      },
+      "PUT",
+      { Cookie: `veylo_session=${cookie}` },
+    );
+  expect((await request(first)).status).toBe(409);
+  expect((await update(body)).status).toBe(200);
+  expect((await request(last)).status).toBe(409);
+  expect((await request(first, last.item.content.iv)).status).toBe(409);
+  expect(await result(await request(first))).toStrictEqual({ status: 200, body: first.cursor });
+  expect((await request(first)).status).toBe(409);
+  const page = await repo.pull(userId, 0);
+  expect(page.events).toHaveLength(2);
+  expect(page.events[1]).toStrictEqual(last);
+  const saved = page.events[0];
+  expect(saved).toStrictEqual({ ...first, item: saved.item });
+  expect(await decryptItem(key, saved.item)).toStrictEqual({ baseVersion: 0 });
+  await expect(decryptItem(old, saved.item)).rejects.toThrow(
+    expect.objectContaining({ name: "OperationError" }),
+  );
+  expect((await db.account(userId))?.minDeviceSuite).toBe(2);
+});
 
 it("binds the display name to the signed rotation and preserves concurrent profile changes", async () => {
   const ctx = await setupMigrationScenario("移行前");

@@ -202,7 +202,7 @@ async function pushMutation(
 function inScope(bundle: KeyBundle | undefined, vaultId: string | undefined, id: string) {
   return vaultId ? id === vaultId : !bundle || bundle.vaults.some((vault) => vault.id === id);
 }
-function assertCursor(page: Awaited<ReturnType<SyncTransport["pull"]>>, cursor: number) {
+export function assertCursor(page: Awaited<ReturnType<SyncTransport["pull"]>>, cursor: number) {
   if (page.cursor < cursor || (page.more && page.cursor === cursor)) {
     throw new Error("同期カーソルの巻き戻しを検出しました");
   }
