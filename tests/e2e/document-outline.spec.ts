@@ -1,8 +1,56 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createVault, registerFixtureHooks } from "../fixtures/browser/veylo.fixture";
+import { requireValue } from "../fixtures/required";
 
 registerFixtureHooks();
+
+const HEADING_SCROLL_PADDING_PX = 16;
+
+async function measureOutlineHeadingAnchorTop(heading: Locator): Promise<number | null> {
+  return heading.evaluate((element) => {
+    const headingId = element.closest("[data-id]")?.getAttribute("data-id");
+    if (!headingId) return null;
+    const anchor = Array.from(document.querySelectorAll<HTMLElement>("[data-id]")).find(
+      (candidate) => candidate.dataset.id === headingId,
+    );
+    return anchor ? anchor.getBoundingClientRect().top : null;
+  });
+}
+
+async function waitForHeadingAtScrollTarget(page: Page, heading: Locator, topbar: Locator) {
+  const targetDistance = async () => {
+    const anchorTop = await measureOutlineHeadingAnchorTop(heading);
+    const topbarBox = await topbar.boundingBox();
+    if (anchorTop === null || !topbarBox) return Number.POSITIVE_INFINITY;
+    const targetTop = topbarBox.y + topbarBox.height + HEADING_SCROLL_PADDING_PX;
+    return Math.abs(anchorTop - targetTop);
+  };
+  await expect.poll(targetDistance).toBeLessThanOrEqual(2);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let previousY = window.scrollY;
+        let stableFrames = 0;
+        const check = () => {
+          if (window.scrollY === previousY) {
+            stableFrames += 1;
+          } else {
+            previousY = window.scrollY;
+            stableFrames = 0;
+          }
+          if (stableFrames >= 2) resolve();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+  );
+  expect(await targetDistance()).toBeLessThanOrEqual(2);
+  const topbarBox = requireValue(await topbar.boundingBox());
+  const targetTop = topbarBox.y + topbarBox.height + HEADING_SCROLL_PADDING_PX;
+  const headingTop = requireValue(await heading.boundingBox()).y;
+  expect(headingTop).toBeGreaterThanOrEqual(targetTop);
+}
 
 async function populateLongDocumentWithHeadings(page: Page) {
   const editor = page.getByRole("textbox", { name: "ページ本文" });
@@ -24,7 +72,7 @@ async function populateLongDocumentWithHeadings(page: Page) {
 
   await page.keyboard.type("### 検証手順");
   await page.keyboard.press("Enter");
-  for (let index = 0; index < 10; index++) {
+  for (let index = 0; index < 20; index++) {
     await page.keyboard.type(`検証段落 ${index + 1} — 動作確認と回帰テストの記録。`);
     await page.keyboard.press("Enter");
   }
@@ -82,14 +130,12 @@ for (const theme of ["light", "dark"] as const) {
       // Click H3 to scroll into view and highlight it.
       await h3Btn.click();
       await expect(h3Btn).toHaveAttribute("aria-current", "location");
-      await expect
-        .poll(async () => {
-          const box = await page
-            .getByRole("heading", { name: "検証手順", exact: true })
-            .boundingBox();
-          return box ? box.y : -9999;
-        })
-        .toBeGreaterThanOrEqual(40);
+      await waitForHeadingAtScrollTarget(
+        page,
+        page.getByRole("heading", { name: "検証手順", exact: true }),
+        page.locator('[data-testid="topbar"]'),
+      );
+      await expect(h3Btn).toHaveAttribute("aria-current", "location");
 
       // Manual scroll to H2 updates active heading highlight.
       await page.evaluate(() => {
@@ -173,13 +219,10 @@ test.describe("モバイルのフローティングアウトラインパネル",
 
     await h3Btn.tap();
     await expect(panel).toBeHidden();
-    await expect
-      .poll(async () => {
-        const headingBox = await page
-          .getByRole("heading", { name: "検証手順", exact: true })
-          .boundingBox();
-        return headingBox ? headingBox.y : -9999;
-      })
-      .toBeGreaterThanOrEqual(36);
+    await waitForHeadingAtScrollTarget(
+      page,
+      page.getByRole("heading", { name: "検証手順", exact: true }),
+      page.locator('[data-testid="topbar"]'),
+    );
   });
 });

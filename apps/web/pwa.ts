@@ -126,16 +126,17 @@ function isReferencedOutside(
   return false;
 }
 
-/** Split emoji locale chunks (except ja/en) imported exclusively by emoji-data into optional assets. */
+/** Keep offline editing assets required. Camera approval needs a live server challenge. */
 export function partitionPrecacheAssets(
   clientDir: string,
   assetFiles: readonly string[],
 ): { required: string[]; optional: string[] } {
   const { emojiChunks, candidates } = readEmojiOptionalCandidates(clientDir, assetFiles);
-  if (candidates.size === 0) {
-    return { required: [...assetFiles].toSorted(), optional: [] };
-  }
-  const optional = new Set<string>();
+  const optional = new Set(
+    assetFiles.filter((file) =>
+      /^\/assets\/device-approval-camera\.client-[\w-]+\.js$/u.test(file),
+    ),
+  );
   for (const candidate of candidates) {
     const basename = candidate.slice("/assets/".length);
     if (!isReferencedOutside(clientDir, assetFiles, emojiChunks, basename)) {

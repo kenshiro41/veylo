@@ -71,6 +71,33 @@ export async function encryptItem(
     ...(navigation ? { navigation } : {}),
     deleted,
   };
+  return sealItem(vmk, meta, value);
+}
+
+export async function reencryptRevision(
+  oldKey: CryptoKey,
+  newKey: CryptoKey,
+  keyVersion: number,
+  item: EncryptedItem,
+) {
+  if (keyVersion <= item.keyVersion) throw new Error("移行先の鍵世代が不正です");
+  const value = await decryptItem(oldKey, item);
+  const meta = { ...item, keyVersion };
+  if (item.navigation) {
+    const metadata = await decryptPageMetadata(oldKey, { ...item, navigation: item.navigation });
+    meta.navigation = {
+      ...(await encryptPageMetadata(newKey, meta, metadata, item.navigation.purged)),
+      ...(item.navigation.purged ? { purged: true as const } : {}),
+    };
+  }
+  return sealItem(newKey, meta, value);
+}
+
+async function sealItem(
+  vmk: CryptoKey,
+  meta: Omit<EncryptedItem, "wrappedKey" | "content">,
+  value: unknown,
+) {
   const raw = random();
   let payload: Uint8Array | undefined;
   try {
