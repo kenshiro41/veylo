@@ -47,7 +47,7 @@ function profileSyncMessage(status: ProfileSyncStatus | undefined): string {
   if (status.state === "offline") {
     return "オフラインのため、共有ワークスペースへのプロフィール反映は再接続後に自動で行われます";
   }
-  return `一部の共有ワークスペース（${status.failedCount}件）へのプロフィール反映が保留中です。再接続または次回の同期で自動的に再試行されます`;
+  return `一部の共有ワークスペース（${status.failedCount}件）へのプロフィール反映が保留中です。再接続または次回の同期で自動的に再試行されます。`;
 }
 
 function useAccountDisplayNameForm(currentName: string) {

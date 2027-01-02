@@ -278,9 +278,9 @@ export function AlignmentItems({
 }
 
 const MEDIA_WIDTH_PRESETS: readonly { ratio: MediaWidthRatio; label: string }[] = [
-  { ratio: 0.5, label: "小 (50%)" },
-  { ratio: 0.75, label: "中 (75%)" },
-  { ratio: 1, label: "全幅 (100%)" },
+  { ratio: 0.5, label: "小（50%）" },
+  { ratio: 0.75, label: "中（75%）" },
+  { ratio: 1, label: "全幅（100%）" },
 ];
 
 function useMediaWidthAction(editor: VeyloEditor, blockId: string, ratio: MediaWidthRatio) {

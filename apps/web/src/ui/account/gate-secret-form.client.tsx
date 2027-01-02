@@ -95,7 +95,7 @@ export function SecretForm({
             <input
               value={passkeyName}
               onChange={changePasskeyName}
-              placeholder="例: 仕事用メモ"
+              placeholder="例: 仕事用"
               maxLength={100}
               disabled={busy}
             />

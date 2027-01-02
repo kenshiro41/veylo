@@ -705,7 +705,7 @@ it.for([
   },
   {
     reason: "offline",
-    expectedError: "Session verification unavailable",
+    expectedError: "セッションを確認できませんでした。通信状況を確認して再試行してください",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi
         .fn(() => {
@@ -718,7 +718,7 @@ it.for([
   },
   {
     reason: "503",
-    expectedError: "Session verification unavailable",
+    expectedError: "セッションを確認できませんでした。通信状況を確認して再試行してください",
     makeProbe: (session: Session, markVerified: () => void) =>
       vi
         .fn(() => {
@@ -789,7 +789,9 @@ it("refuses to retry queued edits when the session probe detects a changed accou
     "fetch",
     createSessionProbeSyncFetch(probe, events, () => false),
   );
-  await expect(syncNow()).rejects.toThrow("Session verification unavailable");
+  await expect(syncNow()).rejects.toThrow(
+    "セッションを確認できませんでした。通信状況を確認して再試行してください",
+  );
   expect(useVault.getState()).toMatchObject({ phase: "open", session });
   expect(await currentDb().queue.toArray()).toStrictEqual(queued);
   await expect(syncNow()).rejects.toMatchObject({ status: 401 });

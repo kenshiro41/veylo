@@ -143,10 +143,10 @@ function SetupControls({
   }
   return (
     <>
-      {phase.kind === "checking" && <output>安全確認中…</output>}
+      {phase.kind === "checking" && <output>安全確認をしています…</output>}
       {phase.kind === "preparing" && (
         <>
-          <output>登録の準備中…</output>
+          <output>登録を準備しています…</output>
           <Button label="登録準備を中止" onClick={cancelPreparation} />
         </>
       )}

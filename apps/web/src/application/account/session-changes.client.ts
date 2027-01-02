@@ -12,7 +12,11 @@ export async function withSessionProbe<T>(source: "sync" | "socket", probe: () =
     SESSION_LOCK,
     { mode: "shared", ifAvailable: source === "sync" },
     (lock) => {
-      if (!lock) throw new TypeError("Session change in progress");
+      if (!lock) {
+        throw new TypeError(
+          "アカウントまたはセッションの切り替え中です。しばらく待ってから再試行してください",
+        );
+      }
       return probe();
     },
   );
@@ -50,7 +54,9 @@ export function sessionChanged(previous: Session | null, next: Session) {
 export async function verifyCurrentSession(session: Session | null, requireApproved: boolean) {
   const current = await api.v1.me().catch((cause: unknown) => {
     if (cause instanceof ApiError && cause.status === 401) throw cause;
-    throw new TypeError("Session verification unavailable", { cause });
+    throw new TypeError("セッションを確認できませんでした。通信状況を確認して再試行してください", {
+      cause,
+    });
   });
   if (!session || (requireApproved && !current.approved) || deviceScopeChanged(session, current)) {
     throw new ApiError(401, { error: "SESSION_CHANGED" });

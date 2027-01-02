@@ -207,15 +207,20 @@ function GeneralSettings({ open, close }: { open: (panel: Panel) => void; close:
       {!confirmDelete ? (
         <Button label="この端末のデータを削除" disabled={busy} onClick={startDelete} />
       ) : (
-        <div className={surface.actions}>
-          <Button
-            label="削除を確定"
-            variant="destructive"
-            busy={busy}
-            onClick={confirmDeleteLocal}
-          />
-          <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
-        </div>
+        <>
+          <p>
+            このアカウントの端末内データのみを削除します。同期済みのクラウドデータは残りますが、未同期の変更は失われます。
+          </p>
+          <div className={surface.actions}>
+            <Button
+              label="削除を確定"
+              variant="destructive"
+              busy={busy}
+              onClick={confirmDeleteLocal}
+            />
+            <Button label="キャンセル" disabled={busy} onClick={cancelDelete} />
+          </div>
+        </>
       )}
       {message && <Notice variant="success">{message}</Notice>}
       <SettingsInstallAction />

@@ -372,7 +372,7 @@ export class VaultLifecycle {
       this.assertSameScope(epoch, accountEpoch);
       set({
         error:
-          "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有メモを開くには所有者に確認してください",
+          "共有ワークスペースを開けなかったため、個人ワークスペースを開きました。共有ページを開くには所有者に確認してください",
       });
     }
     this.actions.transition.assertNotLocked(epoch);

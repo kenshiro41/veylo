@@ -91,6 +91,42 @@ const apiErrorMessages = new Map<string, string>([
     "RATE_LIMITER_REQUIRED",
     "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
   ],
+  ["AUTH_REQUIRED", "この操作にはパスキーでログインしてください"],
+  ["SESSION_EXPIRED", "セッションの有効期限が切れました。もう一度パスキーでログインしてください"],
+  ["FORBIDDEN", "この操作を実行する権限がありません"],
+  ["NOT_FOUND", "対象のデータが見つかりませんでした"],
+  ["ITEM_NOT_FOUND", "対象のページが見つかりませんでした"],
+  ["SESSION_NOT_FOUND", "指定されたセッションは見つかりませんでした"],
+  ["ERASURE_NOT_FOUND", "退会処理の情報が見つかりませんでした"],
+  ["CONFLICT", "データが別の操作と競合しました。最新の状態を確認して再試行してください"],
+  ["ERASURE_CONFLICT", "退会処理の状態が変更されました。処理状況を確認してください"],
+  ["ERASURE_IN_PROGRESS", "退会処理は既に進行中です。処理状況を確認してください"],
+  ["ERASURE_NOT_AUTHORIZED", "退会手続きの認証を確認できませんでした。やり直してください"],
+  ["IMMUTABLE_FILE", "同じIDの添付ファイルが既に存在するため上書きできません"],
+  [
+    "KEY_HISTORY_REGISTRATION_CONFLICT",
+    "鍵履歴の登録が競合しました。最新の状態を確認して再試行してください",
+  ],
+  ["MUTATION_REUSE", "同じ更新要求が既に処理されています。最新の状態を確認してください"],
+  ["SYNC_ROLLBACK", "同期データの巻き戻しを検出しました。最新の状態で同期し直してください"],
+  [
+    "INVALID_REQUEST",
+    "リクエストの内容が正しくありません。アプリを再読み込みして再試行してください",
+  ],
+  ["DUPLICATE_ATTACHMENT", "同じ添付ファイルが重複しています"],
+  [
+    "INVALID_WORKSPACE_CHECKPOINT",
+    "ワークスペースの認証状態を確認できませんでした。再試行してください",
+  ],
+  ["INVALID_WORKSPACE_KEY", "ワークスペースの共有鍵が正しくありません。同期後に再試行してください"],
+  ["VAULT_IDENTITY_MISMATCH", "保管庫の識別情報が一致しません。アカウントを確認してください"],
+  ["WORKSPACE_MISMATCH", "対象のワークスペースが一致しません。画面を更新して再試行してください"],
+  ["WEBSOCKET_REQUIRED", "リアルタイム同期への接続に失敗しました。再接続してください"],
+  [
+    "ATTACHMENT_STORAGE_MISSING",
+    "添付ファイルのデータを読み込めませんでした。しばらく待ってから再試行してください",
+  ],
+  ["REQUEST_FAILED", "サーバー側でエラーが発生しました。しばらく待ってから再試行してください"],
 ]);
 const validationMessages = new Set([
   "タグ名は40文字以内で入力してください。",
@@ -115,7 +151,11 @@ export const errorMessage = (error: unknown) => {
   }
   const message = error.code ? apiErrorMessages.get(error.code) : undefined;
   if (message) return message;
-  if (error.status === 401) return "同期にはパスキーでログインしてください";
-  if (error.status === 403) return "端末承認またはパスキーでの再認証が必要です";
+  if (error.status === 401) {
+    return "セッションが無効か期限切れです。もう一度パスキーでログインしてください";
+  }
+  if (error.status === 403) {
+    return "この操作を実行する権限がありません。端末承認またはパスキーでの再認証を確認してください";
+  }
   return `サーバーとの処理に失敗しました (${error.status})`;
 };

@@ -41,7 +41,13 @@ export const shares = {
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
-    if (!response.ok) throw new Error("共有を取得できません");
+    if (!response.ok) {
+      throw new Error(
+        response.status === 404
+          ? "共有ページが見つからないか、共有が終了しています"
+          : "共有ページを取得できませんでした。しばらく待ってから再試行してください",
+      );
+    }
     return v.parse(v.object({ envelope: envelopeSchema }), await response.json()).envelope;
   },
 };

@@ -124,7 +124,7 @@ function SidebarNav({
         onClick={showAll}
       >
         <Icon name="note" />
-        <span>すべてのメモ</span>
+        <span>すべてのページ</span>
         <PageCount />
       </button>
       <button
@@ -321,7 +321,7 @@ function SidebarHeader({
                 value={query}
                 onChange={changeQuery}
                 onKeyDown={onKeyDown}
-                placeholder="検索する…"
+                placeholder="ページを検索…"
               />
               {query && (
                 <button

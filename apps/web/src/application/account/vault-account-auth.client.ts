@@ -50,7 +50,7 @@ type ConnectedAccountResult = Omit<RegisteredCloudAccount, "bundle"> & {
 };
 
 const MISSING_GRANT_MESSAGE =
-  "この端末の鍵共有データがありません。復旧キーで保管庫を開いてください（次回からパスキーで開けます）";
+  "この端末の鍵共有データがありません。承認済み端末でこの端末を承認するか、復旧キーで保管庫を開いてください（次回からパスキーで開けます）";
 
 type ConnectedAccountPayload = ConnectedAccountResult & {
   store: LocalStore;
@@ -107,7 +107,8 @@ export class VaultAccountAuth {
     const store = this.runtime.requireStore();
     const accountEpoch = this.runtime.accountGeneration;
     const session = useVault.getState().session;
-    if (!session?.approved) throw new Error("同期にはパスキーでログインしてください");
+    if (!session) throw new Error("同期にはパスキーでログインしてください");
+    if (!session.approved) throw new Error("別の承認済み端末でこの端末を承認してください");
     if (await this.requiresApproval(store, session)) {
       throw new Error(APPROVAL_CONFIRMATION_REQUIRED);
     }

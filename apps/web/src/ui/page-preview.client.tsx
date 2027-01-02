@@ -176,7 +176,7 @@ function HeadingBlock({ block }: { block: Record<string, unknown> }) {
     props.level === 2 ? "h5" : typeof props.level === "number" && props.level >= 3 ? "h6" : "h4";
   return (
     <Heading className={styles.previewHeading}>
-      {props.isToggleable === true && <span>▾ 開閉見出し： </span>}
+      {props.isToggleable === true && <span>▾ 折りたたみ見出し：</span>}
       <Inline content={block.content} />
     </Heading>
   );
@@ -226,7 +226,7 @@ function TextBlock({
     case "toggleListItem":
       return (
         <div>
-          <span>▾ 開閉リスト： </span>
+          <span>▾ 折りたたみリスト：</span>
           {body}
         </div>
       );

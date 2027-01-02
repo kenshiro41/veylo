@@ -765,9 +765,9 @@ it("deletes targetPageId instead of the selected page and blocks deletion when t
       }),
     ),
   );
-  const dialog = page.getByRole("dialog", { name: "このページをゴミ箱に移動しますか？" });
-  await expect.element(dialog).toMatchTextContent(/「Sidebar Target」をゴミ箱に移動し/);
-  await dialog.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" });
+  await expect.element(dialog).toMatchTextContent(/「Sidebar Target」をゴミ箱へ移動し/);
+  await dialog.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(target);
 
@@ -783,7 +783,7 @@ it("deletes targetPageId instead of the selected page and blocks deletion when t
     ),
   );
   await expect
-    .element(page.getByRole("button", { name: "ゴミ箱に移動", exact: true }))
+    .element(page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }))
     .toBeDisabled();
   expect(mocks.remove).not.toHaveBeenCalled();
 });

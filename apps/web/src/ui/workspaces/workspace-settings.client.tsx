@@ -110,7 +110,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       />
       {dailyWorkspace && <DailyNoteSettings key={dailyWorkspace} />}
       <SectionHeading>ワークスペースを作成</SectionHeading>
-      <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
+      <p>ワークスペースごとにページを分けられます。作成後に他の人を招待できます。</p>
       <form onSubmit={handleSubmit}>
         <Field label="新しいワークスペース名">
           <input value={newName} onChange={handleChange} required maxLength={100} disabled={busy} />
