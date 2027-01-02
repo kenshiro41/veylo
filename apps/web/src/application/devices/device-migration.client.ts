@@ -103,6 +103,14 @@ export async function stagePqIdentity(store: LocalStore, previous: DeviceKeyPair
   });
 }
 
+export async function needsPqSuiteMigration(identity: DeviceKeyPair) {
+  return (
+    PQ_REVIEW &&
+    (identity.signPrivateKey.algorithm.name === "ECDSA" ||
+      (await api.v1.keys.get()).minimumSuite === 1)
+  );
+}
+
 async function migrationDigest(bundle: KeyBundle) {
   return encode(
     new Uint8Array(

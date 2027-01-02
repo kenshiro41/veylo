@@ -3,7 +3,7 @@ import {
   createGrantsForDevices,
   loadDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { stagePqIdentity, recordPqDispatch } from "@/application/devices/device-migration.client";
+import * as deviceMigration from "@/application/devices/device-migration.client";
 import {
   type DevicePin,
   devicePin,
@@ -36,7 +36,6 @@ import {
   type KeyBundle,
   type Envelope,
   requireValue,
-  PQ_REVIEW,
   recoveryChangeTranscript,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -81,7 +80,7 @@ export async function exchangeMigration(
   ) {
     throw new Error(recipientsChanged);
   }
-  const next = await stagePqIdentity(store, identity);
+  const next = await deviceMigration.stagePqIdentity(store, identity);
   return exchangeCode(store, { previous: identity, next }, mode, code);
 }
 const recipientsChanged =
@@ -153,14 +152,11 @@ async function resolveTargets(
       .filter((pin) => pin.id !== deviceId && !revokedIds.has(pin.id))
       .toSorted((a, b) => a.id.localeCompare(b.id)),
   ];
-  if (new Set(targets.map(({ id }) => id)).size !== targets.length)
+  if (new Set(targets.map(({ id }) => id)).size !== targets.length) {
     throw new Error(recipientsChanged);
-  if (
-    PQ_REVIEW &&
-    (identity.signPrivateKey.algorithm.name === "ECDSA" ||
-      (await api.v1.keys.get()).minimumSuite === 1)
-  ) {
-    const next = await stagePqIdentity(store, identity);
+  }
+  if (await deviceMigration.needsPqSuiteMigration(identity)) {
+    const next = await deviceMigration.stagePqIdentity(store, identity);
     return {
       identity: next,
       ...(await migrationTargets(store, userId, devicePin(next), targets.slice(1))),
@@ -404,7 +400,7 @@ export async function prepareRotationGrants(
   };
   assertRotationBodyLimit(body);
   if (previous) {
-    await recordPqDispatch(store, previous, identity, {
+    await deviceMigration.recordPqDispatch(store, previous, identity, {
       bundle,
       peers: recipients.migrationPeers,
       grant: grants[0],

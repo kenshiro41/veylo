@@ -90,9 +90,16 @@ it("rejects legacy writes without a suite but still permits logout", async () =>
   expect((await legacyPost("/logout")).status).toBe(200);
 });
 
-it.for([{ suite: 1 }, { suite: 2 }] as const)(
+it.for([
+  {
+    suite: 1,
+    derivePreviousRoot: async (key: string, userId: string) =>
+      (await deriveLegacyRecoveryAuthKeyPair(key, userId)).publicKey,
+  },
+  { suite: 2, derivePreviousRoot: deriveRecoveryPublicKey },
+] as const)(
   "upgrades a recovered PQ device with a suite $suite recovery root",
-  async ({ suite }) => {
+  async ({ suite, derivePreviousRoot }) => {
     env.RECOVERY_MANAGEMENT = "review";
     env.DB = d1;
     const recoveryKey = generateRecoveryKey();
@@ -109,10 +116,7 @@ it.for([{ suite: 1 }, { suite: 2 }] as const)(
       recoveryKey,
       nextRecoveryKey,
     });
-    const previousRecoveryPublicKey =
-      suite === 1
-        ? (await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId)).publicKey
-        : await deriveRecoveryPublicKey(recoveryKey, userId);
+    const previousRecoveryPublicKey = await derivePreviousRoot(recoveryKey, userId);
     const recoveryPublicKey = await deriveRecoveryPublicKey(nextRecoveryKey, userId);
     const credential = { id: crypto.randomUUID(), publicKey: "AAAA", counter: 0, transports: [] };
     await db.register({
