@@ -7,7 +7,7 @@
 1. **送信禁止データ**
    - メモのタイトル・本文・タグ・階層順序、復号済みデータ、マスターパスワード、復旧キー、VMK / VAK / KEK / 端末秘密鍵、セッショントークン、WebAuthn / Turnstile 応答、同期暗号文ペイロード、IndexedDB の保存内容は一切送信しません。
 2. **許可リスト方式のサニタイズ**
-   - 任意の `error.message`、生スタックトレース文字列、`cause`、SQL と引数、Cookie / token、ユーザー ID・ページ ID・セッション ID、暗号文・平文メモ、URL（パス内のワークスペース ID・ページ ID、クエリ文字列、フラグメント `#invite=...` / `#approve-device=...` / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信・出力対象から除外します。
+   - 任意の `error.message`、生スタックトレース文字列、`cause`、SQL と引数、Cookie / token、ユーザー ID・ページ ID・セッション ID、暗号文・平文メモ、URL（パス内のワークスペース ID・ページ ID、クエリ文字列、フラグメント `#invite=...` / `#v2.<requestId>.<secret>`（旧 `#approve-device=...`） / `#page=...` / `#file=...`）、`console` 出力、DOM 要素や入力値は機密混入を前提として送信・出力対象から除外します。
    - バックエンド・フロントエンドともに、固定の許可リストに登録された `operation`・`error_code`・`category`・`screen`、`app_version`、`environment`、ランダムな相関 ID（`correlation_id`）、および安全なバンドル内スタック位置情報のみを記録します。
    - フロントエンドのスタックトレースは `sanitizeStackFrames` と `before_send`（`sanitizePostHogEvent`）により、拡張機能（`chrome-extension://` 等）・クエリ・フラグメント・UUID を除去し、同一オリジンのビルド済みバンドルファイル名（`/assets/<chunk>.js` 等）、関数識別子、行番号・列番号（`lineno` / `colno`）のみを残します。ソース行本文（`context_line`）とローカル変数（`vars`）は送信しません。
 3. **行動追跡・リプレイの無効化**
@@ -18,14 +18,14 @@
 
 ## 2. バックエンド: Cloudflare Observability
 
-### Wrangler 設定
+### Cloudflare 設定
 
 | 環境 | 設定ファイル                                                          | `observability` 設定                                                                                                                             |
 | ---- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| dev  | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs.headSamplingRate: 1`、`traces.headSamplingRate: 1`                                             |
+| dev  | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs: { enabled: true, headSamplingRate: 1, invocationLogs: true }`、`traces.headSamplingRate: 1`   |
 | prod | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs: { enabled: true, headSamplingRate: 1, invocationLogs: true }`、`traces.headSamplingRate: 0.1` |
 
-`redact_query_string: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
+`redactQueryString: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
 
 ### 構造化ログのフィールドと分類
 
@@ -48,7 +48,7 @@
 
 - **エラー（`level: "error"`）および拒否・競合（`level: "warn"`）**: 100%（全件記録）。
 - **高頻度の正常系（`level: "info"` の `sync_pull` / `sync_push` / `ws_connect` / `ws_push` / `ws_read`）**: アプリケーション層で 5%（`0.05`）サンプリングし、同期 ACK 遅延（`duration_ms`）と `d1_writes` の分布を把握しつつログ量を抑えます。
-- **トレース（`traces`）**: 本番 `head_sampling_rate: 0.1`（10%）。
+- **トレース（`traces`）**: 本番 `traces.headSamplingRate: 0.1`（10%）。
 
 ## 3. フロントエンド: PostHog Error Tracking
 
@@ -134,6 +134,6 @@
 - 外部閲覧リンクは発行者ごとに有効なものを最大 100 件とし、添付を含めて通常の HTTP 本文上限を適用します。
 - 各 JSON の UTF-8 バイト数を最低 8 KiB として数えます。小さい変更でも行・索引・通知が増えるためです。操作者は全端末・全保管庫で合算し、共有では編集者本人と対象 workspace の両方に課します。所有者の個人枠は消費しません。1 人では共有枠の半分までで、複数人が合算で使い切る可能性は残ります。
 - 小さい編集は毎時最大 8,192 件、平均 64 KiB の履歴なら 1,024 件です。通常編集とオフライン復帰を許容しつつ、大きなスナップショットの連続保存を抑えます。Notion の展開上限 64 MiB は Base64 化だけで約 86 MiB になるため添付に広い枠を設けました。ページ変換後の増幅や長期の未送信分は複数時間にまたがり得ます。鍵変更後の再暗号化分も同じ順序で再送します。
-- HTTP は既存の IP 枠に加え、認証した利用者別に同期取得・保存・添付取得・登録を各 300 回/60 秒に分離します。同期 WS は端末横断で利用者別 300 フレーム/60 秒、端末承認 WS は従来の別枠です。拠点別の近似制限で、再送も試行として数えます。HTTP 通常・同期 WS は 1,100,000 B、添付 HTTP は 7,100,000 B までです。DO は本文を永続化しません。接続数だけでは配信負荷を判断できず、共有参加者が他の接続を締め出すためルーム一律の接続拒否は採用しません。
+- HTTP は既存の IP 枠に加え、認証した利用者別に同期取得・保存・添付取得・登録を各 300 回/60 秒に分離します。同期 WS は端末横断で利用者別 300 フレーム/60 秒、端末承認 WS は従来の別枠です。Cloudflare の PoP（拠点）ごとの近似制限であり、再送も試行として数えます。HTTP 通常・同期 WS は 1,100,000 B、添付 HTTP は 7,100,000 B までです。DO は本文を永続化しません。接続数だけでは配信負荷を判断できず、共有参加者が他の接続を締め出すためルーム一律の接続拒否は採用しません。
 - 新規保存の拒否は HTTP / WS の 429 `WRITE_BUDGET_EXCEEDED` です。既存ログの `error_code` を操作別・時間別に集計し、`RATE_LIMITED` と区別します。添付は `api_request`、履歴は `sync_push` / `ws_push` です。正時を越えて拒否が続く場合は日次確認を待たず、上記の D1・R2・DO 使用率、失敗率と増加傾向を照合し、容量確保や新規利用の抑制を判断します。個別 ID・オブジェクト名・本文をログに追加しません。
 - 警告だけでは急増に間に合わず、全員共通の書き込み停止は他の利用者の復帰を妨げます。各保存の確定時に局所的に制限し、累積容量は運用警告と管理者対応を継続します。時間境界を挟んだ連続使用、多数のアカウント、長期的な増加、課金枠の枯渇を防ぐ保証はありません。本番の容量・通知設定は #18、保存保持と棚卸しは #17、端末の空き容量は #250 の範囲です。

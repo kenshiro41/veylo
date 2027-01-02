@@ -18,7 +18,7 @@ import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { HeldWorkspaceDraftsNotice } from "@/ui/workspaces/workspace-held-drafts.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
-import { type Workspace } from "@veylo/shared";
+import { PQ_REVIEW, type Workspace } from "@veylo/shared";
 import { DailyNoteSettings } from "./daily-note-settings.client";
 import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import styles from "@/ui/primitives/surface.module.css";
@@ -110,7 +110,7 @@ export default function WorkspaceSettings({ devices }: { devices: () => void }) 
       />
       {dailyWorkspace && <DailyNoteSettings key={dailyWorkspace} />}
       <SectionHeading>ワークスペースを作成</SectionHeading>
-      <p>ワークスペースごとにメモを分けられます。作成後に他の人を招待できます。</p>
+      <p>ワークスペースごとにページを分けられます。作成後に他の人を招待できます。</p>
       <form onSubmit={handleSubmit}>
         <Field label="新しいワークスペース名">
           <input value={newName} onChange={handleChange} required maxLength={100} disabled={busy} />
@@ -201,7 +201,7 @@ function WorkspaceManagement({
           onLeft={focusCurrent}
         />
       )}
-      {import.meta.env.DEV && online && (
+      {(import.meta.env.DEV || PQ_REVIEW) && online && (
         <WorkspaceAdmissionPanel key={currentKey} busy={busy} perform={perform} />
       )}
       <HeldWorkspaceDraftsNotice connected={online} busy={busy} perform={perform} />

@@ -22,9 +22,9 @@ test("ページを複製すると本文・タグを引き継ぎ、複製先だ�
   await expect(locked).toBeVisible();
   await page.getByRole("button", { name: "ページを複製", exact: true }).click();
 
-  const dialog = page.getByRole("dialog", { name: "このページをコピーしますか？" });
+  const dialog = page.getByRole("dialog", { name: "このページを複製しますか？" });
   await dialog.getByRole("checkbox", { name: "このページの子ページにする" }).check();
-  await dialog.getByRole("button", { name: "コピーする" }).click();
+  await dialog.getByRole("button", { name: "複製する" }).click();
   await expect(title).toHaveValue("複製元のコピー");
   await expect(page.getByRole("button", { name: /^親ページ / })).toContainText("複製元");
   await expect(editor).toContainText("複製される本文");
@@ -64,7 +64,10 @@ test("テンプレートを保存し、一覧から編集・新規作成・削�
   await expect(editor).toContainText("定型文");
   await title.fill("今週");
   await button("週報を削除").click();
-  await button("削除する").click();
+  await page
+    .getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" })
+    .getByRole("button", { name: "ゴミ箱へ移動", exact: true })
+    .click();
   await expect(button("テンプレート")).toHaveCount(0);
   const pages = page.getByRole("navigation", { name: "ページ一覧" });
   await expect(pages.getByRole("button", { name: /今週$/ })).toBeVisible();
@@ -105,7 +108,7 @@ test("タグの使用件数を確認し、ロック中のページを除いて�
   await page.getByLabel("ページタイトル").click();
   await button("ページをロック").click();
   await button("ページを複製").click();
-  await button("コピーする").click();
+  await button("複製する").click();
   await expect(button("ページをロック")).toBeVisible();
   await button("タグ").click();
   await button("タグを管理").click();
@@ -120,7 +123,7 @@ test("タグの使用件数を確認し、ロック中のページを除いて�
   await button("統合").click();
   await dialog.getByRole("button", { name: /個人.*2ページ/ }).click();
   await dialog.getByRole("button", { name: "削除", exact: true }).click();
-  await button("削除する").click();
+  await button("削除を確定").click();
   await expect(dialog.getByRole("button", { name: /個人.*1ページ/ })).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await expect(button("タグ")).toBeFocused();

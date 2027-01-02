@@ -87,7 +87,7 @@ test("the safety frame cannot access the vault document, storage or cookies", as
   });
   await page.getByRole("button", { name: "新しく始める", exact: true }).click();
   await page.getByRole("button", { name: "複数の端末で使う", exact: true }).click();
-  const frame = page.frameLocator('iframe[title="Cloudflare Turnstile"]');
+  const frame = page.frameLocator('iframe[title="安全確認（Cloudflare Turnstile）"]');
   const button = frame.getByRole("button", { name: "安全確認を完了（テスト）" });
   await expect(button).toBeVisible();
   expect(

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { errorMessage } from "@/application/vault-error.client";
 import { useVault } from "@/application/vault-state.client";
+import { ApiError } from "@veylo/api-client";
 
 beforeEach(() => useVault.reset());
 afterEach(() => useVault.reset());
@@ -39,4 +41,31 @@ it("isolates uncachedPages Set instances across reset calls", () => {
   const secondSet = useVault.getState().uncachedPages;
   expect(secondSet).not.toBe(firstSet);
   expect(secondSet.size).toBe(0);
+});
+
+it.for([
+  [
+    new ApiError(401, { error: "SESSION_EXPIRED" }),
+    "セッションの有効期限が切れました。もう一度パスキーでログインしてください",
+  ],
+  [
+    new ApiError(409, { error: "ERASURE_IN_PROGRESS" }),
+    "退会処理は既に進行中です。処理状況を確認してください",
+  ],
+  [new ApiError(401, {}), "セッションが無効か期限切れです。もう一度パスキーでログインしてください"],
+  [
+    new ApiError(403, {}),
+    "この操作を実行する権限がありません。端末承認またはパスキーでの再認証を確認してください",
+  ],
+  [new TypeError("Failed to fetch"), "通信に失敗しました。接続を確認して再試行してください"],
+  [
+    new Error("SW_INSTALL_REDUNDANT:aborted"),
+    "アプリの更新を完了できませんでした。しばらく待ってから再読み込みしてください",
+  ],
+  [
+    new Error("SW_ACTIVATE_TIMEOUT"),
+    "アプリの更新適用がタイムアウトしました。ページを再読み込みしてください",
+  ],
+] as const)("maps API and browser errors to Japanese user messages", ([error, expected]) => {
+  expect(errorMessage(error)).toBe(expected);
 });

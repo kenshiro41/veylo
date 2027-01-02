@@ -1,19 +1,12 @@
 import * as v from "valibot";
 import { confirmedBackupVersionsSchema, pendingBackupPagesSchema } from "./backup-state";
-import {
-  listedEncryptionKey,
-  listedSigningKey,
-  deviceStatusSchema,
-  fingerprintSchema,
-} from "./device-auth";
 import { keyBundleSchema } from "./key-bundle";
 import { keyHistorySegmentSchema, MAX_LEGACY_KEYS } from "./key-history";
 import {
-  accountAvatarRefEnvelopeSchema,
-  accountDisplayNameEnvelopeSchema,
   b64,
   envelopeSchema,
   idSchema,
+  pageAwarenessEnvelopeSchema,
   workspaceProfileEnvelopeSchema,
 } from "./primitives";
 import { checkedObject, checkedVariant } from "./validation";
@@ -60,25 +53,7 @@ export {
   preservesRecoveryKeys,
   type KeyBundle,
 } from "./key-bundle";
-const generationSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
-export const compromiseStatusSchema = v.nullable(
-  checkedObject({
-    userId: idSchema,
-    recoveryVersion: generationSchema,
-    requiredRecoveryVersion: generationSchema,
-    personalComplete: v.boolean(),
-    workspaces: v.array(
-      checkedObject({
-        id: idSchema,
-        owner: v.boolean(),
-        requiredKeyVersion: generationSchema,
-        keyVersion: v.nullable(generationSchema),
-        complete: v.boolean(),
-      }),
-    ),
-  }),
-);
-export type CompromiseStatus = v.InferOutput<typeof compromiseStatusSchema>;
+export * from "./session-models";
 export const pageMetadataSchema = checkedObject({
   purged: v.optional(v.literal(true)),
   ...envelopeSchema.pipe[1].entries,
@@ -266,9 +241,25 @@ const savedSchema = checkedObject({
   previous: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 });
 export type Saved = v.InferOutput<typeof savedSchema>;
+export const awarenessRequestSchema = checkedObject({
+  type: v.literal("awareness"),
+  pageId: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  envelope: pageAwarenessEnvelopeSchema,
+});
+export type AwarenessRequest = v.InferOutput<typeof awarenessRequestSchema>;
+const awarenessMessageSchema = checkedObject({
+  type: v.literal("awareness"),
+  pageId: idSchema,
+  senderId: idSchema,
+  keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+  envelope: pageAwarenessEnvelopeSchema,
+});
+export type AwarenessMessage = v.InferOutput<typeof awarenessMessageSchema>;
 export const pageSocketMessageSchema = checkedVariant("type", [
   syncStatusSchema.pipe[1],
   savedSchema.pipe[1],
+  awarenessMessageSchema.pipe[1],
   v.object({ type: v.literal("event"), event: eventSchema }),
   v.object({
     type: v.literal("update"),
@@ -354,44 +345,7 @@ export const conflictSchema = checkedObject({
   item: encryptedItemSchema,
   version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
 });
-export const deviceSchema = checkedObject({
-  id: idSchema,
-  name: v.pipe(v.string(), v.maxLength(100)),
-  status: deviceStatusSchema,
-  createdAt: v.pipe(v.number(), v.finite()),
-  lastSeenAt: v.pipe(v.number(), v.finite()),
-  signPublicKey: v.optional(v.nullable(listedSigningKey)),
-  encryptPublicKey: v.optional(v.nullable(listedEncryptionKey)),
-  keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
-  approvedAt: v.optional(v.nullable(v.pipe(v.number(), v.finite()))),
-  approvedByDeviceId: v.optional(v.nullable(idSchema)),
-  sessionCount: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
-});
-export type Device = v.InferOutput<typeof deviceSchema>;
-export const SESSION_ACTIVITY_INTERVAL = 5 * 60 * 1000;
-export const sessionSchema = checkedObject({
-  approved: v.boolean(),
-  userId: idSchema,
-  deviceId: idSchema,
-  deviceName: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(100)))),
-  deviceKeyEnrolled: v.optional(v.boolean()),
-  hasGrant: v.optional(v.boolean()),
-  hasRecoveryKey: v.optional(v.boolean()),
-  keyFingerprint: v.optional(v.nullable(fingerprintSchema)),
-  encryptedDisplayName: v.optional(v.nullable(accountDisplayNameEnvelopeSchema)),
-  encryptedAvatar: v.optional(v.nullable(accountAvatarRefEnvelopeSchema)),
-  rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
-});
-export type Session = v.InferOutput<typeof sessionSchema>;
-export const keyResponseSchema = checkedObject({
-  bundle: keyBundleSchema,
-  version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-});
-export type KeyResponse = v.InferOutput<typeof keyResponseSchema>;
-export const keyVersionSchema = checkedObject({
-  version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-});
-export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
+export * from "./key-response";
 export * from "./account-passkeys";
 export * from "./account-sessions";
 export function requireValue<T>(value: T | null | undefined): T {

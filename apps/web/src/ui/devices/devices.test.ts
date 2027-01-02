@@ -810,7 +810,7 @@ it("enables and disables push on this approved device only after a user gesture"
   await expect.element(enable).toBeEnabled();
   expect(requestPermission).not.toHaveBeenCalled();
   await enable.click();
-  await expect.element(page.getByText("ブラウザーの設定で通知を許可してください。")).toBeVisible();
+  await expect.element(page.getByText("ブラウザの設定で通知を許可してください。")).toBeVisible();
   expect(subscribe).not.toHaveBeenCalled();
   await enable.click();
   const disable = page.getByRole("button", { name: "プッシュ通知を無効にする" });

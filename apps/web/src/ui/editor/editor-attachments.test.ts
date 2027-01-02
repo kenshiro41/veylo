@@ -590,7 +590,7 @@ it("supports toolbar preview, keyboard zoom, width presets, download revocation,
     const widthBtn = page.getByRole("button", { name: "表示幅を変更" });
     await expect.element(widthBtn).toBeVisible();
     await userEvent.click(widthBtn);
-    await userEvent.click(page.getByRole("menuitem", { name: "小 (50%)" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "小（50%）" }));
     await expect.poll(() => getImageWidth(editor, imgBlock.id)).toBeGreaterThan(0);
 
     // Download triggers <a download> and releases Blob URL

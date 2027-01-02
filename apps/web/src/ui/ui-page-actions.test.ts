@@ -31,7 +31,7 @@ it("cancels a page copy and resets the destination to the same level on reopen",
   const { a, b } = await workspace();
   await page.getByRole("button", { name: /Beta$/ }).click();
   const duplicate = page.getByRole("button", { name: "ページを複製" });
-  const dialog = page.getByRole("dialog", { name: "このページをコピーしますか？" });
+  const dialog = page.getByRole("dialog", { name: "このページを複製しますか？" });
   const child = dialog.getByRole("checkbox", { name: "このページの子ページにする" });
   await duplicate.click();
   await child.click();
@@ -41,7 +41,7 @@ it("cancels a page copy and resets the destination to the same level on reopen",
   expect(useVault.getState().selected).toBe(b.id);
   await duplicate.click();
   await expect.element(child).not.toBeChecked();
-  await dialog.getByRole("button", { name: "コピーする" }).click();
+  await dialog.getByRole("button", { name: "複製する" }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Betaのコピー");
   const { items, selected } = useVault.getState();
   expect(items.find((item) => item.id === selected)?.parentId).toBe(a.id);
@@ -52,12 +52,12 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
   await page.getByRole("button", { name: "変更履歴", exact: true }).click();
   await expect.element(page.getByRole("dialog")).toMatchTextContent(/Alpha/);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
-  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await page.getByRole("button", { name: "キャンセル", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Updated Alpha");
-  await page.getByRole("button", { name: "削除", exact: true }).click();
-  const confirmation = page.getByRole("dialog", { name: "このページを削除しますか？" });
-  await confirmation.getByRole("button", { name: "削除する", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" });
+  await confirmation.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await expect.element(confirmation).not.toBeInTheDocument();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
   expect(useVault.getState().items).toStrictEqual([{ ...b, parentId: null }]);

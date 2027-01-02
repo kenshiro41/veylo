@@ -739,7 +739,7 @@ it("renders pageBreak and table headerCols in PagePreview", async () => {
     { type: "pageBreak" },
   ]);
   const body = page.getByRole("region", { name: "本文" });
-  await expect.element(body.getByRole("separator", { name: "改ページ" })).toBeVisible();
+  await expect.element(body.getByRole("separator", { name: "区切り線" })).toBeVisible();
   const table = body.getByRole("table").element();
   expect(table.querySelector('th[scope="col"]')?.textContent).toBe("Corner");
   expect(table.querySelectorAll('th[scope="col"]')).toHaveLength(2);
@@ -765,9 +765,9 @@ it("deletes targetPageId instead of the selected page and blocks deletion when t
       }),
     ),
   );
-  const dialog = page.getByRole("dialog", { name: "このページを削除しますか？" });
-  await expect.element(dialog).toMatchTextContent(/「Sidebar Target」をゴミ箱に移動し/);
-  await dialog.getByRole("button", { name: "削除する", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" });
+  await expect.element(dialog).toMatchTextContent(/「Sidebar Target」をゴミ箱へ移動し/);
+  await dialog.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(target);
 
@@ -782,6 +782,8 @@ it("deletes targetPageId instead of the selected page and blocks deletion when t
       }),
     ),
   );
-  await expect.element(page.getByRole("button", { name: "削除する", exact: true })).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }))
+    .toBeDisabled();
   expect(mocks.remove).not.toHaveBeenCalled();
 });

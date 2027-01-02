@@ -2,6 +2,24 @@ import { HTTPException } from "hono/http-exception";
 import { PQ_REVIEW } from "@veylo/shared";
 import type { Env } from "../context";
 
+export const PRODUCTION_CRYPTO_ROLLOUT_ENABLED = true;
+const PRODUCTION_ORIGIN = "https://veylo.ken41.com";
+
+export function isCryptoRolloutAllowed(
+  appOrigin: string,
+  productionEnabled = PRODUCTION_CRYPTO_ROLLOUT_ENABLED,
+) {
+  let origin: URL;
+  try {
+    origin = new URL(appOrigin);
+  } catch {
+    return false;
+  }
+  if (origin.origin !== appOrigin) return false;
+  if (["localhost", "127.0.0.1"].includes(origin.hostname)) return true;
+  return productionEnabled && appOrigin === PRODUCTION_ORIGIN;
+}
+
 // The first deployment of this class creates a Workers rollback boundary.
 // No public route, account identifiers or key material cross this binding.
 export class CryptoRollout {
@@ -11,13 +29,12 @@ export class CryptoRollout {
   ) {}
 
   fetch() {
-    const origin = new URL(this.env.APP_ORIGIN);
-    const review = PQ_REVIEW && ["localhost", "127.0.0.1"].includes(origin.hostname);
-    return new Response(null, { status: review ? 204 : 503 });
+    const allowed = PQ_REVIEW && isCryptoRolloutAllowed(this.env.APP_ORIGIN);
+    return new Response(null, { status: allowed ? 204 : 503 });
   }
 }
 
-export async function requireCryptoRollout(env: Env) {
+export async function requireCryptoRollout(env: Pick<Env, "CRYPTO_ROLLOUT">) {
   const gate = env.CRYPTO_ROLLOUT;
   if (gate) {
     try {

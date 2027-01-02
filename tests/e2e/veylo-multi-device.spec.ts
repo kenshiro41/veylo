@@ -202,8 +202,11 @@ test("synced passkey multi-device login, rejection, mutual approval, per-device 
 const trashTestLink = (client: Page) =>
   client.getByTestId("page-link-title").filter({ hasText: "復元する同期メモ" });
 const removePage = async (client: Page) => {
-  await client.getByRole("button", { name: "削除", exact: true }).click();
-  await client.getByRole("button", { name: "削除する", exact: true }).click();
+  await client.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+  await client
+    .getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" })
+    .getByRole("button", { name: "ゴミ箱へ移動", exact: true })
+    .click();
 };
 
 test("削除したページを別端末のゴミ箱から復元して再削除する", async ({ page, browser }) => {
@@ -801,10 +804,12 @@ test("multi-device synced VAK+VMK rotation unlocks peer via DeviceKeyGrant fallb
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("暗号鍵の更新", { exact: true }).click();
   await page.getByLabel("復旧キー", { exact: true }).fill(recovery);
-  await expect(page.getByRole("button", { name: "メモの鍵を更新", exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "個人保管庫の鍵を更新", exact: true }),
+  ).toBeDisabled();
   await page.getByRole("button", { name: "配布先を確認", exact: true }).click();
   await expect(page.getByRole("listitem").filter({ hasText: device2.code })).toBeVisible();
-  await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
+  await page.getByRole("button", { name: "個人保管庫の鍵を更新", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator('[data-testid="sync-status-button"]')).toHaveAccessibleName("同期済み");
 
@@ -1141,7 +1146,7 @@ test("revoking an open device locks its vault across tabs, preserves offline rec
   await rotation.getByRole("button", { name: "配布先を確認" }).click();
   await expect(rotation.getByRole("listitem").filter({ hasText: device3.code })).toBeVisible();
   await expect(rotation.getByRole("listitem").filter({ hasText: device2.code })).toHaveCount(0);
-  await rotation.getByRole("button", { name: "メモの鍵を更新" }).click();
+  await rotation.getByRole("button", { name: "個人保管庫の鍵を更新" }).click();
   await expect(page.getByText("個人保管庫の鍵を更新しました", { exact: true })).toBeVisible();
   const keys = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
   expect(keys.bundle.passkeyAccess?.keyVersion).toBe(2);
@@ -1640,7 +1645,7 @@ test("recovers a lost OOB approval response by direct pairing after the new devi
     const updated = page.waitForResponse(
       (response) => response.url().endsWith("/api/keys") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
+    await page.getByRole("button", { name: "個人保管庫の鍵を更新", exact: true }).click();
     expect((await updated).status()).toBe(200);
     const keys = v.parse(keyResponseSchema, (await api(page, "/keys")).body);
     expect(keys.bundle.passkeyAccess?.keyVersion).toBe(2);
@@ -1706,7 +1711,7 @@ test("未選択の同期メモの本文と添付を取得しオフラインで�
     await page.getByRole("option", { name: "旅行メモ" }).click();
     await expect(dialog.getByText("本文が未取得です")).toBeVisible();
     await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
-    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await expect(dialog.getByText("この端末で利用できます")).toBeVisible();
     const release = dialog.getByRole("button", { name: "旅行メモのキャッシュを解放" });
     await expect(dialog.getByRole("listitem").filter({ hasText: "旅行メモ" })).toContainText("約 ");
     await expect(release).toBeEnabled();
@@ -1714,15 +1719,15 @@ test("未選択の同期メモの本文と添付を取得しオフラインで�
     await expect(dialog.getByText("本文が未取得です")).toBeVisible();
     await expect(release).toHaveCount(0);
     await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
-    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await expect(dialog.getByText("この端末で利用できます")).toBeVisible();
     await dialog.getByRole("button", { name: "同期済みを一括解放" }).click();
     await expect(dialog.getByText("本文が未取得です")).toBeVisible();
     await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
-    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await expect(dialog.getByText("この端末で利用できます")).toBeVisible();
     await writer.getByLabel("ページタイトル").fill("旅行メモ 更新版");
     await expect(dialog.getByText("最新化が必要です")).toBeVisible();
     await dialog.getByRole("button", { name: "本文と添付を取得" }).click();
-    await expect(dialog.getByText("この端末で利用可能")).toBeVisible();
+    await expect(dialog.getByText("この端末で利用できます")).toBeVisible();
     await dialog.getByRole("button", { name: "閉じる" }).click();
     await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
     await page.getByRole("button", { name: "ロック", exact: true }).click();

@@ -19,7 +19,7 @@ const labels = {
   missing: "本文が未取得です",
   partial: "添付の一部が未取得か、検証できません",
   stale: "最新化が必要です",
-  ready: "この端末で利用可能",
+  ready: "この端末で利用できます",
 };
 
 function subscribeOffline(check: () => void) {
@@ -63,7 +63,7 @@ function useOfflineStatus(id: string, releasing: boolean) {
           return;
         })
         .catch(() => {
-          if (!signal.aborted) setStatus("保存内容を確認できません。同期後に再確認してください");
+          if (!signal.aborted) setStatus("保存内容を確認できません。同期後に再確認してください。");
         });
     };
     check();
@@ -89,7 +89,7 @@ function useOfflineStatus(id: string, releasing: boolean) {
     } catch {
       if (!controller.signal.aborted) {
         interrupted.current = true;
-        setStatus("取得できませんでした。接続・空き容量・同期状態を確認してください");
+        setStatus("取得できませんでした。接続・空き容量・同期状態を確認してください。");
       }
     } finally {
       if (request.current === controller) {

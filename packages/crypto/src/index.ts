@@ -384,4 +384,10 @@ export async function verifyBackup(input: unknown, recoveryKey: string) {
   return { backup, keys };
 }
 export * from "./device-migration";
+export {
+  MAX_AWARENESS_UPDATE_BYTES,
+  encryptPageAwareness,
+  decryptPageAwareness,
+  type PageAwarenessContext,
+} from "./awareness";
 export { encryptShare, decryptShare } from "./share";

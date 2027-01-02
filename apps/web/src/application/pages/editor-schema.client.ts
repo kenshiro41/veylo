@@ -4,6 +4,7 @@ import {
   defaultBlockSpecs,
   defaultInlineContentSpecs,
   defaultProps,
+  defaultStyleSpecs,
 } from "@blocknote/core";
 import {
   editorAudioBlockSpec,
@@ -25,6 +26,7 @@ import { editorCodeBlockSpec, observeEditable } from "@/application/pages/editor
 import { inlineMathInlineContentSpec } from "@/application/pages/editor-math-inline.client";
 import { mathBlockSpec } from "@/application/pages/editor-math.client";
 import { pageMentionInlineContentSpec } from "@/application/pages/editor-page-mention.client";
+import { suggestionStyleSpec } from "@/application/pages/page-suggestions.client";
 import { requireValue } from "@veylo/shared";
 
 const checklist = defaultBlockSpecs.checkListItem;
@@ -425,5 +427,9 @@ export const editorSchema = BlockNoteSchema.create({
     ...defaultInlineContentSpecs,
     pageMention: pageMentionInlineContentSpec,
     inlineMath: inlineMathInlineContentSpec,
+  },
+  styleSpecs: {
+    ...defaultStyleSpecs,
+    suggestion: suggestionStyleSpec,
   },
 });

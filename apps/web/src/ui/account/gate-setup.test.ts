@@ -158,10 +158,10 @@ it("closing setup preserves verification already in flight for another status ca
     .poll(() => fetch.mock.calls.filter(([path]) => path === "/api/turnstile/status").length)
     .toBe(2);
   await dialog.getByRole("button", { name: "確認を完了" }).click();
-  await expect.element(dialog.getByText("安全確認を検証中…")).toBeVisible();
+  await expect.element(dialog.getByText("安全確認を検証しています…")).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "安全確認", exact: true });
-  await expect.element(modal.getByText("安全確認を検証中…")).toBeVisible();
+  await expect.element(modal.getByText("安全確認を検証しています…")).toBeVisible();
   expect(instances).toHaveLength(1);
   verification.resolve();
   await expect(other).resolves.toBeUndefined();

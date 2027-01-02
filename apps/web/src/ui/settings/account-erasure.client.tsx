@@ -131,7 +131,7 @@ function ErasureForm({ accountId }: { accountId: string }) {
       <p>
         全端末で同期を終え、必要なら事前にバックアップを書き出してください。バックアップは同じ保管庫用で、履歴全体や別アカウントへの復元は保証されません。端末のデータは残ります。
       </p>
-      <p>参加先から脱退し、所有先の参加者と招待がなくなってから進めてください。</p>
+      <p>参加先から脱退し、所有先のメンバーと招待がなくなってから進めてください。</p>
       {!receipt ? (
         <Button label="退会対象を確認" disabled={busy} onClick={prepare} />
       ) : receipt.submitted ? (
@@ -156,7 +156,9 @@ function ErasureForm({ accountId }: { accountId: string }) {
               </label>
             ))
           )}
-          <p>パスキーで再認証し、「DELETE」の明示確認を送信します。処理は中断後も再開できます。</p>
+          <p>
+            パスキーで再認証し、確認のため「DELETE」と入力して送信します。処理は中断後も再開できます。
+          </p>
           <label>
             「DELETE」と入力して確認
             <input value={confirmation} onChange={changeConfirmation} />

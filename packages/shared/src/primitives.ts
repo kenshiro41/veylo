@@ -86,6 +86,17 @@ export const workspaceProfileEnvelopeSchema = checkedObject({
   ),
 });
 
+const MAX_PAGE_AWARENESS_CIPHERTEXT_LENGTH = 16_384;
+
+export const pageAwarenessEnvelopeSchema = checkedObject({
+  ...envelopeBaseEntries,
+  data: v.pipe(
+    b64,
+    v.minLength(MIN_CIPHERTEXT_LENGTH),
+    v.maxLength(MAX_PAGE_AWARENESS_CIPHERTEXT_LENGTH),
+  ),
+});
+
 export const avatarContentEnvelopeSchema = checkedObject({
   ...envelopeBaseEntries,
   data: v.pipe(b64, v.minLength(MIN_CIPHERTEXT_LENGTH), v.maxLength(MAX_AVATAR_CIPHERTEXT_LENGTH)),

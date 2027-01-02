@@ -15,13 +15,14 @@ import {
   updatePage,
   useVault,
 } from "@/application/vault.client";
-import { DocumentActions } from "@/ui/editor/document-actions.client";
+import { DocumentActions, DocumentReadOnlyFooter } from "@/ui/editor/document-actions.client";
 import { DocumentOutlinePanel } from "@/ui/editor/document-outline.client";
 import { PageProperties } from "@/ui/editor/document-properties.client";
 import { DocumentSearchBar, PageTitleInput } from "@/ui/editor/document-search.client";
 import type { EditorBodyHandle } from "@/ui/editor/editor-desktop-hooks.client";
 import { useDocumentPositionMemory } from "@/ui/editor/editor-position-memory.client";
 import { PageBacklinks } from "@/ui/editor/page-backlinks.client";
+import { useSuggestionMode } from "@/ui/editor/page-suggestions.client";
 import { PageTemplateStarter } from "@/ui/editor/page-template-starter.client";
 import { useDocumentOutline } from "@/ui/editor/use-document-outline.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
@@ -218,21 +219,6 @@ type DocumentViewProps = {
   setOutlineOpen: (next: boolean) => void;
 };
 
-function DocumentReadOnlyFooter({
-  workspaceReadOnly,
-  loading,
-}: {
-  workspaceReadOnly: boolean;
-  loading: boolean;
-}) {
-  return (
-    <div className={styles.footer} data-testid="document-readonly-footer">
-      <Icon name="lock" size={14} />
-      <span>{workspaceReadOnly || loading ? "閲覧のみ" : "ロック中（閲覧のみ）"}</span>
-    </div>
-  );
-}
-
 function DocumentView({
   item,
   dark,
@@ -242,6 +228,7 @@ function DocumentView({
   setOutlineOpen,
 }: DocumentViewProps) {
   const vm = useDocumentViewModel({ item, workspaceReadOnly, outlineOpen, setOutlineOpen });
+  const { suggestionMode, toggleSuggestionMode } = useSuggestionMode(vm.readOnly);
   const dockedOutlineOpen = vm.outline.open && !vm.floatingOutline;
   return (
     <div
@@ -268,6 +255,8 @@ function DocumentView({
             outlineOpen={vm.outline.open}
             outlineTriggerRef={vm.outlineTriggerRef}
             onToggleOutline={vm.outline.toggleOutline}
+            suggestionMode={suggestionMode}
+            onToggleSuggestionMode={toggleSuggestionMode}
           />
         </div>
         <PageTitleInput
@@ -281,7 +270,7 @@ function DocumentView({
         />
         <PageProperties item={item} readOnly={vm.readOnly} />
         <hr className={styles.rule} data-testid="document-rule" />
-        <DocumentBodySection dark={dark} item={item} vm={vm} />
+        <DocumentBodySection dark={dark} item={item} vm={vm} suggestionMode={suggestionMode} />
         <PageBacklinks pageId={item.id} />
         {vm.readOnly && (
           <DocumentReadOnlyFooter workspaceReadOnly={workspaceReadOnly} loading={vm.loading} />
@@ -305,10 +294,12 @@ function DocumentBodySection({
   item,
   dark,
   vm,
+  suggestionMode,
 }: {
   item: DocumentItem;
   dark: boolean;
   vm: ReturnType<typeof useDocumentViewModel>;
+  suggestionMode: boolean;
 }) {
   return (
     <>
@@ -326,6 +317,7 @@ function DocumentBodySection({
             item={item}
             dark={dark}
             readOnly={vm.readOnly}
+            suggestionMode={suggestionMode}
             emptyStarterVisible={vm.emptyStarterVisible}
             onEmptyBodyChange={vm.setEmptyBody}
             onSearchTargetChange={vm.search.setSearchTarget}
@@ -396,7 +388,7 @@ function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: bool
           ? "ページが見つからないか、アクセス権限がありません。サイドバーからページを選択してください。"
           : readOnly
             ? "このワークスペースは閲覧のみです。"
-            : "ページを作成してメモを追加できます。"}
+            : "ページを作成して内容を追加できます。"}
       </p>
       {!readOnly && (
         <>

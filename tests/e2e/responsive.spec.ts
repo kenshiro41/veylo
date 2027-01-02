@@ -67,7 +67,7 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
         for (const locator of [
           sidebar.getByRole("button", { name: /^ワークスペースを切り替え / }),
           sidebar.getByRole("button", { name: "検索", exact: true }),
-          sidebar.getByRole("button", { name: /すべてのメモ/ }),
+          sidebar.getByRole("button", { name: /すべてのページ/ }),
           sidebar.getByRole("button", { name: "お気に入り", exact: true }),
           sidebar.locator('[data-testid="page-link"]').first(),
           sidebar.getByRole("button", { name: "ページを追加", exact: true }),

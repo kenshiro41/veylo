@@ -86,7 +86,7 @@ export default function NotionImportForm({ close }: { close: () => void }) {
       </ol>
       <p>
         フォルダー階層、タグ、内部リンク、添付ファイルを取り込みます。Obsidianの
-        <code>[[wikilink]]</code> と YAML frontmatter の <code>tags</code> に対応します。Markdownの{" "}
+        <code>[[wikilink]]</code> と YAMLフロントマターの <code>tags</code> に対応します。Markdownの{" "}
         <code>$...$</code> はインライン数式に、<code>$$...$$</code> は数式ブロックに変換します。
       </p>
       <p>

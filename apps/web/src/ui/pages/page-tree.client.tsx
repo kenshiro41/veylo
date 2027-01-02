@@ -211,7 +211,7 @@ function PageSectionHeading(props: PageSectionHeadingProps) {
           <IconTooltip
             name="lock"
             size="sm"
-            label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
+            label={shared ? "ワークスペースのメンバーに共有" : "プライベート"}
           />
         )}
         {readOnly && <span className={styles.readOnlyTag}>閲覧のみ</span>}
@@ -244,7 +244,7 @@ function PageTreeRowLink(props: PageTreeRowLinkProps) {
       aria-current={current ? "page" : undefined}
       value={item.id}
       draggable={!readOnly}
-      title={readOnly ? title : `${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
+      title={readOnly ? title : `${title} — ドラッグ、またはAlt+↑ / Alt+↓で並べ替え`}
       data-dragging={dragging}
       data-drop={placement}
       onDragStart={drag.start}

@@ -31,7 +31,7 @@ import {
   type Unlocked,
   unlockWithAccessKey,
 } from "@veylo/crypto";
-import { type KeyBundle, type LocalPasskeyRecord, requireValue } from "@veylo/shared";
+import { PQ_REVIEW, type KeyBundle, type LocalPasskeyRecord, requireValue } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
 
 const set = useVault.setState;
@@ -276,7 +276,7 @@ export class VaultRotation {
     recoveryKey: RotationRecovery,
     confirmation?: RotationRecipients,
   ) => {
-    if (typeof recoveryKey !== "string" && !import.meta.env.DEV) {
+    if (typeof recoveryKey !== "string" && !import.meta.env.DEV && !PQ_REVIEW) {
       throw new Error("復旧キーの再発行は利用できません");
     }
     const prep = await this.prepareRotation(confirmation);

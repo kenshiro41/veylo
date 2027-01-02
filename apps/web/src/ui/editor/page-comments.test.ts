@@ -37,7 +37,7 @@ it("manages a shared page discussion without changing the page body", async () =
   await expect.element(page.getByText("確認しました")).toBeVisible();
   await button("解決").click();
   await expect.element(button("返信")).not.toBeInTheDocument();
-  await button("再オープン").click();
+  await button("未解決に戻す").click();
   await expect.element(button("返信を閉じる")).toBeVisible();
   await button("スレッドを削除").click();
   await button("返信も含めて削除").click();

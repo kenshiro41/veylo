@@ -80,7 +80,7 @@ const MESSAGE_RULES: [string, ErrorCategory, ErrorOperation, FrontendErrorCode][
     "CRYPTO_KEY_ROLLBACK_DETECTED",
   ],
   [
-    "パスキー解除からパスワード解除への変更を拒否しました",
+    "パスキー解除から旧形式への変更を拒否しました",
     "crypto",
     "crypto_verify",
     "CRYPTO_KEY_ROLLBACK_DETECTED",

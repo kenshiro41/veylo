@@ -2,7 +2,10 @@ import { type VaultErrors } from "@/application/account/session-failure.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 
-type Dependencies = { errors: Pick<VaultErrors, "report"> };
+type Dependencies = {
+  errors: Pick<VaultErrors, "report">;
+  collaboration?: { clear: () => void };
+};
 const set = useVault.setState;
 export class PageSession {
   constructor(
@@ -41,6 +44,7 @@ export class PageSession {
     return page;
   };
   clearPages = (closeConnection = true) => {
+    this.actions.collaboration?.clear();
     if (closeConnection) {
       this.runtime.stopWatching?.();
       this.runtime.socket?.close();

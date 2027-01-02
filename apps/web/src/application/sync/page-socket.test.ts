@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { VaultSocket } from "@/application/sync/page-socket.client";
-import { PQ_REVIEW, PQ_SUITE } from "@veylo/shared";
+import { PQ_REVIEW, PQ_SUITE, type AwarenessMessage, type AwarenessRequest } from "@veylo/shared";
 import { syncEvent } from "../../../../../tests/fixtures/encrypted";
 import { requireValue } from "../../../../../tests/fixtures/required";
 class Socket extends EventTarget {
@@ -439,6 +439,50 @@ it("refreshes revoked workspace access after an offline close without reopening 
   await vi.advanceTimersByTimeAsync(3000);
   expect(Socket.instances).toHaveLength(1);
   expect(failed).not.toHaveBeenCalled();
+});
+
+it("sends and receives encrypted awareness frames and reports the latest subscription", async () => {
+  const awareness = vi.fn<(message: AwarenessMessage) => void>();
+  const subscribed = vi.fn<(pageId: string | null) => void>();
+  connection = new VaultSocket(
+    { session, changed, status, failed, accessChanged, awareness, subscribed },
+    crypto.randomUUID(),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = requireValue(Socket.instances.at(-1));
+  const request: AwarenessRequest = {
+    type: "awareness",
+    pageId: crypto.randomUUID(),
+    keyVersion: 1,
+    envelope: { v: 1, iv: "A".repeat(16), data: "A".repeat(64) },
+  };
+  expect(requireValue(connection).sendAwareness(request)).toBe(false);
+  socket.open();
+  socket.message({ type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) });
+  expect(requireValue(connection).sendAwareness(request)).toBe(true);
+  expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify(request));
+  socket.send.mockImplementationOnce(() => {
+    throw new Error("broken pipe");
+  });
+  expect(requireValue(connection).sendAwareness(request)).toBe(false);
+  const message: AwarenessMessage = { ...request, senderId: crypto.randomUUID() };
+  socket.message(message);
+  expect(awareness).toHaveBeenCalledExactlyOnceWith(message);
+
+  const idA = crypto.randomUUID();
+  const idB = crypto.randomUUID();
+  const pageA = crypto.randomUUID();
+  const pageB = crypto.randomUUID();
+  vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(idA).mockReturnValueOnce(idB);
+  const history = { events: [], cursor: 0, more: false };
+  const readingA = requireValue(connection).read(0, pageA, true);
+  const readingB = requireValue(connection).read(0, pageB, true);
+  socket.message({ type: "history", id: idA, history });
+  await expect(readingA).resolves.toStrictEqual(history);
+  expect(subscribed).not.toHaveBeenCalled();
+  socket.message({ type: "history", id: idB, history });
+  await expect(readingB).resolves.toStrictEqual(history);
+  expect(subscribed).toHaveBeenCalledExactlyOnceWith(pageB);
 });
 
 function expectedMutationPayload<T>(mutation: T) {

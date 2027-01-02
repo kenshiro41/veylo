@@ -9,6 +9,8 @@ export {
   signLegacyMigration,
   verifyLegacyMigrationSignatures,
   deriveLegacyRecoveryAuthKeyPair,
+  signLegacyRecoveryChallenge,
+  verifyLegacyRecoverySignature,
 } from "./legacy-auth";
 import * as v from "valibot";
 import {

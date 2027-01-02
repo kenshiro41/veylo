@@ -36,6 +36,7 @@ import { attachmentDropExtension } from "@/ui/editor/editor-attachment-drop.clie
 import { EditorAttachmentPreviewController } from "@/ui/editor/editor-attachment-preview.client";
 import { bindEditorAttachmentUploader } from "@/ui/editor/editor-attachment-queue.client";
 import { EditorAttachmentStatusBar } from "@/ui/editor/editor-attachment-status.client";
+import { usePageCollaboration } from "@/ui/editor/editor-collaboration-cursor.client";
 import { editorComponents } from "@/ui/editor/editor-components.client";
 import {
   EditorSideMenu,
@@ -71,6 +72,10 @@ import {
 import { EditorInlineMathController } from "@/ui/editor/editor-math-popover.client";
 import { EditorPageMentionController } from "@/ui/editor/editor-mention-menu.client";
 import { EditorSlashMenuController } from "@/ui/editor/editor-slash-menu.client";
+import {
+  useSuggestionControllerSync,
+  useSuggestionEditingExtension,
+} from "@/ui/editor/editor-suggestions.client";
 import {
   handleEditorPaste,
   tableEnhancementsExtension,
@@ -115,16 +120,15 @@ function createEditorAttachments() {
   });
 }
 
-function usePageEditor(item: Pick<Item, "id">) {
+function usePageEditor(item: Pick<Item, "id">, readOnly: boolean, suggestionMode: boolean) {
   const [attachments] = useState(createEditorAttachments);
   const page = pageDocument(item.id);
+  const { userId, collaboration } = usePageCollaboration(page);
+  const { controller, extension } = useSuggestionEditingExtension();
   useEffect(() => prepareBody(page), [page]);
   const editor = useCreateBlockNote(
     withCollaboration({
-      collaboration: {
-        fragment: page.doc.getXmlFragment("body"),
-        user: { name: "この端末", color: "#2563eb" },
-      },
+      collaboration,
       schema: editorSchema,
       tables: EDITOR_TABLE_OPTIONS,
       dictionary: ja,
@@ -136,6 +140,7 @@ function usePageEditor(item: Pick<Item, "id">) {
         codeHighlightExtension,
         tableEnhancementsExtension,
         attachmentDropExtension,
+        extension,
       ],
       links: { onClick: handleEditorLinkClick },
       pasteHandler: handleEditorPaste,
@@ -148,6 +153,7 @@ function usePageEditor(item: Pick<Item, "id">) {
     }),
     [page.doc],
   );
+  useSuggestionControllerSync(editor, controller, suggestionMode && !readOnly, userId);
   useEffect(() => registerEditorUrlPool(editor, attachments), [attachments, editor]);
   useEffect(
     () =>
@@ -268,6 +274,7 @@ export default function Editor({
   item,
   dark,
   readOnly,
+  suggestionMode = false,
   emptyStarterVisible,
   onSearchTargetChange,
   onReplaceTargetChange,
@@ -279,6 +286,7 @@ export default function Editor({
   item: Pick<Item, "id">;
   dark: boolean;
   readOnly: boolean;
+  suggestionMode?: boolean;
   emptyStarterVisible?: boolean;
   onSearchTargetChange?: (target: EditorSearchTarget | null) => void;
   onReplaceTargetChange?: (target: EditorReplaceTarget | null) => void;
@@ -287,7 +295,7 @@ export default function Editor({
   onBodySelectionChange?: (range: { anchor: number; head: number }) => void;
   onEmptyBodyChange?: (empty: boolean) => void;
 }) {
-  const { editor, doc } = usePageEditor(item);
+  const { editor, doc } = usePageEditor(item, readOnly, suggestionMode);
   useEditorSave(editor, doc, item.id, readOnly);
   useEditorSearchTarget(editor, doc, onSearchTargetChange);
   useEditorReplaceTarget(editor, readOnly, onReplaceTargetChange);

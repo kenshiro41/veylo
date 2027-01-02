@@ -41,7 +41,7 @@
       "storybook": {
         "config": ["storybook/main.ts"]
       },
-      "entry": ["storybook/*.spec.ts", "storybook/*.stories.tsx"],
+      "entry": ["storybook/*.spec.ts", "storybook/*.stories.tsx", "vite.pq-test.config.ts"],
       "project": ["src/**/*.{ts,tsx,mdx}", "*.ts", "storybook/*.{ts,tsx,mdx}"]
     },
     "packages/*": {

@@ -38,7 +38,6 @@ export function ShortcutList() {
         rows={[
           ["ブロックを複製", mod + "D"],
           ["ブロックを削除", mac ? "⌘⇧⌫" : "Ctrl+Shift+Backspace"],
-          ["選択した文字にリンクを追加", mod + "K"],
           ["元に戻す", mod + "Z"],
           ["やり直す", mac ? "⌘⇧Z" : "Ctrl+Shift+Z"],
           ["ブロックメニュー", "/"],

@@ -29,7 +29,7 @@ function resolveAvailableCopy(
     return {
       icon: "alert",
       title: "保存に失敗したため更新を延期しました",
-      detail: "保存を再試行してから更新してください",
+      detail: "保存を再試行してから更新してください。",
       actionLabel,
     };
   }
@@ -37,7 +37,7 @@ function resolveAvailableCopy(
     return {
       icon: "alert",
       title: "未保存の変更があるため更新を延期しました",
-      detail: "保存の完了後に更新してください",
+      detail: "保存の完了後に更新してください。",
       actionLabel,
     };
   }
@@ -45,14 +45,14 @@ function resolveAvailableCopy(
     return {
       icon: "sync",
       title: "アプリの更新があります",
-      detail: "新しいバージョンを反映するには再読み込みしてください",
+      detail: "新しいバージョンを反映するには再読み込みしてください。",
       actionLabel,
     };
   }
   return {
     icon: "sync",
     title: "アプリの更新があります",
-    ...(pending > 0 ? { detail: "未送信の変更は端末に保持されます" } : {}),
+    ...(pending > 0 ? { detail: "未送信の変更は端末に保持されます。" } : {}),
     actionLabel,
   };
 }
@@ -67,7 +67,7 @@ function resolveUpdateCopy(state: AppUpdateState, pending: number): UpdateCopy |
       return {
         icon: "alert",
         title: "アプリを更新できませんでした",
-        detail: "現在のバージョンで引き続き利用できます",
+        detail: "現在のバージョンで引き続き利用できます。",
         actionLabel: "再試行",
       };
     case "available":

@@ -141,7 +141,7 @@ export function TrashDialog({ close, finalFocus }: { close: () => void; finalFoc
               {!readOnly && entries?.length ? "復元は利用できます。" : "接続を確認してください。"}
             </p>
           )}
-          {!canPurge && <p>完全削除は保管庫の所有者だけが実行できます。</p>}
+          {!canPurge && <p>完全削除はワークスペースの所有者だけが実行できます。</p>}
           {entries && entries.length > 0 && (
             <div className={surface.actions}>
               <Button
@@ -235,10 +235,10 @@ function Confirmation({
           <p>
             {target.entries.length === 1
               ? `「${target.entries[0]?.title || "無題"}」`
-              : `${target.entries.length}件のメモ`}{" "}
+              : `${target.entries.length}件のページ`}
             を完全に削除しますか？
           </p>
-          <p>この操作は取り消せません。暗号化された同期履歴やバックアップは保持されます。</p>
+          <p>この操作は取り消せません。暗号化された変更履歴やバックアップは保持されます。</p>
         </>
       )}
       <div className={surface.actions}>

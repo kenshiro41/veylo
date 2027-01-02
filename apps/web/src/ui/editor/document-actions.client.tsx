@@ -3,9 +3,12 @@ import { saveTemplate, updatePage } from "@/application/vault.client";
 import type { DocumentItem } from "@/ui/editor/document.client";
 import { MarkdownAction } from "@/ui/editor/markdown-action.client";
 import { CommentAction } from "@/ui/editor/page-comments.client";
+import { PagePresence } from "@/ui/editor/page-presence.client";
+import { SuggestionActions } from "@/ui/editor/page-suggestions.client";
 import { ShareAction } from "@/ui/editor/share-dialog.client";
 import { run } from "@/ui/hooks/use-async-action";
 import type { OpenPanel } from "@/ui/panel";
+import { Icon } from "@/ui/primitives/icon";
 import { IconButton } from "@/ui/primitives/icon-button.client";
 import styles from "@/ui/editor/document.module.css";
 
@@ -21,6 +24,8 @@ type DocumentActionsProps = {
   outlineOpen: boolean;
   outlineTriggerRef: RefObject<HTMLButtonElement | null>;
   onToggleOutline: () => void;
+  suggestionMode?: boolean;
+  onToggleSuggestionMode?: () => void;
 };
 
 function useDocumentActionsModel(item: DocumentItem, panel: OpenPanel) {
@@ -66,7 +71,7 @@ function WritableDocumentActions({
       <IconButton
         name="star"
         size="row"
-        label="お気に入りに切り替え"
+        label={item.favorite ? "お気に入りから外す" : "お気に入りに追加"}
         active={item.favorite}
         aria-pressed={item.favorite}
         onClick={onFavorite}
@@ -91,6 +96,8 @@ function WritableDocumentActions({
   );
 }
 
+const noop = () => {};
+
 export function DocumentActions({
   item,
   panel,
@@ -103,12 +110,23 @@ export function DocumentActions({
   outlineOpen,
   outlineTriggerRef,
   onToggleOutline,
+  suggestionMode = false,
+  onToggleSuggestionMode = noop,
 }: DocumentActionsProps) {
   const { favorite, toggleLock, history, duplicate, saveAsTemplate, remove } =
     useDocumentActionsModel(item, panel);
   return (
     <div className={styles.actions}>
-      <DocumentBadges item={item} />
+      {docReady && <PagePresence pageId={item.id} />}
+      <DocumentBadges item={item} suggestionMode={suggestionMode} />
+      {docReady && (
+        <SuggestionActions
+          pageId={item.id}
+          readOnly={readOnly}
+          suggestionMode={suggestionMode}
+          onToggleSuggestionMode={onToggleSuggestionMode}
+        />
+      )}
       {docReady && <CommentAction pageId={item.id} readOnly={readOnly} />}
       <IconButton
         ref={outlineTriggerRef}
@@ -143,20 +161,40 @@ export function DocumentActions({
       <MarkdownAction pageId={item.id} />
       {workspaceWritable && <ShareAction pageId={item.id} />}
       <IconButton name="history" size="row" label="変更履歴" onClick={history} />
-      {!readOnly && <IconButton name="trash" size="row" label="削除" onClick={remove} />}
+      {!readOnly && <IconButton name="trash" size="row" label="ゴミ箱へ移動" onClick={remove} />}
     </div>
   );
 }
 
-function DocumentBadges({ item }: { item: DocumentItem }) {
+function DocumentBadges({ item, suggestionMode }: { item: DocumentItem; suggestionMode: boolean }) {
   return (
     <>
       {item.template && <span className={styles.lockBadge}>テンプレート</span>}
+      {suggestionMode && (
+        <span className={styles.lockBadge} data-testid="suggestion-mode-badge">
+          提案モード
+        </span>
+      )}
       {item.locked && (
         <span className={styles.lockBadge} data-testid="page-lock-badge">
           ロック中
         </span>
       )}
     </>
+  );
+}
+
+export function DocumentReadOnlyFooter({
+  workspaceReadOnly,
+  loading,
+}: {
+  workspaceReadOnly: boolean;
+  loading: boolean;
+}) {
+  return (
+    <div className={styles.footer} data-testid="document-readonly-footer">
+      <Icon name="lock" size={14} />
+      <span>{workspaceReadOnly || loading ? "閲覧のみ" : "ロック中（閲覧のみ）"}</span>
+    </div>
   );
 }

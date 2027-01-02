@@ -4,6 +4,7 @@ import { type VaultAccountApproval } from "@/application/account/vault-account-a
 import { type VaultAccountSession } from "@/application/account/vault-account-session.client";
 import { DeviceSocket } from "@/application/devices/device-socket.client";
 import { reportFrontendException } from "@/application/observability/error-tracking.client";
+import { type PageCollaboration } from "@/application/pages/page-collaboration.client";
 import { VaultSocket } from "@/application/sync/page-socket.client";
 import { type VaultSync } from "@/application/sync/vault-sync.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
@@ -11,6 +12,7 @@ import { type Session, idSchema } from "@veylo/shared";
 
 type Dependencies = {
   approval: Pick<VaultAccountApproval, "handlePendingApprovalOutcome">;
+  collaboration: Pick<PageCollaboration, "handleSubscribed" | "receiveAwareness">;
   errors: Pick<VaultErrors, "report">;
   session: Pick<VaultAccountSession, "clearCloudSession" | "lockRevokedDevice">;
   sync: Pick<
@@ -50,6 +52,16 @@ export class VaultConnections {
         },
         update: (update) => {
           if (this.runtime.socket === connection) this.actions.sync.syncUpdate(update, vaultId);
+        },
+        awareness: (message) => {
+          if (this.runtime.socket === connection) {
+            this.actions.collaboration.receiveAwareness(message).catch(reportFrontendException);
+          }
+        },
+        subscribed: (pageId) => {
+          if (this.runtime.socket === connection) {
+            this.actions.collaboration.handleSubscribed(pageId);
+          }
         },
         failed: (error) => {
           if (this.runtime.socket === connection) this.actions.errors.report(error);

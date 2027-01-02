@@ -89,9 +89,9 @@ export function useShareList(vaultId: string, pageId?: string) {
 
 function shareErrorMessage(error: unknown) {
   if (error instanceof ExternalFileError) {
-    return "外部ファイルは共有できません。メモに直接添付してください。";
+    return "外部ファイルは共有できません。ページに直接添付してください。";
   }
-  if (error instanceof RangeError) return "添付を含むメモの容量が上限を超えています。";
+  if (error instanceof RangeError) return "添付を含むページの容量が上限を超えています。";
   return navigator.onLine
     ? "リンクを更新できません。同期状態とリンク一覧を確認してください。"
     : offlineMessage;
@@ -161,7 +161,7 @@ export function ShareDialog({
       <div className={styles.sharing}>
         <p>
           リンクを知る全員が、発行時のタイトル・本文・添付を閲覧できます。編集や削除は反映されません。削除前に共有を停止してください。SNS
-          のプレビューは固定テキストです。
+          に共有した際のプレビューには、ページのタイトルや本文は表示されません（固定テキスト）。
         </p>
         <div>
           <label>

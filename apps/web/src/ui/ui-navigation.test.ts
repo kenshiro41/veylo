@@ -20,7 +20,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await search.fill("");
   await expect.element(resultStatus).toHaveTextContent("");
   await page.getByRole("button", { name: "Alphaの子ページを展開", exact: true }).click();
-  const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
+  const allNotes = page.getByRole("button", { name: /すべてのページ/ });
   const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
   await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
   await expect.element(favorites).toHaveAttribute("aria-pressed", "false");
@@ -66,10 +66,12 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await expect.element(page.getByRole("status", { name: "検索結果" })).toHaveTextContent("");
   await page.getByRole("option", { name: "「work, , new」を追加", exact: true }).click();
   await page.getByLabelText("ページタイトル").click();
-  const favorite = page.getByRole("button", { name: "お気に入りに切り替え", exact: true });
+  const favorite = page.getByRole("button", { name: "お気に入りから外す", exact: true });
   await expect.element(favorite).toHaveAttribute("aria-pressed", "true");
   await favorite.click();
-  await expect.element(favorite).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .element(page.getByRole("button", { name: "お気に入りに追加", exact: true }))
+    .toHaveAttribute("aria-pressed", "false");
   const icon = page.getByRole("button", { name: "ページアイコンを変更", exact: true });
   await icon.click();
   const emojiSearch = page.getByRole("combobox", { name: "絵文字を検索" });
@@ -220,7 +222,9 @@ it("locks and unlocks a page, switches editor and metadata to read-only, and per
   const lockButton = page.getByRole("button", { name: "ページをロック", exact: true });
   await expect.element(lockButton).toHaveAttribute("aria-pressed", "false");
   await expect.element(editor).toHaveAttribute("contenteditable", "true");
-  await expect.element(page.getByRole("button", { name: "削除", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }))
+    .toBeVisible();
 
   await lockButton.click();
 
@@ -238,7 +242,7 @@ it("locks and unlocks a page, switches editor and metadata to read-only, and per
   await expect.element(tagSelect).toBeDisabled();
   await expect.element(parentSelect).toBeDisabled();
   await expect
-    .element(page.getByRole("button", { name: "削除", exact: true }))
+    .element(page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }))
     .not.toBeInTheDocument();
 
   // Persist across vault lock and unlock (reloading from Dexie).
@@ -263,7 +267,9 @@ it("locks and unlocks a page, switches editor and metadata to read-only, and per
   await expect.element(iconButton).toBeEnabled();
   await expect.element(tagSelect).toBeEnabled();
   await expect.element(parentSelect).toBeEnabled();
-  await expect.element(page.getByRole("button", { name: "削除", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }))
+    .toBeVisible();
   expect(useVault.getState().items.find((item) => item.id === a.id)?.locked).toBe(false);
 });
 

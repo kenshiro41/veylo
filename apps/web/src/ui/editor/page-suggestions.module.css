@@ -1,0 +1,65 @@
+.batchActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.entry {
+  border-top: var(--border-width) solid var(--line);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.meta {
+  display: block;
+  color: var(--muted);
+  margin-bottom: var(--space-2);
+}
+
+.diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.deleted {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background-color: #fee2e2;
+  color: #7f1d1d;
+  text-decoration: line-through;
+  text-decoration-color: #b91c1c;
+}
+
+.inserted {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background-color: #dcfce7;
+  color: #14532d;
+  text-decoration: underline;
+  text-decoration-color: #15803d;
+  text-underline-offset: 2px;
+}
+
+:global(html[data-mode="dark"]) .deleted {
+  background-color: #450a0a;
+  color: #fecaca;
+  text-decoration-color: #f87171;
+}
+
+:global(html[data-mode="dark"]) .inserted {
+  background-color: #052e16;
+  color: #bbf7d0;
+  text-decoration-color: #4ade80;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

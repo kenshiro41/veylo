@@ -653,3 +653,140 @@ it("closes only sockets for the erased account on an internal revocation", async
   expect(sender.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
   expect(peer.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
 });
+const awarenessEnvelope = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
+const awarenessFrame = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    type: "awareness",
+    pageId,
+    keyVersion: 1,
+    envelope: awarenessEnvelope,
+    ...overrides,
+  });
+function workspaceSocket(sessionId: string, workspaceId: string, subscribedPage: string | null) {
+  const ws = socket(sessionId, Date.now() + 3600000, false, { workspaceId });
+  ws.serializeAttachment({
+    sessionId,
+    userId,
+    pageId: "scope",
+    workspaceId,
+    membershipId: userId,
+    workspaceSuite: WORKSPACE_GRANT_SUITE,
+    sessionExpiresAt: Date.now() + 3600000,
+    cursorNotifications: false,
+    selective: true,
+    subscribedPage,
+  });
+  return ws;
+}
+it("broadcasts encrypted awareness only to authorized workspace peers on the same page", async () => {
+  const workspaceId = crypto.randomUUID();
+  const author = workspaceSocket("approved", workspaceId, pageId);
+  const samePage = workspaceSocket("peer", workspaceId, pageId);
+  const otherPage = workspaceSocket("other", workspaceId, crypto.randomUUID());
+  const unsubscribed = workspaceSocket("none", workspaceId, null);
+  const revokedPeer = workspaceSocket("revoked", workspaceId, pageId);
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => [author, samePage, otherPage, unsubscribed, revokedPeer],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  await room.webSocketMessage(author, awarenessFrame({ senderId: crypto.randomUUID() }));
+  expect(parseMessage(samePage.send.mock.calls[0][0])).toStrictEqual({
+    type: "awareness",
+    pageId,
+    senderId: userId,
+    keyVersion: 1,
+    envelope: awarenessEnvelope,
+  });
+  expect(approvedRoomRecipients).toHaveBeenCalledTimes(1);
+  expect(approvedRoomRecipients).toHaveBeenCalledWith(
+    expect.objectContaining({ workspaceId }),
+    ["approved", "peer", "revoked"],
+    undefined,
+  );
+  expect(author.send).not.toHaveBeenCalled();
+  expect(otherPage.send).not.toHaveBeenCalled();
+  expect(unsubscribed.send).not.toHaveBeenCalled();
+  expect(revokedPeer.send).not.toHaveBeenCalled();
+  expect(revokedPeer.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
+});
+it("rejects awareness from personal-room sockets with a 403 error frame", async () => {
+  const personalSender = socket("approved", Date.now() + 3600000, false, {});
+  const personalPeer = socket("peer", Date.now() + 3600000, false, { subscribedPage: pageId });
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `personal:${userId}` },
+      getWebSockets: () => [personalSender, personalPeer],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  await room.webSocketMessage(personalSender, awarenessFrame());
+  expect(parseError(personalSender.send.mock.calls[0][0]).status).toBe(403);
+  expect(personalPeer.send).not.toHaveBeenCalled();
+  expect(approvedRoomRecipients).not.toHaveBeenCalled();
+});
+it("closes a revoked workspace sender on awareness without delivering to peers", async () => {
+  const workspaceId = crypto.randomUUID();
+  const revokedSender = workspaceSocket("revoked", workspaceId, pageId);
+  const samePage = workspaceSocket("peer", workspaceId, pageId);
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => [revokedSender, samePage],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  await room.webSocketMessage(revokedSender, awarenessFrame());
+  expect(revokedSender.close).toHaveBeenCalledWith(4004, "WORKSPACE_ACCESS_CHANGED");
+  expect(revokedSender.send).not.toHaveBeenCalled();
+  expect(samePage.send).not.toHaveBeenCalled();
+  expect(approvedRoomRecipients).toHaveBeenCalledTimes(1);
+});
+it("isolates awareness broadcast send failures and still delivers to healthy peers", async () => {
+  const workspaceId = crypto.randomUUID();
+  const author = workspaceSocket("approved", workspaceId, pageId);
+  const brokenPeer = workspaceSocket("broken", workspaceId, pageId);
+  const healthyPeer = workspaceSocket("healthy", workspaceId, pageId);
+  const failure = new Error("broken awareness socket");
+  brokenPeer.send.mockImplementationOnce(() => {
+    throw failure;
+  });
+  room = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => [author, brokenPeer, healthyPeer],
+      acceptWebSocket: unavailable,
+    },
+    env,
+  );
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await room.webSocketMessage(author, awarenessFrame());
+    expect(brokenPeer.close).toHaveBeenCalledWith(1011, "CONNECTION_FAILED");
+    expect(parseMessage(healthyPeer.send.mock.calls[0][0])).toStrictEqual({
+      type: "awareness",
+      pageId,
+      senderId: userId,
+      keyVersion: 1,
+      envelope: awarenessEnvelope,
+    });
+    expect(author.send).not.toHaveBeenCalled();
+    expect(logged.mock.calls.map(([entry]): unknown => JSON.parse(String(entry)))).toStrictEqual([
+      expect.objectContaining({
+        level: "error",
+        operation: "ws_broadcast",
+        error_code: "WS_BROADCAST_FAILED",
+      }),
+    ]);
+    expect(logged.mock.calls.map(([entry]) => String(entry)).join("\n")).not.toContain(
+      failure.message,
+    );
+  } finally {
+    logged.mockRestore();
+  }
+});

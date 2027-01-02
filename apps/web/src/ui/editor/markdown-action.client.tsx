@@ -25,14 +25,14 @@ function useMarkdownDownload(pageId: string, close: () => void) {
     setMessage("");
     try {
       const reduced = await downloadMarkdown(pageId, controller, range, (done, total) =>
-        setMessage(done === total ? "ZIP を作成中…" : `${done} / ${total} ページを変換しました`),
+        setMessage(done === total ? "ZIPを作成中…" : `${done} / ${total} ページを変換しました`),
       );
       if (reduced) setMessage("一部のリンクやブロックを省略してダウンロードを開始しました。");
       else close();
     } catch (error) {
       setMessage(
         controller.signal.aborted
-          ? "ページまたは権限が変わったため中止しました。"
+          ? "ページまたは権限が変更されたため、書き出しを中止しました。必要に応じて再試行してください。"
           : error instanceof RangeError
             ? "容量または件数の上限を超えています。"
             : !navigator.onLine
@@ -73,9 +73,7 @@ export function MarkdownDialog({
       </label>
       <p>
         暗号化されていない平文で保存します。
-        {range === "page"
-          ? "添付がある場合は ZIP にまとめます。"
-          : "添付を含めて ZIP にまとめます。"}
+        {range === "page" ? "添付がある場合はZIPにまとめます。" : "添付を含めてZIPにまとめます。"}
       </p>
       <p>一部の書式やリンクは失われます。復元には暗号化バックアップを使ってください。</p>
       {message && <output>{message}</output>}

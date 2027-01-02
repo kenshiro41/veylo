@@ -12,6 +12,7 @@ import { createContext, createElement, StrictMode, Suspense } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { type PageDocument } from "@/application/pages/page-crdt.client";
 import Editor from "@/ui/editor/editor.client";
@@ -43,6 +44,9 @@ vi.mock("@/application/vault.client", () => ({
   attachmentPdfUrl: vi.fn(),
   releaseAttachmentUrl: (url: string) => URL.revokeObjectURL(url),
   pageDocument: lifecycle.page,
+  activatePageAwareness: () => () => {},
+  pageAwareness: (page: PageDocument) => new Awareness(page.doc),
+  pickCollaboratorColor: () => "#1d4ed8",
   markPageDirty: lifecycle.markPageDirty,
   saveEditorBody: lifecycle.saveEditorBody,
   report: lifecycle.report,

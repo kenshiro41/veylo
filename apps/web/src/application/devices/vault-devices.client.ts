@@ -38,6 +38,7 @@ import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { api } from "@veylo/api-client";
 import {
   computeDeviceFingerprint,
+  signLegacyRecoveryChallenge,
   signRecoveryChallenge,
   unwrapAccessKeyWithRecovery,
   wrapVaultAccessKeyForDevice,
@@ -342,18 +343,18 @@ export class VaultDevices {
       const opts = await this.requestRecoveryChallenge(store, session.userId);
       const nextPair = await prepareDeviceIdentity(store, opts.deviceId);
       const deviceProof = await buildDeviceProof(nextPair, "device-recover", opts.challenge);
-      const recoverySignature = await signRecoveryChallenge(
-        recoveryKey,
-        session.userId,
-        deviceRecoveryTranscript({
-          challenge: opts.challenge,
-          userId: session.userId,
-          deviceId: nextPair.deviceId,
-          signPublicKey: nextPair.signPublicKey,
-          encryptPublicKey: nextPair.encryptPublicKey,
-          revokeOtherDevices,
-        }),
-      );
+      const transcript = deviceRecoveryTranscript({
+        challenge: opts.challenge,
+        userId: session.userId,
+        deviceId: nextPair.deviceId,
+        signPublicKey: nextPair.signPublicKey,
+        encryptPublicKey: nextPair.encryptPublicKey,
+        revokeOtherDevices,
+      });
+      const recoverySignature =
+        opts.recoverySuite === 1
+          ? await signLegacyRecoveryChallenge(recoveryKey, session.userId, transcript)
+          : await signRecoveryChallenge(recoveryKey, session.userId, transcript);
       const result = await api.v1.devices.recover.verify({
         deviceProof,
         recoverySignature,

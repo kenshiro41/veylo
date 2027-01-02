@@ -3,8 +3,8 @@
 ## Pilot
 
 - Public 化と標準 runner の利用枠を確認した後、repository variable `NATIVE_CI_PILOT=true` を設定する。Private では設定しない。旧 provider は停止しない。
-- PR tests の unit-tests が全選択 Job の成功（対象外のみ skipped）を判定する。release-candidate ラベルがある場合は同一 DAG で全検証を選択する。移行中のみ旧 release と provider 側の重複を許容する。
-- `NATIVE_CI_E2E_SHARDS` は 1 / 2 / 4 のいずれか。最終段の比較開始値は 2。最速値は実測で決める。全 shard 成功を要求し、snapshot は自動更新しない。
+- PR tests の `native-required` が全選択 Job の成功（対象外のみ skipped）を判定する。release-candidate ラベルがある場合は同一 DAG で全検証を選択する。移行中のみ旧 release と provider 側の重複を許容する。
+- `NATIVE_CI_E2E_SHARDS` は 1 / 2 / 4 のいずれか（移行時の比較開始値は 2、現行既定値は 4）。最速値は実測で決める。全 shard 成功を要求し、snapshot は自動更新しない。
 
 ## 比較記録
 
@@ -51,7 +51,7 @@ release-candidate の付与だけが追加の検証を要求する。その他�
 
 既定は Ubuntu 24.04 x64。NATIVE_CI_ARM_JOBS に比較対象の job 名を空白なしのカンマ区切りで指定すると、その job だけ ARM64 へ切り替わる。Visual を含む preview と performance は x64 固定。NATIVE_CI_E2E_WORKERS は 2 または 4（既定 2）を指定できる。shard 数と workers の組合せは同一条件で比較し、最速値の採用は実測後に判断する。mutation 対象・閾値、Playwright の browser/OS/font 条件は維持する。
 
-Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の既定は 2（比較開始値であり最速を実証した値ではない）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest / E2E / A11y / Storybook / Mutation は headless shell を比較開始値とし、Visual と Performance は従来の Chromium を使用する。
+Mutation は全対象の preflight 後、1 / 2 / 4 shard へ重複なく分割する。`NATIVE_CI_MUTATION_SHARDS` の現行既定値は 4（移行時の比較開始値は 2）。各 shard は自身の全対象について従来の verdict を要求し、matrix 全体の成功を集約する。Vitest / E2E / A11y / Storybook / Mutation は headless shell を比較開始値とし、Visual と Performance は従来の Chromium を使用する。
 
 最終段では旧 `unit-tests` の必須設定が解除済みであることを条件に `native-required` へ集約する。release 専用 step の実成功を明示的な release 証跡の判定に使用する。軽量の静的・CI 設定・コード分析は単一の依存導入で実行し、失敗後も独立項目を検査する。別の Workflow validation は撤去し、既存の actionlint はこの Job で実行する。無効な PR workflow は必須チェックが欠落するためマージ不可とする。
 

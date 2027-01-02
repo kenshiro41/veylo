@@ -67,7 +67,7 @@ function copyCodeText(value: string): Promise<void> {
   const clipboard: Partial<Pick<Clipboard, "writeText">> | undefined =
     typeof navigator === "undefined" ? undefined : navigator.clipboard;
   if (!clipboard || typeof clipboard.writeText !== "function") {
-    return Promise.reject(new Error("Clipboard unavailable"));
+    return Promise.reject(new Error("クリップボードを利用できません"));
   }
   return clipboard.writeText(value);
 }
@@ -208,7 +208,7 @@ const baseRender = baseCodeBlock.implementation.render;
 
 const renderCodeBlock: NonNullable<typeof baseRender> = function (block, editor) {
   if (!baseRender) {
-    throw new Error("codeBlock renderer is unavailable");
+    throw new Error("コードブロックの表示を初期化できませんでした");
   }
   const normalizedLanguage = normalizeCodeLanguage(block.props.language);
   const normalizedBlock =

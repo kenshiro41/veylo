@@ -49,10 +49,13 @@ export async function buildLoginProof(
   store?: LocalStore | null,
   userId?: string,
 ): Promise<DeviceProof & { stagedProof?: DeviceProof }> {
-  if (!PQ_REVIEW || pair.signPrivateKey.algorithm.name !== "ECDSA") {
+  if (!PQ_REVIEW) {
     return buildDeviceProof(pair, "login", challenge);
   }
-  const proof = await signLegacyAuthentication(pair, challenge, "login");
+  const proof =
+    pair.signPrivateKey.algorithm.name === "ECDSA"
+      ? await signLegacyAuthentication(pair, challenge, "login")
+      : await buildDeviceProof(pair, "login", challenge);
   const db = store ?? (await existingAccount(userId));
   if (!db) return proof;
   try {
@@ -85,7 +88,7 @@ export async function confirmLoginBinding(session: Session) {
 const PENDING_PQ = "pendingPqIdentity";
 
 export async function stagePqIdentity(store: LocalStore, previous: DeviceKeyPair) {
-  if (!PQ_REVIEW || previous.signPrivateKey.algorithm.name !== "ECDSA") {
+  if (!PQ_REVIEW) {
     throw new Error("移行対象の端末鍵ではありません");
   }
   const next = await generateDeviceKeyPair(previous.deviceId);
@@ -98,6 +101,14 @@ export async function stagePqIdentity(store: LocalStore, previous: DeviceKeyPair
     await store.meta.put({ key: PENDING_PQ, value: next });
     return next;
   });
+}
+
+export async function needsPqSuiteMigration(identity: DeviceKeyPair) {
+  return (
+    PQ_REVIEW &&
+    (identity.signPrivateKey.algorithm.name === "ECDSA" ||
+      (await api.v1.keys.get()).minimumSuite === 1)
+  );
 }
 
 async function migrationDigest(bundle: KeyBundle) {

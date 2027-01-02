@@ -27,12 +27,20 @@ import {
   workspaceKeyBytes,
   wrapWorkspaceKey,
 } from "@veylo/crypto";
-import { keyBundleSchema, requireValue, type KeyBundle, type Workspace } from "@veylo/shared";
+import {
+  keyBundleSchema,
+  PQ_REVIEW,
+  requireValue,
+  type KeyBundle,
+  type Workspace,
+} from "@veylo/shared";
 import { deleteAllAccountStores, registerAccount } from "@veylo/storage";
 import { jsonBody, routeFetch } from "../../../../../tests/fixtures/http";
 import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
 import css from "@/styles.css?inline";
+
+const recoveryAction = PQ_REVIEW ? "メンバーを維持して鍵を更新" : "全員への共有を停止して鍵を更新";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -216,9 +224,7 @@ it("shows the owner's recovery action while writes are paused after a leave", as
   mount();
   await expect.element(page.getByText(/共有鍵の更新までクラウドへの書き込みを停止/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "名前を保存" })).toBeDisabled();
-  await expect
-    .element(page.getByRole("button", { name: "全員への共有を停止して鍵を更新" }))
-    .toBeEnabled();
+  await expect.element(page.getByRole("button", { name: recoveryAction })).toBeEnabled();
   await expect
     .element(page.getByRole("button", { name: "ワークスペースから脱退", exact: true }))
     .not.toBeInTheDocument();

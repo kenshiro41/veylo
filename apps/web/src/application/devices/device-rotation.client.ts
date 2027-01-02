@@ -3,7 +3,7 @@ import {
   createGrantsForDevices,
   loadDeviceIdentity,
 } from "@/application/devices/device-identity.client";
-import { stagePqIdentity, recordPqDispatch } from "@/application/devices/device-migration.client";
+import * as deviceMigration from "@/application/devices/device-migration.client";
 import {
   type DevicePin,
   devicePin,
@@ -36,7 +36,6 @@ import {
   type KeyBundle,
   type Envelope,
   requireValue,
-  PQ_REVIEW,
   recoveryChangeTranscript,
 } from "@veylo/shared";
 import { type LocalStore } from "@veylo/storage";
@@ -81,7 +80,7 @@ export async function exchangeMigration(
   ) {
     throw new Error(recipientsChanged);
   }
-  const next = await stagePqIdentity(store, identity);
+  const next = await deviceMigration.stagePqIdentity(store, identity);
   return exchangeCode(store, { previous: identity, next }, mode, code);
 }
 const recipientsChanged =
@@ -145,8 +144,8 @@ async function resolveTargets(
   migrationPeers?: MigrationPeer[];
   migrationWorkspaces?: MigrationWorkspace[];
 }> {
-  const { deviceId } = identity;
-  const revokedIds = new Set(revoked);
+  const { deviceId } = identity,
+    revokedIds = new Set(revoked);
   const targets = [
     devicePin(identity),
     ...pins
@@ -156,8 +155,8 @@ async function resolveTargets(
   if (new Set(targets.map(({ id }) => id)).size !== targets.length) {
     throw new Error(recipientsChanged);
   }
-  if (PQ_REVIEW && identity.signPrivateKey.algorithm.name === "ECDSA") {
-    const next = await stagePqIdentity(store, identity);
+  if (await deviceMigration.needsPqSuiteMigration(identity)) {
+    const next = await deviceMigration.stagePqIdentity(store, identity);
     return {
       identity: next,
       ...(await migrationTargets(store, userId, devicePin(next), targets.slice(1))),
@@ -307,11 +306,16 @@ async function signRecoveryChange(
   keys: { recoveryKey: string; nextRecoveryKey: string } | string,
 ) {
   if (typeof keys === "string") {
-    if (previous) throw new Error("端末鍵の移行には復旧キーの再発行が必要です");
+    if (previous) {
+      throw new Error(
+        "端末鍵の移行には復旧キーの再発行が必要です。「セキュリティと復旧」から実行してください",
+      );
+    }
     return;
   }
   const userId = bundle.id;
   const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
+  const recoverySuite = previous ? (await api.v1.keys.get()).recoverySuite : undefined;
   if (previous && migrationWorkspaces) {
     await stageMigrationProofs(store, migrationWorkspaces, previous, identity);
   }
@@ -354,6 +358,7 @@ async function signRecoveryChange(
           recoveryKey: keys.recoveryKey,
           userId,
           transcript: challenge,
+          recoverySuite,
         })
       : { previousSignature: await signRecoveryChallenge(keys.recoveryKey, userId, challenge) }),
     recoverySignature: await signRecoveryChallenge(keys.nextRecoveryKey, userId, challenge),
@@ -395,7 +400,7 @@ export async function prepareRotationGrants(
   };
   assertRotationBodyLimit(body);
   if (previous) {
-    await recordPqDispatch(store, previous, identity, {
+    await deviceMigration.recordPqDispatch(store, previous, identity, {
       bundle,
       peers: recipients.migrationPeers,
       grant: grants[0],
