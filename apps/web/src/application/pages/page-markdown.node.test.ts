@@ -106,6 +106,35 @@ it("preserves media captions and flags omitted blocks without fetching external 
   expect(() => pageMarkdown(page, crypto.randomUUID())).toThrow("添付を変換");
 });
 
+it("exports image alt text while keeping caption separate and falls back to name when empty", () => {
+  const page = createItem();
+  const withAltId = crypto.randomUUID();
+  const emptyAltId = crypto.randomUUID();
+  page.blocks = [
+    {
+      type: "image",
+      props: {
+        url: "veylo-file:" + withAltId,
+        name: "chart.png",
+        alt: "  売上推移グラフ  ",
+        caption: "2026年度",
+      },
+    },
+    {
+      type: "image",
+      props: {
+        url: "veylo-file:" + emptyAltId,
+        name: "fallback.png",
+        alt: "   ",
+        caption: "補足",
+      },
+    },
+  ];
+  const { markdown } = pageMarkdown(page, crypto.randomUUID());
+  expect(markdown).toContain("![売上推移グラフ](assets/1-chart.png)\n\n2026年度");
+  expect(markdown).toContain("![fallback.png](assets/2-fallback.png)\n\n補足");
+});
+
 it("exports a member mention as a label without exposing workspace or account identifiers", () => {
   const page = createItem();
   const vault = crypto.randomUUID();

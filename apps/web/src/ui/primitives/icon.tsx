@@ -83,6 +83,7 @@ const paths: Record<string, string> = {
   edit: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   suggest: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z M4 6h5 M6.5 3.5v5",
   caption: "M4 6h16v12H4z M8 14h8",
+  altText: "M3 5h18v14H3z M7 10h4 M7 14h10 M15 9.5a1 1 0 1 0 0-.01",
   replace: "M3 12a9 9 0 0 1 15-6.7L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15 6.7L3 16 M3 21v-5h5",
   eye: "M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6 M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6",
   mergeCells: "M3 5h18v14H3z M9 5v14 M15 5v14 M8 12h8",

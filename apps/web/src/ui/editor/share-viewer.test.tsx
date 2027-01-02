@@ -15,7 +15,7 @@ it("decrypts and renders a shared note with embedded attachments and cleans up o
     title: "共有テストメモ",
     blocks: [
       { type: "paragraph", content: [{ type: "text", text: "共有本文テキスト", styles: {} }] },
-      { type: "image", props: { url: "file-0" } },
+      { type: "image", props: { url: "file-0", name: "share.png", alt: "共有画像の説明" } },
     ],
     files: [{ type: "image/png", data: "AQID" }],
   };
@@ -30,6 +30,11 @@ it("decrypts and renders a shared note with embedded attachments and cleans up o
   });
   expect(document.body.textContent).toContain("Veylo · 共有ページ（閲覧のみ）");
   expect(document.body.textContent).toContain("共有本文テキスト");
+  await vi.waitFor(() => {
+    expect(document.body.querySelector("img.bn-visual-media")?.getAttribute("alt")).toBe(
+      "共有画像の説明",
+    );
+  });
 
   window.dispatchEvent(new Event("pagehide"));
   expect(revokeSpy).toHaveBeenCalledTimes(1);

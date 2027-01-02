@@ -37,6 +37,7 @@ export type SelectedAttachmentBlock = {
   url: string;
   name: string;
   caption: string;
+  alt?: string;
   previewWidth?: number;
 };
 
@@ -59,12 +60,17 @@ export function getSelectedAttachmentBlock(
     "previewWidth" in block.props && typeof block.props.previewWidth === "number"
       ? block.props.previewWidth
       : undefined;
+  const alt =
+    block.type === "image" && "alt" in block.props && typeof block.props.alt === "string"
+      ? block.props.alt
+      : undefined;
   return {
     id: block.id,
     type: block.type,
     url: block.props.url,
     name: block.props.name,
     caption: block.props.caption,
+    alt,
     previewWidth,
   };
 }
@@ -162,6 +168,7 @@ type PreviewTarget = {
   url: string;
   name: string;
   caption: string;
+  alt?: string;
 };
 
 function useAttachmentPreviewHandler(editor: VeyloEditor, target: PreviewTarget | undefined) {
@@ -191,6 +198,7 @@ export function EditorAttachmentPreviewButton() {
           url: block.url,
           name: block.name || "画像",
           caption: block.caption,
+          alt: block.alt ?? "",
         };
       }
       if (block.type === "file" && isPdfFileName(block.name)) {

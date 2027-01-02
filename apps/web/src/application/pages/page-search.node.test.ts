@@ -58,6 +58,7 @@ it("matches visible phrases across formatting, links, nested blocks and table ce
     "添付資料.pdf",
     "説明文",
     "画像の説明",
+    "画像の代替テキスト",
     "動画の説明",
   ]) {
     expect(matchesPageSearch(item, query)).toBe(true);
@@ -128,7 +129,12 @@ const searchSample = [
   },
   {
     type: "image",
-    props: { url: "veylo-file:image", name: "hidden-image-name", caption: "画像の説明" },
+    props: {
+      url: "veylo-file:image",
+      name: "hidden-image-name",
+      alt: "画像の代替テキスト",
+      caption: "画像の説明",
+    },
   },
   {
     type: "video",

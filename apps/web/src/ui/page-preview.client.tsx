@@ -130,21 +130,13 @@ function useAttachmentPreview(value: string) {
   return { state, load };
 }
 
-function AttachmentContent({
-  value,
-  name,
-  image,
-}: {
-  value: string;
-  name: string;
-  image: boolean;
-}) {
-  const { state, load } = useAttachmentPreview(value);
+function AttachmentContent(p: { value: string; name: string; alt: string; image: boolean }) {
+  const { state, load } = useAttachmentPreview(p.value);
   if (state.status === "ready") {
     return (
       <>
-        {image && <img src={state.url} alt={name} />}
-        <a href={state.url} download={name}>
+        {p.image && <img src={state.url} alt={p.alt} />}
+        <a href={state.url} download={p.name}>
           添付をダウンロード
         </a>
       </>
@@ -157,6 +149,7 @@ function AttachmentContent({
 function Attachment({ block }: { block: Record<string, unknown> }) {
   const props = record(block.props);
   const name = text(props.name) || "添付ファイル";
+  const alt = text(props.alt).trim() || name;
   const value = text(props.url);
   return (
     <div className={styles.attachmentPreview}>
@@ -164,7 +157,13 @@ function Attachment({ block }: { block: Record<string, unknown> }) {
       <div>{text(props.caption)}</div>
       {value && !value.startsWith("veylo-file:") && <small>{value}</small>}
       {/^veylo-file:[0-9a-f-]{36}$/.test(value) ? (
-        <AttachmentContent key={value} value={value} name={name} image={block.type === "image"} />
+        <AttachmentContent
+          key={value}
+          value={value}
+          name={name}
+          alt={alt}
+          image={block.type === "image"}
+        />
       ) : (
         <small>添付の内容は表示できません。</small>
       )}

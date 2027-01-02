@@ -42,6 +42,7 @@ import {
 } from "@/ui/editor/editor-commands.client";
 import { formattingToolbarFloatingOptions } from "@/ui/editor/editor-controllers.client";
 import { EditorFileReplaceButton } from "@/ui/editor/editor-file-panel.client";
+import { EditorImageAltButton } from "@/ui/editor/editor-image-alt.client";
 import { getTableCursorContext } from "@/ui/editor/editor-table-actions.client";
 import { TableEditingToolbarItems } from "@/ui/editor/editor-toolbar-table.client";
 import { MobileBlockActionsMenu } from "@/ui/editor/mobile-block-menu.client";
@@ -162,6 +163,7 @@ function FileActionToolbarItems() {
       <EditorAttachmentPreviewButton />
       <EditorMediaWidthButton />
       <FileCaptionButton />
+      <EditorImageAltButton />
       <EditorFileReplaceButton />
       <FileRenameButton />
       <EditorFileDownloadButton />

@@ -19,6 +19,12 @@ import {
   createAttachmentUrlPool,
   registerEditorUrlPool,
 } from "@/application/attachments/attachment-url-pool.client";
+import {
+  loadPage,
+  prepareBody,
+  readPage,
+  snapshotPage,
+} from "@/application/pages/page-crdt.client";
 import { EDITOR_TABLE_OPTIONS } from "@/application/pages/table-utils";
 import {
   attachmentUrl,
@@ -50,6 +56,7 @@ import {
   CompactFormattingToolbarController,
   EditorFormattingToolbar,
 } from "@/ui/editor/editor-toolbar.client";
+import { decryptItem, encryptItem } from "@veylo/crypto";
 import { requireValue } from "@veylo/shared";
 import { createItem } from "../../../../../packages/core/src/index";
 import { initial, registerFixtureHooks } from "../../../../../tests/vault.fixture";
@@ -106,6 +113,19 @@ function getImageWidth(editor: VeyloEditor, blockId: string): number | undefined
 function getImageName(editor: VeyloEditor, blockId: string): string {
   const block = editor.getBlock(blockId);
   return block?.type === "image" ? block.props.name : "";
+}
+
+function getImageAlt(editor: VeyloEditor, blockId: string): string {
+  const block = editor.getBlock(blockId);
+  return block?.type === "image" ? block.props.alt : "";
+}
+
+function findImageBlockAlt(blocks: readonly unknown[]): string | undefined {
+  const found = blocks.find(
+    (b): b is { type: "image"; props: { alt?: string } } =>
+      typeof b === "object" && b !== null && "type" in b && b.type === "image",
+  );
+  return found?.props.alt;
 }
 
 function isBatchSettled(editor: VeyloEditor, expectedLength: number): boolean {
@@ -834,6 +854,178 @@ it("supports offline status notice, retry-all, dismiss, PDF toolbar preview, and
     await expect.element(pdfDialog.getByText("請求書PDF")).toBeVisible();
   } finally {
     onlineSpy.mockRestore();
+    cleanup();
+  }
+});
+
+it("edits, cancels, clears, and preserves image alt text with keyboard flow and E2EE round-trip", async () => {
+  const { editor, item, cleanup } = createMountedEditor({ desktopToolbar: true });
+  try {
+    const imgUrl = await uploadAttachment(createTestPng("alt-photo.png"), item);
+    const [imgBlock] = editor.insertBlocks(
+      [{ type: "image", props: { url: imgUrl, name: "alt-photo.png", caption: "写真の説明" } }],
+      editor.document[0],
+      "after",
+    );
+    await expect
+      .poll(() => container.querySelector<HTMLImageElement>("img.bn-visual-media")?.src)
+      .toMatch(/^blob:/u);
+    const imgLocator = page.getByRole("img", { name: "alt-photo.png" });
+    await expect.element(imgLocator).toBeVisible();
+    await userEvent.click(imgLocator);
+
+    // Keyboard-only set flow: focus trigger -> Enter -> type -> Enter to save.
+    const altBtn = page.getByRole("button", { name: "代替テキスト（alt）" });
+    await expect.element(altBtn).toBeVisible();
+    altBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const altInput = page.getByRole("textbox", { name: "代替テキスト（alt）" });
+    await expect.element(altInput).toBeVisible();
+    await userEvent.type(altInput, "森の朝の風景");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => getImageAlt(editor, imgBlock.id)).toBe("森の朝の風景");
+    await expect
+      .poll(() => container.querySelector<HTMLImageElement>("img.bn-visual-media")?.alt)
+      .toBe("森の朝の風景");
+
+    // Fullscreen preview dialog reflects updated alt text.
+    await userEvent.click(page.getByRole("img", { name: "森の朝の風景" }));
+    await userEvent.click(page.getByRole("button", { name: "拡大表示" }));
+    const previewDialog = page.getByTestId("image-preview-dialog");
+    await expect.element(previewDialog).toBeVisible();
+    expect(previewDialog.element().querySelector("img")?.alt).toBe("森の朝の風景");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(previewDialog).not.toBeInTheDocument();
+
+    // Keyboard-only cancel flow: open -> type -> Escape keeps existing alt.
+    await userEvent.click(page.getByRole("img", { name: "森の朝の風景" }));
+    altBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(altInput).toBeVisible();
+    await userEvent.type(altInput, "破棄される下書き");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(altInput).not.toBeInTheDocument();
+    expect(getImageAlt(editor, imgBlock.id)).toBe("森の朝の風景");
+    expect(container.querySelector<HTMLImageElement>("img.bn-visual-media")?.alt).toBe(
+      "森の朝の風景",
+    );
+
+    // Clear via クリア button falls back to filename.
+    await userEvent.click(page.getByRole("img", { name: "森の朝の風景" }));
+    altBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(altInput).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "クリア", exact: true }));
+    await expect.poll(() => getImageAlt(editor, imgBlock.id)).toBe("");
+    await expect
+      .poll(() => container.querySelector<HTMLImageElement>("img.bn-visual-media")?.alt)
+      .toBe("alt-photo.png");
+
+    // Set again then save empty string via input clearing + Enter.
+    await userEvent.click(page.getByRole("img", { name: "alt-photo.png" }));
+    altBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(altInput).toBeVisible();
+    await userEvent.type(altInput, "一時テキスト");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => getImageAlt(editor, imgBlock.id)).toBe("一時テキスト");
+
+    await userEvent.click(page.getByRole("img", { name: "一時テキスト" }));
+    altBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(altInput).toBeVisible();
+    await userEvent.clear(altInput);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => getImageAlt(editor, imgBlock.id)).toBe("");
+    await expect
+      .poll(() => container.querySelector<HTMLImageElement>("img.bn-visual-media")?.alt)
+      .toBe("alt-photo.png");
+
+    // Set final alt and verify CRDT + E2EE round-trip keeps plaintext alt out of encrypted payload.
+    await userEvent.click(page.getByRole("img", { name: "alt-photo.png" }));
+    altBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(altInput).toBeVisible();
+    await userEvent.type(altInput, "暗号化される代替テキスト");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => getImageAlt(editor, imgBlock.id)).toBe("暗号化される代替テキスト");
+
+    const sourcePage = loadPage({ ...item, blocks: editor.document }, crypto.randomUUID());
+    prepareBody(sourcePage);
+    const snapshot = snapshotPage(sourcePage);
+    sourcePage.doc.destroy();
+
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+    const encrypted = await encryptItem(key, crypto.randomUUID(), 1, item.id, snapshot);
+    expect(JSON.stringify(encrypted)).not.toContain("暗号化される代替テキスト");
+    const decrypted = await decryptItem(key, encrypted);
+    const restoredPage = loadPage(decrypted, encrypted.revisionId);
+    const restoredPool = createAttachmentUrlPool({
+      resolveUrl: attachmentUrl,
+      releaseUrl: releaseAttachmentUrl,
+    });
+    const reopenedEditor: VeyloEditor = BlockNoteEditor.create(
+      withCollaboration({
+        collaboration: {
+          fragment: restoredPage.doc.getXmlFragment("body"),
+          user: { name: "テスト", color: "#2563eb" },
+        },
+        schema: editorSchema,
+        tables: EDITOR_TABLE_OPTIONS,
+        dictionary: ja,
+        extensions: [attachmentDropExtension],
+        pasteHandler: handleEditorPaste,
+        resolveFileUrl: restoredPool.resolve,
+      }),
+    );
+    const reopenedContainer = document.createElement("div");
+    document.body.appendChild(reopenedContainer);
+    const reopenedRoot = createRoot(reopenedContainer);
+    try {
+      const restoredDoc = readPage(restoredPage);
+      expect(findImageBlockAlt(restoredDoc.blocks)).toBe("暗号化される代替テキスト");
+      flushSync(() => {
+        reopenedRoot.render(
+          createElement(
+            ComponentsContext.Provider,
+            { value: editorComponents },
+            createElement(
+              BlockNoteViewRaw<
+                typeof editorSchema.blockSchema,
+                typeof editorSchema.inlineContentSchema,
+                typeof editorSchema.styleSchema
+              >,
+              {
+                className: `veylo-editor ${styles.root} ${mediaStyles.media}`,
+                editor: reopenedEditor,
+                editable: false,
+                theme: "light",
+                sideMenu: false,
+                formattingToolbar: false,
+                slashMenu: false,
+                linkToolbar: false,
+                filePanel: false,
+                tableHandles: false,
+                emojiPicker: false,
+              },
+            ),
+          ),
+        );
+      });
+      await expect
+        .poll(() => reopenedContainer.querySelector<HTMLImageElement>("img.bn-visual-media")?.alt)
+        .toBe("暗号化される代替テキスト");
+    } finally {
+      restoredPool.release();
+      flushSync(() => reopenedRoot.unmount());
+      reopenedContainer.remove();
+      restoredPage.doc.destroy();
+    }
+  } finally {
     cleanup();
   }
 });

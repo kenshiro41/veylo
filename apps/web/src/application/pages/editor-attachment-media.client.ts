@@ -7,6 +7,7 @@ export type AttachmentPreviewEventDetail = {
   url: string;
   name: string;
   caption: string;
+  alt?: string;
   trigger: HTMLElement | null;
 };
 

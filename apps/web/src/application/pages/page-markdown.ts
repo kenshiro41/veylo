@@ -154,12 +154,13 @@ export function pageMarkdown(
     if (type === "table") return table(block.content, inline);
     if (["image", "audio", "video", "file"].includes(type)) {
       const name = string(props.name) || "attachment";
+      const label = type === "image" ? string(props.alt).trim() || name : name;
       const path = attachment(string(props.url), name);
       if (!path) throw new Error("添付を変換できません");
       return (
         (type === "image" && /\.(png|jpe?g|gif|webp)$/iu.test(path) ? "!" : "") +
         "[" +
-        literal(name) +
+        literal(label) +
         "](" +
         path +
         ")" +

@@ -19,6 +19,7 @@ import {
   type AttachmentPreviewEventDetail,
   DOWNLOAD_ATTACHMENT_EVENT,
   OPEN_ATTACHMENT_PREVIEW_EVENT,
+  resolveImageAlt,
 } from "@/application/pages/editor-attachment-blocks.client";
 import {
   attachmentUrl,
@@ -72,7 +73,8 @@ function isPreviewDetail(value: unknown): value is AttachmentPreviewEventDetail 
     (value.kind === "image" || value.kind === "pdf") &&
     typeof value.url === "string" &&
     typeof value.name === "string" &&
-    typeof value.caption === "string"
+    typeof value.caption === "string" &&
+    (value.alt === undefined || typeof value.alt === "string")
   );
 }
 
@@ -145,13 +147,13 @@ function useImageZoomControls() {
 
 function ImagePreviewStage({
   state,
-  name,
+  alt,
   zoom,
   onToggleZoom,
   onRetry,
 }: {
   state: ImagePreviewState;
-  name: string;
+  alt: string;
   zoom: number;
   onToggleZoom: () => void;
   onRetry: () => void;
@@ -176,7 +178,7 @@ function ImagePreviewStage({
         >
           <img
             src={state.blobUrl}
-            alt={name}
+            alt={alt}
             className={styles.imagePreviewMedia}
             style={ZOOM_STYLES[zoom]}
           />
@@ -256,7 +258,7 @@ function ImagePreviewDialogInner({
         </div>
         <ImagePreviewStage
           state={state}
-          name={preview.name}
+          alt={resolveImageAlt(preview.alt, preview.name)}
           zoom={zoom}
           onToggleZoom={toggleDoubleZoom}
           onRetry={onRetry}
@@ -316,6 +318,7 @@ export function EditorAttachmentPreviewController() {
         url: detail.url,
         name: detail.name,
         caption: detail.caption,
+        alt: detail.alt,
         returnFocusTo: detail.trigger,
       });
     };

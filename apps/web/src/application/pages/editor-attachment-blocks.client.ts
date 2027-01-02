@@ -27,16 +27,35 @@ export {
 
 const { image: imageSpec, video: videoSpec, audio: audioSpec, file: fileSpec } = defaultBlockSpecs;
 const renderDefaultImage = requireValue(imageSpec.implementation.render);
+const toExternalHTMLDefaultImage = imageSpec.implementation.toExternalHTML;
 const renderDefaultVideo = requireValue(videoSpec.implementation.render);
 const renderDefaultAudio = requireValue(audioSpec.implementation.render);
 const renderDefaultFile = requireValue(fileSpec.implementation.render);
+
+export function resolveImageAlt(alt: string | undefined, name: string | undefined): string {
+  return (alt ?? "").trim() || name || "";
+}
+
+const imageBlockConfig = {
+  ...imageSpec.config,
+  propSchema: {
+    ...imageSpec.config.propSchema,
+    alt: { default: "" } as const,
+  },
+};
+
+type DefaultImageBlock = Parameters<typeof renderDefaultImage>[0];
+type DefaultImageEditor = Parameters<typeof renderDefaultImage>[1];
+type EditorImageBlock = DefaultImageBlock & {
+  props: DefaultImageBlock["props"] & { alt: string };
+};
 
 function bindImagePreviewControls(params: {
   editor: Parameters<typeof observeEditable>[0] & { readonly isEditable: boolean };
   rootDom: HTMLElement;
   wrapper: HTMLElement;
   img: HTMLImageElement;
-  meta: { blockId: string; url: string; name: string; caption: string };
+  meta: { blockId: string; url: string; name: string; caption: string; alt: string };
 }): () => void {
   const { editor, rootDom, wrapper, img, meta } = params;
   if (!isVeyloFileUrl(meta.url)) return () => {};
@@ -48,6 +67,7 @@ function bindImagePreviewControls(params: {
       url: meta.url,
       name: meta.name,
       caption: meta.caption,
+      alt: meta.alt,
       trigger,
     });
   };
@@ -67,7 +87,7 @@ function bindImagePreviewControls(params: {
       btn.type = "button";
       btn.className = "bn-image-readonly-preview-btn";
       btn.textContent = "拡大表示";
-      btn.setAttribute("aria-label", `${meta.name}を拡大表示`);
+      btn.setAttribute("aria-label", `${resolveImageAlt(meta.alt, meta.name)}を拡大表示`);
       btn.addEventListener("mousedown", stopEvent);
       btn.addEventListener("click", (event) => {
         stopEvent(event);
@@ -94,9 +114,21 @@ function bindImagePreviewControls(params: {
   };
 }
 
-const renderSafeImage: typeof renderDefaultImage = function (block, editor) {
+function renderSafeImage(
+  this: ThisParameterType<typeof renderDefaultImage>,
+  block: EditorImageBlock,
+  editor: DefaultImageEditor,
+) {
   const url = block.props.url;
-  if (!url) return renderDefaultImage.call(this, block, editor);
+  const resolvedAlt = resolveImageAlt(block.props.alt, block.props.name);
+  if (!url) {
+    const view = renderDefaultImage.call(this, block, editor);
+    if (view.dom instanceof HTMLElement) {
+      const img = view.dom.querySelector<HTMLImageElement>("img.bn-visual-media");
+      if (img) img.alt = resolvedAlt;
+    }
+    return view;
+  }
   const pending = createDeferredString();
   const view = renderDefaultImage.call(
     this,
@@ -108,6 +140,7 @@ const renderSafeImage: typeof renderDefaultImage = function (block, editor) {
   const wrapper = rootDom.querySelector<HTMLElement>(".bn-visual-media-wrapper") ?? rootDom;
   const img = rootDom.querySelector<HTMLImageElement>("img.bn-visual-media");
   if (!img) return view;
+  img.alt = resolvedAlt;
   img.decoding = "async";
   img.loading = "lazy";
   const stopMedia = bindManagedMediaResolution({
@@ -128,6 +161,7 @@ const renderSafeImage: typeof renderDefaultImage = function (block, editor) {
       url,
       name: block.props.name || "画像",
       caption: block.props.caption || "",
+      alt: block.props.alt || "",
     },
   });
   return {
@@ -138,7 +172,23 @@ const renderSafeImage: typeof renderDefaultImage = function (block, editor) {
       view.destroy?.();
     },
   };
-};
+}
+
+function toExternalHTMLImage(
+  this: ThisParameterType<NonNullable<typeof toExternalHTMLDefaultImage>>,
+  block: EditorImageBlock,
+  editor: DefaultImageEditor,
+  context: Parameters<NonNullable<typeof toExternalHTMLDefaultImage>>[2],
+) {
+  const result = toExternalHTMLDefaultImage?.call(this, block, editor, context);
+  if (!result) return result;
+  const dom = result.dom;
+  if (dom instanceof HTMLElement) {
+    const img = dom instanceof HTMLImageElement ? dom : dom.querySelector<HTMLImageElement>("img");
+    if (img) img.alt = resolveImageAlt(block.props.alt, block.props.name);
+  }
+  return result;
+}
 
 function wrapSimpleMediaView(params: {
   url: string;
@@ -279,7 +329,12 @@ const renderSafeFile: typeof renderDefaultFile = function (block, editor) {
 
 export const editorImageBlockSpec = {
   ...imageSpec,
-  implementation: { ...imageSpec.implementation, render: renderSafeImage },
+  config: imageBlockConfig,
+  implementation: {
+    ...imageSpec.implementation,
+    render: renderSafeImage,
+    toExternalHTML: toExternalHTMLDefaultImage ? toExternalHTMLImage : undefined,
+  },
 };
 export const editorVideoBlockSpec = {
   ...videoSpec,

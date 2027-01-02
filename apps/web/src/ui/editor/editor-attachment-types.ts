@@ -62,6 +62,7 @@ export type AttachmentPreviewState =
       url: string;
       name: string;
       caption: string;
+      alt?: string;
       returnFocusTo?: HTMLElement | null;
     };
 

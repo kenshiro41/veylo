@@ -5,16 +5,13 @@ function isAttachmentType(type: unknown) {
   return type === "file" || type === "image" || type === "video" || type === "audio";
 }
 function attachmentText(node: Record<string, unknown>): string[] {
+  if (!isAttachmentType(node.type) || !isRecord(node.props)) return [];
+  const { props } = node;
+  if (typeof props.url !== "string" || !props.url) return [];
   const text: string[] = [];
-  if (isAttachmentType(node.type) && isRecord(node.props)) {
-    const props = node.props;
-    if (typeof props.url === "string" && props.url) {
-      if (node.type === "file" && typeof props.name === "string") {
-        text.push(props.name);
-      }
-      if (typeof props.caption === "string") text.push(props.caption);
-    }
-  }
+  if (node.type === "file" && typeof props.name === "string") text.push(props.name);
+  if (node.type === "image" && typeof props.alt === "string" && props.alt) text.push(props.alt);
+  if (typeof props.caption === "string") text.push(props.caption);
   return text;
 }
 type TitleLookup = Pick<ReadonlyMap<string, string>, "get">;
