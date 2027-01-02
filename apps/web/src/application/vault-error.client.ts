@@ -17,6 +17,10 @@ const apiErrorMessages = new Map<string, string>([
     "同期の保存上限に達しました。未送信の編集は端末に残ります。端末のデータを消さず、次の正時以降に同期を再試行してください。",
   ],
   ["WORKSPACE_READ_ONLY", "このワークスペースは閲覧のみです"],
+  [
+    "CRYPTO_ROLLOUT_PAUSED",
+    "暗号方式の登録・移行を一時停止しています。時間をおいて再試行してください。",
+  ],
   ["DEVICE_APPROVAL_REQUIRED", "別の承認済み端末でこの端末を承認してください"],
   ["REAUTH_REQUIRED", "パスキーで認証し直してから操作を再試行してください"],
   [

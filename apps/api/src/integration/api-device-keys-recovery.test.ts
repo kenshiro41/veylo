@@ -17,6 +17,8 @@ import {
   makeDeviceProof,
   generateDeviceKeyPair,
   deriveRecoveryAuthKeyPair,
+  deriveLegacyRecoveryAuthKeyPair,
+  signLegacyRecoveryChallenge,
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 } from "./api.fixture";
@@ -40,6 +42,7 @@ async function setupPendingRecoveryMocks(
     bundleVersion: 1,
     recoveryPublicKey,
     accessKeyVersion: 1,
+    minDeviceSuite: 1,
   });
   accounts.deviceById.mockResolvedValue({
     id: deviceId,
@@ -136,7 +139,7 @@ it("registers recovery public key once with dual proof (device + Ed25519)", asyn
 
 it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and rejects bad signatures", async () => {
   const pair = await generateDeviceKeyPair(deviceId);
-  const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
+  const recoveryAuth = await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId);
 
   accounts.session.mockResolvedValue({
     session: { ...session, reauthAt: Date.now() },
@@ -167,7 +170,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
     challenge: "rec-ch",
   });
   const recProof = await makeDeviceProof("device-recover", "rec-ch", deviceId, pair);
-  const recSig = await signRecoveryChallenge(
+  const recSig = await signLegacyRecoveryChallenge(
     recoveryKey,
     userId,
     deviceRecoveryTranscript({
@@ -214,6 +217,44 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
       ),
     ),
   ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
+});
+
+it("rejects a legacy recovery root after the account minimum suite is PQ", async () => {
+  const pair = await generateDeviceKeyPair(deviceId);
+  const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
+  await setupPendingRecoveryMocks(pair, recoveryAuth.publicKey);
+  accounts.account.mockResolvedValueOnce({
+    id: userId,
+    bundle,
+    bundleVersion: 1,
+    recoveryPublicKey: recoveryAuth.publicKey,
+    accessKeyVersion: 1,
+    minDeviceSuite: 2,
+  });
+  mockRecoveryChallenge();
+  const proof = await makeDeviceProof("device-recover", "rec-ch", deviceId, pair);
+  const legacy = await signLegacyRecoveryChallenge(
+    recoveryKey,
+    userId,
+    deviceRecoveryTranscript({
+      challenge: "rec-ch",
+      userId,
+      deviceId,
+      signPublicKey: pair.signPublicKey,
+      encryptPublicKey: pair.encryptPublicKey,
+      revokeOtherDevices: false,
+    }),
+  );
+  expect(
+    await result(
+      await call(
+        "/devices/recover/verify",
+        { deviceProof: proof.deviceProof, recoverySignature: legacy },
+        "POST",
+        authHeaders,
+      ),
+    ),
+  ).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
 });
 
 it("enforces recent reauth, pending state, challenge binding, and rate limits on device recovery", async () => {

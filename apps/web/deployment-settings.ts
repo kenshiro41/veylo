@@ -26,7 +26,12 @@ export function deploymentSettings(production: boolean): DeploymentConfig {
       traces: { enabled: true, headSamplingRate: production ? 0.1 : 1 },
     },
     vars: production
-      ? { APP_ORIGIN: "https://veylo.ken41.com", RP_ID: "veylo.ken41.com" }
+      ? {
+          APP_ORIGIN: "https://veylo.ken41.com",
+          RP_ID: "veylo.ken41.com",
+          WORKSPACE_KEY_DISTRIBUTION: "review",
+          RECOVERY_MANAGEMENT: "review",
+        }
       : {
           APP_ORIGIN: "http://localhost:4317",
           RP_ID: "localhost",

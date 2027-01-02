@@ -18,7 +18,7 @@ import { Notice } from "@/ui/primitives/notice.client";
 import { SectionHeading } from "@/ui/primitives/section-heading.client";
 import { HeldWorkspaceDraftsNotice } from "@/ui/workspaces/workspace-held-drafts.client";
 import { WorkspaceSharing } from "@/ui/workspaces/workspace-sharing.client";
-import { type Workspace } from "@veylo/shared";
+import { PQ_REVIEW, type Workspace } from "@veylo/shared";
 import { DailyNoteSettings } from "./daily-note-settings.client";
 import { WorkspaceAdmissionPanel } from "./workspace-admission.client";
 import styles from "@/ui/primitives/surface.module.css";
@@ -201,7 +201,7 @@ function WorkspaceManagement({
           onLeft={focusCurrent}
         />
       )}
-      {import.meta.env.DEV && online && (
+      {(import.meta.env.DEV || PQ_REVIEW) && online && (
         <WorkspaceAdmissionPanel key={currentKey} busy={busy} perform={perform} />
       )}
       <HeldWorkspaceDraftsNotice connected={online} busy={busy} perform={perform} />

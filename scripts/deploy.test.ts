@@ -135,6 +135,8 @@ test("creates missing resources, then builds, migrates, and deploys without chan
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
+    WORKSPACE_KEY_DISTRIBUTION: "review",
+    RECOVERY_MANAGEMENT: "review",
     TURNSTILE_SITE_KEY: widget.sitekey,
   });
   expect(generated.databases[0]).toMatchObject({
@@ -354,6 +356,8 @@ test("production settings are used even if the shell contains a development orig
   expect(generated.vars).toEqual({
     APP_ORIGIN: "https://veylo.ken41.com",
     RP_ID: "veylo.ken41.com",
+    WORKSPACE_KEY_DISTRIBUTION: "review",
+    RECOVERY_MANAGEMENT: "review",
     TURNSTILE_SITE_KEY: widget.sitekey,
   });
   expect(fetchMock.mock.calls).toHaveLength(4);

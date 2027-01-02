@@ -1,7 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
-import { verifyRecoverySignature } from "@veylo/crypto";
+import { verifyLegacyRecoverySignature, verifyRecoverySignature } from "@veylo/crypto";
 import {
   deviceRecoveryTranscript,
   recoveryRegistrationTranscript,
@@ -41,7 +41,10 @@ export async function recoverOptions(c: Ctx) {
     deviceId,
     pendingOnly: true,
   });
-  return c.json({ challenge, deviceId });
+  if (account.minDeviceSuite !== 1 && account.minDeviceSuite !== 2) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  return c.json({ challenge, deviceId, minimumSuite: account.minDeviceSuite });
 }
 
 async function verifyRecoveryInputs(
@@ -70,18 +73,26 @@ async function verifyRecoveryInputs(
     expectedDeviceId: deviceId,
     expectedKeys: expectedDeviceKeys(device),
   });
-  const ok = await verifyRecoverySignature(
-    account.recoveryPublicKey,
-    body.recoverySignature,
-    deviceRecoveryTranscript({
+  const transcript = deviceRecoveryTranscript({
       challenge: ch.challenge,
       userId,
       deviceId,
       signPublicKey: verified.signPublicKey,
       encryptPublicKey: verified.encryptPublicKey,
       revokeOtherDevices: body.revokeOtherDevices,
-    }),
-  );
+    });
+  if (account.minDeviceSuite !== 1 && account.minDeviceSuite !== 2) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  const minimumSuite = account.minDeviceSuite;
+  const ok =
+    minimumSuite === 1
+      ? await verifyLegacyRecoverySignature(
+          account.recoveryPublicKey,
+          body.recoverySignature,
+          transcript,
+        )
+      : await verifyRecoverySignature(account.recoveryPublicKey, body.recoverySignature, transcript);
   if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
   return {
     enrollment: device.signPublicKey ? undefined : verified,

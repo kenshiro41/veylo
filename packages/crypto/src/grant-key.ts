@@ -2,9 +2,8 @@ import * as v from "valibot";
 import { deviceEncryptionKeySchema, capsuleSchema, PQ_REVIEW } from "@veylo/shared";
 import { decode, encode, encoder } from "./primitives";
 
-// Keep the entire optional implementation out of the production service worker cache.
 export function loadPqSuite() {
-  if (import.meta.env.DEV && PQ_REVIEW) return import("./pq-suite");
+  if (PQ_REVIEW) return import("./pq-suite");
   throw new Error("検証用の暗号スイートは無効です");
 }
 

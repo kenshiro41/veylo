@@ -27,6 +27,7 @@ import {
   PQ_REVIEW,
   fingerprintSchema,
   recoveryPublicKeySchema,
+  legacySignature,
   signatureSchema,
 } from "@veylo/shared";
 import {
@@ -389,6 +390,28 @@ export async function signRecoveryChallenge(
 ): Promise<string> {
   const { privateKey } = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
   return signTranscript(privateKey, transcript, true);
+}
+
+export async function signLegacyRecoveryChallenge(
+  recoveryKey: string,
+  userId: string,
+  transcript: string,
+): Promise<string> {
+  const { privateKey } = await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId);
+  return encode(new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, encoder.encode(transcript))));
+}
+
+export async function verifyLegacyRecoverySignature(
+  recoveryPublicKey: string,
+  signature: string,
+  transcript: string,
+): Promise<boolean> {
+  try {
+    const parsedSignature = v.parse(legacySignature, signature);
+    return await verifyClassical(recoveryPublicKey, parsedSignature, transcript, true);
+  } catch {
+    return false;
+  }
 }
 
 export async function verifyRecoverySignature(

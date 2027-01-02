@@ -262,7 +262,7 @@ export type ApproveBody = v.InferInput<typeof approveBodySchema>;
 
 export const recoverVerifySchema = checkedObject({
   deviceProof: deviceProofSchema,
-  recoverySignature: signatureSchema,
+  recoverySignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
   revokeOtherDevices: v.optional(v.boolean(), false),
   grant: v.optional(deviceKeyGrantSchema),
 });
