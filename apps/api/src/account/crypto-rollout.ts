@@ -2,7 +2,7 @@ import { HTTPException } from "hono/http-exception";
 import { PQ_REVIEW } from "@veylo/shared";
 import type { Env } from "../context";
 
-export const PRODUCTION_CRYPTO_ROLLOUT_ENABLED = false;
+export const PRODUCTION_CRYPTO_ROLLOUT_ENABLED = true;
 const PRODUCTION_ORIGIN = "https://veylo.ken41.com";
 
 export function isCryptoRolloutAllowed(

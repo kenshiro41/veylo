@@ -8,12 +8,15 @@ import {
   requireCryptoRollout,
 } from "./crypto-rollout";
 
-it("keeps production PQ enrollment paused until the rollout scalar is enabled", () => {
-  expect(PRODUCTION_CRYPTO_ROLLOUT_ENABLED).toBe(false);
-  expect(isCryptoRolloutAllowed("https://veylo.ken41.com")).toBe(false);
+const expectedProductionStatus = PQ_REVIEW ? 204 : 503;
+
+it("enables production admission only for the exact origin", () => {
+  expect(PRODUCTION_CRYPTO_ROLLOUT_ENABLED).toBe(true);
+  expect(isCryptoRolloutAllowed("https://veylo.ken41.com")).toBe(true);
+  expect(isCryptoRolloutAllowed("https://veylo.ken41.com", false)).toBe(false);
   expect(
     new CryptoRollout(undefined, { APP_ORIGIN: "https://veylo.ken41.com" }).fetch().status,
-  ).toBe(503);
+  ).toBe(expectedProductionStatus);
 });
 
 it("allows only the exact production origin when the separate rollout scalar is enabled", () => {
@@ -23,6 +26,7 @@ it("allows only the exact production origin when the separate rollout scalar is 
     "https://veylo.ken41.com/",
     "https://veylo.ken41.com.attacker.example",
     "https://sub.veylo.ken41.com",
+    "not a URL",
   ]) {
     expect(isCryptoRolloutAllowed(origin, true)).toBe(false);
   }
@@ -47,6 +51,19 @@ it("fails closed when the admission service is paused", async () => {
     CRYPTO_ROLLOUT: {
       idFromName: () => "suite-2",
       get: () => ({ fetch: async () => ({ status: 503 }) }),
+    },
+  };
+  await expect(requireCryptoRollout(gated)).rejects.toMatchObject({
+    status: 503,
+    message: "CRYPTO_ROLLOUT_PAUSED",
+  });
+});
+
+it("fails closed when the admission service returns an invalid status", async () => {
+  const gated: Pick<Env, "CRYPTO_ROLLOUT"> = {
+    CRYPTO_ROLLOUT: {
+      idFromName: () => "suite-2",
+      get: () => ({ fetch: async () => ({ status: 200 }) }),
     },
   };
   await expect(requireCryptoRollout(gated)).rejects.toMatchObject({
