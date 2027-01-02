@@ -23,7 +23,6 @@ async function notifyInstallFailure(error) {
     });
     for (const client of activeClients) {
       try {
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Service Worker Client.postMessage does not accept targetOrigin
         client.postMessage({ type: "VEYLO_SW_INSTALL_ERROR", generation: GENERATION, reason });
       } catch {
         // Ignore detached clients during navigation.

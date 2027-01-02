@@ -33,7 +33,6 @@ async function openPushTarget(url) {
     }
     try {
       await client.focus();
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Service Worker Client.postMessage does not accept targetOrigin
       client.postMessage({ type: "veylo-push", url });
       return;
     } catch {
