@@ -12,6 +12,73 @@ const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/u;
 const CONTROL_CHAR_PATTERN = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
 const MAX_NAME_LENGTH = 64;
 
+type PageAwareness = ReturnType<typeof pageAwareness>;
+type AwarenessOnParams = Parameters<PageAwareness["on"]>;
+type AwarenessListener = AwarenessOnParams[1];
+type AwarenessChange = {
+  added: number[];
+  updated: number[];
+  removed: number[];
+};
+
+const remoteCursorAwarenessCache = new WeakMap<PageAwareness, PageAwareness>();
+
+function hasRemoteClientChange(rawChanges: unknown, localClientId: number): boolean {
+  if (typeof rawChanges !== "object" || rawChanges === null) return true;
+  const changes = rawChanges as Partial<AwarenessChange>;
+  return (
+    Boolean(changes.added?.some((id) => id !== localClientId)) ||
+    Boolean(changes.updated?.some((id) => id !== localClientId)) ||
+    Boolean(changes.removed?.some((id) => id !== localClientId))
+  );
+}
+
+/**
+ * Wraps Awareness for yCursorPlugin so local-only cursor updates do not dispatch
+ * redundant yjs-cursor transactions that overwrite pending mobile touch selections.
+ */
+export function createRemoteCursorAwareness(awareness: PageAwareness): PageAwareness {
+  const cached = remoteCursorAwarenessCache.get(awareness);
+  if (cached) return cached;
+
+  const changeListeners = new WeakMap<AwarenessListener, AwarenessListener>();
+  const proxy = new Proxy(awareness, {
+    get(target, prop, receiver): unknown {
+      if (prop === "on") {
+        return (event: AwarenessOnParams[0], listener: AwarenessListener) => {
+          if (event !== "change") {
+            return target.on(event, listener);
+          }
+          const wrapped: AwarenessListener = (changes: unknown, origin: unknown) => {
+            if (hasRemoteClientChange(changes, target.clientID)) {
+              Reflect.apply(listener, undefined, [changes, origin]);
+            }
+          };
+          changeListeners.set(listener, wrapped);
+          return target.on(event, wrapped);
+        };
+      }
+      if (prop === "off") {
+        return (event: AwarenessOnParams[0], listener: AwarenessListener) => {
+          if (event !== "change") {
+            return target.off(event, listener);
+          }
+          const wrapped = changeListeners.get(listener);
+          if (wrapped) changeListeners.delete(listener);
+          return target.off(event, wrapped ?? listener);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop, receiver);
+      if (typeof value === "function") {
+        return (...args: unknown[]): unknown => Reflect.apply(value, target, args);
+      }
+      return value;
+    },
+  });
+  remoteCursorAwarenessCache.set(awareness, proxy);
+  return proxy;
+}
+
 function sanitizeCursorName(raw: unknown): string {
   if (typeof raw !== "string") return "メンバー";
   const cleaned = raw.replace(CONTROL_CHAR_PATTERN, "").trim().slice(0, MAX_NAME_LENGTH);
@@ -57,7 +124,7 @@ export function usePageCollaboration(page: PageDocument) {
     userId,
     collaboration: {
       fragment: page.doc.getXmlFragment("body"),
-      provider: { awareness: pageAwareness(page) },
+      provider: { awareness: createRemoteCursorAwareness(pageAwareness(page)) },
       showCursorLabels: "always" as const,
       renderCursor: renderCollaborationCursor,
       user: {
