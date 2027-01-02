@@ -199,7 +199,7 @@ it("handles DuplicateDialog sibling/child toggle and DeleteDialog confirmation",
     root?.render(<Panels panel="delete" close={closeMock} open={openMock} targetPageId="page-1" />),
   );
   expect(container.textContent).toContain("「議事録」を");
-  findButton("ゴミ箱に移動").click();
+  findButton("ゴミ箱へ移動").click();
   await expect.poll(() => removeMock).toHaveBeenCalledWith(sampleItem);
   expect(closeMock).toHaveBeenCalledTimes(2);
 });

@@ -62,7 +62,7 @@ it("changes range, shows reduced notice, and reports RangeError, offline, generi
   // Switch range to subtree and workspace
   const select = page.getByRole("combobox");
   await select.selectOptions("subtree");
-  await expect.element(page.getByText(/添付を含めて ZIP にまとめます/)).toBeVisible();
+  await expect.element(page.getByText(/添付を含めてZIPにまとめます/)).toBeVisible();
   await select.selectOptions("workspace");
 
   // Reduced output keeps dialog open with notice

@@ -241,7 +241,7 @@ it("handles keep/remove/stop rotations, initial preview, departure recovery, ros
     flushSync(() => findButton(host, "配布先を確認").click());
     await vi.waitFor(() => {
       expect(host.textContent).toContain("初回配布先");
-      expect(host.textContent).toContain("除外する参加ID: m2");
+      expect(host.textContent).toContain("除外する参加ID：m2");
     });
 
     // Legacy stop sharing component

@@ -28,7 +28,7 @@ it("decrypts and renders a shared note with embedded attachments and cleans up o
   await vi.waitFor(() => {
     expect(document.body.querySelector("h1")?.textContent).toBe("共有テストメモ");
   });
-  expect(document.body.textContent).toContain("Veylo · 共有メモ（閲覧のみ）");
+  expect(document.body.textContent).toContain("Veylo · 共有ページ（閲覧のみ）");
   expect(document.body.textContent).toContain("共有本文テキスト");
 
   window.dispatchEvent(new Event("pagehide"));
@@ -73,7 +73,7 @@ it("shows a non-retryable error when decryption fails or blocks contain unknown 
 
   await showShare(id, "invalid-fragment");
   await vi.waitFor(() => {
-    expect(document.body.textContent).toContain("共有メモを開けません");
+    expect(document.body.textContent).toContain("共有ページを開けません");
   });
   expect([...document.body.querySelectorAll("button")]).toHaveLength(0);
 
@@ -91,6 +91,6 @@ it("shows a non-retryable error when decryption fails or blocks contain unknown 
   );
   await showShare(bad.id, bad.fragment);
   await vi.waitFor(() => {
-    expect(document.body.textContent).toContain("共有メモを開けません");
+    expect(document.body.textContent).toContain("共有ページを開けません");
   });
 });

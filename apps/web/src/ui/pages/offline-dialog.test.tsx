@@ -163,7 +163,7 @@ it("fetches, cancels, handles errors, and releases single and bulk offline cache
     // Successful fetch updates status
     flushSync(() => findButton(host, "本文と添付を取得").click());
     await vi.waitFor(() => {
-      expect(host.textContent).toContain("この端末で利用可能");
+      expect(host.textContent).toContain("この端末で利用できます");
     });
 
     // Release one eligible entry
