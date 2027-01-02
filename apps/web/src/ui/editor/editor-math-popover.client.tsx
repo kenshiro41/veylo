@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -16,7 +17,6 @@ import {
   subscribeInlineMathEdit,
 } from "@/application/pages/editor-math-state.client";
 import {
-  INLINE_MATH_TYPE,
   MAX_MATH_LATEX_LENGTH,
   createInlineMathContent,
   normalizeMathLatex,
@@ -28,14 +28,15 @@ import {
   type VeyloEditor,
 } from "@/ui/editor/editor-commands.client";
 import { closeAndRestoreInsertFocus } from "@/ui/editor/editor-insert-combobox.client";
-import { readVisualViewportMetrics } from "@/ui/hooks/use-visual-viewport";
+import {
+  applyPopoverPosition,
+  isExpectedInlineMathNode,
+  useAnchoredDismiss,
+  useEditInlineMathCallbacks,
+} from "@/ui/editor/editor-math-popover-anchor.client";
 import styles from "@/ui/editor/editor-math.module.css";
 
 type InlineMathInsertState = Extract<EditorInsertMenuState, { kind: "inline_math" }>;
-
-const POPOVER_PADDING = 8;
-const POPOVER_GAP = 6;
-const POPOVER_WIDTH = 300;
 
 function isImeKeyEvent(event: KeyboardEvent): boolean {
   return (
@@ -267,99 +268,10 @@ export function EditorInlineMathInsertView({
   );
 }
 
-function computeAnchorPosition(anchor: HTMLElement): { top: number; left: number } {
-  const rect = anchor.getBoundingClientRect();
-  const vv = readVisualViewportMetrics();
-  const minLeft = vv.left + POPOVER_PADDING;
-  const maxRight = vv.left + vv.width - POPOVER_PADDING;
-  const minTop = vv.top + POPOVER_PADDING;
-  const mobileToolbar = anchor.ownerDocument.querySelector(
-    '.bn-mobile-formatting-toolbar, [data-testid="compact-editor-dock"]',
-  );
-  const toolbarTop = mobileToolbar?.getBoundingClientRect().top;
-  const maxBottom = Math.min(vv.top + vv.height, toolbarTop ?? vv.top + vv.height);
-  const width = Math.min(POPOVER_WIDTH, Math.max(220, maxRight - minLeft));
-  const left = Math.max(minLeft, Math.min(rect.left, maxRight - width));
-  const belowTop = rect.bottom + POPOVER_GAP;
-  const top =
-    belowTop + 170 > maxBottom && rect.top - minTop > 180
-      ? Math.max(minTop, rect.top - 170)
-      : Math.max(minTop, Math.min(belowTop, maxBottom - 170));
-  return { top, left };
-}
-
-function updateInlineMathNode(editor: VeyloEditor, pos: number, latex: string): void {
-  const view = editor.prosemirrorView;
-  const node = view.state.doc.nodeAt(pos);
-  if (!node || node.type.name !== INLINE_MATH_TYPE) return;
-  const tr = view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, latex });
-  view.dispatch(tr);
-  editor.focus();
-}
-
-function deleteInlineMathNode(editor: VeyloEditor, pos: number): void {
-  const view = editor.prosemirrorView;
-  const node = view.state.doc.nodeAt(pos);
-  if (!node || node.type.name !== INLINE_MATH_TYPE) return;
-  const tr = view.state.tr.delete(pos, pos + node.nodeSize);
-  view.dispatch(tr);
-  editor.focus();
-}
-
 function preventPopoverMouseDown(event: MouseEvent<HTMLDivElement>) {
   if (!(event.target instanceof HTMLInputElement)) {
     event.preventDefault();
   }
-}
-
-function useAnchoredDismiss(
-  editor: VeyloEditor,
-  edit: ActiveInlineMathEdit,
-  wrapperRef: { current: HTMLDivElement | null },
-) {
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      const path = event.composedPath();
-      if (path.includes(edit.anchor)) return;
-      if (wrapperRef.current && path.includes(wrapperRef.current)) return;
-      closeInlineMathEdit(editor);
-    };
-    const validate = () => {
-      const node = editor.prosemirrorView.state.doc.nodeAt(edit.pos);
-      if (!edit.anchor.isConnected || node?.type.name !== INLINE_MATH_TYPE) {
-        closeInlineMathEdit(editor);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    const unsub = editor.onChange(validate, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      unsub();
-    };
-  }, [edit, editor, wrapperRef]);
-}
-
-function useEditInlineMathCallbacks(editor: VeyloEditor, edit: ActiveInlineMathEdit) {
-  const handleCommit = (latex: string) => {
-    updateInlineMathNode(editor, edit.pos, latex);
-    closeInlineMathEdit(editor);
-  };
-  const handleCancel = () => {
-    closeInlineMathEdit(editor);
-    if (edit.anchor.isConnected) edit.anchor.focus();
-    else editor.focus();
-  };
-  const handleDelete = () => {
-    deleteInlineMathNode(editor, edit.pos);
-    closeInlineMathEdit(editor);
-  };
-  return { handleCommit, handleCancel, handleDelete };
-}
-
-function applyPopoverPosition(wrapper: HTMLDivElement, anchor: HTMLElement): void {
-  const coords = computeAnchorPosition(anchor);
-  wrapper.style.top = `${coords.top}px`;
-  wrapper.style.left = `${coords.left}px`;
 }
 
 function AnchoredInlineMathPopover({
@@ -370,10 +282,22 @@ function AnchoredInlineMathPopover({
   edit: ActiveInlineMathEdit;
 }) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const { handleCommit, handleCancel, handleDelete } = useEditInlineMathCallbacks(editor, edit);
-  useAnchoredDismiss(editor, edit, wrapperRef);
+  const trackedPosRef = useRef(edit.pos);
+  const { handleCommit, handleCancel, handleDelete } = useEditInlineMathCallbacks(
+    editor,
+    edit,
+    trackedPosRef,
+  );
+  useAnchoredDismiss(editor, edit, wrapperRef, trackedPosRef);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    trackedPosRef.current = edit.pos;
+    if (!edit.anchor.isConnected || !isExpectedInlineMathNode(editor, edit.pos, edit.latex)) {
+      closeInlineMathEdit(editor);
+    }
+  }, [edit, editor]);
+
+  useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     const sync = () => applyPopoverPosition(wrapper, edit.anchor);
@@ -382,7 +306,11 @@ function AnchoredInlineMathPopover({
     window.addEventListener("scroll", sync, { capture: true, passive: true });
     window.visualViewport?.addEventListener("resize", sync);
     window.visualViewport?.addEventListener("scroll", sync);
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : undefined;
+    resizeObserver?.observe(wrapper);
     return () => {
+      resizeObserver?.disconnect();
       window.removeEventListener("resize", sync);
       window.removeEventListener("scroll", sync, true);
       window.visualViewport?.removeEventListener("resize", sync);

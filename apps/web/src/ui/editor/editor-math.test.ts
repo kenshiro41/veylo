@@ -3,7 +3,15 @@ import { withCollaboration, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, assert, beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vite-plus/test";
 import { yUndoPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
 import { prepareNotionImport } from "@/application/notion-import/notion-import.client";
@@ -101,6 +109,90 @@ async function waitForMath(selector: string): Promise<Element> {
 
 function findDuplicatedMathId(blocks: readonly { id: string; type: string }[], originalId: string) {
   return blocks.find((block) => block.type === "math" && block.id !== originalId)?.id;
+}
+
+function getInlineMathLatexes(editor: typeof editorSchema.BlockNoteEditor): string[] {
+  const latexes: string[] = [];
+  editor.prosemirrorState.doc.descendants((node) => {
+    if (node.type.name === "inlineMath") latexes.push(String(node.attrs.latex));
+  });
+  return latexes;
+}
+
+function getInlineMathPositions(editor: typeof editorSchema.BlockNoteEditor): number[] {
+  const positions: number[] = [];
+  editor.prosemirrorState.doc.descendants((node, pos) => {
+    if (node.type.name === "inlineMath") positions.push(pos);
+  });
+  return positions;
+}
+
+function getInlineMathTrigger(index: number): HTMLButtonElement {
+  const trigger = container.querySelectorAll<HTMLButtonElement>(".bn-inline-math-trigger")[index];
+  assert(trigger, `Expected inline math trigger at index ${index}`);
+  return trigger;
+}
+
+function getPopoverHeight(): number {
+  return (
+    container.querySelector<HTMLElement>(".bn-math-popover")?.getBoundingClientRect().height ?? 0
+  );
+}
+
+function getPopoverLayoutMetrics(trigger: HTMLElement) {
+  const popoverRect = container
+    .querySelector<HTMLElement>(".bn-math-popover")
+    ?.getBoundingClientRect();
+  const primaryRect = container
+    .querySelector<HTMLButtonElement>(".bn-math-action-primary")
+    ?.getBoundingClientRect();
+  const anchorRect = trigger.getBoundingClientRect();
+  return {
+    withinViewport:
+      popoverRect !== undefined &&
+      popoverRect.top >= 8 &&
+      popoverRect.bottom <= window.innerHeight - 8,
+    aboveAnchor: popoverRect !== undefined && popoverRect.bottom <= anchorRect.top,
+    primaryVisible:
+      primaryRect !== undefined &&
+      primaryRect.top >= 8 &&
+      primaryRect.bottom <= window.innerHeight - 8,
+  };
+}
+
+function findFirstParagraphElement(doc: Y.Doc): Y.XmlElement {
+  const blockGroup = doc.getXmlFragment("body").get(0);
+  assert(blockGroup instanceof Y.XmlElement, "Expected body block group");
+  const blockContainer = blockGroup.get(0);
+  assert(blockContainer instanceof Y.XmlElement, "Expected block container");
+  const paragraph = blockContainer.get(0);
+  assert(paragraph instanceof Y.XmlElement, "Expected paragraph element");
+  return paragraph;
+}
+
+function findInlineMathElementIndex(paragraph: Y.XmlElement, latex: string): number {
+  for (let index = 0; index < paragraph.length; index++) {
+    const child = paragraph.get(index);
+    if (
+      child instanceof Y.XmlElement &&
+      child.nodeName === "inlineMath" &&
+      child.getAttribute("latex") === latex
+    ) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function applyRemoteLeadingTextInsert(doc: Y.Doc, peer: Y.Doc, text: string): void {
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+  const paragraph = findFirstParagraphElement(peer);
+  const leadingText = paragraph.get(0);
+  assert(leadingText instanceof Y.XmlText, "Expected leading paragraph text");
+  peer.transact(() => {
+    leadingText.insert(leadingText.length, text);
+  });
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), "remote");
 }
 
 describe("math block and inlineMath", () => {
@@ -639,5 +731,145 @@ describe("math block and inlineMath", () => {
     pageB.doc.destroy();
     legacyMath.doc.destroy();
     reloadedWithoutDefault.doc.destroy();
+  });
+
+  it("tracks an inline math popover target across remote Yjs shifts for commit and delete", async () => {
+    const { editor, doc } = mountEditorView([
+      {
+        id: "p-track",
+        type: "paragraph",
+        content: [
+          "前 ",
+          { type: "inlineMath", props: { latex: "a^2" } },
+          " 中 ",
+          { type: "inlineMath", props: { latex: "b^2" } },
+          " 後",
+        ],
+      },
+    ]);
+    await waitForMath('span.bn-inline-math[data-latex="a^2"] math');
+    await waitForMath('span.bn-inline-math[data-latex="b^2"] math');
+    const [firstPos, secondPos] = getInlineMathPositions(editor);
+    const shift = secondPos - firstPos;
+    const peer = new Y.Doc();
+    onTestFinished(() => peer.destroy());
+
+    flushSync(() => getInlineMathTrigger(1).click());
+    const initialInput = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
+    assert(initialInput, "Expected anchored popover input");
+    expect(initialInput.value).toBe("b^2");
+
+    applyRemoteLeadingTextInsert(doc, peer, "あいうえ");
+    await expect
+      .poll(() => getInlineMathPositions(editor))
+      .toStrictEqual([secondPos, secondPos + shift]);
+    const shiftedInput = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
+    assert(shiftedInput, "Expected popover to remain open after remote shift");
+    expect(shiftedInput.value).toBe("b^2");
+
+    flushSync(() => inputMath(shiftedInput, "c^2"));
+    const commitButton = container.querySelector<HTMLButtonElement>(".bn-math-action-primary");
+    assert(commitButton, "Expected commit button");
+    flushSync(() => commitButton.click());
+    await waitForMath('span.bn-inline-math[data-latex="c^2"] math');
+    expect(getInlineMathLatexes(editor)).toStrictEqual(["a^2", "c^2"]);
+
+    flushSync(() => getInlineMathTrigger(1).click());
+    const reopenedInput = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
+    assert(reopenedInput, "Expected reopened popover input");
+    expect(reopenedInput.value).toBe("c^2");
+
+    applyRemoteLeadingTextInsert(doc, peer, "かきくけ");
+    await expect
+      .poll(() => getInlineMathPositions(editor))
+      .toStrictEqual([secondPos + shift, secondPos + shift * 2]);
+    const deleteButton = container.querySelector<HTMLButtonElement>(".bn-math-action-danger");
+    assert(deleteButton, "Expected popover to remain open after second remote shift");
+    flushSync(() => deleteButton.click());
+    expect(getInlineMathLatexes(editor)).toStrictEqual(["a^2"]);
+  });
+
+  it("closes the inline math popover safely when the target node is replaced or deleted remotely", async () => {
+    const { editor, doc } = mountEditorView([
+      {
+        id: "p-replace",
+        type: "paragraph",
+        content: [
+          "前 ",
+          { type: "inlineMath", props: { latex: "a^2" } },
+          " 中 ",
+          { type: "inlineMath", props: { latex: "b^2" } },
+          " 後",
+        ],
+      },
+    ]);
+    await waitForMath('span.bn-inline-math[data-latex="a^2"] math');
+    await waitForMath('span.bn-inline-math[data-latex="b^2"] math');
+    const peer = new Y.Doc();
+    onTestFinished(() => peer.destroy());
+
+    flushSync(() => getInlineMathTrigger(1).click());
+    assert(container.querySelector(".bn-math-popover"), "Expected popover to open");
+
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const paragraph = findFirstParagraphElement(peer);
+    const targetIndex = findInlineMathElementIndex(paragraph, "b^2");
+    assert(targetIndex >= 0, "Expected inlineMath b^2 in peer document");
+    peer.transact(() => {
+      paragraph.delete(targetIndex, 1);
+      const replacement = new Y.XmlElement("inlineMath");
+      replacement.setAttribute("latex", "z^2");
+      paragraph.insert(targetIndex, [replacement]);
+    });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), "remote");
+    await expect.poll(() => container.querySelector(".bn-math-popover")).toBeNull();
+    expect(getInlineMathLatexes(editor)).toStrictEqual(["a^2", "z^2"]);
+
+    flushSync(() => getInlineMathTrigger(1).click());
+    assert(
+      container.querySelector(".bn-math-popover"),
+      "Expected popover to reopen on replacement node",
+    );
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const syncedParagraph = findFirstParagraphElement(peer);
+    const replacementIndex = findInlineMathElementIndex(syncedParagraph, "z^2");
+    assert(replacementIndex >= 0, "Expected replacement inlineMath z^2 in peer document");
+    peer.transact(() => {
+      syncedParagraph.delete(replacementIndex, 1);
+    });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), "remote");
+    await expect.poll(() => container.querySelector(".bn-math-popover")).toBeNull();
+    expect(getInlineMathLatexes(editor)).toStrictEqual(["a^2"]);
+  });
+
+  it("keeps a tall inline math popover within the viewport and above its anchor", async () => {
+    mountEditorView([
+      {
+        id: "p-layout",
+        type: "paragraph",
+        content: ["前 ", { type: "inlineMath", props: { latex: "x^2" } }, " 後"],
+      },
+    ]);
+    await waitForMath('span.bn-inline-math[data-latex="x^2"] math');
+    container.style.paddingTop = `${Math.max(0, window.innerHeight - 160)}px`;
+    const trigger = getInlineMathTrigger(0);
+    expect(trigger.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight - 200);
+    flushSync(() => trigger.click());
+    const input = container.querySelector<HTMLInputElement>(".bn-math-popover-input");
+    assert(input, "Expected anchored popover input");
+
+    flushSync(() => inputMath(input, "\\frac{1}{"));
+    await expect
+      .poll(() => container.querySelector<HTMLElement>(".bn-math-error")?.hidden)
+      .toBe(false);
+
+    const tallLatex = `\\begin{matrix} ${Array.from({ length: 20 }, (_, index) => index + 1).join(
+      " \\\\ ",
+    )} \\end{matrix}`;
+    flushSync(() => inputMath(input, tallLatex));
+    await expect.poll(getPopoverHeight).toBeGreaterThan(170);
+    await expect
+      .poll(() => getPopoverLayoutMetrics(trigger))
+      .toStrictEqual({ withinViewport: true, aboveAnchor: true, primaryVisible: true });
   });
 });
