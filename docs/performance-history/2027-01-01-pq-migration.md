@@ -49,3 +49,9 @@ Bun で署名検証に成功した端末移行返信 1 件は 9,264 bytes。64 �
 ## PWA 必須キャッシュ
 
 [PR #568](https://github.com/kenshiro41/veylo/pull/568) の `6cc85d6e` で通常ビルドの必須キャッシュは 48 ファイル、3,675,245 bytes。上限は 50 ファイル以下、3,800,000 bytes 未満。オンライン承認用 QR スキャナーは必要時に取得して整合性を検証する。承認ペイロード、オフライン編集、履歴、インポートの必須キャッシュは維持する。`bun run build` 後の `bun run test:preview --project=pwa tests/pwa/pwa-launch.spec.ts` で必須資産の予算とキャッシュからの再起動を確認した。仮想カメラによる QR 承認は開発サーバーで別途確認した。
+
+## 2027-01-02 ネイティブ耐量子 API のブラウザ互換性
+
+Playwright で Linux 上のローカル合成 HTTPS セキュアオリジンを使い、既定エンジンで `crypto.subtle.generateKey` の抽出不可鍵生成、ML-KEM-768 の `encapsulateBits` / `decapsulateBits`（共有鍵一致）、ML-DSA-65 の署名・検証を確認した。Chromium 159.0.8154.6 はすべて成功した。Firefox 159.0 と WebKit 27.2 は `encapsulateBits` がなく、ML-DSA-65 は `NotSupportedError` になった。現時点でネイティブ API による全ブラウザ共通の置き換えはない。
+
+複数端末 E2E の正しいコマンドは `DEV=true MODE=pq-review bun --bun node_modules/@playwright/test/cli.js test --project=e2e tests/e2e/veylo-multi-device.spec.ts`。Node ランナーでは `import.meta.env` が共有スキーマへ渡らず PQ を通常方式として扱うため、Bun を明示して実行する。この記録はコマンドとブラウザ API の確認結果のみを示し、E2E 全体の成功を意味しない。
