@@ -790,3 +790,128 @@ it("isolates awareness broadcast send failures and still delivers to healthy pee
     logged.mockRestore();
   }
 });
+
+it("handles fetch upgrade validation, notify 400/403, unauthorized readStream, 401 socket error, and webSocketClose", async () => {
+  // Invalid notify payload -> 400
+  const badNotify = await room.fetch(
+    new Request("https://page.internal/notify", {
+      method: "POST",
+      body: JSON.stringify({ invalid: true }),
+    }),
+  );
+  expect(badNotify.status).toBe(400);
+
+  // Invalid workspace notification connection -> 403
+  const badWsNotify = await room.fetch(
+    new Request("https://page.internal/notify", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "workspace",
+        sessionId: "approved",
+        userId,
+        pageId: "scope",
+        sessionExpiresAt: Date.now() - 1000,
+      }),
+    }),
+  );
+  expect(badWsNotify.status).toBe(403);
+
+  // GET with invalid/expired connection -> 403
+  const expiredFetch = await room.fetch(
+    new Request(`https://page.internal/${pageId}`, {
+      headers: {
+        "X-Veylo-Session": "approved",
+        "X-Veylo-User": userId,
+        "X-Veylo-Session-Expires": String(Date.now() - 1000),
+      },
+    }),
+  );
+  expect(expiredFetch.status).toBe(403);
+
+  // GET with unauthorized personal session -> 403
+  const unauthFetch = await room.fetch(
+    new Request(`https://page.internal/${pageId}`, {
+      headers: {
+        "X-Veylo-Session": "revoked",
+        "X-Veylo-User": userId,
+        "X-Veylo-Session-Expires": String(Date.now() + 60_000),
+      },
+    }),
+  );
+  expect(unauthFetch.status).toBe(403);
+
+  // GET without Upgrade: websocket -> 426
+  const noUpgrade = await room.fetch(
+    new Request(`https://page.internal/${pageId}`, {
+      headers: {
+        "X-Veylo-Session": "approved",
+        "X-Veylo-User": userId,
+        "X-Veylo-Session-Expires": String(Date.now() + 60_000),
+      },
+    }),
+  );
+  expect(noUpgrade.status).toBe(426);
+
+  // GET with workspace scope and missing membership -> 403
+  const workspaceId = crypto.randomUUID();
+  const wsRoom = new PageRoom(
+    {
+      id: { equals: (name: string) => name === `workspace:${workspaceId}` },
+      getWebSockets: () => [],
+      acceptWebSocket: vi.fn(),
+    },
+    env,
+  );
+  const noMember = await wsRoom.fetch(
+    new Request("https://page.internal/scope", {
+      headers: {
+        "X-Veylo-Session": "revoked",
+        "X-Veylo-User": userId,
+        "X-Veylo-Workspace": workspaceId,
+        "X-Veylo-Session-Expires": String(Date.now() + 60_000),
+      },
+    }),
+  );
+  expect(noMember.status).toBe(403);
+
+  // GET with workspace scope and valid membership without Upgrade -> 426
+  const memberNoUpgrade = await wsRoom.fetch(
+    new Request("https://page.internal/scope", {
+      headers: {
+        "X-Veylo-Session": "approved",
+        "X-Veylo-User": userId,
+        "X-Veylo-Workspace": workspaceId,
+        "X-Veylo-Session-Expires": String(Date.now() + 60_000),
+      },
+    }),
+  );
+  expect(memberNoUpgrade.status).toBe(426);
+
+  // readStream with pageId: null when unauthorized -> closeAccess
+  const unauthScope = socket("revoked", Date.now() + 60_000, true, {});
+  await room.webSocketMessage(
+    unauthScope,
+    JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0, pageId: null }),
+  );
+  expect(unauthScope.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+
+  // ping on page socket when unauthorized -> closeAccess
+  const unauthPage = socket("revoked", Date.now() + 60_000);
+  await room.webSocketMessage(unauthPage, "ping");
+  expect(unauthPage.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+
+  // readStream throwing 401 -> closes with 1008 SESSION_EXPIRED
+  const authScope = socket("approved", Date.now() + 60_000, true, {});
+  const { HTTPException } = await import("hono/http-exception");
+  readHistory.mockRejectedValueOnce(new HTTPException(401));
+  await room.webSocketMessage(
+    authScope,
+    JSON.stringify({ type: "read", id: crypto.randomUUID(), cursor: 0, pageId }),
+  );
+  expect(authScope.close).toHaveBeenCalledWith(1008, "SESSION_EXPIRED");
+
+  // webSocketClose forwards code and reason
+  const closing = socket("approved");
+  room.webSocketClose(closing, 1000, "NORMAL");
+  expect(closing.close).toHaveBeenCalledWith(1000, "NORMAL");
+});
