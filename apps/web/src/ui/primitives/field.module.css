@@ -13,9 +13,9 @@
   background: var(--paper);
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-md);
-  padding: var(--space-3);
-  min-height: var(--control-touch);
-  font-size: var(--text-base);
+  padding: var(--space-2) var(--space-3);
+  min-height: var(--control-md);
+  font-size: var(--text-sm);
   color: var(--ink);
   width: 100%;
   font-weight: 400;
@@ -31,4 +31,14 @@
 .field select:focus,
 .field textarea:focus {
   border-color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .field input,
+  .field select,
+  .field textarea {
+    padding: var(--space-3);
+    min-height: var(--control-touch);
+    font-size: var(--text-base);
+  }
 }

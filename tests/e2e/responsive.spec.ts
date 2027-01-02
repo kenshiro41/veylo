@@ -9,11 +9,15 @@ async function expectContentFits(locator: Locator) {
   expect(metrics.content).toBeLessThanOrEqual(metrics.width + 1);
 }
 for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
+  const touch = width <= 960;
+  const typography = touch
+    ? { input: "16px", inputHeight: 44, editor: "16px", property: "14px" }
+    : { input: "13px", inputHeight: 36, editor: "15px", property: "13px" };
   test.describe(`レスポンシブUI ${width}px`, () => {
     test.use({
       viewport: { width, height: 844 },
       isMobile: width <= 600,
-      hasTouch: width <= 960,
+      hasTouch: touch,
       reducedMotion: "reduce",
     });
     test("文字・余白を保ち、本文・メニュー・設定が画面内で操作できる", async ({ page }) => {
@@ -21,10 +25,11 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       await expectContentFits(page.locator("html"));
       await passkey(page, true);
       await chooseLocalVault(page);
-      await expect(page.getByLabel("アカウント表示名（任意）")).toHaveCSS("font-size", "16px");
-      expect(
-        requireValue(await page.getByLabel("アカウント表示名（任意）").boundingBox()).height,
-      ).toBeGreaterThanOrEqual(44);
+      const accountName = page.getByLabel("アカウント表示名（任意）");
+      await expect(accountName).toHaveCSS("font-size", typography.input);
+      expect(requireValue(await accountName.boundingBox()).height).toBeGreaterThanOrEqual(
+        typography.inputHeight,
+      );
       await expectContentFits(page.getByRole("dialog"));
       await page.getByRole("button", { name: "保管したのでパスキーを設定", exact: true }).click();
       const editor = page.locator(".bn-editor");
@@ -48,9 +53,9 @@ for (const width of [320, 390, 768, 960, 1024, 1440, 1920]) {
       ]) {
         for (const element of await page.locator(selector).all()) await expectContentFits(element);
       }
-      await expect(editor).toHaveCSS("font-size", "16px");
+      await expect(editor).toHaveCSS("font-size", typography.editor);
       for (const label of await page.locator('[data-testid="property-label"]').all()) {
-        await expect(label).toHaveCSS("font-size", "14px");
+        await expect(label).toHaveCSS("font-size", typography.property);
       }
       if (width <= 960) {
         await expect(page.locator('[data-testid="sidebar"]')).toBeHidden();

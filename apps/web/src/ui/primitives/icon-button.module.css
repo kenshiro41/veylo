@@ -9,6 +9,11 @@
   color: var(--muted);
 }
 
+.iconButton svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
 .iconButton[data-size="row"] {
   width: var(--control-row);
   height: var(--control-row);
@@ -19,6 +24,11 @@
   width: var(--control-sm);
   height: var(--control-sm);
   border-radius: var(--radius-sm);
+}
+
+.iconButton[data-size="sm"] svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 .iconButton:hover:not(:disabled) {

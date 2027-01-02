@@ -9,8 +9,8 @@
 .app,
 .veylo-editor {
   --text-xs: 0.75rem;
-  --text-sm: 0.875rem;
-  --text-base: 1rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
   --space-0-5: 2px;
   --space-1: 4px;
   --space-2: 8px;
@@ -38,7 +38,7 @@
   --layer-modal: 80;
   --shadow-popover: 0 6px 20px #0f172a1f;
   --focus-ring: 2px;
-  --focus-offset: 3px;
+  --focus-offset: 2px;
   --paper: #fff;
   --canvas: #f8faff;
   --sidebar: #f1f5fc;
@@ -67,6 +67,24 @@
   --code-tok-property: #1d4ed8;
   --code-tok-tag: #b91c1c;
   --code-tok-operator: #475569;
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  :root,
+  .app,
+  .veylo-editor {
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+  }
+}
+
+@media (pointer: coarse) {
+  :root,
+  .app,
+  .veylo-editor {
+    --icon-sm: 16px;
+    --icon-md: 18px;
+  }
 }
 
 :root[data-mode="dark"],

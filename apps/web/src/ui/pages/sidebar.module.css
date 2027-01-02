@@ -33,10 +33,14 @@
 
 .search:focus-within {
   border-color: var(--accent);
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: -2px;
 }
 
 .search svg {
   flex-shrink: 0;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 .search input {
@@ -47,6 +51,10 @@
   background: transparent;
   font-size: var(--text-sm);
   color: var(--ink);
+}
+
+.search input:focus-visible {
+  outline: none;
 }
 
 .searchClear {

@@ -39,6 +39,15 @@ function Render(args: StoryArgs) {
         onNext={onNext}
         onPrev={onPrev}
         onClose={args.onClose}
+        canReplace={args.canReplace}
+        replaceOpen={args.replaceOpen}
+        replacement={args.replacement}
+        canReplaceCurrent={args.canReplaceCurrent}
+        canReplaceAll={args.canReplaceAll}
+        onToggleReplace={args.onToggleReplace}
+        onReplacementChange={args.onReplacementChange}
+        onReplaceCurrent={args.onReplaceCurrent}
+        onReplaceAll={args.onReplaceAll}
       />
     </div>
   );
@@ -74,3 +83,16 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 export const Empty: Story = { args: { query: "", activeIndex: 0, total: 0 } };
 export const NoMatches: Story = { args: { query: "該当なし", activeIndex: 0, total: 0 } };
+export const WithReplace: Story = {
+  args: {
+    canReplace: true,
+    replaceOpen: true,
+    replacement: "復号",
+    canReplaceCurrent: true,
+    canReplaceAll: true,
+    onToggleReplace: fn(),
+    onReplacementChange: fn(),
+    onReplaceCurrent: fn(),
+    onReplaceAll: fn(),
+  },
+};

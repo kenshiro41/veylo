@@ -35,6 +35,8 @@
   background: var(--paper);
   color: var(--ink);
   min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
   border: var(--border-width) solid var(--control-line);
   border-radius: var(--radius-sm);
   min-width: 0;
