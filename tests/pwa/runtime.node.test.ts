@@ -74,12 +74,21 @@ function runtime({
   );
   const showNotification = vi.fn();
   const openWindow = vi.fn();
+  const skipWaiting = vi.fn(async () => {});
+  const claim = vi.fn(async () => {});
+  const disablePreload = vi.fn(async () => {});
   const listeners = new Map<string, (event: object) => void>();
   const context = createContext({
     self: {
       location: { origin },
-      registration: { waiting, installing, showNotification },
-      clients: { openWindow, matchAll: async () => clients },
+      skipWaiting,
+      registration: {
+        waiting,
+        installing,
+        showNotification,
+        navigationPreload: { disable: disablePreload },
+      },
+      clients: { openWindow, claim, matchAll: async () => clients },
       addEventListener: (name: string, listener: (event: object) => void) =>
         listeners.set(name, listener),
     },
@@ -145,6 +154,9 @@ function runtime({
     dispatch,
     showNotification,
     openWindow,
+    skipWaiting,
+    claim,
+    disablePreload,
     cache,
     seed,
     storage,
@@ -422,4 +434,128 @@ it("rejects malformed pushes and independently rechecks notification click data"
   }
   expect(sw.showNotification).not.toHaveBeenCalled();
   expect(sw.openWindow).not.toHaveBeenCalled();
+});
+
+it("handles activate lifecycle, info/activate/client-ready messages, and install error formatting", async () => {
+  const sw = runtime();
+  sw.seed(active, 2);
+  sw.seed(shell(1), 1);
+
+  await sw.dispatch("activate", {});
+  expect(sw.disablePreload).toHaveBeenCalledTimes(1);
+  expect(sw.claim).toHaveBeenCalledTimes(1);
+
+  // Non-object message is ignored
+  await sw.dispatch("message", { data: null });
+
+  // VEYLO_SW_GET_INFO replies on port
+  const infoMessages: unknown[] = [];
+  await sw.dispatch("message", {
+    data: { type: "VEYLO_SW_GET_INFO" },
+    ports: [{ postMessage: (msg: unknown) => infoMessages.push(msg) }],
+  });
+  expect(infoMessages).toMatchObject([{ type: "VEYLO_SW_INFO", generation, cacheName: active }]);
+
+  // VEYLO_SW_ACTIVATE mismatch replies ok: false without skipWaiting
+  const activateMessages: unknown[] = [];
+  await sw.dispatch("message", {
+    data: { type: "VEYLO_SW_ACTIVATE", expectedGeneration: "0000000000000000" },
+    ports: [{ postMessage: (msg: unknown) => activateMessages.push(msg) }],
+  });
+  expect(activateMessages).toMatchObject([{ ok: false, generation }]);
+  expect(sw.skipWaiting).not.toHaveBeenCalled();
+
+  // VEYLO_SW_ACTIVATE matching generation calls skipWaiting and replies ok: true
+  await sw.dispatch("message", {
+    data: { type: "VEYLO_SW_ACTIVATE", expectedGeneration: generation },
+    ports: [{ postMessage: (msg: unknown) => activateMessages.push(msg) }],
+  });
+  expect(activateMessages).toMatchObject([
+    { ok: false, generation },
+    { ok: true, generation },
+  ]);
+  expect(sw.skipWaiting).toHaveBeenCalledTimes(1);
+
+  // VEYLO_SW_CLIENT_READY records client generation and prunes
+  await sw.dispatch("message", {
+    data: { type: "VEYLO_SW_CLIENT_READY", generation: "0000000000000001" },
+    source: { id: "client-1" },
+  });
+  expect(sw.storage.has(active)).toBe(true);
+
+  // Install error with non-standard error name + detached client throwing on postMessage
+  const goodClient = { id: "good", postMessage: vi.fn() };
+  const detachedClient = {
+    id: "bad",
+    postMessage: vi.fn(() => {
+      throw new Error("detached");
+    }),
+  };
+  const failingSw = runtime({ clients: [detachedClient, goodClient] });
+  failingSw.fetch.mockRejectedValueOnce(
+    Object.assign(new Error("network down"), { name: "TypeError" }),
+  );
+  await expect(failingSw.install()).rejects.toThrow("network down");
+  expect(goodClient.postMessage).toHaveBeenCalledWith({
+    type: "VEYLO_SW_INSTALL_ERROR",
+    generation,
+    reason: "TypeError",
+  });
+});
+
+function mockMimeFetch(mimeByPath: Record<string, string>) {
+  return async (input: Request) => {
+    const pathname = new URL(input.url).pathname;
+    if (pathname === "/shell.txt") return plain(html);
+    return new Response("asset", {
+      headers: { "content-type": mimeByPath[pathname] ?? "application/octet-stream" },
+    });
+  };
+}
+
+it("validates asset MIME types (.css, .woff2, .svg, .webmanifest, .txt, other) and HTML validation failures", async () => {
+  const extraAssets = [
+    known,
+    "/assets/app.css",
+    "/assets/font.woff2",
+    "/assets/icon.svg",
+    "/manifest.webmanifest",
+    "/assets/note.txt",
+    "/assets/icon.png",
+  ];
+  const sw = runtime({ assets: extraAssets });
+  sw.fetch.mockImplementation(
+    mockMimeFetch({
+      [known]: "text/javascript",
+      "/assets/app.css": "text/css",
+      "/assets/font.woff2": "font/woff2",
+      "/assets/icon.svg": "image/svg+xml",
+      "/manifest.webmanifest": "application/manifest+json",
+      "/assets/note.txt": "text/plain",
+      "/assets/icon.png": "image/png",
+    }),
+  );
+  await sw.install();
+  expect(sw.storage.has(active)).toBe(true);
+
+  // HTML validation errors: invalid document, generation mismatch, missing shell asset, unknown asset ref
+  const badDocs: [string, string][] = [
+    ["<div>not html</div>", "HTML_INVALID_DOCUMENT"],
+    [
+      `<!doctype html><html><meta name="veylo-generation" content="0000000000000000"><script src="${known}"></script></html>`,
+      "HTML_GENERATION_MISMATCH",
+    ],
+    [
+      `<!doctype html><html><meta name="veylo-generation" content="${generation}"></html>`,
+      "HTML_MISSING_SHELL_ASSET",
+    ],
+    [
+      `<!doctype html><html><meta name="veylo-generation" content="${generation}"><script src="${known}"></script><script src="/assets/unknown.js"></script></html>`,
+      "HTML_UNKNOWN_ASSET_REF",
+    ],
+  ];
+  for (const [badHtml, expectedReason] of badDocs) {
+    const badSw = runtime({ document: badHtml });
+    await expect(badSw.install()).rejects.toThrow(expectedReason);
+  }
 });

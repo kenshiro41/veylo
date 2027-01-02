@@ -23,7 +23,13 @@ import {
   loadWorkspaceTrust,
 } from "./workspace-trust.client";
 
-async function context(runtime: VaultRuntime, actions: VaultWorkspaces) {
+type AdmissionRuntime = Pick<VaultRuntime, "requireStore">;
+type AdmissionWorkspaces = Pick<
+  VaultWorkspaces,
+  "requireWorkspaceCloud" | "workspaceScope" | "rotateWorkspaceKeys"
+>;
+
+async function context(runtime: AdmissionRuntime, actions: AdmissionWorkspaces) {
   actions.requireWorkspaceCloud();
   const store = runtime.requireStore();
   const assertScope = actions.workspaceScope(store);
@@ -36,7 +42,7 @@ async function context(runtime: VaultRuntime, actions: VaultWorkspaces) {
   return { store, device, userId: session.userId, assertScope };
 }
 
-export function createAdmissionActions(runtime: VaultRuntime, actions: VaultWorkspaces) {
+export function createAdmissionActions(runtime: AdmissionRuntime, actions: AdmissionWorkspaces) {
   async function invite(workspaceId: string, role: WorkspaceRole) {
     const { store, device, userId, assertScope } = await context(runtime, actions);
     const previous = requireValue(await loadConfirmedWorkspaceCheckpoint(store, workspaceId));
@@ -111,7 +117,11 @@ export function createAdmissionActions(runtime: VaultRuntime, actions: VaultWork
   return { invite, respond, approve };
 }
 
-async function respondToOffer(runtime: VaultRuntime, actions: VaultWorkspaces, input: string) {
+async function respondToOffer(
+  runtime: AdmissionRuntime,
+  actions: AdmissionWorkspaces,
+  input: string,
+) {
   const offer = v.parse(workspaceOfferSchema, JSON.parse(input));
   const { store, device, userId, assertScope } = await context(runtime, actions);
   const admission = await acceptWorkspaceOffer(offer, userId, device);
