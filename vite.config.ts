@@ -184,6 +184,7 @@ export default defineConfig({
         ...createBrowserProjectConfig(),
         test: {
           name: "browser-packages",
+          setupFiles: ["./packages/storage/src/dexie-test-setup.fixture.ts"],
           isolate: mutationIsolation,
           testTimeout: 30000,
           include: browserNonIsolated,
@@ -194,6 +195,7 @@ export default defineConfig({
         ...createBrowserProjectConfig(),
         test: {
           name: "browser",
+          setupFiles: ["./packages/storage/src/dexie-test-setup.fixture.ts"],
           isolate: true,
           testTimeout: 30000,
           include: browserIncludes,
