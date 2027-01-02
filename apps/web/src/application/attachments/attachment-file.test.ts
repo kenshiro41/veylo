@@ -199,3 +199,74 @@ it("aborts prepareAttachmentFile when signalled and preserves video/audio pass-t
   expect(preparedAudio.blockType).toBe("audio");
   expect(preparedAudio.file).toBe(m4a);
 });
+
+it("passes through small GIFs and handles Image-element fallback, HEIC conversion notices, pixel limits, and canvas failure", async () => {
+  const gifBytes = new Uint8Array(64);
+  gifBytes.set(new TextEncoder().encode("GIF89a"), 0);
+  const smallGif = new File([gifBytes], "tiny.gif", { type: "image/gif" });
+  const preparedGif = await prepareAttachmentFile(smallGif);
+  expect(preparedGif.file).toBe(smallGif);
+  expect(preparedGif.converted).toBe(false);
+
+  // createImageBitmap abort after resolution closes bitmap and throws AbortError
+  const closeSpy = vi.fn();
+  const abortAfterBitmap = new AbortController();
+  const bitmapStub = vi.spyOn(globalThis, "createImageBitmap").mockImplementationOnce(async () => {
+    abortAfterBitmap.abort();
+    const fakeBitmap = { width: 100, height: 100, close: closeSpy };
+    return fakeBitmap;
+  });
+  const heicBytes = new TextEncoder().encode("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00payload");
+  const heicFile = new File([heicBytes], "photo.heic", { type: "image/heic" });
+  await expect(
+    prepareAttachmentFile(heicFile, { signal: abortAfterBitmap.signal }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(closeSpy).toHaveBeenCalledTimes(1);
+
+  // Pixel limit exceeded throws clear error
+  bitmapStub.mockResolvedValueOnce({
+    width: 10_000,
+    height: 10_000,
+    close: vi.fn(),
+  });
+  await expect(prepareAttachmentFile(heicFile)).rejects.toThrow("最大5,000万画素");
+
+  // HEIC conversion success (non-resized and resized notices) via real small bitmap
+  const realSmallPng = await createCanvasPngFile(32, 32, "real.png");
+  const realBitmap = await createImageBitmap(realSmallPng);
+  bitmapStub.mockResolvedValueOnce(realBitmap);
+  const convertedHeic = await prepareAttachmentFile(heicFile);
+  expect(convertedHeic.converted).toBe(true);
+  expect(convertedHeic.resized).toBe(false);
+  expect(convertedHeic.file.name).toBe("photo.jpg");
+  expect(convertedHeic.notice).toContain("HEIC画像を端末内でJPEG変換しました");
+
+  // Canvas 2D unavailable -> compression fails
+  const realBitmap2 = await createImageBitmap(realSmallPng);
+  bitmapStub.mockResolvedValueOnce(realBitmap2);
+  const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  await expect(prepareAttachmentFile(heicFile)).rejects.toThrow("5MB以下に圧縮できませんでした");
+  ctxSpy.mockRestore();
+
+  // Fallback to Image element when createImageBitmap rejects (success path via valid PNG)
+  const oversizedPngBytes = new Uint8Array(MAX_ATTACHMENT_BYTES + 100);
+  const realPngBuf = new Uint8Array(await realSmallPng.arrayBuffer());
+  oversizedPngBytes.set(realPngBuf, 0);
+  const paddedPng = new File([oversizedPngBytes], "padded.png", { type: "image/png" });
+  bitmapStub.mockRejectedValueOnce(new Error("bitmap unsupported"));
+  const convertedPng = await prepareAttachmentFile(paddedPng);
+  expect(convertedPng.converted).toBe(true);
+  expect(convertedPng.file.name).toBe("padded.png");
+  expect(convertedPng.file.type).toBe("image/png");
+
+  // Non-HEIC decode failure throws generic browser image error
+  bitmapStub.mockRejectedValueOnce(new Error("bitmap unsupported"));
+  const badBmp = new File([new Uint8Array([0x42, 0x4d, 0, 0, 0, 0])], "broken.bmp", {
+    type: "image/bmp",
+  });
+  await expect(prepareAttachmentFile(badBmp)).rejects.toThrow(
+    "この画像形式はこのブラウザで読み込めませんでした",
+  );
+
+  bitmapStub.mockRestore();
+});
