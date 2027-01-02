@@ -3,6 +3,7 @@ import {
   updateCloudAccountAvatar,
 } from "@/application/account/account-avatar.client";
 import { updateCloudAccountDisplayName } from "@/application/account/account-display-name.client";
+import type { AvatarCrop } from "@/application/account/avatar-crop";
 import {
   assertKeyCommitAllowed,
   assertRecoveryPaths,
@@ -211,11 +212,12 @@ export class VaultAccountKeys {
     return result;
   };
 
-  updateAccountAvatar = async (file: File) => {
+  updateAccountAvatar = async (file: File, crop?: AvatarCrop) => {
     await updateCloudAccountAvatar(
       this.runtime,
       { keys: this, transition: this.actions.transition },
       file,
+      crop,
     );
     syncWorkspaceProfiles(this.runtime).catch(() => {});
   };

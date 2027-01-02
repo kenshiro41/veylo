@@ -25,6 +25,7 @@ import {
 } from "../packages/crypto/src/index";
 import {
   PQ_REVIEW,
+  eventSchema,
   recordSchema,
   type EncryptedItem,
   mutationSchema,
@@ -342,7 +343,8 @@ it.runIf(PQ_REVIEW)(
     const snapshot = snapshotPage(doc);
     doc.doc.destroy();
     const original = await encryptItem(oldKey, vaultId, 1, page.id, snapshot);
-    const events = [syncEvent(original)];
+    const originalEvent = syncEvent(original);
+    const events = [originalEvent];
     await lockVault();
     const next = await rotateVaultWithNewAccessKey(initial.bundle, vaultId, initial.recoveryKey);
     const key = requireValue((await unlockWithAccessKey(next.bundle, next.vakBytes)).get(vaultId));
@@ -360,6 +362,27 @@ it.runIf(PQ_REVIEW)(
     expect(migrated.navigation).toBeDefined();
     expect(await decryptItem(key, migrated)).toStrictEqual(snapshot);
     await expect(decryptItem(oldKey, migrated)).rejects.toThrow(
+      expect.objectContaining({ name: "OperationError" }),
+    );
+    const historical = events[0];
+    expect(historical).toMatchObject({
+      cursor: originalEvent.cursor,
+      mutationId: originalEvent.mutationId,
+      version: originalEvent.version,
+      item: {
+        id: original.id,
+        vaultId: original.vaultId,
+        revisionId: original.revisionId,
+        updatedAt: original.updatedAt,
+        deleted: original.deleted,
+        keyVersion: 2,
+      },
+    });
+    expect(historical.item.navigation).toBeUndefined();
+    expect(historical.item.wrappedKey).not.toStrictEqual(original.wrappedKey);
+    expect(historical.item.content).not.toStrictEqual(original.content);
+    expect(await decryptItem(key, historical.item)).toStrictEqual(snapshot);
+    await expect(decryptItem(oldKey, historical.item)).rejects.toThrow(
       expect.objectContaining({ name: "OperationError" }),
     );
     expect(await store.meta.get(pqNotesKey(vaultId))).toBeUndefined();
@@ -422,6 +445,26 @@ function createPagedSyncHandler(events: ReturnType<typeof syncEvent>[], boundary
   };
 }
 
+function replaceHistoricalEvent(events: ReturnType<typeof syncEvent>[], init?: RequestInit) {
+  const { event, previous } = v.parse(
+    v.strictObject({
+      event: eventSchema,
+      previous: v.strictObject({
+        keyVersion: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+        iv: v.pipe(v.string(), v.length(16)),
+      }),
+    }),
+    jsonBody(init),
+  );
+  const first = events[0];
+  expect(previous).toStrictEqual({
+    keyVersion: first.item.keyVersion,
+    iv: first.item.content.iv,
+  });
+  events[0] = event;
+  return event.cursor;
+}
+
 function createRotatedMigrationFetch(
   bundle: typeof initial.bundle,
   events: ReturnType<typeof syncEvent>[],
@@ -429,6 +472,10 @@ function createRotatedMigrationFetch(
   return vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/keys") return Response.json({ bundle, version: 2 });
     if (path === "/api/workspaces") return Response.json([]);
+    if (path.startsWith("/api/files?")) return Response.json([]);
+    if (path === "/api/sync" && init?.method === "PUT") {
+      return Response.json(replaceHistoricalEvent(events, init));
+    }
     if (path === "/api/sync") {
       const mutation = v.parse(mutationSchema, jsonBody(init));
       const event = syncEvent(mutation.item, mutation.baseVersion + 1, events.length + 1);

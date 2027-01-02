@@ -18,7 +18,7 @@
     "cf": "cd apps/web && cf",
     "typecheck": "bun check",
     "test": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun vp test run --config vite.config.ts",
-    "test:pq": "VEYLO_PQ_BROWSERS=1 bun run test --mode pq-review packages/crypto/src/pq-vectors.node.test.ts apps/api/src/integration/api-pq-migration.test.ts apps/api/src/integration/api-workspace-rotation.test.ts apps/web/src/application/devices/pq-migration.test.ts apps/web/src/application/sync/pq-notes.test.ts apps/web/src/application/backup/backup.test.ts",
+    "test:pq": "VEYLO_PQ_BROWSERS=1 bun run test --mode pq-review packages/crypto/src/pq-vectors.node.test.ts apps/api/src/integration/api-pq-migration.test.ts apps/api/src/integration/api-workspace-rotation.test.ts apps/web/src/application/devices/pq-migration.test.ts apps/web/src/application/sync/pq-notes.test.ts apps/web/src/application/backup/backup.test.ts tests/vault-sync-integrity.test.ts",
     "test:coverage": "bun run test --coverage",
     "test:doctor": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun run --bun vp test doctor --config vite.config.ts",
     "test:projects": "BUN_OPTIONS=\"$BUN_OPTIONS --preload=$PWD/scripts/bun-compat.ts\" bun --bun scripts/check-test-projects.ts",
