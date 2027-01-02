@@ -134,7 +134,7 @@ self.addEventListener("activate", (event) =>
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || typeof data !== "object") return;
-  const port = event.ports.at(0);
+  const port = Array.isArray(event.ports) ? event.ports.at(0) : undefined;
   if (data.type === "VEYLO_SW_GET_INFO") {
     if (port) port.postMessage({ type: "VEYLO_SW_INFO", generation: GENERATION, cacheName: CACHE });
     return;
