@@ -216,7 +216,7 @@ function DuplicateDialog({ close, finalFocus }: { close: () => void; finalFocus?
   const { asChild, toggleChild, busy, copy, disabled } = useDuplicateDialogModel(close);
   return (
     <Modal
-      title="このページをコピーしますか？"
+      title="このページを複製しますか？"
       close={close}
       finalFocus={finalFocus}
       dismissible={!busy}
@@ -227,13 +227,7 @@ function DuplicateDialog({ close, finalFocus }: { close: () => void; finalFocus?
       </label>
       <div className={styles.actions}>
         <Button label="キャンセル" disabled={busy} onClick={close} />
-        <Button
-          label="コピーする"
-          variant="primary"
-          disabled={disabled}
-          busy={busy}
-          onClick={copy}
-        />
+        <Button label="複製する" variant="primary" disabled={disabled} busy={busy} onClick={copy} />
       </div>
     </Modal>
   );
@@ -267,7 +261,7 @@ function DeleteDialog({
   const { item, busy, deletePage } = useDeleteDialogModel(close, targetPageId);
   const targetLabel = item ? `「${displayPageTitle(item.title)}」を` : "";
   return (
-    <Modal title="このページを削除しますか？" close={close} finalFocus={finalFocus}>
+    <Modal title="このページをゴミ箱に移動しますか？" close={close} finalFocus={finalFocus}>
       <p>
         {targetLabel}
         ゴミ箱に移動し、端末間で同期します。子ページは一つ上の階層に移動します。暗号化された変更履歴は保持されます。
@@ -275,7 +269,7 @@ function DeleteDialog({
       <div className={styles.actions}>
         <Button label="キャンセル" onClick={close} />
         <Button
-          label="削除する"
+          label="ゴミ箱に移動"
           variant="destructive"
           busy={busy}
           disabled={!item || item.locked}

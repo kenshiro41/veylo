@@ -113,7 +113,7 @@ function requiredSitekey(path: string, { response, data }: Awaited<ReturnType<ty
 
 function assertWaitDeadline(wait: TurnstileWait) {
   if (wait.kind === "bounded" && wait.deadline <= performance.now()) {
-    throw new TurnstileWaitError("登録の安全確認期限が切れました");
+    throw new TurnstileWaitError("安全確認の有効期限が切れました");
   }
 }
 

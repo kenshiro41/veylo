@@ -44,7 +44,7 @@ bun run dev
 
 ### Cloudflare Turnstile による安全確認
 
-未認証のパスキー登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（`/api/me` を除く）、および `/api/turnstile/status` には Cloudflare Turnstile の検証が必要です。サーバーがトークンの成功・ホスト名・用途を検証し、1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を発行します。ログアウト時にも確認 Cookie を削除します。
+未認証のパスキー登録・ログイン（`/api/auth/register/*`・`/api/auth/login/*`）、匿名リクエスト（未認証なら直ちに 401 を返す `/api/me`・`/api/session/activity` を除く）、および `/api/turnstile/status` には Cloudflare Turnstile の検証が必要です。サーバーがトークンの成功・ホスト名・用途を検証し、1 時間有効な署名付き HttpOnly Cookie（`veylo_human`）を発行します。ログアウト時にも確認 Cookie を削除します。
 
 - 未検証・改ざん・期限切れ・設定欠落・検証サービス障害時は対象操作を許可しません。
 - 検証済みの有効セッションを持つ通常 API・同期・添付・ワークスペース操作・再認証・WebSocket 接続では Turnstile を再要求せず、セッション検証・端末承認・直近 5 分再認証・Origin / CSRF 検証・レート制限で保護します。
@@ -102,7 +102,7 @@ bun run dev
 
 ページ上部の「Markdownを書き出す」を開き、「このページのみ」「このページとすべての子ページ」「ワークスペース全体」から範囲を選び、平文で保存することを確認して「書き出す」を押します。単一ページで添付がなければ UTF-8 の `.md`、それ以外は ZIP を保存します。ファイル名には同名ページを区別するためページ ID が付きます。**出力は暗号化されません。** 端末に保存したコピーはロックや共有停止後も残ります。復元用には暗号化バックアップを使ってください。
 
-- 一括書き出しでは、親ページの Markdown と同名のフォルダに子ページを配置し、添付は ZIP 直下の `assets/` にまとめます。ごみ箱・履歴・タグ・コメントは含みません。共有先の閲覧者とページロック中の利用者も、閲覧できる範囲で書き出せます。
+- 一括書き出しでは、親ページの Markdown と同名のフォルダに子ページを配置し、添付は ZIP 直下の `assets/` にまとめます。ゴミ箱・履歴・タグ・コメントは含みません。共有先の閲覧者とページロック中の利用者も、閲覧できる範囲で書き出せます。
 - タイトル・本文・見出し・箇条書き・番号付きリスト・チェック状態・コード・表を変換します。表は先頭行を見出しにし、結合や幅は保持しません。数式は LaTeX 原文をコードブロックまたはインラインの文字列として残します。装飾・折りたたみ状態は失われ、コールアウトは引用、目次は省略になります。
 - 一括書き出しの範囲内のページ参照は相対リンクに変換します。単一ページ書き出しや範囲外の参照は表示文と `#page=<ID>` を残すため、他のアプリや再取り込み後には移動できないことがあります。認証情報のない HTTP(S) リンクを残し、危険な URL は表示文だけにします。添付は相対リンクで参照し、一部の拡張子には `.bin` を付けます。
 - 一括書き出しは 1,000 ページ、ZIP 内のページパスは UTF-8 で 4,095 バイトまでです。本文は変換後 1 ページあたり 5 MiB、添付は重複を除き 256 件、本文と添付の合計は 32 MiB までです。オフラインで未取得の本文・添付がある場合や上限超過時は保存しません。処理中はキャンセルできます。変換時のリンクや未対応ブロックの省略は画面で通知します。再取り込みには上記のインポート制限も適用されます。
@@ -157,8 +157,8 @@ bun run deploy
 ```
 
 - **デプロイ処理**: 既存の D1 / R2 を再利用し、未作成なら `veylo-db` / `veylo-files` を作成します（`deployment-settings.ts` に D1 ID が指定済みなら優先）。続いて本番ビルド → 未適用 D1 マイグレーション → Worker / 静的ファイル / Durable Objects 公開を順に実行し、途中失敗時は停止します（DB 移行後に公開が失敗した場合、適用済み移行は残存）。
-- **Turnstile 設定**: `bun run deploy` は専用ホスト `verify-veylo.ken41.com` 用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `apps/web/cloudflare.deploy.json` へ出力、秘密キーは権限を制限した一時ファイルから `cf deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。保管庫の公開前に別 Worker（ / 、[専用 Worker](apps/verification/cloudflare.config.ts)）は本体 と分離して でデプロイします。専用ホストのカスタムドメイン・証明書と Widget の枠が必要です。ホスト変更時は専用 Worker の routes と APP_ORIGIN を合わせ、保管庫ホストの先頭に `verify-` を付けた別ホストを使います。旧 Widget の署名 Cookie はキー切替時に再確認が必要です。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
-- **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`routes` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/cloudflare.deploy.json` へ出力し（元の設定ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
+- **Turnstile 設定**: `bun run deploy` は専用ホスト `verify-veylo.ken41.com` 用の `Veylo` Turnstile ウィジェットを再利用・自動作成し、公開キーを `apps/web/cloudflare.deploy.json` へ出力、秘密キーは権限を制限した一時ファイルから `cf deploy --secrets-file` でコードと同時に登録して削除します（秘密キーは Git・公開設定・ブラウザに含めない）。開発設定のみ Cloudflare 公式テストキーを使用し、本番・ローカル以外でテストキーを設定すると API は停止します。保管庫の公開前に別 Worker（`veylo-verification` / [専用 Worker](apps/verification/cloudflare.config.ts)）を本体（`veylo`）と分離して `bun run deploy:verification` でデプロイします。専用ホストのカスタムドメイン・証明書と Widget の枠が必要です。ホスト変更時は専用 Worker の `domains` と `APP_ORIGIN` を合わせ、保管庫ホストの先頭に `verify-` を付けた別ホストを使います。旧 Widget の署名 Cookie はキー切替時に再確認が必要です。[トークン検証](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) · [テストキー](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+- **ドメイン・Passkey・確認コマンド**: 本番は `https://veylo.ken41.com`（`RP_ID: veylo.ken41.com`、`workers.dev` 無効、`domains` でカスタムドメインと証明書を管理、[カスタムドメイン](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。解決した D1 ID 等は Git 管理外の `apps/web/cloudflare.deploy.json` へ出力し（元の設定ファイルは不変）、公開後に同 HTTPS ドメインで Passkey 登録・ログイン・新端末承認を検証してください（公開ドメインを変更すると既存 Passkey は利用不可）。
   - `bun run deploy:check`: dev 設定でビルドと dry-run（リモート変更なし）。生成済み本番設定を使う場合は `VEYLO_DEPLOY_CONFIG="$PWD/apps/web/cloudflare.deploy.json" bun run build --mode prod && VEYLO_DEPLOY_CONFIG="$PWD/apps/web/cloudflare.deploy.json" bun run cf deploy --dry-run --prebuilt --mode prod --no-provision`。
   - 公開時は `cf` の Build Output（`.cloudflare/output/v1/`）を `--prebuilt` でデプロイします。DB 移行のみの再実行は `bun run db:migrate:remote` を使用します。
 
@@ -180,7 +180,7 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 #### ビルド対象の変更パス
 
-本番ビルド設定の Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視します。テスト・専用 fixture / mock・Storybook・開発用 Wrangler 設定・Drizzle の移行メタデータ・ドキュメント・CI のみの変更は監視対象外です。公開用の静的アセットと SQL マイグレーションは監視対象に含めます。除外するファイル名規約はテスト専用とし、本番コードやビルド入力を追加・移動する場合は監視パスも確認します。
+本番ビルド設定の Build watch paths に [.github/cloudflare-build-watch.json](.github/cloudflare-build-watch.json) の `path_includes` / `path_excludes` を設定します。Cloudflare の `*` はディレクトリ区切りも含めて一致し、除外が優先されます。アプリ・共有パッケージ・SQL マイグレーション・依存・本番ビルドおよびデプロイの入力を監視します。テスト・専用 fixture / mock・Storybook・Drizzle の移行メタデータ・ドキュメント・CI のみの変更は監視対象外です。公開用の静的アセットと SQL マイグレーションは監視対象に含めます。除外するファイル名規約はテスト専用とし、本番コードやビルド入力を追加・移動する場合は監視パスも確認します。
 
 監視パスの正本は上記 JSON です。GitHub Actions の [Cloudflare build watch paths](.github/workflows/cloudflare-build-watch.yml) が JSON・同期コード・Workflow の変更を `main` への push 時に同期します。Cloudflare のビルドとは独立しており、既存のビルド・デプロイコマンドは変更しません。
 
@@ -209,7 +209,7 @@ Workers Builds が渡す `CLOUDFLARE_API_TOKEN` を使用します（自動生�
 
 ### Cloudflare の実行環境と Free プラン
 
-本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)）。公開シェルは TanStack Start の SPA モードで `.cloudflare/output/v1/workers/default/assets/index.html` へ事前生成して Workers Static Assets から配信し、生成 `_headers` でインラインスクリプトの SHA-256 を許可します。`/api` と `/api/*` は `run_worker_first` により SPA HTML へ置き換わりません（`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読み込みを検証可能）。
+本番は `workerd` + `nodejs_compat`（互換日 `2026-11-10`。[Node.js 互換 API](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)）。公開シェルは TanStack Start の SPA モードで `.cloudflare/output/v1/workers/default/assets/index.html` へ事前生成して Workers Static Assets から配信し、生成 `_headers` でインラインスクリプトの SHA-256 を許可します。`/api`・`/api/*`・`/s/*` は `runWorkerFirst` により SPA HTML へ置き換わりません（`bun run test:pwa` で本番プレビューの CSP・API ルーティング・オフライン再読み込みを検証可能）。
 
 Free プランへもデプロイ可能ですが、**全機能が常に無料枠内で動作する保証はありません**。Passkey 検証、大きなページ、最大 5 MB 添付 JSON の検証・変換は Free の CPU 上限を超える可能性があるため、最大サイズを含む本番運用は Workers Paid を推奨します（ローカル workerd は本番 CPU 上限を再現しないため、Free 利用時は公開先で CPU 時間と `exceededCpu` を確認してください。[Workers の制限](https://developers.cloudflare.com/workers/platform/limits/)）。
 

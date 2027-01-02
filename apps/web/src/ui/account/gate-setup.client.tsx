@@ -106,8 +106,8 @@ export function GateSetupDialog({
     <Modal title="復旧キーを保管してください" close={close} dismissible={dismissible}>
       <p>
         {setup.kind === "local"
-          ? "パスキーが使えないときに、この端末の保管庫を開くためのキーです。この端末だけで使う場合は、オフラインで開けるパスキーが必要です。"
-          : "非常時にデータを開くためのキーです。同期アカウントへのアクセスの復旧には、同じアカウントのパスキーも必要です。"}
+          ? "パスキーが使えないときに、この端末の保管庫を開くための復旧キーです。この端末だけで使う場合は、オフラインで開けるパスキーが必要です。"
+          : "非常時にデータを開くための復旧キーです。同期アカウントへのアクセスの復旧には、同じアカウントのパスキーも必要です。"}
       </p>
       <code className={styles.recoveryKey} data-testid="recovery-key">
         {setup.recoveryKey}

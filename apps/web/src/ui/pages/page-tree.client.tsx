@@ -244,7 +244,7 @@ function PageTreeRowLink(props: PageTreeRowLinkProps) {
       aria-current={current ? "page" : undefined}
       value={item.id}
       draggable={!readOnly}
-      title={readOnly ? title : `${title} — ドラッグ、またはAlt＋↑↓で並べ替え`}
+      title={readOnly ? title : `${title} — ドラッグ、またはAlt+↑ / Alt+↓で並べ替え`}
       data-dragging={dragging}
       data-drop={placement}
       onDragStart={drag.start}
