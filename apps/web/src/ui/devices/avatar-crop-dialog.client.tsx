@@ -13,7 +13,7 @@ import {
   type PointerEvent,
   type RefObject,
   type SetStateAction,
-  type WheelEvent,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -23,6 +23,7 @@ import {
   type AvatarImageSize,
   DEFAULT_AVATAR_CROP,
   getAvatarCropImageStyle,
+  isDefaultAvatarCrop,
   MAX_AVATAR_ZOOM,
   MIN_AVATAR_ZOOM,
   panAvatarCrop,
@@ -45,30 +46,16 @@ function resolvePortalElement(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".app") ?? document.body;
 }
 
-function getStageSize(stage: HTMLButtonElement | null): { width: number; height: number } {
-  if (!stage) return { width: 1, height: 1 };
-  const rect = stage.getBoundingClientRect();
-  return { width: Math.max(rect.width, 1), height: Math.max(rect.height, 1) };
-}
-
 function pointerPanDelta(
   previous: PointerPoint,
   current: PointerPoint,
   stage: HTMLButtonElement | null,
 ): PointerPoint {
-  const bounds = getStageSize(stage);
+  const rect = stage?.getBoundingClientRect();
   return {
-    x: (current.x - previous.x) / bounds.width,
-    y: (current.y - previous.y) / bounds.height,
+    x: (current.x - previous.x) / Math.max(rect?.width ?? 1, 1),
+    y: (current.y - previous.y) / Math.max(rect?.height ?? 1, 1),
   };
-}
-
-function pointDistance(first: PointerPoint, second: PointerPoint): number {
-  return Math.hypot(second.x - first.x, second.y - first.y);
-}
-
-function pointMidpoint(first: PointerPoint, second: PointerPoint): PointerPoint {
-  return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
 }
 
 function pinchDelta(
@@ -79,15 +66,14 @@ function pinchDelta(
   if (previous.size !== 2 || current.size !== 2) return null;
   const [oldFirst, oldSecond] = [...previous.values()];
   const [newFirst, newSecond] = [...current.values()];
-  const oldDistance = pointDistance(oldFirst, oldSecond);
-  const newDistance = pointDistance(newFirst, newSecond);
-  const ratio = oldDistance > 0 ? newDistance / oldDistance : 1;
-  const pan = pointerPanDelta(
-    pointMidpoint(oldFirst, oldSecond),
-    pointMidpoint(newFirst, newSecond),
-    stage,
-  );
-  return { ratio, pan };
+  const oldDistance = Math.hypot(oldSecond.x - oldFirst.x, oldSecond.y - oldFirst.y);
+  const newDistance = Math.hypot(newSecond.x - newFirst.x, newSecond.y - newFirst.y);
+  const oldMid = { x: (oldFirst.x + oldSecond.x) / 2, y: (oldFirst.y + oldSecond.y) / 2 };
+  const newMid = { x: (newFirst.x + newSecond.x) / 2, y: (newFirst.y + newSecond.y) / 2 };
+  return {
+    ratio: oldDistance > 0 ? newDistance / oldDistance : 1,
+    pan: pointerPanDelta(oldMid, newMid, stage),
+  };
 }
 
 function useStagePointerHandlers(size: AvatarImageSize, busy: boolean, setCrop: CropSetter) {
@@ -145,13 +131,19 @@ function useStagePointerHandlers(size: AvatarImageSize, busy: boolean, setCrop: 
   };
 }
 
-function panDirectionForKey(key: string): PointerPoint | null {
-  if (key === "ArrowLeft") return { x: -1, y: 0 };
-  if (key === "ArrowRight") return { x: 1, y: 0 };
-  if (key === "ArrowUp") return { x: 0, y: -1 };
-  if (key === "ArrowDown") return { x: 0, y: 1 };
-  return null;
-}
+const PAN_DIRECTIONS: Partial<Record<string, PointerPoint>> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
+const ZOOM_DELTAS: Partial<Record<string, number>> = {
+  "+": KEY_ZOOM_STEP,
+  "=": KEY_ZOOM_STEP,
+  "-": -KEY_ZOOM_STEP,
+  _: -KEY_ZOOM_STEP,
+};
 
 function handleStageKeyDown(
   event: KeyboardEvent<HTMLButtonElement>,
@@ -160,7 +152,9 @@ function handleStageKeyDown(
   setCrop: CropSetter,
 ) {
   if (busy) return;
-  const direction = panDirectionForKey(event.key);
+  const direction = Object.hasOwn(PAN_DIRECTIONS, event.key)
+    ? PAN_DIRECTIONS[event.key]
+    : undefined;
   if (direction) {
     event.preventDefault();
     const step = event.shiftKey ? KEY_PAN_LARGE_STEP : KEY_PAN_STEP;
@@ -169,14 +163,10 @@ function handleStageKeyDown(
     );
     return;
   }
-  if (event.key === "+" || event.key === "=") {
+  const zoomDelta = Object.hasOwn(ZOOM_DELTAS, event.key) ? ZOOM_DELTAS[event.key] : undefined;
+  if (zoomDelta !== undefined) {
     event.preventDefault();
-    setCrop((current) => zoomAvatarCrop(size, current, current.zoom + KEY_ZOOM_STEP));
-    return;
-  }
-  if (event.key === "-" || event.key === "_") {
-    event.preventDefault();
-    setCrop((current) => zoomAvatarCrop(size, current, current.zoom - KEY_ZOOM_STEP));
+    setCrop((current) => zoomAvatarCrop(size, current, current.zoom + zoomDelta));
     return;
   }
   if (event.key === "0") {
@@ -199,26 +189,42 @@ function AvatarCropHeader({ busy }: { busy: boolean }) {
 }
 
 function AvatarCropStage({
-  source,
+  source: { previewUrl, width, height },
+  busy,
   imageStyle,
   stageRef,
+  setCrop,
   onKeyDown,
   onPointerDown,
   onPointerMove,
   onPointerUp,
   onPointerCancel,
-  onWheel,
 }: {
   source: AvatarCropSource;
+  busy: boolean;
   imageStyle: CSSProperties;
   stageRef: RefObject<HTMLButtonElement | null>;
+  setCrop: CropSetter;
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => void;
-  onWheel: (event: WheelEvent<HTMLButtonElement>) => void;
 }) {
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (busy) return;
+      event.preventDefault();
+      const direction = event.deltaY < 0 ? 1 : -1;
+      setCrop((current) =>
+        zoomAvatarCrop({ width, height }, current, current.zoom + direction * KEY_ZOOM_STEP),
+      );
+    };
+    stage.addEventListener("wheel", handleWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", handleWheel);
+  }, [busy, height, setCrop, stageRef, width]);
   return (
     <button
       ref={stageRef}
@@ -231,10 +237,9 @@ function AvatarCropStage({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
-      onWheel={onWheel}
     >
       <img
-        src={source.previewUrl}
+        src={previewUrl}
         alt=""
         draggable={false}
         className={styles.cropImage}
@@ -295,7 +300,12 @@ function AvatarCropControls({
           onChange={onZoomChange}
         />
         <IconButton name="zoomIn" label="拡大" disabled={busy || atMaxZoom} onClick={onZoomIn} />
-        <Button label="リセット" size="sm" disabled={busy} onClick={onReset} />
+        <Button
+          label="リセット"
+          size="sm"
+          disabled={busy || isDefaultAvatarCrop(crop)}
+          onClick={onReset}
+        />
       </div>
     </div>
   );
@@ -321,20 +331,15 @@ function AvatarCropActions({
 function useAvatarCropActions(size: AvatarImageSize, busy: boolean, setCrop: CropSetter) {
   const zoomBy = (delta: number) =>
     setCrop((current) => zoomAvatarCrop(size, current, current.zoom + delta));
-  const zoomOut = () => zoomBy(-KEY_ZOOM_STEP);
-  const zoomIn = () => zoomBy(KEY_ZOOM_STEP);
-  const zoomChange = (event: ChangeEvent<HTMLInputElement>) =>
-    setCrop((current) => zoomAvatarCrop(size, current, Number(event.target.value)));
-  const reset = () => setCrop(DEFAULT_AVATAR_CROP);
-  const stageKeyDown = (event: KeyboardEvent<HTMLButtonElement>) =>
-    handleStageKeyDown(event, size, busy, setCrop);
-  const wheel = (event: WheelEvent<HTMLButtonElement>) => {
-    if (busy) return;
-    event.preventDefault();
-    const direction = event.deltaY < 0 ? 1 : -1;
-    setCrop((current) => zoomAvatarCrop(size, current, current.zoom + direction * KEY_ZOOM_STEP));
+  return {
+    zoomOut: () => zoomBy(-KEY_ZOOM_STEP),
+    zoomIn: () => zoomBy(KEY_ZOOM_STEP),
+    zoomChange: (event: ChangeEvent<HTMLInputElement>) =>
+      setCrop((current) => zoomAvatarCrop(size, current, Number(event.target.value))),
+    reset: () => setCrop(DEFAULT_AVATAR_CROP),
+    stageKeyDown: (event: KeyboardEvent<HTMLButtonElement>) =>
+      handleStageKeyDown(event, size, busy, setCrop),
   };
-  return { zoomOut, zoomIn, zoomChange, reset, stageKeyDown, wheel };
 }
 
 function useConfirmCrop(busy: boolean, crop: AvatarCrop, onConfirm: (crop: AvatarCrop) => void) {
@@ -360,7 +365,7 @@ export function AvatarCropDialog({
   const size: AvatarImageSize = { width: source.width, height: source.height };
   const [crop, setCrop] = useState<AvatarCrop>(DEFAULT_AVATAR_CROP);
   const pointer = useStagePointerHandlers(size, busy, setCrop);
-  const { zoomOut, zoomIn, zoomChange, reset, stageKeyDown, wheel } = useAvatarCropActions(
+  const { zoomOut, zoomIn, zoomChange, reset, stageKeyDown } = useAvatarCropActions(
     size,
     busy,
     setCrop,
@@ -387,14 +392,15 @@ export function AvatarCropDialog({
         <AvatarCropHeader busy={busy} />
         <AvatarCropStage
           source={source}
+          busy={busy}
           imageStyle={imageStyle}
           stageRef={pointer.stageRef}
+          setCrop={setCrop}
           onKeyDown={stageKeyDown}
           onPointerDown={pointer.onPointerDown}
           onPointerMove={pointer.onPointerMove}
           onPointerUp={pointer.onPointerUp}
           onPointerCancel={pointer.onPointerCancel}
-          onWheel={wheel}
         />
         <AvatarCropControls
           crop={crop}

@@ -23,8 +23,11 @@ import { createQueryClient } from "@/ui/query-client";
 import { decryptAccountAvatar, encode, generateRecoveryKey } from "@veylo/crypto";
 import {
   accountDisplayNameEnvelopeSchema,
+  encryptedItemSchema,
+  eventSchema,
   type KeyBundle,
   type Session,
+  type SyncEvent,
   keyBundleSchema,
 } from "@veylo/shared";
 import { deleteAllAccountStores } from "@veylo/storage";
@@ -51,6 +54,7 @@ afterEach(async () => {
   flushSync(() => root.unmount());
   queryClient.clear();
   container.remove();
+  await runtime.syncDone?.catch(() => {});
   await lockVault();
   closeAccountStore();
   useVault.reset();
@@ -72,20 +76,22 @@ const prf = (id: string) => ({
   clientExtensionResults: { prf: { results: { first: new Uint8Array(32).fill(7).buffer } } },
 });
 
-function requestPath(input: string | URL | Request) {
+function parseRequestUrl(input: string | URL | Request) {
   const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return new URL(raw, "http://localhost").pathname;
+  return new URL(raw, "http://localhost");
 }
 
 function installMockServer() {
   let state: Session = { ...testSession(true), rpId: "veylo.example", encryptedDisplayName: null };
   let bundle: KeyBundle | undefined;
+  let serverCursor = 0;
+  const serverEvents: SyncEvent[] = [];
   const avatarUpdates: Record<string, unknown>[] = [];
-  const handlers = new Map<string, (init?: RequestInit) => Response>([
+  const handlers = new Map<string, (url: URL, init?: RequestInit) => Response>([
     ["/api/turnstile/status", () => Response.json({ ok: true })],
     [
       "/api/auth/register/options",
-      (init) => {
+      (_url, init) => {
         const body = jsonBody(init);
         const name = typeof body.displayName === "string" ? body.displayName : "Veylo アカウント";
         return Response.json({
@@ -104,7 +110,7 @@ function installMockServer() {
     ],
     [
       "/api/auth/register/verify",
-      (init) => {
+      (_url, init) => {
         const body = jsonBody(init);
         bundle = v.parse(keyBundleSchema, body.bundle);
         state = {
@@ -120,7 +126,7 @@ function installMockServer() {
     ],
     [
       "/api/account/avatar",
-      (init) => {
+      (_url, init) => {
         if (init?.method === "PUT") avatarUpdates.push(jsonBody(init));
         return Response.json({ ok: true });
       },
@@ -129,13 +135,39 @@ function installMockServer() {
     ["/api/me", () => Response.json(state)],
     ["/api/workspaces", () => Response.json([])],
     ["/api/keys", () => Response.json({ bundle, version: 1 })],
-    ["/api/sync", () => Response.json({ events: [], cursor: 0, more: false })],
+    [
+      "/api/sync",
+      (url, init) => {
+        if (init?.method === "POST") {
+          const body = jsonBody(init);
+          const item = v.parse(encryptedItemSchema, body.item);
+          serverCursor += 1;
+          const event = v.parse(eventSchema, {
+            cursor: serverCursor,
+            item,
+            mutationId: body.id,
+            version: 1,
+          });
+          serverEvents.push(event);
+          return Response.json(event);
+        }
+        const reqCursor = Number(url.searchParams.get("cursor") ?? "0");
+        const events = serverEvents.filter((entry) => entry.cursor > reqCursor);
+        return Response.json({ events, cursor: events.at(-1)?.cursor ?? reqCursor, more: false });
+      },
+    ],
   ]);
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string | URL | Request, init?: RequestInit) => {
-      const handler = handlers.get(requestPath(input));
-      return Promise.resolve(handler ? handler(init) : Response.json({ ok: true }));
+      const url = parseRequestUrl(input);
+      const handler = handlers.get(url.pathname);
+      if (!handler) {
+        return Promise.reject(
+          new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url.pathname}`),
+        );
+      }
+      return Promise.resolve(handler(url, init));
     }),
   );
   return { avatarUpdates };
@@ -221,12 +253,16 @@ it("opens the cropper without uploading, updates the preview with zoom, pointer,
   assert(previewUrl);
   await expect.element(preview).toHaveAttribute("src", previewUrl);
   await expect.element(preview).toHaveStyle({ width: "200%", height: "100%" });
+  const resetButton = dialog.getByRole("button", { name: "リセット", exact: true });
+  await expect.element(resetButton).toBeDisabled();
 
   await dialog.getByRole("button", { name: "拡大", exact: true }).click();
   await expect.element(stageImage).toHaveStyle({ width: "220%", height: "110%" });
   await expect.element(preview).toHaveStyle({ width: "220%", height: "110%" });
-  await dialog.getByRole("button", { name: "リセット", exact: true }).click();
+  await expect.element(resetButton).toBeEnabled();
+  await resetButton.click();
   await expect.element(stageImage).toHaveStyle({ width: "200%", height: "100%" });
+  await expect.element(resetButton).toBeDisabled();
 
   const stage = page.getByTestId("avatar-crop-stage");
   const stageElement = stage.element();
@@ -237,17 +273,23 @@ it("opens the cropper without uploading, updates the preview with zoom, pointer,
   await expect
     .poll(() => Number.parseFloat(stageImage.element().style.left))
     .toBeCloseTo((-0.5 + 30 / rect.width) * 100);
-  await dialog.getByRole("button", { name: "リセット", exact: true }).click();
+  await expect.element(resetButton).toBeEnabled();
+  await resetButton.click();
   await expect.element(stageImage).toHaveStyle({ left: "-50%" });
+  await expect.element(resetButton).toBeDisabled();
 
   await userEvent.click(stageElement);
   await userEvent.keyboard("{ArrowLeft}");
   await expect.element(stageImage).toHaveStyle({ left: "-55%", width: "200%", height: "100%" });
-  await dialog.getByRole("button", { name: "リセット", exact: true }).click();
+  await expect.element(resetButton).toBeEnabled();
+  await resetButton.click();
+  await expect.element(resetButton).toBeDisabled();
 
   await page.getByTestId("avatar-crop-stage").wheel({ delta: { y: -100 } });
   await expect.element(stageImage).toHaveStyle({ width: "220%", height: "110%" });
-  await dialog.getByRole("button", { name: "リセット", exact: true }).click();
+  await expect.element(resetButton).toBeEnabled();
+  await resetButton.click();
+  await expect.element(resetButton).toBeDisabled();
 
   dispatchPointer(stageElement, "pointerdown", 1, [rect.left + 60, rect.top + 50]);
   dispatchPointer(stageElement, "pointerdown", 2, [rect.left + 160, rect.top + 50]);
@@ -255,6 +297,7 @@ it("opens the cropper without uploading, updates the preview with zoom, pointer,
   dispatchPointer(stageElement, "pointerup", 1, [rect.left + 60, rect.top + 50]);
   dispatchPointer(stageElement, "pointerup", 2, [rect.left + 260, rect.top + 50]);
   await expect.element(stageImage).toHaveStyle({ width: "400%", height: "200%" });
+  await expect.element(resetButton).toBeEnabled();
 
   await dialog.getByRole("button", { name: "キャンセル", exact: true }).click();
   await expect.element(dialog).not.toBeInTheDocument();
