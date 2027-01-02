@@ -56,6 +56,16 @@ bun run test:e2e tests/e2e/veylo-security.spec.ts
 
 ローカルの E2E・アクセシビリティは dev サーバー（`playwright.config.ts`）で実行します。PR CI では機能 E2E（`editor-style*.spec.ts` および `editor-cross-browser.spec.ts` を含む）・アクセシビリティをローカル D1 の移行とビルド後の本番 Preview（`playwright.functional-preview.config.ts`）で実行し、Vite dev サーバー固有の変換・HMR 経路の確認として `editor-style` の dev ジョブも維持します。本番プレビュー専用の PWA・視覚比較・アセット検証は `test:release:preview` で同じビルドを用いて実行します。一括検証の最後の deploy dry-run もそのビルドを使用します。単独で実行する `test:pwa`、`test:visual`、`deploy:check` は引き続きそれぞれビルドを行います。
 
+PQ PWA のオフライン検証では、PQ review build を隔離先へ一度だけ作成してから通常ビルドを行い、classic/PQ の両方を指定して対象テストを実行します。PQ 成果物は `apps/web/.cloudflare/pq-test/output` に出力され、通常の deploy output から分離されます。
+
+```sh
+bun run build --config vite.pq-test.config.ts --mode pq-review
+bun run build
+classic="$PWD/apps/web/.cloudflare/output/v1/workers/default/assets"
+pq="$PWD/apps/web/.cloudflare/pq-test/output/v1/workers/default/assets"
+VEYLO_PWA_REAL_BUILDS="$classic,$classic,$pq,$pq" VEYLO_PWA_CLIENT_DIR="$pq" bun run test:preview --project=pwa tests/pwa/pwa-launch.spec.ts tests/pwa/sw-updates.spec.ts --grep 'warm SW reload|precache budget|defers update' --workers=1
+```
+
 リリース前は `bun run test:mutation:targets`（または範囲指定の `bun run test:mutation`）も実行します。`bun run test:mutation:check` は [mutator.config.ts](../mutator.config.ts) に対する[重要変異](../scripts/mutator/targets.ts)と [mutator.accepted.json](../mutator.accepted.json) の一致検査、`bun run test:mutation:runner` は一致検査・不正対象の拒否検査・合否判定契約の単体検査であり、いずれも変異の検出能力そのものを検証するものではありません。`bun run test:mutation:targets` は `Killed` または根拠を登録した等価判定（`mutator.accepted.json`）のみを合格とし、`Timeout`・`RuntimeError`・`CompileError`・`NoCoverage`・未実行・欠落・古いレポートによる偽の成功を拒否します。
 
 ## テストの役割とツール選定
