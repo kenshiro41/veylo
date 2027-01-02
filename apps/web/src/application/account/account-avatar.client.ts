@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import type { AvatarCrop } from "@/application/account/avatar-crop";
 import {
   processAvatarFile,
   validateDecryptedAvatarBytes,
@@ -173,8 +174,9 @@ export async function updateCloudAccountAvatar(
   runtime: VaultRuntime,
   actions: Dependencies,
   file: File,
+  crop?: AvatarCrop,
 ): Promise<void> {
-  const processed = await processAvatarFile(file);
+  const processed = await processAvatarFile(file, crop);
   try {
     await withSessionChange(async () => {
       await actions.keys.requireKeyChangeCloud();
