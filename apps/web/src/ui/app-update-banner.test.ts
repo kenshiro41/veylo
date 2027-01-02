@@ -76,7 +76,7 @@ it("renders nothing when idle and never leaks vault or account content in notifi
   );
   const banner = page.getByTestId("app-update-banner");
   await expect.element(banner.getByText("アプリの更新があります")).toBeVisible();
-  await expect.element(banner.getByText("未送信の変更は端末に保持されます")).toBeVisible();
+  await expect.element(banner.getByText("未送信の変更は端末に保持されます。")).toBeVisible();
   expect(container.textContent).not.toContain("TOP SECRET NOTE TITLE");
   expect(container.textContent).not.toContain("secret-account@example.com");
   expect(container.textContent).not.toContain(gen2);

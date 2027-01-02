@@ -484,7 +484,7 @@ it("keeps consistent control heights and avoids horizontal overflow on narrow si
 
   const workspaceTrigger = page.getByRole("button", { name: /^ワークスペースを切り替え / });
   const searchToggle = page.getByRole("button", { name: "検索", exact: true });
-  const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
+  const allNotes = page.getByRole("button", { name: /すべてのページ/ });
   const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
   const tagsToggle = page.getByRole("button", { name: "タグ", exact: true });
   const settings = page.getByRole("button", { name: "設定とセキュリティ", exact: true });

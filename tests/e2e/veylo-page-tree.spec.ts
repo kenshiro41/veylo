@@ -150,7 +150,7 @@ test("ページツリー行の操作メニューから子ページ作成・お�
     "使い方",
     "対象ページ",
   ]);
-  await page.getByRole("button", { name: /すべてのメモ/ }).click();
+  await page.getByRole("button", { name: /すべてのページ/ }).click();
 
   // Keyboard open duplicates non-selected page with its body.
   await targetMenuTrigger.focus();

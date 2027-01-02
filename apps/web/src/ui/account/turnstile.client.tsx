@@ -68,7 +68,7 @@ function ChallengePresentation({
     ) : (
       <>
         {view.kind === "verifying" ? (
-          <output>安全確認を検証中…</output>
+          <output>安全確認を検証しています…</output>
         ) : (
           <TurnstileWidget challenge={view.challenge} compact={Boolean(target)} />
         )}
