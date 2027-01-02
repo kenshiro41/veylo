@@ -448,7 +448,18 @@ it("navigates the complete page hierarchy when breadcrumbs overflow", async () =
   await expect.element(rootButton).toHaveFocus();
   flushSync(() => useVault.setState({ items: chain }));
   await expect.element(rootButton).toHaveFocus();
-  await page.viewport(420, 844);
+  // Measure actual crumb widths and mobile topbar chrome so the partial-overflow
+  // viewport stays between (root + overflow + current) and full-path across fonts.
+  const crumbWidths = Array.from(
+    inline.element().children,
+    (element) => element.getBoundingClientRect().width,
+  );
+  await page.viewport(640, 844);
+  const mobileChromeWidth = 640 - nav.element().clientWidth;
+  const fullPathWidth = crumbWidths.reduce((total, width) => total + width, 0);
+  const rootAndCurrentWidth = crumbWidths[0] + crumbWidths[3];
+  const targetNavWidth = Math.ceil((rootAndCurrentWidth + 64 + fullPathWidth - 16) / 2);
+  await page.viewport(Math.ceil(mobileChromeWidth + targetNavWidth), 844);
   const overflow = nav.getByRole("button", { name: "ページ階層をすべて表示" });
   await expect.element(overflow).toBeVisible();
   await expect.element(rootButton).toBeVisible();

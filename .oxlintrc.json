@@ -9,7 +9,7 @@
     "react-perf",
     "jsx-a11y"
   ],
-  "jsPlugins": ["eslint-plugin-sonarjs"],
+  "jsPlugins": ["eslint-plugin-sonarjs", "./scripts/oxlint-veylo-plugin.mjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -395,14 +395,26 @@
     {
       "files": ["apps/web/sw/*.js"],
       "rules": {
-        "no-unused-vars": "off",
-        "unicorn/require-post-message-target-origin": "off",
+        "no-unused-vars": [
+          "error",
+          {
+            "vars": "local",
+            "args": "after-used",
+            "argsIgnorePattern": "^_"
+          }
+        ],
         "typescript/no-unsafe-assignment": "off",
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-call": "off",
         "typescript/no-unsafe-return": "off",
         "typescript/no-unsafe-argument": "off",
-        "typescript/no-unnecessary-condition": "off"
+        "unicorn/require-post-message-target-origin": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "rules": {
+        "veylo/require-project-import-in-test": "error"
       }
     }
   ]
