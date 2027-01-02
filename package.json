@@ -51,7 +51,7 @@
     "deploy:verification": "bun run build:verification && cd apps/verification && cf deploy --prebuilt",
     "deploy": "bun scripts/deploy.ts",
     "push:setup": "bun scripts/setup-push-secrets.ts",
-    "test:scripts": "bun test scripts/check-structure.test.ts scripts/check-test-projects.test.ts scripts/verify-css-build.test.ts scripts/measure-web-assets.test.ts scripts/visual-rebaseline.test.ts",
+    "test:scripts": "bun test scripts/check-structure.test.ts scripts/check-test-projects.test.ts scripts/verify-css-build.test.ts scripts/measure-web-assets.test.ts scripts/visual-rebaseline.test.ts scripts/oxlint-veylo-plugin.test.ts",
     "test:deploy": "bun test scripts/deploy.test.ts scripts/setup-push-secrets.test.ts",
     "test:cloudflare": "bun test --preload ./scripts/bun-compat.ts scripts/cloudflare.test.ts scripts/worker-runtime*.test.ts",
     "test:security-audit": "bun test --preload ./scripts/bun-compat.ts scripts/security-audit*.test.ts",

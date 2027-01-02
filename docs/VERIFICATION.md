@@ -118,7 +118,10 @@ UT・Integration・Browser Mode・E2E・PWA・Storybook・a11y・visual・proper
 - **決定的な非同期待機**: 完了通知・観測可能な状態・制御された時計を使用します。時間経過そのものが契約の場合（debounce 後の非発生確認など）は制御された経過時間と観測区間を用い、負の検証を即時成功する `poll` に置き換えません。
 - **独立性と失敗の伝播**: 実行順・共有状態・時計・乱数・環境への暗黙依存を避け、非同期処理・モック・fixture の予期しない失敗を伝播させ、成功・失敗のどちらでも後始末を保証します。`skip` / `retry` を用いる場合は対象と理由を明示します。
 - **契約に対する十分性と利用者視点**: アサーションはエラー種別・副作用・異常時の不変条件を含め契約に対して具体的かつ必要十分にします。可読性を保てる共通化と独立した fixture を用い、UI は利用者が認識・操作する要素を優先します（幾何・visual・内部状態など契約上必要な検証は維持します）。
-- **検出力と静的検証の役割分担**: 暗号・認可・データ保全・同期・競合・復旧の検出力と既存のカバレッジ・変異方針を維持します。`only` / 無効化・重複タイトル・未待機 `poll`・アサーション欠落に加え、`vitest/no-conditional-expect` と `vitest/no-conditional-in-test` を Oxlint の `vitest` プラグインで強制し、`valid-expect`（誤検出が多いルール）や意味上の妥当性はレビューに委ねます。`scripts/**` 配下は既存の lint 除外範囲のまま別途管理し（`bun:test` の `test.each` 残存も `@types/bun@1.5.0` が `test.for` 未宣言のため許容）、正当な実行時環境条件の `skip` や事前登録した Promise の拒否検証（`UnhandledPromiseRejection` 回避）を維持します。
+- **検出力と静的検証の役割分担**: 暗号・認可・データ保全・同期・競合・復旧の検出力と既存のカバレッジ・変異方針を維持します。`only` / 無効化・重複タイトル・未待機 `poll`・アサーション欠落に加え、`vitest/no-conditional-expect` と `vitest/no-conditional-in-test` を Oxlint の `vitest` プラグインで、プロジェクト内モジュールを一切 import しない `*.test.ts(x)` をカスタムルール `veylo/require-project-import-in-test`（[scripts/oxlint-veylo-plugin.mjs](../scripts/oxlint-veylo-plugin.mjs)）で強制し、`valid-expect`（誤検出が多いルール）や意味上の妥当性はレビューに委ねます。`scripts/**` 配下は既存の lint 除外範囲のまま別途管理し（`bun:test` の `test.each` 残存も `@types/bun@1.5.0` が `test.for` 未宣言のため許容）、正当な実行時環境条件の `skip` や事前登録した Promise の拒否検証（`UnhandledPromiseRejection` 回避）を維持します。
+- **ツール・依存ライブラリ自体のテスト回避（静的検知外の判断基準）**: AST では薄いラッパー経由で実質ライブラリ挙動だけを検証するケースを機械判定できないため、次の基準でレビュー・整理します。
+  - **書かないテストの例**: `Bun.Glob` や `URL` などランタイム組み込み API 自体のパターン一致確認、Valibot のプリミティブ型定義（`v.string()` 等）単体の成否確認、Web Crypto・Dexie・Yjs の仕様通りの基本動作のみをなぞるテスト。
+  - **書くべきテストの例**: プロジェクト固有の境界値・拒否条件（サイズ上限・文字種・改ざん AAD・不正スキーマ）、複数コンポーネント連携時の不変条件（暗号化と永続化・同期の整合性、fail-closed での障害回復）、設定やスクリプトが本リポジトリの契約（除外パス・上限値・失敗終了コード）を満たす検証。
 
 ## UI 回帰とアクセシビリティ
 
