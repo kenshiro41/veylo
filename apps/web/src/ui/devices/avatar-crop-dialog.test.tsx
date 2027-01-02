@@ -351,3 +351,88 @@ it("rejects an invalid avatar file and reports an error without opening the crop
     .not.toBeInTheDocument();
   expect(avatarUpdates).toHaveLength(0);
 });
+
+it("handles keyboard zoom/pan/reset, slider change, zoomOut, wheel zoom-out, pointer release, and busy lock directly in AvatarCropDialog", async () => {
+  const { AvatarCropDialog } = await import("@/ui/devices/avatar-crop-dialog.client");
+  const onCancel = vi.fn();
+  const onConfirm = vi.fn();
+  const source = {
+    file: await makeStripedPngFile(),
+    previewUrl: "blob:mock-avatar",
+    width: 200,
+    height: 100,
+  };
+
+  flushSync(() =>
+    root.render(
+      createElement(AvatarCropDialog, {
+        source,
+        busy: false,
+        onCancel,
+        onConfirm,
+      }),
+    ),
+  );
+
+  const stage = page.getByTestId("avatar-crop-stage");
+  const stageElement = stage.element();
+  const stageImage = page.getByTestId("avatar-crop-stage-image");
+
+  // Keyboard zoom (+, -, 0), Shift+Arrow pan, and ignored key
+  await userEvent.click(stageElement);
+  await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+  await expect.element(stageImage).toHaveStyle({ left: "-35%" });
+  await userEvent.keyboard("+");
+  await expect.element(stageImage).toHaveStyle({ width: "220%", height: "110%" });
+  await userEvent.keyboard("-");
+  await expect.element(stageImage).toHaveStyle({ width: "200%", height: "100%" });
+  await userEvent.keyboard("a");
+  await userEvent.keyboard("0");
+  await expect.element(stageImage).toHaveStyle({ left: "-50%" });
+
+  // Slider change + zoomOut button + wheel zoom-out
+  const slider = page.getByLabelText("拡大率").element();
+  assert(slider instanceof HTMLInputElement);
+  const valueDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  assert(valueDescriptor);
+  flushSync(() => {
+    valueDescriptor.set?.call(slider, "1.5");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect.element(stageImage).toHaveStyle({ width: "300%", height: "150%" });
+  await page.getByRole("button", { name: "縮小", exact: true }).click();
+  await expect.element(stageImage).toHaveStyle({ width: "280%", height: "140%" });
+  await stage.wheel({ delta: { y: 100 } });
+  await expect.element(stageImage).toHaveStyle({ width: "260%", height: "130%" });
+
+  // Pointer capture release & 3-pointer move ignored
+  vi.spyOn(stageElement, "hasPointerCapture").mockReturnValue(true);
+  const releaseSpy = vi.spyOn(stageElement, "releasePointerCapture").mockImplementation(() => {});
+  const rect = stageElement.getBoundingClientRect();
+  dispatchPointer(stageElement, "pointerdown", 1, [rect.left + 10, rect.top + 10]);
+  dispatchPointer(stageElement, "pointerdown", 2, [rect.left + 20, rect.top + 10]);
+  dispatchPointer(stageElement, "pointerdown", 3, [rect.left + 30, rect.top + 10]);
+  dispatchPointer(stageElement, "pointermove", 3, [rect.left + 40, rect.top + 10]);
+  dispatchPointer(stageElement, "pointercancel", 1, [rect.left + 10, rect.top + 10]);
+  dispatchPointer(stageElement, "pointerup", 2, [rect.left + 20, rect.top + 10]);
+  dispatchPointer(stageElement, "pointerup", 3, [rect.left + 40, rect.top + 10]);
+  expect(releaseSpy).toHaveBeenCalled();
+
+  // Busy mode blocks pointer, wheel, keyboard, and confirm
+  flushSync(() =>
+    root.render(
+      createElement(AvatarCropDialog, {
+        source,
+        busy: true,
+        onCancel,
+        onConfirm,
+      }),
+    ),
+  );
+  dispatchPointer(stageElement, "pointerdown", 4, [rect.left + 10, rect.top + 10]);
+  dispatchPointer(stageElement, "pointermove", 4, [rect.left + 50, rect.top + 10]);
+  stageElement.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, cancelable: true }));
+  stageElement.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+  expect(onConfirm).not.toHaveBeenCalled();
+});

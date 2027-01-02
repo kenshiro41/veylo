@@ -143,3 +143,62 @@ it("requires a fresh signed membership receipt to cross an owner reset", async (
   });
   expect((await verify()).chain.map((c) => c.keyVersion)).toStrictEqual([2, 3, 4]);
 });
+
+it("covers checkRotationRecovery guards and empty recovery wrap paths", async () => {
+  const { ApiError, api } = await import("@veylo/api-client");
+  const { MAX_OWNER_RECOVERY_WRAPS } = await import("@veylo/shared/requests");
+  const { checkRotationRecovery } = await import("./workspace-recovery.client");
+  const f = await buildSignedRotationFixture();
+  const store = await openAccountStore(f.owner.bundle.id);
+
+  // prepareRotationRecovery returns undefined when recoveryKey is omitted
+  expect(
+    await prepareRotationRecovery(f.owner.bundle, f.checkpoint, f.currentKeyBytes),
+  ).toBeUndefined();
+  f.currentKeyBytes.fill(0);
+
+  // prepareOwnerRewraps returns undefined when server has no wraps
+  const recoverySpy = vi.spyOn(api.v1.workspaces, "recovery").mockResolvedValueOnce([]);
+  expect(
+    await prepareOwnerRewraps(store, f.owner.bundle, {
+      recoveryKey: f.owner.recoveryKey,
+      nextRecoveryKey: generateRecoveryKey(),
+    }),
+  ).toBeUndefined();
+
+  // baseVersion === 1 without recoveryKey returns immediately without API call
+  recoverySpy.mockClear();
+  await expect(checkRotationRecovery(f.checkpoint.workspaceId, 1)).resolves.toBeUndefined();
+  expect(recoverySpy).not.toHaveBeenCalled();
+
+  // 404 without recoveryKey is treated as no wraps
+  recoverySpy.mockRejectedValueOnce(new ApiError(404, "not found"));
+  await expect(checkRotationRecovery(f.checkpoint.workspaceId, 2)).resolves.toBeUndefined();
+
+  // Non-404 API error is rethrown
+  recoverySpy.mockRejectedValueOnce(new ApiError(500, "boom"));
+  await expect(checkRotationRecovery(f.checkpoint.workspaceId, 2)).rejects.toThrow("API: 500");
+
+  const wrap = {
+    workspaceId: f.checkpoint.workspaceId,
+    keyVersion: 1,
+    checkpointDigest: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    recoveryVersion: 1,
+    wrappedKey: { v: 1 as const, iv: "AAAAAAAAAAAAAAAA", data: "AAAA" },
+  };
+  // Registered workspace requires recoveryKey
+  recoverySpy.mockResolvedValueOnce([wrap]);
+  await expect(checkRotationRecovery(f.checkpoint.workspaceId, 2)).rejects.toThrow(
+    "登録済みの共有鍵を更新するには復旧キーを入力してください",
+  );
+
+  // Exceeding MAX_OWNER_RECOVERY_WRAPS for a new workspace throws limit error
+  const fullWraps = Array.from({ length: MAX_OWNER_RECOVERY_WRAPS }, () => ({
+    ...wrap,
+    workspaceId: crypto.randomUUID(),
+  }));
+  recoverySpy.mockResolvedValueOnce(fullWraps);
+  await expect(
+    checkRotationRecovery(f.checkpoint.workspaceId, 2, f.owner.recoveryKey),
+  ).rejects.toThrow("共有鍵の復旧登録が上限に達しました");
+});

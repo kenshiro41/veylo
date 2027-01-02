@@ -110,3 +110,36 @@ it("preserves non-HTML responses, status codes and cache directives", async () =
     ).headers.get("Location"),
   ).toBe("/");
 });
+
+it("acknowledges sync notification queue batches and rejects unexpected queues", () => {
+  const ackAll = vi.fn();
+  const makeBatch = (queue: string): Parameters<typeof server.queue>[0] => ({
+    queue,
+    messages: [],
+    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+    ackAll,
+    retryAll: vi.fn(),
+  });
+  server.queue(makeBatch("veylo-sync-notifications"));
+  expect(ackAll).toHaveBeenCalledTimes(1);
+  expect(() => server.queue(makeBatch("unexpected-queue"))).toThrow("UNEXPECTED_QUEUE");
+});
+
+it("rewrites /s/ and /device-approval to / and sets X-Robots-Tag on shared links", async () => {
+  const bindings = env("https://vault.example.org");
+  const sharedRes = await server.fetch(
+    new Request("https://vault.example.org/s/token-123"),
+    bindings,
+    context,
+  );
+  expect(sharedRes.headers.get("X-Robots-Tag")).toBe("noindex, nofollow, noarchive");
+  expect(new URL(handlers.html.mock.calls[0][0].url).pathname).toBe("/");
+
+  const approvalRes = await server.fetch(
+    new Request("https://vault.example.org/device-approval"),
+    bindings,
+    context,
+  );
+  expect(approvalRes.headers.get("X-Robots-Tag")).toBeNull();
+  expect(new URL(handlers.html.mock.calls[1][0].url).pathname).toBe("/");
+});
