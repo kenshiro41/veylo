@@ -27,7 +27,7 @@ import {
   wrapWorkspaceKey,
 } from "../packages/crypto/src/index";
 import { D1AccountRepository, database, eq, schema } from "../packages/db/src/index";
-import { type WorkspaceAdmission, WORKSPACE_GRANT_SUITE, requireValue, workspaceSchema } from "../packages/shared/src/index";
+import { type WorkspaceAdmission, PQ_REVIEW, PQ_SUITE, WORKSPACE_GRANT_SUITE, requireValue, workspaceSchema } from "../packages/shared/src/index";
 import { encryptedItem } from "../tests/fixtures/encrypted";
 import { db, registerFixtureHooks, request } from "./worker-runtime.fixture";
 
@@ -115,9 +115,22 @@ test("rotates shared workspace with 3 accounts, delivers E2E grants to multi-dev
   ) =>
     request(path, {
       method,
-      headers,
+      headers: {
+        ...(PQ_REVIEW && { "X-Veylo-Suite": PQ_SUITE }),
+        ...headers,
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+
+  if (PQ_REVIEW) {
+    const missingSuiteResponse = await request("/workspaces", {
+      method: "POST",
+      headers: owner.headers,
+      body: JSON.stringify(workspace),
+    });
+    expect(missingSuiteResponse.status).toBe(400);
+    expect(await missingSuiteResponse.json()).toEqual({ error: "CLIENT_UPDATE_REQUIRED" });
+  }
 
   expect((await callJson("/workspaces", "POST", workspace, owner.headers)).status).toBe(201);
 
