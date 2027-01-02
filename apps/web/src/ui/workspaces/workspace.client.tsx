@@ -318,7 +318,7 @@ function WorkspaceDocument({
           <IconTooltip
             name="lock"
             size="row"
-            label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
+            label={shared ? "ワークスペースのメンバーに共有" : "プライベート"}
           />
           <PageBreadcrumbs choose={choose} />
         </div>

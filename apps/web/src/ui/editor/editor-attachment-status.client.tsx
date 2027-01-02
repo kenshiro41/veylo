@@ -29,7 +29,7 @@ function formatSummary(items: readonly AttachmentQueueItem[], running: boolean):
   const cancelledCount = items.filter((item) => item.status === "cancelled").length;
   if (running) {
     const currentIndex = Math.min(total, doneCount + errorCount + 1);
-    return `添付を処理中 (${currentIndex}/${total})`;
+    return `添付を処理中（${currentIndex}/${total}）`;
   }
   if (errorCount > 0 && doneCount > 0) {
     return `${doneCount}件を添付、${errorCount}件が失敗しました`;

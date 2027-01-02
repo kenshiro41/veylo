@@ -327,12 +327,12 @@ it("resizes image blocks via the compact media width submenu", async () => {
 
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "小 (50%)" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "小（50%）" }));
     await expect.poll(() => getImagePreviewWidth(editor, image.id)).toBe(expectedHalf);
 
     await openOverflowMenu();
     await userEvent.click(page.getByRole("menuitem", { name: "表示幅" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "全幅 (100%)" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "全幅（100%）" }));
     await expect.poll(() => getImagePreviewWidth(editor, image.id)).toBe(expectedFull);
   });
 });
@@ -516,7 +516,7 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
     await expect.poll(() => getFirstTableCellColor(editor, "backgroundColor")).toBe("yellow");
 
     await openOverflowMenu();
-    await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "表をコピー（TSV）" }));
     await expect.poll(() => copied.length).toBe(1);
     expect(copied[0]).toBe('"A1\nB1\nA2"\t\n\tB2');
     await expect
@@ -534,7 +534,7 @@ it("drives mobile table header, merge/split, color, width reset, and TSV copy ac
       },
     });
     await openOverflowMenu();
-    await userEvent.click(page.getByRole("menuitem", { name: "TSVコピー" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "表をコピー（TSV）" }));
     await expect
       .poll(() => container.querySelector("[data-table-copy-status]")?.textContent)
       .toBe("表をコピーできませんでした");

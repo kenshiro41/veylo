@@ -44,7 +44,7 @@ export async function showShare(id: string, fragment: string) {
     if (event.persisted) location.reload();
   });
   const load = async () => {
-    root.render(<output className={styles.document}>共有メモを開いています…</output>);
+    root.render(<output className={styles.document}>共有ページを開いています…</output>);
     let reading = true;
     try {
       const envelope = await api.v1.shares.read(id);
@@ -76,7 +76,7 @@ function ShareError({ retry }: { retry?: () => void }) {
         </>
       ) : (
         <Notice variant="error">
-          共有メモを開けません。リンクが不正か、共有が終了しています。
+          共有ページを開けません。リンクが不正か、共有が終了しています。
         </Notice>
       )}
     </div>
@@ -100,7 +100,7 @@ function renderSnapshot(snapshot: v.InferOutput<typeof snapshotSchema>, urls: Ma
   });
   return (
     <article className={styles.document}>
-      <span className={styles.statusText}>Veylo · 共有メモ（閲覧のみ）</span>
+      <span className={styles.statusText}>Veylo · 共有ページ（閲覧のみ）</span>
       <h1>{snapshot.title}</h1>
       <EditorView
         editor={editor}

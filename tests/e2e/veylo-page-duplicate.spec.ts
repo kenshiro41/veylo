@@ -64,7 +64,7 @@ test("テンプレートを保存し、一覧から編集・新規作成・削�
   await expect(editor).toContainText("定型文");
   await title.fill("今週");
   await button("週報を削除").click();
-  await button("ゴミ箱に移動").click();
+  await button("ゴミ箱へ移動").click();
   await expect(button("テンプレート")).toHaveCount(0);
   const pages = page.getByRole("navigation", { name: "ページ一覧" });
   await expect(pages.getByRole("button", { name: /今週$/ })).toBeVisible();

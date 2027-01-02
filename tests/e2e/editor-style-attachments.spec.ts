@@ -79,7 +79,7 @@ test.describe("モバイルの添付・複数選択・カメラ・プレビュ�
       expect(widthBtnBox?.width ?? 0).toBeGreaterThanOrEqual(43.5);
       expect(widthBtnBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
       await widthBtn.tap();
-      await page.getByRole("menuitem", { name: "小 (50%)", exact: true }).tap();
+      await page.getByRole("menuitem", { name: "小（50%）", exact: true }).tap();
 
       const previewBtn = page.getByRole("button", { name: "拡大表示", exact: true });
       await expect(previewBtn).toBeVisible();

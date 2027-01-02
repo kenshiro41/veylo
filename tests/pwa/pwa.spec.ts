@@ -231,7 +231,7 @@ test("PWA shell reloads offline without caching API responses", async ({ page, c
   await expect(page.getByLabel("ページタイトル")).toHaveValue("PWA private note");
   await page.getByRole("button", { name: "オフライン利用" }).click();
   const availability = page.getByRole("dialog", { name: "オフライン利用" });
-  await expect(availability.getByText("この端末で利用可能")).toBeVisible();
+  await expect(availability.getByText("この端末で利用できます")).toBeVisible();
   await expect(availability.getByRole("button", { name: "本文と添付を取得" })).toHaveCount(0);
   await expect(
     availability.getByRole("listitem").filter({ hasText: "PWA private note" }),

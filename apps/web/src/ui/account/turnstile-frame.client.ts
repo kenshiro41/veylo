@@ -5,7 +5,7 @@ export function mountChallenge(container: HTMLElement, challenge: Challenge, com
   const origin = turnstileOrigin(location.origin);
   const id = crypto.randomUUID();
   const frame = document.createElement("iframe");
-  frame.title = "Cloudflare Turnstile";
+  frame.title = "安全確認（Cloudflare Turnstile）";
   frame.sandbox.add("allow-scripts", "allow-same-origin");
   frame.referrerPolicy = "no-referrer";
   frame.width = compact ? "150" : "300";

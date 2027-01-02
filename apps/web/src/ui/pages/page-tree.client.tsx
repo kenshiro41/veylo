@@ -211,7 +211,7 @@ function PageSectionHeading(props: PageSectionHeadingProps) {
           <IconTooltip
             name="lock"
             size="sm"
-            label={shared ? "ワークスペースの参加者に共有" : "プライベート"}
+            label={shared ? "ワークスペースのメンバーに共有" : "プライベート"}
           />
         )}
         {readOnly && <span className={styles.readOnlyTag}>閲覧のみ</span>}

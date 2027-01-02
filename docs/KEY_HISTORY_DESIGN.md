@@ -13,7 +13,7 @@
 | 共有停止                 | 現行共有 VMK と独立な次世代鍵を所有者の現行個人 VMK でラップする。共有世代と所有者権限の CAS と同時に新鍵・暗号化名を保存し、他の参加者と招待を削除する。 |
 | 復号                     | 保存済みのラップ・履歴・添付の復号には記録済み世代を使う。オフラインからの未送信編集は現行の認可を確認し、必要に応じて再暗号化する。                      |
 
-サーバーは保存時点の認可と世代を照合します。ブラウザは独立なランダム鍵を生成し、暗号文を認証します。個人 VMK が既に第三者に渡った場合、その VMK でラップされた共有鍵は第三者も復号できます。個人 VMK を先に更新し、必要な共有 VMK も更新する順序が将来のデータ保護に必要です。過去のコピーの回収はできません。残存メンバー向けの再配布は [#218](https://github.com/kenshiro41/veylo/issues/218)、復旧用の信頼起点は [#257](https://github.com/kenshiro41/veylo/issues/257)、暗号スイート移行は [#274](https://github.com/kenshiro41/veylo/issues/274) で管理します。
+サーバーは保存時点の認可と世代を照合する。ブラウザは独立なランダム鍵を生成し、暗号文を認証する。個人 VMK が既に第三者に渡った場合、その VMK でラップされた共有鍵は第三者も復号できる。個人 VMK を先に更新し、必要な共有 VMK も更新する順序が将来のデータ保護に必要である。過去のコピーの回収はできない。残存メンバー向けの再配布は [#218](https://github.com/kenshiro41/veylo/issues/218)、復旧用の信頼起点は [#257](https://github.com/kenshiro41/veylo/issues/257)、暗号スイート移行は [#274](https://github.com/kenshiro41/veylo/issues/274) で管理する。
 
 ## 旧形式と現行の上限
 
@@ -25,7 +25,7 @@
 | API と D1              | 通常の JSON 本文は 1,100,000 bytes。D1 は 1 文につき 100 バインド、100 kB の SQL、文字列・BLOB・1 行は 2 MB。個人鍵の投影は 1 行/世代。全体容量と保持の運用は [#17](https://github.com/kenshiro41/veylo/issues/17) と整合させる。 |
 | バックアップ v1        | ファイル 64 MiB、現行アイテム 10,000 件、ワークスペース 1,000 件。過去鍵は鍵束または共有鍵ラップに含める。上限を超えるファイルは復元できない。                                                                                    |
 
-API と DB の入力上限はアプリが通常生成する暗号文サイズとは独立しています。D1 の DB 上限は Free が 500 MB、Paid が 10 GB です。容量の比較計測は [ローカル D1 記録](performance-history/2026-12-05-key-history.md) を参照してください。[D1 の上限](https://developers.cloudflare.com/d1/platform/limits/)
+API と DB の入力上限はアプリが通常生成する暗号文サイズとは独立している。D1 の DB 上限は Free が 500 MB、Paid が 10 GB である。容量の比較計測は [ローカル D1 記録](performance-history/2026-12-05-key-history.md) を参照する。[D1 の上限](https://developers.cloudflare.com/d1/platform/limits/)
 
 ## 分割履歴のプロトコル
 

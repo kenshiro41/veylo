@@ -15,7 +15,7 @@ export default {
     const loader = "https://challenges.cloudflare.com/turnstile/v0/api.js";
     return new Response(
       `<!doctype html><html lang="ja"><meta charset="utf-8">
-<title>安全確認</title><body style="margin:0"><div id="widget"></div>
+<title>安全確認</title><body style="margin:0"><div id="widget"></div><noscript>安全確認を表示するにはJavaScriptを有効にしてください。</noscript>
 <script nonce="${nonce}">
 const params = new URLSearchParams(location.hash.slice(1));
 const id = params.get("id");

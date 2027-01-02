@@ -53,7 +53,7 @@ test("ページURLを履歴に積み、戻る・進む・再読込で本文と�
   await expect(task).toBeChecked();
   await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "このページをゴミ箱に移動しますか？" }),
+    page.getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" }),
   ).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("dialog")).toHaveCount(0);
