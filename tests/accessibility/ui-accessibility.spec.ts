@@ -562,13 +562,13 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
       const deleteDialog = page.getByRole("dialog", {
-        name: "このページをゴミ箱に移動しますか？",
+        name: "このページをゴミ箱へ移動しますか？",
         exact: true,
       });
       await expect(deleteDialog).toBeVisible();
       await expect(deleteDialog).toHaveAttribute("aria-modal", "true");
       await checkAccessibility(page, info, "delete-page-confirm", colorScheme);
-      await deleteDialog.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
+      await deleteDialog.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
       await expect(deleteDialog).toBeHidden();
 
       const trashTrigger = page.getByRole("button", { name: "ゴミ箱", exact: true });

@@ -68,7 +68,7 @@ function ChallengePresentation({
     ) : (
       <>
         {view.kind === "verifying" ? (
-          <output>安全確認を検証中…</output>
+          <output>安全確認を検証しています…</output>
         ) : (
           <TurnstileWidget challenge={view.challenge} compact={Boolean(target)} />
         )}
@@ -96,5 +96,5 @@ function useTurnstileWidgetModel(challenge: Challenge, compact: boolean) {
 
 function TurnstileWidget({ challenge, compact }: { challenge: Challenge; compact: boolean }) {
   const { container } = useTurnstileWidgetModel(challenge, compact);
-  return <div ref={container} aria-label="Cloudflare Turnstile" />;
+  return <div ref={container} aria-label="安全確認（Cloudflare Turnstile）" />;
 }

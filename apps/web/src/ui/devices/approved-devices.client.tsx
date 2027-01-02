@@ -118,7 +118,7 @@ function pendingResolutionActions(
       perform(async () => {
         await rejectDevice(id, true);
         await reload();
-      }, "未確定の端末承認を取り消しました。鍵を更新してください"),
+      }, "未確定の端末承認を取り消しました。鍵を更新してください。"),
   }));
 }
 
@@ -192,7 +192,7 @@ function useApprovedDevicesModel({
           await refreshDevices();
         },
         compromise
-          ? "端末を失効しました。「セキュリティと復旧」で鍵を更新してください"
+          ? "端末を失効しました。「セキュリティと復旧」で鍵を更新してください。"
           : "端末を更新しました",
         clearApprovalInput,
       );

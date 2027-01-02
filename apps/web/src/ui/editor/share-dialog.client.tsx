@@ -89,9 +89,9 @@ export function useShareList(vaultId: string, pageId?: string) {
 
 function shareErrorMessage(error: unknown) {
   if (error instanceof ExternalFileError) {
-    return "外部ファイルは共有できません。メモに直接添付してください。";
+    return "外部ファイルは共有できません。ページに直接添付してください。";
   }
-  if (error instanceof RangeError) return "添付を含むメモの容量が上限を超えています。";
+  if (error instanceof RangeError) return "添付を含むページの容量が上限を超えています。";
   return navigator.onLine
     ? "リンクを更新できません。同期状態とリンク一覧を確認してください。"
     : offlineMessage;

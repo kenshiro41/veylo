@@ -156,7 +156,7 @@ for (const viewport of [
         const blockMenu = page.getByRole("menu");
         await expect(blockMenu).toBeVisible();
         await blockMenu.getByRole("menuitem", { name: "表示幅", exact: true }).tap();
-        const smallOption = blockMenu.getByRole("menuitem", { name: "小 (50%)", exact: true });
+        const smallOption = blockMenu.getByRole("menuitem", { name: "小（50%）", exact: true });
         await expectTouchTarget(smallOption, "media width preset option");
         await smallOption.tap();
         await expect

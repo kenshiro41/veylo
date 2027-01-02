@@ -20,7 +20,7 @@ it("filters collapsed descendants, tags and favorites and persists edits through
   await search.fill("");
   await expect.element(resultStatus).toHaveTextContent("");
   await page.getByRole("button", { name: "Alphaの子ページを展開", exact: true }).click();
-  const allNotes = page.getByRole("button", { name: /すべてのメモ/ });
+  const allNotes = page.getByRole("button", { name: /すべてのページ/ });
   const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
   await expect.element(allNotes).toHaveAttribute("aria-pressed", "true");
   await expect.element(favorites).toHaveAttribute("aria-pressed", "false");

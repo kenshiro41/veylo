@@ -396,7 +396,7 @@ function EmptyDocument({ missing, readOnly }: { missing: boolean; readOnly: bool
           ? "ページが見つからないか、アクセス権限がありません。サイドバーからページを選択してください。"
           : readOnly
             ? "このワークスペースは閲覧のみです。"
-            : "ページを作成してメモを追加できます。"}
+            : "ページを作成して内容を追加できます。"}
       </p>
       {!readOnly && (
         <>

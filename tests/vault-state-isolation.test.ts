@@ -569,7 +569,9 @@ it.for([
       expect(err401).toMatchObject({ status: 401, data: null });
       actions.errors.report(err401);
       await vi.waitFor(() => expect(useVault.getState().session).toBeNull());
-      expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
+      expect(useVault.getState().error).toBe(
+        "セッションが無効か期限切れです。もう一度パスキーでログインしてください",
+      );
       expect(sentPayloads).toHaveLength(0);
 
       for (const [status, body] of [

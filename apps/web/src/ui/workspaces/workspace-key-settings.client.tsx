@@ -220,7 +220,7 @@ function WorkspaceRotationConfirmation({
       {preview && (
         <>
           <RosterSummary label="初回配布先" roster={preview.approval.roster} />
-          <p>除外する参加ID: {preview.approval.removedIds.join("、")}</p>
+          <p>除外する参加ID：{preview.approval.removedIds.join("、")}</p>
           <Notice>参加ID、権限、端末を本人と確認し、配布先として承認してください。</Notice>
         </>
       )}

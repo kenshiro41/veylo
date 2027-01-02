@@ -56,8 +56,8 @@ it("loads history, cancels deletion, and confirms deletion without losing child 
   await page.getByRole("button", { name: "キャンセル", exact: true }).click();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Updated Alpha");
   await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
-  const confirmation = page.getByRole("dialog", { name: "このページをゴミ箱に移動しますか？" });
-  await confirmation.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" });
+  await confirmation.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await expect.element(confirmation).not.toBeInTheDocument();
   await expect.element(page.getByLabelText("ページタイトル")).toHaveValue("Beta");
   expect(useVault.getState().items).toStrictEqual([{ ...b, parentId: null }]);

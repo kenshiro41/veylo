@@ -14,6 +14,8 @@ import { isRecord, requireValue } from "@veylo/shared";
 import { folderPages, readFrontmatter, wikiIndex } from "./markdown-vault";
 const MB = 1024 * 1024;
 const MAX_TOTAL = 64 * MB;
+const EXTRACTED_LIMIT_ERROR =
+  "展開後のサイズが上限を超えています（合計64MB、通常ファイルは各5MB、入れ子ZIPは各64MBまで）";
 const MAX_FILES = 5000;
 export interface NotionImport {
   pages: Item[];
@@ -54,16 +56,15 @@ function createImportYield() {
   };
 }
 async function readFiles(file: File, yieldIfNeeded: () => Promise<void>) {
-  if (!file.size || file.size > MAX_TOTAL) throw new Error("インポートファイルは64MBまでです");
+  if (!file.size) throw new Error("空のファイルは取り込めません");
+  if (file.size > MAX_TOTAL) throw new Error("インポートファイルは64MBまでです");
   const files = new Map<string, Uint8Array>();
   const extracted = { files: 0, nested: 0 };
   let count = 0;
   const trackExtracted = (isZip: boolean, size: number, limit: number, added: number) => {
     const key = isZip ? "nested" : "files";
     extracted[key] += added;
-    if (size > limit || extracted[key] > MAX_TOTAL) {
-      throw new Error("展開後のサイズが上限を超えています（合計64MB・各ファイル5MB）");
-    }
+    if (size > limit || extracted[key] > MAX_TOTAL) throw new Error(EXTRACTED_LIMIT_ERROR);
   };
   async function extract(bytes: Uint8Array, directory = "", depth = 0) {
     if (depth > 3) throw new Error("ZIPの入れ子は3階層までです");

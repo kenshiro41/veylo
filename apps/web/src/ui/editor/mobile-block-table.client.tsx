@@ -322,7 +322,7 @@ export function TableOperationsGroup({
       ) : null}
       <ActionItem
         icon={<Icon name="copy" size={16} />}
-        label="TSVコピー"
+        label="表をコピー（TSV）"
         preventFocusOnOpen={preventFocusOnOpen}
         onClick={onCopyTsv}
       />
