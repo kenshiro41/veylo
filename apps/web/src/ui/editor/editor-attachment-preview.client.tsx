@@ -172,7 +172,7 @@ function ImagePreviewStage({
           type="button"
           className={styles.imagePreviewZoomBtn}
           aria-label={zoom === 100 ? "画像を200%に拡大" : "画像を100%に戻す"}
-          onDoubleClick={onToggleZoom}
+          onClick={onToggleZoom}
         >
           <img
             src={state.blobUrl}

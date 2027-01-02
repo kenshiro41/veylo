@@ -562,7 +562,23 @@ it("supports toolbar preview, keyboard zoom, width presets, download revocation,
     await userEvent.keyboard("{-}");
     await expect.element(page.getByRole("button", { name: /100%/u })).toBeVisible();
     const zoomStageBtn = page.getByRole("button", { name: "画像を200%に拡大" });
-    await userEvent.dblClick(zoomStageBtn);
+    await userEvent.click(zoomStageBtn);
+    await expect.element(page.getByRole("button", { name: /200%/u })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "画像を100%に戻す" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "画像を100%に戻す" }));
+    await expect.element(page.getByRole("button", { name: "画像を200%に拡大" })).toBeVisible();
+
+    zoomStageBtn.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: /200%/u })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: /100%/u })).toBeVisible();
+
+    await userEvent.keyboard(" ");
+    await expect.element(page.getByRole("button", { name: /200%/u })).toBeVisible();
+    await userEvent.keyboard(" ");
+    await expect.element(page.getByRole("button", { name: /100%/u })).toBeVisible();
+    await userEvent.keyboard(" ");
     await expect.element(page.getByRole("button", { name: /200%/u })).toBeVisible();
     await userEvent.keyboard("0");
     await expect.element(page.getByRole("button", { name: /100%/u })).toBeVisible();
