@@ -157,7 +157,7 @@ function RecoveryReplacement({
       />
       {saved && !confirmed && <output>新しい復旧キーが一致しません。</output>}
       <p>
-        更新後は古い復旧キーで保管庫を開けません。過去のバックアップには当時のキーが必要です。
+        更新後は古い復旧キーで保管庫を開けません。過去のバックアップには当時の復旧キーが必要です。
         更新結果が分からない場合は再接続して確認するまで両方を保管してください。
       </p>
       <Button label="再発行を取り消す" disabled={busy} onClick={cancel} />

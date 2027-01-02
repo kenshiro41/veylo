@@ -32,7 +32,7 @@ function useMarkdownDownload(pageId: string, close: () => void) {
     } catch (error) {
       setMessage(
         controller.signal.aborted
-          ? "ページまたは権限が変わったため中止しました。"
+          ? "ページまたは権限が変更されたため、書き出しを中止しました。必要に応じて再試行してください。"
           : error instanceof RangeError
             ? "容量または件数の上限を超えています。"
             : !navigator.onLine

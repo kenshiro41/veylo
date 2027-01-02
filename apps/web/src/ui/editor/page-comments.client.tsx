@@ -156,7 +156,7 @@ function CommentThread({
                 onClick={toggleReply}
               />
             )}
-            <Button size="sm" label={resolved ? "再オープン" : "解決"} onClick={resolve} />
+            <Button size="sm" label={resolved ? "未解決に戻す" : "解決"} onClick={resolve} />
             {action === "delete" ? (
               <>
                 <Button size="sm" label="キャンセル" onClick={cancel} />

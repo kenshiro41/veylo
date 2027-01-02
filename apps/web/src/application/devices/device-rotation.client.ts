@@ -307,7 +307,11 @@ async function signRecoveryChange(
   keys: { recoveryKey: string; nextRecoveryKey: string } | string,
 ) {
   if (typeof keys === "string") {
-    if (previous) throw new Error("端末鍵の移行には復旧キーの再発行が必要です");
+    if (previous) {
+      throw new Error(
+        "端末鍵の移行には復旧キーの再発行が必要です。「セキュリティと復旧」から実行してください",
+      );
+    }
     return;
   }
   const userId = bundle.id;

@@ -66,7 +66,7 @@ function WritableDocumentActions({
       <IconButton
         name="star"
         size="row"
-        label="お気に入りに切り替え"
+        label={item.favorite ? "お気に入りから外す" : "お気に入りに追加"}
         active={item.favorite}
         aria-pressed={item.favorite}
         onClick={onFavorite}
@@ -143,7 +143,7 @@ export function DocumentActions({
       <MarkdownAction pageId={item.id} />
       {workspaceWritable && <ShareAction pageId={item.id} />}
       <IconButton name="history" size="row" label="変更履歴" onClick={history} />
-      {!readOnly && <IconButton name="trash" size="row" label="削除" onClick={remove} />}
+      {!readOnly && <IconButton name="trash" size="row" label="ゴミ箱へ移動" onClick={remove} />}
     </div>
   );
 }

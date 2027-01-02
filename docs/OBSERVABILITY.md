@@ -18,14 +18,14 @@
 
 ## 2. バックエンド: Cloudflare Observability
 
-### Wrangler 設定
+### Cloudflare 設定
 
 | 環境 | 設定ファイル                                                          | `observability` 設定                                                                                                                             |
 | ---- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| dev  | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs.headSamplingRate: 1`、`traces.headSamplingRate: 1`                                             |
+| dev  | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs: { enabled: true, headSamplingRate: 1, invocationLogs: true }`、`traces.headSamplingRate: 1`   |
 | prod | [apps/web/deployment-settings.ts](../apps/web/deployment-settings.ts) | `enabled: true`、`redactQueryString: true`、`logs: { enabled: true, headSamplingRate: 1, invocationLogs: true }`、`traces.headSamplingRate: 0.1` |
 
-`redact_query_string: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
+`redactQueryString: true` により、Cloudflare の Invocation Logs / Traces に記録されるリクエスト URL からクエリ文字列（`?workspace=...&cursor=...` 等）を自動除去します。
 
 ### 構造化ログのフィールドと分類
 

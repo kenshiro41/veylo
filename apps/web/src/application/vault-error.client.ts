@@ -62,6 +62,39 @@ const apiErrorMessages = new Map<string, string>([
     "DEVICE_SWITCH_RETRY",
     "別アカウントへの切り替えを検出しました。もう一度パスキーを選択してください",
   ],
+  ["TURNSTILE_REQUIRED", "安全確認を完了できませんでした。もう一度お試しください"],
+  ["TURNSTILE_INVALID", "安全確認を完了できませんでした。もう一度お試しください"],
+  ["ORIGIN_REJECTED", "許可されていない送信元からのリクエストです"],
+  ["SHARE_NOT_ALLOWED", "このページの共有は許可されていません"],
+  ["RATE_LIMITED", "リクエストが多すぎます。しばらく待ってから再試行してください"],
+  ["KEY_REFRESH_REQUIRED", "鍵の更新が必要です。同期してから再試行してください"],
+  ["INVALID_EXPIRY", "有効期限の指定が正しくありません"],
+  ["DISPLAY_NAME_CONFLICT", "表示名が別の端末で更新されました。最新の状態を確認してください"],
+  ["WORKSPACE_ROTATION_PENDING", "ワークスペースの鍵更新が進行中です。完了後に再試行してください"],
+  ["PROFILE_CONFLICT", "プロフィールが別の端末で更新されました。最新の状態を確認してください"],
+  ["ATTACHMENT_RETIRED", "添付ファイルが見つかりません"],
+  ["ATTACHMENT_NOT_FOUND", "添付ファイルが見つかりません"],
+  ["PUSH_DISABLED", "プッシュ通知は現在利用できません"],
+  [
+    "CRYPTO_ROLLOUT_PAUSED",
+    "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
+  ],
+  [
+    "TURNSTILE_UNAVAILABLE",
+    "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
+  ],
+  [
+    "TURNSTILE_NOT_CONFIGURED",
+    "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
+  ],
+  [
+    "RATE_LIMITER_UNAVAILABLE",
+    "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
+  ],
+  [
+    "RATE_LIMITER_REQUIRED",
+    "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
+  ],
 ]);
 const validationMessages = new Set([
   "タグ名は40文字以内で入力してください。",
@@ -69,6 +102,11 @@ const validationMessages = new Set([
   "ページが大きすぎます。複数のページに分けてください。",
   "名前を入力してください",
   "名前は100文字以内にしてください",
+  "表示名は100文字以内にしてください",
+  "表示名に使用できない制御文字が含まれています",
+  "アカウント表示名を入力してください",
+  "アカウント表示名は64文字以内にしてください",
+  "アカウント表示名に制御文字は使用できません",
 ]);
 export const errorMessage = (error: unknown) => {
   if (error instanceof v.ValiError) {
