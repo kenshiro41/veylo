@@ -92,6 +92,87 @@ it("ranks query matches by exact title > prefix > substring > tag > body and bre
   ]);
 });
 
+function blockSearchPages() {
+  return [
+    makePage({
+      id: "literal-ja",
+      title: "日本語メモ",
+      blocks: [{ type: "paragraph", content: "画像についての本文" }],
+      order: 1,
+    }),
+    makePage({
+      id: "literal-en",
+      title: "English Note",
+      blocks: [{ type: "paragraph", content: "image description in body" }],
+      order: 2,
+    }),
+    makePage({
+      id: "image-budget",
+      title: "Budget Diagram",
+      blocks: [
+        { type: "paragraph", content: "quarterly budget notes" },
+        { type: "image", props: { url: "veylo-file:image-1", alt: "構成図" } },
+      ],
+      order: 3,
+    }),
+    makePage({
+      id: "image-other",
+      title: "Other Diagram",
+      blocks: [
+        { type: "paragraph", content: "unrelated notes" },
+        { type: "image", props: { url: "veylo-file:image-2", alt: "組織図" } },
+      ],
+      order: 4,
+    }),
+    makePage({
+      id: "code-ts",
+      title: "TypeScript Sample",
+      blocks: [{ type: "codeBlock", props: { language: "ts" } }],
+      order: 5,
+    }),
+    makePage({
+      id: "code-py",
+      title: "Python Sample",
+      blocks: [{ type: "codeBlock", props: { language: "py" } }],
+      order: 6,
+    }),
+    makePage({
+      id: "budget-only",
+      title: "Budget Notes",
+      blocks: [{ type: "paragraph", content: "quarterly budget" }],
+      order: 7,
+    }),
+  ];
+}
+
+it.for([
+  { query: "画像", expected: ["literal-ja"] },
+  { query: "image", expected: ["literal-en"] },
+  { query: "has:image", expected: ["image-budget", "image-other"] },
+  { query: "has:image:構成図", expected: ["image-budget"] },
+  { query: "has:image:組織", expected: ["image-other"] },
+  { query: "has:image:unmatched", expected: [] },
+  { query: "has:code", expected: ["code-ts", "code-py"] },
+  { query: "has:code:ts", expected: ["code-ts"] },
+  { query: "has:code:python", expected: ["code-py"] },
+  { query: "has:image:構成図 budget", expected: ["image-budget"] },
+  { query: "budget has:image", expected: ["image-budget"] },
+  { query: "has:code:ts budget", expected: [] },
+])(
+  "separates block filter '$query' from literal body text and combines it with body search",
+  ({ query, expected }) => {
+    const result = buildQuickOpenResults({
+      items: blockSearchPages(),
+      uncachedIds: new Set(),
+      selectedId: null,
+      recentIds: [],
+      query,
+      matchesSearch: matchesPageSearch,
+    });
+    expect(result.entries.map((entry) => entry.item.id)).toStrictEqual(expected);
+  },
+);
+
 it("formats multi-level hierarchy paths, tolerates missing parents and cycles, and caps results at 50", () => {
   const grand = makePage({ id: "grand", title: "", order: 1 });
   const parent = makePage({ id: "parent", title: "業務", parentId: grand.id, order: 1 });

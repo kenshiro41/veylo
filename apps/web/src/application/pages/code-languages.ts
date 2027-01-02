@@ -55,11 +55,15 @@ export const SUPPORTED_CODE_LANGUAGES: Record<string, { name: string; aliases?: 
     ]),
   );
 
+/** Resolve persisted or typed language identifiers/aliases to a canonical ID when known. */
+export function resolveCodeLanguage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return aliasToId.get(normalizeQuery(value));
+}
+
 /** Normalize persisted or typed language identifiers/aliases to canonical IDs. */
 export function normalizeCodeLanguage(value: unknown): string {
-  if (typeof value !== "string") return "text";
-  const key = normalizeQuery(value);
-  return aliasToId.get(key) ?? "text";
+  return resolveCodeLanguage(value) ?? "text";
 }
 
 /** Display name for a code language ID or alias. */

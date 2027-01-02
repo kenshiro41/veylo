@@ -153,6 +153,115 @@ it("toggles favorites by keyboard and combines body search with local page filte
   await expect.element(options).toHaveLength(0);
 });
 
+it("filters Quick Open by block types and parameterized image/code filters, including filter chips", async () => {
+  await workspace();
+  await save({
+    ...createItem(),
+    title: "Literal Note",
+    blocks: [{ type: "paragraph", content: "画像 image の本文" }],
+  });
+  await save({
+    ...createItem(),
+    title: "Visual Note",
+    blocks: [
+      { type: "paragraph", content: "構成図の解説" },
+      {
+        type: "image",
+        props: {
+          url: `veylo-file:${crypto.randomUUID()}`,
+          alt: "構成図",
+          caption: "設計メモ",
+        },
+      },
+    ],
+  });
+  await save({
+    ...createItem(),
+    title: "Code Note",
+    blocks: [{ type: "codeBlock", props: { language: "ts", content: "const x = 1;" } }],
+  });
+
+  await userEvent.keyboard("{Control>}k{/Control}");
+  const dialog = page.getByRole("dialog", { name: "ページへ移動" });
+  const search = dialog.getByRole("combobox", { name: "移動先のページを検索" });
+  const list = dialog.getByRole("listbox", { name: "移動先のページ" });
+  const options = list.getByRole("option");
+
+  await search.fill("画像");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Literal Note/);
+
+  await search.fill("image");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Literal Note/);
+
+  await search.fill("has:image");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Visual Note/);
+
+  await search.fill("has:image:構成図");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Visual Note/);
+
+  await search.fill('has:image:"設計メモ"');
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Visual Note/);
+
+  await search.fill("has:code");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Code Note/);
+
+  await search.fill("has:code:ts");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Code Note/);
+
+  await search.fill("has:code:python");
+  await expect.element(options).toHaveLength(0);
+
+  await search.fill("has:image:構成図");
+  await dialog.getByRole("button", { name: "絞り込み", exact: true }).click();
+  const imageToggle = dialog.getByRole("button", { name: "画像", exact: true });
+  const codeToggle = dialog.getByRole("button", { name: "コード", exact: true });
+  const removeImageChip = dialog.getByRole("button", {
+    name: "画像:構成図 を解除",
+    exact: true,
+  });
+  await expect.element(removeImageChip).toBeVisible();
+
+  await imageToggle.click();
+  await expect.element(search).toHaveValue("has:image:構成図 has:image");
+  await expect.element(imageToggle).toHaveAttribute("aria-pressed", "true");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Visual Note/);
+
+  await imageToggle.click();
+  await expect.element(search).toHaveValue("has:image:構成図");
+  await expect.element(imageToggle).toHaveAttribute("aria-pressed", "false");
+
+  await removeImageChip.click();
+  await expect.element(search).toHaveValue("");
+  await expect.element(options).toHaveLength(5);
+
+  await imageToggle.click();
+  await expect.element(search).toHaveValue("has:image");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Visual Note/);
+
+  await codeToggle.click();
+  await expect.element(search).toHaveValue("has:image has:code");
+  await expect.element(options).toHaveLength(0);
+
+  await imageToggle.click();
+  await expect.element(search).toHaveValue("has:code");
+  await expect.element(options).toHaveLength(1);
+  await expect.element(options).toMatchTextContent(/Code Note/);
+
+  await codeToggle.click();
+  await expect.element(search).toHaveValue("");
+  await expect.element(options).toHaveLength(5);
+  await userEvent.keyboard("{Escape}");
+});
+
 it("opens Quick Open from an un-selected BlockNote cursor but preserves Ctrl+K link creation when text is selected", async () => {
   await workspace();
   const editor = page.getByLabelText("ページ本文");
