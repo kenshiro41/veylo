@@ -54,6 +54,16 @@ function createFixture() {
   return { runtime, actions, connections: new VaultConnections(runtime, actions) };
 }
 
+async function flushSessionProbe(assertion: () => void) {
+  await vi.advanceTimersByTimeAsync(5000);
+  vi.useRealTimers();
+  try {
+    await vi.waitFor(assertion);
+  } finally {
+    vi.useFakeTimers();
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -203,10 +213,11 @@ it("guards watchVault preconditions and handles watchDevices for pending and app
   await vi.advanceTimersByTimeAsync(0);
   const pendingSock3 = requireValue(FakeSocket.instances.at(-1));
   pendingSock3.close(1006);
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(actions.session.clearCloudSession).toHaveBeenCalledWith(
-    "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
-  );
+  await flushSessionProbe(() => {
+    expect(actions.session.clearCloudSession).toHaveBeenCalledWith(
+      "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
+    );
+  });
   stopPending3();
   expect(runtime.deviceSocket).toBeUndefined();
 
@@ -240,7 +251,8 @@ it("guards watchVault preconditions and handles watchDevices for pending and app
   const approvedSock3 = requireValue(FakeSocket.instances.at(-1));
   approvedSock3.open();
   approvedSock3.close(1008, "SESSION_EXPIRED");
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
+  await flushSessionProbe(() => {
+    expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
+  });
   stopApproved3();
 });

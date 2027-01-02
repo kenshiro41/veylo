@@ -936,5 +936,7 @@ it("lists, creates, revokes, and reads shared snapshots with validation", async 
     expect.objectContaining({ credentials: "omit", cache: "no-store", redirect: "error" }),
   );
 
-  await expect(api.v1.shares.read(shareId)).rejects.toThrow("共有を取得できません");
+  await expect(api.v1.shares.read(shareId)).rejects.toThrow(
+    "共有ページが見つからないか、共有が終了しています",
+  );
 });
