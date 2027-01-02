@@ -23,6 +23,7 @@ async function notifyInstallFailure(error) {
     });
     for (const client of activeClients) {
       try {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Service Worker Client.postMessage does not accept targetOrigin
         client.postMessage({ type: "VEYLO_SW_INSTALL_ERROR", generation: GENERATION, reason });
       } catch {
         // Ignore detached clients during navigation.
@@ -134,7 +135,7 @@ self.addEventListener("activate", (event) =>
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || typeof data !== "object") return;
-  const port = event.ports && event.ports[0];
+  const port = event.ports.at(0);
   if (data.type === "VEYLO_SW_GET_INFO") {
     if (port) port.postMessage({ type: "VEYLO_SW_INFO", generation: GENERATION, cacheName: CACHE });
     return;
