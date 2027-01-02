@@ -40,8 +40,17 @@ export async function togglePush({
     userVisibleOnly: true,
     applicationServerKey: decode(publicKey),
   });
-  const { p256dh, auth } = subscription.toJSON().keys ?? {};
-  if (!p256dh || !auth) throw new Error("通知の購読情報を取得できませんでした");
-  await api.v1.push.subscribe({ endpoint: subscription.endpoint, p256dh, auth }, signal);
-  return subscription.endpoint;
+  try {
+    const { p256dh, auth } = subscription.toJSON().keys ?? {};
+    if (!p256dh || !auth) throw new Error("通知の購読情報を取得できませんでした");
+    await api.v1.push.subscribe({ endpoint: subscription.endpoint, p256dh, auth }, signal);
+    return subscription.endpoint;
+  } catch (error) {
+    try {
+      await subscription.unsubscribe();
+    } catch {
+      // Best-effort cleanup; keep the original failure.
+    }
+    throw error;
+  }
 }
