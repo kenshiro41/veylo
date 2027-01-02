@@ -2,8 +2,10 @@ import { type Request as WorkerRequest } from "@cloudflare/workers-types";
 import { type MockInstance, afterEach, beforeEach, vi } from "vite-plus/test";
 import {
   deriveRecoveryAuthKeyPair,
+  deriveLegacyRecoveryAuthKeyPair,
   type DeviceKeyPair,
   generateDeviceKeyPair,
+  signLegacyRecoveryChallenge,
   signDeviceProof,
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
@@ -246,7 +248,9 @@ export {
   items,
   webauthn,
   deriveRecoveryAuthKeyPair,
+  deriveLegacyRecoveryAuthKeyPair,
   generateDeviceKeyPair,
+  signLegacyRecoveryChallenge,
   signRecoveryChallenge,
   wrapVaultAccessKeyForDevice,
 };

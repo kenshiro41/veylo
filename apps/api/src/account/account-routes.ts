@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
-import { idSchema, requireValue, sessionManagementIdSchema } from "@veylo/shared";
+import { idSchema, PQ_REVIEW, requireValue, sessionManagementIdSchema } from "@veylo/shared";
 import { keyHistoryGenerationParamSchema } from "@veylo/shared/key-history";
 import {
   accountDisplayNameUpdateSchema,
@@ -43,7 +43,22 @@ accountRoutes.get("/api/sessions/events", async (c) => {
 
 accountRoutes.get("/api/keys", async (c) => {
   const row = await accounts(c).account(currentSession(c).userId);
-  return c.json({ bundle: requireValue(row).bundle, version: requireValue(row).bundleVersion });
+  const account = requireValue(row);
+  return c.json({
+    bundle: account.bundle,
+    version: account.bundleVersion,
+    ...(PQ_REVIEW
+      ? {
+          minimumSuite: account.minDeviceSuite,
+          recoverySuite:
+            account.minDeviceSuite === 1 &&
+            account.recoveryPublicKey &&
+            /^[A-Za-z0-9_-]{43}$/.test(account.recoveryPublicKey)
+              ? 1
+              : 2,
+        }
+      : {}),
+  });
 });
 
 accountRoutes.get("/api/keys/history/:id/:generation", async (c) => {

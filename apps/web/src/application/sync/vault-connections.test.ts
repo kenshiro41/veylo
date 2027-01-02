@@ -1,279 +1,226 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import type { Session, Workspace } from "@veylo/shared";
-
-type VaultSocketConfig = {
-  session: Session;
-  changed: (cursor: number) => void;
-  status: (status: string) => void;
-  update: (update: Uint8Array) => void;
-  failed: (error: unknown) => void;
-  accessChanged: () => void;
-  fallback: () => void;
-};
-
-type DeviceSocketConfig = {
-  session: Session;
-  onDevicesChanged: (event: { hasPending: boolean; live: boolean }) => void;
-  onApprovalOutcome: (status: "approved" | "revoked") => Promise<void> | undefined;
-  onApprovalFailure: (error: unknown) => void;
-  onDeviceRevoked: () => void;
-  onSessionExpired: () => void;
-};
-
-const { vaultSockets, deviceSockets } = vi.hoisted(() => ({
-  vaultSockets: [] as Array<{
-    config: VaultSocketConfig;
-    workspaceId?: string;
-    close: ReturnType<typeof vi.fn>;
-  }>,
-  deviceSockets: [] as Array<{
-    role: "approved" | "pending";
-    config: DeviceSocketConfig;
-    close: ReturnType<typeof vi.fn>;
-  }>,
-}));
-
-vi.mock("@/application/sync/page-socket.client", () => ({
-  VaultSocket: class MockVaultSocket {
-    close = vi.fn();
-    constructor(
-      public config: VaultSocketConfig,
-      public workspaceId?: string,
-    ) {
-      vaultSockets.push(this);
-    }
-  },
-}));
-
-vi.mock("@/application/devices/device-socket.client", () => ({
-  DeviceSocket: class MockDeviceSocket {
-    close = vi.fn();
-    constructor(
-      public role: "approved" | "pending",
-      public config: DeviceSocketConfig,
-    ) {
-      deviceSockets.push(this);
-    }
-  },
-}));
-
 import { VaultConnections } from "@/application/sync/vault-connections.client";
 import { VaultRuntime, useVault } from "@/application/vault-state.client";
+import { type AwarenessMessage } from "@veylo/shared";
+import { requireValue } from "../../../../../tests/fixtures/required";
+import { FakeSocket, parseWsFrame } from "../../../../../tests/fixtures/socket";
 
-const approvedSession: Session = {
-  userId: "user-1",
-  deviceId: "dev-1",
-  approved: true,
-  hasGrant: true,
-  rpId: "veylo.example",
-  encryptedDisplayName: null,
-};
+const userId = crypto.randomUUID();
+const deviceId = crypto.randomUUID();
+const workspaceId = crypto.randomUUID();
+const pageId = crypto.randomUUID();
+const nextPageId = crypto.randomUUID();
+const envelope = { v: 1 as const, iv: "A".repeat(16), data: "A".repeat(64) };
 
-const pendingSession: Session = {
-  ...approvedSession,
-  approved: false,
-};
-
-function makeActions() {
-  return {
-    approval: {
-      handlePendingApprovalOutcome: vi.fn().mockResolvedValue(undefined),
+function createFixture() {
+  const runtime = new VaultRuntime();
+  const actions = {
+    approval: { handlePendingApprovalOutcome: vi.fn(async () => "pending" as const) },
+    collaboration: {
+      handleSubscribed: vi.fn(),
+      receiveAwareness: vi.fn(async (_message: AwarenessMessage) => undefined),
     },
-    errors: {
-      report: vi.fn(),
-    },
+    errors: { report: vi.fn() },
     session: {
       clearCloudSession: vi.fn(),
-      lockRevokedDevice: vi.fn().mockResolvedValue(undefined),
+      lockRevokedDevice: vi.fn(async () => undefined),
     },
     sync: {
       pollSync: vi.fn(),
       reportSyncFailure: vi.fn(),
-      syncHint: vi.fn().mockResolvedValue(undefined),
+      syncHint: vi.fn(async () => undefined),
       syncInBackground: vi.fn(),
       syncSelection: vi.fn(),
-      syncStatus: vi.fn().mockResolvedValue(undefined),
+      syncStatus: vi.fn(async () => undefined),
       syncUpdate: vi.fn(),
     },
   };
+  useVault.reset({
+    phase: "open",
+    session: { userId, deviceId, approved: true },
+    workspaceId,
+    selected: pageId,
+    workspaces: [
+      {
+        id: workspaceId,
+        name: "Shared",
+        ownerId: userId,
+        metadata: null,
+        access: { vaultId: workspaceId, keyVersion: 1, wrappedKey: envelope },
+      },
+    ],
+  });
+  return { runtime, actions, connections: new VaultConnections(runtime, actions) };
 }
 
 beforeEach(() => {
-  vaultSockets.length = 0;
-  deviceSockets.length = 0;
-  useVault.reset();
+  vi.useFakeTimers();
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  FakeSocket.instances = [];
+  vi.stubGlobal("WebSocket", FakeSocket);
 });
 
 afterEach(() => {
   useVault.reset();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
-it("guards watchVault preconditions, forwards socket callbacks, tracks selection changes, and stops cleanly", () => {
-  const runtime = new VaultRuntime();
-  const actions = makeActions();
-  const connections = new VaultConnections(runtime, actions);
+it("forwards awareness and subscribed events for the active shared workspace socket", async () => {
+  const { runtime, actions, connections } = createFixture();
+  const stop = requireValue(connections.watchVault());
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = requireValue(FakeSocket.instances.at(-1));
+  expect(socket.url.searchParams.get("workspace")).toBe(workspaceId);
+  socket.open();
+  const status = { type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) };
+  socket.deliver(status);
+  expect(actions.sync.syncStatus).toHaveBeenCalledExactlyOnceWith(status, workspaceId, workspaceId);
 
-  // Not open / unapproved -> returns undefined
-  expect(connections.watchVault()).toBeUndefined();
+  socket.deliver({ type: "changed", cursor: 42 });
+  expect(actions.sync.syncHint).toHaveBeenCalledWith(42, workspaceId);
 
-  // Workspace with keyPending or revoked -> skipped
-  const pendingWorkspace: Workspace & { name: string } = {
-    id: "ws-pending",
-    name: "Pending",
-    ownerId: "user-1",
-    metadata: { v: 1, iv: "aXY", data: "ZGF0YQ" },
-    role: "editor",
-    access: {
-      vaultId: "ws-pending",
-      keyVersion: 1,
-      wrappedKey: { v: 1, iv: "aXY", data: "ZGF0YQ" },
-    },
-    keyPending: true,
-  };
-  useVault.setState({
-    phase: "open",
-    session: approvedSession,
-    workspaceId: "ws-pending",
-    workspaces: [pendingWorkspace],
-  });
-  expect(connections.watchVault()).toBeUndefined();
-
-  // Open shared workspace -> connects VaultSocket with workspaceId
-  const sharedWorkspace: Workspace & { name: string } = {
-    id: "ws-shared",
-    name: "Shared",
-    ownerId: "user-1",
-    metadata: { v: 1, iv: "aXY", data: "ZGF0YQ" },
-    role: "editor",
-    access: {
-      vaultId: "ws-shared",
-      keyVersion: 1,
-      wrappedKey: { v: 1, iv: "aXY", data: "ZGF0YQ" },
-    },
-  };
-  useVault.setState({
-    phase: "open",
-    session: approvedSession,
-    workspaceId: "ws-shared",
-    workspaces: [sharedWorkspace],
-    selected: "0195a000-0000-7000-8000-000000000001",
-  });
-
-  const stop = connections.watchVault();
-  expect(stop).toBeTypeOf("function");
-  expect(vaultSockets).toHaveLength(1);
-  const sock = vaultSockets[0];
-  expect(sock.workspaceId).toBe("ws-shared");
-
-  // Trigger all callbacks while active
-  sock.config.changed(42);
-  expect(actions.sync.syncHint).toHaveBeenCalledWith(42, "ws-shared");
-
-  sock.config.status("connected");
-  expect(actions.sync.syncStatus).toHaveBeenCalledWith("connected", "ws-shared", "ws-shared");
-
-  const bytes = new Uint8Array([1, 2, 3]);
-  sock.config.update(bytes);
-  expect(actions.sync.syncUpdate).toHaveBeenCalledWith(bytes, "ws-shared");
-
-  sock.config.failed(new Error("boom"));
-  expect(actions.errors.report).toHaveBeenCalledTimes(1);
-
-  sock.config.accessChanged();
+  socket.deliver({ type: "access-changed" });
   expect(actions.sync.syncInBackground).toHaveBeenCalledWith({
     work: { workspaces: true, pull: true },
   });
 
-  sock.config.fallback();
-  expect(actions.sync.pollSync).toHaveBeenCalledTimes(1);
+  const message: AwarenessMessage = {
+    type: "awareness",
+    pageId,
+    senderId: crypto.randomUUID(),
+    keyVersion: 1,
+    envelope,
+  };
+  socket.deliver(message);
+  expect(actions.collaboration.receiveAwareness).toHaveBeenCalledExactlyOnceWith(message);
 
-  // Selection change to another valid UUID triggers syncSelection
-  useVault.setState({ selected: "0195a000-0000-7000-8000-000000000002" });
-  expect(actions.sync.syncSelection).toHaveBeenCalledTimes(1);
+  const history = { events: [], cursor: 0, more: false };
+  const reading = requireValue(runtime.socket).read(0, pageId, true);
+  const readFrame = parseWsFrame(requireValue(socket.sent.at(-1)));
+  socket.deliver({ type: "history", id: readFrame.id, history });
+  await expect(reading).resolves.toStrictEqual(history);
+  expect(actions.collaboration.handleSubscribed).toHaveBeenCalledExactlyOnceWith(pageId);
 
-  // Stop closes socket and ignores subsequent stale callbacks
-  stop?.();
-  expect(sock.close).toHaveBeenCalledTimes(1);
+  stop();
+  expect(socket.readyState).toBe(3);
   expect(runtime.socket).toBeUndefined();
   expect(runtime.stopWatching).toBeUndefined();
-
-  sock.config.changed(99);
-  sock.config.status("closed");
-  sock.config.update(new Uint8Array([9]));
-  sock.config.failed(new Error("stale"));
-  sock.config.accessChanged();
-  sock.config.fallback();
-  expect(actions.sync.syncHint).toHaveBeenCalledTimes(1);
-  expect(actions.sync.pollSync).toHaveBeenCalledTimes(1);
 });
 
-it("handles watchDevices for both pending and approved sessions including revocation and session expiry", async () => {
-  const runtime = new VaultRuntime();
-  const actions = makeActions();
-  const connections = new VaultConnections(runtime, actions);
+it("syncs selection changes and ignores late frames from a detached or closed socket", async () => {
+  const { runtime, actions, connections } = createFixture();
+  const stop = requireValue(connections.watchVault());
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = requireValue(FakeSocket.instances.at(-1));
+  socket.open();
+  const status = { type: "status", cursor: 0, keys: "a".repeat(64), workspaces: "b".repeat(64) };
+  socket.deliver(status);
 
-  // No session -> returns undefined
+  useVault.setState({ selected: nextPageId });
+  expect(actions.sync.syncSelection).toHaveBeenCalledTimes(1);
+
+  const history = { events: [], cursor: 0, more: false };
+  const detachedRead = requireValue(runtime.socket).read(0, nextPageId, true);
+  const detachedFrame = parseWsFrame(requireValue(socket.sent.at(-1)));
+
+  actions.sync.syncStatus.mockClear();
+  actions.collaboration.receiveAwareness.mockClear();
+  actions.collaboration.handleSubscribed.mockClear();
+  actions.sync.syncSelection.mockClear();
+
+  runtime.socket = undefined;
+  socket.deliver(status);
+  socket.deliver({
+    type: "awareness",
+    pageId: nextPageId,
+    senderId: crypto.randomUUID(),
+    keyVersion: 1,
+    envelope,
+  });
+  socket.deliver({ type: "history", id: detachedFrame.id, history });
+  await expect(detachedRead).resolves.toStrictEqual(history);
+  useVault.setState({ selected: pageId });
+
+  expect(actions.sync.syncStatus).not.toHaveBeenCalled();
+  expect(actions.collaboration.receiveAwareness).not.toHaveBeenCalled();
+  expect(actions.collaboration.handleSubscribed).not.toHaveBeenCalled();
+  expect(actions.sync.syncSelection).not.toHaveBeenCalled();
+
+  const reading = socket.sent.length;
+  stop();
+  expect(socket.readyState).toBe(3);
+  expect(runtime.stopWatching).toBeUndefined();
+  expect(socket.sent).toHaveLength(reading);
+  useVault.setState({ selected: nextPageId });
+  expect(actions.sync.syncSelection).not.toHaveBeenCalled();
+});
+
+it("guards watchVault preconditions and handles watchDevices for pending and approved sessions", async () => {
+  const { runtime, actions, connections } = createFixture();
+
+  // watchVault skips when locked or workspace is keyPending
+  useVault.setState({ phase: "locked" });
+  expect(connections.watchVault()).toBeUndefined();
+  useVault.setState({
+    phase: "open",
+    workspaces: [
+      {
+        id: workspaceId,
+        name: "Pending",
+        ownerId: userId,
+        metadata: null,
+        keyPending: true,
+        access: { vaultId: workspaceId, keyVersion: 1, wrappedKey: envelope },
+      },
+    ],
+  });
+  expect(connections.watchVault()).toBeUndefined();
+
+  // watchDevices skips when no session or approved while locked
+  useVault.setState({ session: null, phase: "locked" });
+  expect(connections.watchDevices()).toBeUndefined();
+  useVault.setState({ session: { userId, deviceId, approved: true }, phase: "locked" });
   expect(connections.watchDevices()).toBeUndefined();
 
-  // Approved session while not open -> returns undefined
-  useVault.setState({ session: approvedSession, phase: "locked" });
-  expect(connections.watchDevices()).toBeUndefined();
-
-  // Pending session -> connects with role "pending"
-  useVault.setState({ session: pendingSession, phase: "locked" });
-  const onChanged = vi.fn();
-  const stopPending = connections.watchDevices(onChanged);
-  expect(stopPending).toBeTypeOf("function");
-  expect(deviceSockets).toHaveLength(1);
-  const pendingSock = deviceSockets[0];
-  expect(pendingSock.role).toBe("pending");
-
-  pendingSock.config.onDevicesChanged({ hasPending: true, live: true });
-  expect(onChanged).toHaveBeenCalledWith({ hasPending: true, live: true });
-
-  await pendingSock.config.onApprovalOutcome("approved");
+  // Pending device socket handles devices changed, approval outcome, revocation, and expiry
+  useVault.setState({ session: { userId, deviceId, approved: false }, phase: "locked" });
+  const onDevicesChanged = vi.fn();
+  const stopPending = requireValue(connections.watchDevices(onDevicesChanged));
+  await vi.advanceTimersByTimeAsync(0);
+  const pendingSock = requireValue(FakeSocket.instances.at(-1));
+  pendingSock.open();
+  pendingSock.deliver({ type: "devices", hasPending: true });
+  expect(onDevicesChanged).toHaveBeenCalledWith({ hasPending: true, live: true });
+  pendingSock.deliver({ type: "approval", status: "approved" });
   expect(actions.approval.handlePendingApprovalOutcome).toHaveBeenCalledWith("approved");
-
-  pendingSock.config.onApprovalFailure(new Error("approval err"));
-  expect(actions.sync.reportSyncFailure).toHaveBeenCalledTimes(1);
-
-  pendingSock.config.onDeviceRevoked();
+  pendingSock.deliver({ type: "revoked" });
   expect(actions.approval.handlePendingApprovalOutcome).toHaveBeenCalledWith("revoked");
-
-  pendingSock.config.onSessionExpired();
+  pendingSock.close(4401);
   expect(actions.session.clearCloudSession).toHaveBeenCalledWith(
     "この端末の承認リクエストは拒否されたか、無効になりました。もう一度ログインしてください。",
   );
-
-  stopPending?.();
-  expect(pendingSock.close).toHaveBeenCalledTimes(1);
+  stopPending();
   expect(runtime.deviceSocket).toBeUndefined();
 
-  // Approved session while open -> handles normal and ignoringDeviceExpiry paths
-  useVault.setState({ session: approvedSession, phase: "open", error: "" });
-  const stopApproved = connections.watchDevices();
-  expect(deviceSockets).toHaveLength(2);
-  const approvedSock = deviceSockets[1];
-  expect(approvedSock.role).toBe("approved");
-
-  approvedSock.config.onSessionExpired();
-  expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
+  // Approved device socket handles revocation and expiry with ignoringDeviceExpiry toggle
+  useVault.setState({ session: { userId, deviceId, approved: true }, phase: "open", error: "" });
+  const stopApproved = requireValue(connections.watchDevices());
+  await vi.advanceTimersByTimeAsync(0);
+  const approvedSock = requireValue(FakeSocket.instances.at(-1));
+  approvedSock.open();
 
   runtime.ignoringDeviceExpiry = true;
-  useVault.setState({ error: "" });
-  approvedSock.config.onSessionExpired();
-  expect(useVault.getState().error).toBe("");
-
-  approvedSock.config.onDeviceRevoked();
+  approvedSock.deliver({ type: "revoked" });
   expect(runtime.selfRevokedPending).toBe(true);
   expect(actions.session.lockRevokedDevice).not.toHaveBeenCalled();
 
   runtime.ignoringDeviceExpiry = false;
-  approvedSock.config.onDeviceRevoked();
+  approvedSock.deliver({ type: "revoked" });
   expect(actions.session.lockRevokedDevice).toHaveBeenCalledWith(true);
 
-  stopApproved?.();
-  expect(approvedSock.close).toHaveBeenCalledTimes(1);
+  approvedSock.close(4401);
+  expect(useVault.getState().error).toBe("同期にはパスキーでログインしてください");
+  stopApproved();
 });

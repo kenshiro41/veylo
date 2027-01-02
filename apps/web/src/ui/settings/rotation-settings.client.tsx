@@ -62,7 +62,7 @@ export function RevocationRotationNotice({ onReview }: { onReview: () => void })
     >
       <p>
         {needsPersonalRotation
-          ? "今後のメモを保護するため、個人保管庫の鍵を更新できます。"
+          ? "今後のデータを保護するため、個人保管庫の鍵を更新できます。"
           : "所有するワークスペースの鍵も更新できます。"}
       </p>
     </Banner>
@@ -241,7 +241,7 @@ export function RotationSettings({
         <MigrationCodes busy={busy} perform={perform} />
       )}
       <RecoveryKeyField value={recoveryKey} onChange={changeRecoveryKey} disabled={busy} />
-      {import.meta.env.DEV && <RecoveryReplacement {...replacement} />}
+      {(import.meta.env.DEV || PQ_REVIEW) && <RecoveryReplacement {...replacement} />}
       {cloudAccount && !confirmation && (
         <Button label="配布先を確認" busy={busy} onClick={reviewRecipients} />
       )}
@@ -273,7 +273,9 @@ export function RotationSettings({
         {rotations?.map(({ id, submit }) => (
           <Button
             key={id}
-            label={replacement.nextRecoveryKey ? "復旧キーを再発行して鍵を更新" : "メモの鍵を更新"}
+            label={
+              replacement.nextRecoveryKey ? "復旧キーを再発行して鍵を更新" : "個人保管庫の鍵を更新"
+            }
             disabled={disabled}
             busy={busy}
             onClick={submit}

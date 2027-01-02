@@ -162,7 +162,9 @@ export function SearchSelect({
           {triggerLeading}
           <span className={styles.selectText}>{triggerText ?? selectedLabel}</span>
           {triggerTrailing}
-          <Icon name="chevron" size={14} />
+          <span className={styles.selectChevron}>
+            <Icon name="down" size={14} />
+          </span>
         </ComboboxSelect>
         <SelectResults
           label={props.label}
@@ -195,7 +197,9 @@ export function TagSelect(props: TagProps) {
           disabled={props.disabled}
         >
           <span className={styles.selectText}>{selectedText}</span>
-          <Icon name="chevron" size={14} />
+          <span className={styles.selectChevron}>
+            <Icon name="down" size={14} />
+          </span>
         </ComboboxSelect>
         <SelectResults
           label={props.label}

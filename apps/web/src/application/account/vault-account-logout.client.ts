@@ -2,6 +2,7 @@ import { withSessionChange } from "@/application/account/passkeys.client";
 import { type VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
 import { type PageSession } from "@/application/pages/page-session.client";
 import { type VaultSync } from "@/application/sync/vault-sync.client";
+import { errorMessage } from "@/application/vault-error.client";
 import { type VaultRuntime, useVault } from "@/application/vault-state.client";
 import { ApiError, api } from "@veylo/api-client";
 import {
@@ -218,7 +219,7 @@ export class VaultAccountLogout {
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
       this.runtime.retryInitialization = true;
-      set({ error: LOGOUT_OFFLINE_ERROR });
+      set({ error: errorMessage(error) });
       throw error;
     }
   }

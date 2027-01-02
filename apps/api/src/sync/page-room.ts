@@ -10,6 +10,7 @@ import {
   PQ_SUITE,
   WORKSPACE_GRANT_SUITE,
   type StreamRequest,
+  awarenessRequestSchema,
   idSchema,
   isRecord,
   keyBundleSchema,
@@ -28,7 +29,12 @@ import {
   isDeviceSocketAttachment,
 } from "../devices/device-room";
 import { correlationId, logFailure, logOperation } from "../observability/log-failure";
-import { authorizeBroadcast, broadcast, canDeliver } from "./page-room-broadcast";
+import {
+  authorizeBroadcast,
+  broadcast,
+  broadcastAwareness,
+  canDeliver,
+} from "./page-room-broadcast";
 import { saveMutation } from "./page-room-mutation";
 import {
   type Connection,
@@ -277,6 +283,15 @@ export class PageRoom {
           durationMs: Date.now() - startedAt,
           d1Writes: 0,
         });
+        return;
+      }
+      if (isRecord(payload) && payload.type === "awareness") {
+        await broadcastAwareness(
+          { ctx: this.ctx, env: this.env },
+          socket,
+          connection,
+          v.parse(awarenessRequestSchema, payload),
+        );
         return;
       }
       if (PQ_REVIEW) {

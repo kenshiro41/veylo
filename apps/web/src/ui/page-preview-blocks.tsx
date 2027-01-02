@@ -11,6 +11,7 @@ import {
   MISSING_PAGE_MENTION_LABEL,
   resolvePageMentionDisplay,
 } from "@/application/pages/page-links-model";
+import { parseSuggestionMark } from "@/application/pages/page-suggestions";
 import { buildOccupancyGrid, normalizeTableContent } from "@/application/pages/table-utils";
 import { useVault } from "@/application/vault.client";
 import { Icon } from "@/ui/primitives/icon";
@@ -232,5 +233,28 @@ export function InlineMathPreview({ props }: { props: Record<string, unknown> })
         <span className="bn-inline-math-placeholder">数式</span>
       )}
     </span>
+  );
+}
+
+export function SuggestionTextPreview({
+  rawMark,
+  children,
+}: {
+  rawMark: unknown;
+  children: ReactNode;
+}): ReactNode {
+  const parsed = parseSuggestionMark(rawMark);
+  if (!parsed) return children;
+  if (parsed.kind === "insert") {
+    return (
+      <ins className="bn-suggestion-insert" data-suggestion-kind="insert">
+        {children}
+      </ins>
+    );
+  }
+  return (
+    <del className="bn-suggestion-delete" data-suggestion-kind="delete">
+      {children}
+    </del>
   );
 }

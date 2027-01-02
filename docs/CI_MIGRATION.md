@@ -3,7 +3,7 @@
 ## Pilot
 
 - Public 化と標準 runner の利用枠を確認した後、repository variable `NATIVE_CI_PILOT=true` を設定する。Private では設定しない。旧 provider は停止しない。
-- PR tests の unit-tests が全選択 Job の成功（対象外のみ skipped）を判定する。release-candidate ラベルがある場合は同一 DAG で全検証を選択する。移行中のみ旧 release と provider 側の重複を許容する。
+- PR tests の `native-required` が全選択 Job の成功（対象外のみ skipped）を判定する。release-candidate ラベルがある場合は同一 DAG で全検証を選択する。移行中のみ旧 release と provider 側の重複を許容する。
 - `NATIVE_CI_E2E_SHARDS` は 1 / 2 / 4 のいずれか（移行時の比較開始値は 2、現行既定値は 4）。最速値は実測で決める。全 shard 成功を要求し、snapshot は自動更新しない。
 
 ## 比較記録

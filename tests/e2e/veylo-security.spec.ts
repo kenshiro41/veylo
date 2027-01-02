@@ -109,7 +109,7 @@ test("ローカルパスキー管理・復旧キー解除・メモの鍵更新",
   await page.getByRole("tab", { name: "セキュリティと復旧", exact: true }).click();
   await page.getByText("暗号鍵の更新", { exact: true }).click();
   await page.getByRole("dialog").getByLabel("復旧キー", { exact: true }).fill(recovery);
-  await page.getByRole("button", { name: "メモの鍵を更新", exact: true }).click();
+  await page.getByRole("button", { name: "個人保管庫の鍵を更新", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByLabel("ページタイトル")).toHaveValue("使い方");
 });

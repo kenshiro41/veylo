@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { findInvalidDirectories } from "./check-structure";
+import {
+  findInvalidDirectories,
+  findOversizedCssModules,
+  MAX_CSS_MODULE_LINES,
+} from "./check-structure";
 
 const repoRoot = resolve(import.meta.dir, "..");
 
@@ -50,7 +54,26 @@ describe("check-structure", () => {
     }
   });
 
+  test("reports CSS modules exceeding the line limit sorted by path", async () => {
+    const root = await mkdtemp(join(tmpdir(), "veylo-structure-css-"));
+    try {
+      const makeCss = (lines: number) => Array.from({ length: lines }, (_, i) => `.c${i} {}`).join("\n") + "\n";
+      await mkdir(join(root, "apps/web/src/ui"), { recursive: true });
+      await Bun.write(join(root, "apps/web/src/ui/ok.module.css"), makeCss(5));
+      await Bun.write(join(root, "apps/web/src/ui/zeta.module.css"), makeCss(6));
+      await Bun.write(join(root, "apps/web/src/ui/alpha.module.css"), makeCss(8));
+      await Bun.write(join(root, "apps/web/src/ui/global.css"), makeCss(20));
+      expect(findOversizedCssModules(root, 5)).toEqual([
+        { path: "apps/web/src/ui/alpha.module.css", lines: 8 },
+        { path: "apps/web/src/ui/zeta.module.css", lines: 6 },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("succeeds on the repository itself", () => {
     expect(findInvalidDirectories(repoRoot)).toEqual([]);
+    expect(findOversizedCssModules(repoRoot, MAX_CSS_MODULE_LINES)).toEqual([]);
   });
 });

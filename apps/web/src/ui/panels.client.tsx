@@ -261,15 +261,15 @@ function DeleteDialog({
   const { item, busy, deletePage } = useDeleteDialogModel(close, targetPageId);
   const targetLabel = item ? `「${displayPageTitle(item.title)}」を` : "";
   return (
-    <Modal title="このページをゴミ箱に移動しますか？" close={close} finalFocus={finalFocus}>
+    <Modal title="このページをゴミ箱へ移動しますか？" close={close} finalFocus={finalFocus}>
       <p>
         {targetLabel}
-        ゴミ箱に移動し、端末間で同期します。子ページは一つ上の階層に移動します。暗号化された変更履歴は保持されます。
+        ゴミ箱へ移動し、端末間で同期します。子ページは一つ上の階層に移動します。暗号化された変更履歴は保持されます。
       </p>
       <div className={styles.actions}>
         <Button label="キャンセル" onClick={close} />
         <Button
-          label="ゴミ箱に移動"
+          label="ゴミ箱へ移動"
           variant="destructive"
           busy={busy}
           disabled={!item || item.locked}

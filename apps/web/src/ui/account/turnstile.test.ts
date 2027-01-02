@@ -14,7 +14,7 @@ let stylesheet: HTMLStyleElement;
 let container: HTMLDivElement;
 async function widget() {
   const frame = await vi.waitFor(() => {
-    const element = document.querySelector('iframe[title="Cloudflare Turnstile"]');
+    const element = document.querySelector('iframe[title="安全確認（Cloudflare Turnstile）"]');
     if (!(element instanceof HTMLIFrameElement)) throw new Error("missing challenge");
     return element;
   });

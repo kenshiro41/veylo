@@ -1,6 +1,6 @@
 /* Headings */
 :is(:global(.veylo-editor), .blocks) :global(.bn-editor [data-content-type="heading"]) {
-  --level: 1.75rem;
+  --level: 1.5rem;
   line-height: 1.45;
   scroll-margin-top: calc(48px + var(--safe-area-top, 0px) + var(--space-4));
 }
@@ -32,7 +32,7 @@
         > .bn-toggle-slot > [data-content-type="heading"]:is(:not([data-level]), [data-level="1"])
       )
   ) {
-  --level: 1.75rem;
+  --level: 1.5rem;
 }
 
 :is(:global(.veylo-editor), .blocks)
@@ -42,7 +42,7 @@
     .bn-editor
       .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="2"])
   ) {
-  --level: 1.375rem;
+  --level: 1.25rem;
 }
 
 :is(:global(.veylo-editor), .blocks)
@@ -52,7 +52,7 @@
     .bn-editor
       .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="3"])
   ) {
-  --level: 1.125rem;
+  --level: 1.0625rem;
 }
 
 :is(:global(.veylo-editor), .blocks)
@@ -62,7 +62,7 @@
     .bn-editor
       .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="4"])
   ) {
-  --level: 1rem;
+  --level: 0.9375rem;
 }
 
 :is(:global(.veylo-editor), .blocks)
@@ -72,7 +72,7 @@
     .bn-editor
       .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="5"])
   ) {
-  --level: 0.9375rem;
+  --level: 0.875rem;
 }
 
 :is(:global(.veylo-editor), .blocks)
@@ -82,26 +82,26 @@
     .bn-editor
       .bn-toggle-frame:has(> .bn-toggle-slot > [data-content-type="heading"][data-level="6"])
   ) {
-  --level: 0.875rem;
+  --level: 0.8125rem;
 }
 
 :is(:global(.veylo-editor), .blocks) :global([data-prev-level="1"]) {
-  --prev-level: 1.75rem;
+  --prev-level: 1.5rem;
 }
 :is(:global(.veylo-editor), .blocks) :global([data-prev-level="2"]) {
-  --prev-level: 1.375rem;
+  --prev-level: 1.25rem;
 }
 :is(:global(.veylo-editor), .blocks) :global([data-prev-level="3"]) {
-  --prev-level: 1.125rem;
+  --prev-level: 1.0625rem;
 }
 :is(:global(.veylo-editor), .blocks) :global([data-prev-level="4"]) {
-  --prev-level: 1rem;
-}
-:is(:global(.veylo-editor), .blocks) :global([data-prev-level="5"]) {
   --prev-level: 0.9375rem;
 }
-:is(:global(.veylo-editor), .blocks) :global([data-prev-level="6"]) {
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="5"]) {
   --prev-level: 0.875rem;
+}
+:is(:global(.veylo-editor), .blocks) :global([data-prev-level="6"]) {
+  --prev-level: 0.8125rem;
 }
 
 :is(:global(.veylo-editor), .blocks)

@@ -7,7 +7,7 @@ function hasQrCodeFactory(value: object): value is { qrcode: typeof qrModule.def
 
 export function createQrCodeDataUrl(payload: string): string {
   if (!hasQrCodeFactory(qrModule)) {
-    throw new Error("qrcode-generator ESM export is unavailable");
+    throw new Error("QRコードを生成できませんでした");
   }
   const code = qrModule.qrcode(0, "M");
   code.addData(payload, "Byte");

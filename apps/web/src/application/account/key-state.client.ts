@@ -343,7 +343,7 @@ export async function requireCloudForKeyChange(store: LocalStore) {
   const { session } = useVault.getState();
   if ((registered || session) && (!session?.approved || !navigator.onLine)) {
     throw new Error(
-      "クラウド登録済みの保管庫の鍵変更には、端末管理でログイン・端末承認を行い、オンラインで操作してください",
+      "クラウド登録済みの保管庫の鍵変更には、「アカウントと端末」でログイン・端末承認を行い、オンラインで操作してください",
     );
   }
   if (useVault.getState().pendingKeys) {

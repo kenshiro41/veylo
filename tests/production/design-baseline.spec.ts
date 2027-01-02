@@ -57,7 +57,10 @@ for (const viewport of [
       const closeMenu = page.getByRole("button", { name: "メニューを閉じる", exact: true });
       if (viewport.width <= 960 && (await closeMenu.isVisible())) await closeMenu.click();
       await expect(page.locator(".bn-editor")).toBeVisible();
-      await expect(page.locator(".bn-editor")).toHaveCSS("font-size", "16px");
+      await expect(page.locator(".bn-editor")).toHaveCSS(
+        "font-size",
+        viewport.width <= 960 ? "16px" : "15px",
+      );
       const title = page.getByLabel("ページタイトル");
       await title.fill("デザイン検証用メモ");
       await title.blur();

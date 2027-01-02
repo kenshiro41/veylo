@@ -1,5 +1,6 @@
+import { HTTPException } from "hono/http-exception";
 import { D1AccountRepository } from "@veylo/db";
-import { type SyncEvent, navigationEvent } from "@veylo/shared";
+import { type AwarenessRequest, type SyncEvent, navigationEvent } from "@veylo/shared";
 import { type Env } from "../context";
 import { logFailure } from "../observability/log-failure";
 import {
@@ -82,6 +83,48 @@ function sendBroadcast(socket: RoomSocket, connection: Connection, type: string,
     return;
   }
   socket.send(payload);
+}
+
+export async function broadcastAwareness(
+  { ctx, env }: { ctx: RoomContext; env: Env },
+  sender: RoomSocket,
+  source: Connection,
+  message: AwarenessRequest,
+) {
+  if (source.pageId !== scopeRoom || !source.selective || !source.workspaceId) {
+    throw new HTTPException(403);
+  }
+  const recipients = ctx.getWebSockets().flatMap((socket) => {
+    if (socket === sender) return [];
+    const connection = recipientConnection(socket);
+    if (!connection) return [];
+    if (!connection.selective || connection.subscribedPage !== message.pageId) return [];
+    return [{ socket, connection }];
+  });
+  const ids = [
+    ...new Set([source.sessionId, ...recipients.map(({ connection }) => connection.sessionId)]),
+  ];
+  const sessions = await authorizeBroadcast(env, source, ids, false);
+  if (!canDeliver(sender, source, source, sessions)) return;
+  if (!recipients.length) return;
+  const payload = JSON.stringify({
+    type: "awareness",
+    pageId: message.pageId,
+    senderId: source.userId,
+    keyVersion: message.keyVersion,
+    envelope: message.envelope,
+  });
+  for (const { socket, connection } of recipients) {
+    try {
+      if (!canDeliver(socket, connection, source, sessions)) continue;
+      const current = recipientConnection(socket);
+      if (!current || current.subscribedPage !== message.pageId) continue;
+      socket.send(payload);
+    } catch {
+      logFailure("WS_BROADCAST_FAILED", { appOrigin: env.APP_ORIGIN });
+      socket.close(1011, "CONNECTION_FAILED");
+    }
+  }
 }
 
 export async function broadcast(

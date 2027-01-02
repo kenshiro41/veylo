@@ -41,8 +41,7 @@ export type LocalPasskeyRecord = v.InferOutput<typeof localPasskeySchema>;
 // A deployment selects one suite. A peer cannot negotiate a weaker one.
 export const PQ_REVIEW =
   typeof import.meta.env === "object" &&
-  import.meta.env.DEV &&
-  import.meta.env.MODE === "pq-review";
+  (import.meta.env.MODE === "prod" || import.meta.env.MODE === "pq-review");
 export const PQ_SUITE = "mlkem768-hkdf-sha256-aes256gcm-mldsa65-ed25519-sha512-v2";
 const suite = PQ_REVIEW ? PQ_SUITE : 1;
 export const MAX_PAIRING_LENGTH = PQ_REVIEW ? 4400 : 600;
@@ -163,6 +162,8 @@ export const deviceChallengeSchema = checkedObject({
   challenge: v.pipe(v.string(), v.minLength(1)),
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
+  minimumSuite: v.optional(v.union([v.literal(1), v.literal(2)])),
+  recoverySuite: v.optional(v.union([v.literal(1), v.literal(2)])),
 });
 
 export const passkeyRevokeResponseSchema = checkedObject({

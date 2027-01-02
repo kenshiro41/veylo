@@ -108,7 +108,7 @@ function useRoleChangePreview(
     useState<Awaited<ReturnType<typeof previewWorkspaceRosterChange>>>();
   const cancelRoleChange = () => setRolePreview(undefined);
   const previewRole = (memberId: string, role: WorkspaceRole) =>
-    import.meta.env.DEV
+    import.meta.env.DEV || PQ_REVIEW
       ? perform(
           () => previewWorkspaceRosterChange(workspaceId, { membershipId: memberId, role }),
           "",
@@ -208,7 +208,7 @@ export function WorkspaceSharing(props: WorkspaceSharingProps) {
   const { workspace, owner, connected, busy, perform } = props;
   const model = useWorkspaceMembers(props);
   const { reload, rows, membersQuery } = model;
-  const reviewKeys = import.meta.env.DEV;
+  const reviewKeys = import.meta.env.DEV || PQ_REVIEW;
   return (
     <>
       {workspace.rotationPending && (

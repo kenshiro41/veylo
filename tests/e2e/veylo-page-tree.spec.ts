@@ -150,7 +150,7 @@ test("ページツリー行の操作メニューから子ページ作成・お�
     "使い方",
     "対象ページ",
   ]);
-  await page.getByRole("button", { name: /すべてのメモ/ }).click();
+  await page.getByRole("button", { name: /すべてのページ/ }).click();
 
   // Keyboard open duplicates non-selected page with its body.
   await targetMenuTrigger.focus();
@@ -179,8 +179,8 @@ test("ページツリー行の操作メニューから子ページ作成・お�
   await copyRow.hover();
   await copyMenuTrigger.click();
   await page.getByRole("menuitem", { name: "ゴミ箱へ移動", exact: true }).click();
-  const deleteDialog = page.getByRole("dialog", { name: "このページをゴミ箱に移動しますか？" });
-  await expect(deleteDialog).toContainText("「対象ページのコピー」をゴミ箱に移動し");
+  const deleteDialog = page.getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" });
+  await expect(deleteDialog).toContainText("「対象ページのコピー」をゴミ箱へ移動し");
   await deleteDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
   await expect(deleteDialog).toHaveCount(0);
   await expect(copyMenuTrigger).toBeFocused();
@@ -188,7 +188,7 @@ test("ページツリー行の操作メニューから子ページ作成・お�
 
   await page.keyboard.press("Enter");
   await page.getByRole("menuitem", { name: "ゴミ箱へ移動", exact: true }).click();
-  await deleteDialog.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
+  await deleteDialog.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
   await expect(deleteDialog).toHaveCount(0);
   await expect(copyRow).toHaveCount(0);
   await expect(title).toHaveValue("メニュー作成の子");

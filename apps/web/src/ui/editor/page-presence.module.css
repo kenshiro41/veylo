@@ -1,0 +1,75 @@
+.list {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 120px;
+  padding: 2px 6px 2px 2px;
+  border: var(--border-width) solid var(--line);
+  border-radius: 9999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: #1d4ed8;
+}
+
+.dot[data-collaborator-color="#1d4ed8"] {
+  background-color: #1d4ed8;
+}
+.dot[data-collaborator-color="#b91c1c"] {
+  background-color: #b91c1c;
+}
+.dot[data-collaborator-color="#047857"] {
+  background-color: #047857;
+}
+.dot[data-collaborator-color="#b45309"] {
+  background-color: #b45309;
+}
+.dot[data-collaborator-color="#6d28d9"] {
+  background-color: #6d28d9;
+}
+.dot[data-collaborator-color="#be185d"] {
+  background-color: #be185d;
+}
+.dot[data-collaborator-color="#0e7490"] {
+  background-color: #0e7490;
+}
+.dot[data-collaborator-color="#4338ca"] {
+  background-color: #4338ca;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overflow {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding-inline: var(--space-2);
+  border: var(--border-width) solid var(--line);
+  border-radius: 9999px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}

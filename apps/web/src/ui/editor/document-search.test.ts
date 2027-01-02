@@ -3,7 +3,16 @@ import { withCollaboration } from "@blocknote/core/yjs";
 import { type ChangeEvent, createElement, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import * as Y from "yjs";
 import { editorSchema } from "@/ui/editor/checklist-accessibility.client";
@@ -14,6 +23,7 @@ import {
   SEARCH_MATCH_HIGHLIGHT,
 } from "@/ui/editor/page-find-dom.client";
 import { useDocumentSearch } from "@/ui/editor/use-document-search.client";
+import appCss from "@/styles.css?inline";
 
 function createTestEditor(doc: Y.Doc) {
   return BlockNoteEditor.create(
@@ -538,6 +548,72 @@ describe("in-page search browser integration", () => {
     await waitTick();
     expect(CSS.highlights.get(SEARCH_MATCH_HIGHLIGHT)).toBeUndefined();
     expect(CSS.highlights.get(SEARCH_ACTIVE_HIGHLIGHT)).toBeUndefined();
+  });
+
+  it("keeps field icons and controls sized and moves focus outline to the field container", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = appCss;
+    document.head.append(sheet);
+    onTestFinished(() => sheet.remove());
+    uiHost.style.width = "220px";
+    flushSync(() =>
+      root.render(
+        createElement(DocumentSearchBar, {
+          query: "暗号化",
+          activeIndex: 0,
+          total: 1,
+          onQueryChange: () => {},
+          onNext: () => {},
+          onPrev: () => {},
+          onClose: () => {},
+          canReplace: true,
+          replaceOpen: true,
+          replacement: "復号",
+          canReplaceCurrent: true,
+          canReplaceAll: true,
+          onToggleReplace: () => {},
+          onReplacementChange: () => {},
+          onReplaceCurrent: () => {},
+          onReplaceAll: () => {},
+        }),
+      ),
+    );
+    await waitTick();
+
+    const searchInput = requireElement(uiHost, 'input[type="search"]', HTMLInputElement);
+    const replaceInput = requireElement(
+      uiHost,
+      'input[aria-label="置換後の文字列"]',
+      HTMLInputElement,
+    );
+    for (const input of [searchInput, replaceInput]) {
+      const field = input.parentElement;
+      assert(field instanceof HTMLElement, "Expected input field container");
+      const icon = requireElement(field, "svg", SVGSVGElement);
+      const rect = icon.getBoundingClientRect();
+      expect(rect.width).toBeGreaterThanOrEqual(12);
+      expect(rect.height).toBeGreaterThanOrEqual(12);
+
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      expect(field.matches(":focus-within")).toBe(true);
+      expect(getComputedStyle(input).outlineStyle).toBe("none");
+      expect(getComputedStyle(field).outlineStyle).toBe("solid");
+    }
+
+    const bar = requireElement(uiHost, '[data-testid="document-search"]', HTMLElement);
+    const replaceRow = requireElement(uiHost, '[data-testid="document-replace-row"]', HTMLElement);
+    const replaceButtons = Array.from(replaceRow.querySelectorAll("button"));
+    const iconButtons = ["置換を閉じる", "前の一致へ", "次の一致へ", "ページ内検索を閉じる"].map(
+      (label) => requireElement(bar, `button[aria-label="${label}"]`, HTMLButtonElement),
+    );
+    expect(replaceButtons).toHaveLength(2);
+    expect(iconButtons).toHaveLength(4);
+    const iconHeight = iconButtons[0].getBoundingClientRect().height;
+    expect(iconHeight).toBeGreaterThanOrEqual(28);
+    for (const button of [...replaceButtons, ...iconButtons]) {
+      expect(button.getBoundingClientRect().height).toBeCloseTo(iconHeight, 0);
+    }
   });
 
   it("does not intercept Ctrl/Cmd+F when a modal dialog is open", async () => {

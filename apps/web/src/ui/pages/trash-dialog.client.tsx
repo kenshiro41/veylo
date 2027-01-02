@@ -235,10 +235,10 @@ function Confirmation({
           <p>
             {target.entries.length === 1
               ? `「${target.entries[0]?.title || "無題"}」`
-              : `${target.entries.length}件のページ`}{" "}
+              : `${target.entries.length}件のページ`}
             を完全に削除しますか？
           </p>
-          <p>この操作は取り消せません。暗号化された同期履歴やバックアップは保持されます。</p>
+          <p>この操作は取り消せません。暗号化された変更履歴やバックアップは保持されます。</p>
         </>
       )}
       <div className={surface.actions}>

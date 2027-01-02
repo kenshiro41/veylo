@@ -2,6 +2,7 @@ import { isVeyloFileUrl, sanitizeDownloadName } from "@/application/attachments/
 import { type Item } from "@veylo/core";
 import { isRecord } from "@veylo/shared";
 import { parseInternalPageTarget, resolvePageMentionDisplay } from "./page-links-model";
+import { stripUnapprovedSuggestionsFromBlocks } from "./page-suggestions";
 
 function string(value: unknown) {
   return typeof value === "string" ? value : "";
@@ -185,6 +186,11 @@ export function pageMarkdown(
       .join("\n\n");
   }
   const title = page.title || "無題のページ";
-  const markdown = "# " + literal(title) + "\n\n" + blocks(page.blocks, 0) + "\n";
+  const markdown =
+    "# " +
+    literal(title) +
+    "\n\n" +
+    blocks(stripUnapprovedSuggestionsFromBlocks(page.blocks), 0) +
+    "\n";
   return { markdown, files, reduced, name: markdownName(page) };
 }

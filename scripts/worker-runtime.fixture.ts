@@ -23,6 +23,10 @@ const beforeAllFixture1 = async (entrypoint: URL) => {
     entrypoints: [entrypoint.pathname],
     target: "browser",
     format: "esm",
+    define:
+      process.env.DEV === "true" && process.env.MODE === "pq-review"
+        ? { "import.meta.env": JSON.stringify({ DEV: true, MODE: "pq-review" }) }
+        : undefined,
   });
   if (!build.success) throw new AggregateError(build.logs, "Worker bundle failed");
   runtime = new Miniflare({

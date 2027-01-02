@@ -18,5 +18,19 @@ export function browserErrorMessage(error: unknown) {
   ) {
     return "保存処理が中断されました。サイトデータを削除せず、空き容量を確認して再試行してください。";
   }
-  return cause instanceof Error ? browserErrorMessages.get(cause.name) : undefined;
+  if (!(cause instanceof Error)) return;
+  const mapped = browserErrorMessages.get(cause.name);
+  if (mapped) return mapped;
+  if (cause.message.startsWith("SW_INSTALL_REDUNDANT")) {
+    return "アプリの更新を完了できませんでした。しばらく待ってから再読み込みしてください";
+  }
+  if (cause.message === "SW_ACTIVATE_TIMEOUT") {
+    return "アプリの更新適用がタイムアウトしました。ページを再読み込みしてください";
+  }
+  if (
+    cause instanceof TypeError &&
+    /^(Failed to fetch|Load failed|NetworkError)/i.test(cause.message)
+  ) {
+    return "通信に失敗しました。接続を確認して再試行してください";
+  }
 }

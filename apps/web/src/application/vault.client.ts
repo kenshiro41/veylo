@@ -6,7 +6,7 @@ import {
 import { handleLockChannelEvent } from "@/application/lifecycle/lock-channel.client";
 import { canComment } from "@/application/pages/comment-access.client";
 import type { CommentChange } from "@/application/pages/page-comments.client";
-import type { PageDocument } from "@/application/pages/page-crdt.client";
+import type { PageDocument, SuggestionReviewChange } from "@/application/pages/page-crdt.client";
 import { buildPageTitleLookup, matchesPageSearch } from "@/application/pages/page-search.client";
 import { createVaultFeatures } from "@/application/vault-features.client";
 import { runtime } from "@/application/vault-runtime.client";
@@ -37,6 +37,7 @@ import { createOwnerRecoveryActions } from "./workspaces/workspace-owner-reset.c
 export { errorMessage } from "@/application/vault-error.client";
 export { useVault, isCloudAccount, isWorkspaceReadOnly } from "@/application/vault-state.client";
 export { reauthenticate } from "@/application/account/passkeys.client";
+export { pickCollaboratorColor } from "@/application/pages/page-collaboration.client";
 export { generateRecoveryKey } from "@veylo/crypto";
 
 const features = createVaultFeatures(runtime);
@@ -60,6 +61,11 @@ export const workspaceAdmissionActions = createAdmissionActions(runtime, workspa
 export const { report } = features.errors;
 export const { markPageDirty, hasPageDocument, pageDocument } = features.documents;
 export const { ensurePageDocument } = features.reading;
+export const {
+  getAwareness: pageAwareness,
+  activatePage: activatePageAwareness,
+  usePresence: usePagePresence,
+} = features.collaboration;
 export const {
   switchWorkspace,
   createWorkspace,
@@ -313,6 +319,36 @@ export function changePageComment(page: PageDocument, change: CommentChange) {
   const candidate = crdt.clonePage(page);
   try {
     crdt.applyComment(candidate.doc, change, requireValue(state.bundle).id);
+    crdt.mergePage(page, candidate);
+  } finally {
+    candidate.doc.destroy();
+  }
+  return saveEditorBody(page.id, page.doc);
+}
+
+export function pageSuggestions(page: PageDocument) {
+  return requireValue(runtime.crdt).readSuggestions(page.doc);
+}
+
+export function reviewPageSuggestion(page: PageDocument, change: SuggestionReviewChange) {
+  const state = useVault.getState();
+  const item = state.items.find((entry) => entry.id === page.id);
+  if (
+    !canComment(state) ||
+    runtime.locking ||
+    state.workspaceId !== runtime.loadedVaultId ||
+    state.selected !== page.id ||
+    !item ||
+    item.locked ||
+    state.uncachedPages.has(page.id) ||
+    runtime.pageDocuments.get(page.id) !== page
+  ) {
+    throw new Error("このページの変更提案を操作できません");
+  }
+  const crdt = requireValue(runtime.crdt);
+  const candidate = crdt.clonePage(page);
+  try {
+    crdt.resolveSuggestions(candidate.doc, change);
     crdt.mergePage(page, candidate);
   } finally {
     candidate.doc.destroy();

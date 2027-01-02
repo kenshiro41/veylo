@@ -12,6 +12,7 @@ import {
   InlineMathPreview,
   MathBlockPreview,
   PageMentionPreview,
+  SuggestionTextPreview,
   TablePreview,
   TocPreview,
 } from "@/ui/page-preview-blocks";
@@ -61,6 +62,9 @@ function styledText(value: Record<string, unknown>): ReactNode {
   if (marks.underline) result = <u>{result}</u>;
   if (marks.strike) result = <s>{result}</s>;
   if (marks.code) result = <code>{result}</code>;
+  if (marks.suggestion !== undefined) {
+    result = <SuggestionTextPreview rawMark={marks.suggestion}>{result}</SuggestionTextPreview>;
+  }
   return <ColorText marks={marks}>{result}</ColorText>;
 }
 
@@ -176,7 +180,7 @@ function HeadingBlock({ block }: { block: Record<string, unknown> }) {
     props.level === 2 ? "h5" : typeof props.level === "number" && props.level >= 3 ? "h6" : "h4";
   return (
     <Heading className={styles.previewHeading}>
-      {props.isToggleable === true && <span>▾ 開閉見出し： </span>}
+      {props.isToggleable === true && <span>▾ 折りたたみ見出し：</span>}
       <Inline content={block.content} />
     </Heading>
   );
@@ -226,7 +230,7 @@ function TextBlock({
     case "toggleListItem":
       return (
         <div>
-          <span>▾ 開閉リスト： </span>
+          <span>▾ 折りたたみリスト：</span>
           {body}
         </div>
       );

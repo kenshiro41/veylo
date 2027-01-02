@@ -18,6 +18,8 @@ import {
   type Saved,
   type StreamPage,
   type StreamUpdate,
+  type AwarenessMessage,
+  type AwarenessRequest,
   navigationEvent,
 } from "@veylo/shared";
 
@@ -45,6 +47,8 @@ export class VaultSocket {
       session: Session;
       changed: (cursor: number) => void;
       update?: (event: Update) => void;
+      awareness?: (message: AwarenessMessage) => void;
+      subscribed?: (pageId: string | null) => void;
       status: (state: SyncStatus) => void;
       failed: (error: unknown) => void;
       accessChanged: () => void;
@@ -126,6 +130,9 @@ export class VaultSocket {
         return;
       case "history":
         this.receiveHistory(message);
+        return;
+      case "awareness":
+        this.callbacks.awareness?.(message);
         return;
       case "event":
         return this.invalidResponse();
@@ -303,13 +310,29 @@ export class VaultSocket {
       });
     }
     const id = crypto.randomUUID();
-    return this.send(socket, this.reads, id, {
+    const selection = subscribe ? ++this.selection : undefined;
+    const history = await this.send(socket, this.reads, id, {
       type: "read",
       id,
       cursor,
       pageId: target,
-      selection: subscribe ? ++this.selection : undefined,
+      selection,
     });
+    if (selection !== undefined && selection === this.selection) {
+      this.callbacks.subscribed?.(target ?? null);
+    }
+    return history;
+  };
+
+  sendAwareness = (message: AwarenessRequest): boolean => {
+    const socket = this.connection.socket;
+    if (!this.ready || socket?.readyState !== WebSocket.OPEN) return false;
+    try {
+      socket.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   private send<T>(
