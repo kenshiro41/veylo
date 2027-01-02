@@ -4,6 +4,8 @@ export type PageTreeNode = {
   item: Item;
   depth: number;
   hasChildren: boolean;
+  isLastSibling: boolean;
+  ancestorLines: readonly boolean[];
 };
 
 type PageTreeModel = {
@@ -41,9 +43,20 @@ function appendSubtree(
     nodes: PageTreeNode[];
   },
 ): void {
-  const pending: { item: Item; depth: number }[] = [];
+  const pending: {
+    item: Item;
+    depth: number;
+    isLastSibling: boolean;
+    ancestorLines: readonly boolean[];
+  }[] = [];
+  const initialAncestorLines = Array.from({ length: Math.max(0, initialDepth - 1) }, () => false);
   for (let index = roots.length - 1; index >= 0; index--) {
-    pending.push({ item: roots[index], depth: initialDepth });
+    pending.push({
+      item: roots[index],
+      depth: initialDepth,
+      isLastSibling: index === roots.length - 1,
+      ancestorLines: initialAncestorLines,
+    });
   }
   while (pending.length) {
     const entry = pending.pop();
@@ -52,10 +65,23 @@ function appendSubtree(
     const descendants = state.childrenByParent.get(entry.item.id);
     const hasChildren = Boolean(descendants && descendants.length > 0);
     state.pages.push(entry.item);
-    state.nodes.push({ item: entry.item, depth: entry.depth, hasChildren });
+    state.nodes.push({
+      item: entry.item,
+      depth: entry.depth,
+      hasChildren,
+      isLastSibling: entry.isLastSibling,
+      ancestorLines: entry.ancestorLines,
+    });
     if (!descendants) continue;
+    const childAncestorLines =
+      entry.depth === 0 ? [] : [...entry.ancestorLines, !entry.isLastSibling];
     for (let index = descendants.length - 1; index >= 0; index--) {
-      pending.push({ item: descendants[index], depth: entry.depth + 1 });
+      pending.push({
+        item: descendants[index],
+        depth: entry.depth + 1,
+        isLastSibling: index === descendants.length - 1,
+        ancestorLines: childAncestorLines,
+      });
     }
   }
 }

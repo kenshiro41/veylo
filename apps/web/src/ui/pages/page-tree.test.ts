@@ -882,6 +882,133 @@ it("executes child creation, favorite, lock, duplicate, and trash request from r
   expect(container.textContent).toContain("Existing Child");
 });
 
+function pageRowByTitle(title: string): HTMLElement {
+  const titleElement = [
+    ...container.querySelectorAll<HTMLElement>('[data-testid="page-link-title"]'),
+  ].find((element) => element.textContent === title);
+  assert(titleElement);
+  const row = titleElement.closest<HTMLElement>('[data-testid="page-row"]');
+  assert(row);
+  return row;
+}
+
+function rowConnector(row: HTMLElement): HTMLElement {
+  const connector = row.querySelector<HTMLElement>('[data-testid="page-tree-connector"]');
+  assert(connector);
+  return connector;
+}
+
+function rowIcon(row: HTMLElement): HTMLElement {
+  const icon = row.querySelector<HTMLElement>('[data-testid="page-link"] > span');
+  assert(icon);
+  return icon;
+}
+
+function rowToggleSvg(row: HTMLElement): SVGSVGElement {
+  const toggle = row.querySelector<HTMLButtonElement>("button[aria-expanded]");
+  assert(toggle);
+  const svg = toggle.querySelector<SVGSVGElement>("svg");
+  assert(svg);
+  return svg;
+}
+
+function expectTreeConnectors() {
+  const rootRow = pageRowByTitle("Root");
+  expect(rootRow.querySelector('[data-testid="page-tree-guides"]')).toBeNull();
+  const child1Row = pageRowByTitle("Child 1");
+  const grandchildRow = pageRowByTitle("Grandchild");
+  const child2Row = pageRowByTitle("Child 2");
+  const child1Connector = rowConnector(child1Row);
+  expect(child1Connector.dataset.lastSibling).toBe("false");
+  expect(rowConnector(grandchildRow).dataset.lastSibling).toBe("true");
+  expect(rowConnector(child2Row).dataset.lastSibling).toBe("true");
+  for (const row of [child1Row, grandchildRow, child2Row]) {
+    expect(rowConnector(row).getBoundingClientRect().right).toBeLessThanOrEqual(
+      rowIcon(row).getBoundingClientRect().left,
+    );
+  }
+  expect(child1Connector.getBoundingClientRect().right).toBeLessThanOrEqual(
+    rowToggleSvg(child1Row).getBoundingClientRect().left,
+  );
+}
+
+function expectFlatFilteredRows(
+  titles: readonly string[],
+  flatTitleX: number,
+  expectedCount: number,
+) {
+  expect(container.querySelectorAll('[data-testid="page-tree-guides"]')).toHaveLength(0);
+  expect(container.querySelectorAll('[data-testid="page-tree-connector"]')).toHaveLength(0);
+  expect(container.querySelectorAll('[data-testid="page-row"]')).toHaveLength(expectedCount);
+  for (const title of titles) {
+    const row = pageRowByTitle(title);
+    expect(row.style.getPropertyValue("--page-depth")).toBe("0");
+    const titleElement = row.querySelector<HTMLElement>('[data-testid="page-link-title"]');
+    assert(titleElement);
+    expect(Math.abs(titleElement.getBoundingClientRect().x - flatTitleX)).toBeLessThanOrEqual(1);
+  }
+}
+
+it("renders L-shaped tree connectors and hides guides while filtering (#481)", async () => {
+  const rootPage = { ...createItem(), title: "Root", order: 0 };
+  const child1 = {
+    ...createItem(rootPage.id),
+    title: "Child 1",
+    order: 0,
+    favorite: true,
+    tags: ["focus-tag"],
+  };
+  const grandchild = {
+    ...createItem(child1.id),
+    title: "Grandchild",
+    order: 0,
+    favorite: true,
+    tags: ["focus-tag"],
+  };
+  const child2 = {
+    ...createItem(rootPage.id),
+    title: "Child 2",
+    order: 1,
+    favorite: true,
+    tags: ["other-tag"],
+  };
+  await seedUnlockedVault([rootPage, child1, grandchild, child2]);
+  mountSidebar();
+  await flushFrames();
+
+  expect(container.querySelectorAll('[data-testid="page-row"]')).toHaveLength(4);
+  expectTreeConnectors();
+
+  const navTitle = container.querySelector<HTMLElement>('[aria-label="保管庫"] button span');
+  assert(navTitle);
+  const flatTitleX = navTitle.getBoundingClientRect().x;
+
+  const favorites = page.getByRole("button", { name: "お気に入り", exact: true });
+  await favorites.click();
+  await flushFrames();
+  expectFlatFilteredRows(["Child 1", "Grandchild", "Child 2"], flatTitleX, 3);
+  await favorites.click();
+  await flushFrames();
+  expectTreeConnectors();
+
+  await page.getByRole("button", { name: "タグ", exact: true }).click();
+  await page.getByRole("option", { name: "focus-tag", exact: true }).click();
+  await flushFrames();
+  expectFlatFilteredRows(["Child 1", "Grandchild"], flatTitleX, 2);
+  await page.getByRole("button", { name: "#focus-tag を解除", exact: true }).click();
+  await flushFrames();
+  expectTreeConnectors();
+
+  await page.getByRole("button", { name: "検索", exact: true }).click();
+  const search = page.getByLabelText("ページを検索");
+  await search.fill("Grandchild");
+  await flushFrames();
+  expectFlatFilteredRows(["Grandchild"], flatTitleX, 1);
+  await search.fill("");
+  await flushFrames();
+  expectTreeConnectors();
+});
+
 it("supports keyboard access to row context menu and enforces uncached and readOnly guards", async () => {
   const alpha = { ...createItem(), title: "Alpha", order: 0 };
   const beta = { ...createItem(), title: "Beta", order: 1 };

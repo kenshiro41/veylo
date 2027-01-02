@@ -83,19 +83,42 @@
   flex-shrink: 0;
 }
 
-.entry::before {
-  content: "";
+.guides {
   position: absolute;
-  top: -1px;
+  top: calc(var(--space-0-5) * -1);
   bottom: 0;
   left: var(--tree-guide-offset);
   width: var(--tree-depth-offset);
-  background: repeating-linear-gradient(
-    to right,
-    var(--line) 0 1px,
-    transparent 1px var(--tree-indent)
-  );
   pointer-events: none;
+  overflow: hidden;
+}
+
+.treeFlat .guides {
+  display: none;
+}
+
+.guideLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--guide-level) * var(--tree-indent));
+  width: var(--border-width);
+  background: var(--line);
+}
+
+.guideConnector {
+  position: absolute;
+  top: 0;
+  left: calc(var(--guide-level) * var(--tree-indent));
+  width: var(--tree-indent);
+  height: calc(50% + var(--space-0-5) / 2);
+  border-left: var(--border-width) solid var(--line);
+  border-bottom: var(--border-width) solid var(--line);
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.guideConnectorWithToggle {
+  width: max(4px, calc(var(--tree-indent) - 8px));
 }
 
 .link {
@@ -372,5 +395,13 @@
 
   .rowMenuItem[data-active-item] {
     outline: var(--focus-ring) solid Highlight;
+  }
+
+  .guideLine {
+    background: GrayText;
+  }
+
+  .guideConnector {
+    border-color: GrayText;
   }
 }

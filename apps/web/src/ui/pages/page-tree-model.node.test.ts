@@ -26,19 +26,111 @@ it("builds tree matching orderedPages order, depth, hasChildren, orphans, and cy
       title: n.item.title,
       depth: n.depth,
       hasChildren: n.hasChildren,
+      isLastSibling: n.isLastSibling,
+      ancestorLines: n.ancestorLines,
     })),
   ).toStrictEqual([
-    { title: "Root A", depth: 0, hasChildren: true },
-    { title: "Child A0", depth: 1, hasChildren: true },
-    { title: "Grand A0", depth: 2, hasChildren: false },
-    { title: "Child A1", depth: 1, hasChildren: false },
-    { title: "Root B", depth: 0, hasChildren: false },
-    { title: "Orphan", depth: 0, hasChildren: false },
-    { title: "Cycle A", depth: 1, hasChildren: true },
-    { title: "Cycle B", depth: 2, hasChildren: true },
+    {
+      title: "Root A",
+      depth: 0,
+      hasChildren: true,
+      isLastSibling: false,
+      ancestorLines: [],
+    },
+    {
+      title: "Child A0",
+      depth: 1,
+      hasChildren: true,
+      isLastSibling: false,
+      ancestorLines: [],
+    },
+    {
+      title: "Grand A0",
+      depth: 2,
+      hasChildren: false,
+      isLastSibling: true,
+      ancestorLines: [true],
+    },
+    {
+      title: "Child A1",
+      depth: 1,
+      hasChildren: false,
+      isLastSibling: true,
+      ancestorLines: [],
+    },
+    {
+      title: "Root B",
+      depth: 0,
+      hasChildren: false,
+      isLastSibling: true,
+      ancestorLines: [],
+    },
+    {
+      title: "Orphan",
+      depth: 0,
+      hasChildren: false,
+      isLastSibling: true,
+      ancestorLines: [],
+    },
+    {
+      title: "Cycle A",
+      depth: 1,
+      hasChildren: true,
+      isLastSibling: true,
+      ancestorLines: [],
+    },
+    {
+      title: "Cycle B",
+      depth: 2,
+      hasChildren: true,
+      isLastSibling: true,
+      ancestorLines: [false],
+    },
   ]);
   expect(tree.pageById.get(grandA0.id)).toBe(grandA0);
   expect(tree.pageById.size).toBe(items.length);
+});
+
+it("tracks isLastSibling and ancestorLines for roots, siblings, and nested descendants", () => {
+  const root1 = makePage("Root 1", 0);
+  const root2 = makePage("Root 2", 1);
+  const childA = makePage("Child A", 0, root1.id);
+  const childB = makePage("Child B", 1, root1.id);
+  const grandA1 = makePage("Grand A1", 0, childA.id);
+  const grandA2 = makePage("Grand A2", 1, childA.id);
+  const greatA1 = makePage("Great A1", 0, grandA1.id);
+  const grandB = makePage("Grand B", 0, childB.id);
+  const childC = makePage("Child C", 0, root2.id);
+  const tree = buildPageTree([
+    root2,
+    childB,
+    grandB,
+    grandA2,
+    greatA1,
+    root1,
+    grandA1,
+    childA,
+    childC,
+  ]);
+
+  expect(
+    tree.nodes.map((n) => ({
+      title: n.item.title,
+      depth: n.depth,
+      isLastSibling: n.isLastSibling,
+      ancestorLines: n.ancestorLines,
+    })),
+  ).toStrictEqual([
+    { title: "Root 1", depth: 0, isLastSibling: false, ancestorLines: [] },
+    { title: "Child A", depth: 1, isLastSibling: false, ancestorLines: [] },
+    { title: "Grand A1", depth: 2, isLastSibling: false, ancestorLines: [true] },
+    { title: "Great A1", depth: 3, isLastSibling: true, ancestorLines: [true, true] },
+    { title: "Grand A2", depth: 2, isLastSibling: true, ancestorLines: [true] },
+    { title: "Child B", depth: 1, isLastSibling: true, ancestorLines: [] },
+    { title: "Grand B", depth: 2, isLastSibling: true, ancestorLines: [false] },
+    { title: "Root 2", depth: 0, isLastSibling: true, ancestorLines: [] },
+    { title: "Child C", depth: 1, isLastSibling: true, ancestorLines: [] },
+  ]);
 });
 
 it("resolves siblingTargets for first, middle, last, nested, and missing items", () => {

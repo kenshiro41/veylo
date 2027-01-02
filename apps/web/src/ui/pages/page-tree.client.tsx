@@ -42,6 +42,14 @@ type PageTreeProps = {
   onDeletePage: (item: Item, origin: HTMLButtonElement) => void;
 };
 type ButtonEvents = ComponentProps<"button">;
+type DepthStyle = CSSProperties & { "--page-depth": number };
+type GuideLevelStyle = CSSProperties & { "--guide-level": number };
+
+const MAX_TREE_DEPTH = 8;
+const GUIDE_LEVEL_STYLES: readonly GuideLevelStyle[] = Array.from(
+  { length: MAX_TREE_DEPTH },
+  (_, level) => ({ "--guide-level": level }),
+);
 
 function ancestors(item: Item | undefined, pageById: Map<string, Item>) {
   const ids = new Set<string>();
@@ -80,21 +88,24 @@ function useCollapsedReveal(setCollapsed: Dispatch<SetStateAction<Set<string>>>)
   }, [setCollapsed]);
 }
 
-function toPageTreeRow(
-  node: PageTreeNode,
-  context: {
-    collapsed: ReadonlySet<string>;
-    uncachedPages: ReadonlySet<string>;
-    filtering: boolean;
-    selected: string | null;
-    drag: ReturnType<typeof usePageDrag>;
-  },
-) {
+type PageTreeRowContext = {
+  collapsed: ReadonlySet<string>;
+  uncachedPages: ReadonlySet<string>;
+  filtering: boolean;
+  selected: string | null;
+  drag: ReturnType<typeof usePageDrag>;
+};
+function toPageTreeRow(node: PageTreeNode, context: PageTreeRowContext) {
   const { item, depth, hasChildren } = node;
   const { collapsed, uncachedPages, filtering, selected, drag } = context;
-  const style: CSSProperties & { "--page-depth": number } = {
-    "--page-depth": Math.min(8, depth),
-  };
+  const displayDepth = filtering ? 0 : Math.min(MAX_TREE_DEPTH, depth);
+  const style: DepthStyle = { "--page-depth": displayDepth };
+  const guideLines: number[] = [];
+  const connectorLevel = displayDepth < 1 ? null : displayDepth - 1;
+  for (let level = 0; level < (connectorLevel ?? 0); level++) {
+    if (node.ancestorLines[level]) guideLines.push(level);
+  }
+  if (connectorLevel !== null && !node.isLastSibling) guideLines.push(connectorLevel);
   return {
     item,
     style,
@@ -105,6 +116,9 @@ function toPageTreeRow(
     uncached: uncachedPages.has(item.id),
     dragging: drag.dragged === item.id || undefined,
     placement: drag.drop?.id === item.id ? drag.drop.placement : undefined,
+    connectorLevel,
+    guideLines,
+    isLastSibling: node.isLastSibling,
   };
 }
 
@@ -177,15 +191,7 @@ function usePageTree({ query, favorites, tags, choose }: PageTreeProps) {
   };
 }
 
-function PageSectionHeading({
-  favorites,
-  shared,
-  readOnly,
-  currentId,
-  hasPrev,
-  hasNext,
-  onAddPage,
-}: {
+type PageSectionHeadingProps = {
   favorites: boolean;
   shared: boolean;
   readOnly: boolean;
@@ -193,7 +199,9 @@ function PageSectionHeading({
   hasPrev: boolean;
   hasNext: boolean;
   onAddPage: () => void;
-}) {
+};
+function PageSectionHeading(props: PageSectionHeadingProps) {
+  const { favorites, shared, readOnly, currentId, hasPrev, hasNext, onAddPage } = props;
   const canReorder = !readOnly && currentId && (hasPrev || hasNext);
   return (
     <div className={styles.sectionHeader} data-testid="sidebar-section-title">
@@ -218,19 +226,15 @@ function PageSectionHeading({
   );
 }
 
-function PageTreeRowLink({
-  row,
-  titleId,
-  readOnly,
-  drag,
-  navigate,
-}: {
+type PageTreeRowLinkProps = {
   row: ReturnType<typeof toPageTreeRow>;
   titleId: string;
   readOnly: boolean;
   drag: ReturnType<typeof usePageDrag>;
   navigate: ButtonEvents["onClick"];
-}) {
+};
+function PageTreeRowLink(props: PageTreeRowLinkProps) {
+  const { row, titleId, readOnly, drag, navigate } = props;
   const { item, title, current, dragging, placement } = row;
   return (
     <button
@@ -269,22 +273,18 @@ function PageTreeRowLink({
   );
 }
 
-function PageTreeRow({
-  row,
-  readOnly,
-  drag,
-  navigate,
-  toggle,
-  onDeletePage,
-}: {
+type PageTreeRowProps = {
   row: ReturnType<typeof toPageTreeRow>;
   readOnly: boolean;
   drag: ReturnType<typeof usePageDrag>;
   navigate: ButtonEvents["onClick"];
   toggle: ButtonEvents["onClick"];
   onDeletePage: (item: Item, origin: HTMLButtonElement) => void;
-}) {
+};
+function PageTreeRow(props: PageTreeRowProps) {
+  const { row, readOnly, drag, navigate, toggle, onDeletePage } = props;
   const { item, style, title, expanded, hasChildren, current, uncached } = row;
+  const { connectorLevel, guideLines, isLastSibling } = row;
   const titleId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   return (
@@ -301,6 +301,19 @@ function PageTreeRow({
         drag={drag}
         navigate={navigate}
       />
+      {connectorLevel !== null && (
+        <span className={styles.guides} aria-hidden="true" data-testid="page-tree-guides">
+          {guideLines.map((level) => (
+            <span key={level} className={styles.guideLine} style={GUIDE_LEVEL_STYLES[level]} />
+          ))}
+          <span
+            className={`${styles.guideConnector} ${hasChildren ? styles.guideConnectorWithToggle : ""}`}
+            style={GUIDE_LEVEL_STYLES[connectorLevel]}
+            data-testid="page-tree-connector"
+            data-last-sibling={isLastSibling ? "true" : "false"}
+          />
+        </span>
+      )}
       {hasChildren && (
         <button
           type="button"
@@ -329,17 +342,14 @@ function PageTreeRow({
   );
 }
 
-function PageTreeEmpty({
-  empty,
-  filtering,
-  readOnly,
-  onAddPage,
-}: {
+type PageTreeEmptyProps = {
   empty: boolean;
   filtering: boolean;
   readOnly: boolean;
   onAddPage: () => void;
-}) {
+};
+function PageTreeEmpty(props: PageTreeEmptyProps) {
+  const { empty, filtering, readOnly, onAddPage } = props;
   return (
     <>
       <output className={styles.empty} aria-label="ページ検索結果">
@@ -361,50 +371,37 @@ function PageTreeEmpty({
 }
 
 export function PageTree(props: PageTreeProps) {
-  const {
-    rows,
-    totalCount,
-    hasHierarchy,
-    currentItem,
-    hasPrev,
-    hasNext,
-    listRef,
-    windowStyle,
-    drag,
-    navigate,
-    toggle,
-    filtering,
-  } = usePageTree(props);
+  const pageTree = usePageTree(props);
   return (
     <nav
-      className={`${styles.tree} ${hasHierarchy ? "" : styles.treeFlat}`}
+      className={`${styles.tree} ${pageTree.hasHierarchy ? "" : styles.treeFlat}`}
       aria-label="ページ一覧"
     >
       <PageSectionHeading
         favorites={props.favorites}
         shared={props.shared}
         readOnly={Boolean(props.readOnly)}
-        currentId={currentItem?.id}
-        hasPrev={hasPrev}
-        hasNext={hasNext}
+        currentId={pageTree.currentItem?.id}
+        hasPrev={pageTree.hasPrev}
+        hasNext={pageTree.hasNext}
         onAddPage={props.onAddPage}
       />
-      <div className={styles.rows} ref={listRef} style={windowStyle}>
-        {rows.map((row) => (
+      <div className={styles.rows} ref={pageTree.listRef} style={pageTree.windowStyle}>
+        {pageTree.rows.map((row) => (
           <PageTreeRow
             key={row.item.id}
             row={row}
             readOnly={Boolean(props.readOnly)}
-            drag={drag}
-            navigate={navigate}
-            toggle={toggle}
+            drag={pageTree.drag}
+            navigate={pageTree.navigate}
+            toggle={pageTree.toggle}
             onDeletePage={props.onDeletePage}
           />
         ))}
       </div>
       <PageTreeEmpty
-        empty={totalCount === 0}
-        filtering={filtering}
+        empty={pageTree.totalCount === 0}
+        filtering={pageTree.filtering}
         readOnly={Boolean(props.readOnly)}
         onAddPage={props.onAddPage}
       />
