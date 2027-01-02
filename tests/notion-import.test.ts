@@ -222,7 +222,9 @@ it("limits streamed attachment decompression even without a declared size", asyn
   await expect(prepareNotionImport(archive)).rejects.toThrow("ZIPファイルを展開できません");
 });
 it("rejects files at the input, page and attachment size boundaries", async () => {
-  await expect(prepareNotionImport(file(new Uint8Array()))).rejects.toThrow("64MB");
+  await expect(prepareNotionImport(file(new Uint8Array()))).rejects.toThrow(
+    "空のファイルは取り込めません",
+  );
   await expect(prepareNotionImport(file(new Uint8Array(64 * 1024 * 1024 + 1)))).rejects.toThrow(
     "64MB",
   );

@@ -203,7 +203,10 @@ const trashTestLink = (client: Page) =>
   client.getByTestId("page-link-title").filter({ hasText: "復元する同期メモ" });
 const removePage = async (client: Page) => {
   await client.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
-  await client.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+  await client
+    .getByRole("dialog", { name: "このページをゴミ箱へ移動しますか？" })
+    .getByRole("button", { name: "ゴミ箱へ移動", exact: true })
+    .click();
 };
 
 test("削除したページを別端末のゴミ箱から復元して再削除する", async ({ page, browser }) => {

@@ -91,7 +91,7 @@ const apiErrorMessages = new Map<string, string>([
     "RATE_LIMITER_REQUIRED",
     "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
   ],
-  ["AUTH_REQUIRED", "この操作にはパスキーでのログインが必要です"],
+  ["AUTH_REQUIRED", "この操作にはパスキーでログインしてください"],
   ["SESSION_EXPIRED", "セッションの有効期限が切れました。もう一度パスキーでログインしてください"],
   ["FORBIDDEN", "この操作を実行する権限がありません"],
   ["NOT_FOUND", "対象のデータが見つかりませんでした"],
