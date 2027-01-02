@@ -14,6 +14,11 @@ type ApprovalLinkReceipt =
   | { status: "blocked" }
   | { status: "ready"; payload: OobApprovalPayload };
 
+type ApprovalNavigation = {
+  location: Pick<Location, "origin" | "pathname" | "href" | "replace">;
+  history: Pick<History, "replaceState">;
+};
+
 function scrubApprovalLocation(
   location: Pick<Location, "replace">,
   history: Pick<History, "replaceState">,
@@ -83,14 +88,17 @@ function publish(payload: OobApprovalPayload) {
   }
 }
 
-export function installApprovalLinkBoundary(onBlocked: () => void) {
+export function installApprovalLinkBoundary(
+  onBlocked: () => void,
+  navigation: ApprovalNavigation = window,
+) {
   let blocked = false;
   const receive = (event?: Event) => {
     if (blocked) {
       event?.stopImmediatePropagation();
       return;
     }
-    const receipt = receiveOobApprovalLink(window.location, window.history);
+    const receipt = receiveOobApprovalLink(navigation.location, navigation.history);
     if (receipt.status === "ready") publish(receipt.payload);
     if (receipt.status === "blocked") {
       blocked = true;

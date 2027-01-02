@@ -821,3 +821,120 @@ it("validates push settings and sends only subscription or mention identifiers",
     }),
   );
 });
+
+it("calls file collection, migration pagination, and replacement endpoints with validation", async () => {
+  const f = createEndpointFixtures();
+  const vaultId = legacy.bundle.vaults[0].id;
+  const secondFileId = crypto.randomUUID();
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ removed: [f.fileId] }))
+    .mockResolvedValueOnce(Response.json([f.fileId]))
+    .mockResolvedValueOnce(Response.json([secondFileId]))
+    .mockResolvedValueOnce(Response.json(f.fileId));
+  vi.stubGlobal("fetch", fetch);
+
+  expect(await api.v1.files.collect({ vaultId, cursor: 5, ids: [f.fileId] })).toStrictEqual({
+    removed: [f.fileId],
+  });
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    "/api/trash/gc",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ vaultId, cursor: 5, ids: [f.fileId] }),
+    }),
+  );
+
+  expect(await api.v1.files.migrationPage(vaultId, 2)).toStrictEqual([f.fileId]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    `/api/files?vaultId=${vaultId}&keyVersion=2`,
+    expect.objectContaining({ method: "POST", body: "{}" }),
+  );
+
+  expect(await api.v1.files.migrationPage(vaultId, 2, f.fileId)).toStrictEqual([secondFileId]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    3,
+    `/api/files?vaultId=${vaultId}&keyVersion=2&after=${f.fileId}`,
+    expect.objectContaining({ method: "POST", body: "{}" }),
+  );
+
+  expect(await api.v1.files.replace(f.asset, "iv-next")).toBe(f.fileId);
+  expect(fetch).toHaveBeenNthCalledWith(
+    4,
+    `/api/files/${f.fileId}`,
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ asset: f.asset, iv: "iv-next" }),
+    }),
+  );
+});
+
+it("lists, creates, revokes, and reads shared snapshots with validation", async () => {
+  const vaultId = legacy.bundle.vaults[0].id;
+  const pageId = crypto.randomUUID();
+  const shareId = crypto.randomUUID();
+  const shareItem = { id: shareId, pageId, createdAt: 1000, expiresAt: null };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ shares: [shareItem] }))
+    .mockResolvedValueOnce(Response.json({ shares: [shareItem] }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ envelope: legacy.manifest }))
+    .mockResolvedValueOnce(new Response("not found", { status: 404 }));
+  vi.stubGlobal("fetch", fetch);
+
+  expect(await api.v1.shares.list(vaultId)).toStrictEqual([shareItem]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    `/api/shares?vaultId=${vaultId}`,
+    expect.objectContaining({ credentials: "same-origin" }),
+  );
+
+  expect(await api.v1.shares.list(vaultId, pageId)).toStrictEqual([shareItem]);
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    `/api/shares?vaultId=${vaultId}&pageId=${pageId}`,
+    expect.objectContaining({ credentials: "same-origin" }),
+  );
+
+  await api.v1.shares.create({
+    id: shareId,
+    vaultId,
+    pageId,
+    envelope: legacy.manifest,
+    expiresAt: null,
+  });
+  expect(fetch).toHaveBeenNthCalledWith(
+    3,
+    "/api/shares",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        id: shareId,
+        vaultId,
+        pageId,
+        envelope: legacy.manifest,
+        expiresAt: null,
+      }),
+    }),
+  );
+
+  await api.v1.shares.revoke(shareId);
+  expect(fetch).toHaveBeenNthCalledWith(
+    4,
+    `/api/shares/${shareId}`,
+    expect.objectContaining({ method: "DELETE", body: "{}" }),
+  );
+
+  expect(await api.v1.shares.read(shareId)).toStrictEqual(legacy.manifest);
+  expect(fetch).toHaveBeenNthCalledWith(
+    5,
+    `/api/shares/${shareId}`,
+    expect.objectContaining({ credentials: "omit", cache: "no-store", redirect: "error" }),
+  );
+
+  await expect(api.v1.shares.read(shareId)).rejects.toThrow("共有を取得できません");
+});

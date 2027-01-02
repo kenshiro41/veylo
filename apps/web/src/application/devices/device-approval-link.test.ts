@@ -1,9 +1,15 @@
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { incomingApproval } from "@/application/devices/approval-secret.client";
 import {
   createOobApprovalPayload,
   formatOobApprovalPayload,
 } from "@/application/devices/device-approval-payload.client";
-import { receiveOobApprovalLink } from "./device-approval-link.client";
+import {
+  clearReceivedApprovalLink,
+  installApprovalLinkBoundary,
+  receiveOobApprovalLink,
+  subscribeReceivedApprovalLink,
+} from "./device-approval-link.client";
 
 const origin = "https://veylo.example";
 
@@ -13,6 +19,12 @@ function browser(href: string) {
     history: { replaceState: vi.fn() },
   };
 }
+
+afterEach(() => {
+  clearReceivedApprovalLink();
+  incomingApproval.clear();
+  vi.restoreAllMocks();
+});
 
 it("removes the secret-bearing URL before delivering the payload", () => {
   const payload = createOobApprovalPayload();
@@ -53,4 +65,50 @@ it("blocks startup and never returns a secret when URL removal fails", () => {
   expect(receiveOobApprovalLink(state.location, state.history)).toStrictEqual({
     status: "blocked",
   });
+});
+
+it("buffers an approval link until subscribed, delivers live hashchange links, and clears on pagehide", () => {
+  const firstPayload = createOobApprovalPayload();
+  const nav = browser(formatOobApprovalPayload(origin, firstPayload));
+  const onBlocked = vi.fn();
+  const isBlocked = installApprovalLinkBoundary(onBlocked, nav);
+  expect(isBlocked()).toBe(false);
+  expect(onBlocked).not.toHaveBeenCalled();
+
+  const received: string[] = [];
+  const unsubscribe = subscribeReceivedApprovalLink((id) => received.push(id));
+  expect(received).toStrictEqual([firstPayload.requestId]);
+
+  const secondPayload = createOobApprovalPayload();
+  const secondHref = formatOobApprovalPayload(origin, secondPayload);
+  nav.location.href = secondHref;
+  nav.location.pathname = new URL(secondHref).pathname;
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  expect(received).toStrictEqual([firstPayload.requestId, secondPayload.requestId]);
+
+  unsubscribe();
+  window.dispatchEvent(new Event("pagehide"));
+  expect(incomingApproval.current()).toBeUndefined();
+});
+
+it("blocks subsequent navigation events when scrubbing fails inside the boundary", () => {
+  const payload = createOobApprovalPayload();
+  const nav = browser(formatOobApprovalPayload(origin, payload));
+  nav.history.replaceState.mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  const onBlocked = vi.fn();
+  const isBlocked = installApprovalLinkBoundary(onBlocked, nav);
+  expect(isBlocked()).toBe(true);
+  expect(onBlocked).toHaveBeenCalledTimes(1);
+  expect(nav.location.replace).toHaveBeenCalledExactlyOnceWith("/");
+
+  const later = vi.fn();
+  window.addEventListener("popstate", later, true);
+  try {
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(later).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("popstate", later, true);
+  }
 });
