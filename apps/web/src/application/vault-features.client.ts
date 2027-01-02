@@ -11,6 +11,7 @@ import { VaultCreation } from "@/application/lifecycle/vault-creation.client";
 import { VaultLifecycle } from "@/application/lifecycle/vault-lifecycle.client";
 import { VaultRotation } from "@/application/lifecycle/vault-rotation.client";
 import { VaultTransitions } from "@/application/lifecycle/vault-transitions.client";
+import { PageCollaboration } from "@/application/pages/page-collaboration.client";
 import { PageSession } from "@/application/pages/page-session.client";
 import { VaultHistory } from "@/application/pages/vault-history.client";
 import { VaultOffline } from "@/application/pages/vault-offline.client";
@@ -39,7 +40,8 @@ function createPageFeatures(
       return getSync();
     },
   });
-  const documents = new PageSession(runtime, { errors });
+  const collaboration = new PageCollaboration(runtime);
+  const documents = new PageSession(runtime, { errors, collaboration });
   const reading = new VaultReading(runtime, { errors, scope, transition });
   const workspaces = new VaultWorkspaces(runtime, {
     documents,
@@ -50,7 +52,7 @@ function createPageFeatures(
     },
     transition,
   });
-  return { transition, scope, errors, documents, reading, workspaces };
+  return { transition, scope, errors, collaboration, documents, reading, workspaces };
 }
 
 function createSessionFeatures(runtime: VaultRuntime) {
@@ -174,6 +176,7 @@ export function createVaultFeatures(runtime: VaultRuntime) {
   const trash = new VaultTrash(runtime, content);
   const connections = new VaultConnections(runtime, {
     approval,
+    collaboration: base.collaboration,
     errors,
     session,
     sync,

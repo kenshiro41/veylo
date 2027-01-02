@@ -263,6 +263,49 @@
   background-color: var(--bn-colors-highlights-pink-background);
 }
 
+/* Inline suggestion marks */
+:is(:global(.veylo-editor), .theme, .preview) :global(.bn-suggestion-insert) {
+  background-color: #dcfce7;
+  color: #14532d;
+  text-decoration: underline;
+  text-decoration-color: #15803d;
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
+
+:is(:global(.veylo-editor), .theme, .preview) :global(.bn-suggestion-delete) {
+  background-color: #fee2e2;
+  color: #7f1d1d;
+  text-decoration: line-through;
+  text-decoration-color: #b91c1c;
+  border-radius: 2px;
+}
+
+:is(
+    :is(:global(.veylo-editor), .theme):global(.bn-root[data-color-scheme="dark"]),
+    :global(html[data-mode="dark"]) .preview
+  )
+  :global(.bn-suggestion-insert) {
+  background-color: #052e16;
+  color: #bbf7d0;
+  text-decoration: underline;
+  text-decoration-color: #4ade80;
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
+
+:is(
+    :is(:global(.veylo-editor), .theme):global(.bn-root[data-color-scheme="dark"]),
+    :global(html[data-mode="dark"]) .preview
+  )
+  :global(.bn-suggestion-delete) {
+  background-color: #450a0a;
+  color: #fecaca;
+  text-decoration: line-through;
+  text-decoration-color: #f87171;
+  border-radius: 2px;
+}
+
 .srOnly {
   position: absolute;
   width: 1px;
@@ -306,5 +349,19 @@
   :is(:global(.veylo-editor), .theme) :global(.bn-editor a.bn-page-mention:focus-visible) {
     outline: var(--focus-ring) solid Highlight;
     outline-offset: -2px;
+  }
+
+  :is(:global(.veylo-editor), .theme, .preview) :global(.bn-suggestion-insert) {
+    outline: 1px solid Highlight;
+    background: Canvas;
+    color: CanvasText;
+    text-decoration: underline;
+  }
+
+  :is(:global(.veylo-editor), .theme, .preview) :global(.bn-suggestion-delete) {
+    outline: 1px dashed GrayText;
+    background: Canvas;
+    color: GrayText;
+    text-decoration: line-through;
   }
 }

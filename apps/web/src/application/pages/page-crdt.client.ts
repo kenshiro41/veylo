@@ -249,3 +249,10 @@ export function mergePage(local: PageDocument, remote: PageDocument) {
 }
 
 export { applyComment, readThreads } from "./page-comments.client";
+export {
+  applyTextSuggestion,
+  readSuggestions,
+  resolveSuggestions,
+  type PageSuggestion,
+  type SuggestionReviewChange,
+} from "./page-suggestions.client";

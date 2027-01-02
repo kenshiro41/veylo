@@ -4,6 +4,7 @@ import { api } from "@veylo/api-client";
 import { encryptShare } from "@veylo/crypto";
 import { isRecord } from "@veylo/shared";
 import { readPage } from "./page-crdt.client";
+import { stripUnapprovedSuggestionsFromBlocks } from "./page-suggestions";
 
 export const snapshotSchema = v.object({
   title: v.string(),
@@ -24,7 +25,8 @@ export const snapshotSchema = v.object({
 
 // Never resolve a page mention against the recipient's local workspace.
 export function shareBlocks(blocks: unknown[], file: (ref: string) => string): unknown[] {
-  const json = JSON.stringify(blocks, (key, value: unknown) => {
+  const sanitized = stripUnapprovedSuggestionsFromBlocks(blocks);
+  const json = JSON.stringify(sanitized, (key, value: unknown) => {
     if (isRecord(value) && value.type === "pageMention") {
       return { type: "text", text: "[ページ参照]", styles: {} };
     }

@@ -396,11 +396,12 @@
 :is(:global(.veylo-editor), .root)
   :global(.bn-editor .bn-collaboration-cursor__base[data-active] .bn-collaboration-cursor__label) {
   top: -17px;
+  z-index: 2;
   max-width: 20rem;
   max-height: 1.1rem;
   padding: 0.1rem 0.3rem;
   border-radius: 3px 3px 3px 0;
-  color: var(--on-accent);
+  color: #fff;
 }
 
 /* Accessibility utilities */
