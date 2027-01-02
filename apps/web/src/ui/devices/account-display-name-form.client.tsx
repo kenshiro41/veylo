@@ -1,4 +1,16 @@
-import { type ChangeEvent, type ComponentProps, type SubmitEvent, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type ComponentProps,
+  type SubmitEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { AvatarCrop } from "@/application/account/avatar-crop";
+import {
+  type AvatarCropSource,
+  prepareAvatarCropSource,
+} from "@/application/account/avatar-image.client";
 import { type ProfileSyncStatus } from "@/application/vault-state.client";
 import {
   connect,
@@ -7,6 +19,7 @@ import {
   updateAccountDisplayName,
   useVault,
 } from "@/application/vault.client";
+import { AvatarCropDialog } from "@/ui/devices/avatar-crop-dialog.client";
 import { useAsyncAction } from "@/ui/hooks/use-async-action";
 import { Button } from "@/ui/primitives/button.client";
 import { Field } from "@/ui/primitives/field.client";
@@ -60,19 +73,35 @@ function useAccountDisplayNameForm(currentName: string) {
 
 function useAccountAvatarActions() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
   const [avatarStatus, setAvatarStatus] = useState("");
+  const [pendingCrop, setPendingCrop] = useState<AvatarCropSource | null>(null);
   const { busy, perform } = useAsyncAction();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!pendingCrop) return;
+    return () => URL.revokeObjectURL(pendingCrop.previewUrl);
+  }, [pendingCrop]);
   const pickFile = () => fileInputRef.current?.click();
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     setAvatarStatus("");
-    return perform(
-      () => updateAccountAvatar(file),
-      "",
-      () => setAvatarStatus("アバターを更新しました"),
-    );
+    return perform(async () => {
+      const prepared = await prepareAvatarCropSource(file);
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(prepared.previewUrl);
+        return;
+      }
+      setPendingCrop(prepared);
+    }, "");
   };
   const remove = () => {
     setAvatarStatus("");
@@ -82,7 +111,95 @@ function useAccountAvatarActions() {
       () => setAvatarStatus("アバターを削除しました"),
     );
   };
-  return { fileInputRef, avatarStatus, busy, pickFile, onFileChange, remove };
+  const cancelCrop = () => setPendingCrop(null);
+  const confirmCrop = (crop: AvatarCrop) => {
+    if (!pendingCrop) return;
+    const source = pendingCrop;
+    return perform(
+      () => updateAccountAvatar(source.file, crop),
+      "",
+      () => {
+        setPendingCrop(null);
+        setAvatarStatus("アバターを更新しました");
+      },
+    );
+  };
+  return {
+    fileInputRef,
+    triggerRef,
+    avatarStatus,
+    busy,
+    pickFile,
+    onFileChange,
+    remove,
+    pendingCrop,
+    cancelCrop,
+    confirmCrop,
+  };
+}
+
+type AccountAvatarActions = ReturnType<typeof useAccountAvatarActions>;
+
+function AccountAvatarSettings({
+  avatar,
+  accountId,
+  currentName,
+  avatarUrl,
+  disabled,
+}: {
+  avatar: AccountAvatarActions;
+  accountId: string;
+  currentName: string;
+  avatarUrl?: string;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <div className={styles.actionsCompact}>
+        <MemberAvatar
+          seed={accountId || "self"}
+          displayName={currentName}
+          avatarUrl={avatarUrl}
+          size="md"
+        />
+        <input
+          ref={avatar.fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          aria-label="アバター画像を選択"
+          hidden
+          onChange={avatar.onFileChange}
+          disabled={avatar.busy || disabled}
+        />
+        <Button
+          ref={avatar.triggerRef}
+          label={avatarUrl ? "アバターを変更" : "アバターを設定"}
+          busy={avatar.busy}
+          disabled={disabled}
+          onClick={avatar.pickFile}
+        />
+        {avatarUrl && (
+          <Button
+            label="アバターを削除"
+            busy={avatar.busy}
+            disabled={disabled}
+            onClick={avatar.remove}
+          />
+        )}
+      </div>
+      {avatar.avatarStatus && <output className={styles.success}>{avatar.avatarStatus}</output>}
+      {avatar.pendingCrop && (
+        <AvatarCropDialog
+          key={avatar.pendingCrop.previewUrl}
+          source={avatar.pendingCrop}
+          busy={avatar.busy}
+          finalFocus={avatar.triggerRef.current}
+          onCancel={avatar.cancelCrop}
+          onConfirm={avatar.confirmCrop}
+        />
+      )}
+    </>
+  );
 }
 
 function AccountDisplayNameFormInner({
@@ -119,38 +236,13 @@ function AccountDisplayNameFormInner({
         <Button label="表示名を保存" type="submit" busy={busy} disabled={disabled} />
         {statusMessage && <output className={styles.success}>{statusMessage}</output>}
       </form>
-      <div className={styles.actionsCompact}>
-        <MemberAvatar
-          seed={accountId || "self"}
-          displayName={currentName}
-          avatarUrl={avatarUrl}
-          size="md"
-        />
-        <input
-          ref={avatar.fileInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          aria-label="アバター画像を選択"
-          hidden
-          onChange={avatar.onFileChange}
-          disabled={avatar.busy || disabled}
-        />
-        <Button
-          label={avatarUrl ? "アバターを変更" : "アバターを設定"}
-          busy={avatar.busy}
-          disabled={disabled}
-          onClick={avatar.pickFile}
-        />
-        {avatarUrl && (
-          <Button
-            label="アバターを削除"
-            busy={avatar.busy}
-            disabled={disabled}
-            onClick={avatar.remove}
-          />
-        )}
-      </div>
-      {avatar.avatarStatus && <output className={styles.success}>{avatar.avatarStatus}</output>}
+      <AccountAvatarSettings
+        avatar={avatar}
+        accountId={accountId}
+        currentName={currentName}
+        avatarUrl={avatarUrl}
+        disabled={disabled}
+      />
       {syncText && <output>{syncText}</output>}
     </>
   );
