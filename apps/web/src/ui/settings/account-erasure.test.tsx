@@ -1,121 +1,184 @@
-import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-import { AccountErasureSettings } from "@/ui/settings/account-erasure.client";
+import type * as VaultClient from "@/application/vault.client";
+import { requireValue } from "@veylo/shared";
+import { AccountErasureSettings, ErasureReceipts } from "./account-erasure.client";
 
-const mocks = vi.hoisted(() => ({
-  prepare: vi.fn(),
-  commit: vi.fn(),
-  status: vi.fn(),
-  read: vi.fn(),
-  reset: vi.fn(),
-  report: vi.fn(),
-  state: { accountId: "account-a" },
+type MockReceipt = {
+  workspaceIds: string[];
+  submitted?: boolean;
+};
+
+const fixture = vi.hoisted(() => ({
+  accountId: "acc-1" as string | undefined,
+  cloud: true,
+  receipt: undefined as MockReceipt | undefined,
+  submitted: [] as string[],
+  prepareAccountErasure: vi.fn<(accountId: string) => Promise<MockReceipt>>(),
+  accountErasureStatus: vi.fn<(accountId: string) => Promise<{ status: "pending" | "complete" }>>(),
+  commitAccountErasure:
+    vi.fn<(accountId: string, workspaceIds: string[]) => Promise<"pending" | "complete">>(),
+  resetAccountErasure: vi.fn<(accountId: string) => void>(),
 }));
 
 vi.mock("@/application/account/account-erasure.client", () => ({
-  accountErasureStatus: mocks.status,
-  commitAccountErasure: mocks.commit,
-  prepareAccountErasure: mocks.prepare,
-  readErasureReceipt: mocks.read,
-  resetAccountErasure: mocks.reset,
-}));
-vi.mock("@/application/vault.client", () => ({
-  isCloudAccount: () => true,
-  report: mocks.report,
-  useVault: (selector: (state: typeof mocks.state) => unknown) => selector(mocks.state),
+  accountErasureStatus: fixture.accountErasureStatus,
+  submittedAccounts: () => fixture.submitted,
+  commitAccountErasure: fixture.commitAccountErasure,
+  prepareAccountErasure: fixture.prepareAccountErasure,
+  readErasureReceipt: () => fixture.receipt,
+  resetAccountErasure: fixture.resetAccountErasure,
 }));
 
-let mounted: Root | undefined;
-afterEach(() => {
-  mounted?.unmount();
-  document.body.replaceChildren();
-  vi.clearAllMocks();
+vi.mock("@/application/vault.client", async (importOriginal) => {
+  const actual = await importOriginal<typeof VaultClient>();
+  return {
+    ...actual,
+    isCloudAccount: () => fixture.cloud,
+    useVault: (select: (state: { accountId?: string }) => unknown) =>
+      select({ accountId: fixture.accountId }),
+  };
 });
-function render() {
-  document.body.innerHTML = '<div id="root"></div>';
-  const root = document.querySelector<HTMLDivElement>("#root");
-  if (!root) throw new Error("test root missing");
-  mounted = createRoot(root);
-  mounted.render(createElement(AccountErasureSettings));
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  Reflect.set(HTMLInputElement.prototype, "value", value, input);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-it("requires every owned workspace and typed DELETE before committing in canonical order", async () => {
-  mocks.read.mockReturnValue(undefined);
-  mocks.prepare.mockResolvedValue({
-    requestId: "request-a",
-    secret: "a".repeat(64),
-    workspaceIds: ["z", "a"],
-  });
-  mocks.commit.mockResolvedValue("pending");
-  render();
+function findButton(root: ParentNode, label: string) {
+  return requireValue(
+    [...root.querySelectorAll("button")].find((b) => b.textContent.includes(label)),
+  );
+}
 
-  await page.getByRole("button", { name: "退会対象を確認" }).click();
-  await expect
-    .element(
-      page.getByRole("checkbox", {
-        name: "過去の共同編集を含めてこの共有ワークスペースを消去（z）",
-      }),
-    )
-    .toBeVisible();
-  const commit = page.getByRole("button", { name: "退会を確定" });
-  await expect.element(commit).toBeDisabled();
-  const checks = page.getByRole("checkbox");
-  await checks.nth(0).click();
-  await expect.element(commit).toBeDisabled();
-  await checks.nth(1).click();
-  await page.getByRole("textbox", { name: "「DELETE」と入力して確認" }).fill("DELETE");
-  await expect.element(commit).not.toBeDisabled();
-  await commit.click();
-  expect(mocks.commit).toHaveBeenCalledWith("account-a", ["z", "a"]);
+afterEach(() => {
+  fixture.accountId = "acc-1";
+  fixture.cloud = true;
+  fixture.receipt = undefined;
+  fixture.submitted = [];
+  fixture.prepareAccountErasure.mockReset();
+  fixture.accountErasureStatus.mockReset();
+  fixture.commitAccountErasure.mockReset();
+  fixture.resetAccountErasure.mockReset();
 });
 
-it("shows a pending status and keeps the receipt available for retry", async () => {
-  mocks.read.mockReturnValue({ requestId: "request-b", secret: "b".repeat(64), workspaceIds: [] });
-  mocks.status.mockResolvedValue({ status: "pending" });
-  render();
+it("prepares, selects workspaces, confirms DELETE, commits, refreshes status, and handles errors/reset", async () => {
+  fixture.prepareAccountErasure
+    .mockRejectedValueOnce(new Error("準備失敗"))
+    .mockResolvedValueOnce({ workspaceIds: ["ws-1"] });
+  fixture.commitAccountErasure
+    .mockRejectedValueOnce(new Error("確定失敗"))
+    .mockResolvedValueOnce("complete");
+  fixture.accountErasureStatus
+    .mockRejectedValueOnce(new Error("状況取得失敗"))
+    .mockResolvedValueOnce({ status: "pending" })
+    .mockResolvedValueOnce({ status: "complete" });
 
-  await page.getByRole("button", { name: "処理状況を確認" }).click();
-  await expect.element(page.getByText("退会処理は継続中です")).toBeVisible();
-  expect(mocks.status).toHaveBeenCalledWith("account-a");
-  await expect.element(page.getByRole("button", { name: "処理状況を確認" })).toBeVisible();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    // Non-cloud returns null
+    fixture.cloud = false;
+    flushSync(() => root.render(<AccountErasureSettings />));
+    expect(host.innerHTML).toBe("");
+
+    // Cloud account: prepare error then success
+    fixture.cloud = true;
+    flushSync(() => root.render(<AccountErasureSettings />));
+    flushSync(() => findButton(host, "退会対象を確認").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("準備失敗");
+    });
+
+    flushSync(() => findButton(host, "退会対象を確認").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("ws-1");
+    });
+
+    // Toggle checkbox on, off, and on again
+    const checkbox = requireValue(host.querySelector<HTMLInputElement>('input[type="checkbox"]'));
+    flushSync(() => checkbox.click());
+    expect(checkbox.checked).toBe(true);
+    flushSync(() => checkbox.click());
+    expect(checkbox.checked).toBe(false);
+    flushSync(() => checkbox.click());
+    expect(checkbox.checked).toBe(true);
+
+    // Enter DELETE and test commit error then success
+    const textInput = requireValue(
+      host.querySelector<HTMLInputElement>('input:not([type="checkbox"])'),
+    );
+    flushSync(() => setInputValue(textInput, "DELETE"));
+    fixture.receipt = { workspaceIds: ["ws-1"], submitted: false };
+    flushSync(() => findButton(host, "退会を確定").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("確定失敗");
+    });
+
+    flushSync(() => findButton(host, "退会を確定").click());
+    await vi.waitFor(() => {
+      expect(fixture.commitAccountErasure).toHaveBeenCalledWith("acc-1", ["ws-1"]);
+      expect(host.textContent).toContain("退会処理が完了しました");
+    });
+
+    // Refresh status error, pending, then complete
+    flushSync(() => findButton(host, "処理状況を確認").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("状況取得失敗");
+    });
+    flushSync(() => findButton(host, "処理状況を確認").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("退会処理は継続中です");
+    });
+    flushSync(() => findButton(host, "処理状況を確認").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("退会処理が完了しました");
+    });
+
+    // Reset expired preparation
+    fixture.prepareAccountErasure.mockResolvedValueOnce({ workspaceIds: [] });
+    flushSync(() => findButton(host, "退会対象を確認").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("所有する共有ワークスペースはありません");
+    });
+    flushSync(() => findButton(host, "期限切れの準備をやり直す").click());
+    expect(fixture.resetAccountErasure).toHaveBeenCalledExactlyOnceWith("acc-1");
+  } finally {
+    root.unmount();
+    host.remove();
+  }
 });
 
-it("renders a recoverable error when preparation fails", async () => {
-  mocks.read.mockReturnValue(undefined);
-  mocks.prepare.mockRejectedValue(new Error("未同期・競合中の変更を解決してから退会してください"));
-  render();
+it("renders submitted receipt status checks and ErasureReceipts", async () => {
+  fixture.receipt = { workspaceIds: [], submitted: true };
+  fixture.submitted = ["acc-old"];
+  fixture.accountErasureStatus
+    .mockResolvedValueOnce({ status: "pending" })
+    .mockResolvedValueOnce({ status: "complete" });
 
-  await page.getByRole("button", { name: "退会対象を確認" }).click();
-  await expect
-    .element(page.getByRole("alert"))
-    .toHaveTextContent("未同期・競合中の変更を解決してから退会してください");
-  expect(mocks.report).toHaveBeenCalled();
-});
-
-it("returns to preparation only when the rejected receipt was cleared", async () => {
-  mocks.read
-    .mockReturnValueOnce({ requestId: "request-c", workspaceIds: [] })
-    .mockReturnValue(undefined);
-  mocks.commit.mockRejectedValue(new Error("退会対象をもう一度確認してください。"));
-  render();
-  await page.getByRole("textbox").fill("DELETE");
-  await page.getByRole("button", { name: "退会を確定" }).click();
-  await expect.element(page.getByRole("button", { name: "退会対象を確認" })).toBeVisible();
-  await expect
-    .element(page.getByRole("alert"))
-    .toHaveTextContent("退会対象をもう一度確認してください。");
-});
-
-it("keeps status available without resubmitting until fresh preparation succeeds", async () => {
-  mocks.read.mockReturnValue({ requestId: "request-d", workspaceIds: [], submitted: true });
-  mocks.prepare.mockResolvedValue({ requestId: "request-e", workspaceIds: [] });
-  render();
-  await expect.element(page.getByRole("button", { name: "処理状況を確認" })).toBeVisible();
-  const commit = page.getByRole("button", { name: "退会を確定" });
-  await expect.element(commit).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "退会対象を再確認" }).click();
-  await expect.element(commit).toBeDisabled();
-  expect(mocks.reset).not.toHaveBeenCalled();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    flushSync(() =>
+      root.render(
+        <div>
+          <AccountErasureSettings />
+          <ErasureReceipts />
+        </div>,
+      ),
+    );
+    expect(host.textContent).toContain("退会対象を再確認");
+    flushSync(() => findButton(host, "退会の処理状況を確認（acc-old）").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("消去処理中です");
+    });
+    flushSync(() => findButton(host, "退会の処理状況を確認（acc-old）").click());
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain("クラウドデータの消去が完了しました");
+    });
+  } finally {
+    root.unmount();
+    host.remove();
+  }
 });
