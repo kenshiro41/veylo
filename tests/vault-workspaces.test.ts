@@ -1737,6 +1737,7 @@ it("recovers held workspace drafts to personal vault and publishes re-encrypted 
   const deleted = createItem();
   await currentDb().save(await encryptItem(v1Key, created.id, 1, deleted.id, deleted, true));
 
+  runtime.writes = Promise.reject(new Error("prior write failed"));
   expect(await publishHeldWorkspaceDrafts(created.id)).toStrictEqual({
     publishedPages: 2,
     publishedAttachments: 3,

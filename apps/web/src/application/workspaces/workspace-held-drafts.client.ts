@@ -371,10 +371,12 @@ export async function recoverHeldWorkspaceDrafts<T>(
     }
   };
   window.dispatchEvent(new Event("veylo:flush"));
-  const write = runtime.writes.then(() => {
-    assertOpen();
-    return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
-  });
+  const write = runtime.writes
+    .catch(() => {})
+    .then(() => {
+      assertOpen();
+      return recover({ store, bundle, keys: runtime.keys, workspaceId, assertOpen });
+    });
   runtime.writes = write.then(
     () => {
       return;

@@ -253,27 +253,29 @@ export class VaultHistory {
     const vault = this.actions.scope.notesVault();
     const key = vault && this.runtime.keys.get(vault.id);
     let copyId: string | undefined;
-    const write = this.runtime.writes.then(async () => {
-      const conflict = await store.conflicts.get(id);
-      if (!conflict) return false;
-      if (!vault || !key || !this.actions.transition.isOpenGeneration(epoch)) {
-        throw new Error("保管庫はロックされています");
-      }
-      this.actions.documents.assertSaved();
-      if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id) {
-        throw new Error("競合の保管庫が一致しません");
-      }
-      const row = await store.items.get(id);
-      if (!row) throw new Error("ページが見つかりません");
-      assertPreviewMatches(expected, conflict, row);
-      copyId = await this.resolveStoredConflict(row, conflict, choice, {
-        vault,
-        key,
-        epoch,
-        store,
+    const write = this.runtime.writes
+      .catch(() => {})
+      .then(async () => {
+        const conflict = await store.conflicts.get(id);
+        if (!conflict) return false;
+        if (!vault || !key || !this.actions.transition.isOpenGeneration(epoch)) {
+          throw new Error("保管庫はロックされています");
+        }
+        this.actions.documents.assertSaved();
+        if (conflict.local.vaultId !== vault.id || conflict.remote.vaultId !== vault.id) {
+          throw new Error("競合の保管庫が一致しません");
+        }
+        const row = await store.items.get(id);
+        if (!row) throw new Error("ページが見つかりません");
+        assertPreviewMatches(expected, conflict, row);
+        copyId = await this.resolveStoredConflict(row, conflict, choice, {
+          vault,
+          key,
+          epoch,
+          store,
+        });
+        return true;
       });
-      return true;
-    });
     this.runtime.writes = write.then(
       () => {
         return;

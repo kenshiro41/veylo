@@ -3,6 +3,7 @@ const fail = () => {
 };
 import { parse } from "valibot";
 import { assert, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { runtime } from "@/application/vault-runtime.client";
 import {
   attachmentUrl,
   backup,
@@ -431,11 +432,12 @@ it("rejects a different vault or incompatible key bundle without losing current 
   );
   expect(await currentDb().items.count()).toBe(1);
 });
-it("resolves conflicts choosing local and keeps the expected content", async () => {
+it("resolves conflicts choosing local after a prior write failure and keeps the expected content", async () => {
   const item = await setupConflictCase();
   const listed = await conflicts();
   expect(listed[0].localItem).toStrictEqual(item);
   expect(listed[0].remoteItem.title).toBe("remote title");
+  runtime.writes = Promise.reject(new Error("prior write failed"));
   await resolve(item.id, "local", listed[0]);
   expect(await currentDb().conflicts.count()).toBe(0);
   expect(useVault.getState().items.map((page) => page.title)).toStrictEqual(["local title"]);
