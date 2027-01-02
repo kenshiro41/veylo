@@ -246,7 +246,7 @@ function TextBlock({
     case "divider":
       return <hr />;
     case "pageBreak":
-      return <hr aria-label="改ページ" />;
+      return <hr aria-label="区切り線" />;
     case "paragraph":
       return <div>{body}</div>;
     default:

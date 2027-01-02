@@ -39,4 +39,10 @@ it("classifies key mismatch and sync conflict", () => {
     category: "sync",
     errorCode: "SYNC_CONFLICT",
   });
+  expect(
+    classifyFrontendError(new Error("パスキー解除から旧形式への変更を拒否しました")),
+  ).toMatchObject({
+    category: "crypto",
+    errorCode: "CRYPTO_KEY_ROLLBACK_DETECTED",
+  });
 });

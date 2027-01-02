@@ -90,8 +90,8 @@ async function openTrashWithDeletedSample(page: Page, mobile: boolean) {
   await title.fill("削除済みの検証メモ");
   await title.blur();
   await waitForSavedRevision(page, created.pageId, created.revisionId);
-  await page.getByRole("button", { name: "削除", exact: true }).click();
-  await page.getByRole("button", { name: "削除する", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
   await expect(title).toHaveValue("デザイン検証用メモ");
   await openSidebarIfMobile(page, mobile);
   await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();

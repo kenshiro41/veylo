@@ -12,8 +12,8 @@ registerFixtureHooks();
 
 test("モバイル幅でゴミ箱を開き、オフラインでキーボードから復元する", async ({ page, context }) => {
   await createVault(page);
-  await page.getByRole("button", { name: "削除", exact: true }).click();
-  await page.getByRole("button", { name: "削除する", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
   const title = page.getByTestId("page-link-title").filter({ hasText: "使い方" });
   await expect(title).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -36,8 +36,8 @@ test("ゴミ箱からメモを完全削除できる", async ({ page }) => {
   await human(page);
   await passkey(page, true);
   await register(page, recovery);
-  await page.getByRole("button", { name: "削除", exact: true }).click();
-  await page.getByRole("button", { name: "削除する", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+  await page.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
   await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "ゴミ箱" });
   await expect(dialog.getByText("使い方")).toBeVisible();
@@ -55,14 +55,14 @@ test("端末専用保管庫で一括削除をキャンセルしてからゴミ�
   await createVault(page);
   await addBlankPage(page);
   for (let i = 0; i < 2; i++) {
-    await page.getByRole("button", { name: "削除", exact: true }).click();
-    await page.getByRole("button", { name: "削除する", exact: true }).click();
+    await page.getByRole("button", { name: "ゴミ箱へ移動", exact: true }).click();
+    await page.getByRole("button", { name: "ゴミ箱に移動", exact: true }).click();
   }
   await page.getByRole("button", { name: "ゴミ箱", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "ゴミ箱" });
   const empty = dialog.getByRole("button", { name: "ゴミ箱を空にする" });
   await empty.click();
-  await expect(dialog.getByText(/2件のメモ/)).toBeVisible();
+  await expect(dialog.getByText(/2件のページ/)).toBeVisible();
   await dialog.getByRole("button", { name: "キャンセル" }).click();
   await expect(dialog.getByRole("listitem")).toHaveCount(2);
   await empty.click();

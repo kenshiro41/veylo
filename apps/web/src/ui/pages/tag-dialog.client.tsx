@@ -51,7 +51,7 @@ function TagEditor({
         {!readOnly && (
           <Button
             variant="destructive"
-            label={deleting ? "削除する" : "削除"}
+            label={deleting ? "削除を確定" : "削除"}
             disabled={busy}
             onClick={remove}
           />

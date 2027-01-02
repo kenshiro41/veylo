@@ -34,7 +34,7 @@ function usePushSettings() {
       "",
       (endpoint) => {
         setSettings({ ...settings, endpoint });
-        if (!endpoint && !settings.endpoint) setError("ブラウザーの設定で通知を許可してください。");
+        if (!endpoint && !settings.endpoint) setError("ブラウザの設定で通知を許可してください。");
       },
       () => setError("通知の設定を変更できませんでした。もう一度お試しください。"),
     );
