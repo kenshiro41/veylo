@@ -1,5 +1,5 @@
 import { vi, expect, it } from "vite-plus/test";
-import { deviceRecoveryTranscript, recoveryRegistrationTranscript } from "@veylo/shared";
+import { deviceRecoveryTranscript, PQ_REVIEW, recoveryRegistrationTranscript } from "@veylo/shared";
 import { REAUTH_LIFETIME, randomToken } from "../../../../packages/auth/src/index";
 import { vak, recoveryKey } from "./api-device-keys.fixture";
 import {
@@ -27,6 +27,10 @@ vi.mock("@veylo/db", async () => (await import("./api-mocks")).repositories);
 vi.mock("@simplewebauthn/server", async () => (await import("./api-mocks")).webauthn);
 
 registerFixtureHooks();
+
+function tamperSignature(signature: string) {
+  return `${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
+}
 
 async function setupPendingRecoveryMocks(
   pair: Awaited<ReturnType<typeof generateDeviceKeyPair>>,
@@ -151,6 +155,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
     bundleVersion: 1,
     recoveryPublicKey: recoveryAuth.publicKey,
     accessKeyVersion: 1,
+    minDeviceSuite: 1,
   });
   accounts.deviceById.mockResolvedValue({
     id: deviceId,
@@ -163,6 +168,7 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
   accounts.addPendingChallenge.mockResolvedValueOnce(true);
   const optRes = await result(await call("/devices/recover/options", {}));
   expect(optRes.status).toBe(200);
+  expect(optRes.body).toMatchObject({ minimumSuite: 1, recoverySuite: 1 });
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,
     sessionId: session.id,
@@ -219,21 +225,115 @@ it("recovers a pending device with 2FA (recent passkey + recovery Ed25519) and r
   ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: true } });
 });
 
-it("rejects a legacy recovery root after the account minimum suite is PQ", async () => {
+it.runIf(PQ_REVIEW)(
+  "rejects a stored legacy recovery root after the account minimum suite is PQ",
+  async () => {
+    const pair = await generateDeviceKeyPair(deviceId);
+    const recoveryAuth = await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId);
+    await setupPendingRecoveryMocks(pair, recoveryAuth.publicKey);
+    accounts.account.mockResolvedValueOnce({
+      id: userId,
+      bundle,
+      bundleVersion: 1,
+      recoveryPublicKey: recoveryAuth.publicKey,
+      accessKeyVersion: 1,
+      minDeviceSuite: 2,
+    });
+    accounts.session.mockResolvedValue({
+      session: { ...session, reauthAt: Date.now() },
+      device: { id: deviceId, status: "pending" },
+    });
+    accounts.addPendingChallenge.mockResolvedValueOnce(true);
+    expect(await result(await call("/devices/recover/options", {}))).toMatchObject({
+      status: 200,
+      body: { minimumSuite: 2, recoverySuite: 2 },
+    });
+    accounts.account.mockResolvedValueOnce({
+      id: userId,
+      bundle,
+      bundleVersion: 1,
+      recoveryPublicKey: recoveryAuth.publicKey,
+      accessKeyVersion: 1,
+      minDeviceSuite: 2,
+    });
+    mockRecoveryChallenge();
+    const proof = await makeDeviceProof("device-recover", "rec-ch", deviceId, pair);
+    const legacy = await signLegacyRecoveryChallenge(
+      recoveryKey,
+      userId,
+      deviceRecoveryTranscript({
+        challenge: "rec-ch",
+        userId,
+        deviceId,
+        signPublicKey: pair.signPublicKey,
+        encryptPublicKey: pair.encryptPublicKey,
+        revokeOtherDevices: false,
+      }),
+    );
+    expect(
+      await result(
+        await call(
+          "/devices/recover/verify",
+          { deviceProof: proof.deviceProof, recoverySignature: legacy },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
+  },
+);
+
+it.runIf(PQ_REVIEW)(
+  "rejects a legacy signature made with a PQ recovery root after the account minimum suite is PQ",
+  async () => {
+    const pair = await generateDeviceKeyPair(deviceId);
+    const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
+    await setupPendingRecoveryMocks(pair, recoveryAuth.publicKey);
+    accounts.account.mockResolvedValueOnce({
+      id: userId,
+      bundle,
+      bundleVersion: 1,
+      recoveryPublicKey: recoveryAuth.publicKey,
+      accessKeyVersion: 1,
+      minDeviceSuite: 2,
+    });
+    mockRecoveryChallenge();
+    const proof = await makeDeviceProof("device-recover", "rec-ch", deviceId, pair);
+    const legacy = await signLegacyRecoveryChallenge(
+      recoveryKey,
+      userId,
+      deviceRecoveryTranscript({
+        challenge: "rec-ch",
+        userId,
+        deviceId,
+        signPublicKey: pair.signPublicKey,
+        encryptPublicKey: pair.encryptPublicKey,
+        revokeOtherDevices: false,
+      }),
+    );
+    expect(
+      await result(
+        await call(
+          "/devices/recover/verify",
+          { deviceProof: proof.deviceProof, recoverySignature: legacy },
+          "POST",
+          authHeaders,
+        ),
+      ),
+    ).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
+  },
+);
+
+it.runIf(PQ_REVIEW)("uses a registered PQ recovery key for a suite 1 account", async () => {
   const pair = await generateDeviceKeyPair(deviceId);
   const recoveryAuth = await deriveRecoveryAuthKeyPair(recoveryKey, userId);
   await setupPendingRecoveryMocks(pair, recoveryAuth.publicKey);
-  accounts.account.mockResolvedValueOnce({
-    id: userId,
-    bundle,
-    bundleVersion: 1,
-    recoveryPublicKey: recoveryAuth.publicKey,
-    accessKeyVersion: 1,
-    minDeviceSuite: 2,
-  });
+  accounts.addPendingChallenge.mockResolvedValueOnce(true);
+  const options = await result(await call("/devices/recover/options", {}));
+  expect(options).toMatchObject({ status: 200, body: { minimumSuite: 1, recoverySuite: 2 } });
   mockRecoveryChallenge();
   const proof = await makeDeviceProof("device-recover", "rec-ch", deviceId, pair);
-  const legacy = await signLegacyRecoveryChallenge(
+  const signature = await signRecoveryChallenge(
     recoveryKey,
     userId,
     deviceRecoveryTranscript({
@@ -245,16 +345,17 @@ it("rejects a legacy recovery root after the account minimum suite is PQ", async
       revokeOtherDevices: false,
     }),
   );
+  accounts.recoverPendingDevice.mockResolvedValueOnce(true);
   expect(
     await result(
       await call(
         "/devices/recover/verify",
-        { deviceProof: proof.deviceProof, recoverySignature: legacy },
+        { deviceProof: proof.deviceProof, recoverySignature: signature },
         "POST",
         authHeaders,
       ),
     ),
-  ).toStrictEqual({ status: 400, body: { error: "RECOVERY_KEY_INVALID" } });
+  ).toStrictEqual({ status: 200, body: { approved: true, revokedOtherDevices: false } });
 });
 
 it("enforces recent reauth, pending state, challenge binding, and rate limits on device recovery", async () => {
@@ -413,7 +514,10 @@ it("validates optional recovery grants and handles recoverPendingDevice conflict
     { ...validRecoveryGrant, approverKind: "device" as const },
     { ...validRecoveryGrant, accessKeyVersion: 2 },
     { ...validRecoveryGrant, targetDeviceId: otherId },
-    { ...validRecoveryGrant, signature: "A".repeat(86) },
+    {
+      ...validRecoveryGrant,
+      signature: tamperSignature(validRecoveryGrant.signature),
+    },
     await wrapVaultAccessKeyForDevice({
       vakBytes: vak,
       userId: crypto.randomUUID(),

@@ -1,5 +1,12 @@
 import * as v from "valibot";
-import { PQ_REVIEW, requireValue } from "@veylo/shared";
+import {
+  legacySignature,
+  legacySpki,
+  PQ_REVIEW,
+  requireValue,
+  signatureSchema,
+} from "@veylo/shared";
+import { loadPqSuite } from "./grant-key";
 import { decode, encode, encoder } from "./primitives";
 
 export const ECDSA_ALGO = { name: "ECDSA", namedCurve: "P-256" } as const;
@@ -54,6 +61,34 @@ export async function deriveLegacyRecoveryAuthKeyPair(recoveryKey: string, userI
   }
 }
 
+export async function signLegacyRecoveryChallenge(
+  recoveryKey: string,
+  userId: string,
+  transcript: string,
+): Promise<string> {
+  const { privateKey } = await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId);
+  return encode(
+    new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, encoder.encode(transcript))),
+  );
+}
+
+export async function verifyLegacyRecoverySignature(
+  recoveryPublicKey: string,
+  signature: string,
+  transcript: string,
+): Promise<boolean> {
+  try {
+    return await verifyClassical(
+      recoveryPublicKey,
+      v.parse(legacySignature, signature),
+      transcript,
+      true,
+    );
+  } catch {
+    return false;
+  }
+}
+
 const MAX_VERIFICATION_KEYS = 64;
 const verificationKeys = new Map<string, CryptoKey>();
 
@@ -99,17 +134,39 @@ export async function signLegacyMigration(input: {
   recoveryKey: string;
   userId: string;
   transcript: string;
+  recoverySuite?: 1 | 2;
 }) {
   if (!PQ_REVIEW) throw new Error("鍵の移行は有効ではありません");
-  const { privateKey } = await deriveLegacyRecoveryAuthKeyPair(input.recoveryKey, input.userId);
   const data = encoder.encode(input.transcript);
-  return {
-    previousSignature: encode(
+  let previousSignature: string;
+  if (input.recoverySuite === 2) {
+    const seed = await deriveRecoverySeed(input.recoveryKey, input.userId, 2);
+    try {
+      previousSignature = await (
+        await loadPqSuite()
+      ).signComposite(await (await loadPqSuite()).createRoot(seed), data);
+    } finally {
+      seed.fill(0);
+    }
+  } else {
+    const { privateKey } = await deriveLegacyRecoveryAuthKeyPair(input.recoveryKey, input.userId);
+    previousSignature = encode(
       new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, data)),
-    ),
-    legacyDeviceSignature: encode(
-      new Uint8Array(await crypto.subtle.sign(ECDSA_SIGN, input.devicePrivateKey, data)),
-    ),
+    );
+  }
+  const deviceSignature =
+    input.devicePrivateKey.algorithm.name === "ECDSA"
+      ? encode(new Uint8Array(await crypto.subtle.sign(ECDSA_SIGN, input.devicePrivateKey, data)))
+      : await (await loadPqSuite()).signComposite(input.devicePrivateKey, data);
+  return {
+    previousSignature:
+      input.recoverySuite === 2
+        ? v.parse(signatureSchema, previousSignature)
+        : v.parse(legacySignature, previousSignature),
+    legacyDeviceSignature:
+      input.devicePrivateKey.algorithm.name === "ECDSA"
+        ? v.parse(legacySignature, deviceSignature)
+        : v.parse(signatureSchema, deviceSignature),
   };
 }
 
@@ -122,20 +179,38 @@ export async function verifyLegacyMigrationSignatures(input: {
 }): Promise<boolean> {
   if (!PQ_REVIEW) return false;
   try {
-    return (
-      (await verifyClassical(
-        input.devicePublicKey,
-        input.deviceSignature,
-        input.transcript,
-        false,
-      )) &&
-      (await verifyClassical(
-        input.recoveryPublicKey,
-        input.recoverySignature,
-        input.transcript,
-        true,
-      ))
-    );
+    const deviceIsComposite = !v.is(legacySpki, input.devicePublicKey);
+    const devicePublicBytes = decode(input.devicePublicKey);
+    const deviceValid = deviceIsComposite
+      ? await (
+          await loadPqSuite()
+        ).verifyComposite(
+          devicePublicBytes,
+          decode(input.deviceSignature),
+          encoder.encode(input.transcript),
+        )
+      : await verifyClassical(
+          input.devicePublicKey,
+          v.parse(legacySignature, input.deviceSignature),
+          input.transcript,
+          false,
+        );
+    const recoveryIsLegacy = /^[A-Za-z0-9_-]{43}$/.test(input.recoveryPublicKey);
+    const recoveryValid = recoveryIsLegacy
+      ? await verifyClassical(
+          input.recoveryPublicKey,
+          v.parse(legacySignature, input.recoverySignature),
+          input.transcript,
+          true,
+        )
+      : await (
+          await loadPqSuite()
+        ).verifyComposite(
+          decode(input.recoveryPublicKey),
+          decode(input.recoverySignature),
+          encoder.encode(input.transcript),
+        );
+    return deviceValid && recoveryValid;
   } catch {
     return false;
   }

@@ -383,15 +383,7 @@ export const sessionSchema = checkedObject({
   rpId: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(255))),
 });
 export type Session = v.InferOutput<typeof sessionSchema>;
-export const keyResponseSchema = checkedObject({
-  bundle: keyBundleSchema,
-  version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-});
-export type KeyResponse = v.InferOutput<typeof keyResponseSchema>;
-export const keyVersionSchema = checkedObject({
-  version: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-});
-export type KeyVersion = v.InferOutput<typeof keyVersionSchema>;
+export * from "./key-response";
 export * from "./account-passkeys";
 export * from "./account-sessions";
 export function requireValue<T>(value: T | null | undefined): T {

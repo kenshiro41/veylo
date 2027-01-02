@@ -344,15 +344,15 @@ export class VaultDevices {
       const nextPair = await prepareDeviceIdentity(store, opts.deviceId);
       const deviceProof = await buildDeviceProof(nextPair, "device-recover", opts.challenge);
       const transcript = deviceRecoveryTranscript({
-          challenge: opts.challenge,
-          userId: session.userId,
-          deviceId: nextPair.deviceId,
-          signPublicKey: nextPair.signPublicKey,
-          encryptPublicKey: nextPair.encryptPublicKey,
-          revokeOtherDevices,
-        });
+        challenge: opts.challenge,
+        userId: session.userId,
+        deviceId: nextPair.deviceId,
+        signPublicKey: nextPair.signPublicKey,
+        encryptPublicKey: nextPair.encryptPublicKey,
+        revokeOtherDevices,
+      });
       const recoverySignature =
-        opts.minimumSuite === 1
+        opts.recoverySuite === 1
           ? await signLegacyRecoveryChallenge(recoveryKey, session.userId, transcript)
           : await signRecoveryChallenge(recoveryKey, session.userId, transcript);
       const result = await api.v1.devices.recover.verify({

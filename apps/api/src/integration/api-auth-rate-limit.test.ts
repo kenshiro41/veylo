@@ -36,6 +36,10 @@ import {
 
 registerFixtureHooks();
 
+function tamperSignature(signature: string) {
+  return `${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
+}
+
 it("clears reauth passkey and account limits on successful reauth and tracks failures per credential and account", async () => {
   authentication();
   const { deviceProof } = await makeDeviceProof("reauth", "challenge");
@@ -194,6 +198,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
     id: userId,
     recoveryPublicKey: recoveryAuth.publicKey,
     accessKeyVersion: 1,
+    minDeviceSuite: 1,
   });
   accounts.hasBlockedAuthFailure.mockResolvedValueOnce(true);
   expect(await result(await call("/devices/recover/options", {}))).toStrictEqual({
@@ -292,7 +297,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
         {
           deviceProof: regPair.deviceProof,
           recoveryPublicKey: recoveryAuth.publicKey,
-          recoverySignature: "A".repeat(86),
+          recoverySignature: tamperSignature(recoverySignature),
         },
         "POST",
         authHeaders,
@@ -319,6 +324,7 @@ it("throttles device recovery and recovery-key registration and clears limits on
     id: userId,
     recoveryPublicKey: recoveryAuth.publicKey,
     accessKeyVersion: 1,
+    minDeviceSuite: 1,
   });
   accounts.consumeChallenge.mockResolvedValueOnce({
     userId,

@@ -145,18 +145,21 @@ async function resolveTargets(
   migrationPeers?: MigrationPeer[];
   migrationWorkspaces?: MigrationWorkspace[];
 }> {
-  const { deviceId } = identity;
-  const revokedIds = new Set(revoked);
+  const { deviceId } = identity,
+    revokedIds = new Set(revoked);
   const targets = [
     devicePin(identity),
     ...pins
       .filter((pin) => pin.id !== deviceId && !revokedIds.has(pin.id))
       .toSorted((a, b) => a.id.localeCompare(b.id)),
   ];
-  if (new Set(targets.map(({ id }) => id)).size !== targets.length) {
+  if (new Set(targets.map(({ id }) => id)).size !== targets.length)
     throw new Error(recipientsChanged);
-  }
-  if (PQ_REVIEW && identity.signPrivateKey.algorithm.name === "ECDSA") {
+  if (
+    PQ_REVIEW &&
+    (identity.signPrivateKey.algorithm.name === "ECDSA" ||
+      (await api.v1.keys.get()).minimumSuite === 1)
+  ) {
     const next = await stagePqIdentity(store, identity);
     return {
       identity: next,
@@ -316,6 +319,7 @@ async function signRecoveryChange(
   }
   const userId = bundle.id;
   const recoveryPublicKey = await deriveRecoveryPublicKey(keys.nextRecoveryKey, userId);
+  const recoverySuite = previous ? (await api.v1.keys.get()).recoverySuite : undefined;
   if (previous && migrationWorkspaces) {
     await stageMigrationProofs(store, migrationWorkspaces, previous, identity);
   }
@@ -358,6 +362,7 @@ async function signRecoveryChange(
           recoveryKey: keys.recoveryKey,
           userId,
           transcript: challenge,
+          recoverySuite,
         })
       : { previousSignature: await signRecoveryChallenge(keys.recoveryKey, userId, challenge) }),
     recoverySignature: await signRecoveryChallenge(keys.nextRecoveryKey, userId, challenge),

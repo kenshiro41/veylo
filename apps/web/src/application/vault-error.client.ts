@@ -76,10 +76,6 @@ const apiErrorMessages = new Map<string, string>([
   ["ATTACHMENT_NOT_FOUND", "添付ファイルが見つかりません"],
   ["PUSH_DISABLED", "プッシュ通知は現在利用できません"],
   [
-    "CRYPTO_ROLLOUT_PAUSED",
-    "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
-  ],
-  [
     "TURNSTILE_UNAVAILABLE",
     "サーバーが一時的に利用できません。しばらく待ってから再試行してください",
   ],

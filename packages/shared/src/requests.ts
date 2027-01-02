@@ -61,11 +61,15 @@ export const authVerifyBodySchema = <T>() =>
     response: passkeyResponseSchema<T>(),
     deviceProof: PQ_REVIEW
       ? v.union([
-          deviceProofSchema,
           checkedObject({
             ...migrationProofSchema.pipe[1].entries,
             stagedProof: v.optional(deviceProofSchema),
           }),
+          checkedObject({
+            ...deviceProofSchema.pipe[1].entries,
+            stagedProof: v.optional(deviceProofSchema),
+          }),
+          deviceProofSchema,
         ])
       : deviceProofSchema,
   });
@@ -206,7 +210,9 @@ export const keysUpdateSchema = checkedStrictObject({
         ),
       ),
       previousSignature: PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : signatureSchema,
-      legacyDeviceSignature: v.optional(legacySignature),
+      legacyDeviceSignature: v.optional(
+        PQ_REVIEW ? v.union([legacySignature, signatureSchema]) : legacySignature,
+      ),
       migrationDisplayName: v.optional(
         PQ_REVIEW
           ? checkedStrictObject({

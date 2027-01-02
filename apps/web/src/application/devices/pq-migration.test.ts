@@ -181,6 +181,12 @@ it.for([
     const nextRecoveryKey = generateRecoveryKey();
     const { bundle, keys } = await setupSyncedVault(recoveryKey);
     const userId = bundle.id;
+    vi.spyOn(api.v1.keys, "get").mockResolvedValue({
+      bundle,
+      version: 1,
+      minimumSuite: 1,
+      recoverySuite: 1,
+    });
     const coordinator = new LocalStore(crypto.randomUUID());
     const peer = new LocalStore(crypto.randomUUID());
     const third = new LocalStore(crypto.randomUUID());

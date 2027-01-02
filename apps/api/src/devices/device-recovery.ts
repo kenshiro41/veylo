@@ -4,6 +4,7 @@ import { randomToken, REAUTH_LIFETIME } from "@veylo/auth";
 import { verifyLegacyRecoverySignature, verifyRecoverySignature } from "@veylo/crypto";
 import {
   deviceRecoveryTranscript,
+  PQ_REVIEW,
   recoveryRegistrationTranscript,
   requireValue,
 } from "@veylo/shared";
@@ -33,6 +34,14 @@ export async function recoverOptions(c: Ctx) {
   if (!account.recoveryPublicKey) {
     throw new HTTPException(409, { message: "RECOVERY_NOT_CONFIGURED" });
   }
+  if (account.minDeviceSuite !== 1 && account.minDeviceSuite !== 2) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  if (account.minDeviceSuite === 2 && !PQ_REVIEW) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  const recoverySuite =
+    account.minDeviceSuite === 1 && /^[A-Za-z0-9_-]{43}$/.test(account.recoveryPublicKey) ? 1 : 2;
   await assertAuthNotThrottled(c, [await authFailureKey("device_recover", userId)]);
   const challenge = randomToken();
   await issueChallenge(c, "device-recover", challenge, {
@@ -41,10 +50,7 @@ export async function recoverOptions(c: Ctx) {
     deviceId,
     pendingOnly: true,
   });
-  if (account.minDeviceSuite !== 1 && account.minDeviceSuite !== 2) {
-    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
-  }
-  return c.json({ challenge, deviceId, minimumSuite: account.minDeviceSuite });
+  return c.json({ challenge, deviceId, minimumSuite: account.minDeviceSuite, recoverySuite });
 }
 
 async function verifyRecoveryInputs(
@@ -74,25 +80,32 @@ async function verifyRecoveryInputs(
     expectedKeys: expectedDeviceKeys(device),
   });
   const transcript = deviceRecoveryTranscript({
-      challenge: ch.challenge,
-      userId,
-      deviceId,
-      signPublicKey: verified.signPublicKey,
-      encryptPublicKey: verified.encryptPublicKey,
-      revokeOtherDevices: body.revokeOtherDevices,
-    });
+    challenge: ch.challenge,
+    userId,
+    deviceId,
+    signPublicKey: verified.signPublicKey,
+    encryptPublicKey: verified.encryptPublicKey,
+    revokeOtherDevices: body.revokeOtherDevices,
+  });
   if (account.minDeviceSuite !== 1 && account.minDeviceSuite !== 2) {
     throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
   }
-  const minimumSuite = account.minDeviceSuite;
+  if (account.minDeviceSuite === 2 && !PQ_REVIEW) {
+    throw new HTTPException(409, { message: "CLIENT_UPDATE_REQUIRED" });
+  }
+  const storedLegacyRoot = /^[A-Za-z0-9_-]{43}$/.test(account.recoveryPublicKey);
   const ok =
-    minimumSuite === 1
+    account.minDeviceSuite === 1 && storedLegacyRoot
       ? await verifyLegacyRecoverySignature(
           account.recoveryPublicKey,
           body.recoverySignature,
           transcript,
         )
-      : await verifyRecoverySignature(account.recoveryPublicKey, body.recoverySignature, transcript);
+      : await verifyRecoverySignature(
+          account.recoveryPublicKey,
+          body.recoverySignature,
+          transcript,
+        );
   if (!ok) throw new HTTPException(400, { message: "RECOVERY_KEY_INVALID" });
   return {
     enrollment: device.signPublicKey ? undefined : verified,

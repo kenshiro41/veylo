@@ -40,6 +40,8 @@ import legacy from "../../../../../tests/fixtures/legacy-backup.json";
 import { testSession } from "../../../../../tests/fixtures/session";
 import css from "@/styles.css?inline";
 
+const recoveryAction = PQ_REVIEW ? "メンバーを維持して鍵を更新" : "全員への共有を停止して鍵を更新";
+
 let root: Root;
 let container: HTMLDivElement;
 let queryClient: QueryClient;
@@ -222,9 +224,6 @@ it("shows the owner's recovery action while writes are paused after a leave", as
   mount();
   await expect.element(page.getByText(/共有鍵の更新までクラウドへの書き込みを停止/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "名前を保存" })).toBeDisabled();
-  const recoveryAction = PQ_REVIEW
-    ? "メンバーを維持して鍵を更新"
-    : "全員への共有を停止して鍵を更新";
   await expect.element(page.getByRole("button", { name: recoveryAction })).toBeEnabled();
   await expect
     .element(page.getByRole("button", { name: "ワークスペースから脱退", exact: true }))

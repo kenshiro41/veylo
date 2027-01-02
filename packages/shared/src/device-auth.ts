@@ -163,6 +163,7 @@ export const deviceChallengeSchema = checkedObject({
   deviceId: idSchema,
   enrollDeviceKey: v.optional(v.boolean()),
   minimumSuite: v.optional(v.union([v.literal(1), v.literal(2)])),
+  recoverySuite: v.optional(v.union([v.literal(1), v.literal(2)])),
 });
 
 export const passkeyRevokeResponseSchema = checkedObject({

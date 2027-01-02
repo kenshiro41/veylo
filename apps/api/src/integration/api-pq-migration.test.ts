@@ -90,6 +90,109 @@ it("rejects legacy writes without a suite but still permits logout", async () =>
   expect((await legacyPost("/logout")).status).toBe(200);
 });
 
+it.for([{ suite: 1 }, { suite: 2 }] as const)(
+  "upgrades a recovered PQ device with a suite $suite recovery root",
+  async ({ suite }) => {
+    env.RECOVERY_MANAGEMENT = "review";
+    env.DB = d1;
+    const recoveryKey = generateRecoveryKey();
+    const nextRecoveryKey = generateRecoveryKey();
+    const original = await setupSyncedVault(recoveryKey);
+    const { id: userId } = original.bundle;
+    const deviceId = crypto.randomUUID();
+    const cookie = crypto.randomUUID();
+    const sessionHash = await tokenHash(cookie);
+    const db = new D1AccountRepository(d1, sessionHash, 300_000);
+    const previousDevice = await generateDeviceKeyPair(deviceId);
+    const nextDevice = await generateDeviceKeyPair(deviceId);
+    const next = await rotateVaultWithNewAccessKey(original.bundle, original.bundle.vaults[0].id, {
+      recoveryKey,
+      nextRecoveryKey,
+    });
+    const previousRecoveryPublicKey =
+      suite === 1
+        ? (await deriveLegacyRecoveryAuthKeyPair(recoveryKey, userId)).publicKey
+        : await deriveRecoveryPublicKey(recoveryKey, userId);
+    const recoveryPublicKey = await deriveRecoveryPublicKey(nextRecoveryKey, userId);
+    const credential = { id: crypto.randomUUID(), publicKey: "AAAA", counter: 0, transports: [] };
+    await db.register({
+      bundle: original.bundle,
+      recoveryPublicKey: previousRecoveryPublicKey,
+      minDeviceSuite: 1,
+      deviceId,
+      deviceHash: crypto.randomUUID(),
+      name: "recovered PQ device",
+      sessionHash,
+      credential,
+      signPublicKey: previousDevice.signPublicKey,
+      encryptPublicKey: previousDevice.encryptPublicKey,
+      keyFingerprint: previousDevice.fingerprint,
+      expiresAt: Date.now() + 600_000,
+    });
+    const before = await result(
+      await call("/keys", undefined, "GET", { Cookie: `veylo_session=${cookie}` }),
+    );
+    expect(before).toMatchObject({ status: 200, body: { minimumSuite: 1, recoverySuite: suite } });
+
+    const transcript = recoveryChangeTranscript({
+      bundle: next.bundle,
+      baseVersion: 1,
+      userId,
+      deviceId,
+      recoveryPublicKey,
+      migration: nextDevice,
+    });
+    const { deviceProof } = await makeDeviceProof(
+      "change-recovery",
+      transcript,
+      deviceId,
+      nextDevice,
+    );
+    const recoveryChange = {
+      recoveryPublicKey,
+      ...(await signLegacyMigration({
+        devicePrivateKey: previousDevice.signPrivateKey,
+        recoveryKey,
+        userId,
+        transcript,
+        recoverySuite: suite,
+      })),
+      recoverySignature: await signRecoveryChallenge(nextRecoveryKey, userId, transcript),
+      deviceProof,
+    };
+    const grant = await wrapVaultAccessKeyForDevice({
+      vakBytes: next.vakBytes,
+      userId,
+      approverDeviceId: deviceId,
+      targetDeviceId: deviceId,
+      approverSignKey: nextDevice.signPrivateKey,
+      approverSignPublicKey: nextDevice.signPublicKey,
+      targetSignPublicKey: nextDevice.signPublicKey,
+      targetEncryptPublicKey: nextDevice.encryptPublicKey,
+      accessKeyVersion: next.accessKeyVersion,
+    });
+    const response = await call(
+      "/keys",
+      {
+        bundle: next.bundle,
+        baseVersion: 1,
+        nextAccessKeyVersion: next.accessKeyVersion,
+        grants: [grant],
+        recoveryChange,
+      },
+      "POST",
+      { Cookie: `veylo_session=${cookie}` },
+    );
+    expect(response.status).toBe(200);
+    expect(await db.account(userId)).toMatchObject({
+      minDeviceSuite: 2,
+      recoveryPublicKey,
+      bundleVersion: 2,
+    });
+    expect((await db.deviceById(userId, deviceId))?.keyFingerprint).toBe(nextDevice.fingerprint);
+  },
+);
+
 async function setupMigrationScenario(name?: string) {
   expect(PQ_REVIEW).toBe(true);
   env.RECOVERY_MANAGEMENT = "review";
